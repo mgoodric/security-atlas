@@ -57,6 +57,10 @@ release-please writes the same section into `CHANGELOG.md` and into the PR body.
 
 The run stays red, and nothing creates a release from a failure it doesn't understand. On its next run, release-please retries every merged PR still on `autorelease: pending`. If a release for the tag exists by then (GoReleaser published it), the create call returns `already_exists`, and release-please relabels the PR `autorelease: tagged` (`createReleasesForPullRequest`, v17.11.2). The half-finished state therefore heals on the next push to main that touches code. Whatever path published the release, the tag push still dispatches the stable images (D4).
 
+### D7 — v2.0.0's images stay unsigned; v2.0.1 is the first signed release on this path
+
+Matt's call, through the dispatcher. A re-fired `release: published` for v2.0.0, or a `workflow_dispatch --ref v2.0.0`, runs the `container-publish.yml` in the v2.0.0 tag's tree, which still installs cosign only in `build`, so it cannot sign. A run from `main` has `github.ref=refs/heads/main`, so it is not a stable run. No re-sign path for an existing tag is added. v2.0.1 is cut after this merges; it is the first release whose stable images are signed, and its run is the end-to-end check below.
+
 ## Verification
 
 - `bash scripts/release-notes-overflow_test.sh`: 26 passed. It cuts this tree's real `[2.0.0]` section from 142,349 to 124,849 bytes. Against a fake `gh`, `run` creates the cut release at the merge commit and relabels the PR. With the release already present, it relabels without re-creating. Under the limit, and with no pending PR, it writes nothing. A missing section fails. `DRY_RUN=1` prints the writes and makes none. With the length check disabled, 5 assertions fail.
