@@ -70,6 +70,23 @@ jobs:
         with:
           app-id: ${{ vars.RELEASE_PLEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}
+      # #3114: GitHub rejects a release body over 125,000 characters, and
+      # release-please has no option to cap its notes. v2.0.0's were 142,349
+      # bytes; the create failed and left #1563 on `autorelease: pending`.
+      # This step publishes such a release itself, with the notes cut and a
+      # link to CHANGELOG.md, and labels the PR `autorelease: tagged`, so
+      # release-please below finds nothing pending. Notes under the limit
+      # are left to release-please. It uses the same token, so the release
+      # and its tag push start release.yml and container-publish.yml.
+      # Decisions: docs/audit-log/3114-release-notes-overflow-decisions.md.
+      - name: Checkout (release-notes overflow script)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Publish a release whose notes are over GitHub's limit
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+        run: bash scripts/release-notes-overflow.sh run
       - name: Run release-please
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
         with:

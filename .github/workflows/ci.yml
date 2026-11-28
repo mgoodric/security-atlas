@@ -3816,6 +3816,12 @@ jobs:
       - name: Run changelog self-test
         run: bash scripts/changelog_test.sh
 
+      # #3114: release-please.yml cuts release notes over GitHub's
+      # 125,000-character limit with this script; the test runs it on the
+      # real v2.0.0 notes and a fake `gh`.
+      - name: Run release-notes-overflow self-test
+        run: bash scripts/release-notes-overflow_test.sh
+
       - name: Validate fragments
         run: bash scripts/changelog.sh check
 
