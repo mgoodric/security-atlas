@@ -16,9 +16,9 @@ package mcpwriteproposals
 //                          tool), 400 (missing ai_model_* fields)
 //   - ListProposals      — 401 (no auth)
 //   - GetProposal        — 401 (no auth), 400 (non-UUID id)
-//   - ConfirmProposal    — 401 (no auth), 403 (no approver role),
+//   - ConfirmProposal    — 401 (no auth), 403 (not a tenant admin),
 //                          400 (non-UUID id)
-//   - RejectProposal     — 401 (no auth), 403 (no approver role),
+//   - RejectProposal     — 401 (no auth), 403 (not a tenant admin),
 //                          400 (non-UUID id)
 //   - writeCreateErr     — every documented branch (Unknown tool /
 //                          Invalid input / Pending cap exceeded /
@@ -312,7 +312,31 @@ func TestConfirmProposal_403WhenNotApprover(t *testing.T) {
 		t.Fatalf("status = %d, want 403", w.Code)
 	}
 	if !strings.Contains(w.Body.String(), "admin role required") {
-		t.Fatalf("body = %s, want approver-required message", w.Body.String())
+		t.Fatalf("body = %s, want admin-required message", w.Body.String())
+	}
+}
+
+// #3031: grc_engineer files proposals and the engine admits it to the
+// create route only. The handler gate behind confirm and reject is
+// IsTenantAdmin, not IsTenantApprover, so it refuses a live grc_engineer
+// and an approver-flag key too, should the engine ever admit them.
+func TestDecideProposal_403ForGRCEngineerAndApproverFlag(t *testing.T) {
+	t.Parallel()
+	grc := validCred()
+	grc.TenantRoles = []string{"grc_engineer"}
+	approver := validCred()
+	approver.IsApprover = true
+	h := New(nil)
+	for name, cred := range map[string]credstore.Credential{"grc_engineer": grc, "approver flag": approver} {
+		for verb, handle := range map[string]http.HandlerFunc{"confirm": h.ConfirmProposal, "reject": h.RejectProposal} {
+			r := httptest.NewRequest(http.MethodPost, "/v1/mcp/write-proposals/x/"+verb, nil)
+			r = r.WithContext(withTenantAndCred(t, cred))
+			w := httptest.NewRecorder()
+			handle(w, r)
+			if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "admin role required") {
+				t.Errorf("%s %s: %d %s; want 403 admin role required", name, verb, w.Code, w.Body.String())
+			}
+		}
 	}
 }
 

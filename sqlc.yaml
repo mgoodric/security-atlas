@@ -194,6 +194,14 @@ sql:
       - "migrations/sql/20261298000000_policy_audit_sync_drift.sql"
       # #2973: a routing cutover per late-routed kind.
       - "migrations/sql/20261304000000_evidence_routing_kind_cutover.sql"
+      # #3000: unreadable pages on synced policies.
+      - "migrations/sql/20261305000000_policy_sync_unreadable.sql"
+      # #1742: historical evidence import, and audit-period freeze revisions.
+      - "migrations/sql/20261306000000_evidence_historical_import.sql"
+      # #3056: the instant a replay row judged.
+      - "migrations/sql/20261308000000_control_evaluation_evaluated_as_of.sql"
+      # #3066: the control set each freeze hashed.
+      - "migrations/sql/20261311000000_audit_period_frozen_controls.sql"
     queries: "internal/db/queries"
     gen:
       go:

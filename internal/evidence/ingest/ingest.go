@@ -56,8 +56,25 @@ const pgErrUniqueViolation = "23505"
 
 // MaxObservedAtSkew bounds how far the caller's observed_at may stray
 // from received_at. EVIDENCE_SDK §9 calls this out as the replay-protection
-// mitigation. Symmetric: past and future skew both rejected.
+// mitigation. Symmetric: past and future skew both rejected, on every path
+// except a historical import (ForHistoricalImport), which lifts the past
+// limit only.
 const MaxObservedAtSkew = 24 * time.Hour
+
+// ImportPath is the ingestion_path of a historical-import record (#1742).
+const ImportPath = "import"
+
+// ImportBatch identifies one historical evidence import (#1742): every
+// record it writes carries the batch in its provenance, and every accepted
+// and rejected attempt writes an evidence_audit_log row tied to it.
+type ImportBatch struct {
+	ID uuid.UUID
+	// Source is the operator's free-text origin of the batch, e.g.
+	// "FY25 SOC 2 Type II report".
+	Source string
+	// Importer is the admin credential that ran the import.
+	Importer string
+}
 
 // MaxPayloadBytes caps the inline payload size. EVIDENCE_SDK §4.6 and
 // AC-6 redirect payloads above this to S3 (slice 036). Until slice 036
@@ -127,6 +144,10 @@ const (
 	DecisionRejectedUnauthenticated
 	DecisionRejectedRateLimit
 	DecisionRejectedInternalError
+	// DecisionRejectedConcurrentFreeze is ErrConcurrentFreeze: an audit
+	// period froze while the write's transaction was open, and nothing was
+	// written (#3060). It is not a server fault; the caller retries.
+	DecisionRejectedConcurrentFreeze
 )
 
 // String returns the audit-log decision token for d. Must match the
@@ -153,6 +174,8 @@ func (d Decision) String() string {
 		return "rejected_unauthenticated"
 	case DecisionRejectedRateLimit:
 		return "rejected_rate_limit"
+	case DecisionRejectedConcurrentFreeze:
+		return "rejected_concurrent_freeze"
 	default:
 		return "rejected_internal_error"
 	}
@@ -176,7 +199,63 @@ var (
 	// ErrUnavailable is returned by ProcessInTx on a nil *Service: the
 	// domain store was built without an ingest service (#1830).
 	ErrUnavailable = errors.New("ingest: no ingest service wired")
+	// ErrConcurrentFreeze is an audit period in the tenant frozen after the
+	// write's transaction began (#3038). The row would carry an ingested_at
+	// (the transaction start) before that frozen_at, so it would join a
+	// frozen population whose hash never covered it. Nothing was written.
+	// Process retries in a new transaction; ProcessInTx returns it, and the
+	// caller's whole transaction can be retried. A domain writer's handler
+	// answers 409 concurrent_freeze (httpresp.WriteConcurrentFreeze, #3060).
+	ErrConcurrentFreeze = errors.New("ingest: an audit period was frozen while this write's transaction was open; nothing was written, retry")
 )
+
+// MaxFreezeAttempts bounds the retries after ErrConcurrentFreeze, in Process
+// and in the historical import (RetryConcurrentFreeze). Each retry follows a
+// freeze that committed during the previous attempt, so a third in a row is
+// not expected.
+const MaxFreezeAttempts = 3
+
+// RetryConcurrentFreeze runs attempt, numbered from 1, until it returns
+// anything other than ErrConcurrentFreeze or MaxFreezeAttempts have run, and
+// returns the last error. Each attempt must open its own transaction: a new
+// transaction's start, and so its rows' ingested_at, is after the freeze
+// that refused the previous one.
+func RetryConcurrentFreeze(attempt func(n int) error) error {
+	for n := 1; ; n++ {
+		err := attempt(n)
+		if !errors.Is(err, ErrConcurrentFreeze) || n == MaxFreezeAttempts {
+			return err
+		}
+	}
+}
+
+// CheckNoFreezeSinceTxStart returns ErrConcurrentFreeze when a tenant audit
+// period was frozen at or after q's transaction began (#3038). Call it after
+// the tenant evidence-freeze lock is granted, as its own statement.
+//
+// It is sound only under READ COMMITTED: there the statement's snapshot is
+// taken after the lock, so it sees every freeze that committed before the
+// lock was granted. Under REPEATABLE READ or SERIALIZABLE the snapshot is
+// the transaction's first statement's and can miss such a freeze, so any
+// other level fails closed (#3060).
+func CheckNoFreezeSinceTxStart(ctx context.Context, q *dbx.Queries, tenantID pgtype.UUID) error {
+	row, err := q.CountPeriodsFrozenSinceTxStart(ctx, tenantID)
+	if err != nil {
+		return fmt.Errorf("count periods frozen since start: %w", err)
+	}
+	if row.Isolation != "read committed" {
+		return fmt.Errorf("%w: the concurrent-freeze check needs READ COMMITTED, transaction is %s", ErrIsolationLevel, row.Isolation)
+	}
+	if row.FrozenSince > 0 {
+		return ErrConcurrentFreeze
+	}
+	return nil
+}
+
+// ErrIsolationLevel is a write attempted in a transaction above READ
+// COMMITTED, where CheckNoFreezeSinceTxStart cannot see a concurrent freeze
+// (#3060). It is a caller bug and answers 500.
+var ErrIsolationLevel = errors.New("ingest: transaction isolation level not supported")
 
 // DomainWriterPath is the ingestion_path a platform-internal domain writer
 // (change register, incident register, personnel security, access review)
@@ -277,6 +356,11 @@ type Service struct {
 	// ownedKind is the one owner-only kind (OwnedKind) this copy may
 	// write; "" on every Service except the owning handler's (#2873).
 	ownedKind string
+	// importBatch is set only on the copy ForHistoricalImport returns. It
+	// lifts the past observed_at skew limit and stamps the batch on the
+	// record and its audit rows (#1742). No transport handler holds such a
+	// copy: only the admin import endpoint builds one, per request.
+	importBatch *ImportBatch
 	// marshalLedger is the protojson-marshal seam for the bytes that
 	// LAND in the ledger (and feed the canonjson hash). Slice 379
 	// (F-ING-1 closure) split the protojson marshal sites into two
@@ -298,6 +382,13 @@ type Service struct {
 	// resolution between AC-3 (slice-doc typo) and P0-4 (canonical
 	// slice 015 D2 order).
 	marshalLedger func(proto.Message) ([]byte, error)
+	// afterBegin and beforeCommit are test hooks around Process's write
+	// transaction (#3038): afterBegin runs once the transaction is open and
+	// before the freeze lock, beforeCommit once the row is written and the
+	// lock is held. ProcessInTx runs afterBegin(1) in the caller's
+	// transaction (#3060). Both are nil outside tests.
+	afterBegin   func(attempt int)
+	beforeCommit func(attempt int)
 }
 
 // New constructs a Service over the supplied pool and validator. Pass
@@ -388,7 +479,41 @@ func (s *Service) WithClock(clock func() time.Time) *Service {
 func (s *Service) WithPath(path string) *Service {
 	copy := *s
 	copy.path = path
+	// A path tag is never an import (#1742): drop any batch, so the past
+	// skew limit is lifted only on the copy ForHistoricalImport returns.
+	copy.importBatch = nil
 	return &copy
+}
+
+// ForHistoricalImport returns a copy of s for one historical evidence
+// import batch (#1742): ingestion_path "import", the batch in each record's
+// provenance and audit rows, and an observed_at that may lie any distance
+// in the past. The future skew limit still applies. Only the admin import
+// path calls it; connector, push, attest and upload paths never do, so they
+// keep the symmetric MaxObservedAtSkew check.
+func (s *Service) ForHistoricalImport(batch ImportBatch) *Service {
+	copy := *s
+	copy.path = ImportPath
+	b := batch
+	copy.importBatch = &b
+	return &copy
+}
+
+// importBatchID is the batch id for audit rows, or NULL off the import path.
+func (s *Service) importBatchID() pgtype.UUID {
+	if s == nil || s.importBatch == nil {
+		return pgtype.UUID{}
+	}
+	return pgtype.UUID{Bytes: s.importBatch.ID, Valid: true}
+}
+
+// observedAtSkewAllowed reports whether skew (observed_at minus received_at)
+// is inside the window this Service accepts.
+func (s *Service) observedAtSkewAllowed(skew time.Duration) bool {
+	if skew > MaxObservedAtSkew {
+		return false
+	}
+	return s.importBatch != nil || skew >= -MaxObservedAtSkew
 }
 
 // WithOwnedKind returns a copy of s that may write the owner-only kind
@@ -471,13 +596,24 @@ func (s *Service) ProcessWithRecordID(ctx context.Context, rec *evidencev1.Evide
 
 	var newRecord dbx.EvidenceRecord
 	var deduped bool
-	err = pgx.BeginTxFunc(tenantCtx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		if terr := tenancy.ApplyTenant(tenantCtx, tx); terr != nil {
-			return fmt.Errorf("apply tenant: %w", terr)
-		}
-		var perr error
-		newRecord, deduped, perr = s.persist(tenantCtx, tx, p, LedgerOptions{})
-		return perr
+	// #3038: a freeze committed between an attempt's BEGIN and its lock, and
+	// nothing was written. A new transaction's ingested_at is after that
+	// freeze, so the row stays out of its population.
+	err = RetryConcurrentFreeze(func(attempt int) error {
+		return pgx.BeginTxFunc(tenantCtx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			if terr := tenancy.ApplyTenant(tenantCtx, tx); terr != nil {
+				return fmt.Errorf("apply tenant: %w", terr)
+			}
+			if s.afterBegin != nil {
+				s.afterBegin(attempt)
+			}
+			var perr error
+			newRecord, deduped, perr = s.persist(tenantCtx, tx, p, LedgerOptions{})
+			if perr == nil && s.beforeCommit != nil {
+				s.beforeCommit(attempt)
+			}
+			return perr
+		})
 	})
 	if err != nil {
 		return Receipt{}, s.auditPersistFailure(ctx, p, err), err
@@ -508,7 +644,16 @@ type LedgerOptions struct {
 // and writes the record into the caller's transaction instead of its own.
 //
 // tx must already carry the tenant GUC for cred.TenantID, and ctx must
-// carry the same tenant. Audit rows land as follows:
+// carry the same tenant. tx must be READ COMMITTED, the pgx default: the
+// concurrent-freeze check needs a snapshot taken after the freeze lock, and
+// any other level fails the call with ErrIsolationLevel (#3060).
+//
+// When an audit period froze after tx began, ProcessInTx returns
+// ErrConcurrentFreeze and audits rejected_concurrent_freeze. Nothing was
+// written: the caller rolls back, and its handler answers 409
+// concurrent_freeze so the client retries the whole operation.
+//
+// Audit rows land as follows:
 //
 //   - a refusal is audited in its own short transaction, so the
 //     rejected_* row survives the caller rolling back on the returned
@@ -550,6 +695,10 @@ func (s *Service) ProcessInTx(ctx context.Context, tx pgx.Tx, rec *evidencev1.Ev
 	if err != nil {
 		return Receipt{}, decision, err
 	}
+	if s.afterBegin != nil {
+		// The caller's transaction is open; this call is its only attempt.
+		s.afterBegin(1)
+	}
 	newRecord, deduped, err := s.persist(ctx, tx, p, opts)
 	if err != nil {
 		return Receipt{}, s.auditPersistFailure(ctx, p, err), err
@@ -558,7 +707,7 @@ func (s *Service) ProcessInTx(ctx context.Context, tx pgx.Tx, rec *evidencev1.Ev
 	if deduped {
 		decision = DecisionDeduplicated
 	}
-	entry, err := insertAudit(ctx, dbx.New(tx), cred, rec.IdempotencyKey, rec.EvidenceKind, decision, "", newRecord.ID)
+	entry, err := insertAudit(ctx, dbx.New(tx), cred, rec.IdempotencyKey, rec.EvidenceKind, decision, "", newRecord.ID, s.importBatchID())
 	if err != nil {
 		return Receipt{}, DecisionRejectedInternalError, fmt.Errorf("ingest: audit row: %w", err)
 	}
@@ -614,7 +763,7 @@ func (s *Service) prepare(ctx context.Context, rec *evidencev1.EvidenceRecord, c
 	// AC-8: observed_at skew check (replay protection).
 	observed := rec.GetObservedAt().AsTime()
 	skew := observed.Sub(receivedAt)
-	if skew < -MaxObservedAtSkew || skew > MaxObservedAtSkew {
+	if !s.observedAtSkewAllowed(skew) {
 		s.writeAudit(ctx, cred, rec.IdempotencyKey, rec.EvidenceKind, DecisionRejectedObservedAtSkew,
 			fmt.Sprintf("observed_at skew %s > %s", skew, MaxObservedAtSkew), recordID)
 		return nil, DecisionRejectedObservedAtSkew, fmt.Errorf("%w: skew=%s limit=%s", ErrObservedAtSkew, skew, MaxObservedAtSkew)
@@ -795,6 +944,11 @@ func (s *Service) prepare(ctx context.Context, rec *evidencev1.EvidenceRecord, c
 		"endpoint_version": "v1",
 		"schema_version":   rec.SchemaVersion,
 	}
+	if b := s.importBatch; b != nil {
+		provenance["import_batch_id"] = b.ID.String()
+		provenance["import_source"] = b.Source
+		provenance["importer"] = b.Importer
+	}
 	provenanceBytes, _ := json.Marshal(provenance)
 
 	sourceAttribJSON, _ := json.Marshal(map[string]any{
@@ -899,6 +1053,22 @@ func (s *Service) persist(ctx context.Context, tx pgx.Tx, p *prepared, opts Ledg
 		}
 	}
 
+	// #3038: the row's ingested_at is this transaction's start (DEFAULT
+	// now(), the database clock), but it is visible only once the
+	// transaction commits. Hold the tenant's freeze lock in shared mode
+	// until then, so a freeze that has not hashed yet waits for this row.
+	// Then refuse if a freeze already committed after the start: its
+	// frozen_at is later than this row's ingested_at, so its frozen reads
+	// would admit a row its hash never covered. The count is its own
+	// statement so its snapshot is taken after the lock is granted, which
+	// holds under READ COMMITTED only (CheckNoFreezeSinceTxStart, #3060).
+	if err := q.LockTenantEvidenceFreezeShared(ctx, pgUUID(p.cred.TenantID)); err != nil {
+		return dbx.EvidenceRecord{}, false, fmt.Errorf("lock tenant evidence freeze: %w", err)
+	}
+	if err := CheckNoFreezeSinceTxStart(ctx, q, pgUUID(p.cred.TenantID)); err != nil {
+		return dbx.EvidenceRecord{}, false, err
+	}
+
 	observedAtNanos := p.observedAtNanos
 	params := dbx.InsertEvidenceRecordParams{
 		ID:                insertRecordID,
@@ -959,6 +1129,12 @@ func (s *Service) auditPersistFailure(ctx context.Context, p *prepared, err erro
 			"hash mismatch for idempotency_key", p.recordID)
 		return DecisionRejectedIdempotencyMismatch
 	}
+	if errors.Is(err, ErrConcurrentFreeze) {
+		// #3060: a refusal the caller retries, not a server fault.
+		s.writeAudit(ctx, p.cred, p.rec.IdempotencyKey, p.rec.EvidenceKind, DecisionRejectedConcurrentFreeze,
+			"audit period frozen while the write's transaction was open", p.recordID)
+		return DecisionRejectedConcurrentFreeze
+	}
 	s.writeAudit(ctx, p.cred, p.rec.IdempotencyKey, p.rec.EvidenceKind, DecisionRejectedInternalError, err.Error(), p.recordID)
 	return DecisionRejectedInternalError
 }
@@ -1014,7 +1190,7 @@ func (s *Service) writeAudit(ctx context.Context, cred credstore.Credential, ide
 			return terr
 		}
 		var ierr error
-		entry, ierr = insertAudit(tenantCtx, dbx.New(tx), cred, idem, kind, decision, reason, recordID)
+		entry, ierr = insertAudit(tenantCtx, dbx.New(tx), cred, idem, kind, decision, reason, recordID, s.importBatchID())
 		return ierr
 	})
 	if err == nil {
@@ -1026,7 +1202,7 @@ func (s *Service) writeAudit(ctx context.Context, cred credstore.Credential, ide
 // the external audit-sink event for it. The caller emits that event once
 // the row's transaction commits: writeAudit after its own transaction,
 // ProcessInTx through the caller's AuditOutbox (#1933).
-func insertAudit(ctx context.Context, q *dbx.Queries, cred credstore.Credential, idem, kind string, decision Decision, reason string, recordID pgtype.UUID) (unifiedlog.Entry, error) {
+func insertAudit(ctx context.Context, q *dbx.Queries, cred credstore.Credential, idem, kind string, decision Decision, reason string, recordID, importBatchID pgtype.UUID) (unifiedlog.Entry, error) {
 	var idemPtr, kindPtr *string
 	if idem != "" {
 		idemPtr = &idem
@@ -1044,6 +1220,7 @@ func insertAudit(ctx context.Context, q *dbx.Queries, cred credstore.Credential,
 		IdempotencyKey: idemPtr,
 		EvidenceKind:   kindPtr,
 		RecordID:       recordID,
+		ImportBatchID:  importBatchID,
 	}); err != nil {
 		return unifiedlog.Entry{}, err
 	}
@@ -1056,12 +1233,16 @@ func insertAudit(ctx context.Context, q *dbx.Queries, cred credstore.Credential,
 	if recordID.Valid {
 		recordIDStr = uuid.UUID(recordID.Bytes).String()
 	}
-	payload, _ := json.Marshal(map[string]any{
+	fields := map[string]any{
 		"credential_id":   cred.ID,
 		"idempotency_key": idem,
 		"evidence_kind":   kind,
 		"reason_code":     truncate(reason, 1024),
-	})
+	}
+	if importBatchID.Valid {
+		fields["import_batch_id"] = uuid.UUID(importBatchID.Bytes).String()
+	}
+	payload, _ := json.Marshal(fields)
 	return unifiedlog.Entry{
 		OccurredAt:    time.Now().UTC(),
 		ActorID:       cred.ID,
@@ -1181,4 +1362,15 @@ func truncate(s string, n int) string {
 		return s[:n]
 	}
 	return s
+}
+
+// AuditRefusedBatch writes a rejected_validation audit row for every record
+// of a historical-import batch refused as a whole before any record was
+// processed (#1742): a batch with records in a frozen audit period it did
+// not name, for one. Each row carries the batch and reason. Best-effort,
+// like every refusal audit.
+func (s *Service) AuditRefusedBatch(ctx context.Context, recs []*evidencev1.EvidenceRecord, cred credstore.Credential, reason string) {
+	for _, rec := range recs {
+		s.writeAudit(ctx, cred, rec.GetIdempotencyKey(), rec.GetEvidenceKind(), DecisionRejectedValidation, reason, pgtype.UUID{})
+	}
 }

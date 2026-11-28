@@ -21,12 +21,12 @@ INSERT INTO control_evaluations (
     id, tenant_id, control_id, scope_cell_id, eval_run_id,
     evaluated_at, result, freshness_status,
     evidence_count_in_window, last_observed_at, freshness_class, trigger,
-    triggered_by
+    triggered_by, evaluated_as_of
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8,
     $9, $10, $11, $12,
-    sqlc.narg(triggered_by)
+    sqlc.narg(triggered_by), sqlc.narg(evaluated_as_of)
 )
 RETURNING *;
 
@@ -43,6 +43,9 @@ RETURNING *;
 -- a policy acknowledgement names a policy, never a control. A record of such
 -- a kind that IS bound reaches only its own control. internal/evidence/unbound
 -- owns the list; every ledger reader below applies the same rule.
+-- The horizon bounds ingested_at as well as observed_at (#1699, ISC-3): a
+-- replay of T sees only the rows that were in the ledger at T, so a record
+-- backdated to before T but written after it is not counted.
 -- This is a pure SELECT — the engine never mutates the ledger.
 SELECT id, tenant_id, control_id, control_ref, scope_id,
        observed_at, result, freshness_class, hash, payload,
@@ -58,6 +61,7 @@ WHERE evidence_records.tenant_id = sqlc.arg(tenant_id)
                          AND uc.evidence_queries @> jsonb_build_array(
                                jsonb_build_object('evidence_kind', evidence_records.evidence_kind)))))
   AND observed_at <= sqlc.arg(observed_at)
+  AND ingested_at <= sqlc.arg(observed_at)
 ORDER BY observed_at DESC, ingested_at DESC, id DESC;
 
 -- name: ListLatestControlEvaluations :many
@@ -69,6 +73,8 @@ FROM control_evaluations
 WHERE tenant_id = $1
   AND control_id = $2
   AND evaluated_at <= $3
+  -- #3071: a replay of an earlier instant is not the control's state now.
+  AND evaluated_as_of IS NULL
 ORDER BY scope_cell_id, evaluated_at DESC, created_at DESC;
 
 -- name: ListControlEvaluationsForEffectiveness :many
@@ -82,6 +88,7 @@ WHERE tenant_id = $1
   AND control_id = $2
   AND evaluated_at >= $3
   AND evaluated_at <= $4
+  AND evaluated_as_of IS NULL
 ORDER BY evaluated_at DESC;
 
 -- name: ListTenantsWithActiveControls :many
@@ -145,6 +152,7 @@ LEFT JOIN LATERAL (
       AND ce.scope_cell_id = c.scope_cell_id
       AND ce.result <> 'inconclusive'
       AND ce.evaluated_at <= sqlc.arg(as_of)
+      AND ce.evaluated_as_of IS NULL
     ORDER BY ce.evaluated_at DESC
     LIMIT 1
 ) b ON true
@@ -155,6 +163,7 @@ CROSS JOIN LATERAL (
       AND ce.scope_cell_id = c.scope_cell_id
       AND ce.evaluated_at > COALESCE(b.evaluated_at, '-infinity'::timestamptz)
       AND ce.evaluated_at <= sqlc.arg(as_of)
+      AND ce.evaluated_as_of IS NULL
     ORDER BY ce.evaluated_at
     LIMIT 1
 ) s
@@ -168,6 +177,7 @@ LEFT JOIN LATERAL (
       AND ce.scope_cell_id IS NULL
       AND ce.result <> 'inconclusive'
       AND ce.evaluated_at <= sqlc.arg(as_of)
+      AND ce.evaluated_as_of IS NULL
     -- Leading scope_cell_id (constant here) lets the planner read the
     -- index in order: IS NULL does not make it a pathkey constant.
     ORDER BY ce.scope_cell_id, ce.evaluated_at DESC
@@ -180,6 +190,7 @@ CROSS JOIN LATERAL (
       AND ce.scope_cell_id IS NULL
       AND ce.evaluated_at > COALESCE(b.evaluated_at, '-infinity'::timestamptz)
       AND ce.evaluated_at <= sqlc.arg(as_of)
+      AND ce.evaluated_as_of IS NULL
     -- DESC so a backward scan of the index (evaluated_at DESC) serves
     -- the ascending evaluated_at with no sort.
     ORDER BY ce.scope_cell_id DESC, ce.evaluated_at

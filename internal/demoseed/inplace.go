@@ -23,12 +23,14 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mgoodric/security-atlas/internal/api/scfimport"
+	"github.com/mgoodric/security-atlas/internal/audit/period"
 	"github.com/mgoodric/security-atlas/internal/auth/password"
 )
 
@@ -301,9 +303,21 @@ func tenantScopedTables(ctx context.Context, tx pgx.Tx) ([]tenantTable, error) {
 		if isTenantAuditTable(f.name) {
 			continue // M2: audit rows are a trace, never demo rows
 		}
+		if cascadeOwnedTables[f.name] {
+			continue
+		}
 		tables = append(tables, tenantTable{name: f.name, keyExpr: rowKeyExpr(f.pk)})
 	}
 	return tables, nil
+}
+
+// cascadeOwnedTables hold rows that live exactly as long as a parent row and
+// refuse a direct DELETE, so they are neither recorded nor probed: deleting
+// the parent removes them by ON DELETE CASCADE. audit_period_frozen_controls
+// is a frozen period's recorded control set (#3066), written by the seed
+// with each frozen period and removed with it.
+var cascadeOwnedTables = map[string]bool{
+	"audit_period_frozen_controls": true,
 }
 
 // rowKeyExpr builds jsonb_build_object('col', t."col", ...) over the primary
@@ -491,8 +505,8 @@ func deleteRecordedRows(ctx context.Context, tx pgx.Tx, table string, tenantID u
 	if err != nil {
 		return 0, false, fmt.Errorf("demoseed: teardown savepoint: %w", err)
 	}
-	tag, err := sp.Exec(ctx,
-		fmt.Sprintf(`DELETE FROM %s t WHERE t.tenant_id::text = $1 AND to_jsonb(t.*) @> ANY($2::text[]::jsonb[])`,
+	tag, err := execTeardownDelete(ctx, sp, table,
+		fmt.Sprintf(`tenant_id::text = $1 AND to_jsonb(%s.*) @> ANY($2::text[]::jsonb[])`,
 			pgx.Identifier{table}.Sanitize()),
 		tenantID.String(), keys,
 	)
@@ -511,4 +525,40 @@ func deleteRecordedRows(ctx context.Context, tx pgx.Tx, table string, tenantID u
 		return 0, false, fmt.Errorf("demoseed: teardown release savepoint: %w", err)
 	}
 	return tag.RowsAffected(), false, nil
+}
+
+// teardownLockTimeout bounds how long a teardown waits for the SHARE ROW
+// EXCLUSIVE lock that disabling period.FrozenNoDeleteTrigger takes on
+// audit_periods. On a live install a teardown that cannot get it fails with
+// ErrTeardownBusy and can be retried, rather than queueing every tenant's
+// audit_periods writes behind its ALTER (#3089).
+const teardownLockTimeout = 2 * time.Second
+
+// ErrTeardownBusy is returned, wrapped, when a teardown gave up waiting
+// teardownLockTimeout for the audit_periods lock because other sessions
+// were writing to the table. The teardown's transaction is rolled back, so
+// nothing was deleted, and the caller can retry (#3094).
+var ErrTeardownBusy = errors.New("demoseed: audit_periods is busy; retry")
+
+// pgErrLockNotAvailable is the SQLSTATE a statement raises when it gives up
+// waiting lock_timeout for a lock.
+const pgErrLockNotAvailable = "55P03"
+
+// execTeardownDelete runs `DELETE FROM <table> WHERE <where>` on tx. The
+// demo seed writes a frozen period, and since #3081 a trigger refuses to
+// delete one for every role, so when table is audit_periods the DELETE goes
+// through period.OwnerDelete, which disables the trigger for this
+// transaction only. Its lock is held until tx commits, which is why
+// audit_periods sits as late in teardownTables as its foreign keys allow.
+// A lock wait that runs out is returned wrapping ErrTeardownBusy.
+func execTeardownDelete(ctx context.Context, tx pgx.Tx, table, where string, args ...any) (pgconn.CommandTag, error) {
+	if table != "audit_periods" {
+		return tx.Exec(ctx, fmt.Sprintf(`DELETE FROM %s WHERE `, pgx.Identifier{table}.Sanitize())+where, args...)
+	}
+	tag, err := period.OwnerDelete(ctx, tx, teardownLockTimeout, where, args...)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == pgErrLockNotAvailable {
+		return tag, fmt.Errorf("%w: %w", ErrTeardownBusy, err)
+	}
+	return tag, err
 }

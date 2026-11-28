@@ -357,6 +357,18 @@ func writeAuditPeriodsAndSamples(ctx context.Context, tx pgx.Tx, fs *fixtureSet)
 		if err != nil {
 			return 0, 0, 0, 0, fmt.Errorf("demoseed: insert audit_period %s: %w", ap.Name, err)
 		}
+		// #3066: a frozen period carries its recorded control set, in
+		// the same transaction (a deferred check refuses the commit
+		// otherwise). The seed inserts frozen rows directly instead of
+		// calling Freeze, so it records the catalog itself.
+		if ap.Frozen {
+			if _, err := tx.Exec(ctx,
+				`SELECT audit_period_record_catalog_controls($1, $2, 'seed')`,
+				fs.tenant.ID, ap.ID,
+			); err != nil {
+				return 0, 0, 0, 0, fmt.Errorf("demoseed: record frozen controls %s: %w", ap.Name, err)
+			}
+		}
 		apCount++
 
 		// Each audit period gets one population + one sample drawn
@@ -371,17 +383,22 @@ func writeAuditPeriodsAndSamples(ctx context.Context, tx pgx.Tx, fs *fixtureSet)
 			 (id, tenant_id, control_id, scope_predicate, time_window_start,
 			  time_window_end, frozen_at, audit_period_id, created_by, row_count)
 			 VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10)`,
-			popID, fs.tenant.ID, fs.controls[i%len(fs.controls)].ID,
+			popID, fs.tenant.ID, ap.ControlID,
 			`{"op":"true"}`,
 			ap.PeriodStart, ap.PeriodEnd,
 			ap.FrozenAt, ap.ID, fs.user.Email,
-			samplesPerPeriod,
+			ap.RowCount,
 		)
 		if err != nil {
 			return 0, 0, 0, 0, fmt.Errorf("demoseed: insert population: %w", err)
 		}
 		popCount++
 
+		// A window that opens at or after now has no records yet
+		// (#3047), so there is nothing to sample.
+		if len(ap.WindowEvidenceIDs) == 0 {
+			continue
+		}
 		sampleID := uuid.New()
 		_, err = tx.Exec(ctx,
 			`INSERT INTO samples
@@ -404,9 +421,9 @@ func writeAuditPeriodsAndSamples(ctx context.Context, tx pgx.Tx, fs *fixtureSet)
 	return apCount, popCount, sampleCount, sampleEvidenceCount, nil
 }
 
-// writeEvidence inserts every evidence_record fixture + emits a small
-// number of sample_evidence rows linking the first samplesPerPeriod
-// evidence rows to each audit period's sample.
+// writeEvidence inserts every evidence_record fixture + emits the
+// sample_evidence rows linking each audit period's sample to the
+// records seeded in that period's window.
 //
 // Returns the evidence row count + the distinct list of evidence
 // kinds used (for D3 / Result.EvidenceKindsUsed).
@@ -438,6 +455,10 @@ func writeEvidence(ctx context.Context, tx pgx.Tx, fs *fixtureSet) (int, []strin
 		// control_ref is a NOT NULL text column (slice 014's
 		// connector-driven evidence path). Use the control's UUID
 		// string as the reference token.
+		// ingested_at is the observation time (capped at now): the demo
+		// tells a year of history, and its frozen audit periods hold only
+		// what was in the ledger at their frozen_at (#1699). With now()
+		// every record would post-date every freeze.
 		_, err = tx.Exec(ctx,
 			`INSERT INTO evidence_records
 			 (id, tenant_id, control_id, control_ref, scope_id,
@@ -445,7 +466,7 @@ func writeEvidence(ctx context.Context, tx pgx.Tx, fs *fixtureSet) (int, []strin
 			  provenance, result, payload, hash, freshness_class,
 			  evidence_kind, schema_version, ingestion_path)
 			 VALUES ($1, $2, $3, $4, NULL,
-			         $5, now(),
+			         $5, LEAST(now(), $5),
 			         $6::jsonb, $7::evidence_result, $8::jsonb, $9, $10::evidence_freshness_class,
 			         $11, $12, 'push')`,
 			e.ID, fs.tenant.ID, e.ControlID, e.ControlID.String(),
@@ -459,28 +480,24 @@ func writeEvidence(ctx context.Context, tx pgx.Tx, fs *fixtureSet) (int, []strin
 		kindsSet[e.EvidenceKind] = struct{}{}
 	}
 
-	// Attach a few evidence rows to each sample (sample_evidence).
-	// The PK is (sample_id, evidence_record_id) so ordinal is a
+	// Attach each sample to its own period's window records
+	// (sample_evidence), so a sample holds members of its population
+	// (#3047). The PK is (sample_id, evidence_record_id) so ordinal is a
 	// position-within-sample integer starting at 0.
-	evidenceIdx := 0
 	for i := range fs.auditPeriods {
 		ap := &fs.auditPeriods[i]
 		for _, sampleID := range ap.SampleEvidenceIDs {
-			for j := 0; j < samplesPerPeriod; j++ {
-				if evidenceIdx >= len(fs.evidence) {
-					break
-				}
+			for j, evidenceID := range ap.WindowEvidenceIDs {
 				_, err := tx.Exec(ctx,
 					`INSERT INTO sample_evidence
 					 (tenant_id, sample_id, evidence_record_id, ordinal)
 					 VALUES ($1, $2, $3, $4)
 					 ON CONFLICT DO NOTHING`,
-					fs.tenant.ID, sampleID, fs.evidence[evidenceIdx].ID, j,
+					fs.tenant.ID, sampleID, evidenceID, j,
 				)
 				if err != nil {
 					return 0, nil, fmt.Errorf("demoseed: insert sample_evidence: %w", err)
 				}
-				evidenceIdx++
 			}
 		}
 	}
@@ -512,7 +529,10 @@ func writeWalkthroughs(ctx context.Context, tx pgx.Tx, fs *fixtureSet) (int, err
 }
 
 // writeExceptions inserts the exception rows + a matching
-// exception_audit_log row per state transition.
+// exception_audit_log row per state transition the row's stamps record
+// (#3056): requested, then approved, activated and expired as far as the
+// row got. A denied demo row records no denier, so it carries only its
+// request.
 func writeExceptions(ctx context.Context, tx pgx.Tx, fs *fixtureSet) (int, error) {
 	for _, e := range fs.exceptions {
 		_, err := tx.Exec(ctx,
@@ -520,22 +540,72 @@ func writeExceptions(ctx context.Context, tx pgx.Tx, fs *fixtureSet) (int, error
 			 (id, tenant_id, control_id, scope_cell_predicate, justification,
 			  compensating_controls, requested_by, requested_at,
 			  approved_by, approved_at, activated_by, activated_at,
-			  effective_from, expires_at, status)
+			  effective_from, expires_at, expired_at, status)
 			 VALUES ($1, $2, $3, $4::jsonb, $5,
 			         $6, $7, $8,
 			         $9, $10, $11, $12,
-			         $13, $14, $15)`,
+			         $13, $14, $15, $16)`,
 			e.ID, fs.tenant.ID, e.ControlID,
 			`{"op":"true"}`, e.Justification,
 			e.CompensatingCtrls, e.RequestedBy, e.RequestedAt,
 			e.ApprovedBy, e.ApprovedAt, e.ActivatedBy, e.ActivatedAt,
-			e.EffectiveFrom, e.ExpiresAt, e.Status,
+			e.EffectiveFrom, e.ExpiresAt, e.ExpiredAt, e.Status,
 		)
 		if err != nil {
 			return 0, fmt.Errorf("demoseed: insert exception: %w", err)
 		}
+		for _, a := range exceptionAuditTrail(e) {
+			if _, err := tx.Exec(ctx,
+				`INSERT INTO exception_audit_log
+				 (id, tenant_id, exception_id, action, actor, from_state, to_state, occurred_at)
+				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+				uuid.New(), fs.tenant.ID, e.ID, a.action, a.actor, a.fromState, a.toState, a.at,
+			); err != nil {
+				return 0, fmt.Errorf("demoseed: insert exception audit row: %w", err)
+			}
+		}
 	}
 	return len(fs.exceptions), nil
+}
+
+// exceptionAuditEntry is one exception_audit_log row of a demo exception.
+type exceptionAuditEntry struct {
+	action    string
+	actor     string
+	fromState *string
+	toState   string
+	at        time.Time
+}
+
+// exceptionAuditSystemActor is internal/exception.SystemActor, the actor
+// the expiry sweep writes.
+const exceptionAuditSystemActor = "system:exception-expiry"
+
+// exceptionAuditTrail is the audit trail the lifecycle would have written
+// for e: one entry per transition whose stamp e carries, in order.
+func exceptionAuditTrail(e exceptionFixture) []exceptionAuditEntry {
+	from := func(s string) *string { return &s }
+	out := []exceptionAuditEntry{{
+		action: "requested", actor: e.RequestedBy, toState: "requested", at: e.RequestedAt,
+	}}
+	if e.ApprovedAt == nil || e.ApprovedBy == nil {
+		return out
+	}
+	out = append(out, exceptionAuditEntry{
+		action: "approved", actor: *e.ApprovedBy, fromState: from("requested"), toState: "approved", at: *e.ApprovedAt,
+	})
+	if e.ActivatedAt == nil || e.ActivatedBy == nil {
+		return out
+	}
+	out = append(out, exceptionAuditEntry{
+		action: "activated", actor: *e.ActivatedBy, fromState: from("approved"), toState: "active", at: *e.ActivatedAt,
+	})
+	if e.ExpiredAt == nil {
+		return out
+	}
+	return append(out, exceptionAuditEntry{
+		action: "expired", actor: exceptionAuditSystemActor, fromState: from("active"), toState: "expired", at: *e.ExpiredAt,
+	})
 }
 
 // writeBoardReports inserts board_briefs + board_packs.
@@ -654,12 +724,16 @@ type demoSCFAnchor struct {
 	Title  string
 }
 
-// DemoSCFRelease is the SCF release the demoSCFAnchors codes are drawn
-// from. The spine adopts global anchors from this release, or from the
-// current one while it is not loaded (#1772); every code below is in SCF
-// 2026.3 (the release pinned in
-// internal/api/scfseed/testdata/scf-pin.json).
-const DemoSCFRelease = "2026.3"
+// DemoSCFRelease is the SCF release the spine adopts global anchors from
+// (#1772): the label of the sample catalog the bootstrap imports
+// (migrations/fixtures/scf-sample.json), "test-" + the real SCF release it
+// was regenerated from, as the other stock content pins it (#1773). Every
+// code below is in that real release, SCF 2026.3 (the release pinned in
+// internal/api/scfseed/testdata/scf-pin.json); a code the 77-row sample
+// lacks is synthesized. When this release is not loaded, nothing is
+// adopted: the spine synthesizes every anchor, never binding a code in
+// whatever release is current (#1774).
+const DemoSCFRelease = "test-2026.3"
 
 // demoSCFAnchors is the fixed thin-slice SCF anchor set the self-contained
 // spine branch synthesizes. The codes/families are drawn verbatim from the
@@ -694,10 +768,10 @@ var demoSCFAnchors = []demoSCFAnchor{
 // (tenant_id IS NULL framework_versions + scf_anchors) is NOT loaded — that
 // is the state of the CI integration DB and of a fresh self-host before any
 // catalog import. So the seed is SELF-CONTAINED: it builds the whole spine on
-// a tenant-scoped demo framework_version. When an SCF release is loaded,
-// the seed ADOPTS its real anchors: the release the slice declares
-// (scfRelease, DemoSCFRelease outside tests), else the current one, and
-// every code resolves in that one release (#1772). It never duplicates
+// a tenant-scoped demo framework_version. When the release the slice
+// declares (scfRelease, DemoSCFRelease outside tests) is loaded, the seed
+// ADOPTS its real anchors, and every code resolves in that one release
+// (#1772); it never adopts from another release (#1774). It never duplicates
 // them; the demo requirements + edges
 // still hang off the tenant-scoped demo framework_version, so the global
 // catalog is never mutated (AC-4 / invariant #6). See
@@ -757,17 +831,16 @@ func writeFrameworkPostureSpine(ctx context.Context, tx pgx.Tx, fs *fixtureSet, 
 	// 2. For each anchor in the thin SCF slice: resolve the real global
 	//    anchor in one SCF release (ADOPT), else synthesize a tenant-scoped
 	//    demo anchor on the demo framework_version (SELF-CONTAINED). The
-	//    release is the one the slice declares (scfRelease) when it is
-	//    loaded, else the current one (the #1771 D5 fallback; #1774 makes
-	//    it strict); with no current release, every anchor is synthesized.
-	//    Every code resolves in that one release (#1772). Build a
-	//    requirement + a STRM edge per anchor.
+	//    release is the one the slice declares (scfRelease); when it is not
+	//    loaded, every anchor is synthesized (#1774: never the current
+	//    release instead). Every code resolves in that one release (#1772).
+	//    Build a requirement + a STRM edge per anchor.
 	q := dbx.New(tx)
-	rel, relErr := scfrelease.Lookup(ctx, q, scfRelease)
-	if errors.Is(relErr, scfrelease.ErrUnknownRelease) {
-		rel, relErr = scfrelease.Lookup(ctx, q, "")
+	if scfRelease == "" {
+		return 0, 0, 0, fmt.Errorf("demoseed: spine: %w", scfrelease.ErrReleaseRequired)
 	}
-	if relErr != nil && !errors.Is(relErr, scfrelease.ErrNoCurrentRelease) {
+	rel, relErr := scfrelease.Lookup(ctx, q, scfRelease)
+	if relErr != nil && !errors.Is(relErr, scfrelease.ErrUnknownRelease) {
 		return 0, 0, 0, fmt.Errorf("demoseed: spine look up SCF release %s: %w", scfRelease, relErr)
 	}
 	reqCount := 0

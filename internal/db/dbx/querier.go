@@ -139,7 +139,7 @@ type Querier interface {
 	// query set never silently changes what the board reports.
 	//
 	// Three numbers, and only three (decisions log D1):
-	//   active_count             exceptions in force right now (status='active').
+	//   active_count             exceptions whose status was 'active' at as_of.
 	//   past_due_count           of those, the ones already past their own
 	//                            expires_at — a waiver outliving its sunset date.
 	//   oldest_active_started_at when the longest-standing active waiver began
@@ -156,6 +156,22 @@ type Querier interface {
 	// aggregate, so it can never inflate a board-facing count (invariant #6).
 	// The COALESCE start chain mirrors the lifecycle: effective_from is set at
 	// activation, approved_at at approval, requested_at always.
+	//
+	// As-of (#3057): "status was 'active' at as_of" is rebuilt from the lifecycle
+	// stamps, not read from the current status column, so a past as_of does not
+	// get today's numbers. The way into 'active' stamps activated_at
+	// (ActivateException) and each way out stamps revoked_at (RevokeException)
+	// or expired_at (ExpireActiveExceptionsBefore). Activated by as_of, not
+	// revoked by as_of and not expired by as_of is therefore status = 'active'
+	// at as_of; at as_of = now it is today's status = 'active' set, which is
+	// what the only caller passes (generator.go, decisions log D2).
+	//
+	// It deliberately does NOT apply the [effective_from, expires_at) window that
+	// the evaluator and oscal/excepted.go apply over ListExceptionsByControlAsOf.
+	// That window answers "did the waiver suppress evaluation at t"; this
+	// aggregate reports lifecycle status. Under the window past_due_count would
+	// always be 0, and a waiver activated with a future effective_from would
+	// leave active_count, changing today's brief.
 	BoardBriefExceptionAggregate(ctx context.Context, arg BoardBriefExceptionAggregateParams) (BoardBriefExceptionAggregateRow, error)
 	// #2406: copy the tenant's target on the source version to the destination
 	// version, only when the destination has none. No row back means nothing
@@ -196,6 +212,11 @@ type Querier interface {
 	// the shipped manifest, so nothing is held back any more. The row named an
 	// earlier shipped manifest; without this it would be listed for good.
 	ClearStockControlHoldback(ctx context.Context, arg ClearStockControlHoldbackParams) error
+	// #3000 — every published synced row of this source whose page the run
+	// did not carry unreadable (it was readable, or absent) loses any
+	// unreadable state an earlier run recorded. Rows not marked are left
+	// alone, so updated_at moves only on a change.
+	ClearSyncedPoliciesUnreadable(ctx context.Context, arg ClearSyncedPoliciesUnreadableParams) error
 	// #2851 — the page's body matches the synced version again: the drift
 	// recorded on the row is cleared.
 	ClearSyncedPolicyDrift(ctx context.Context, arg ClearSyncedPolicyDriftParams) (Policy, error)
@@ -274,6 +295,20 @@ type Querier interface {
 	// The mappings scoped to one OIDC config: the rows deleting it removes.
 	CountGroupRoleMappingsForConfig(ctx context.Context, arg CountGroupRoleMappingsForConfigParams) (int64, error)
 	CountOpenPersonnelChecklistItems(ctx context.Context, arg CountOpenPersonnelChecklistItemsParams) (int64, error)
+	// #1742: the tenant's periods frozen at or after this transaction began.
+	// An import's rows carry ingested_at = its transaction start, so a freeze
+	// that committed after that start but before the import took
+	// LockTenantEvidenceFreeze would admit them to its frozen population
+	// without having hashed them. The import refuses (and retries) when this
+	// is non-zero.
+	//
+	// #3060: the check is sound only under READ COMMITTED, where this
+	// statement takes a fresh snapshot after the lock is granted. Under
+	// REPEATABLE READ or SERIALIZABLE the snapshot is the transaction's first
+	// statement's, which can predate a freeze that committed before the lock,
+	// so the count would read zero. isolation is returned so the caller fails
+	// closed on any other level.
+	CountPeriodsFrozenSinceTxStart(ctx context.Context, tenantID pgtype.UUID) (CountPeriodsFrozenSinceTxStartRow, error)
 	CountPersonnelChecklistsForTenant(ctx context.Context, tenantID pgtype.UUID) (int64, error)
 	// Dedup probe for SurfaceOverdueOffboarding: has this recipient already been
 	// notified about this overdue checklist? The notification row itself is the
@@ -283,7 +318,10 @@ type Querier interface {
 	// AC-1 + AC-5: count evidence records that match the population's filter.
 	// AC-5 forward-compat: `observed_at <= COALESCE(frozen_at, 'infinity')`
 	// is a no-op until slice 028 sets frozen_at. The COALESCE-to-infinity is
-	// the explicit "no horizon" semantic.
+	// the explicit "no horizon" semantic. frozen_at bounds ingested_at as well
+	// (#1699): a record written after the freeze with a backdated observed_at
+	// never joins the frozen population. amended_ids adds the records a freeze
+	// revision put in the period's population (#1742); empty for none.
 	//
 	// Scope predicate filtering happens AFTER this count -- the application
 	// evaluates the JSON-AST against scope cells in memory and intersects with
@@ -532,6 +570,8 @@ type Querier interface {
 	// / idp_subject are left empty here (SCIM is push-from-IdP, not OIDC login);
 	// email is the join key with a later OIDC sign-in.
 	CreateSCIMUser(ctx context.Context, arg CreateSCIMUserParams) (User, error)
+	// #1742: freeze_revision is the revision of the frozen period the
+	// population drew from (GetPopulationFreezeRevision), NULL otherwise.
 	CreateSample(ctx context.Context, arg CreateSampleParams) (Sample, error)
 	// Insert a scope cell. dimensions_hash is the application-computed canonical
 	// hash; the UNIQUE (tenant_id, dimensions_hash) constraint rejects duplicates.
@@ -582,6 +622,10 @@ type Querier interface {
 	// slice 036 store does the same re-compute; both writes use the same
 	// hash so verification is symmetric).
 	CreateWalkthroughAttachment(ctx context.Context, arg CreateWalkthroughAttachmentParams) (WalkthroughAttachment, error)
+	// #1742: the database's current time (clock_timestamp, not the transaction
+	// start), which Freeze stamps as frozen_at once it holds
+	// LockTenantEvidenceFreeze, so frozen_at and ingested_at share one clock.
+	DBClockNow(ctx context.Context) (pgtype.Timestamptz, error)
 	// Transition: active -> inactive. Stops new firings; historical meta-risks
 	// are untouched. activated_by / activated_at are intentionally PRESERVED
 	// (not cleared) so the activation-coherent CHECK still holds for an
@@ -1041,6 +1085,9 @@ type Querier interface {
 	// Row-lock one queue entry inside the approve/reject tx. Returns ErrNoRows for
 	// an unknown id.
 	GetFrameworkVersionMigrationForUpdate(ctx context.Context, id pgtype.UUID) (FrameworkVersionMigration, error)
+	// #3066: the control set recorded for a frozen period. No row means the
+	// period cannot be replayed (period.ErrNoControlSnapshot).
+	GetFrozenControlIDs(ctx context.Context, arg GetFrozenControlIDsParams) ([]pgtype.UUID, error)
 	// Look up one edge by (requirement, anchor). Returns ErrNoRows when the
 	// edge doesn't exist yet. Importer calls this first to classify
 	// Created/Updated/Unchanged.
@@ -1135,6 +1182,11 @@ type Querier interface {
 	// same query and holds the lock only for its own short read transaction.
 	GetPolicyForAcknowledge(ctx context.Context, arg GetPolicyForAcknowledgeParams) (Policy, error)
 	GetPopulationByID(ctx context.Context, arg GetPopulationByIDParams) (Population, error)
+	// #1742: the period a population is attached to, its status, and its
+	// latest freeze revision (1 for the original freeze), recorded on each
+	// sample drawn from it. No row when the population has no period; the
+	// revision means nothing while the status is open.
+	GetPopulationFreezeRevision(ctx context.Context, arg GetPopulationFreezeRevisionParams) (GetPopulationFreezeRevisionRow, error)
 	// ===== slice 599: resolved-chain provenance read =====
 	// Read the resolved-chain provenance for one imported PROFILE baseline. The
 	// chain (the ordered {role, sha256, bytes} array slice 578 records) plus
@@ -1205,6 +1257,10 @@ type Querier interface {
 	GetSCIMUserByEmail(ctx context.Context, arg GetSCIMUserByEmailParams) (User, error)
 	// Lookup a SCIM-provisioned user by the IdP's externalId within the tenant.
 	GetSCIMUserByExternalID(ctx context.Context, arg GetSCIMUserByExternalIDParams) (User, error)
+	// #1742: the admin's reason for the freeze revision a sample was drawn
+	// from, when that revision is an import amendment (revision >= 2). No row
+	// otherwise.
+	GetSampleAmendReason(ctx context.Context, arg GetSampleAmendReasonParams) (string, error)
 	GetSampleByID(ctx context.Context, arg GetSampleByIDParams) (Sample, error)
 	// #2157: the audit period a sample belongs to, through its population. The
 	// authz hydrator puts it on input.resource.attrs.audit_period_id so the
@@ -1333,6 +1389,9 @@ type Querier interface {
 	InsertAPIKey(ctx context.Context, arg InsertAPIKeyParams) (ApiKey, error)
 	// Save an answer to the canonical library, keyed on SCF anchor.
 	InsertAnswerLibraryEntry(ctx context.Context, arg InsertAnswerLibraryEntryParams) (AnswerLibrary, error)
+	// #1742: append freeze revision N (N >= 2) of a frozen period. The original
+	// freeze (revision 1) stays on the audit_periods row and is never rewritten.
+	InsertAuditPeriodFreezeRevision(ctx context.Context, arg InsertAuditPeriodFreezeRevisionParams) (AuditPeriodFreezeRevision, error)
 	// Slice 031: monthly board brief pinned-snapshot queries.
 	//
 	// The board brief is an append-only frozen snapshot (canvas §7.5). These
@@ -1426,6 +1485,9 @@ type Querier interface {
 	//
 	// Slice 180: explicit `subject_module='core'` (column defaults to 'core' at
 	// the DB layer; explicit-is-clearer per AC-5).
+	//
+	// #1742: import_batch_id ties a historical-import attempt to its batch;
+	// NULL on every other ingestion path.
 	InsertEvidenceAuditEntry(ctx context.Context, arg InsertEvidenceAuditEntryParams) (EvidenceAuditLog, error)
 	// Insert a new schema row. The caller (slice 014 registry service) parses
 	// semver into major/minor/patch and supplies all three; the DB CHECK
@@ -1468,6 +1530,9 @@ type Querier interface {
 	// (from_version_id, to_version_id, requirement_code, match_kind) constraint —
 	// ON CONFLICT DO NOTHING leaves a previously-decided row untouched.
 	InsertFrameworkVersionMigration(ctx context.Context, arg InsertFrameworkVersionMigrationParams) (FrameworkVersionMigration, error)
+	// #3066: record the control set a freeze hashed, in the freeze's own
+	// transaction. Write-once (trigger audit_period_frozen_controls_immutable).
+	InsertFrozenControls(ctx context.Context, arg InsertFrozenControlsParams) error
 	InsertFwToScfEdge(ctx context.Context, arg InsertFwToScfEdgeParams) (FwToScfEdge, error)
 	// Append the immutable audit row for a tier transition (threat-model R /
 	// P0-483-4). Written in the SAME transaction as SetFwToScfEdgeTier.
@@ -2031,6 +2096,10 @@ type Querier interface {
 	// tenant themes alphabetically. Used by slice 053's "available themes for
 	// this tenant" picker.
 	ListAllVisibleThemes(ctx context.Context, tenantID pgtype.UUID) ([]OrgTheme, error)
+	// #1742: the evidence records freeze revisions 2..max_revision added to a
+	// frozen period's population. Pass max_revision = 2147483647 for the latest
+	// revision. Sorted, so the result feeds the ADR 0003 hash directly.
+	ListAmendedEvidenceIDsForPeriod(ctx context.Context, arg ListAmendedEvidenceIDsForPeriodParams) ([]pgtype.UUID, error)
 	// Slice 008: UCF graph traversal queries.
 	//
 	// All traversals go through the SCF anchor spine (constitutional invariant 1
@@ -2090,6 +2159,8 @@ type Querier interface {
 	// operator and includes the full audit-note record (the visibility
 	// model is an in-product UI concern, not an export-time redaction).
 	ListAuditNotesForPeriod(ctx context.Context, arg ListAuditNotesForPeriodParams) ([]ListAuditNotesForPeriodRow, error)
+	// #1742: every revision after the original freeze, oldest first.
+	ListAuditPeriodFreezeRevisions(ctx context.Context, arg ListAuditPeriodFreezeRevisionsParams) ([]AuditPeriodFreezeRevision, error)
 	// Used by the audit-trail re-audit flow and by the integration test
 	// (verifies that period_created + period_frozen rows landed).
 	ListAuditPeriodLog(ctx context.Context, arg ListAuditPeriodLogParams) ([]AuditPeriodAuditLog, error)
@@ -2274,7 +2345,9 @@ type Querier interface {
 	// Hash-input ingredient #2 (ADR 0003): the sorted UUIDs of controls in the
 	// tenant's catalog. v1 takes the full tenant catalog; a future slice may
 	// narrow to controls satisfied by the period's framework_version_id once
-	// canvas §8 audit-scope-narrowing lands.
+	// canvas §8 audit-scope-narrowing lands. Only Freeze reads it: the list is
+	// recorded in audit_period_frozen_controls and every replay reads that
+	// (#3066), never the live catalog.
 	ListControlIDsForPeriodHash(ctx context.Context, tenantID pgtype.UUID) ([]pgtype.UUID, error)
 	// Newest first. Includes superseded rows so callers see the supersession chain.
 	ListControlVersionsByBundle(ctx context.Context, arg ListControlVersionsByBundleParams) ([]ListControlVersionsByBundleRow, error)
@@ -2433,6 +2506,9 @@ type Querier interface {
 	// a policy acknowledgement names a policy, never a control. A record of such
 	// a kind that IS bound reaches only its own control. internal/evidence/unbound
 	// owns the list; every ledger reader below applies the same rule.
+	// The horizon bounds ingested_at as well as observed_at (#1699, ISC-3): a
+	// replay of T sees only the rows that were in the ledger at T, so a record
+	// backdated to before T but written after it is not counted.
 	// This is a pure SELECT — the engine never mutates the ledger.
 	ListEvidenceForControlAsOf(ctx context.Context, arg ListEvidenceForControlAsOfParams) ([]ListEvidenceForControlAsOfRow, error)
 	// Slice 064 — control-detail backend read endpoints.
@@ -2483,7 +2559,9 @@ type Querier interface {
 	// period is still 'open', in which case the caller passes NULL and the
 	// COALESCE-to-infinity short-circuits to live state). Ordered by
 	// observed_at DESC so the caller can pick the most-recent record as the
-	// pass/fail-driving observation.
+	// pass/fail-driving observation. The horizon bounds ingested_at too (#1699).
+	// amended_ids adds the records a freeze revision put in the frozen
+	// population (#1742); pass an empty array for none.
 	// #2817: plus the tenant's unbound records of a kind in unbound_kinds that
 	// the control's evidence_queries declare (internal/evidence/unbound).
 	// The freeze hash (ADR 0003) is tenant-wide, not per control, so this leg
@@ -2496,7 +2574,10 @@ type Querier interface {
 	ListEvidenceFreshness(ctx context.Context, tenantID pgtype.UUID) ([]EvidenceFreshness, error)
 	// Hash-input ingredient #1 (ADR 0003): the sorted UUIDs of evidence records
 	// visible at the period's horizon. The frozen-at filter is parameterized so
-	// a verifier can replay the hash for any horizon.
+	// a verifier can replay the hash for any horizon. The horizon bounds
+	// ingested_at as well as observed_at (#1699): a record written after the
+	// freeze with a backdated observed_at is not in the frozen population, so it
+	// can neither join the period's evidence nor change a replay of frozen_hash.
 	// Returns evidence_records.id only; the order is ASC by id so the SHA-256
 	// input is canonical without an extra sort pass in Go.
 	ListEvidenceIDsForPeriodHash(ctx context.Context, arg ListEvidenceIDsForPeriodHashParams) ([]pgtype.UUID, error)
@@ -2564,7 +2645,11 @@ type Querier interface {
 	// never a post-freeze (live) record (P0-749-1). The COALESCE-to-infinity on a
 	// NULL horizon mirrors the slice-026/028 frozen-sample read path: an open period
 	// (frozen_at NULL) falls through to live state, but the slice-749 surface only
-	// summarizes FROZEN periods, so in practice the horizon is always set.
+	// summarizes FROZEN periods, so in practice the horizon is always set. The
+	// horizon bounds ingested_at too (#1699): a record written after the freeze
+	// with a backdated observed_at is not in the frozen population. amended_ids
+	// adds the records a later freeze revision put in the population (#1742);
+	// pass an empty array for the original freeze.
 	ListEvidenceRecordsByControlBeforeHorizon(ctx context.Context, arg ListEvidenceRecordsByControlBeforeHorizonParams) ([]EvidenceRecord, error)
 	// #2973: the instant each kind routed after the first cutover started
 	// routing (migration 20261304000000). routed.KindsAsOf pins a read anchored
@@ -2578,6 +2663,8 @@ type Querier interface {
 	// the dashboard's control_excepted_now.
 	// An excepted cell is never a finding: the export links it to the
 	// exception that accepted the risk instead.
+	// #3056: evaluated_as_of is the instant a replay row judged; the export
+	// names the exception in force then, not at evaluated_at.
 	ListExceptedEvaluationsAsOf(ctx context.Context, arg ListExceptedEvaluationsAsOfParams) ([]ListExceptedEvaluationsAsOfRow, error)
 	ListExceptionAuditLog(ctx context.Context, arg ListExceptionAuditLogParams) ([]ExceptionAuditLog, error)
 	// Returns every exception for the tenant, newest first. The handler applies
@@ -2589,6 +2676,14 @@ type Querier interface {
 	// evaluation engine (slice 020/012) intersects scope_cell_predicate with
 	// the cell under evaluation.
 	ListExceptionsByControl(ctx context.Context, arg ListExceptionsByControlParams) ([]Exception, error)
+	// #3037: the control's exceptions as they stood at a past instant, for a
+	// replay of that instant. Activated by then and not revoked by then; the
+	// evaluator applies the [effective_from, expires_at) window itself, so an
+	// exception expired since is still in force at an instant before its
+	// expires_at. This reconstruction holds because effective_from and
+	// expires_at never change after activation (#2526); oscal/excepted.go's
+	// inForceAt applies the same rule.
+	ListExceptionsByControlAsOf(ctx context.Context, arg ListExceptionsByControlAsOfParams) ([]Exception, error)
 	// ===== #1792: excluded requirements -> SSP not-applicable entries =====
 	// The requirements excluded in the framework-scope revision that was in
 	// force for a framework version at the audit period's frozen_at. The
@@ -2615,6 +2710,9 @@ type Querier interface {
 	// control's applicability_expr resolves to at that moment, so a cell that
 	// stopped applying has no row in it, and its older failing row is not a
 	// finding.
+	//
+	// #3087: evaluated_as_of is the instant a replay row judged; the POA&M
+	// item carries it, and its due date counts from it.
 	//
 	// A failing control evaluation IS a finding for v1 — there is no separate
 	// findings table. See docs/audit-log/030-oscal-ssp-poam-export-decisions.md.
@@ -2935,6 +3033,10 @@ type Querier interface {
 	// period. The authz hydrator tests an evidence record (or a control and
 	// scope cell) against each one to find the periods it belongs to.
 	ListPeriodPopulationsForControl(ctx context.Context, arg ListPeriodPopulationsForControlParams) ([]Population, error)
+	// #1742: the frozen periods a freeze revision added evidence record
+	// evidence_record_id to. The auditor authz hydrator reads it: such a record
+	// is in the period's population although it was ingested after the freeze.
+	ListPeriodsAmendedWithEvidence(ctx context.Context, arg ListPeriodsAmendedWithEvidenceParams) ([]pgtype.UUID, error)
 	ListPersonnelChecklistItems(ctx context.Context, arg ListPersonnelChecklistItemsParams) ([]PersonnelSecurityChecklistItem, error)
 	// OE-663: the checklist-index read behind GET /v1/personnel-security/
 	// checklists. Optional filters compose via the sqlc.narg NULL-collapse
@@ -3594,6 +3696,9 @@ type Querier interface {
 	// row is how the handler knows the window held more and sets `truncated`,
 	// rather than dropping actors silently.
 	ListUnifiedAuditMachineActors(ctx context.Context, arg ListUnifiedAuditMachineActorsParams) ([]string, error)
+	// #3000 — the published synced policies whose page the latest sync run
+	// carried as unreadable, for GET /v1/needs-attention.
+	ListUnreadableSyncedPolicies(ctx context.Context, tenantID pgtype.UUID) ([]ListUnreadableSyncedPoliciesRow, error)
 	// The tested-under references ListAuditedUnderGaps cannot resolve (#2324):
 	// the system names no global framework with a current version, or the id
 	// names no requirement in that version. Typos and withdrawn codes land
@@ -3685,6 +3790,11 @@ type Querier interface {
 	// hashtext maps the hex key into it, and a hash collision only
 	// over-serializes, never under-.
 	LockAggregationKey(ctx context.Context, aggregationKey string) error
+	// #1742: the periods whose window holds a date in [first_day, last_day],
+	// locked FOR UPDATE so a historical import and a freeze of the same period
+	// serialise: the import decides "open or frozen" on a row no freeze can
+	// change until the import commits.
+	LockAuditPeriodsOverlapping(ctx context.Context, arg LockAuditPeriodsOverlappingParams) ([]AuditPeriod, error)
 	// #2618: serialises two requests carrying the same Idempotency-Key, so the
 	// second waits for the first to commit and then replays it. Released at
 	// the end of the transaction. Namespace 12 is
@@ -3738,6 +3848,17 @@ type Querier interface {
 	// the row so a caller that cannot see it (wrong id, RLS) fails closed rather
 	// than proceeding unlocked.
 	LockTenantAdminRoster(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error)
+	// #1742: serialises Freeze against a historical evidence import in one
+	// tenant for the rest of the transaction. Freeze takes it before hashing;
+	// the import takes it as its first statement. Namespace 14 is
+	// advisorylock.TenantEvidenceFreeze.
+	LockTenantEvidenceFreeze(ctx context.Context, tenantID pgtype.UUID) error
+	// #3038: the shared mode of LockTenantEvidenceFreeze, which every live
+	// ingest takes just before it inserts a ledger row and holds to commit.
+	// Ingests do not block each other; a freeze waits until every ingest that
+	// holds it has committed, so it hashes with their rows in view. Run
+	// CountPeriodsFrozenSinceTxStart after it, as its own statement.
+	LockTenantEvidenceFreezeShared(ctx context.Context, tenantID pgtype.UUID) error
 	// #2329: serialize every routing write in one tenant (Set and Clear), so the
 	// before value an audit row records is the state the write replaced. A row
 	// lock alone cannot do this: while the tenant has no row, FOR UPDATE locks
@@ -4077,6 +4198,15 @@ type Querier interface {
 	// A run that sees the same keys again writes nothing: the IS DISTINCT
 	// FROM guard leaves the row alone and the query returns no row.
 	SetSyncedPolicyPropertyDrift(ctx context.Context, arg SetSyncedPolicyPropertyDriftParams) (Policy, error)
+	// #3000 — the run carried the page as unreadable: the connector could not
+	// read its body. Records the pusher's reason; sync_unreadable_since keeps
+	// the time the page was first carried unreadable. Nothing else on the
+	// row changes: no body, hash, property, drift or version is written.
+	//
+	// A run that carries the same reason again writes nothing: the
+	// IS DISTINCT FROM guard leaves the row (and updated_at) alone, and the
+	// query returns no row, which the caller reads as "already recorded".
+	SetSyncedPolicyUnreadable(ctx context.Context, arg SetSyncedPolicyUnreadableParams) (Policy, error)
 	// Slice 688: keep vendors.last_review_date consistent with the vendor_reviews
 	// ledger (AC-2, decisions log D2). Called after recording a review when the
 	// new review's reviewed_at is the most-recent on file. updated_at is bumped so

@@ -1335,7 +1335,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/anchors */
+        /** GET /v1/anchors — the current SCF release's anchors; the response's scf_release names that release (absent for an empty catalog) */
         get: operations["get-v1-anchors"];
         put?: never;
         post?: never;
@@ -2970,6 +2970,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/evidence:import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /v1/evidence:import — admin-only historical evidence import with real past observed_at; all or nothing; 409 names frozen audit periods unless amend_frozen re-freezes them as a new revision (#1742) */
+        post: operations["post-v1-evidence_import"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/evidence:push": {
         parameters: {
             query?: never;
@@ -3529,7 +3546,7 @@ export interface paths {
         /** GET /v1/mapping-overlays — the organisation's overlay edges (requirement -> SCF anchor); ?framework, ?requirement, ?anchor, ?status=active|retired */
         get: operations["get-v1-mapping-overlays"];
         put?: never;
-        /** POST /v1/mapping-overlays — add an overlay edge; body {framework, framework_version?, requirement_code, scf_release?, anchor_code, relationship_type, strength, rationale, source_ref} */
+        /** POST /v1/mapping-overlays — add an overlay edge; body {framework, framework_version?, requirement_code, scf_release, anchor_code, relationship_type, strength, rationale, source_ref}; 400 without scf_release (#1774) */
         post: operations["post-v1-mapping-overlays"];
         delete?: never;
         options?: never;
@@ -3597,7 +3614,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/mapping-overlays/import — import overlay edges from a CSV or YAML body (?format=csv|yaml or Content-Type); all or nothing unless ?partial=true; bad rows reported by row and reason */
+        /** POST /v1/mapping-overlays/import — import overlay edges from a CSV or YAML body (?format=csv|yaml or Content-Type); every row names its scf_release (a CSV needs the column, */
         post: operations["post-v1-mapping-overlays-import"];
         delete?: never;
         options?: never;
@@ -4130,7 +4147,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/needs-attention — the ranked needs-attention list (failing controls, approvals, synced policies whose source page is missing, controls inconclusive for 7 days or more, overdue, due within 14 days, ownership gaps); for=me or for=all (admins and GRC leads), paged (#2134) */
+        /** GET /v1/needs-attention — the ranked needs-attention list (failing controls, approvals, synced policies whose source page is missing, synced policies whose source page the latest sync carried unreadable, controls inconclusive for 7 days or more, overdue, due within 14 days, ownership gaps); for=me or for=all (admins and GRC leads), paged (#2134) */
         get: operations["get-v1-needs-attention"];
         put?: never;
         post?: never;
@@ -4190,7 +4207,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** PATCH /v1/oscal/component-claims/{id}/scf-anchor — operator maps an unmapped vendor claim to a canonical SCF anchor */
+        /** PATCH /v1/oscal/component-claims/{id}/scf-anchor — operator maps an unmapped vendor claim to a canonical SCF anchor; body {scf_anchor_id, scf_release}; 422 without scf_release (#1774) */
         patch: operations["patch-v1-oscal-component-claims-id-scf-anchor"];
         trace?: never;
     };
@@ -4390,7 +4407,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/policies/{id} — a synced policy whose page body changed without a version bump carries sync_drift (detected_at, source_body_sha256) (#2851); one whose page properties changed without one carries sync_property_drift (detected_at, keys) (#2877) */
+        /** GET /v1/policies/{id} — a synced policy whose page body changed without a version bump carries sync_drift (detected_at, source_body_sha256) (#2851); one whose page properties changed without one carries sync_property_drift (detected_at, keys) (#2877); a synced policy carries sync_source, the system it is synced from (Confluence, SharePoint) (#2837) */
         get: operations["get-v1-policies-id"];
         put?: never;
         post?: never;
@@ -4547,7 +4564,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/policies:sync — full-set push of policy pages from the Confluence policy connector; a policy-sync API key only, every other caller refused; new pages become published synced policies, a version bump the next version superseding the previous, a body or property change without one drift (property drift names the changed keys), a page's first sync takes over a published imported policy with its title; per-page report (created, new_version, taken_over, unchanged, drift, skipped with reason, missing for a previously synced page absent from the push, whose policy stays in force), plus a warning when more than half of the source's policies are missing; an empty pages list for a source with published synced policies is refused 422 unless allow_empty is true (#2850, */
+        /** POST /v1/policies:sync — full-set push of policy pages from a policy connector (Confluence, SharePoint */
         post: operations["post-v1-policies_sync"];
         delete?: never;
         options?: never;
@@ -10505,6 +10522,26 @@ export interface operations {
             path: {
                 id: string;
             };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "post-v1-evidence_import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;

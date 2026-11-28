@@ -65,17 +65,20 @@ type Report struct {
 	// untouched, provenance and mapping_tier included.
 	EdgesSkipped []SkippedEdge
 
-	// EdgesUpgradedOntoRejected lists edges whose provenance this import
-	// raised while their mapping_tier is 'rejected'. A rejection is a human
-	// judgment the importer never overrides, so these stay hidden from
-	// coverage until a reviewer reopens them (rejected -> draft, #1849).
+	// EdgesUpgradedOntoRejected lists edges this import rewrote with raised
+	// provenance while their mapping_tier is 'rejected'. A rejection is a
+	// human judgment the importer never overrides, so these stay hidden from
+	// coverage until a reviewer reopens them (rejected -> draft, #1849). A
+	// rejected carried edge the sync rewrote with raised provenance is
+	// listed too (#3079).
 	EdgesUpgradedOntoRejected []UpgradedEdge
 
 	// EdgesTierReseeded lists edges whose content this import changed and
 	// whose mapping_tier it therefore re-seeded per ADR 0018 §2 (#1849): a
 	// tier vouches for the content a reviewer saw, so changed content restarts
 	// at the tier its new source would seed at. Each re-seed also appends an
-	// audit row by SystemReviewerID.
+	// audit row by SystemReviewerID. A carried edge whose tier the content
+	// sync moved is listed here too (#3083).
 	EdgesTierReseeded []ReseededEdge
 
 	// EdgesRetired lists the catalog edges this import retired because the
@@ -88,18 +91,38 @@ type Report struct {
 	// retired_at is cleared (#1971).
 	EdgesRestored []CatalogEdge
 
+	// EdgesCarriedRetired lists the edges an SCF edge remap carried from an
+	// edge this import retired, which it retired with their source (#3065).
+	// A carried edge's crosswalk_source is the remap ('scf-remap:<proposal>'),
+	// so the retire pass never owns it directly; see settleCarriedEdges.
+	EdgesCarriedRetired []CatalogEdge
+
+	// EdgesCarriedRestored lists the carried edges this import's retire pass
+	// had retired and restores now that their source is listed again (#3065).
+	EdgesCarriedRestored []CatalogEdge
+
+	// EdgesCarriedSynced lists the live carried edges whose code the
+	// crosswalk lists for their requirement and whose STRM content
+	// (relationship, strength, attribution, rationale) this import rewrote to
+	// the crosswalk's, in place (#3073). Tier is the content's as reported.
+	EdgesCarriedSynced []CatalogEdge
+
+	// EdgesCarriedHeldBack lists the carried edges the sync above left alone:
+	// a person has moved them through the tier workflow, or they carry a
+	// higher-precedence source_attribution than the crosswalk's row (#3073).
+	// Reason says which (#3079).
+	EdgesCarriedHeldBack []HeldBackEdge
+
 	// EdgesUnlisted lists live edges the crosswalk does not list but did not
 	// retire, because another source wrote them (another crosswalk_source or
 	// source_attribution). They are reported so an operator can see them.
 	EdgesUnlisted []CatalogEdge
 
 	// SCFRelease is the SCF release the mappings were bound in: the
-	// crosswalk's declared release, or "" when it declared none and the
-	// codes bound in the current release (#1771).
+	// crosswalk's declared release (#1771, required since #1774).
 	SCFRelease string
 
-	// Warnings are non-fatal notes for the operator, such as
-	// SCFReleaseDeprecationWarning.
+	// Warnings are non-fatal notes for the operator.
 	Warnings []string
 
 	// MappingsByAttribution tallies edges by their source_attribution
@@ -148,6 +171,60 @@ type CatalogEdge struct {
 // crosswalk_source: one written before #1971 added the column, or by a seed
 // that does not set it.
 const LegacySource = "(none)"
+
+// requirementCode is one (requirement row, SCF code) pair a crosswalk lists.
+type requirementCode struct {
+	requirementID [16]byte
+	scfID         string
+}
+
+// spareCurrentReleaseEdges drops from retire every edge that is the
+// current-release counterpart of a listed mapping, when the crosswalk binds
+// in an older release (#3061). The bundled crosswalks bind in the sample's
+// release, which an install on its own SCF release loads as legacy; an edge
+// the same crosswalk wrote on the current release's anchor with the same code
+// (before #1773 it bound in the current release) still stands for the listed
+// mapping, and retiring it would drop the requirement from default coverage,
+// which reads the current release (#2203). The retire pass exists for the
+// other direction: an edge left on an older release than the one the
+// crosswalk binds in (#1971).
+func spareCurrentReleaseEdges(ctx context.Context, q *dbx.Queries, release string, retire []dbx.ListFwToScfEdgesForVersionForUpdateRow, listed map[requirementCode]bool) ([]dbx.ListFwToScfEdgesForVersionForUpdateRow, error) {
+	// declaredSCFRelease never returns an empty release (#1774).
+	if len(retire) == 0 {
+		return retire, nil
+	}
+	bound, err := scfrelease.Lookup(ctx, q, release)
+	if err != nil {
+		return nil, fmt.Errorf("crosswalk: scf_release: %w", err)
+	}
+	if bound.Status == string(dbx.FrameworkVersionStatusCurrent) {
+		return retire, nil
+	}
+	current, err := scfrelease.Lookup(ctx, q, "")
+	if errors.Is(err, scfrelease.ErrNoCurrentRelease) {
+		return retire, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("crosswalk: current SCF release: %w", err)
+	}
+	out := retire[:0:0]
+	for _, e := range retire {
+		if listed[requirementCode{e.FrameworkRequirementID.Bytes, e.ScfID}] {
+			anchor, err := q.GetSCFAnchorByVersionAndSCFID(ctx, dbx.GetSCFAnchorByVersionAndSCFIDParams{
+				FrameworkVersionID: current.ID,
+				ScfID:              e.ScfID,
+			})
+			switch {
+			case err == nil && anchor.ID.Bytes == e.ScfAnchorID.Bytes:
+				continue
+			case err != nil && !errors.Is(err, pgx.ErrNoRows):
+				return nil, fmt.Errorf("crosswalk: lookup scf_anchor %s in SCF release %s: %w", e.ScfID, current.Version, err)
+			}
+		}
+		out = append(out, e)
+	}
+	return out, nil
+}
 
 // edgeKey identifies an edge the way the edges table does: one edge per
 // (requirement row, anchor row) pair. It is keyed on row ids, not codes, so
@@ -242,16 +319,33 @@ func sourceParam(source string) *string {
 	return &source
 }
 
-// SCFReleaseDeprecationWarning is reported for a crosswalk that declares no
-// scf_release (#1771). Its codes bind in the current SCF release, as before;
-// the declaration becomes required in a later release (#1774).
-const SCFReleaseDeprecationWarning = "crosswalk declares no scf_release, so its scf_anchor codes were bound in the current SCF release; declare scf_release (or, for a workbook, pass --scf-release), which will become required"
+// ErrSCFReleaseRequired is returned for a crosswalk that declares no
+// scf_release (#1774). Its codes are never bound in the current release
+// instead; the import fails before anything is written. The message is the
+// one-line fix.
+var ErrSCFReleaseRequired = fmt.Errorf("crosswalk: %w: the crosswalk declares no scf_release; add a top-level line naming the SCF release its scf_anchor codes are from, e.g. `scf_release: \"test-2026.3\"` (for a workbook with no \"SCF <release>\" sheet, pass --scf-release)", scfrelease.ErrReleaseRequired)
 
-// SheetReleaseNotLoadedWarning is reported, formatted with the sheet's
-// release three times, for a workbook whose "SCF <release>" sheet names a release
-// that is not loaded (#1771). Its codes bind in the current SCF release, as
-// before. An explicit --scf-release is never relaxed this way.
-const SheetReleaseNotLoadedWarning = "workbook sheet \"SCF %s\" names SCF release %q, which is not loaded, so its scf_anchor codes were bound in the current SCF release; load that release with `atlas-cli catalog import-scf` to bind in it, or pass --scf-release %s to refuse the import instead of falling back"
+// sheetReleaseNotLoaded is the error, formatted with the sheet's release
+// twice, for a workbook whose "SCF <release>" sheet names a release
+// that is not loaded (#1774; before it, the codes bound in the current
+// release with a warning). Renaming the sheet is the supported way to
+// import into another loaded release: --scf-release cannot contradict the
+// sheet (#1771).
+const sheetReleaseNotLoaded = "workbook sheet \"SCF %s\" names SCF release %q, which is not loaded, so nothing was written; load it with `atlas-cli catalog import-scf`, or rename the sheet to \"SCF <release>\" for a loaded release (or convert the workbook to crosswalk YAML declaring that scf_release) and import again"
+
+// auditSystemTransition appends a tier-transition row by SystemReviewerID:
+// the importer's record of a move it made (a retire, restore or re-seed), in
+// the same transaction as the move.
+func auditSystemTransition(ctx context.Context, q *dbx.Queries, edgeID pgtype.UUID, from, to dbx.CrosswalkMappingTier, note string) error {
+	_, err := q.InsertFwToScfEdgeTierTransition(ctx, dbx.InsertFwToScfEdgeTierTransitionParams{
+		EdgeID:     edgeID,
+		ReviewerID: pgtype.UUID{Bytes: SystemReviewerID, Valid: true},
+		FromTier:   from,
+		ToTier:     to,
+		Note:       note,
+	})
+	return err
+}
 
 // SystemReviewerID is the reviewer_id on a tier-transition audit row written
 // by the importer rather than a person. fw_to_scf_edge_tier_transitions has a
@@ -329,7 +423,7 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 
 	// 0. Pick the SCF release the mappings bind in before writing anything,
 	//    so an unknown release fails the import cleanly (#1771).
-	release, releaseWarning, err := effectiveSCFRelease(ctx, q, cw)
+	release, err := declaredSCFRelease(ctx, q, cw)
 	if err != nil {
 		return Report{}, err
 	}
@@ -400,9 +494,6 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 		IsNewVersion:          isNew,
 		SCFRelease:            release,
 		MappingsByAttribution: map[string]int{},
-	}
-	if releaseWarning != "" {
-		report.Warnings = append(report.Warnings, releaseWarning)
 	}
 
 	// 3. Upsert requirement rows. Track ids for the mapping pass. The
@@ -513,6 +604,8 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 	//    listed collects every (requirement row, anchor row) pair the
 	//    crosswalk names, skipped rows included, for the retire pass (6).
 	listed := make(map[edgeKey]bool, len(cw.Mappings))
+	listedCodes := make(map[requirementCode]bool, len(cw.Mappings))
+	listedContent := make(map[requirementCode]strmContent, len(cw.Mappings))
 	for _, m := range cw.Mappings {
 		reqID, ok := reqIDByCode[m.RequirementCode]
 		if !ok {
@@ -531,6 +624,8 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 		srcAttr := dbx.CrosswalkSourceAttribution(attribution)
 
 		listed[edgeKey{reqID.Bytes, anchor.ID.Bytes}] = true
+		listedCodes[requirementCode{reqID.Bytes, m.SCFAnchor}] = true
+		listedContent[requirementCode{reqID.Bytes, m.SCFAnchor}] = strmContent{relType, m.Strength, srcAttr, m.Rationale}
 
 		// The anchor row id is in the seed: a new SCF release mints new
 		// anchor rows under the same codes, and the edge to the new row must
@@ -556,13 +651,7 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 				if err := q.RestoreFwToScfEdge(ctx, existing.ID); err != nil {
 					return Report{}, fmt.Errorf("crosswalk: restore edge %s->%s: %w", m.RequirementCode, m.SCFAnchor, err)
 				}
-				if _, err := q.InsertFwToScfEdgeTierTransition(ctx, dbx.InsertFwToScfEdgeTierTransitionParams{
-					EdgeID:     existing.ID,
-					ReviewerID: pgtype.UUID{Bytes: SystemReviewerID, Valid: true},
-					FromTier:   existing.MappingTier,
-					ToTier:     existing.MappingTier,
-					Note:       restoreNote(cw.Source),
-				}); err != nil {
+				if err := auditSystemTransition(ctx, q, existing.ID, existing.MappingTier, existing.MappingTier, restoreNote(cw.Source)); err != nil {
 					return Report{}, fmt.Errorf("crosswalk: audit restore %s->%s: %w", m.RequirementCode, m.SCFAnchor, err)
 				}
 				report.EdgesRestored = append(report.EdgesRestored, CatalogEdge{
@@ -603,13 +692,8 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 				if err := q.SetFwToScfEdgeTier(ctx, dbx.SetFwToScfEdgeTierParams{ID: existing.ID, MappingTier: target}); err != nil {
 					return Report{}, fmt.Errorf("crosswalk: reseed tier %s->%s: %w", m.RequirementCode, m.SCFAnchor, err)
 				}
-				if _, err := q.InsertFwToScfEdgeTierTransition(ctx, dbx.InsertFwToScfEdgeTierTransitionParams{
-					EdgeID:     existing.ID,
-					ReviewerID: pgtype.UUID{Bytes: SystemReviewerID, Valid: true},
-					FromTier:   existing.MappingTier,
-					ToTier:     target,
-					Note:       fmt.Sprintf("crosswalk import %s@%s (%s) changed the mapping content; tier re-seeded per ADR 0018 §2", cw.FrameworkSlug, cw.FrameworkVersion, attribution),
-				}); err != nil {
+				if err := auditSystemTransition(ctx, q, existing.ID, existing.MappingTier, target,
+					fmt.Sprintf("crosswalk import %s@%s (%s) changed the mapping content; tier re-seeded per ADR 0018 §2", cw.FrameworkSlug, cw.FrameworkVersion, attribution)); err != nil {
 					return Report{}, fmt.Errorf("crosswalk: audit tier reseed %s->%s: %w", m.RequirementCode, m.SCFAnchor, err)
 				}
 				report.EdgesTierReseeded = append(report.EdgesTierReseeded, ReseededEdge{
@@ -670,17 +754,15 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 		return Report{}, fmt.Errorf("crosswalk: list edges to retire: %w", err)
 	}
 	retire, keep := staleEdges(stored, listed, cw.Source, owned)
+	retire, err = spareCurrentReleaseEdges(ctx, q, release, retire, listedCodes)
+	if err != nil {
+		return Report{}, err
+	}
 	for _, e := range retire {
 		if err := q.RetireFwToScfEdge(ctx, e.ID); err != nil {
 			return Report{}, fmt.Errorf("crosswalk: retire edge %s->%s: %w", e.RequirementCode, e.ScfID, err)
 		}
-		if _, err := q.InsertFwToScfEdgeTierTransition(ctx, dbx.InsertFwToScfEdgeTierTransitionParams{
-			EdgeID:     e.ID,
-			ReviewerID: pgtype.UUID{Bytes: SystemReviewerID, Valid: true},
-			FromTier:   e.MappingTier,
-			ToTier:     e.MappingTier,
-			Note:       retireNote(cw.Source),
-		}); err != nil {
+		if err := auditSystemTransition(ctx, q, e.ID, e.MappingTier, e.MappingTier, retireNote(cw.Source)); err != nil {
 			return Report{}, fmt.Errorf("crosswalk: audit retire %s->%s: %w", e.RequirementCode, e.ScfID, err)
 		}
 		report.EdgesRetired = append(report.EdgesRetired, catalogEdge(e))
@@ -688,58 +770,57 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 			report.LegacyPointsOfFocusEdgesRetired++
 		}
 	}
+
+	// 7. Retire the copies an SCF edge remap carried from the edges just
+	//    retired, and restore the ones whose source is listed again (#3065).
+	//    A live copy whose own code is listed takes the crosswalk's content
+	//    (#3073).
+	carriedRetired, err := settleCarriedEdges(ctx, tx, q, version.ID, cw.Source, owned, listedCodes, listedContent, &report)
+	if err != nil {
+		return Report{}, err
+	}
 	for _, e := range keep {
+		if carriedRetired[e.ID.Bytes] {
+			continue
+		}
 		report.EdgesUnlisted = append(report.EdgesUnlisted, catalogEdge(e))
 	}
 
 	return report, nil
 }
 
-// effectiveSCFRelease decides the release a crosswalk binds in, and the
-// warning (if any) to report:
-//
-//   - none declared: the current release, with SCFReleaseDeprecationWarning;
-//   - a release read from a workbook's sheet name alone that is not loaded:
-//     the current release, as before #1771, with a warning naming the sheet
-//     release and the remedy (#1774 may make this strict);
-//   - anything else (YAML scf_release, --scf-release, a loaded sheet
-//     release): that release, strictly.
-func effectiveSCFRelease(ctx context.Context, q *dbx.Queries, cw *Crosswalk) (string, string, error) {
+// declaredSCFRelease returns the release a crosswalk binds in: the one it
+// declares (YAML scf_release, --scf-release, or a workbook's "SCF <release>"
+// sheet), strictly. None declared is ErrSCFReleaseRequired; a sheet release
+// that is not loaded is scfrelease.ErrUnknownRelease with the sheet named
+// (#1774). Neither falls back to the current release.
+func declaredSCFRelease(ctx context.Context, q *dbx.Queries, cw *Crosswalk) (string, error) {
 	if cw.SCFRelease == "" {
-		return "", SCFReleaseDeprecationWarning, nil
+		return "", ErrSCFReleaseRequired
 	}
 	if !cw.SCFReleaseFromSheet {
-		return cw.SCFRelease, "", nil
+		return cw.SCFRelease, nil
 	}
 	_, err := scfrelease.Lookup(ctx, q, cw.SCFRelease)
 	switch {
 	case err == nil:
-		return cw.SCFRelease, "", nil
+		return cw.SCFRelease, nil
 	case errors.Is(err, scfrelease.ErrUnknownRelease):
-		return "", fmt.Sprintf(SheetReleaseNotLoadedWarning, cw.SCFRelease, cw.SCFRelease, cw.SCFRelease), nil
+		return "", fmt.Errorf("crosswalk: %w: "+sheetReleaseNotLoaded, scfrelease.ErrUnknownRelease, cw.SCFRelease, cw.SCFRelease)
 	default:
-		return "", "", fmt.Errorf("crosswalk: scf_release: %w", err)
+		return "", fmt.Errorf("crosswalk: scf_release: %w", err)
 	}
 }
 
 // newAnchorBinder returns the function that turns a mapping's scf_anchor
-// code into an anchor row. With a release declared, the release is looked up
-// once (scfrelease.ErrUnknownRelease when it is not loaded) and each code
-// binds within it only (scfrelease.ErrCodeNotInRelease when it is not
-// there): a declared release never re-binds to the current one. With none,
-// codes bind in the current release exactly as before #1771.
+// code into an anchor row. The release is looked up once
+// (scfrelease.ErrUnknownRelease when it is not loaded) and each code binds
+// within it only (scfrelease.ErrCodeNotInRelease when it is not there): a
+// declared release never re-binds to the current one. release is never
+// empty here; declaredSCFRelease refuses that first.
 func newAnchorBinder(ctx context.Context, q *dbx.Queries, release string) (func(code string) (dbx.ScfAnchor, error), error) {
 	if release == "" {
-		return func(code string) (dbx.ScfAnchor, error) {
-			anchor, err := q.GetSCFAnchorBySCFID(ctx, code)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return dbx.ScfAnchor{}, fmt.Errorf("crosswalk: scf_anchor %q not found — import the SCF catalog first (slice 006)", code)
-			}
-			if err != nil {
-				return dbx.ScfAnchor{}, fmt.Errorf("crosswalk: lookup scf_anchor %s: %w", code, err)
-			}
-			return anchor, nil
-		}, nil
+		return nil, ErrSCFReleaseRequired
 	}
 	rel, err := scfrelease.Lookup(ctx, q, release)
 	if err != nil {

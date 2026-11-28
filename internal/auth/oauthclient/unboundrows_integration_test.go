@@ -3,7 +3,7 @@
 // Integration tests for security-atlas#1876: rows left in the all-zeros
 // tenant by OAuth clients that were unbound before #1739.
 //
-//   - LedgerTables classifies every append-only table (the evidence ledger,
+//   - SelfRetainedTables classifies every append-only table (the evidence ledger,
 //     every *_audit / *_audit_log / *_log table) as a ledger, so a new one
 //     the schema rule misses fails here.
 //   - ListUnboundRows counts all-zeros rows per tenant-scoped table, ignores
@@ -144,7 +144,7 @@ var (
 )
 
 // tenantTableNames lists the tables with a tenant_id column in every
-// non-system schema, by LedgerTables' display name: bare in public,
+// non-system schema, by SelfRetainedTables' display name: bare in public,
 // schema-qualified elsewhere (privacy.erasure_audit_log, say).
 func tenantTableNames(t *testing.T, tx pgx.Tx) []string {
 	t.Helper()
@@ -167,17 +167,17 @@ func tenantTableNames(t *testing.T, tx pgx.Tx) []string {
 	return names
 }
 
-func TestLedgerTables_CoverAppendOnlyTables(t *testing.T) {
+func TestSelfRetainedTables_CoverAppendOnlyTables(t *testing.T) {
 	tx := beginRolledBack(t)
 	ctx := context.Background()
 
-	ledger, err := oauthclient.LedgerTables(ctx, tx)
+	selfRetained, err := oauthclient.SelfRetainedTables(ctx, tx)
 	if err != nil {
-		t.Fatalf("LedgerTables: %v", err)
+		t.Fatalf("SelfRetainedTables: %v", err)
 	}
-	isLedger := map[string]bool{}
-	for _, l := range ledger {
-		isLedger[l] = true
+	isSelfRetained := map[string]bool{}
+	for _, l := range selfRetained {
+		isSelfRetained[l] = true
 	}
 	want := append([]string{}, knownLedgers...)
 	for _, n := range tenantTableNames(t, tx) {
@@ -186,22 +186,22 @@ func TestLedgerTables_CoverAppendOnlyTables(t *testing.T) {
 		}
 	}
 	for _, table := range want {
-		if !isLedger[table] {
-			t.Errorf("%s is append-only but not classified as a ledger; a purge would delete from it", table)
+		if !isSelfRetained[table] {
+			t.Errorf("%s is append-only but not self-retained; a purge would delete from it", table)
 		}
 	}
 	for _, purgeable := range []string{"controls", "risks", "populations", "samples"} {
-		if isLedger[purgeable] {
-			t.Errorf("%s is classified as a ledger, want purgeable", purgeable)
+		if isSelfRetained[purgeable] {
+			t.Errorf("%s is self-retained, want purgeable", purgeable)
 		}
 	}
 }
 
-// TestLedgerTables_ClassifiesBySignal builds scratch tables, each missing
+// TestSelfRetainedTables_ClassifiesBySignal builds scratch tables, each missing
 // one way the application could delete from it, and checks each is a
 // ledger; the control table has every way and must stay purgeable. The
 // DDL rolls back with the test transaction.
-func TestLedgerTables_ClassifiesBySignal(t *testing.T) {
+func TestSelfRetainedTables_ClassifiesBySignal(t *testing.T) {
 	tx := beginRolledBack(t)
 	ctx := context.Background()
 
@@ -235,13 +235,13 @@ func TestLedgerTables_ClassifiesBySignal(t *testing.T) {
 	scratch("scratch_1897_no_delete_grant", "AS PERMISSIVE", false)
 	scratch("scratch_1897.erasure_audit_log", "", true)
 
-	ledger, err := oauthclient.LedgerTables(ctx, tx)
+	selfRetained, err := oauthclient.SelfRetainedTables(ctx, tx)
 	if err != nil {
-		t.Fatalf("LedgerTables: %v", err)
+		t.Fatalf("SelfRetainedTables: %v", err)
 	}
-	isLedger := map[string]bool{}
-	for _, l := range ledger {
-		isLedger[l] = true
+	isSelfRetained := map[string]bool{}
+	for _, l := range selfRetained {
+		isSelfRetained[l] = true
 	}
 	for table, want := range map[string]bool{
 		"scratch_1897_deletable":         false,
@@ -249,8 +249,8 @@ func TestLedgerTables_ClassifiesBySignal(t *testing.T) {
 		"scratch_1897_no_delete_grant":   true, // append-only by grant
 		"scratch_1897.erasure_audit_log": true, // outside public
 	} {
-		if isLedger[table] != want {
-			t.Errorf("%s ledger = %v, want %v", table, isLedger[table], want)
+		if isSelfRetained[table] != want {
+			t.Errorf("%s self-retained = %v, want %v", table, isSelfRetained[table], want)
 		}
 	}
 	found := false
@@ -433,8 +433,8 @@ func TestUnboundRows_FailOnAbortedTransaction(t *testing.T) {
 	if _, err := tx.Exec(ctx, "SELECT 1/0"); err == nil {
 		t.Fatal("SELECT 1/0 succeeded; the transaction must be aborted for this test")
 	}
-	if got, err := oauthclient.LedgerTables(ctx, tx); err == nil || !strings.HasPrefix(err.Error(), "oauthclient: ") {
-		t.Errorf("LedgerTables = %v, %v; want a wrapped error", got, err)
+	if got, err := oauthclient.SelfRetainedTables(ctx, tx); err == nil || !strings.HasPrefix(err.Error(), "oauthclient: ") {
+		t.Errorf("SelfRetainedTables = %v, %v; want a wrapped error", got, err)
 	}
 	if got, err := oauthclient.ListUnboundRows(ctx, tx); err == nil || !strings.HasPrefix(err.Error(), "oauthclient: ") {
 		t.Errorf("ListUnboundRows = %v, %v; want a wrapped error", got, err)
@@ -483,5 +483,53 @@ func TestUnboundRows_MissingAppRoleKeepsAllWithItsOwnReason(t *testing.T) {
 	}
 	if got := countTenantRows(t, tx, "risks", uuid.Nil); got != risksBefore {
 		t.Errorf("all-zeros risks after purge = %d, want %d (nothing is purged without atlas_app)", got, risksBefore)
+	}
+}
+
+// TestPurgeUnboundRows_KeepsAuditPeriods pins #3081 D5: audit_periods'
+// BEFORE DELETE trigger refuses a frozen period for every role, so the purge
+// keeps the table whole, open periods included, with RetainedDeleteTrigger
+// as the reason rather than RetainedLedger, and keeps the framework version
+// the period references.
+func TestPurgeUnboundRows_KeepsAuditPeriods(t *testing.T) {
+	tx := beginRolledBack(t)
+	ctx := context.Background()
+	fw, version := uuid.New(), uuid.New()
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO frameworks (id, tenant_id, name, slug, issuer)
+		 VALUES ($1, $2, 'unbound-rows test', $3, 'test')`, fw, uuid.Nil, "unbound-rows-"+fw.String()[:8],
+	); err != nil {
+		t.Fatalf("insert framework: %v", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO framework_versions (id, tenant_id, framework_id, version) VALUES ($1, $2, $3, '1.0')`,
+		version, uuid.Nil, fw,
+	); err != nil {
+		t.Fatalf("insert framework_version: %v", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO audit_periods (id, tenant_id, name, framework_version_id, period_start, period_end, status, created_by)
+		 VALUES ($1, $2, 'unbound-rows test', $3, now() - interval '90 days', now(), 'open', 'tester')`,
+		uuid.New(), uuid.Nil, version,
+	); err != nil {
+		t.Fatalf("insert audit period: %v", err)
+	}
+
+	periodsBefore := countTenantRows(t, tx, "audit_periods", uuid.Nil)
+	listed, err := oauthclient.ListUnboundRows(ctx, tx)
+	if err != nil {
+		t.Fatalf("ListUnboundRows: %v", err)
+	}
+	if got := find(listed, "audit_periods").Retained; got != oauthclient.RetainedDeleteTrigger {
+		t.Errorf("audit_periods retained = %q, want %q", got, oauthclient.RetainedDeleteTrigger)
+	}
+	if got := find(listed, "framework_versions").Retained; !strings.Contains(got, "audit_periods") {
+		t.Errorf("framework_versions retained = %q, want referenced by audit_periods", got)
+	}
+	if _, err := oauthclient.PurgeUnboundRows(ctx, tx, oauthclient.PurgeableRows(listed), "tester"); err != nil {
+		t.Fatalf("PurgeUnboundRows: %v", err)
+	}
+	if got := countTenantRows(t, tx, "audit_periods", uuid.Nil); got != periodsBefore {
+		t.Errorf("all-zeros audit_periods after purge = %d, want %d (an open period is kept too)", got, periodsBefore)
 	}
 }

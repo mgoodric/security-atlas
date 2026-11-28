@@ -227,17 +227,22 @@ func (q *Queries) ListAuditNotesForPeriod(ctx context.Context, arg ListAuditNote
 
 const listExceptedEvaluationsAsOf = `-- name: ListExceptedEvaluationsAsOf :many
 WITH control_latest_run AS (
+    -- #3071: ranked by the instant a run judged, not the clock that wrote
+    -- it, so a replay of an earlier instant does not displace a later live
+    -- run. On a tie (a replay of a live run's own instant) the live run
+    -- wins. A run must still have been written by the horizon.
     SELECT DISTINCT ON (control_id)
         control_id, eval_run_id
     FROM control_evaluations
     WHERE tenant_id = $1
       AND evaluated_at <= $2
-    ORDER BY control_id, evaluated_at DESC, created_at DESC
+    ORDER BY control_id, COALESCE(evaluated_as_of, evaluated_at) DESC,
+             (evaluated_as_of IS NULL) DESC, evaluated_at DESC, created_at DESC
 )
-SELECT id, tenant_id, control_id, scope_cell_id, eval_run_id, evaluated_at, result FROM (
+SELECT id, tenant_id, control_id, scope_cell_id, eval_run_id, evaluated_at, evaluated_as_of, result FROM (
     SELECT DISTINCT ON (ce.control_id, ce.scope_cell_id)
         ce.id, ce.tenant_id, ce.control_id, ce.scope_cell_id, ce.eval_run_id,
-        ce.evaluated_at, ce.result
+        ce.evaluated_at, ce.evaluated_as_of, ce.result
     FROM control_evaluations ce
     JOIN control_latest_run lr
       ON lr.control_id = ce.control_id
@@ -256,13 +261,14 @@ type ListExceptedEvaluationsAsOfParams struct {
 }
 
 type ListExceptedEvaluationsAsOfRow struct {
-	ID          pgtype.UUID        `json:"id"`
-	TenantID    pgtype.UUID        `json:"tenant_id"`
-	ControlID   pgtype.UUID        `json:"control_id"`
-	ScopeCellID pgtype.UUID        `json:"scope_cell_id"`
-	EvalRunID   pgtype.UUID        `json:"eval_run_id"`
-	EvaluatedAt pgtype.Timestamptz `json:"evaluated_at"`
-	Result      EvidenceResult     `json:"result"`
+	ID            pgtype.UUID        `json:"id"`
+	TenantID      pgtype.UUID        `json:"tenant_id"`
+	ControlID     pgtype.UUID        `json:"control_id"`
+	ScopeCellID   pgtype.UUID        `json:"scope_cell_id"`
+	EvalRunID     pgtype.UUID        `json:"eval_run_id"`
+	EvaluatedAt   pgtype.Timestamptz `json:"evaluated_at"`
+	EvaluatedAsOf pgtype.Timestamptz `json:"evaluated_as_of"`
+	Result        EvidenceResult     `json:"result"`
 }
 
 // #2269: the AR's risk-accepted observations. The latest evaluation per
@@ -273,6 +279,8 @@ type ListExceptedEvaluationsAsOfRow struct {
 // the dashboard's control_excepted_now.
 // An excepted cell is never a finding: the export links it to the
 // exception that accepted the risk instead.
+// #3056: evaluated_as_of is the instant a replay row judged; the export
+// names the exception in force then, not at evaluated_at.
 func (q *Queries) ListExceptedEvaluationsAsOf(ctx context.Context, arg ListExceptedEvaluationsAsOfParams) ([]ListExceptedEvaluationsAsOfRow, error) {
 	rows, err := q.db.Query(ctx, listExceptedEvaluationsAsOf, arg.TenantID, arg.EvaluatedAt)
 	if err != nil {
@@ -289,6 +297,7 @@ func (q *Queries) ListExceptedEvaluationsAsOf(ctx context.Context, arg ListExcep
 			&i.ScopeCellID,
 			&i.EvalRunID,
 			&i.EvaluatedAt,
+			&i.EvaluatedAsOf,
 			&i.Result,
 		); err != nil {
 			return nil, err
@@ -386,17 +395,23 @@ func (q *Queries) ListExcludedRequirementsAsOfForExport(ctx context.Context, arg
 
 const listFailingEvaluationsAsOf = `-- name: ListFailingEvaluationsAsOf :many
 WITH control_latest_run AS (
+    -- #3071: ranked by the instant a run judged, not the clock that wrote
+    -- it, so a replay of an earlier instant does not displace a later live
+    -- run. On a tie (a replay of a live run's own instant) the live run
+    -- wins. A run must still have been written by the horizon.
     SELECT DISTINCT ON (control_id)
         control_id, eval_run_id
     FROM control_evaluations
     WHERE tenant_id = $1
       AND evaluated_at <= $2
-    ORDER BY control_id, evaluated_at DESC, created_at DESC
+    ORDER BY control_id, COALESCE(evaluated_as_of, evaluated_at) DESC,
+             (evaluated_as_of IS NULL) DESC, evaluated_at DESC, created_at DESC
 )
-SELECT id, tenant_id, control_id, scope_cell_id, eval_run_id, evaluated_at, result, freshness_status, last_observed_at FROM (
+SELECT id, tenant_id, control_id, scope_cell_id, eval_run_id, evaluated_at, evaluated_as_of, result, freshness_status, last_observed_at FROM (
     SELECT DISTINCT ON (ce.control_id, ce.scope_cell_id)
         ce.id, ce.tenant_id, ce.control_id, ce.scope_cell_id, ce.eval_run_id,
-        ce.evaluated_at, ce.result, ce.freshness_status, ce.last_observed_at
+        ce.evaluated_at, ce.evaluated_as_of, ce.result, ce.freshness_status,
+        ce.last_observed_at
     FROM control_evaluations ce
     JOIN control_latest_run lr
       ON lr.control_id = ce.control_id
@@ -421,6 +436,7 @@ type ListFailingEvaluationsAsOfRow struct {
 	ScopeCellID     pgtype.UUID        `json:"scope_cell_id"`
 	EvalRunID       pgtype.UUID        `json:"eval_run_id"`
 	EvaluatedAt     pgtype.Timestamptz `json:"evaluated_at"`
+	EvaluatedAsOf   pgtype.Timestamptz `json:"evaluated_as_of"`
 	Result          EvidenceResult     `json:"result"`
 	FreshnessStatus string             `json:"freshness_status"`
 	LastObservedAt  pgtype.Timestamptz `json:"last_observed_at"`
@@ -438,6 +454,9 @@ type ListFailingEvaluationsAsOfRow struct {
 // control's applicability_expr resolves to at that moment, so a cell that
 // stopped applying has no row in it, and its older failing row is not a
 // finding.
+//
+// #3087: evaluated_as_of is the instant a replay row judged; the POA&M
+// item carries it, and its due date counts from it.
 //
 // A failing control evaluation IS a finding for v1 — there is no separate
 // findings table. See docs/audit-log/030-oscal-ssp-poam-export-decisions.md.
@@ -457,6 +476,7 @@ func (q *Queries) ListFailingEvaluationsAsOf(ctx context.Context, arg ListFailin
 			&i.ScopeCellID,
 			&i.EvalRunID,
 			&i.EvaluatedAt,
+			&i.EvaluatedAsOf,
 			&i.Result,
 			&i.FreshnessStatus,
 			&i.LastObservedAt,

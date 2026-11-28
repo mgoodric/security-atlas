@@ -1592,7 +1592,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/anchors:
     get:
-      summary: GET /v1/anchors
+      summary: GET /v1/anchors — the current SCF release's anchors; the response's scf_release names that release (absent for an empty catalog)
       tags: [ucf]
       operationId: get-v1-anchors
       security:
@@ -3577,6 +3577,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Ack"
+  /v1/evidence:import:
+    post:
+      summary: POST /v1/evidence:import — admin-only historical evidence import with real past observed_at; all or nothing; 409 names frozen audit periods unless amend_frozen re-freezes them as a new revision (#1742)
+      tags: [evidence]
+      operationId: post-v1-evidence_import
+      security:
+        - adminBearer: []
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
   /v1/evidence:push:
     post:
       summary: POST /v1/evidence:push
@@ -4297,7 +4311,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Ack"
     post:
-      summary: POST /v1/mapping-overlays — add an overlay edge; body {framework, framework_version?, requirement_code, scf_release?, anchor_code, relationship_type, strength, rationale, source_ref}
+      summary: POST /v1/mapping-overlays — add an overlay edge; body {framework, framework_version?, requirement_code, scf_release, anchor_code, relationship_type, strength, rationale, source_ref}; 400 without scf_release (#1774)
       tags: [mapping-overlays]
       operationId: post-v1-mapping-overlays
       security:
@@ -4353,7 +4367,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/mapping-overlays/import:
     post:
-      summary: POST /v1/mapping-overlays/import — import overlay edges from a CSV or YAML body (?format=csv|yaml or Content-Type); all or nothing unless ?partial=true; bad rows reported by row and reason
+      summary: POST /v1/mapping-overlays/import — import overlay edges from a CSV or YAML body (?format=csv|yaml or Content-Type); every row names its scf_release (a CSV needs the column, #1774); all or nothing unless ?partial=true; bad rows reported by row and reason
       tags: [mapping-overlays]
       operationId: post-v1-mapping-overlays-import
       security:
@@ -4975,7 +4989,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/needs-attention:
     get:
-      summary: GET /v1/needs-attention — the ranked needs-attention list (failing controls, approvals, synced policies whose source page is missing, controls inconclusive for 7 days or more, overdue, due within 14 days, ownership gaps); for=me or for=all (admins and GRC leads), paged (#2134)
+      summary: GET /v1/needs-attention — the ranked needs-attention list (failing controls, approvals, synced policies whose source page is missing, synced policies whose source page the latest sync carried unreadable, controls inconclusive for 7 days or more, overdue, due within 14 days, ownership gaps); for=me or for=all (admins and GRC leads), paged (#2134)
       tags: [dashboard]
       operationId: get-v1-needs-attention
       security:
@@ -5074,7 +5088,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/oscal/component-claims/{id}/scf-anchor:
     patch:
-      summary: PATCH /v1/oscal/component-claims/{id}/scf-anchor — operator maps an unmapped vendor claim to a canonical SCF anchor
+      summary: PATCH /v1/oscal/component-claims/{id}/scf-anchor — operator maps an unmapped vendor claim to a canonical SCF anchor; body {scf_anchor_id, scf_release}; 422 without scf_release (#1774)
       tags: [oscal]
       operationId: patch-v1-oscal-component-claims-id-scf-anchor
       security:
@@ -5335,7 +5349,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Ack"
     get:
-      summary: GET /v1/policies/{id} — a synced policy whose page body changed without a version bump carries sync_drift (detected_at, source_body_sha256) (#2851); one whose page properties changed without one carries sync_property_drift (detected_at, keys) (#2877)
+      summary: GET /v1/policies/{id} — a synced policy whose page body changed without a version bump carries sync_drift (detected_at, source_body_sha256) (#2851); one whose page properties changed without one carries sync_property_drift (detected_at, keys) (#2877); a synced policy carries sync_source, the system it is synced from (Confluence, SharePoint) (#2837)
       tags: [policies]
       operationId: get-v1-policies-id
       security:
@@ -5549,7 +5563,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/policies:sync:
     post:
-      summary: POST /v1/policies:sync — full-set push of policy pages from the Confluence policy connector; a policy-sync API key only, every other caller refused; new pages become published synced policies, a version bump the next version superseding the previous, a body or property change without one drift (property drift names the changed keys), a page's first sync takes over a published imported policy with its title; per-page report (created, new_version, taken_over, unchanged, drift, skipped with reason, missing for a previously synced page absent from the push, whose policy stays in force), plus a warning when more than half of the source's policies are missing; an empty pages list for a source with published synced policies is refused 422 unless allow_empty is true (#2850, #2851, #2853, #2854, #2877, #2902)
+      summary: POST /v1/policies:sync — full-set push of policy pages from a policy connector (Confluence, SharePoint #2837); a policy-sync API key only, every other caller refused; new pages become published synced policies, a version bump the next version superseding the previous, a body or property change without one drift (property drift names the changed keys), a page's first sync takes over a published imported policy with its title; per-page report (created, new_version, taken_over, unchanged, drift, skipped with reason, missing for a previously synced page absent from the push, whose policy stays in force, unreadable for a page sent with unreadable set and an unreadable_reason in place of its body, which counts as present and leaves its policy unchanged), plus a warning when more than half of the source's policies are missing; an empty pages list for a source with published synced policies is refused 422 unless allow_empty is true (#2850, #2851, #2853, #2854, #2877, #2902, #3000)
       tags: [policies]
       operationId: post-v1-policies_sync
       security:

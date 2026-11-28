@@ -126,3 +126,53 @@ func TestExceptedCells_WholeTenantAndUnresolved(t *testing.T) {
 		t.Fatalf("unknown cell exceptions = %d, want 0 (cell no longer exists)", n)
 	}
 }
+
+// #3056: a replay row written now about an earlier instant names the
+// exception in force at that instant, read from evaluated_as_of. One
+// revoked since then is still the one that waived it.
+func TestExceptedCells_ReplayRowAttributesAtItsInstant(t *testing.T) {
+	t.Parallel()
+	judged := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	written := judged.Add(10 * 24 * time.Hour)
+	ctrl := uuid.New()
+	waived := dbx.ListActivatedExceptionsForExportRow{
+		ID:                 pgUUID(uuid.New()),
+		ControlID:          pgUUID(ctrl),
+		ScopeCellPredicate: []byte(`{}`),
+		ActivatedAt:        ts(judged.Add(-time.Hour)),
+		ExpiresAt:          ts(judged.Add(30 * 24 * time.Hour)),
+		RevokedAt:          ts(judged.Add(24 * time.Hour)),
+		Status:             "revoked",
+	}
+	rows := []dbx.ListExceptedEvaluationsAsOfRow{{
+		ID:            pgUUID(uuid.New()),
+		ControlID:     pgUUID(ctrl),
+		EvaluatedAt:   ts(written),
+		EvaluatedAsOf: ts(judged),
+	}}
+	got := exceptedCells(rows, []dbx.ListActivatedExceptionsForExportRow{waived}, map[uuid.UUID]scope.Cell{})
+	if len(got) != 1 || len(got[0].Exceptions) != 1 || got[0].Exceptions[0].Id != uuid.UUID(waived.ID.Bytes).String() {
+		t.Fatalf("replay row exceptions = %v, want the one in force at %s", got, judged)
+	}
+	if got[0].EvaluatedAt != written.Format(time.RFC3339) {
+		t.Fatalf("evaluated_at = %q, want the write instant %s", got[0].EvaluatedAt, written.Format(time.RFC3339))
+	}
+	// #3071: the AR carries the instant the row judged.
+	if got[0].EvaluatedAsOf != judged.Format(time.RFC3339) {
+		t.Fatalf("evaluated_as_of = %q, want the judged instant %s", got[0].EvaluatedAsOf, judged.Format(time.RFC3339))
+	}
+}
+
+// #3071: a live row (evaluated_as_of NULL) carries no evaluated_as_of.
+func TestExceptedCells_LiveRowHasNoEvaluatedAsOf(t *testing.T) {
+	t.Parallel()
+	rows := []dbx.ListExceptedEvaluationsAsOfRow{{
+		ID:          pgUUID(uuid.New()),
+		ControlID:   pgUUID(uuid.New()),
+		EvaluatedAt: ts(time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)),
+	}}
+	got := exceptedCells(rows, nil, map[uuid.UUID]scope.Cell{})
+	if len(got) != 1 || got[0].EvaluatedAsOf != "" {
+		t.Fatalf("live row evaluated_as_of = %q, want empty", got[0].EvaluatedAsOf)
+	}
+}

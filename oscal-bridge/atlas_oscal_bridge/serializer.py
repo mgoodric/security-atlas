@@ -551,6 +551,12 @@ def _excepted_observations(cells):
         ]
         if cell.scope_cell_id:
             props.append(_prop("scope-cell-id", cell.scope_cell_id))
+        # #3071: a replay row was written at evaluated_at (collected) but
+        # judged an earlier instant, and its exceptions are the ones in force
+        # then. The prop says which instant, so an exception revoked between
+        # the two does not read as a contradiction.
+        if cell.evaluated_as_of:
+            props.append(_prop("evaluated-as-of", cell.evaluated_as_of))
         links = []
         expiries = []
         for exc in cell.exceptions:
@@ -705,6 +711,11 @@ def serialize_poam(pb_input) -> bytes:
             props.append(_prop("due-date", it.due_date))
         if it.milestone:
             props.append(_prop("milestone", it.milestone))
+        # #3087: a finding from a replay row judged an earlier instant than
+        # the one it was written at; the prop names it, and due-date counts
+        # from it.
+        if it.evaluated_as_of:
+            props.append(_prop("evaluated-as-of", it.evaluated_as_of))
         items.append(
             PoamItem(
                 uuid=str(uuid.uuid4()),

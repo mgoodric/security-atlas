@@ -10,6 +10,7 @@ package scfimport_test
 // left alone. The fixtures are testdata/chg-release-{a,b}.json.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -36,8 +37,41 @@ import (
 
 const stockCC81Bundle = "soc2_cc8_1_change_management"
 
-// cc81Crosswalk maps one requirement, CC8.1, to CHG-02. scfRelease "" binds
-// the edge in the current release, as the bundled crosswalks do at boot.
+// shippedStockRelease is the SCF release the shipped stock bundles pin
+// (#1773): the bundled sample's.
+const shippedStockRelease = scfimport.BundledSampleRelease
+
+// stockManifestShipped returns the shipped control.yaml of bundleID: a stock
+// revision that pins shippedStockRelease.
+func stockManifestShipped(t *testing.T, bundleID string) []byte {
+	t.Helper()
+	shipped, err := os.ReadFile(filepath.Join("..", "..", "..", "controls", "soc2", bundleID, "control.yaml"))
+	if err != nil {
+		t.Fatalf("read stock manifest: %v", err)
+	}
+	if !bytes.Contains(shipped, []byte("scf_release: "+shippedStockRelease+"\n")) {
+		t.Fatalf("controls/soc2/%s/control.yaml does not pin %s", bundleID, shippedStockRelease)
+	}
+	if !scfimport.IsStockManifest(bundleID, string(shipped)) {
+		t.Fatalf("controls/soc2/%s/control.yaml is not on the stock list", bundleID)
+	}
+	return shipped
+}
+
+// importAsShippedRelease imports cat under shippedStockRelease, so the
+// shipped stock bytes bind in it. Before #1774 these tests bound the
+// unpinned pre-#1773 bytes in cat's own label through the current-release
+// fallback; those bytes are refused now. The label is the sample's, so the
+// catalog is wiped on cleanup rather than left for another test to find.
+func importAsShippedRelease(t *testing.T, admin *pgxpool.Pool, cat *scfimport.Catalog) {
+	t.Helper()
+	cat.ReleaseVersion = shippedStockRelease
+	t.Cleanup(func() { truncateCatalog(t, admin) })
+	importRelease(t, admin, cat)
+}
+
+// cc81Crosswalk maps one requirement, CC8.1, to CHG-02, bound in scfRelease
+// (required since #1774).
 func cc81Crosswalk(slug, scfRelease string) *soc2import.Crosswalk {
 	return &soc2import.Crosswalk{
 		SchemaVersion:     soc2import.SchemaVersion,
@@ -250,10 +284,11 @@ func TestRebind_StockControlRebindsOnTitleOnlyChangeAndKeepsCC81Coverage(t *test
 		t.Errorf("needs-reanchoring = %v; want only the tenant-authored control %s", flagged, authored)
 	}
 
-	// Boot re-imports the bundled crosswalk in the current release. Under
-	// the default pin (#2308: the current release) CC8.1's anchors are
-	// release B's, and the re-bound stock control sits on one of them.
-	if _, err := soc2import.Import(ctx, pool, cc81Crosswalk(slug, "")); err != nil {
+	// The crosswalk is re-imported pinned to the new current release (a
+	// release is required since #1774). Under the default pin (#2308: the
+	// current release) CC8.1's anchors are release B's, and the re-bound
+	// stock control sits on one of them.
+	if _, err := soc2import.Import(ctx, pool, cc81Crosswalk(slug, b.ReleaseVersion)); err != nil {
 		t.Fatalf("re-import crosswalk: %v", err)
 	}
 	q := dbx.New(pool)

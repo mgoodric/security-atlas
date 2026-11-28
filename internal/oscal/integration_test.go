@@ -46,7 +46,7 @@ import (
 // the privileged BYPASSRLS pool used only for cross-tenant seeding and the
 // freshTenant cleanup the app role cannot perform; dbtest.WithTenantCtx tags the
 // tenant GUC context. freshTenant stays suite-local because it carries a
-// load-bearing `UPDATE populations SET audit_period_id = NULL, frozen_at = NULL`
+// load-bearing `UPDATE populations SET audit_period_id = NULL`
 // FK-detach step that dbtest.SeedTenant's pure-DELETE loop cannot express; it
 // routes through the migrate pool exactly as before.
 
@@ -63,9 +63,8 @@ func freshTenant(t *testing.T, admin *pgxpool.Pool) string {
 			`DELETE FROM walkthroughs WHERE tenant_id = $1`,
 			`DELETE FROM control_evaluations WHERE tenant_id = $1`,
 			`DELETE FROM audit_period_audit_log WHERE tenant_id = $1`,
-			`UPDATE populations SET audit_period_id = NULL, frozen_at = NULL WHERE tenant_id = $1`,
+			`UPDATE populations SET audit_period_id = NULL WHERE tenant_id = $1`,
 			`DELETE FROM populations WHERE tenant_id = $1`,
-			`DELETE FROM audit_periods WHERE tenant_id = $1`,
 			`DELETE FROM policies WHERE tenant_id = $1`,
 			`DELETE FROM scope_cells WHERE tenant_id = $1`,
 			`DELETE FROM controls WHERE tenant_id = $1`,
@@ -73,6 +72,9 @@ func freshTenant(t *testing.T, admin *pgxpool.Pool) string {
 			if _, err := admin.Exec(ctx, stmt, tenant); err != nil {
 				t.Logf("cleanup %s: %v", stmt, err)
 			}
+		}
+		if err := dbtest.DeleteAuditPeriods(ctx, admin, `tenant_id = $1`, tenant); err != nil {
+			t.Logf("cleanup audit_periods: %v", err)
 		}
 	})
 	return tenant
@@ -160,7 +162,7 @@ func seedPeriod(t *testing.T, admin *pgxpool.Pool, tenant string, fwVersion uuid
 		t.Fatalf("seed audit period: %v", err)
 	}
 	if frozen {
-		if _, err := admin.Exec(context.Background(),
+		if err := dbtest.FreezeRaw(context.Background(), admin, tenant, id,
 			`UPDATE audit_periods SET status='frozen', frozen_at=$2, frozen_by='tester',
 			        frozen_hash=decode('00','hex') WHERE id=$1`,
 			id, frozenAt); err != nil {

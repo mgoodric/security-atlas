@@ -1804,6 +1804,29 @@ type AuditPeriodAuditLog struct {
 	SubjectModule string             `json:"subject_module"`
 }
 
+type AuditPeriodFreezeRevision struct {
+	ID                pgtype.UUID        `json:"id"`
+	TenantID          pgtype.UUID        `json:"tenant_id"`
+	AuditPeriodID     pgtype.UUID        `json:"audit_period_id"`
+	Revision          int32              `json:"revision"`
+	FrozenHash        []byte             `json:"frozen_hash"`
+	PreviousHash      []byte             `json:"previous_hash"`
+	FrozenAt          pgtype.Timestamptz `json:"frozen_at"`
+	Reason            string             `json:"reason"`
+	Justification     string             `json:"justification"`
+	Actor             string             `json:"actor"`
+	ImportBatchID     pgtype.UUID        `json:"import_batch_id"`
+	EvidenceRecordIds []pgtype.UUID      `json:"evidence_record_ids"`
+}
+
+type AuditPeriodFrozenControl struct {
+	TenantID      pgtype.UUID        `json:"tenant_id"`
+	AuditPeriodID pgtype.UUID        `json:"audit_period_id"`
+	ControlIds    []pgtype.UUID      `json:"control_ids"`
+	Source        string             `json:"source"`
+	RecordedAt    pgtype.Timestamptz `json:"recorded_at"`
+}
+
 type AuditSinkFailure struct {
 	ID              pgtype.UUID        `json:"id"`
 	TenantID        pgtype.UUID        `json:"tenant_id"`
@@ -2022,6 +2045,7 @@ type ControlEvaluation struct {
 	Trigger               string             `json:"trigger"`
 	CreatedAt             pgtype.Timestamptz `json:"created_at"`
 	TriggeredBy           *string            `json:"triggered_by"`
+	EvaluatedAsOf         pgtype.Timestamptz `json:"evaluated_as_of"`
 }
 
 type ControlImportAuditLog struct {
@@ -2323,6 +2347,7 @@ type EvidenceAuditLog struct {
 	RecordID       pgtype.UUID        `json:"record_id"`
 	ReceivedAt     pgtype.Timestamptz `json:"received_at"`
 	SubjectModule  string             `json:"subject_module"`
+	ImportBatchID  pgtype.UUID        `json:"import_batch_id"`
 }
 
 type EvidenceFreshness struct {
@@ -3078,6 +3103,8 @@ type Policy struct {
 	SyncMissingSince            pgtype.Timestamptz `json:"sync_missing_since"`
 	SyncPropertyDriftDetectedAt pgtype.Timestamptz `json:"sync_property_drift_detected_at"`
 	SyncPropertyDriftKeys       []string           `json:"sync_property_drift_keys"`
+	SyncUnreadableSince         pgtype.Timestamptz `json:"sync_unreadable_since"`
+	SyncUnreadableReason        *string            `json:"sync_unreadable_reason"`
 }
 
 type PolicyAcknowledgment struct {
@@ -3247,13 +3274,14 @@ type RiskControlLink struct {
 }
 
 type Sample struct {
-	ID           pgtype.UUID        `json:"id"`
-	TenantID     pgtype.UUID        `json:"tenant_id"`
-	PopulationID pgtype.UUID        `json:"population_id"`
-	N            int32              `json:"n"`
-	Seed         string             `json:"seed"`
-	CreatedBy    string             `json:"created_by"`
-	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       pgtype.UUID        `json:"tenant_id"`
+	PopulationID   pgtype.UUID        `json:"population_id"`
+	N              int32              `json:"n"`
+	Seed           string             `json:"seed"`
+	CreatedBy      string             `json:"created_by"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	FreezeRevision *int32             `json:"freeze_revision"`
 }
 
 type SampleAnnotation struct {
@@ -3268,18 +3296,19 @@ type SampleAnnotation struct {
 }
 
 type SampleAuditLog struct {
-	ID            pgtype.UUID        `json:"id"`
-	TenantID      pgtype.UUID        `json:"tenant_id"`
-	Action        string             `json:"action"`
-	Actor         string             `json:"actor"`
-	PopulationID  pgtype.UUID        `json:"population_id"`
-	SampleID      pgtype.UUID        `json:"sample_id"`
-	Seed          *string            `json:"seed"`
-	NRequested    *int32             `json:"n_requested"`
-	NReturned     *int32             `json:"n_returned"`
-	ReasonCode    string             `json:"reason_code"`
-	OccurredAt    pgtype.Timestamptz `json:"occurred_at"`
-	SubjectModule string             `json:"subject_module"`
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       pgtype.UUID        `json:"tenant_id"`
+	Action         string             `json:"action"`
+	Actor          string             `json:"actor"`
+	PopulationID   pgtype.UUID        `json:"population_id"`
+	SampleID       pgtype.UUID        `json:"sample_id"`
+	Seed           *string            `json:"seed"`
+	NRequested     *int32             `json:"n_requested"`
+	NReturned      *int32             `json:"n_returned"`
+	ReasonCode     string             `json:"reason_code"`
+	OccurredAt     pgtype.Timestamptz `json:"occurred_at"`
+	SubjectModule  string             `json:"subject_module"`
+	FreezeRevision *int32             `json:"freeze_revision"`
 }
 
 type SampleEvidence struct {

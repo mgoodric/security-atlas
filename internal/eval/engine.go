@@ -52,16 +52,30 @@ type cellResolver interface {
 type Engine struct {
 	store *Store
 	cells cellResolver
-	// now is the wall-clock source. Overridable in tests so the
-	// freshness-window cutoff is deterministic. It feeds ONLY the freshness
-	// computation and the evaluated_at stamp — never the pass/fail result.
-	now func() time.Time
+	// clock reads the evaluation time inside the evaluation's transaction.
+	// It is the database clock (dbClock): evidence_records.ingested_at is
+	// stamped by the database (DEFAULT now()), and a replay of an
+	// evaluation bounds ingested_at by its evaluated_at, so both must come
+	// from one clock (#3038). Tests may swap it to simulate an app clock
+	// that disagrees with the database.
+	clock func(ctx context.Context, q *dbx.Queries) (time.Time, error)
 }
 
 // NewEngine wires an Engine over a Store and a scope-cell resolver (slice
 // 017's scope.Store).
 func NewEngine(store *Store, cells cellResolver) *Engine {
-	return &Engine{store: store, cells: cells, now: func() time.Time { return time.Now().UTC() }}
+	return &Engine{store: store, cells: cells, clock: dbClock}
+}
+
+// dbClock is the database's current time, clock_timestamp() rather than the
+// transaction start, so it is read after every row the transaction's next
+// statement can see was committed.
+func dbClock(ctx context.Context, q *dbx.Queries) (time.Time, error) {
+	now, err := q.DBClockNow(ctx)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("database clock: %w", err)
+	}
+	return now.Time.UTC(), nil
 }
 
 // EvaluateControl computes and appends control state for one control.
@@ -90,6 +104,26 @@ func (e *Engine) EvaluateControl(ctx context.Context, controlID uuid.UUID, trigg
 // control_evaluations_triggered_by_manual_only CHECK enforces the same rule.
 var ErrActorNotManual = errors.New("eval: an actor is recorded only on a manual evaluation")
 
+// ErrUnevaluable marks an evaluation failure that comes from what is stored,
+// not from the database or the clock: a malformed applicability_expr,
+// evidence_queries or exception predicate, an evidence query that does not
+// compile or pass the SQL guard, or a query whose result is not a valid
+// result value. Evaluating again reads the same rows and fails the same way,
+// so the ingest subscriber terms the message instead of redelivering it
+// (#3005). Connection errors, statement timeouts and query runtime errors are
+// never wrapped with it: they may pass on a retry.
+var ErrUnevaluable = errors.New("eval: control cannot be evaluated as stored")
+
+// unevaluableError marks err as ErrUnevaluable without changing its message.
+type unevaluableError struct{ err error }
+
+func (e unevaluableError) Error() string   { return e.err.Error() }
+func (e unevaluableError) Unwrap() []error { return []error{e.err, ErrUnevaluable} }
+
+// unevaluable wraps err so errors.Is(err, ErrUnevaluable) holds and every
+// sentinel err already wraps still matches.
+func unevaluable(err error) error { return unevaluableError{err: err} }
+
 // EvaluateControlBy is EvaluateControl recording who started the run: actor
 // is stamped as triggered_by on every row the run appends (#2479). It is the
 // caller's principal (credstore.PrincipalOf) for POST
@@ -105,15 +139,30 @@ func (e *Engine) EvaluateControlBy(ctx context.Context, controlID uuid.UUID, tri
 	// read-skew hazard.
 	cells, err := e.cells.ControlApplicability(ctx, controlID)
 	if err != nil {
+		switch {
+		case errors.Is(err, scope.ErrControlNotFound):
+			return 0, fmt.Errorf("resolve applicable cells: %w: %w", ErrControlNotFound, err)
+		case errors.Is(err, scope.ErrBadApplicability):
+			return 0, unevaluable(fmt.Errorf("resolve applicable cells: %w", err))
+		}
 		return 0, fmt.Errorf("resolve applicable cells: %w", err)
 	}
 
 	evalRunID := uuid.New()
-	evaluatedAt := e.now()
-	instant := queryInstant(evaluatedAt, asOf)
 	written := 0
 
 	err = e.store.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tx pgx.Tx, tenantID uuid.UUID) error {
+		// #3038: evaluated_at is read from the database clock, the clock
+		// that stamps ingested_at, before the ledger read below. Every row
+		// committed before this point has ingested_at <= evaluatedAt and is
+		// visible to that read, so the live result at T and a replay of T
+		// both count it whatever the app host's clock says.
+		evaluatedAt, err := e.clock(ctx, q)
+		if err != nil {
+			return err
+		}
+		instant := queryInstant(evaluatedAt, asOf)
+
 		meta, err := e.store.loadControl(ctx, q, tenantID, controlID)
 		if err != nil {
 			return err
@@ -129,7 +178,37 @@ func (e *Engine) EvaluateControlBy(ctx context.Context, controlID uuid.UUID, tri
 		if err != nil {
 			return err
 		}
-		exceptions, err := e.store.loadActiveExceptions(ctx, q, tenantID, controlID)
+		// #3038: live evaluation applies the same ingested_at horizon a
+		// replay does (the SQL bound when asOf is a past instant). A row
+		// that committed between the clock read and the ledger read has
+		// ingested_at after evaluatedAt; a replay of evaluatedAt would not
+		// count it, so the live result does not either. A later evaluation
+		// does (see the backstop below).
+		//
+		// What one clock does not close: a row whose transaction began
+		// before evaluatedAt (so ingested_at <= evaluatedAt) but committed
+		// after the ledger read. The live result at T misses it and a replay
+		// of T counts it. Freeze closes that window with the tenant
+		// evidence-freeze lock. Live evaluation does not take it: that would
+		// serialise every evaluation against every ingest in the tenant.
+		//
+		// The backstop for a missed row is the Scheduler's sweep, which
+		// re-evaluates every active control on DefaultRecomputeInterval
+		// (hourly unless ATLAS_EVAL_RECOMPUTE_INTERVAL says otherwise). A
+		// row pushed through the JetStream EVIDENCE_INGEST stream is also
+		// re-evaluated sooner by IngestSubscriber, but domain-writer
+		// (ProcessInTx), MCP-applied and direct-publisher rows publish
+		// nothing, so for them the sweep is the only one (#3060).
+		records = ingestedBy(records, instant)
+		// #3037: a replay of an earlier instant applies the exceptions in
+		// force then, not today's active set. Live evaluation (instant is
+		// the evaluation time) reads the active set as before.
+		var exceptions []activeException
+		if instant.Before(evaluatedAt) {
+			exceptions, err = e.store.loadExceptionsAsOf(ctx, q, tenantID, controlID, instant)
+		} else {
+			exceptions, err = e.store.loadActiveExceptions(ctx, q, tenantID, controlID)
+		}
 		if err != nil {
 			return err
 		}
@@ -148,12 +227,12 @@ func (e *Engine) EvaluateControlBy(ctx context.Context, controlID uuid.UUID, tri
 		}
 
 		for _, cell := range targets {
-			row, err := e.computeRow(ctx, tx, meta, records, exceptions, cell, evalRunID, trigger, evaluatedAt, instant)
+			row, err := e.computeRow(ctx, tx, meta, records, exceptions, cell, evalRunID, trigger, instant)
 			if err != nil {
 				return err
 			}
 			row.triggeredBy = actor
-			if err := e.store.appendEvaluation(ctx, q, tenantID, row, evaluatedAt); err != nil {
+			if err := e.store.appendEvaluation(ctx, q, tenantID, row, evaluatedAt, instant); err != nil {
 				return err
 			}
 			written++
@@ -161,6 +240,12 @@ func (e *Engine) EvaluateControlBy(ctx context.Context, controlID uuid.UUID, tri
 		// #2109: the plans linked to this control move completed <->
 		// verified on the evaluation just written, in this transaction.
 		// It locks only action_plans rows (in id order), never a risk.
+		// #3071: a replay of an earlier instant is not the control's state
+		// now, so it moves no plan. action_plan_linked_controls_pass also
+		// reads only live runs, as a second safeguard.
+		if instant.Before(evaluatedAt) {
+			return nil
+		}
 		if _, err := actionplan.ReconcileVerification(ctx, q, controlID); err != nil {
 			return err
 		}
@@ -190,10 +275,12 @@ func (e *Engine) EvaluateControlBy(ctx context.Context, controlID uuid.UUID, tri
 // shape: state is recorded per applicable cell.
 //
 // instant is the evaluation instant the queries see (queryInstant): SQL's
-// evaluated_at column and Rego's time.now_ns().
-func (e *Engine) computeRow(ctx context.Context, tx pgx.Tx, meta controlMeta, records []allRecord, exceptions []activeException, cell *scope.Cell, evalRunID uuid.UUID, trigger string, now, instant time.Time) (evaluationRow, error) {
-	inWindow := inWindowRecords(records, meta.freshnessClass, now)
-	freshness := computeFreshness(records, meta.freshnessClass, now)
+// evaluated_at column and Rego's time.now_ns(). The freshness window is
+// measured from it too, so a replay of T judges evidence age as at T, not as
+// at the wall clock (#1699). Live evaluation's instant is the wall clock.
+func (e *Engine) computeRow(ctx context.Context, tx pgx.Tx, meta controlMeta, records []allRecord, exceptions []activeException, cell *scope.Cell, evalRunID uuid.UUID, trigger string, instant time.Time) (evaluationRow, error) {
+	inWindow := inWindowRecords(records, meta.freshnessClass, instant)
+	freshness := computeFreshness(records, meta.freshnessClass, instant)
 
 	// #2111: only the latest attestation in the window speaks for the
 	// attestation outcome; automated evidence keeps "any fail fails".
@@ -213,10 +300,13 @@ func (e *Engine) computeRow(ctx context.Context, tx pgx.Tx, meta controlMeta, re
 	// #2112: an active exception covering this cell waives the normal
 	// result. It is applied last so it holds whatever the evidence said,
 	// and only while the exception is in force: once it expires or leaves
-	// status 'active', the next evaluation is the normal result again.
-	excepted, err := exceptedIn(exceptions, cell, now)
+	// status 'active', the next evaluation is the normal result again. The
+	// window is judged at instant, so a replay judges it as at the replayed
+	// instant (#3037); for live evaluation instant is the wall clock.
+	excepted, err := exceptedIn(exceptions, cell, instant)
 	if err != nil {
-		return evaluationRow{}, fmt.Errorf("control %s: %w", meta.id, err)
+		// A stored exception predicate that does not parse fails every time.
+		return evaluationRow{}, unevaluable(fmt.Errorf("control %s: %w", meta.id, err))
 	}
 	if excepted {
 		result = ResultExcepted
@@ -271,11 +361,11 @@ func (e *Engine) evalQueries(ctx context.Context, tx pgx.Tx, meta controlMeta, i
 	perQuery := make([]inWindowRecord, 0, len(meta.queries))
 	for _, q := range meta.queries {
 		if q.Expression == "" {
-			return "", fmt.Errorf("control %s evidence query (language %q): expression is empty", meta.id, q.Language)
+			return "", unevaluable(fmt.Errorf("control %s evidence query (language %q): expression is empty", meta.id, q.Language))
 		}
 		if !SupportedQueryLanguages[q.Language] {
 			// FAIL LOUD — never silently skip a persisted query.
-			return "", fmt.Errorf("control %s evidence query: unsupported language %q (engine supports rego|sql|jsonpath)", meta.id, q.Language)
+			return "", unevaluable(fmt.Errorf("control %s evidence query: unsupported language %q (engine supports rego|sql|jsonpath)", meta.id, q.Language))
 		}
 
 		// #2818: each query sees only the records of its declared kind.
@@ -372,6 +462,18 @@ func queryInstant(evaluatedAt, asOf time.Time) time.Time {
 	return evaluatedAt.UTC()
 }
 
+// ingestedBy keeps the records whose ingested_at is at or before horizon,
+// in order (#3038).
+func ingestedBy(records []allRecord, horizon time.Time) []allRecord {
+	out := records[:0:0]
+	for _, r := range records {
+		if !r.ingestedAt.After(horizon) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // FarFuture is the sentinel horizon for live evaluation — "all evidence up to
 // now and then some". Callers that want live state pass this; callers doing
 // as-of / replay pass a specific instant.
@@ -399,7 +501,7 @@ func parseEvidenceQueries(evidenceQueriesJSON []byte) ([]evidenceQueryManifest, 
 	}
 	var queries []evidenceQueryManifest
 	if err := json.Unmarshal(evidenceQueriesJSON, &queries); err != nil {
-		return nil, fmt.Errorf("parse evidence_queries: %w", err)
+		return nil, unevaluable(fmt.Errorf("parse evidence_queries: %w", err))
 	}
 	return queries, nil
 }

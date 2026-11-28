@@ -63,8 +63,9 @@ func (s *Store) SamplePeriod(ctx context.Context, id uuid.UUID) (period uuid.UUI
 type EvidenceScope struct {
 	// Periods are the audit periods with an attached population that
 	// contains the record: the same control, observed inside the
-	// population's window and at or before its frozen_at, and in a scope
-	// cell its predicate selects. Sorted, without duplicates.
+	// population's window and at or before its frozen_at, ingested at or
+	// before that frozen_at (#1699), and in a scope cell its predicate
+	// selects. Sorted, without duplicates.
 	Periods []uuid.UUID
 	// ScopeCellID is the record's scope cell, nil when it has none.
 	ScopeCellID *uuid.UUID
@@ -89,6 +90,10 @@ func (s *Store) EvidencePeriods(ctx context.Context, id uuid.UUID) (out Evidence
 			return nil
 		}
 		at := rec.ObservedAt.Time
+		var ingested *time.Time
+		if rec.IngestedAt.Valid {
+			ingested = &rec.IngestedAt.Time
+		}
 		controls, err := recordControls(ctx, q, tenantID, rec)
 		if err != nil {
 			return err
@@ -99,8 +104,22 @@ func (s *Store) EvidencePeriods(ctx context.Context, id uuid.UUID) (out Evidence
 		if !rec.ControlID.Valid && rec.EvidenceKind != nil && routed.Kind(*rec.EvidenceKind) {
 			routedKind = *rec.EvidenceKind
 		}
+		// A freeze revision may have added the record to a frozen period
+		// after the freeze (#1742); that period's population holds it.
+		amendedRows, err := q.ListPeriodsAmendedWithEvidence(ctx, dbx.ListPeriodsAmendedWithEvidenceParams{
+			TenantID: pgUUID(tenantID), EvidenceRecordID: pgUUID(id),
+		})
+		if err != nil {
+			return fmt.Errorf("evidence periods: amended periods: %w", err)
+		}
+		amended := map[uuid.UUID]bool{}
+		for _, p := range amendedRows {
+			if pid, valid := uuidFromPG(p); valid {
+				amended[pid] = true
+			}
+		}
 		for _, c := range controls {
-			periods, err := periodsCovering(ctx, q, tenantID, c, &at, &at, out.ScopeCellID, routedKind)
+			periods, err := periodsCovering(ctx, q, tenantID, c, &at, &at, ingested, out.ScopeCellID, routedKind, amended)
 			if err != nil {
 				return err
 			}
@@ -149,7 +168,7 @@ func (s *Store) ControlPeriods(ctx context.Context, controlID uuid.UUID, since, 
 	var out []uuid.UUID
 	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
 		var err error
-		out, err = periodsCovering(ctx, q, tenantID, controlID, &since, &until, nil, "")
+		out, err = periodsCovering(ctx, q, tenantID, controlID, &since, &until, nil, nil, "", nil)
 		return err
 	})
 	return out, err
@@ -158,13 +177,21 @@ func (s *Store) ControlPeriods(ctx context.Context, controlID uuid.UUID, since, 
 // periodsCovering lists the periods of the period-attached populations on
 // controlID that cover ([since, until], cellID): both bounds inside the
 // population's window and freeze horizon. A record passes its observed_at
-// as both. A nil cellID is covered only by a match-every-cell predicate.
+// as both, and its ingested_at as ingestedAt: a frozen population holds
+// only records in the ledger at its frozen_at (#1699). A nil ingestedAt
+// (a control window, not a record) skips that bound. A nil cellID is
+// covered only by a match-every-cell predicate.
 // routedKind is the kind of a control-free routed record, or "": a
 // population pinned before that kind's routing cutover never draws such a
 // record, so it covers nothing for it (#2924, #2973).
+// amended holds the periods a freeze revision added the record to (#1742):
+// their populations hold it whatever its ingested_at, but still only when it
+// was observed at or before frozen_at, as ListPopulationEvidenceIDs draws
+// them. Nil for none.
 func periodsCovering(
 	ctx context.Context, q *dbx.Queries, tenantID, controlID uuid.UUID,
-	since, until *time.Time, cellID *uuid.UUID, routedKind string,
+	since, until, ingestedAt *time.Time, cellID *uuid.UUID, routedKind string,
+	amended map[uuid.UUID]bool,
 ) ([]uuid.UUID, error) {
 	pops, err := q.ListPeriodPopulationsForControl(ctx, dbx.ListPeriodPopulationsForControlParams{
 		TenantID: pgUUID(tenantID), ControlID: pgUUID(controlID),
@@ -184,7 +211,14 @@ func periodsCovering(
 	var out []uuid.UUID
 	for _, pop := range pops {
 		period, ok := uuidFromPG(pop.AuditPeriodID)
-		if !ok || seen[period] || !populationWindowCovers(pop, since) || !populationWindowCovers(pop, until) {
+		if !ok || seen[period] {
+			continue
+		}
+		// A revision lifts only the ingested_at bound: its records were
+		// written after the freeze, but each was observed at or before
+		// frozen_at, which the window check still enforces (invariant #10).
+		if !populationWindowCovers(pop, since) || !populationWindowCovers(pop, until) ||
+			(!amended[period] && !populationHeldAtFreeze(pop, ingestedAt)) {
 			continue
 		}
 		if routedKind != "" && !slices.Contains(routed.PopulationKindsAt(cutover, pop), routedKind) {
@@ -233,6 +267,14 @@ func populationWindowCovers(pop dbx.Population, observedAt *time.Time) bool {
 		return false
 	}
 	return true
+}
+
+// populationHeldAtFreeze reports whether a record ingested at ingestedAt
+// was in the ledger when pop froze: ingested_at at or before frozen_at, the
+// bound ListPopulationEvidenceIDs draws with (#1699). A population not yet
+// frozen, or a nil ingestedAt, holds it.
+func populationHeldAtFreeze(pop dbx.Population, ingestedAt *time.Time) bool {
+	return ingestedAt == nil || !pop.FrozenAt.Valid || !ingestedAt.After(pop.FrozenAt.Time)
 }
 
 func uuidFromPG(p pgtype.UUID) (uuid.UUID, bool) {
