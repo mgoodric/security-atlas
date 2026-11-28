@@ -3,9 +3,9 @@
 # Triggered by tags matching v*. Builds the core security-atlas archives plus
 # atlas-mcp for darwin/linux amd64/arm64 via GoReleaser, signs the checksums
 # file with cosign (keyless OIDC via Sigstore Fulcio), publishes to GitHub
-# Releases, pushes the Homebrew formulas to the tap.
+# Releases. No Homebrew formula is published (#3115).
 #
-# Run locally (dry, requires goreleaser + cosign + a temp PAT):
+# Run locally (dry, requires goreleaser + syft):
 #   GORELEASER_CURRENT_TAG=v0.0.0-dev goreleaser release --snapshot --clean --skip=publish,sign
 #
 # Verify a published checksum file post-release:
@@ -20,8 +20,6 @@
 #   OIDC; Fulcio issues a short-lived (~10 min) certificate bound to this
 #   exact workflow identity. Transparency log entry is published to Rekor.
 # - GH_TOKEN scopes are pinned at the job level, not the workflow level.
-# - HOMEBREW_TAP_TOKEN is the only long-lived secret; revoke-and-rotate if
-#   the tap repo is ever wiped or transferred.
 
 name: Release
 
@@ -47,8 +45,8 @@ jobs:
   # release-please failed). This job runs on every tag push, whoever
   # creates the release, and a `workflow_dispatch` always creates a run,
   # even under GITHUB_TOKEN. It does not wait for GoReleaser: the images
-  # do not depend on the binaries, and a GoReleaser failure (the Homebrew
-  # tap step) must not cost the release its images.
+  # do not depend on the binaries, and a GoReleaser failure must not cost
+  # the release its images.
   # Decisions: docs/audit-log/3114-release-notes-overflow-decisions.md.
   container-images:
     name: Dispatch stable container images
@@ -176,10 +174,6 @@ jobs:
         env:
           # contents:write token for GH Releases.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # PAT with `contents:write` on mgoodric/homebrew-tap. Falls back
-          # to GITHUB_TOKEN — which cannot push to a sibling repo, so the
-          # brews block is configured with skip_upload: auto for that case.
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN || secrets.GITHUB_TOKEN }}
           # COSIGN_EXPERIMENTAL is dropped on the v3 stack — cosign v3
           # makes keyless OIDC + the new bundle format the default and
           # only behavior; the env var is a v1/v2 legacy signal that v3

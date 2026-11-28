@@ -238,8 +238,7 @@ maintainer-operated SaaS instance's encrypted secrets surface):
   release-tag signatures.
 - **CI secret store** (`secrets.*` references in
   `.github/workflows/*.yml`): release-please App private key,
-  Codecov upload token, Homebrew tap publishing token, integration-
-  test database bootstrap password, GitHub-native `GITHUB_TOKEN`
+  Codecov upload token, integration-test database bootstrap password, GitHub-native `GITHUB_TOKEN`
   (refreshed per workflow-run, no rotation required).
 - **`security@` mailbox credentials** (per
   [SECURITY.md](../../SECURITY.md)) — the intake surface for
@@ -394,7 +393,6 @@ instance's encrypted secrets surface.
 | Maintainer GPG signing key                      | 1    | Maintainer | Maintainer custody; public half at `github.com/mgoodric.gpg`                                                   | Maintainer offline encrypted backup (personal-IT scope — held privately per P0-376-2)             | Sign: DCO commits + release tags; Verify: public                                                             | Active; annual review confirms still under maintainer control             |
 | release-please App private key                  | 1    | Maintainer | GitHub repo `secrets.*` (per access-review plan §2.4)                                                          | **Not backed up** — recovery posture is regenerate via GitHub App settings                        | Use: release workflow only                                                                                   | Active                                                                    |
 | Codecov upload token                            | 2    | Maintainer | GitHub repo `secrets.*`                                                                                        | **Not backed up** — vendor-regenerable                                                            | Use: CI coverage upload                                                                                      | Active                                                                    |
-| Homebrew tap publishing token                   | 2    | Maintainer | GitHub repo `secrets.*`                                                                                        | **Not backed up** — vendor-regenerable                                                            | Use: release workflow; Homebrew formula publish step                                                         | Active                                                                    |
 | Integration-test database bootstrap password    | 3    | Maintainer | GitHub repo `secrets.*`                                                                                        | N/A — test-scope only; never reaches production                                                   | Use: CI integration test job; Postgres bootstrap                                                             | Active                                                                    |
 | GitHub-native `GITHUB_TOKEN`                    | N/A  | GitHub     | Per-workflow injected; never persisted                                                                         | N/A — GitHub-managed                                                                              | Use: per-workflow; expires at workflow run end                                                               | N/A (GitHub-managed)                                                      |
 | `security@` mailbox                             | 1    | Maintainer | Per SECURITY.md (specific address held in repo `SECURITY.md`)                                                  | Mailbox-vendor-side (vendor-managed)                                                              | Receive: inbound vuln reports per SECURITY.md; Read: maintainer                                              | Active                                                                    |
@@ -661,7 +659,7 @@ governance-doc chain.
     surfaces exist**.
 - **Access-review plan §2.4 CI secret store** corresponds to §3.3
   here's CI secret entries (release-please key, Codecov token,
-  Homebrew tap token, integration-test DB password). The access-
+  integration-test DB password). The access-
   review plan walks the secrets quarterly; this inventory carries
   them by category.
 - **Access-review plan §2.7 PATs** corresponds to §3.3 here's PAT
