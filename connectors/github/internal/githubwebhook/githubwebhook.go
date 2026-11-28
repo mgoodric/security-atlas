@@ -125,12 +125,19 @@ type AuditEventRecord struct {
 	RawPayload []byte
 }
 
+// pushTimeout bounds each evidence push. The SDK's retry backoff alone runs
+// 12-16.4s during an atlas outage, past GitHub's 10s delivery timeout, so
+// without a bound GitHub drops the connection before the handler can answer
+// 502. Same bound as the Jamf/Intune and PagerDuty webhook handlers.
+const pushTimeout = 10 * time.Second
+
 // Handler is the HTTP handler. Construct via NewHandler so the secret +
 // pusher invariants are enforced.
 type Handler struct {
-	secret []byte
-	push   Pusher
-	now    func() time.Time
+	secret      []byte
+	push        Pusher
+	now         func() time.Time
+	pushTimeout time.Duration
 }
 
 // NewHandler builds a handler. Returns an error if secret is empty or
@@ -146,7 +153,7 @@ func NewHandler(secret []byte, pusher Pusher, now func() time.Time) (*Handler, e
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	return &Handler{secret: secret, push: pusher, now: now}, nil
+	return &Handler{secret: secret, push: pusher, now: now, pushTimeout: pushTimeout}, nil
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -186,7 +193,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "transform: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := h.push.Push(r.Context(), rec); err != nil {
+	ctx, cancel := context.WithTimeout(r.Context(), h.pushTimeout)
+	defer cancel()
+	if err := h.push.Push(ctx, rec); err != nil {
 		http.Error(w, "push: "+err.Error(), http.StatusBadGateway)
 		return
 	}

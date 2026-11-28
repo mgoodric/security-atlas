@@ -269,3 +269,87 @@ func mustReq(t *testing.T, url string, body []byte, headers map[string]string) *
 	}
 	return req
 }
+
+// outagePusher stands in for the SDK client during an atlas outage: it keeps
+// retrying until its context ends, then fails with that context's error.
+type outagePusher struct {
+	deadline chan time.Time
+}
+
+func (p *outagePusher) Push(ctx context.Context, _ *githubwebhook.AuditEventRecord) error {
+	d, _ := ctx.Deadline()
+	p.deadline <- d
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func signedDelivery(t *testing.T, url string) *http.Request {
+	t.Helper()
+	body := []byte(`{"action":"edited","sender":{"login":"u"},"organization":{"login":"example"}}`)
+	return mustReq(t, url+"/webhook", body, map[string]string{
+		githubwebhook.HeaderSignature: githubwebhook.Sign([]byte(testSecret), body),
+		githubwebhook.HeaderEvent:     "repository",
+		githubwebhook.HeaderDelivery:  "d-3116",
+	})
+}
+
+// #3116: with the SDK's retry, an atlas outage held the handler for the full
+// backoff, past GitHub's 10s delivery timeout. Each push is now bounded, and
+// the handler answers its own 502 when the bound expires.
+func TestHandler_BoundsPushAndReturns502WhenAtlasUnavailable(t *testing.T) {
+	push := &outagePusher{deadline: make(chan time.Time, 1)}
+	h, err := githubwebhook.NewHandler([]byte(testSecret), push, nil)
+	if err != nil {
+		t.Fatalf("NewHandler: %v", err)
+	}
+	const bound = 200 * time.Millisecond
+	githubwebhook.SetPushTimeout(h, bound)
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+
+	start := time.Now()
+	res, err := srv.Client().Do(signedDelivery(t, srv.URL))
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status = %d; want 502", res.StatusCode)
+	}
+	if elapsed < bound || elapsed > bound+2*time.Second {
+		t.Fatalf("handler returned after %v; want just past the %v push bound", elapsed, bound)
+	}
+}
+
+func TestHandler_DefaultPushBoundBeatsGitHubTimeout(t *testing.T) {
+	if githubwebhook.PushTimeout > 10*time.Second {
+		t.Fatalf("PushTimeout = %v; must not exceed GitHub's 10s delivery timeout", githubwebhook.PushTimeout)
+	}
+	push := &outagePusher{deadline: make(chan time.Time, 1)}
+	h, err := githubwebhook.NewHandler([]byte(testSecret), push, nil)
+	if err != nil {
+		t.Fatalf("NewHandler: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	req := signedDelivery(t, "http://example.test")
+	ctx, cancel := context.WithCancel(req.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.ServeHTTP(rec, req.WithContext(ctx))
+	}()
+	d := <-push.deadline
+	received := time.Now()
+	cancel()
+	<-done
+	if d.IsZero() {
+		t.Fatal("push context carried no deadline")
+	}
+	if got := d.Sub(received); got > githubwebhook.PushTimeout || got <= 0 {
+		t.Fatalf("push deadline %v away; want within (0, %v]", got, githubwebhook.PushTimeout)
+	}
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d; want 502 once the push context ends", rec.Code)
+	}
+}
