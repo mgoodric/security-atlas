@@ -14,6 +14,23 @@ Unreleased changes are not written here. Each PR adds a fragment under
 into the release's section at release time. Preview them with
 `bash scripts/changelog.sh render`.
 
+## [2.1.0](https://github.com/mgoodric/security-atlas/compare/v2.0.0...v2.1.0) (2026-11-28)
+
+
+### Features
+
+* **sdk-go:** retry evidence push on transient transport failures ([#3099](https://github.com/mgoodric/security-atlas/issues/3099)) ([#3102](https://github.com/mgoodric/security-atlas/issues/3102)) ([e5e5852](https://github.com/mgoodric/security-atlas/commit/e5e5852234f46f23b797abf86cd6b54e3b992bda))
+
+
+### Bug Fixes
+
+* **release:** cut release notes over GitHub's limit; dispatch stable images on every tag ([#3117](https://github.com/mgoodric/security-atlas/issues/3117)) ([63c534f](https://github.com/mgoodric/security-atlas/commit/63c534f311a495a5c603a1f7224d125047f3d870))
+
+
+### Dependencies
+
+* **web:** bump vitest and @vitest/coverage-v8 to 5.1 together ([#3100](https://github.com/mgoodric/security-atlas/issues/3100)) ([#3101](https://github.com/mgoodric/security-atlas/issues/3101)) ([7cca5d7](https://github.com/mgoodric/security-atlas/commit/7cca5d70ecb04c8917e62d61e4b67cf6d142136d))
+
 ## [2.0.0](https://github.com/mgoodric/security-atlas/compare/v1.21.0...v2.0.0) (2026-11-28)
 
 
