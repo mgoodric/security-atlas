@@ -81,21 +81,21 @@ The slice issue requires `grep -rIi "matt\|mgoodric" .` to return only files exp
 
 ### Whitelist (keep, justified)
 
-| Match location                                             | Justification                                                                         |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `LICENSE:189`                                              | Copyright author — required by Apache 2.0 boilerplate                                 |
-| `CONTEXT.md → License posture` (slice 050)                 | Slice 050's audit trail of the license decision                                       |
-| `CLAUDE.md → Quick references`                             | Repo URL — the canonical GitHub location of the project                               |
-| Go module path `github.com/mgoodric/security-atlas`        | Module path == repo path; structural, not personal-anchored                           |
-| `buf.yaml → buf.build/mgoodric/security-atlas`             | Same — buf module name mirrors repo path                                              |
-| `.goreleaser.yaml` (Homebrew tap owner + provenance regex) | Tap owner is the maintainer's GitHub user; provenance regex pins releases to the repo |
-| `docs/audit-log/soc2-mapping-review.md`                    | Reviewer-name field on an audit-trail document — appropriately attributed work        |
-| `docs/issues/050-public-release-readiness.md`              | This slice's own issue file — references are intentional spec text                    |
-| `docs/issues/_STATUS.md` historical drift entries          | Append-only status log; rewriting history is worse than keeping the named reference   |
-| `docs/issues/057-readme-screenshots.md`                    | Forward-looking slice; references will be addressed when 057 is implemented           |
-| `CHANGELOG.md` historical entries                          | Excluded per AC-2 (historical CHANGELOG is append-only)                               |
-| Connector Go import paths under `connectors/`              | Structural — module path                                                              |
-| `.pre-commit-config.yaml`, `.golangci.yml` comments        | False positive — "formatting" / `goimports -local` config                             |
+| Match location                                        | Justification                                                                             |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `LICENSE:189`                                         | Copyright author — required by Apache 2.0 boilerplate                                     |
+| `CONTEXT.md → License posture` (slice 050)            | Slice 050's audit trail of the license decision                                           |
+| `CLAUDE.md → Quick references`                        | Repo URL — the canonical GitHub location of the project                                   |
+| Go module path `github.com/mgoodric/security-atlas`   | Module path == repo path; structural, not personal-anchored                               |
+| `buf.yaml → buf.build/mgoodric/security-atlas`        | Same — buf module name mirrors repo path                                                  |
+| `.goreleaser.yaml` (release owner + provenance regex) | Release owner is the maintainer's GitHub user; provenance regex pins releases to the repo |
+| `docs/audit-log/soc2-mapping-review.md`               | Reviewer-name field on an audit-trail document — appropriately attributed work            |
+| `docs/issues/050-public-release-readiness.md`         | This slice's own issue file — references are intentional spec text                        |
+| `docs/issues/_STATUS.md` historical drift entries     | Append-only status log; rewriting history is worse than keeping the named reference       |
+| `docs/issues/057-readme-screenshots.md`               | Forward-looking slice; references will be addressed when 057 is implemented               |
+| `CHANGELOG.md` historical entries                     | Excluded per AC-2 (historical CHANGELOG is append-only)                                   |
+| Connector Go import paths under `connectors/`         | Structural — module path                                                                  |
+| `.pre-commit-config.yaml`, `.golangci.yml` comments   | False positive — "formatting" / `goimports -local` config                                 |
 
 ### Rewritten (sanitized to generic)
 
@@ -372,7 +372,7 @@ If `gh release view v0.0.0-slice080-test --repo mgoodric/security-atlas` returns
 
 After release-please merges a `chore(main): release X.Y.Z` PR to main, the tag `vX.Y.Z` is created and two tag-triggered workflows run:
 
-- `Release` → `GoReleaser · build · sign · publish` → publishes binaries + Homebrew formula + cosign-signed checksums to the GitHub Release.
+- `Release` → `GoReleaser · build · sign · publish` → publishes binaries + cosign-signed checksums to the GitHub Release.
 - `Docs publish` → `Build (mkdocs --strict)` + `Deploy to GitHub Pages` → publishes the rendered docs site to `mgoodric.github.io/security-atlas/`.
 
 Neither is in `required_status_checks.contexts` (both are tag-triggered, not PR-triggered — slice 080 P0-A3 anti-criterion), so failures are silent unless the maintainer checks. Use this checklist after every release-please merge.
@@ -392,7 +392,6 @@ gh release view "$TAG" --repo "$REPO" --json assets \
   --jq '.assets[].name' | sort
 # expect: 10 archives (5 OS/arch × {bundle, cli-only} minus 2 windows-arm64
 # ignored entries) + checksums.txt + checksums.txt.sigstore.json.
-# The Homebrew formula update lands on mgoodric/homebrew-tap, not here.
 #
 # Note: pre-slice-084 releases (v1.x through whatever shipped on the cosign
 # v2 stack) emitted `checksums.txt.pem` + `checksums.txt.sig` instead of the

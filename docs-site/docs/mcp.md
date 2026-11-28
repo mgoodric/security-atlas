@@ -126,12 +126,6 @@ tar -xzf "atlas-mcp_${version#v}_${os}_${arch}.tar.gz"
 install -m 0755 atlas-mcp /usr/local/bin/atlas-mcp
 ```
 
-Or install from the Homebrew tap:
-
-```bash
-brew install mgoodric/tap/atlas-mcp
-```
-
 Fallback: build from source from a checked-out release tag:
 
 ```bash

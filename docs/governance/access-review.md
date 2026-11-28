@@ -219,8 +219,6 @@ per P0-374-6; full list in the per-review evidence artifact):
   [ADR-0005](../adr/0005-branch-protection-pat-vs-app.md).
 - A Codecov upload token — issued by the Codecov platform.
 - A release-please App private key — for release automation.
-- A Homebrew tap publishing token — for the Homebrew formula
-  release.
 - A CI test-database password — bootstrap password for the
   integration-test Postgres instance.
 - GitHub-native `GITHUB_TOKEN` (no rotation required; refreshed
