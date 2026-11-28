@@ -60,6 +60,21 @@ func TestNormalizeRetryConfigClamps(t *testing.T) {
 			want: RetryConfig{MaxAttempts: 2, Jitter: 1},
 		},
 		{
+			name: "huge delays are saturated at maxBackoff",
+			in:   RetryConfig{MaxAttempts: 2, BaseDelay: math.MaxInt64, MaxDelay: math.MaxInt64},
+			want: RetryConfig{MaxAttempts: 2, BaseDelay: maxBackoff, MaxDelay: maxBackoff},
+		},
+		{
+			name: "huge base with no cap is saturated at maxBackoff",
+			in:   RetryConfig{MaxAttempts: 2, BaseDelay: math.MaxInt64, Jitter: 1},
+			want: RetryConfig{MaxAttempts: 2, BaseDelay: maxBackoff, Jitter: 1},
+		},
+		{
+			name: "NaN jitter becomes zero",
+			in:   RetryConfig{MaxAttempts: 2, Jitter: math.NaN()},
+			want: RetryConfig{MaxAttempts: 2},
+		},
+		{
 			name: "default is unchanged",
 			in:   DefaultRetryConfig,
 			want: DefaultRetryConfig,
@@ -110,6 +125,37 @@ func TestRetryDelayUncappedDoesNotOverflow(t *testing.T) {
 	}
 }
 
+// TestRetryDelayExtremeConfigsStayBounded covers #3116: a BaseDelay or
+// MaxDelay near MaxInt64 with full jitter used to panic in rand.Int64N
+// (2*spread+1 overflowed) or wrap d+jitter negative past the cap.
+func TestRetryDelayExtremeConfigsStayBounded(t *testing.T) {
+	t.Parallel()
+
+	raw := []RetryConfig{
+		{BaseDelay: math.MaxInt64, Jitter: 1},
+		{BaseDelay: math.MaxInt64, MaxDelay: math.MaxInt64, Jitter: 1},
+		{BaseDelay: math.MaxInt64 / 2, MaxDelay: math.MaxInt64 / 2, Jitter: 1},
+		{BaseDelay: 1 << 62, Jitter: 1},
+		{BaseDelay: time.Second, MaxDelay: math.MaxInt64, Jitter: 1},
+	}
+	for _, in := range raw {
+		for _, c := range []RetryConfig{in, normalizeRetryConfig(in)} {
+			upper := 2 * maxBackoff
+			if c.MaxDelay > 0 {
+				upper = c.MaxDelay
+			}
+			for _, n := range []int{1, 2, 3, 64, 1000} {
+				for range 50 {
+					got := c.delay(n)
+					if got < 0 || got > upper {
+						t.Fatalf("%+v.delay(%d) = %v; want within [0, %v]", c, n, got, upper)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestRetryDelayJitterStaysInBand(t *testing.T) {
 	t.Parallel()
 
@@ -145,6 +191,24 @@ func TestRetryDelayZeroBase(t *testing.T) {
 	c := RetryConfig{Jitter: 1}
 	if got := c.delay(3); got != 0 {
 		t.Fatalf("delay(3) with zero BaseDelay = %v; want 0", got)
+	}
+}
+
+// TestRetryFromOptionsNormalizesMutatedDefault covers #3116: reassigning
+// the exported DefaultRetryConfig must not get around the clamps. Not
+// parallel: it mutates package state, and parallel tests only resume after
+// every sequential top-level test has returned.
+func TestRetryFromOptionsNormalizesMutatedDefault(t *testing.T) {
+	saved := DefaultRetryConfig
+	t.Cleanup(func() { DefaultRetryConfig = saved })
+
+	DefaultRetryConfig = RetryConfig{MaxAttempts: -1, BaseDelay: math.MaxInt64, MaxDelay: -time.Second, Jitter: 9}
+	want := RetryConfig{MaxAttempts: 1, BaseDelay: maxBackoff, Jitter: 1}
+	if got := retryFromOptions(nil); got != want {
+		t.Fatalf("retryFromOptions(nil) = %+v; want normalized %+v", got, want)
+	}
+	if got := NewClientFromConn(nil, "bearer").retry; got != want {
+		t.Fatalf("NewClientFromConn retry = %+v; want normalized %+v", got, want)
 	}
 }
 

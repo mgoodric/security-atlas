@@ -118,7 +118,10 @@ backoff before a persistent outage is returned. The `ctx` passed to `Push`
 bounds the whole call. When it ends during a backoff sleep, the error wraps
 both `ctx.Err()` and the last gRPC error, so `errors.Is(err, context.Canceled)`
 and `status.Code(err)` both work. The SDK does not read `Retry-After`
-metadata.
+metadata. Every client normalizes its retry schedule, including the default:
+`BaseDelay` and `MaxDelay` saturate at about 73 years, so no `RetryConfig`,
+and no reassignment of `DefaultRetryConfig`, can panic or produce a negative
+or uncapped sleep.
 
 ## Security notes
 
