@@ -76,7 +76,7 @@ func main() {
 		},
 	}
 
-	// 3. Push. The 10s timeout bounds the RPC.
+	// 3. Push. The 10s timeout bounds the whole call, retry sleeps included.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -92,16 +92,33 @@ func main() {
 
 ## API surface
 
-| Symbol                                                                    | Purpose                                                                                    |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `sdk.NewClient(endpoint, bearer string, opts ...Option) (*Client, error)` | Dial `endpoint` and prepare a push client. Returns an error on an empty bearer.            |
-| `(*Client).Push(ctx, *EvidenceRecord) (*EvidenceReceipt, error)`          | Send one evidence record. Wraps gRPC errors so callers can `errors.As` a status.           |
-| `(*Client).Close() error`                                                 | Release the underlying gRPC connection when the client owns it.                            |
-| `sdk.WithTLSConfig(*tls.Config) Option`                                   | Override the default TLS configuration (default: system roots, TLS 1.2 floor).             |
-| `sdk.WithInsecure() Option`                                               | Disable TLS — accepted **only** for loopback endpoints; refuses non-loopback.              |
-| `sdk.IsLoopbackEndpoint(endpoint string) bool`                            | The `WithInsecure` gate: `localhost`, `127.0.0.0/8` or `::1`, by parsed host (not prefix). |
-| `sdk.NewClientFromConn(*grpc.ClientConn, bearer string) *Client`          | Build a client around an existing conn (typical in `bufconn` tests). `Close()` is a no-op. |
-| `sdk.MetadataAuthorization`, `sdk.BearerPrefix`                           | The gRPC metadata key and bearer prefix the client appends to every RPC.                   |
+| Symbol                                                                           | Purpose                                                                                                   |
+| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `sdk.NewClient(endpoint, bearer string, opts ...Option) (*Client, error)`        | Dial `endpoint` and prepare a push client. Returns an error on an empty bearer.                           |
+| `(*Client).Push(ctx, *EvidenceRecord) (*EvidenceReceipt, error)`                 | Send one evidence record, retrying transient transport failures. Wraps the last gRPC error (`errors.As`). |
+| `(*Client).Close() error`                                                        | Release the underlying gRPC connection when the client owns it.                                           |
+| `sdk.WithTLSConfig(*tls.Config) Option`                                          | Override the default TLS configuration (default: system roots, TLS 1.2 floor).                            |
+| `sdk.WithInsecure() Option`                                                      | Disable TLS — accepted **only** for loopback endpoints; refuses non-loopback.                             |
+| `sdk.WithRetryConfig(sdk.RetryConfig) Option`                                    | Override the retry schedule (default `sdk.DefaultRetryConfig`). `MaxAttempts: 1` disables retry.          |
+| `sdk.IsLoopbackEndpoint(endpoint string) bool`                                   | The `WithInsecure` gate: `localhost`, `127.0.0.0/8` or `::1`, by parsed host (not prefix).                |
+| `sdk.NewClientFromConn(*grpc.ClientConn, bearer string, opts ...Option) *Client` | Build a client around an existing conn (typical in `bufconn` tests). `Close()` is a no-op.                |
+| `sdk.MetadataAuthorization`, `sdk.BearerPrefix`                                  | The gRPC metadata key and bearer prefix the client appends to every RPC.                                  |
+
+## Retry behavior
+
+`Push` retries only `Unavailable` and `DeadlineExceeded`. Every other status
+is terminal, including `AlreadyExists` (idempotency mismatch),
+`Unauthenticated`, `ResourceExhausted` and `Aborted`. A retry re-sends the
+same `EvidenceRecord` without recomputing any field, so the idempotency key
+and record bytes stay stable and server-side dedup absorbs a re-send.
+
+`sdk.DefaultRetryConfig` is 5 attempts in total, sleeping 1s, 2s, 4s and 8s
+with ±20% jitter, each sleep capped at `MaxDelay` (8s): 12s to 16.4s of
+backoff before a persistent outage is returned. The `ctx` passed to `Push`
+bounds the whole call. When it ends during a backoff sleep, the error wraps
+both `ctx.Err()` and the last gRPC error, so `errors.Is(err, context.Canceled)`
+and `status.Code(err)` both work. The SDK does not read `Retry-After`
+metadata.
 
 ## Security notes
 
@@ -122,4 +139,6 @@ The branch-level tests exercise option validation (empty bearer, the
 loopback / non-loopback `WithInsecure` decision, the default-TLS and
 `WithTLSConfig` paths) without dialing the network — `grpc.NewClient` is a
 lazy constructor in grpc-go v1.59+, so the option branches run without a live
-server.
+server. `retry_test.go` drives `Push` retry behavior against an in-process
+`bufconn` server; `retry_internal_test.go` covers the backoff schedule and the
+`RetryConfig` clamps without any server.
