@@ -41,6 +41,37 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # #3114: start the stable, signed image build for this tag. It used to
+  # start on `release: published`, which never fires when the release is
+  # published with GITHUB_TOKEN (v2.0.0: GoReleaser published it after
+  # release-please failed). This job runs on every tag push, whoever
+  # creates the release, and a `workflow_dispatch` always creates a run,
+  # even under GITHUB_TOKEN. It does not wait for GoReleaser: the images
+  # do not depend on the binaries, and a GoReleaser failure (the Homebrew
+  # tap step) must not cost the release its images.
+  # Decisions: docs/audit-log/3114-release-notes-overflow-decisions.md.
+  container-images:
+    name: Dispatch stable container images
+    runs-on: ubuntu-latest
+    permissions:
+      # actions:write — to create the workflow_dispatch run. Job-scoped.
+      actions: write
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - name: Dispatch container-publish on the tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh workflow run container-publish.yml \
+            --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}"
+          echo "Dispatched container-publish.yml on ${GITHUB_REF_NAME}"
+
   goreleaser:
     name: GoReleaser · build · sign · publish
     runs-on: ubuntu-latest
