@@ -2,10 +2,19 @@ name: container-publish
 
 # Two publish channels (slice 207):
 #
-#   1. Stable channel — triggered by `release: [published]` (i.e. the
-#      release-please workflow cuts a `v*.*.*` tag, GoReleaser publishes
-#      the GitHub Release, and that event fires this workflow). Builds
-#      multi-arch images tagged `vX.Y.Z`, `X.Y`, `X`, and `latest`.
+#   1. Stable channel — any run on a `refs/tags/v*` ref. release.yml,
+#      which runs on every `v*.*.*` tag push, dispatches this workflow
+#      on the tag (`workflow_dispatch --ref vX.Y.Z`). Builds multi-arch
+#      images tagged `vX.Y.Z`, `X.Y`, `X`, and `latest`.
+#
+#      #3114: this used to key on `release: [published]`. v2.0.0's
+#      release was published by GoReleaser under GITHUB_TOKEN after
+#      release-please failed, and an event caused by GITHUB_TOKEN starts
+#      no workflow, so no stable images were built. A `workflow_dispatch`
+#      always creates a run, even under GITHUB_TOKEN (GitHub docs, "When
+#      GITHUB_TOKEN triggers workflow runs"), and the tag push that
+#      starts release.yml happens whoever publishes the release. See
+#      docs/audit-log/3114-release-notes-overflow-decisions.md.
 #      Stable images are cosign-signed in this workflow after the
 #      multi-arch manifest list is assembled. The signature binds the
 #      immutable index digest to this workflow's GitHub Actions OIDC
@@ -66,14 +75,12 @@ name: container-publish
 # ── Skip-edge-when-release-commit (slice 702) ─────────────────────────
 # A release-please merge used to fire TWO runs of this workflow for the
 # SAME SHA: the `push: main` edge run and, seconds later, the
-# `release: published` run. The `build` job's `if:` below now skips the
+# stable run on the tag. The `build` job's `if:` below now skips the
 # edge leg on the release commit. Rationale + measured evidence live at
 # that condition; the decision record is
 # docs/audit-log/702-container-publish-efficiency-decisions.md.
 
 on:
-  release:
-    types: [published]
   push:
     branches:
       - main
@@ -88,10 +95,13 @@ on:
       - "Plans/**"
       - "docs/**"
       - "**/*.md"
+  # Dispatched on a `v*` tag ref (release.yml does this on every tag
+  # push), this is the stable channel. By hand, a missed stable build is
+  # `gh workflow run container-publish.yml --ref vX.Y.Z`.
   workflow_dispatch:
     inputs:
       tag:
-        description: "Image tag to publish (defaults to release tag on release events)"
+        description: "VERSION build-arg on a non-tag ref (a tag ref uses the tag)"
         required: false
         type: string
 
@@ -102,11 +112,12 @@ permissions:
   attestations: write
 
 concurrency:
-  # Group by event-type AND ref. A release event and a push event for
-  # the same SHA may legitimately race during a release-please merge
-  # (the merge fires `push: main` and then `release-please` cuts a tag
-  # which fires `release: published` — both produce images, both are
-  # safe to run in parallel because they tag different namespaces).
+  # Group by event-type AND ref. The stable run (dispatched on the tag
+  # ref) and a push event for the same SHA may legitimately race during
+  # a release-please merge (the merge fires `push: main`, then
+  # release-please cuts a tag whose release.yml run dispatches the
+  # stable run) — both produce images, both are safe to run in parallel
+  # because they tag different namespaces and land in different groups.
   group: container-publish-${{ github.event_name }}-${{ github.ref }}
   # Debounce edge builds: a burst of rapid merges to main collapses to
   # the latest commit (`:edge` always points at HEAD anyway). Release
@@ -126,7 +137,7 @@ jobs:
     # Slice 702 — skip the edge build for the commit that is about to be
     # released. A release-please merge fires TWO runs of this workflow
     # for the SAME SHA: this `push: main` run (which would build `:edge`
-    # + `:main-<sha7>`) and, seconds later, the `release: published` run
+    # + `:main-<sha7>`) and, seconds later, the stable run on the tag
     # that builds `vX.Y.Z` + `X.Y` + `X` + `latest` from identical
     # source. Measured on the last two releases: v1.17.0 push
     # 14:03:25Z / release 14:03:43Z (18s apart); v1.16.0 push
@@ -212,16 +223,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Install cosign
-        if: ${{ github.event_name == 'release' }}
-        # Stable release images are signed keylessly with the same Sigstore
-        # v3 stack as release.yml's checksum signing. No key material is
-        # stored in secrets; cosign uses this job's GitHub Actions OIDC token
-        # to mint a short-lived Fulcio certificate.
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
-        with:
-          cosign-release: "v3.0.6"
-
       - name: Compute BUILD_TIME (RFC3339 UTC)
         id: buildtime
         run: echo "value=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
@@ -229,8 +230,8 @@ jobs:
       - name: Resolve VERSION (release tag, dispatch input, or 'edge')
         id: version
         run: |
-          if [ "${{ github.event_name }}" = "release" ]; then
-            v="${{ github.event.release.tag_name }}"
+          if [ "${{ startsWith(github.ref, 'refs/tags/v') }}" = "true" ]; then
+            v="${{ github.ref_name }}"
           elif [ -n "${{ github.event.inputs.tag }}" ]; then
             v="${{ github.event.inputs.tag }}"
           else
@@ -328,23 +329,36 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Install cosign
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        # Stable release images are signed keylessly with the same Sigstore
+        # v3 stack as release.yml's checksum signing. No key material is
+        # stored in secrets; cosign uses this job's GitHub Actions OIDC token
+        # to mint a short-lived Fulcio certificate. Installed here, in the
+        # job that signs; #1533 had put it in `build`, a different runner.
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          cosign-release: "v3.0.6"
+
       - name: Extract metadata
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ${{ matrix.image.target }}
-          # Slice 207 — tag selection is event-type-conditionalized so
-          # release events produce ONLY versioned tags and main pushes
-          # produce ONLY edge tags.
+          # Slice 207 — tag selection is ref-conditionalized so a run on a
+          # `v*` tag ref produces ONLY versioned tags and main pushes
+          # produce ONLY edge tags. `type=ref,event=tag` and `type=semver`
+          # key on `refs/tags/` in github.ref, not on the event name, so
+          # they apply to the dispatched run on the tag.
           #
-          # On release: `vX.Y.Z` + `X.Y` + `X` + `latest`.
+          # On a tag ref: `vX.Y.Z` + `X.Y` + `X` + `latest`.
           # On push-to-main: `edge` + `main-<sha7>`.
           tags: |
             type=ref,event=tag
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
-            type=raw,value=latest,enable=${{ github.event_name == 'release' }}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
             type=raw,value=edge,enable=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=sha,prefix=main-,format=short,enable=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
@@ -379,7 +393,7 @@ jobs:
           echo "value=${d}" >> "$GITHUB_OUTPUT"
 
       - name: Sign release image digest
-        if: ${{ github.event_name == 'release' }}
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
         run: |
           set -euo pipefail
           image_ref="${{ matrix.image.target }}@${{ steps.digest.outputs.value }}"
@@ -387,7 +401,7 @@ jobs:
           echo "cosign signed ${image_ref}"
 
       - name: Self-verify release image signature
-        if: ${{ github.event_name == 'release' }}
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
         run: |
           set -euo pipefail
           image_ref="${{ matrix.image.target }}@${{ steps.digest.outputs.value }}"
