@@ -48,16 +48,39 @@ export const DEFAULT_TREATMENT: RiskTreatment = "untreated";
 
 export type RiskFormForValidation = {
   title: string;
+  // #1817: the category slug. Optional so a caller without a picker skips
+  // the check; "" means none is chosen (the list has not loaded, or the
+  // organisation has no active category).
+  category?: string;
+  // #2129: the owner is a user, picked by id ("" for none). A risk whose
+  // free-text owner matched no user keeps that text as treatment_owner,
+  // shown as "Owner (unlinked)"; it stands in for an owner until one is
+  // picked, so an edit of another field is not blocked on it.
+  owner_user_id: string;
   treatment_owner: string;
   treatment: RiskTreatment;
   linked_control_ids: string[];
+  // #2391: with treatment=accept, the proposal's justification and
+  // proposed expiry (YYYY-MM-DD). Optional so a caller without the
+  // inputs (the edit form) skips the check.
+  justification?: string;
+  proposed_until?: string;
 };
 
 export type FieldErrors = Partial<{
   title: string;
-  treatment_owner: string;
+  category: string;
+  owner: string;
   linked_control_ids: string;
+  justification: string;
+  proposed_until: string;
 }>;
+
+// todayUTC is today's calendar day in UTC, YYYY-MM-DD: the day the
+// platform compares a proposed expiry against.
+function todayUTC(): string {
+  return new Date().toISOString().slice(0, 10);
+}
 
 // validateRiskForm returns a map of field → error message. An empty
 // object means the form is valid client-side and the submit can proceed.
@@ -72,12 +95,28 @@ export function validateRiskForm(s: RiskFormForValidation): FieldErrors {
   if (!s.title.trim()) {
     errors.title = "Title is required.";
   }
-  if (!s.treatment_owner.trim()) {
-    errors.treatment_owner = "Treatment owner is required.";
+  if (s.category !== undefined && !s.category.trim()) {
+    errors.category = "Category is required.";
+  }
+  if (!s.owner_user_id && !s.treatment_owner.trim()) {
+    errors.owner = "Owner is required.";
   }
   if (s.treatment === "mitigate" && s.linked_control_ids.length === 0) {
     errors.linked_control_ids =
       "Select at least one control when treatment is mitigate.";
+  }
+  // #2391: the same rule as the platform's (risk.ValidateProposal).
+  if (s.treatment === "accept") {
+    if (s.justification !== undefined && !s.justification.trim()) {
+      errors.justification = "Justification is required to propose acceptance.";
+    }
+    if (s.proposed_until !== undefined) {
+      if (!s.proposed_until) {
+        errors.proposed_until = "Proposed expiry is required.";
+      } else if (s.proposed_until <= todayUTC()) {
+        errors.proposed_until = "Proposed expiry must be after today.";
+      }
+    }
   }
 
   return errors;

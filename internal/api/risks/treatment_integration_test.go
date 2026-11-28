@@ -45,9 +45,12 @@ func TestCreateRisk_TreatmentStates(t *testing.T) {
 		t.Fatalf("acceptance_status present on an untreated risk: %v", rk["acceptance_status"])
 	}
 
-	// A proposed acceptance needs no accepter or expiry.
-	resp, body = post(t, env, "/v1/risks",
-		base(map[string]any{"treatment": "accept", "acceptance_status": "proposed"}), env.bearer)
+	// A proposed acceptance needs no accepter or approved expiry; it needs
+	// the proposal's justification and proposed expiry (#2391).
+	resp, body = post(t, env, "/v1/risks", base(map[string]any{
+		"treatment": "accept", "acceptance_status": "proposed",
+		"justification": "Compensated by the edge filter.", "proposed_until": future(30),
+	}), env.bearer)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("proposed accept: status %d (body %v)", resp.StatusCode, body)
 	}
@@ -58,13 +61,23 @@ func TestCreateRisk_TreatmentStates(t *testing.T) {
 
 	for name, extra := range map[string]map[string]any{
 		"approved accept without accepter or expiry": {"treatment": "accept", "acceptance_status": "approved"},
-		"accept without acceptance status":           {"treatment": "accept"},
-		"mitigate with no control or action plan":    {"treatment": "mitigate"},
-		"acceptance status on untreated":             {"acceptance_status": "proposed"},
+		// #2371: create never approves an acceptance, even fully signed.
+		"approved accept with accepter and expiry": {
+			"treatment": "accept", "acceptance_status": "approved",
+			"accepter": "ciso@example.com", "accepted_until": "2027-06-30",
+		},
+		"proposed accept with accepter":           {"treatment": "accept", "acceptance_status": "proposed", "accepter": "ciso@example.com"},
+		"accept without acceptance status":        {"treatment": "accept"},
+		"mitigate with no control or action plan": {"treatment": "mitigate"},
+		"acceptance status on untreated":          {"acceptance_status": "proposed"},
 	} {
 		resp, body := post(t, env, "/v1/risks", base(extra), env.bearer)
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want 400 (body %v)", name, resp.StatusCode, body)
+		}
+		// #1844: the MCP confirm surface returns the same code.
+		if body["code"] != "treatment_validation_failed" {
+			t.Errorf("%s: code = %v, want treatment_validation_failed", name, body["code"])
 		}
 	}
 }

@@ -28,7 +28,7 @@ const myControls = [
     id: CONTROL_A,
     title: "Quarterly access review (1741)",
     control_family: "Identity & Access Management",
-    scf_id: "IAC-06",
+    scf_id: "IAC-37",
     lifecycle_state: "active",
     bundle_id: "ctrl-1741-a",
     scf_anchor_id: ANCHOR_A,
@@ -44,7 +44,7 @@ const myControls = [
     id: CONTROL_B,
     title: "Encryption at rest (1741)",
     control_family: "Cryptographic Protections",
-    scf_id: "CRY-05",
+    scf_id: "CRY-07",
     lifecycle_state: "active",
     bundle_id: "ctrl-1741-b",
     scf_anchor_id: null,
@@ -55,7 +55,7 @@ const myControls = [
 
 const controlledAnchor = {
   id: ANCHOR_A,
-  scf_id: "IAC-06",
+  scf_id: "IAC-37",
   family: "Identification & Authentication",
   name: "Multi-factor authentication",
   description: "",
@@ -160,8 +160,15 @@ test.describe("/controls lists the tenant's controls (issue #1741)", () => {
     await expect(page.getByTestId("sidebar-controls-count")).toHaveText("2");
 
     // The list came from the per-control read, not the anchor catalog.
+    // Parsed, so the check does not depend on query-parameter order.
     expect(
-      seen.some((u) => u.includes("/api/controls-list?include=state")),
+      seen.some((u) => {
+        const url = new URL(u, "http://localhost");
+        return (
+          url.pathname === "/api/controls-list" &&
+          url.searchParams.get("include") === "state"
+        );
+      }),
     ).toBe(true);
 
     await table.getByTestId("controls-row-scf-id").first().click();
@@ -199,5 +206,86 @@ test.describe("/controls lists the tenant's controls (issue #1741)", () => {
     await page.waitForURL((u) => u.searchParams.get("has_control") === "true");
     await expect(table.getByTestId("list-table-row")).toHaveCount(1);
     expect(seen.some((u) => u.includes("has_control=true"))).toBe(true);
+  });
+});
+
+// Issue #1740 — the catalog view walked only the platform's first page,
+// so 100 of SCF's ~1,600 anchors were reachable. #2131 then moved paging
+// to the server: the catalog view asks for the one page it shows, and the
+// footer counts the platform's total. The fake BFF pages a 1,200-anchor
+// catalog the way the platform does (limit/offset, capped at 500).
+const CATALOG_SIZE = 1200;
+const catalogAnchors = Array.from({ length: CATALOG_SIZE }, (_, i) => ({
+  id: `a1740000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+  scf_id: `TST-${String(i).padStart(4, "0")}`,
+  family: i >= 1000 ? "Late Family (1740)" : "Early Family (1740)",
+  name: `Catalog anchor ${i}`,
+  description: "",
+  state: null,
+  frameworks: [],
+  control_count: 0,
+}));
+
+test.describe("/controls SCF catalog pages on the server (issues #1740, #2131)", () => {
+  test("the catalog reaches every anchor one server page at a time", async ({
+    authedPage: page,
+  }) => {
+    const seen: string[] = [];
+    await page.route("**/api/controls**", async (route: Route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname !== "/api/controls") {
+        await route.fallback();
+        return;
+      }
+      seen.push(url.search);
+      const limit = Math.min(Number(url.searchParams.get("limit") ?? 100), 500);
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      const anchors = catalogAnchors.slice(offset, offset + limit);
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          anchors,
+          total: CATALOG_SIZE,
+          catalog_total: CATALOG_SIZE,
+          with_control_total: 0,
+        }),
+      });
+    });
+    await page.route("**/api/scope-cells**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ cells: [] }),
+      });
+    });
+
+    await page.goto("/controls?view=catalog");
+    await expect(page.getByTestId("controls-pagination-summary")).toHaveText(
+      "Showing 1–50 of 1200",
+    );
+    const table = page.getByTestId("list-table-wrap");
+    await expect(table.getByTestId("list-table-row")).toHaveCount(50);
+
+    // The last page is one request for its 50 rows, not a walk.
+    await page.goto("/controls?view=catalog&page=21");
+    await expect(page.getByTestId("controls-pagination-summary")).toHaveText(
+      "Showing 1001–1050 of 1200",
+    );
+    await expect(table.getByTestId("list-table-row").first()).toContainText(
+      "TST-1000",
+    );
+    const pages = seen.map((s) => new URLSearchParams(s));
+    expect(
+      pages.some((q) => q.get("offset") === "1000" && q.get("limit") === "50"),
+    ).toBe(true);
+    expect(
+      pages.every((q) => q.get("limit") === "50" || q.get("limit") === "1"),
+    ).toBe(true);
+
+    // The catalog's anchors carry no per-control state or owner, so the
+    // "My controls" filters are not offered there.
+    await expect(page.getByLabel("Family", { exact: true })).toHaveCount(0);
+    await expect(page.getByLabel("State", { exact: true })).toHaveCount(0);
   });
 });

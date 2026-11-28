@@ -76,6 +76,31 @@ func ResolveImplicitTenant(ctx context.Context, q Querier) (TenantRef, error) {
 	return pickImplicitTenant(tenants)
 }
 
+// ResolveImplicitTenantID is ResolveImplicitTenant for the anonymous login
+// path, which needs only the id (#1913). It reads at most two ids rather
+// than every tenant's id, slug and name, so an unauthenticated request
+// costs one bounded read however many tenants exist. Errors are
+// ResolveImplicitTenant's; an *AmbiguousTenantError carries the two ids it
+// read, without slug or name. q must be a BYPASSRLS connection.
+func ResolveImplicitTenantID(ctx context.Context, q Querier) (uuid.UUID, error) {
+	rows, err := q.Query(ctx,
+		`SELECT id FROM tenants WHERE id <> $1 ORDER BY created_at, id LIMIT 2`,
+		uuid.Nil)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("tenancy: list tenant ids: %w", err)
+	}
+	tenants, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (TenantRef, error) {
+		var t TenantRef
+		err := r.Scan(&t.ID)
+		return t, err
+	})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("tenancy: scan tenant ids: %w", err)
+	}
+	ref, err := pickImplicitTenant(tenants)
+	return ref.ID, err
+}
+
 func pickImplicitTenant(tenants []TenantRef) (TenantRef, error) {
 	switch len(tenants) {
 	case 0:
@@ -85,4 +110,37 @@ func pickImplicitTenant(tenants []TenantRef) (TenantRef, error) {
 	default:
 		return TenantRef{}, &AmbiguousTenantError{Tenants: tenants}
 	}
+}
+
+// TxBeginner is the slice of pgx shared by *pgxpool.Pool, *pgx.Conn and
+// pgx.Tx that opens a (sub)transaction.
+type TxBeginner interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
+// ResolveImplicitTenantAnyRole is ResolveImplicitTenant for a caller whose
+// connection role may be RLS-bound, such as a CLI command handed the
+// atlas_app DSN (#1762). In one transaction it reads tenants directly when
+// the session role bypasses RLS (atlas_migrate), and otherwise under
+// SET LOCAL ROLE atlas_service_account, the BYPASSRLS read role atlas_app
+// is granted. Errors are ResolveImplicitTenant's, unwrapped.
+func ResolveImplicitTenantAnyRole(ctx context.Context, db TxBeginner) (TenantRef, error) {
+	var ref TenantRef
+	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		var bypass bool
+		if err := tx.QueryRow(ctx,
+			`SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user`,
+		).Scan(&bypass); err != nil {
+			return fmt.Errorf("tenancy: read session role: %w", err)
+		}
+		if !bypass {
+			if _, err := tx.Exec(ctx, "SET LOCAL ROLE atlas_service_account"); err != nil {
+				return fmt.Errorf("tenancy: set local role atlas_service_account: %w", err)
+			}
+		}
+		var err error
+		ref, err = ResolveImplicitTenant(ctx, tx)
+		return err
+	})
+	return ref, err
 }

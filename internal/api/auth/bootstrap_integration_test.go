@@ -38,7 +38,15 @@ import (
 	"github.com/mgoodric/security-atlas/internal/auth/oidc"
 	"github.com/mgoodric/security-atlas/internal/auth/sessions"
 	"github.com/mgoodric/security-atlas/internal/auth/users"
+	"github.com/mgoodric/security-atlas/internal/netguard"
 )
+
+// testStateKey signs the OIDC flow state in tests (#2177).
+var testStateKey = []byte("test-oidc-state-key-0123456789abcdef")
+
+// loopbackIdP lets an Authenticator reach an httptest fake IdP on
+// 127.0.0.1, which the strict issuer policy denies (#2534).
+var loopbackIdP = oidc.WithIssuerPolicy(netguard.Policy{AllowLoopback: true})
 
 const fakeClientID = "atlas-test-client"
 
@@ -49,6 +57,16 @@ type fakeIdP struct {
 	signer jose.Signer
 	pub    *rsa.PublicKey
 	nonce  string
+	// emailVerified, when non-nil, is sent as the email_verified claim.
+	emailVerified any
+	// trustUnverifiedEmail is the IdP config's
+	// trust_unverified_email_for_link as callbackVia hands it to the RP.
+	trustUnverifiedEmail bool
+	// email, when set, replaces founder@example.com in the ID token.
+	email string
+	// gotClientID and gotClientSecret are the client credentials the last
+	// /token request authenticated with (#2034).
+	gotClientID, gotClientSecret string
 }
 
 func newFakeIdP(t *testing.T) *fakeIdP {
@@ -85,17 +103,31 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 			{Key: f.pub, KeyID: "kid-1", Algorithm: string(jose.RS256), Use: "sig"},
 		}})
 	})
-	mux.HandleFunc("/token", func(w http.ResponseWriter, _ *http.Request) {
-		tok, err := jwt.Signed(f.signer).Claims(map[string]any{
+	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+		if id, secret, ok := r.BasicAuth(); ok {
+			f.gotClientID, _ = url.QueryUnescape(id)
+			f.gotClientSecret, _ = url.QueryUnescape(secret)
+		} else if err := r.ParseForm(); err == nil {
+			f.gotClientID, f.gotClientSecret = r.PostForm.Get("client_id"), r.PostForm.Get("client_secret")
+		}
+		email := "founder@example.com"
+		if f.email != "" {
+			email = f.email
+		}
+		claims := map[string]any{
 			"iss":   f.srv.URL,
 			"sub":   "oidc-founder",
 			"aud":   fakeClientID,
 			"exp":   time.Now().Add(5 * time.Minute).Unix(),
 			"iat":   time.Now().Unix(),
-			"email": "founder@example.com",
+			"email": email,
 			"name":  "Founder",
 			"nonce": f.nonce,
-		}).Serialize()
+		}
+		if f.emailVerified != nil {
+			claims["email_verified"] = f.emailVerified
+		}
+		tok, err := jwt.Signed(f.signer).Claims(claims).Serialize()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -187,7 +219,13 @@ func (h harness) insertTenant(t *testing.T, id uuid.UUID, name, slug string, boo
 // response of GET /auth/oidc/callback?tenant_id=<urlTenant>.
 func (h harness) callback(t *testing.T, urlTenant uuid.UUID) *httptest.ResponseRecorder {
 	t.Helper()
-	idp := newFakeIdP(t)
+	return h.callbackVia(t, newFakeIdP(t), urlTenant)
+}
+
+// callbackVia is callback against a given IdP, so repeat logins keep one
+// issuer and land on the same principal.
+func (h harness) callbackVia(t *testing.T, idp *fakeIdP, urlTenant uuid.UUID) *httptest.ResponseRecorder {
+	t.Helper()
 	authn := oidc.New(stubResolver{cfg: oidc.IdpConfig{
 		ID:           uuid.New(),
 		TenantID:     urlTenant,
@@ -196,7 +234,9 @@ func (h harness) callback(t *testing.T, urlTenant uuid.UUID) *httptest.ResponseR
 		ClientID:     fakeClientID,
 		ClientSecret: "test-secret",
 		RedirectURL:  "http://localhost:9999/auth/oidc/callback",
-	}})
+
+		TrustUnverifiedEmailForLink: idp.trustUnverifiedEmail,
+	}}, testStateKey, loopbackIdP)
 	login, err := authn.BeginLogin(context.Background(), oidc.LoginInput{TenantID: urlTenant, IdpName: "primary"}, false)
 	if err != nil {
 		t.Fatalf("BeginLogin: %v", err)
@@ -310,5 +350,48 @@ func TestOIDCCallback_FirstLogin_TwoTenants_Generic409(t *testing.T) {
 	}
 	if n := h.count(t, `SELECT COUNT(*) FROM tenants`); n != 2 {
 		t.Errorf("tenants = %d, want 2", n)
+	}
+}
+
+// #1912: a deactivated user who still passes the IdP gets no session.
+// Admin revoke-membership sets status='disabled' and leaves the IdP account
+// alone, so the IdP still authenticates them; SCIM sets active=false.
+func TestOIDCCallback_DeactivatedUserRefused(t *testing.T) {
+	for name, deactivate := range map[string]string{
+		"status disabled": `UPDATE users SET status = 'disabled' WHERE tenant_id = $1`,
+		"scim inactive":   `UPDATE users SET active = false WHERE tenant_id = $1`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			tenant := uuid.MustParse("00000000-0000-4000-8000-000000000001")
+			h.insertTenant(t, tenant, "Seeded Org", "seeded-org", true)
+			idp := newFakeIdP(t)
+			if rec := h.callbackVia(t, idp, tenant); rec.Code != http.StatusFound {
+				t.Fatalf("first login: status = %d, want 302", rec.Code)
+			}
+			// A returning active user signs in again (#1912 also fixes the
+			// UpsertOIDC conflict target this second login used to 500 on).
+			if rec := h.callbackVia(t, idp, tenant); rec.Code != http.StatusFound {
+				t.Fatalf("returning login: status = %d, want 302; body %s", rec.Code, rec.Body.String())
+			}
+			if _, err := h.admin.Exec(context.Background(), deactivate, tenant); err != nil {
+				t.Fatalf("deactivate: %v", err)
+			}
+			if _, err := h.admin.Exec(context.Background(), `DELETE FROM sessions`); err != nil {
+				t.Fatalf("clear sessions: %v", err)
+			}
+
+			rec := h.callbackVia(t, idp, tenant)
+
+			if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "invalid credentials") {
+				t.Errorf("got %d %s, want 401 invalid credentials", rec.Code, rec.Body.String())
+			}
+			if c := cookieNamed(rec, sessions.CookieName); c != nil && c.Value != "" {
+				t.Errorf("session cookie set for a deactivated user")
+			}
+			if n := h.count(t, `SELECT COUNT(*) FROM sessions`); n != 0 {
+				t.Errorf("sessions = %d, want 0", n)
+			}
+		})
 	}
 }

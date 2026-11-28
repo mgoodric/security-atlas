@@ -63,7 +63,7 @@ describe("GET /api/controls-list", () => {
         id: "00000000-0000-0000-0000-000000000010",
         title: "Quarterly access review",
         control_family: "Identity & Access Mgmt",
-        scf_id: "IAC-06",
+        scf_id: "IAC-37",
         lifecycle_state: "active",
         bundle_id: "ctrl-iac-06",
       },
@@ -71,7 +71,7 @@ describe("GET /api/controls-list", () => {
         id: "00000000-0000-0000-0000-000000000011",
         title: "MFA enforced for all users",
         control_family: "Identity & Access Mgmt",
-        scf_id: "IAC-06",
+        scf_id: "IAC-37",
         lifecycle_state: "active",
         bundle_id: "ctrl-iac-06-mfa",
       },
@@ -141,7 +141,7 @@ describe("GET /api/controls-list", () => {
               id: "00000000-0000-0000-0000-000000001741",
               title: "Quarterly access review",
               control_family: "IAC",
-              scf_id: "IAC-06",
+              scf_id: "IAC-37",
               lifecycle_state: "active",
               bundle_id: "ctrl-iac-06",
               scf_anchor_id: null,
@@ -202,5 +202,40 @@ describe("GET /api/controls-list", () => {
     const calledURL = String(fetchSpy.mock.calls[0]?.[0] ?? "");
     expect(calledURL).not.toContain("limit=");
     expect(calledURL).not.toContain("offset=");
+  });
+
+  // #2131 — the filters and the sort pass through to the platform; a
+  // parameter off the allow-list does not.
+  test("issue 2131: include=state forwards filters and sort, and families", async () => {
+    mockCookieGet.mockReturnValue({ value: "test-bearer-2131" });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          controls: [],
+          count: 0,
+          total: 0,
+          families: ["IAC"],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const res = await GET(
+      makeReq(
+        "/api/controls-list?include=state&result=fail&freshness=stale&owner=none&family=IAC&framework=soc2&anchor_fit=partial&sort=-last_observed_at&evil=1",
+      ) as never,
+    );
+    expect(res.status).toBe(200);
+    const upstream = new URL(String(fetchSpy.mock.calls[0]?.[0] ?? ""));
+    const q = upstream.searchParams;
+    expect(q.get("result")).toBe("fail");
+    expect(q.get("freshness")).toBe("stale");
+    expect(q.get("owner")).toBe("none");
+    expect(q.get("family")).toBe("IAC");
+    expect(q.get("framework")).toBe("soc2");
+    expect(q.get("anchor_fit")).toBe("partial");
+    expect(q.get("sort")).toBe("-last_observed_at");
+    expect(q.get("evil")).toBeNull();
+    const body = (await res.json()) as { families: string[] };
+    expect(body.families).toEqual(["IAC"]);
   });
 });

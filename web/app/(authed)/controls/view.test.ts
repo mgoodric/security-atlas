@@ -7,6 +7,7 @@ import type { AnchorWithState } from "@/lib/api/anchors";
 import type { ControlWithState } from "@/lib/api/controls-list";
 
 import {
+  catalogTruncationNote,
   controlHref,
   controlsViewSummary,
   parseControlsView,
@@ -23,7 +24,7 @@ function control(over: Partial<ControlWithState> = {}): ControlWithState {
     id: CONTROL_ID,
     title: "Quarterly access review",
     control_family: "Identity & Access Management",
-    scf_id: "IAC-06",
+    scf_id: "IAC-37",
     lifecycle_state: "active",
     bundle_id: "ctrl-iac-06",
     scf_anchor_id: ANCHOR_ID,
@@ -36,7 +37,7 @@ function control(over: Partial<ControlWithState> = {}): ControlWithState {
 function anchor(over: Partial<AnchorWithState> = {}): AnchorWithState {
   return {
     id: ANCHOR_ID,
-    scf_id: "IAC-06",
+    scf_id: "IAC-37",
     family: "Identification & Authentication",
     name: "Multi-factor authentication",
     description: "",
@@ -77,6 +78,25 @@ describe("rowsFromControls", () => {
     expect(row.anchor.family).toBe("Identity & Access Management");
     expect(row.frameworks).toEqual(["SOC2"]);
   });
+  test("carries the assigned owner, or null when unassigned (#2128)", () => {
+    const owner = "u0000000-0000-4000-8000-000000000001";
+    const [assigned, unassigned] = rowsFromControls([
+      control({ owner_user_id: owner }),
+      control(),
+    ]);
+    expect(assigned.ownerUserId).toBe(owner);
+    expect(unassigned.ownerUserId).toBeNull();
+  });
+  test("flags a legacy anchor only when the platform says so (#2392)", () => {
+    const [flagged, settled, older] = rowsFromControls([
+      control({ legacy_anchor: true }),
+      control({ legacy_anchor: false }),
+      control(),
+    ]);
+    expect(flagged.legacyAnchor).toBe(true);
+    expect(settled.legacyAnchor).toBe(false);
+    expect(older.legacyAnchor).toBe(false);
+  });
   test("carries the control's own state cell", () => {
     const [row] = rowsFromControls([
       control({
@@ -93,6 +113,26 @@ describe("rowsFromControls", () => {
       freshness_status: "stale",
       last_observed_at: null,
     });
+  });
+  test("carries the demo mark; an omitted mark is a real control (#2043)", () => {
+    const [real, demo] = rowsFromControls([control(), control({ demo: true })]);
+    expect(real.demo).toBe(false);
+    expect(demo.demo).toBe(true);
+  });
+  test("carries the anchor fit and note; an omitted fit is exact", () => {
+    const [omitted, none] = rowsFromControls([
+      control(),
+      control({
+        anchor_fit: "none",
+        anchor_fit_note: "No SCF control covers recruitment and retention.",
+      }),
+    ]);
+    expect(omitted.anchorFit).toBe("exact");
+    expect(omitted.anchorFitNote).toBeNull();
+    expect(none.anchorFit).toBe("none");
+    expect(none.anchorFitNote).toBe(
+      "No SCF control covers recruitment and retention.",
+    );
   });
 });
 
@@ -126,5 +166,17 @@ describe("controlsViewSummary", () => {
       }),
     ).toBe("37 of 1,451 SCF anchors have a control in this tenant");
     expect(controlsViewSummary("catalog", {})).toBe("");
+  });
+});
+
+describe("catalogTruncationNote (issue 1895)", () => {
+  test("states the loaded count when the walk stopped short", () => {
+    expect(catalogTruncationNote(10_000, 12_000)).toBe(
+      "Showing 10,000 of 12,000 SCF anchors; the rest were not loaded",
+    );
+  });
+  test("is empty when every anchor loaded or no total arrived", () => {
+    expect(catalogTruncationNote(1451, 1451)).toBe("");
+    expect(catalogTruncationNote(1451)).toBe("");
   });
 });
