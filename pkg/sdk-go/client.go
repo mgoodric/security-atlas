@@ -199,12 +199,15 @@ func NewClientFromConn(conn *grpc.ClientConn, bearer string, opts ...Option) *Cl
 	}
 }
 
+// retryFromOptions normalizes the result so a caller who has reassigned
+// the exported DefaultRetryConfig still gets the same clamps as
+// WithRetryConfig.
 func retryFromOptions(opts []Option) RetryConfig {
 	o := options{retry: DefaultRetryConfig}
 	for _, opt := range opts {
 		opt(&o)
 	}
-	return o.retry
+	return normalizeRetryConfig(o.retry)
 }
 
 // isRetryable reports whether a Push failure is transport-class. Application
@@ -221,26 +224,35 @@ func isRetryable(err error) bool {
 	}
 }
 
+// maxBackoff bounds every delay before jitter. At MaxInt64/4 (about 73
+// years) a full +/-100% jitter keeps 2*spread+1 and d+jitter inside int64,
+// so rand.Int64N cannot panic and the sum cannot wrap negative.
+const maxBackoff = time.Duration(math.MaxInt64 / 4)
+
 func normalizeRetryConfig(c RetryConfig) RetryConfig {
 	c.MaxAttempts = max(c.MaxAttempts, 1)
-	c.BaseDelay = max(c.BaseDelay, 0)
-	c.MaxDelay = max(c.MaxDelay, 0)
+	c.BaseDelay = min(max(c.BaseDelay, 0), maxBackoff)
+	c.MaxDelay = min(max(c.MaxDelay, 0), maxBackoff)
 	if c.MaxDelay > 0 && c.BaseDelay > c.MaxDelay {
 		c.BaseDelay = c.MaxDelay
+	}
+	if math.IsNaN(c.Jitter) {
+		c.Jitter = 0
 	}
 	c.Jitter = min(max(c.Jitter, 0), 1)
 	return c
 }
 
 // delay is the sleep before retry number retryNumber (1-based): BaseDelay
-// doubled once per earlier retry, jittered, then capped at MaxDelay.
+// doubled once per earlier retry and saturated at maxBackoff, jittered, then
+// capped at MaxDelay.
 func (c RetryConfig) delay(retryNumber int) time.Duration {
-	d := c.BaseDelay
+	d := min(c.BaseDelay, maxBackoff)
 	for i := 1; i < retryNumber; i++ {
-		if (c.MaxDelay > 0 && d >= c.MaxDelay) || d > math.MaxInt64/4 {
+		if (c.MaxDelay > 0 && d >= c.MaxDelay) || d >= maxBackoff {
 			break
 		}
-		d *= 2
+		d = min(2*d, maxBackoff)
 	}
 	if spread := int64(float64(d) * c.Jitter); spread > 0 {
 		d += time.Duration(rand.Int64N(2*spread+1) - spread) //nolint:gosec // backoff jitter, not a secret
