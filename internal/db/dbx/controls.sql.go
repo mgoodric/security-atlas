@@ -2063,6 +2063,33 @@ func (q *Queries) RecordStockControlHoldback(ctx context.Context, arg RecordStoc
 	return err
 }
 
+const resolveSupersededControlID = `-- name: ResolveSupersededControlID :one
+SELECT a.id AS active_id
+FROM controls c
+LEFT JOIN controls a
+  ON a.tenant_id = c.tenant_id
+ AND a.bundle_id = c.bundle_id
+ AND a.superseded_by IS NULL
+WHERE c.tenant_id = $1 AND c.id = $2 AND c.superseded_by IS NOT NULL
+`
+
+type ResolveSupersededControlIDParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	ID       pgtype.UUID `json:"id"`
+}
+
+// Issue #1910: a push naming a superseded control UUID links to the head
+// of that row's bundle. Returns no row when the id is not superseded (or
+// names no control); active_id is NULL when the bundle has no active row,
+// which ingest treats as "keep the requested id". Resolves through
+// bundle_id, not superseded_by, so a chain of any length lands on the head.
+func (q *Queries) ResolveSupersededControlID(ctx context.Context, arg ResolveSupersededControlIDParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, resolveSupersededControlID, arg.TenantID, arg.ID)
+	var active_id pgtype.UUID
+	err := row.Scan(&active_id)
+	return active_id, err
+}
+
 const updateControlMetadataInPlace = `-- name: UpdateControlMetadataInPlace :execrows
 UPDATE controls
 SET description = $3,

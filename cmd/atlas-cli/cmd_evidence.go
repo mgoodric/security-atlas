@@ -111,6 +111,10 @@ func newEvidencePushCmd() *cobra.Command {
 // --control only as provenance and the record reaches every control whose
 // evidence queries declare the kind. An empty receipt link is expected there,
 // so a named control gets a note saying so instead of the warning.
+//
+// A UUID --control that the server redirected to a newer version of the same
+// bundle (#1910) also warns: the UUID pins one version, and every re-upload
+// that supersedes it moves the record's link. The bundle ID does not.
 func warnUnlinked(w io.Writer, kind, control string, receipt *evidencev1.EvidenceReceipt) {
 	if routed.Kind(kind) {
 		if control != "" {
@@ -118,7 +122,12 @@ func warnUnlinked(w io.Writer, kind, control string, receipt *evidencev1.Evidenc
 		}
 		return
 	}
-	if _, err := uuid.Parse(control); err == nil {
+	if sent, err := uuid.Parse(control); err == nil {
+		// #1910: a UUID naming a superseded control links to the active
+		// row of its bundle, so the receipt names a different id.
+		if linked, lerr := uuid.Parse(receipt.GetLinkedControlId()); lerr == nil && linked != sent {
+			_, _ = fmt.Fprintf(w, "warning: --control %q is a superseded control version; the record was linked to the active version %s. Configure the control's bundle ID instead of its UUID\n", control, linked)
+		}
 		return
 	}
 	if receipt.GetLinkedControlId() != "" {

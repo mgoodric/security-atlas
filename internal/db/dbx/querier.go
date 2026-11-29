@@ -4030,6 +4030,12 @@ type Querier interface {
 	// (P0-509-1 fail-closed). Returns the triggering group alongside the role so
 	// the audit row can record WHICH group granted it (AC-7).
 	ResolveRolesForGroups(ctx context.Context, arg ResolveRolesForGroupsParams) ([]ResolveRolesForGroupsRow, error)
+	// Issue #1910: a push naming a superseded control UUID links to the head
+	// of that row's bundle. Returns no row when the id is not superseded (or
+	// names no control); active_id is NULL when the bundle has no active row,
+	// which ingest treats as "keep the requested id". Resolves through
+	// bundle_id, not superseded_by, so a chain of any length lands on the head.
+	ResolveSupersededControlID(ctx context.Context, arg ResolveSupersededControlIDParams) (pgtype.UUID, error)
 	// Clear retired_at on an edge a crosswalk lists again (#1971). The importer
 	// writes a transition row recording the restore in the same transaction.
 	RestoreFwToScfEdge(ctx context.Context, id pgtype.UUID) error

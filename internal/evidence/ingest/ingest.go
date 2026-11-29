@@ -150,6 +150,19 @@ const (
 	DecisionRejectedConcurrentFreeze
 )
 
+// Reason codes an accepted push's audit row carries when ingest rewrote,
+// or could not rewrite, the requested control link (#1910). The requested
+// id stays in the record's control_ref either way.
+const (
+	// ReasonRedirectedSupersededControlID: control_id named a superseded
+	// control; the record links to the active row of that control's bundle.
+	ReasonRedirectedSupersededControlID = "redirected_superseded_control_id"
+	// ReasonSupersededControlIDNoActive: control_id named a superseded
+	// control whose bundle has no active row; the record keeps the
+	// requested id rather than being dropped.
+	ReasonSupersededControlIDNoActive = "superseded_control_id_no_active_row"
+)
+
 // String returns the audit-log decision token for d. Must match the
 // evidence_audit_log_decision_chk CHECK constraint.
 func (d Decision) String() string {
@@ -596,6 +609,7 @@ func (s *Service) ProcessWithRecordID(ctx context.Context, rec *evidencev1.Evide
 
 	var newRecord dbx.EvidenceRecord
 	var deduped bool
+	var reason string
 	// #3038: a freeze committed between an attempt's BEGIN and its lock, and
 	// nothing was written. A new transaction's ingested_at is after that
 	// freeze, so the row stays out of its population.
@@ -608,7 +622,7 @@ func (s *Service) ProcessWithRecordID(ctx context.Context, rec *evidencev1.Evide
 				s.afterBegin(attempt)
 			}
 			var perr error
-			newRecord, deduped, perr = s.persist(tenantCtx, tx, p, LedgerOptions{})
+			newRecord, deduped, reason, perr = s.persist(tenantCtx, tx, p, LedgerOptions{})
 			if perr == nil && s.beforeCommit != nil {
 				s.beforeCommit(attempt)
 			}
@@ -623,7 +637,7 @@ func (s *Service) ProcessWithRecordID(ctx context.Context, rec *evidencev1.Evide
 	if deduped {
 		decision = DecisionDeduplicated
 	}
-	s.writeAudit(ctx, cred, rec.IdempotencyKey, rec.EvidenceKind, decision, "", newRecord.ID)
+	s.writeAudit(ctx, cred, rec.IdempotencyKey, rec.EvidenceKind, decision, reason, newRecord.ID)
 	return receiptFor(cred, newRecord, deduped), decision, nil
 }
 
@@ -699,7 +713,7 @@ func (s *Service) ProcessInTx(ctx context.Context, tx pgx.Tx, rec *evidencev1.Ev
 		// The caller's transaction is open; this call is its only attempt.
 		s.afterBegin(1)
 	}
-	newRecord, deduped, err := s.persist(ctx, tx, p, opts)
+	newRecord, deduped, reason, err := s.persist(ctx, tx, p, opts)
 	if err != nil {
 		return Receipt{}, s.auditPersistFailure(ctx, p, err), err
 	}
@@ -707,7 +721,7 @@ func (s *Service) ProcessInTx(ctx context.Context, tx pgx.Tx, rec *evidencev1.Ev
 	if deduped {
 		decision = DecisionDeduplicated
 	}
-	entry, err := insertAudit(ctx, dbx.New(tx), cred, rec.IdempotencyKey, rec.EvidenceKind, decision, "", newRecord.ID, s.importBatchID())
+	entry, err := insertAudit(ctx, dbx.New(tx), cred, rec.IdempotencyKey, rec.EvidenceKind, decision, reason, newRecord.ID, s.importBatchID())
 	if err != nil {
 		return Receipt{}, DecisionRejectedInternalError, fmt.Errorf("ingest: audit row: %w", err)
 	}
@@ -993,9 +1007,10 @@ func (s *Service) prepare(ctx context.Context, rec *evidencev1.EvidenceRecord, c
 
 // persist runs the write stage shared by Process and ProcessInTx inside
 // tx, which already carries the tenant GUC: the idempotency lookup, then
-// the append-only INSERT. It returns the ledger row and whether it was a
-// deduplicated hit on an existing record.
-func (s *Service) persist(ctx context.Context, tx pgx.Tx, p *prepared, opts LedgerOptions) (dbx.EvidenceRecord, bool, error) {
+// the append-only INSERT. It returns the ledger row, whether it was a
+// deduplicated hit on an existing record, and the reason_code for the
+// accepted audit row ("" unless the control link was redirected, #1910).
+func (s *Service) persist(ctx context.Context, tx pgx.Tx, p *prepared, opts LedgerOptions) (dbx.EvidenceRecord, bool, string, error) {
 	q := dbx.New(tx)
 
 	// AC-3 / AC-4: idempotency lookup.
@@ -1010,11 +1025,11 @@ func (s *Service) persist(ctx context.Context, tx pgx.Tx, p *prepared, opts Ledg
 		// hash matches (deduplicate, return original receipt) or it
 		// doesn't (reject with 409).
 		if existing.Hash != p.hash {
-			return dbx.EvidenceRecord{}, false, ErrIdempotencyMismatch
+			return dbx.EvidenceRecord{}, false, "", ErrIdempotencyMismatch
 		}
-		return existing, true, nil
+		return existing, true, "", nil
 	} else if !errors.Is(lerr, pgx.ErrNoRows) {
-		return dbx.EvidenceRecord{}, false, fmt.Errorf("idempotency lookup: %w", lerr)
+		return dbx.EvidenceRecord{}, false, "", fmt.Errorf("idempotency lookup: %w", lerr)
 	}
 
 	// AC-1: append the record.
@@ -1049,7 +1064,31 @@ func (s *Service) persist(ctx context.Context, tx pgx.Tx, p *prepared, opts Ledg
 		case cerr == nil:
 			controlID = ctrl.ID
 		case !errors.Is(cerr, pgx.ErrNoRows):
-			return dbx.EvidenceRecord{}, false, fmt.Errorf("resolve control bundle id: %w", cerr)
+			return dbx.EvidenceRecord{}, false, "", fmt.Errorf("resolve control bundle id: %w", cerr)
+		}
+	}
+
+	// #1910: a UUID naming a superseded control links to the head of its
+	// bundle. Reads join through the active row, so evidence stored on the
+	// superseded id was invisible. control_ref keeps the requested id (it
+	// is the hashed, verified value; control_id is not hashed), so the
+	// rewrite happens at insert and the ledger stays append-only. A bundle
+	// with no active row should not exist; if one does, keep the requested
+	// id rather than drop the record, and say so in the audit row.
+	reason := ""
+	if p.controlID.Valid {
+		active, rerr := q.ResolveSupersededControlID(ctx, dbx.ResolveSupersededControlIDParams{
+			TenantID: pgUUID(p.cred.TenantID),
+			ID:       p.controlID,
+		})
+		switch {
+		case rerr == nil && active.Valid:
+			controlID = active
+			reason = ReasonRedirectedSupersededControlID
+		case rerr == nil:
+			reason = ReasonSupersededControlIDNoActive
+		case !errors.Is(rerr, pgx.ErrNoRows):
+			return dbx.EvidenceRecord{}, false, "", fmt.Errorf("resolve superseded control id: %w", rerr)
 		}
 	}
 
@@ -1063,10 +1102,10 @@ func (s *Service) persist(ctx context.Context, tx pgx.Tx, p *prepared, opts Ledg
 	// statement so its snapshot is taken after the lock is granted, which
 	// holds under READ COMMITTED only (CheckNoFreezeSinceTxStart, #3060).
 	if err := q.LockTenantEvidenceFreezeShared(ctx, pgUUID(p.cred.TenantID)); err != nil {
-		return dbx.EvidenceRecord{}, false, fmt.Errorf("lock tenant evidence freeze: %w", err)
+		return dbx.EvidenceRecord{}, false, "", fmt.Errorf("lock tenant evidence freeze: %w", err)
 	}
 	if err := CheckNoFreezeSinceTxStart(ctx, q, pgUUID(p.cred.TenantID)); err != nil {
-		return dbx.EvidenceRecord{}, false, err
+		return dbx.EvidenceRecord{}, false, "", err
 	}
 
 	observedAtNanos := p.observedAtNanos
@@ -1111,14 +1150,14 @@ func (s *Service) persist(ctx context.Context, tx pgx.Tx, p *prepared, opts Ledg
 			existing, gerr := q.GetEvidenceRecordByIdempotency(ctx, lookup)
 			if gerr == nil {
 				if existing.Hash != p.hash {
-					return dbx.EvidenceRecord{}, false, ErrIdempotencyMismatch
+					return dbx.EvidenceRecord{}, false, "", ErrIdempotencyMismatch
 				}
-				return existing, true, nil
+				return existing, true, "", nil
 			}
 		}
-		return dbx.EvidenceRecord{}, false, fmt.Errorf("insert evidence: %w", ierr)
+		return dbx.EvidenceRecord{}, false, "", fmt.Errorf("insert evidence: %w", ierr)
 	}
-	return inserted, false, nil
+	return inserted, false, reason, nil
 }
 
 // auditPersistFailure audits a write-stage failure in its own transaction
