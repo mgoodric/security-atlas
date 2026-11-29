@@ -24,6 +24,10 @@ func TestWarnUnlinked(t *testing.T) {
 		{"bundle id linked", bound, "acme_mfa_required", ctrlUUID, ""},
 		{"uuid control", bound, ctrlUUID, ctrlUUID, ""},
 		{"uuid control without linkage", bound, ctrlUUID, "", ""},
+		// #1910: a UUID naming a superseded control links to its bundle's
+		// head; the receipt's differing link earns a warning.
+		{"superseded uuid redirected", bound, ctrlUUID, "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c", "warning:"},
+		{"uuid control upper case", bound, strings.ToUpper(ctrlUUID), ctrlUUID, ""},
 		// #2931: a routed kind never links, so an unlinked receipt is not a
 		// mistyped bundle ID. Naming a control gets a note that it is
 		// provenance only; omitting it stays quiet.

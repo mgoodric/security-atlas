@@ -13,6 +13,20 @@ SELECT id, tenant_id, bundle_id, version, superseded_by, scf_id, scf_anchor_id,
 FROM controls
 WHERE tenant_id = $1 AND bundle_id = $2 AND superseded_by IS NULL;
 
+-- name: ResolveSupersededControlID :one
+-- Issue #1910: a push naming a superseded control UUID links to the head
+-- of that row's bundle. Returns no row when the id is not superseded (or
+-- names no control); active_id is NULL when the bundle has no active row,
+-- which ingest treats as "keep the requested id". Resolves through
+-- bundle_id, not superseded_by, so a chain of any length lands on the head.
+SELECT a.id AS active_id
+FROM controls c
+LEFT JOIN controls a
+  ON a.tenant_id = c.tenant_id
+ AND a.bundle_id = c.bundle_id
+ AND a.superseded_by IS NULL
+WHERE c.tenant_id = $1 AND c.id = $2 AND c.superseded_by IS NOT NULL;
+
 -- name: LockActiveControlByBundleID :one
 -- Issue #1958: GetActiveControlByBundleID plus a row lock, for the upload
 -- path. Two concurrent uploads of one bundle serialise on the active row,
