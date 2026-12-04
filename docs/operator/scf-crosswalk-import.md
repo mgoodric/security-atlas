@@ -143,6 +143,13 @@ atlas-cli catalog import-crosswalk ./secure-controls-framework-scf-2026-3.xlsx \
   --framework-version 2022
 ```
 
+The `ISO 27002 2022` column also maps 27002 section 3 (terms and structure),
+which is not Annex A. The importer reads only that column's sections 5-8, so
+no `A.3.x` requirements appear. The filter is specific to that column (#3133);
+no other column is filtered. A version already imported with `A.3.0`-`A.3.2`
+keeps them (see [Frozen versions](#frozen-versions)): import under a new
+`--framework-version`, or delete those requirements from the version.
+
 The Annex A codes take their titles and bodies from the bundled
 `iso27001-2022.yaml` (see [Requirement titles](#requirement-titles)). That
 file has no management-system clauses, so the clauses 4-10 have no title

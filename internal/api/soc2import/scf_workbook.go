@@ -187,6 +187,9 @@ func loadWideSCFWorkbook(f *excelize.File, path string, opts SCFWorkbookOptions)
 				continue
 			}
 			for _, code := range splitWorkbookCodes(rawMappings) {
+				if col.Skip != nil && col.Skip(code) {
+					continue
+				}
 				if !strings.HasPrefix(code, col.Prefix) {
 					code = col.Prefix + code
 				}
@@ -416,6 +419,35 @@ func loadFocalDocuments(f *excelize.File) (map[string]focalDocument, string) {
 type workbookColumn struct {
 	Index  int
 	Prefix string
+	// Skip reports a code the column carries that is not a requirement of the
+	// framework being built. Nil keeps every code.
+	Skip func(code string) bool
+}
+
+// iso27002Header is the workbook column that carries ISO 27001's Annex A
+// controls as bare 5.1-8.34.
+const iso27002Header = "ISO 27002 2022"
+
+// notISO27002Control reports a code outside ISO/IEC 27002:2022 clauses 5-8,
+// the controls Annex A reproduces. The workbook also maps section 3 (terms and
+// structure) under this column; imported with the "A." prefix they become
+// untitled A.3.x requirements that count against coverage (#3133). Narrow on
+// purpose: only this column is known to carry the problem.
+func notISO27002Control(code string) bool {
+	section, _, _ := strings.Cut(code, ".")
+	switch section {
+	case "5", "6", "7", "8":
+		return false
+	}
+	return true
+}
+
+// columnFilter returns the code filter for a framework column, or nil.
+func columnFilter(header string) func(string) bool {
+	if normalizeHeader(header) == iso27002Header {
+		return notISO27002Control
+	}
+	return nil
 }
 
 func selectFrameworkColumns(headers []string, focalDocs map[string]focalDocument, focalProblem string, requested []string) ([]workbookColumn, error) {
@@ -452,12 +484,12 @@ func selectFrameworkColumns(headers []string, focalDocs map[string]focalDocument
 // names a header outright wins, so a header containing "=" still resolves.
 func resolveFrameworkColumn(headers []string, spec string) (workbookColumn, error) {
 	if idx := findHeader(headers, spec); idx >= 0 {
-		return workbookColumn{Index: idx}, nil
+		return workbookColumn{Index: idx, Skip: columnFilter(headers[idx])}, nil
 	}
 	if i := strings.LastIndex(spec, "="); i >= 0 {
 		header, prefix := spec[:i], strings.TrimSpace(spec[i+1:])
 		if idx := findHeader(headers, header); idx >= 0 {
-			return workbookColumn{Index: idx, Prefix: prefix}, nil
+			return workbookColumn{Index: idx, Prefix: prefix, Skip: columnFilter(headers[idx])}, nil
 		}
 		return workbookColumn{}, fmt.Errorf("crosswalk: framework column %q not found", header)
 	}

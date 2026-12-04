@@ -113,8 +113,11 @@ func TestLoadSCFWorkbook_CombinesColumnsWithPrefix(t *testing.T) {
 	}
 	mustSetRows(t, f, "SCF 2026.3", [][]interface{}{
 		{"SCF Domain", "SCF Control", "SCF #", "ISO\n27001\n2022", "ISO\n27002\n2022"},
-		{"Governance", "Program", "GOV-02", "4.4\n5.1", "5.1"},
+		// #3133: 27002 section 3 (terms) and sections 1-4 are not Annex A
+		// controls; they must not become A.3.x requirements.
+		{"Governance", "Program", "GOV-02", "4.4\n5.1", "5.1\n3.1\n3.2"},
 		{"Identity", "Access", "IAC-01", "", "5.15\n5.16"},
+		{"Terms", "Terms", "GOV-09", "", "3.0\n3.1"},
 	})
 	path := filepath.Join(t.TempDir(), "scf-iso.xlsx")
 	if err := f.SaveAs(path); err != nil {
