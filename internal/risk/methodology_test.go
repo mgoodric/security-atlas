@@ -178,14 +178,15 @@ func TestAllowedMethodologiesCount(t *testing.T) {
 // base URI) or any absolute path, yet must still name the field and reason.
 func TestValidateInherentScoreErrorLeaksNoPath(t *testing.T) {
 	t.Parallel()
-	bad := map[dbx.RiskMethodology]string{
-		dbx.RiskMethodologyNist80030:      `{"likelihood": "high", "impact": 3}`,
-		dbx.RiskMethodologyQualitative5x5: `{"likelihood": 99, "impact": 99}`,
-		dbx.RiskMethodologyFair:           `{"loss_event_frequency": "x"}`,
-		dbx.RiskMethodologyCisRam:         `{}`,
-		dbx.RiskMethodologyIso27005:       `{}`,
+	bad := map[dbx.RiskMethodology][2]string{
+		dbx.RiskMethodologyNist80030:      {`{"likelihood": "high", "impact": 3}`, "/likelihood"},
+		dbx.RiskMethodologyQualitative5x5: {`{"likelihood": 99, "impact": 99}`, "/likelihood"},
+		dbx.RiskMethodologyFair:           {`{"loss_event_frequency": "x"}`, "/loss_event_frequency"},
+		dbx.RiskMethodologyCisRam:         {`{}`, "minProperties"},
+		dbx.RiskMethodologyIso27005:       {`{}`, "minProperties"},
 	}
-	for m, body := range bad {
+	for m, c := range bad {
+		body, wantReason := c[0], c[1]
 		t.Run(string(m), func(t *testing.T) {
 			t.Parallel()
 			err := risk.ValidateInherentScore(m, []byte(body))
@@ -198,6 +199,9 @@ func TestValidateInherentScoreErrorLeaksNoPath(t *testing.T) {
 			}
 			if cwd, werr := os.Getwd(); werr == nil && strings.Contains(msg, cwd) {
 				t.Errorf("error leaks the working directory: %q", msg)
+			}
+			if !strings.Contains(msg, wantReason) {
+				t.Errorf("error lost its field/reason %q: %q", wantReason, msg)
 			}
 			if !strings.Contains(msg, risk.ErrInherentScoreInvalid.Error()) {
 				t.Errorf("error lost its sentinel: %q", msg)
