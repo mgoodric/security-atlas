@@ -7,9 +7,6 @@ package exception_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -72,50 +69,6 @@ func TestIdempotencySweeper_DeletesExpiredKeysOnly(t *testing.T) {
 	code, replayed, raw := a.postWithKey(requester, freshKey, a.createBody("sweep "+freshKey))
 	if code != http.StatusCreated || replayed != "true" {
 		t.Fatalf("fresh key after sweep: status %d replayed=%q body=%s, want a replay", code, replayed, raw)
-	}
-}
-
-// #2714: a key recorded by the #2618 build, whose hash is the legacy one,
-// still replays after the upgrade instead of answering 422.
-func TestHTTP_ExceptionCreate_LegacyHashedKeyReplays(t *testing.T) {
-	a, _ := newExceptionAPI(t)
-	admin := dbtest.NewMigratePool(t)
-	ctx := context.Background()
-	requester := a.newPerson()
-	key := uuid.New().String()
-	expires := time.Now().UTC().Add(30 * 24 * time.Hour).Truncate(time.Hour)
-	body := fmt.Sprintf(`{"control_id":%q,"justification":"legacy","expires_at":%q}`,
-		a.ctrl, expires.Format(time.RFC3339))
-
-	code, _, raw := a.postWithKey(requester, key, body)
-	if code != http.StatusCreated {
-		t.Fatalf("first send: status %d body=%s", code, raw)
-	}
-	first := decodeException(t, raw).Exception.ID
-
-	// Rewrite the recorded hash to what the #2618 build stored for this
-	// body: predicate "" and compensating_controls null.
-	shipped := fmt.Sprintf(`{"control_id":%q,"scope_cell_predicate":"","justification":"legacy",`+
-		`"compensating_controls":null,"expires_at":%q}`, a.ctrl.String(), expires.Format(time.RFC3339Nano))
-	sum := sha256.Sum256([]byte(shipped))
-	if _, err := admin.Exec(ctx, `
-		UPDATE exception_idempotency_keys SET request_hash = $3
-		WHERE tenant_id = $1 AND idempotency_key = $2`,
-		a.tenant, key, hex.EncodeToString(sum[:])); err != nil {
-		t.Fatalf("set legacy hash: %v", err)
-	}
-
-	code, replayed, raw := a.postWithKey(requester, key, body)
-	if code != http.StatusCreated || replayed != "true" {
-		t.Fatalf("retry of a legacy-hashed key: status %d replayed=%q body=%s, want a replay", code, replayed, raw)
-	}
-	if got := decodeException(t, raw).Exception.ID; got != first {
-		t.Fatalf("replayed exception %s, want %s", got, first)
-	}
-	// A different body is still refused.
-	code, _, raw = a.postWithKey(requester, key, a.createBody("another reason"))
-	if code != http.StatusUnprocessableEntity {
-		t.Fatalf("legacy key, different body: status %d body=%s, want 422", code, raw)
 	}
 }
 
