@@ -83,7 +83,7 @@ export PATH="$PWD/bin:$PATH"
 curl -fsS http://localhost:8080/ready
 # {"status":"ready","db":"ok"}
 docker compose -f deploy/docker/docker-compose.yml logs --no-log-prefix atlas-bootstrap | tail -2
-# [bootstrap] uploaded 50 control bundles
+# uploaded 65, skipped 0, failed 0
 # [bootstrap] bootstrap complete — security-atlas is seeded and ready
 ```
 

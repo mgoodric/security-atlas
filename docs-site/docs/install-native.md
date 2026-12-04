@@ -214,7 +214,7 @@ In another shell with `atlas.env` sourced:
 ```sh
 sh deploy/docker/bootstrap/bootstrap.sh
 # ...
-# [bootstrap] uploaded 50 control bundles
+# uploaded 65, skipped 0, failed 0
 # [bootstrap] bootstrap complete — security-atlas is seeded and ready
 ```
 
