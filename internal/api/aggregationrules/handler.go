@@ -24,13 +24,15 @@
 // A rule counts only risks written at or after its activation ("no re-fire
 // on historical data"), so a rule activated after a register import ignores
 // the imported risks. Both PATCH .../activate and POST .../evaluate accept
-// ?include_existing=true (default false, per call, nothing stored on the
-// rule) to lift that floor: the window is then the last window_days. On
-// activate it also runs one evaluation of that rule in the same
-// transaction, so the flag has an effect at once. The meta-risk's dedupe
-// key is unchanged, a repeat evaluation updates the same meta-risk, and the
-// meta-risk is marked so later default evaluations keep counting the
-// children that evaluation linked. The generated meta-risk has no
+// ?include_existing=true (default false, nothing stored on the rule) to lift
+// that floor: the window is then the last window_days. It is sticky: the
+// evaluation marks the meta-risk, and that activation's meta-risk keeps the
+// lifted floor until the rule is re-activated, so later default evaluations
+// keep counting the children it linked. On evaluate the flag applies to
+// every active rule in the tenant. On activate it also runs one evaluation
+// of that rule in the same transaction, so the flag has an effect at once.
+// The meta-risk's dedupe key is unchanged and a repeat evaluation updates
+// the same meta-risk. The generated meta-risk has no
 // org_unit_id; see docs/audit-log/3134-aggregation-rule-include-existing-decisions.md.
 package aggregationrules
 

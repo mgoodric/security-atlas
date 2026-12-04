@@ -286,9 +286,11 @@ func (e *Engine) evaluateRule(ctx context.Context, tenantID uuid.UUID, ruleRow d
 	// activated_at. Using activated_at as a floor means a re-activated rule
 	// never re-fires on risks written before its (re)activation — P0
 	// anti-criterion "no re-fire on historical data". include_existing
-	// (#3134) lifts the floor, per call, or for a meta-risk an earlier
+	// (#3134) lifts the floor for this call, or for a meta-risk an earlier
 	// include_existing evaluation marked, so a default evaluation does not
-	// unlink the children that evaluation counted.
+	// unlink the children that evaluation counted. The mark lives in
+	// inherent_score beside aggregation_key and rule_generated, the engine's
+	// existing way of tagging a meta-risk; it holds until re-activation.
 	existing, err := e.w.GetRuleMetaRiskByKey(ctx, dbx.GetRuleMetaRiskByKeyParams{
 		TenantID: pgUUID(tenantID),
 		Column2:  key,
