@@ -175,8 +175,8 @@ deployment:
 
 Two variables in `deploy/docker/.env` override them. Both are paths
 **inside the bootstrap container**, where your clone is mounted
-read-only at `/repo`, so a file at `<clone>/local/scf.json` is
-`/repo/local/scf.json`.
+read-only at `/repo`, so a file at `<clone>/local/scf.xlsx` is
+`/repo/local/scf.xlsx`.
 
 | Variable       | Default                                     | Set it to                                                                    |
 | -------------- | ------------------------------------------- | ---------------------------------------------------------------------------- |
@@ -195,10 +195,14 @@ conversion step. It takes either format, chosen by the file extension
   that sheet's name**: a sheet named `SCF 2026.3` imports as
   `release_version=2026.3`. The family is the prefix of the `SCF #`
   (`IAC` for `IAC-37`). The workbook carries no release date, so the
-  release's `effective_from` stays empty; the bootstrap passes no flags.
-  A workbook whose sheet names no release is refused. To set the label or
-  a date (`YYYY-MM-DD`), run `atlas-cli catalog import-scf` yourself with
-  `--release-version` / `--release-date`, which apply to `.xlsx` only. The
+  release's `effective_from` stays empty. If the workbook has several
+  `SCF <release>` sheets, the first in sheet order is read. The bootstrap
+  imports `SCF_CATALOG` with no flags, on every boot, so a workbook used
+  as `SCF_CATALOG` must name its release in that sheet name (otherwise it
+  is refused), or you use a JSON catalog. To override the label or set a
+  date (`YYYY-MM-DD`) for a manual import, run `atlas-cli catalog
+import-scf` yourself with `--release-version` / `--release-date`, which
+  apply to `.xlsx` only. The
   workbook's `Legacy SCF #` column is **not** read, so anchors imported
   this way carry no `legacy_scf_id`.
 - **A JSON catalog.** The older shape, still accepted; the bundled sample
@@ -226,8 +230,7 @@ conversion step. It takes either format, chosen by the file extension
 
 `legacy_scf_id` is optional and JSON-only: the control's code in the
 previous SCF release, as the workbook's `Legacy SCF #` column gives it.
-Leave it out
-when the control is new or you don't have it. Anchors store it, and the
+Leave it out when the control is new or you don't have it. Anchors store it, and the
 anchor API returns it (`GET /v1/anchors`, `GET /v1/anchors/{id}`). An
 imported release is frozen, with one exception: re-importing the same
 `release_version` with `legacy_scf_id` filled in sets it on anchors stored
@@ -239,7 +242,7 @@ Then, **before the first `just self-host-up`**:
 ```bash
 # 1. Put the workbook somewhere in the clone (don't commit it; check the
 #    SCF license terms before redistributing it).
-mkdir -p local && cp ~/Downloads/secure-controls-framework-scf-2025.4.xlsx local/scf.xlsx
+mkdir -p local && cp ~/Downloads/secure-controls-framework-scf-2025-4.xlsx local/scf.xlsx
 
 # 2. Point the bootstrap at it, and seed no stock controls.
 cat >> deploy/docker/.env <<'EOF'
