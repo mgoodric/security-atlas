@@ -156,8 +156,8 @@ loaded it in step 2.
 | Stock sample (`migrations/fixtures/scf-sample.json`) | 77 anchors: enough for the bundled crosswalks and stock controls | Trying the platform out |
 | A real SCF release, pinned                           | The full catalog (~1,400 anchors)                                | Running your program    |
 
-A real release is a JSON file you convert from SCF's download and point
-`SCF_CATALOG` at; the conversion and the upgrade path are in
+A real release is SCF's published `.xlsx` workbook, which you point
+`SCF_CATALOG` at directly (no conversion); the details and the upgrade path are in
 [Bring your own SCF release](https://github.com/mgoodric/security-atlas/blob/main/docs/SELF_HOSTING.md#bring-your-own-scf-release).
 A newer release later becomes the current version and the old one is
 kept for audit replay.
