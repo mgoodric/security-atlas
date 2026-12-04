@@ -13,11 +13,18 @@ import (
 // gives testColumn the identifier fdi, as the published SCF workbook does.
 func writeFocalWorkbook(t *testing.T, fdi string) string {
 	t.Helper()
+	return writeFocalWorkbookNamed(t, fdi, "AICPA", "AICPA TSC 2017")
+}
+
+// writeFocalWorkbookNamed is writeFocalWorkbook with the Focal Documents
+// source (issuer) and name set, as the published workbook gives them.
+func writeFocalWorkbookNamed(t *testing.T, fdi, source, name string) string {
+	t.Helper()
 	f := excelize.NewFile()
 	mustSetSheetName(t, f, "Sheet1", "Focal Documents")
 	mustSetRows(t, f, "Focal Documents", [][]interface{}{
 		{"Geography", "SCF Column Header", "Focal Document Identifier (FDI)", "Source", "Focal Document Name (FDN)"},
-		{"General", testColumn, fdi, "AICPA", "AICPA TSC 2017"},
+		{"General", testColumn, fdi, source, name},
 	})
 	if _, err := f.NewSheet("SCF 2026.3"); err != nil {
 		t.Fatalf("NewSheet: %v", err)

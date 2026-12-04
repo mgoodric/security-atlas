@@ -49,6 +49,9 @@ type SCFWorkbookOptions struct {
 	// wins; a different value here is an error. An OLIR STRM workbook has
 	// no such sheet, so this is the only way to declare its release.
 	SCFRelease string
+
+	// titles is TitlesPath, loaded once by LoadSCFWorkbook.
+	titles *titlesFile
 }
 
 // workbookSCFRelease decides a workbook crosswalk's SCF release from the
@@ -84,15 +87,24 @@ type focalDocument struct {
 //     Relationship, Reference Document Element, and Strength columns.
 func LoadSCFWorkbook(path string, opts SCFWorkbookOptions) (*Crosswalk, error) {
 	// #3132: --titles names a crosswalk YAML, which declares the framework's
-	// slug. Without --framework-slug the workbook would derive its own from
-	// Focal Documents (general-aicpa-tsc-2017) and sit beside the bundled
-	// framework (soc2). An explicit --framework-slug still wins.
-	if opts.TitlesPath != "" && opts.FrameworkSlug == "" {
-		slug, err := titlesFileSlug(opts.TitlesPath)
+	// identity. Without --framework-slug the workbook would derive its own
+	// slug, name, issuer and version from Focal Documents
+	// (general-iso-27001-2022, version 27001.2022) and land beside, or on top
+	// of, the bundled framework (iso27001, version 2022). So when the YAML
+	// supplies the slug it supplies the rest too. Explicit flags still win,
+	// and an explicit --framework-slug takes nothing from the YAML.
+	if opts.TitlesPath != "" {
+		tf, err := loadTitlesFile(opts.TitlesPath)
 		if err != nil {
 			return nil, err
 		}
-		opts.FrameworkSlug = slug
+		opts.titles = tf
+		if opts.FrameworkSlug == "" && tf.Slug != "" {
+			opts.FrameworkSlug = tf.Slug
+			opts.FrameworkName = firstNonEmpty(opts.FrameworkName, tf.Name)
+			opts.FrameworkIssuer = firstNonEmpty(opts.FrameworkIssuer, tf.Issuer)
+			opts.FrameworkVersion = firstNonEmpty(opts.FrameworkVersion, tf.Version)
+		}
 	}
 	f, err := excelize.OpenFile(path)
 	if err != nil {
