@@ -54,12 +54,6 @@ against the literal JSON the #2618 build hashed.
 `TestHTTP_ExceptionCreate_LegacyHashedKeyReplays` checks the replay end to
 end, and it was observed failing with the fallback disabled.
 
-**Transition ended (#2803).** v2.0.0 (2026-11-28) shipped the canonical
-hash, and every legacy-hashed key has since passed the 24h window, so the
-fallback is removed: `legacyRequestHash`, `CreateInput.LegacyRequestHash`,
-the store's fallback comparison, and the two legacy tests are gone. The
-paragraph below is the record of what existed.
-
 The fallback is temporary. It is marked
 `TODO(remove after next release, #2803)`: once every key recorded before
 #2714 is past the 24h window, #2803 deletes `legacyRequestHash` and
@@ -68,6 +62,13 @@ The fallback is temporary. It is marked
 The first draft of this PR documented only the unsorted-predicate case and
 accepted a 422 for it. Review found the effect covered nearly every
 retry across the upgrade, which is why the fallback was added.
+
+**Transition ended (#2803).** v2.0.0 (2026-11-28) shipped the canonical
+hash, and every legacy-hashed key has since passed the 24h window, so the
+fallback is removed: `legacyRequestHash`, `CreateInput.LegacyRequestHash`,
+the store's fallback comparison, and the two legacy tests are gone. #2618
+and #2787 first shipped together in v2.0.0, so no tagged release ever wrote
+legacy hashes. The paragraphs above record what existed.
 
 ### D3 — revoked-jti TTL: confirmed, pinned
 
