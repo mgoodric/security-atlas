@@ -102,16 +102,22 @@ const permissiveSchema = `{
   "minProperties": 1
 }`
 
+// builtinSchemaID is the base URI the built-in schemas are registered under.
+// A relative id would be resolved against the process cwd into a file:// URL,
+// which jsonschema echoes in validation errors and so leaks the host path to
+// API clients (#3135). A mem:// id matches schemaregistry and attestation.
+const builtinSchemaID = "mem://security-atlas/risk/methodology.json"
+
 func mustCompile(raw string) *jsonschema.Schema {
 	c := jsonschema.NewCompiler()
 	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(raw))
 	if err != nil {
 		panic(fmt.Sprintf("risk: parse builtin schema: %v", err))
 	}
-	if err := c.AddResource("inline.json", doc); err != nil {
+	if err := c.AddResource(builtinSchemaID, doc); err != nil {
 		panic(fmt.Sprintf("risk: add builtin schema: %v", err))
 	}
-	s, err := c.Compile("inline.json")
+	s, err := c.Compile(builtinSchemaID)
 	if err != nil {
 		panic(fmt.Sprintf("risk: compile builtin schema: %v", err))
 	}

@@ -2,6 +2,8 @@ package risk_test
 
 import (
 	"errors"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
@@ -168,5 +170,38 @@ func TestAllowedMethodologiesCount(t *testing.T) {
 	got := risk.AllowedMethodologies()
 	if len(got) != 5 {
 		t.Fatalf("expected 5 allowed methodologies, got %d (%v)", len(got), got)
+	}
+}
+
+// TestValidateInherentScoreErrorLeaksNoPath pins #3135: the 400 text for a bad
+// inherent_score must not carry the server's working directory (a file://
+// base URI) or any absolute path, yet must still name the field and reason.
+func TestValidateInherentScoreErrorLeaksNoPath(t *testing.T) {
+	t.Parallel()
+	bad := map[dbx.RiskMethodology]string{
+		dbx.RiskMethodologyNist80030:      `{"likelihood": "high", "impact": 3}`,
+		dbx.RiskMethodologyQualitative5x5: `{"likelihood": 99, "impact": 99}`,
+		dbx.RiskMethodologyFair:           `{"loss_event_frequency": "x"}`,
+		dbx.RiskMethodologyCisRam:         `{}`,
+		dbx.RiskMethodologyIso27005:       `{}`,
+	}
+	for m, body := range bad {
+		t.Run(string(m), func(t *testing.T) {
+			t.Parallel()
+			err := risk.ValidateInherentScore(m, []byte(body))
+			if err == nil {
+				t.Fatalf("expected error for %s", m)
+			}
+			msg := err.Error()
+			if strings.Contains(msg, "file://") || strings.Contains(msg, "inline.json") {
+				t.Errorf("error leaks a file URI: %q", msg)
+			}
+			if cwd, werr := os.Getwd(); werr == nil && strings.Contains(msg, cwd) {
+				t.Errorf("error leaks the working directory: %q", msg)
+			}
+			if !strings.Contains(msg, risk.ErrInherentScoreInvalid.Error()) {
+				t.Errorf("error lost its sentinel: %q", msg)
+			}
+		})
 	}
 }
