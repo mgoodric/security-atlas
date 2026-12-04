@@ -177,3 +177,29 @@ func TestControlsFolder_OnlySymlinkedBundle(t *testing.T) {
 		t.Errorf("paths = %v, err = %v", paths, err)
 	}
 }
+
+// #3155: validate folder mode follows a symlinked bundle and names a broken link.
+func TestControlsValidate_FolderFollowsSymlinkAndNamesBrokenLink(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeNamedBundle(t, root, "bundle-a")
+	elsewhere := t.TempDir()
+	target := writeNamedBundle(t, elsewhere, "bundle-b")
+	if err := os.Symlink(target, filepath.Join(root, "bundle-b-link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	dead := filepath.Join(root, "dead-link")
+	if err := os.Symlink(filepath.Join(elsewhere, "missing"), dead); err != nil {
+		t.Fatal(err)
+	}
+	out := runValidate(t, root)
+	if !strings.Contains(out, dead+": skipped: broken symlink\n") {
+		t.Errorf("broken link not named:\n%s", out)
+	}
+	if n := strings.Count(out, "OK bundle_id="); n != 2 {
+		t.Errorf("validated %d bundles, want 2:\n%s", n, out)
+	}
+	if !strings.Contains(out, "bundle_id=bundle-b ") {
+		t.Errorf("symlinked bundle not validated:\n%s", out)
+	}
+}

@@ -257,7 +257,8 @@ func newControlsValidateCmd() *cobra.Command {
 			"A scf_anchor_id code with no scf_release does fail it, as upload refuses it; " +
 			"every such bundle is listed in one run. " +
 			"A directory with no control.yaml of its own validates every bundle directory " +
-			"directly under it, as `controls import export` writes them.",
+			"directly under it, as `controls import export` writes them. A symlink to a " +
+			"bundle directory counts as one; a broken symlink is named as skipped.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			out := cmd.OutOrStdout()
@@ -409,7 +410,8 @@ func newControlsUploadCmd() *cobra.Command {
 			"A directory with no control.yaml of its own uploads every bundle directory " +
 			"directly under it, as `controls validate` does. A folder upload continues past " +
 			"a bundle that fails, prints `<path>: uploaded` or `<path>: failed: <reason>` per bundle, then `uploaded N, skipped N, failed N` (skipped counts " +
-			"non-hidden subdirectories without a control.yaml), and exits non-zero if any bundle failed.",
+			"non-hidden subdirectories without a control.yaml, and broken symlinks, which are also named as `<path>: skipped: broken symlink`), " +
+			"and exits non-zero if any bundle failed. A symlink to a bundle directory is followed.",
 		Args: cobra.ExactArgs(1),
 		PreRunE: func(_ *cobra.Command, _ []string) error {
 			return resolveControlsAuth()
