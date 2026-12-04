@@ -257,11 +257,13 @@ func newControlsValidateCmd() *cobra.Command {
 			"A scf_anchor_id code with no scf_release does fail it, as upload refuses it; " +
 			"every such bundle is listed in one run. " +
 			"A directory with no control.yaml of its own validates every bundle directory " +
-			"directly under it, as `controls import export` writes them.",
+			"directly under it, as `controls import export` writes them. A symlink to a " +
+			"bundle directory counts as one; a broken symlink is named as skipped.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			out := cmd.OutOrStdout()
-			paths, err := bundlePathsUnder(args[0])
+			paths, _, broken, err := bundlePathsAndSkipped(args[0])
+			printBroken(out, broken)
 			if err != nil {
 				return err
 			}
@@ -350,34 +352,44 @@ func kindlessFixtureWarnings(path string, bundle *control.Bundle) ([]string, err
 	return bundletest.KindlessRecordWarnings(bundletest.QueriesFromManifest(qs), cases), nil
 }
 
-// bundlePathsUnder returns path itself unless it is a directory without a
-// control.yaml; then it returns each directory directly under it that has
-// one, in name order (#1784), and refuses a directory with none.
-func bundlePathsUnder(path string) ([]string, error) {
-	out, _, err := bundlePathsAndSkipped(path)
-	return out, err
-}
-
-// bundlePathsAndSkipped is bundlePathsUnder that also counts the directories
-// directly under a folder of bundles that have no control.yaml. `controls
-// upload` reports that count as "skipped" (#3129).
-func bundlePathsAndSkipped(path string) (bundles []string, skipped int, err error) {
+// bundlePathsAndSkipped returns path itself unless it is a directory without a
+// control.yaml; then it returns each directory directly under it that has one,
+// in name order (#1784), and refuses a directory with none. It also counts the
+// directories directly under a folder of bundles that have no control.yaml;
+// `controls upload` reports that count as "skipped" (#3129). A symlink to a directory is
+// followed (os.Stat), as the old bootstrap `*/` glob did; a broken symlink is
+// counted in skipped and its path is returned in broken, so the caller can
+// name it (#3155).
+func bundlePathsAndSkipped(path string) (bundles []string, skipped int, broken []string, err error) {
 	info, err := os.Stat(path)
 	if err != nil || !info.IsDir() {
-		return []string{path}, 0, nil
+		return []string{path}, 0, nil, nil
 	}
 	if _, err := os.Stat(filepath.Join(path, "control.yaml")); err == nil {
-		return []string{path}, 0, nil
+		return []string{path}, 0, nil, nil
 	}
 	entries, err := os.ReadDir(path)
 	if err != nil {
-		return nil, 0, fmt.Errorf("read %s: %w", path, err)
+		return nil, 0, nil, fmt.Errorf("read %s: %w", path, err)
 	}
 	for _, e := range entries {
-		if !e.IsDir() {
+		p := filepath.Join(path, e.Name())
+		if e.Type()&os.ModeSymlink != 0 {
+			target, serr := os.Stat(p)
+			if serr != nil {
+				// Hidden names are not counted, as for a hidden directory below.
+				if !strings.HasPrefix(e.Name(), ".") {
+					skipped++
+					broken = append(broken, p)
+				}
+				continue
+			}
+			if !target.IsDir() {
+				continue
+			}
+		} else if !e.IsDir() {
 			continue
 		}
-		p := filepath.Join(path, e.Name())
 		if _, err := os.Stat(filepath.Join(p, "control.yaml")); err == nil {
 			bundles = append(bundles, p)
 		} else if !strings.HasPrefix(e.Name(), ".") {
@@ -386,9 +398,16 @@ func bundlePathsAndSkipped(path string) (bundles []string, skipped int, err erro
 		}
 	}
 	if len(bundles) == 0 {
-		return nil, 0, fmt.Errorf("%s has no control.yaml, and no bundle directory under it has one", path)
+		return nil, 0, broken, fmt.Errorf("%s has no control.yaml, and no bundle directory under it has one", path)
 	}
-	return bundles, skipped, nil
+	return bundles, skipped, broken, nil
+}
+
+// printBroken names each broken symlink bundlePathsAndSkipped found (#3155).
+func printBroken(out io.Writer, broken []string) {
+	for _, b := range broken {
+		_, _ = fmt.Fprintf(out, "%s: skipped: broken symlink\n", b)
+	}
 }
 
 func newControlsUploadCmd() *cobra.Command {
@@ -399,7 +418,8 @@ func newControlsUploadCmd() *cobra.Command {
 			"A directory with no control.yaml of its own uploads every bundle directory " +
 			"directly under it, as `controls validate` does. A folder upload continues past " +
 			"a bundle that fails, prints `<path>: uploaded` or `<path>: failed: <reason>` per bundle, then `uploaded N, skipped N, failed N` (skipped counts " +
-			"non-hidden subdirectories without a control.yaml), and exits non-zero if any bundle failed.",
+			"non-hidden subdirectories without a control.yaml, and broken symlinks, which are also named as `<path>: skipped: broken symlink`), " +
+			"and exits non-zero if any bundle failed. A symlink to a bundle directory is followed.",
 		Args: cobra.ExactArgs(1),
 		PreRunE: func(_ *cobra.Command, _ []string) error {
 			return resolveControlsAuth()
@@ -429,7 +449,8 @@ func newControlsUploadCmd() *cobra.Command {
 // outcome) and then the summary line, and
 // returns an error naming every failure if any bundle failed.
 func runControlsUpload(out io.Writer, path string, upload func(string) error) error {
-	paths, skipped, err := bundlePathsAndSkipped(path)
+	paths, skipped, broken, err := bundlePathsAndSkipped(path)
+	printBroken(out, broken)
 	if err != nil {
 		return err
 	}
