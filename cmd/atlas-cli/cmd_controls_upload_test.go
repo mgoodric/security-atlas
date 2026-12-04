@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mgoodric/security-atlas/internal/control"
 )
 
 // writeNamedBundle writes <root>/<name>/control.yaml with a manual bundle.
@@ -175,6 +177,41 @@ func TestControlsFolder_OnlySymlinkedBundle(t *testing.T) {
 	paths, _, _, err := bundlePathsAndSkipped(root)
 	if err != nil || len(paths) != 1 || paths[0] != link {
 		t.Errorf("paths = %v, err = %v", paths, err)
+	}
+}
+
+// #3155: the upload tarball of a symlinked bundle directory holds the bundle,
+// and the server-side parser accepts it. A hidden broken link is not counted.
+func TestBuildTarballForUpload_SymlinkedBundleDir(t *testing.T) {
+	t.Parallel()
+	target := writeNamedBundle(t, t.TempDir(), "bundle-b")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	b, err := buildTarballForUpload(link)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	bundle, err := control.ParseTarball(bytes.NewReader(b))
+	if err != nil {
+		t.Fatalf("ParseTarball: %v", err)
+	}
+	if bundle.Manifest.BundleID != "bundle-b" {
+		t.Errorf("bundle id = %q, want bundle-b", bundle.Manifest.BundleID)
+	}
+}
+
+func TestBundlePathsAndSkipped_HiddenBrokenLinkNotCounted(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeNamedBundle(t, root, "bundle-a")
+	if err := os.Symlink(filepath.Join(root, "missing"), filepath.Join(root, ".hidden-dead")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	_, skipped, broken, err := bundlePathsAndSkipped(root)
+	if err != nil || skipped != 0 || len(broken) != 0 {
+		t.Errorf("skipped=%d broken=%v err=%v, want none", skipped, broken, err)
 	}
 }
 

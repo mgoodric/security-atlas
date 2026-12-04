@@ -263,9 +263,7 @@ func newControlsValidateCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			out := cmd.OutOrStdout()
 			paths, _, broken, err := bundlePathsAndSkipped(args[0])
-			for _, b := range broken {
-				_, _ = fmt.Fprintf(out, "%s: skipped: broken symlink\n", b)
-			}
+			printBroken(out, broken)
 			if err != nil {
 				return err
 			}
@@ -379,8 +377,11 @@ func bundlePathsAndSkipped(path string) (bundles []string, skipped int, broken [
 		if e.Type()&os.ModeSymlink != 0 {
 			target, serr := os.Stat(p)
 			if serr != nil {
-				skipped++
-				broken = append(broken, p)
+				// Hidden names are not counted, as for a hidden directory below.
+				if !strings.HasPrefix(e.Name(), ".") {
+					skipped++
+					broken = append(broken, p)
+				}
 				continue
 			}
 			if !target.IsDir() {
@@ -400,6 +401,13 @@ func bundlePathsAndSkipped(path string) (bundles []string, skipped int, broken [
 		return nil, 0, broken, fmt.Errorf("%s has no control.yaml, and no bundle directory under it has one", path)
 	}
 	return bundles, skipped, broken, nil
+}
+
+// printBroken names each broken symlink bundlePathsAndSkipped found (#3155).
+func printBroken(out io.Writer, broken []string) {
+	for _, b := range broken {
+		_, _ = fmt.Fprintf(out, "%s: skipped: broken symlink\n", b)
+	}
 }
 
 func newControlsUploadCmd() *cobra.Command {
@@ -442,9 +450,7 @@ func newControlsUploadCmd() *cobra.Command {
 // returns an error naming every failure if any bundle failed.
 func runControlsUpload(out io.Writer, path string, upload func(string) error) error {
 	paths, skipped, broken, err := bundlePathsAndSkipped(path)
-	for _, b := range broken {
-		_, _ = fmt.Fprintf(out, "%s: skipped: broken symlink\n", b)
-	}
+	printBroken(out, broken)
 	if err != nil {
 		return err
 	}
