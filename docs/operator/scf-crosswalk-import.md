@@ -157,8 +157,9 @@ unmapped, still in `requirement_count` and the coverage denominator. Edges
 written before `crosswalk_source` existed (#1971) are never retired by a
 workbook import, so on such an install the `A.3.x` rows stay mapped. To get a
 clean set, re-import under a new `--framework-version`, for example
-`2022-scf-2026.3`. The old version stays `current`, so move your scopes and
-reports to the new version after the re-import.
+`2022-scf-2026.3`. The old version is demoted to `legacy`, but scopes and
+reports pinned to it stay there, so move them to the new version after the
+re-import.
 
 The Annex A codes take their titles and bodies from the bundled
 `iso27001-2022.yaml` (see [Requirement titles](#requirement-titles)). That
