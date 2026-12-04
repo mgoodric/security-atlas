@@ -187,7 +187,7 @@ func loadWideSCFWorkbook(f *excelize.File, path string, opts SCFWorkbookOptions)
 				continue
 			}
 			for _, code := range splitWorkbookCodes(rawMappings) {
-				if col.Skip != nil && col.Skip(code) {
+				if col.Skip != nil && col.Skip(strings.TrimPrefix(code, col.Prefix)) {
 					continue
 				}
 				if !strings.HasPrefix(code, col.Prefix) {
@@ -432,7 +432,9 @@ const iso27002Header = "ISO 27002 2022"
 // the controls Annex A reproduces. The workbook also maps section 3 (terms and
 // structure) under this column; imported with the "A." prefix they become
 // untitled A.3.x requirements that count against coverage (#3133). Narrow on
-// purpose: only this column is known to carry the problem.
+// purpose: it applies only to the prefixed "ISO 27002 2022=A." spec (building
+// Annex A), not to a standalone 27002 import. It keeps sections 5-8 and so
+// also drops 1, 2 and 4; the code arrives with the prefix already stripped.
 func notISO27002Control(code string) bool {
 	section, _, _ := strings.Cut(code, ".")
 	switch section {
@@ -484,12 +486,16 @@ func selectFrameworkColumns(headers []string, focalDocs map[string]focalDocument
 // names a header outright wins, so a header containing "=" still resolves.
 func resolveFrameworkColumn(headers []string, spec string) (workbookColumn, error) {
 	if idx := findHeader(headers, spec); idx >= 0 {
-		return workbookColumn{Index: idx, Skip: columnFilter(headers[idx])}, nil
+		return workbookColumn{Index: idx}, nil
 	}
 	if i := strings.LastIndex(spec, "="); i >= 0 {
 		header, prefix := spec[:i], strings.TrimSpace(spec[i+1:])
 		if idx := findHeader(headers, header); idx >= 0 {
-			return workbookColumn{Index: idx, Prefix: prefix, Skip: columnFilter(headers[idx])}, nil
+			col := workbookColumn{Index: idx, Prefix: prefix}
+			if prefix == "A." {
+				col.Skip = columnFilter(headers[idx])
+			}
+			return col, nil
 		}
 		return workbookColumn{}, fmt.Errorf("crosswalk: framework column %q not found", header)
 	}

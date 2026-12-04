@@ -115,8 +115,9 @@ func TestLoadSCFWorkbook_CombinesColumnsWithPrefix(t *testing.T) {
 		{"SCF Domain", "SCF Control", "SCF #", "ISO\n27001\n2022", "ISO\n27002\n2022"},
 		// #3133: 27002 section 3 (terms) and sections 1-4 are not Annex A
 		// controls; they must not become A.3.x requirements.
-		{"Governance", "Program", "GOV-02", "4.4\n5.1", "5.1\n3.1\n3.2"},
-		{"Identity", "Access", "IAC-01", "", "5.15\n5.16"},
+		{"Governance", "Program", "GOV-02", "4.4\n5.1", "5.1\n3.1\n3.2\n4.1"},
+		{"Identity", "Access", "IAC-01", "", "5.15\n5.16\nA.6.1"},
+		{"People", "Staff", "HRS-01", "", "6.3\n7.2\n8.34"},
 		{"Terms", "Terms", "GOV-09", "", "3.0\n3.1"},
 	})
 	path := filepath.Join(t.TempDir(), "scf-iso.xlsx")
@@ -139,11 +140,11 @@ func TestLoadSCFWorkbook_CombinesColumnsWithPrefix(t *testing.T) {
 	for _, r := range cw.Requirements {
 		codes = append(codes, r.Code)
 	}
-	if got, want := strings.Join(codes, ","), "4.4,5.1,A.5.1,A.5.15,A.5.16"; got != want {
+	if got, want := strings.Join(codes, ","), "4.4,5.1,A.5.1,A.5.15,A.5.16,A.6.1,A.6.3,A.7.2,A.8.34"; got != want {
 		t.Fatalf("requirement codes = %s; want %s", got, want)
 	}
-	if len(cw.Mappings) != 5 {
-		t.Fatalf("mappings = %d; want 5", len(cw.Mappings))
+	if len(cw.Mappings) != 9 {
+		t.Fatalf("mappings = %d; want 9", len(cw.Mappings))
 	}
 	if cw.FrameworkSlug != "iso27001" || cw.FrameworkName != "ISO/IEC 27001:2022" || cw.FrameworkVersion != "2022" {
 		t.Fatalf("metadata should come from the first column: %+v", cw)
