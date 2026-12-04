@@ -126,3 +126,54 @@ func TestControlsUpload_SingleBundleUnchanged(t *testing.T) {
 		t.Errorf("single bundle printed %q", out.String())
 	}
 }
+
+// #3155: a symlinked bundle directory is a bundle; a broken symlink is
+// reported with its path and counted as skipped.
+func TestControlsFolder_FollowsSymlinkedBundleAndReportsBrokenLink(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	realDir := writeNamedBundle(t, root, "bundle-a")
+	elsewhere := t.TempDir()
+	target := writeNamedBundle(t, elsewhere, "bundle-b")
+	link := filepath.Join(root, "bundle-b-link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	dead := filepath.Join(root, "dead-link")
+	if err := os.Symlink(filepath.Join(elsewhere, "missing"), dead); err != nil {
+		t.Fatal(err)
+	}
+
+	var got []string
+	var out bytes.Buffer
+	if err := runControlsUpload(&out, root, func(p string) error { got = append(got, p); return nil }); err != nil {
+		t.Fatalf("upload: %v", err)
+	}
+	if len(got) != 2 || got[0] != realDir || got[1] != link {
+		t.Errorf("uploaded %v, want [%s %s]", got, realDir, link)
+	}
+	want := dead + ": skipped: broken symlink\n" + realDir + ": uploaded\n" + link + ": uploaded\nuploaded 2, skipped 1, failed 0\n"
+	if out.String() != want {
+		t.Errorf("output = %q, want %q", out.String(), want)
+	}
+
+	paths, skipped, broken, err := bundlePathsAndSkipped(root)
+	if err != nil || len(paths) != 2 || skipped != 1 || len(broken) != 1 || broken[0] != dead {
+		t.Errorf("bundlePathsAndSkipped = %v, %d, %v, %v", paths, skipped, broken, err)
+	}
+}
+
+// A folder holding only a symlinked bundle is accepted (the bootstrap guard case).
+func TestControlsFolder_OnlySymlinkedBundle(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	target := writeNamedBundle(t, t.TempDir(), "bundle-b")
+	link := filepath.Join(root, "b")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	paths, _, _, err := bundlePathsAndSkipped(root)
+	if err != nil || len(paths) != 1 || paths[0] != link {
+		t.Errorf("paths = %v, err = %v", paths, err)
+	}
+}
