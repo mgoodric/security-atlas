@@ -221,6 +221,16 @@ func (s *Store) List(ctx context.Context, statusFilter string) ([]StoredRule, er
 // activated_at becomes the engine's "do not consider risks older than this"
 // cut-off, so a re-activation never re-fires on stale data (anti-criterion P0).
 func (s *Store) Activate(ctx context.Context, id uuid.UUID, actor string) (StoredRule, error) {
+	return s.ActivateWith(ctx, id, actor, false)
+}
+
+// ActivateWith is Activate with the include_existing option (#3134). When
+// includeExisting is true the activation also runs one evaluation of this
+// rule in the same transaction with the activated_at floor lifted, so risks
+// that predate the activation (a register import) count at once; the flag
+// has no other effect on activation, and nothing about it is stored on the
+// rule. Default false keeps "no re-fire on historical data".
+func (s *Store) ActivateWith(ctx context.Context, id uuid.UUID, actor string, includeExisting bool) (StoredRule, error) {
 	var out StoredRule
 	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
 		// Read the current row first so we can disambiguate
@@ -276,6 +286,13 @@ func (s *Store) Activate(ctx context.Context, id uuid.UUID, actor string) (Store
 		sr, cerr := storedRuleFromRow(row)
 		if cerr != nil {
 			return cerr
+		}
+		if includeExisting {
+			only := uuid.UUID(row.ID.Bytes)
+			if _, eerr := NewEngine(q).WithClock(s.now).EvaluateWith(ctx, tenantID, nil,
+				EvalOptions{IncludeExisting: true, OnlyRule: &only}); eerr != nil {
+				return eerr
+			}
 		}
 		out = sr
 		return nil
@@ -414,10 +431,15 @@ func (s *Store) Evaluations(ctx context.Context, ruleID uuid.UUID) ([]Evaluation
 // rule only evaluates when its target_theme is in triggerThemes (the themes
 // of the risk that was just written). Pass nil to evaluate every active rule.
 func (s *Store) Evaluate(ctx context.Context, triggerThemes []string) ([]Evaluation, error) {
+	return s.EvaluateWith(ctx, triggerThemes, EvalOptions{})
+}
+
+// EvaluateWith is Evaluate with per-call options (include_existing, #3134).
+func (s *Store) EvaluateWith(ctx context.Context, triggerThemes []string, opts EvalOptions) ([]Evaluation, error) {
 	var out []Evaluation
 	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
 		eng := NewEngine(q).WithClock(s.now)
-		evals, eerr := eng.Evaluate(ctx, tenantID, triggerThemes)
+		evals, eerr := eng.EvaluateWith(ctx, tenantID, triggerThemes, opts)
 		if eerr != nil {
 			return eerr
 		}
