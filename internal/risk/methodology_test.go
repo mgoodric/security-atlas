@@ -179,7 +179,7 @@ func TestAllowedMethodologiesCount(t *testing.T) {
 func TestValidateInherentScoreErrorLeaksNoPath(t *testing.T) {
 	t.Parallel()
 	bad := map[dbx.RiskMethodology][2]string{
-		dbx.RiskMethodologyNist80030:      {`{"likelihood": "high", "impact": 3}`, "/likelihood"},
+		dbx.RiskMethodologyNist80030:      {`{"likelihood": 99, "impact": 3}`, "/likelihood"},
 		dbx.RiskMethodologyQualitative5x5: {`{"likelihood": 99, "impact": 99}`, "/likelihood"},
 		dbx.RiskMethodologyFair:           {`{"loss_event_frequency": "x"}`, "/loss_event_frequency"},
 		dbx.RiskMethodologyCisRam:         {`{}`, "minProperties"},
