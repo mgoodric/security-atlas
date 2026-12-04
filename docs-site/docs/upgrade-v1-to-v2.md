@@ -50,7 +50,7 @@ Two things to do before you migrate:
    migrations abort on data they cannot map, and the dry runs find that
    data first.
 2. Do not freeze an audit period between the migrate step and the server
-   coming up. Migrations `20261290000000_evidence_routed_kinds` and `20261304…`
+   coming up. Migrations `20261290000000_evidence_routed_kinds` and `20261304000000_evidence_routing_kind_cutover`
    add routing cut-over tables, and periods frozen before the cut-over keep
    reading the old control set.
 
@@ -106,7 +106,7 @@ manual edit (not found in the source).
     old id (owners, evidence, evaluations, exceptions, risk links,
     walkthroughs) stay on the superseded row
     ([`docs/audit-log/1908-control-description-in-place-decisions.md`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/docs/audit-log/1908-control-description-in-place-decisions.md)).
-    **Unverified:** I found no mechanism that carries them across.
+    **Unverified:** no mechanism that carries them across was found in the source.
     Stored controls without `scf_release` keep working, because only
     upload enforces the field, so you do not have to retrofit pins until
     you next re-upload a bundle.
@@ -138,7 +138,7 @@ The release is implied by the anchor; only new writes must state it.
   [`20261128000000`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/migrations/sql/20261128000000_scf_remap_proposals_rebind_record.sql)
   and later). The back-fill `UPDATE` in `20261128000000` touches zero rows on
   an upgrade from v1.21.0.
-- I found no SCF migration that fails on wrong-shape data. This is from
+- No SCF migration that fails on wrong-shape data was found. This is from
   searching for `scf_release`, `backfill` and SCF-related filenames, not from
   reading all 302 files.
 
@@ -147,8 +147,18 @@ The release is implied by the anchor; only new writes must state it.
 The bootstrap imports `test-2026.3` as the current release and `test-2026.1`
 becomes legacy (`deploy/docker/bootstrap/bootstrap.sh`). Then:
 
-1. The 65 stock controls update in place and keep their ids, owners and
-   evidence.
+1. Stock controls are re-pinned in place: a shipped stock manifest that adds
+   `scf_release` where the stored one had none is in-place metadata, so the
+   id, version, owners and evidence are kept ([`internal/control/supersede.go`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/internal/control/supersede.go), `changelog.d/1773.changed.md`). **Five stock controls are the exception**
+   because their evaluation query changed in v2: `soc2_cc6_6_boundary_protection`,
+   `soc2_cc6_8_malware_protection`, `soc2_cc7_2_anomaly_detection` and
+   `soc2_a1_1_capacity_monitoring` (`changelog.d/2920.fixed.md`,
+   `changelog.d/2939.fixed.md`), and `soc2_cc1_4_competence_training`, whose
+   `freshness_class` moved from `monthly` to `annual` (`changelog.d/2891.fixed.md`).
+   On the first boot each is superseded by a new version. Owners, evidence,
+   exceptions and risk links stay with the old version and you move them by
+   hand. Those changelog entries name no other superseded stock control; the
+   list was not re-derived by diffing all 65 bundles (**unverified**).
 2. Unpinned controls move to the current release's anchor only if the same
    code has the same title (`SameCodeAndTitle`). The rest stay on their old
    anchors, earn no framework credit, are logged as
@@ -292,26 +302,28 @@ labels. The exact 403 body for a denied route was not traced (**unverified**).
 ### User sessions and bound keys (also v2.0.0)
 
 - JWT sessions derive roles from live `user_roles` only; the role claim in
-  the token is ignored, and a revocation applies on the next request (#2496).
+  the token is ignored, and a revocation applies on the next request (#2496, `changelog.d/2496.security.md`).
 - A user with **no `user_roles` row gets 403 on every tenant route**; in
-  v1.21.0 they acted as `grc_engineer` (#2401). Run the roleless-users dry
+  v1.21.0 they acted as `grc_engineer` (#2401, `changelog.d/2401.security.md`). Run the roleless-users dry
   run first.
 - Viewer and auditor sessions and keys cannot write evidence, artifacts or
-  walkthroughs (#2381, #2402).
+  walkthroughs (#2381, #2402; `changelog.d/2381.security.md`, `changelog.d/2402.security.md`).
 - A key bound to a user holds the intersection of its label and the owner's
   live roles. An unlabelled bound key holds only the owner's live roles, so
   connector keys minted by a non-`grc_engineer` owner lose evidence push
-  (#2431). Fix by minting an unbound key or granting the owner
+  (#2431, `changelog.d/2431.security.md`). Fix by minting an unbound key or granting the owner
   `grc_engineer`.
 - `DELETE /v1/risks/{id}` is admin-only (403 otherwise); use close and
   reopen
   ([`internal/api/risks/handlers.go`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/internal/api/risks/handlers.go)).
-- gRPC `AdminCredentialsService` needs a tenant admin. Global catalog writes
-  and the demo seed need `super_admin`. A key cannot mint a key wider than
-  itself (403).
+- gRPC `AdminCredentialsService` needs a tenant admin (#2167). Global catalog writes
+  and the demo seed need `super_admin` (#1833, #1872; `ResetBootstrap` in
+  [`internal/api/install_reset.go`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/internal/api/install_reset.go)). A key cannot mint a key wider than
+  itself (403, #2656, `changelog.d/2656.security.md`). The last two are from changelog
+  fragments and commit subjects; the handlers were not re-read (**unverified**).
 - Widening, not breaking: org admins reach their own tenant's users, SSO,
-  SCIM, group mappings, features, API keys and audit log (#2503); viewers
-  read the risk register (#2556).
+  SCIM, group mappings, features, API keys and audit log (`changelog.d/2503.changed.md` and
+  `2503-2` to `2503-6`); viewers read the risk register (`changelog.d/2556.fixed.md`).
 
 IdP group mappings are not changed by #2596: they write canonical roles into
 `user_roles`. Migration `20261271000000` can abort on dangling mappings (see
@@ -331,13 +343,16 @@ go install github.com/oasdiff/oasdiff@latest       # 1.42.0 when run
 oasdiff summary   old.yaml new.yaml
 oasdiff breaking  old.yaml new.yaml --format text
 oasdiff changelog old.yaml new.yaml --format text
-git diff v1.21.0 v2.0.0 -- proto
+# proto: extract each tag's proto/ tree, then compare (default FILE rules)
+git archive v1.21.0 proto | tar -x -C old-proto
+git archive v2.0.0  proto | tar -x -C new-proto
+(cd new-proto/proto && buf breaking . --against ../../old-proto/proto)
 ```
 
 `oasdiff` was checked first against a fixture pair with six known breaking
 changes and flagged all six. Result for the real pair: 110 endpoints added,
 2 removed, 31 modified, 12 schemas added; `breaking` reports 5 errors and 1
-warning. `buf breaking` was not run; the proto diff was read by hand.
+warning. `buf breaking` exits 0 with no findings (the same command in the reverse direction exits 100 and lists the removed rpc and fields, so the check can fail).
 
 **The OpenAPI spec cannot show most breaking changes.** At v2.0.0
 `docs/openapi.yaml` has 413 operations but one `requestBody`, and most
@@ -350,14 +365,14 @@ still call them.
 
 ### Removed or replaced
 
-| Change                                                                                                                                                                       | Use instead                                      |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| `GET /v1/features/enabled` removed (#2170)                                                                                                                                   | `GET /v1/me/modules`                             |
-| `GET /v1/upcoming` removed (#2130)                                                                                                                                           | `GET /v1/calendar?from=&to=`                     |
-| Feature key `oscal.export` renamed `vendor.claims`; SSP and POA&M export is feature `audit.oscal_export` (default on); `/v1/me/modules` nests vendor claims under `features` | the new keys                                     |
-| `PATCH /v1/action-plans/{id}` with `status: "verified"` returns 422                                                                                                          | `POST /v1/action-plans/{id}/verify`              |
-| `PATCH /v1/framework-scopes/{id}` on an activated or superseded scope returns 409 (`ErrPredicateFrozen`)                                                                     | `POST /v1/framework-scopes` with `from_scope_id` |
-| `risks.category` column dropped (SQL only; the API still accepts the old enum values as slugs)                                                                               | join `org_risk_categories`                       |
+| Change                                                                                                                                                                                                       | Use instead                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------ |
+| `GET /v1/features/enabled` removed (`changelog.d/2339-2.removed.md`)                                                                                                                                         | `GET /v1/me/modules`                             |
+| `GET /v1/upcoming` removed (`changelog.d/2130.changed.md`)                                                                                                                                                   | `GET /v1/calendar?from=&to=`                     |
+| Feature key `oscal.export` renamed `vendor.claims`; SSP and POA&M export is feature `audit.oscal_export` (default on); `/v1/me/modules` nests vendor claims under `features` (`changelog.d/2171.changed.md`) | the new keys                                     |
+| `PATCH /v1/action-plans/{id}` with `status: "verified"` returns 422 (`internal/api/actionplans/handlers.go`, `changelog.d/2108.added.md`)                                                                    | `POST /v1/action-plans/{id}/verify`              |
+| `PATCH /v1/framework-scopes/{id}` on an activated or superseded scope returns 409 (`ErrPredicateFrozen` in `internal/frameworkscope/store.go`, `changelog.d/1965.changed.md`)                                | `POST /v1/framework-scopes` with `from_scope_id` |
+| `risks.category` column dropped (SQL only; the API still accepts the old enum values as slugs; `changelog.d/1819.changed.md`, migration `20261125000000_drop_risk_category_enum`)                            | join `org_risk_categories`                       |
 
 ### Requests that were valid and are now rejected
 
@@ -367,42 +382,46 @@ two statuses in v2.0.0, not one
 ([`internal/risk/score_write.go`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/internal/risk/score_write.go),
 [`internal/api/risks/handlers.go`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/internal/api/risks/handlers.go)):
 
-- **422** `risk: score field must be a JSON number in range: inherent_score.severity must be a JSON number, got a string` for `score`, `severity` (0..25) and `likelihood`/`impact` (1..5) on methodologies with a permissive schema (`cis_ram`, `iso_27005`), and for any residual score without `score`, `severity` or `likelihood` plus `impact`.
-- **400** `risk: inherent_score failed methodology schema: ...` for `nist_800_30` and `qualitative_5x5`, whose schema needs integer `likelihood` and `impact`, so a quoted `"3"` fails the schema first. The exact string was not run (**unverified**).
-- The same rule applies to MCP `create_risk`. Omitting `inherent_score` creates an unscored risk instead of an error (#2511).
-- Stored string scores are not rewritten; every reader treats them as unscored. Count them with the 2490 dry run.
+The methodology schema runs first, then the number check
+(`PrepareCreateScores` on create in `score_write.go`; `record.go` lines 142 and 147 on PATCH, which validates the inherent score only and never writes `residual_score`). Which status you get depends on the methodology and the field:
+
+- **400** `risk: inherent_score failed methodology schema: ...` (`ErrInherentScoreInvalid`, `methodology.go`). For `nist_800_30` and `qualitative_5x5` the schema requires `likelihood` and `impact` as integers from 1 to 5, so a quoted `"3"`, a missing field, `3.5` or `9` is a 400. The exact string was not run (**unverified**).
+- **422** `risk: score field must be a JSON number in range: inherent_score.severity must be a JSON number, got a string` (`ErrScoreNotNumeric`). It covers `score` and `severity` (0 to 25) on every non-FAIR methodology, since the nist and qualitative schemas do not constrain them, and `likelihood` and `impact` on `cis_ram` and `iso_27005`, whose schema only requires a non-empty object. It also covers a residual score without `score`, `severity` or `likelihood` plus `impact`.
+- **400** `residual_score requires an inherent_score` on create.
+- The same rule applies to MCP `create_risk` (#2502). Omitting `inherent_score` creates an unscored risk instead of an error (`changelog.d/2511.added.md`).
+- Stored string scores are not rewritten; every reader treats them as unscored. Count them with the 2490 dry run (`scripts/dry-run-2490-risk-score-numbers.sql`; `changelog.d/2490.changed.md`).
 
 **Other rejections** (status confirmed in code at v2.0.0 unless marked):
 
-- `POST /v1/risks` with `acceptance_status=approved`, `accepter` or `accepted_until`: 400 `treatment_validation_failed`. Proposing an acceptance needs `justification` and `proposed_until` (400), and 403 for a credential bound to no user.
-- `PATCH /v1/risks/{id}`: unknown JSON fields 400 (`DisallowUnknownFields`); a weak `If-Match` 400, a stale one 412, a body over 1 MiB 413, no credential 401; treatment and acceptance fields 400. `If-Match` is optional, so old clients keep last-write-wins. `external_ref` duplicates: 409 `external_ref_taken`.
-- `GET /v1/risks`: `review_due_from` after `review_due_to` 400; `severity_band` other than `high|medium|low` 400.
+- `POST /v1/risks` with `acceptance_status=approved`, `accepter` or `accepted_until`: 400 `treatment_validation_failed` (`internal/api/risks/handlers.go`). Proposing an acceptance needs `justification` and `proposed_until` (400), and 403 for a credential bound to no user (`changelog.d/2391.changed.md`, `changelog.d/2623.security.md`).
+- `PATCH /v1/risks/{id}`: unknown JSON fields 400 (`DisallowUnknownFields`); a weak `If-Match` 400, a stale one 412, a body over 1 MiB 413, no credential 401; treatment and acceptance fields 400. `If-Match` is optional, so old clients keep last-write-wins (`decodePatch` and the ETag checks in `internal/api/risks/handlers.go`). `external_ref` duplicates: 409 `external_ref_taken` (migration `20261278000000_risks_external_ref`).
+- `GET /v1/risks`: `review_due_from` after `review_due_to` 400; `severity_band` other than `high|medium|low` 400 (`internal/api/risks/saved_view.go`; the band check is from `changelog.d/2132.changed.md`, **unverified** in code).
 - SCF release missing: see [above](#adding-scf_release-to-existing-content).
-- `POST /v1/exceptions`: invalid `scope_cell_predicate` 400; body over 1 MiB 413; approve, deny, activate, revoke by an unbound key or client 403.
-- Approvals of policies, framework scopes and exceptions: the approver cannot be the requester unless the tenant sets `allow_self_approval` (403); machine credentials never approve. Publishing a policy needs a live linked control (422). Synced policies (`source_attribution: "synced"`) refuse edit, submit, approve and publish with 409 (changelog only).
-- Evidence push of kind `policy.acknowledgment.v1`: 403 `scope_violation`. A write that loses to a concurrent audit-period freeze: 409 `concurrent_freeze`, was 500 (changelog only).
-- `POST /v1/samples/{id}/annotations` with an evidence record the sample did not draw: 400. Questionnaire answer citations must resolve in the tenant, else 400.
-- `POST /v1/framework-scopes/{id}/activate` with `effective_from` not after the latest frozen audit-period freeze: 409 (`ErrEffectiveBeforeFreeze`).
-- `GET /v1/controls?include=state&freshness=` with a value other than `fresh|stale|no_evidence`: 400.
-- `POST /v1/controls/{id}/evaluate`: 6 per minute per principal per replica, then 429 with `Retry-After` (`ATLAS_EVALUATE_RATE_PER_MIN`).
-- Aggregation-rule and overlay writes with no credential id: 401 `credential missing`; they were recorded as actor `system`.
-- Admin: removing the last tenant admin refused; `super_admin` as a mapped role 400; `POST /v1/admin/credentials` accepts new `purpose: "policy-sync"`, and such keys are refused on every other route.
-- `POST /v1/admin/install/reset-bootstrap`: the required client-supplied `token` is dropped; the server mints the recovery key and returns it. Needs `super_admin` (an admin credential suffices only on a single-tenant install). `oasdiff` flags a "required body added"; the endpoint already existed, so that is an artifact.
-- Sign-in with an unusable saved IdP config returns a generic 503. An IdP issuer in a private address range is refused unless `ATLAS_OIDC_ALLOW_PRIVATE_ISSUERS=true`. Webhook and Slack delivery to a receiver that redirects (3xx) fails.
+- `POST /v1/exceptions`: invalid `scope_cell_predicate` 400; body over 1 MiB 413; approve, deny, activate, revoke by an unbound key or client 403 (`internal/api/exceptions/handlers.go`, `changelog.d/2343.security.md`, `changelog.d/2101.changed.md`).
+- Approvals of policies, framework scopes and exceptions: the approver cannot be the requester unless the tenant sets `allow_self_approval` (403); machine credentials never approve (`changelog.d/2101.changed.md`, `changelog.d/2446.security.md`, `changelog.d/2459.security.md`). Publishing a policy needs a live linked control (422, `ErrNoLiveLinkedControl`). Synced policies (`source_attribution: "synced"`) refuse edit, submit, approve and publish with 409 (`changelog.d/2852.added.md`, changelog only).
+- Evidence push of kind `policy.acknowledgment.v1`: 403 `scope_violation` (`ErrOwnedKind` in `internal/evidence/ingest/ingest.go`, `changelog.d/2873.security.md`). A write that loses to a concurrent audit-period freeze: 409 `concurrent_freeze`, was 500 (`changelog.d/3060.fixed.md`, changelog only).
+- `POST /v1/samples/{id}/annotations` with an evidence record the sample did not draw: 400 (`changelog.d/2425.security.md`). Questionnaire answer citations must resolve in the tenant, else 400 (`changelog.d/2653.security.md`).
+- `POST /v1/framework-scopes/{id}/activate` with `effective_from` not after the latest frozen audit-period freeze: 409 (`ErrEffectiveBeforeFreeze` in `internal/frameworkscope/store.go`, `changelog.d/2078.fixed.md`).
+- `GET /v1/controls?include=state&freshness=` with a value other than `fresh|stale|no_evidence`: 400 (`internal/api/controls/list.go`).
+- `POST /v1/controls/{id}/evaluate`: 6 per minute per principal per replica, then 429 with `Retry-After` (`ATLAS_EVALUATE_RATE_PER_MIN`, `changelog.d/2479.added.md`).
+- Aggregation-rule and overlay writes with no credential id: 401 `credential missing`; they were recorded as actor `system` (`changelog.d/2375.fixed.md`).
+- Admin: removing the last tenant admin refused; `super_admin` as a mapped role 400; `POST /v1/admin/credentials` accepts new `purpose: "policy-sync"`, and such keys are refused on every other route (`changelog.d/2849.added.md`, `changelog.d/2503-4.changed.md`, `changelog.d/2643.fixed.md`).
+- `POST /v1/admin/install/reset-bootstrap`: the required client-supplied `token` is dropped; the server mints the recovery key and returns it. Needs `super_admin` (an admin credential suffices only on a single-tenant install). `oasdiff` flags a "required body added"; the endpoint already existed, so that is an artifact ([`internal/api/install_reset.go`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/internal/api/install_reset.go)).
+- Sign-in with an unusable saved IdP config returns a generic 503. An IdP issuer in a private address range is refused unless `ATLAS_OIDC_ALLOW_PRIVATE_ISSUERS=true`. Webhook and Slack delivery to a receiver that redirects (3xx) fails (`changelog.d/2609-3.security.md`, `changelog.d/2034.security.md`, `changelog.d/2304.security.md`; changelog only).
 
 ### Response changes
 
-- `GET /v1/search`: required `groups` array, new `policies` hit type, hits ordered by group (controls, risks, policies, evidence, anchors) and `limit` shared across groups. A client with an exhaustive switch on hit `type` breaks. These are the `oasdiff breaking` errors.
-- A switched-off feature answers **409 `feature_not_enabled`**, not 503. A switched-off module answers 404; an unreadable switch answers 503 `module_state_unavailable` with `Retry-After`. Risk, Policies, Questionnaires, Personnel, Exceptions and Third-party risk can be switched off.
-- Dashboard export `upcoming.category` values changed from `exception, policy_ack, vendor_review, vendor_renewal, audit_period` to `audit, exception, policy, vendor, control, risk, action_plan, policy_ack, offboarding`.
-- `GET /v1/risks` defaults to `status=open`, hides roll-up risks unless `?include_rollups=true`, and caps pages at 500. Board pack and brief treatment strings read `accept (approved)` or `accept (proposed)`.
-- `GET /v1/controls/remap-proposals` is paged (`limit` 100, max 500, `cursor`). `GET /v1/anchors` reports `scf_release`.
-- Stock content changed: SCF codes of stock controls and 70+ sample rows were remapped, 45 SOC 2 control descriptions rewritten, SOC 2 `requirement_count` went from 43 to 61, and several stock controls were superseded on boot so their ids change and owners must be re-assigned.
-- Control results can change on upgrade: evidence queries now see only the control's declared `evidence_kind`.
+- `GET /v1/search`: required `groups` array, new `policies` hit type, hits ordered by group (controls, risks, policies, evidence, anchors) and `limit` shared across groups. A client with an exhaustive switch on hit `type` breaks. These are the `oasdiff breaking` errors, plus a warning that the `types` query parameter pattern was widened to accept `policies` (old values still pass; `changelog.d/2067.changed.md`).
+- A switched-off feature answers **409 `feature_not_enabled`**, not 503. A switched-off module answers 404; an unreadable switch answers 503 `module_state_unavailable` with `Retry-After` (`internal/api/httpresp/httpresp.go`, `changelog.d/2339.security.md`, `changelog.d/2352.security.md`). Risk, Policies, Questionnaires, Personnel, Exceptions and Third-party risk can be switched off.
+- Dashboard export `upcoming.category` values changed from `exception, policy_ack, vendor_review, vendor_renewal, audit_period` to `audit, exception, policy, vendor, control, risk, action_plan, policy_ack, offboarding` (`changelog.d/2130-2.changed.md`).
+- `GET /v1/risks` defaults to `status=open`, hides roll-up risks unless `?include_rollups=true`, and caps pages at 500. Board pack and brief treatment strings read `accept (approved)` or `accept (proposed)`, and new risks default to treatment `untreated`, not `avoid` (`changelog.d/2132.changed.md`, `changelog.d/1746.changed.md`; omitted `inherent_score` is accepted, `changelog.d/2511.added.md`).
+- `GET /v1/controls/remap-proposals` is paged (`limit` 100, max 500, `cursor`). `GET /v1/anchors` reports `scf_release` (`changelog.d/2325.changed.md`, `internal/api/anchors/handlers.go`).
+- Stock content changed: SCF codes of stock controls and 70+ sample rows were remapped, 45 SOC 2 control descriptions rewritten, SOC 2 `requirement_count` went from 43 to 61, and five stock controls were superseded on boot (see [first v2 boot](#what-happens-on-the-first-v2-boot)), so their ids change and owners must be re-assigned.
+- Control results can change on upgrade: evidence queries now see only the control's declared `evidence_kind` (commit a0d4cf391; the `evidence.proto` comment for routed kinds, #2924).
 
 ### Proto and gRPC
 
-All proto changes are additive (read by hand): rpc `ResetBootstrap`,
+All proto changes are additive (`buf breaking` reports none, and the diff was also read by hand): rpc `ResetBootstrap`,
 `EvidenceReceipt.linked_control_id`, and the new OSCAL fields `demo`,
 `excluded_requirements`, `excepted_cells`, `demo_evidence_ids` and
 `evaluated_as_of`. Nothing is removed, renumbered or retyped. The gRPC
@@ -417,13 +436,13 @@ No environment variable was removed or renamed (a diff of the quoted
 That diff does not cover names built at run time, the web app or
 connectors. Added settings that can change boot behavior:
 
-| Setting                                          | Effect                                                                                                                                                                                                                             |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ATLAS_OIDC_SECRET_KEY` or `_FILE`               | Base64 of 32 bytes, sealing IdP client secrets. Unset is not a boot error, but saved SSO config cannot store a secret. Set but malformed stops boot. Secrets saved in plaintext before v2 are refused at sign-in until re-entered. |
-| `ARTIFACTS_BUCKET`                               | v1.21.0 had no artifact store. If you set it and the bucket is unreachable, atlas exits at boot. Compose now waits for `minio-mc` to finish.                                                                                       |
-| `ATLAS_ALLOW_MULTI_TENANT`                       | Exactly `true` lets a super admin create a second tenant. Unset refuses it. Existing multi-tenant installs are unaffected.                                                                                                         |
-| `TRUSTED_PROXY_CIDRS`                            | Compose default changed from empty to web's `/32` on the new `bffnet`. If you set your own, keep web's `/32` in the list.                                                                                                          |
-| `ATLAS_BFF_SUBNET`, `WEB_BFF_IP`, `ATLAS_BFF_IP` | New private network `10.125.0.0/29`; a host network overlapping it fails `docker compose up`. Set all three together to move it.                                                                                                   |
+| Setting                                          | Effect                                                                                                                                                                                                                                                                                                                                            |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ATLAS_OIDC_SECRET_KEY` or `_FILE`               | Base64 of 32 bytes, sealing IdP client secrets. Unset is not a boot error, but saved SSO config cannot store a secret. Set but malformed stops boot. Secrets saved in plaintext before v2 are refused at sign-in until re-entered. Read from `internal/auth/idpconfig/secret.go`; `changelog.d/2034.security.md`, `changelog.d/2609.security.md`. |
+| `ARTIFACTS_BUCKET`                               | v1.21.0 had no artifact store. If you set it and the bucket is unreachable, atlas exits at boot. Compose now waits for `minio-mc` to finish. Read from `buildArtifactStore` in `cmd/atlas/main.go` and `deploy/docker/docker-compose.yml`.                                                                                                        |
+| `ATLAS_ALLOW_MULTI_TENANT`                       | Exactly `true` lets a super admin create a second tenant. Unset refuses it. Existing multi-tenant installs are unaffected. Read from `internal/api/admintenants/handler.go` (ADR 0023).                                                                                                                                                           |
+| `TRUSTED_PROXY_CIDRS`                            | Compose default changed from empty to web's `/32` on the new `bffnet`. If you set your own, keep web's `/32` in the list. Read from `deploy/docker/docker-compose.yml`.                                                                                                                                                                           |
+| `ATLAS_BFF_SUBNET`, `WEB_BFF_IP`, `ATLAS_BFF_IP` | New private network `10.125.0.0/29`; a host network overlapping it fails `docker compose up`. Set all three together to move it. Read from `deploy/docker/docker-compose.yml`.                                                                                                                                                                    |
 
 The `minio` and `minio-mc` images moved from `minio/*:latest` to a pinned
 Chainguard image; whether it reads an existing `minio-data` volume
