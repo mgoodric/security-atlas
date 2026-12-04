@@ -1,0 +1,123 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// writeNamedBundle writes <root>/<name>/control.yaml with a manual bundle.
+func writeNamedBundle(t *testing.T, root, name string) string {
+	t.Helper()
+	dir := filepath.Join(root, name)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	y := "bundle_schema_version: \"1\"\nbundle_id: " + name + "\ntitle: " + name + "\nanchor_fit: none\nanchor_fit_note: no SCF control fits\nimplementation_type: manual_attested\n"
+	if err := os.WriteFile(filepath.Join(dir, "control.yaml"), []byte(y), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// #3129: a folder of two bundles uploads both and prints the summary.
+func TestControlsUpload_FolderUploadsEachBundle(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	a := writeNamedBundle(t, root, "bundle-a")
+	b := writeNamedBundle(t, root, "bundle-b")
+	// A plain subdirectory without a control.yaml is skipped; a hidden one
+	// (.git) is not counted.
+	for _, d := range []string{"notes", ".git"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []string
+	var out bytes.Buffer
+	err := runControlsUpload(&out, root, func(p string) error { got = append(got, p); return nil })
+	if err != nil {
+		t.Fatalf("upload: %v", err)
+	}
+	if len(got) != 2 || got[0] != a || got[1] != b {
+		t.Errorf("uploaded %v, want [%s %s]", got, a, b)
+	}
+	if want := "uploaded 2, skipped 1, failed 0\n"; out.String() != want {
+		t.Errorf("summary = %q, want %q", out.String(), want)
+	}
+}
+
+// One bad bundle is reported and fails the run; the good one still uploads.
+func TestControlsUpload_FolderReportsBadBundleAndExitsNonZero(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	good := writeNamedBundle(t, root, "bundle-a-good")
+	bad := writeNamedBundle(t, root, "bundle-b-bad")
+	if err := os.WriteFile(filepath.Join(bad, "control.yaml"), []byte("not: [valid"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	var out bytes.Buffer
+	err := runControlsUpload(&out, root, func(p string) error { got = append(got, p); return nil })
+	if err == nil {
+		t.Fatal("want a non-nil error when a bundle fails")
+	}
+	if !strings.Contains(err.Error(), bad) {
+		t.Errorf("error does not name the bad bundle: %v", err)
+	}
+	if len(got) != 1 || got[0] != good {
+		t.Errorf("uploaded %v, want only %s", got, good)
+	}
+	if want := "uploaded 1, skipped 0, failed 1\n"; out.String() != want {
+		t.Errorf("summary = %q, want %q", out.String(), want)
+	}
+}
+
+// A server-side failure on one bundle does not stop the rest.
+func TestControlsUpload_FolderContinuesPastUploadError(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeNamedBundle(t, root, "bundle-a")
+	b := writeNamedBundle(t, root, "bundle-b")
+	var got []string
+	var out bytes.Buffer
+	err := runControlsUpload(&out, root, func(p string) error {
+		got = append(got, p)
+		if p == b {
+			return errors.New("HTTP 500")
+		}
+		return nil
+	})
+	if err == nil || len(got) != 2 {
+		t.Fatalf("err=%v got=%v, want error and both attempted", err, got)
+	}
+	if want := "uploaded 1, skipped 0, failed 1\n"; out.String() != want {
+		t.Errorf("summary = %q, want %q", out.String(), want)
+	}
+}
+
+// A single-bundle path behaves as before: the error comes back unwrapped and
+// no summary is printed.
+func TestControlsUpload_SingleBundleUnchanged(t *testing.T) {
+	t.Parallel()
+	dir := writeNamedBundle(t, t.TempDir(), "bundle-solo")
+	var out bytes.Buffer
+	called := 0
+	if err := runControlsUpload(&out, dir, func(string) error { called++; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if called != 1 || out.Len() != 0 {
+		t.Errorf("called=%d out=%q, want 1 call and no output", called, out.String())
+	}
+	sentinel := errors.New("HTTP 500")
+	err := runControlsUpload(&out, dir, func(string) error { return sentinel })
+	if err != sentinel {
+		t.Errorf("err = %v, want the upload error returned as is", err)
+	}
+	if out.Len() != 0 {
+		t.Errorf("single bundle printed %q", out.String())
+	}
+}
