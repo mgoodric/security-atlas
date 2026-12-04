@@ -49,6 +49,9 @@ type SCFWorkbookOptions struct {
 	// wins; a different value here is an error. An OLIR STRM workbook has
 	// no such sheet, so this is the only way to declare its release.
 	SCFRelease string
+
+	// titles is TitlesPath, loaded once by LoadSCFWorkbook.
+	titles *titlesFile
 }
 
 // workbookSCFRelease decides a workbook crosswalk's SCF release from the
@@ -83,6 +86,31 @@ type focalDocument struct {
 //   - SCF OLIR STRM workbooks: a sheet with Focal Document Element,
 //     Relationship, Reference Document Element, and Strength columns.
 func LoadSCFWorkbook(path string, opts SCFWorkbookOptions) (*Crosswalk, error) {
+	// #3132: --titles names a crosswalk YAML, which declares the framework's
+	// identity. Without --framework-slug the workbook would derive its own
+	// slug, name, issuer and version from Focal Documents
+	// (general-iso-27001-2022, version 27001.2022) and land beside, or on top
+	// of, the bundled framework (iso27001, version 2022); and it carries no
+	// release date, which UpsertFrameworkVersion would write over the bundled
+	// version's effective_from as NULL. So when the YAML names the framework
+	// being imported, it supplies the rest of its identity too. That is when
+	// --framework-slug is empty or equals the YAML's slug; a different explicit
+	// slug names a different framework and takes nothing from the YAML.
+	// Explicit --framework-* flags always win.
+	if opts.TitlesPath != "" {
+		tf, err := loadTitlesFile(opts.TitlesPath)
+		if err != nil {
+			return nil, err
+		}
+		opts.titles = tf
+		if tf.Slug != "" && (opts.FrameworkSlug == "" || opts.FrameworkSlug == tf.Slug) {
+			opts.FrameworkSlug = tf.Slug
+			opts.FrameworkName = firstNonEmpty(opts.FrameworkName, tf.Name)
+			opts.FrameworkIssuer = firstNonEmpty(opts.FrameworkIssuer, tf.Issuer)
+			opts.FrameworkVersion = firstNonEmpty(opts.FrameworkVersion, tf.Version)
+			opts.ReleaseDate = firstNonEmpty(opts.ReleaseDate, tf.ReleaseDate)
+		}
+	}
 	f, err := excelize.OpenFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("crosswalk: open SCF workbook %s: %w", path, err)

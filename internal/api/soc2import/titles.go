@@ -27,8 +27,19 @@ type titleSet map[string]Requirement
 // titlesYAML is the subset of the crosswalk YAML a titles file is read as.
 // Mappings, if present, are ignored.
 type titlesYAML struct {
-	FrameworkSlug string        `yaml:"framework_slug"`
-	Requirements  []Requirement `yaml:"requirements"`
+	FrameworkSlug    string        `yaml:"framework_slug"`
+	FrameworkName    string        `yaml:"framework_name"`
+	FrameworkIssuer  string        `yaml:"framework_issuer"`
+	FrameworkVersion string        `yaml:"framework_version"`
+	ReleaseDate      string        `yaml:"release_date"`
+	Requirements     []Requirement `yaml:"requirements"`
+}
+
+// titlesFile is a loaded --titles file: the framework identity it declares
+// (any of which may be empty) and the titles it carries.
+type titlesFile struct {
+	Slug, Name, Issuer, Version, ReleaseDate string
+	Titles                                   titleSet
 }
 
 // CodeOnlyTitlesError lists the requirements a workbook import would title
@@ -45,8 +56,12 @@ func (e *CodeOnlyTitlesError) Error() string {
 }
 
 // loadTitlesFile reads a titles file in the crosswalk YAML requirements
-// format (code, title, body).
-func loadTitlesFile(p string) (titleSet, error) {
+// format (code, title, body) together with the framework identity it
+// declares. A workbook import defaults its framework slug, name, issuer,
+// version and release date to that identity, so a workbook named by --titles <bundled yaml>
+// lands on the bundled framework and version, not on the Focal
+// Documents-derived ones (#3132).
+func loadTitlesFile(p string) (*titlesFile, error) {
 	data, err := os.ReadFile(p)
 	if err != nil {
 		return nil, fmt.Errorf("crosswalk: read titles %s: %w", p, err)
@@ -65,7 +80,12 @@ func loadTitlesFile(p string) (titleSet, error) {
 		}
 		out[r.Code] = r
 	}
-	return out, nil
+	return &titlesFile{
+		Slug: doc.FrameworkSlug, Name: doc.FrameworkName,
+		Issuer: doc.FrameworkIssuer, Version: doc.FrameworkVersion,
+		ReleaseDate: doc.ReleaseDate,
+		Titles:      out,
+	}, nil
 }
 
 // bundledTitles returns the titles of the bundled crosswalk YAML whose
@@ -106,19 +126,15 @@ func lookup(code string, sources []titleSet) (Requirement, bool) {
 	return Requirement{}, false
 }
 
-// resolveWorkbookTitles titles every workbook requirement from opts.TitlesPath,
+// resolveWorkbookTitles titles every workbook requirement from opts.titles (the loaded opts.TitlesPath),
 // then the bundled crosswalk for cw.FrameworkSlug. A point of focus takes its
 // parent criterion's title and no body. A requirement no source covers keeps
 // its code as its title; unless opts.AllowCodeTitles is set, that fails the
 // load with a CodeOnlyTitlesError.
 func resolveWorkbookTitles(cw *Crosswalk, opts SCFWorkbookOptions) error {
 	var sources []titleSet
-	if opts.TitlesPath != "" {
-		override, err := loadTitlesFile(opts.TitlesPath)
-		if err != nil {
-			return err
-		}
-		sources = append(sources, override)
+	if opts.titles != nil {
+		sources = append(sources, opts.titles.Titles)
 	}
 	bundled, err := bundledTitles(crosswalks.EmbeddedFS(), cw.FrameworkSlug)
 	if err != nil {
