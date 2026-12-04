@@ -1269,7 +1269,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/aggregation-rules/evaluate */
+        /** POST /v1/aggregation-rules/evaluate — optional ?include_existing=true counts risks written before each rule's activation, for every active rule in the tenant, and marks the meta-risk so later evaluations keep them; default false */
         post: operations["post-v1-aggregation-rules-evaluate"];
         delete?: never;
         options?: never;
@@ -1307,7 +1307,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** PATCH /v1/aggregation-rules/{id}/activate */
+        /** PATCH /v1/aggregation-rules/{id}/activate — optional ?include_existing=true also counts risks written before activation and runs one evaluation of the rule; default false */
         patch: operations["patch-v1-aggregation-rules-id-activate"];
         trace?: never;
     };
