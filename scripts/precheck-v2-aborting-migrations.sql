@@ -1,22 +1,28 @@
--- security-atlas #3127 pre-check: the four v2.0.0 migrations that abort on
--- legacy data, run BEFORE you upgrade a v1.x database.
+-- security-atlas #3127 pre-check: the v2 migrations that abort on legacy
+-- data, run BEFORE you upgrade a v1.x database.
 --
 -- Read-only and counts-only. Every statement runs in a READ ONLY transaction
 -- that is rolled back. It prints no id, tenant, name or email. Run it as a
 -- role that can see every tenant (the migrate/owner role, which bypasses
 -- RLS): under atlas_app the counts see only the current tenant, or none, and
 -- read zero without saying so. The first result row reports whether your
--- role qualifies.
+-- role qualifies, which is also what 20261125000000 (drop_risk_category_enum)
+-- requires of the role that applies it.
 --
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/precheck-v2-aborting-migrations.sql
 --
--- Every `n` below must be 0. Each query is the migration's own pre-check
--- (the DO block at the top of the named file at tag v2.0.0), so a non-zero
--- count is the condition that makes that migration raise and stop the
--- upgrade. This script repairs nothing; what a cross-tenant or dangling row
--- should become is your call. It targets the schema as it stands at
--- v1.21.0 (the last v1 release); the `risks.category` check cannot run once
--- 20261125000000 has been applied, because that migration drops the column.
+-- Every `n` in checks 1-3 must be 0. Each query is the migration's own
+-- pre-check (the DO block at the top of the named file at tag v2.0.0), so a
+-- non-zero count is the condition that makes that migration raise and stop
+-- the upgrade. This script repairs nothing; what a cross-tenant or dangling
+-- row should become is your call. It runs against the v1.21.0 schema.
+--
+-- 20261125000000_drop_risk_category_enum has a data check too (a risk whose
+-- category_id disagrees with its enum category), but it is not here: its
+-- columns (risks.category_id, org_risk_categories) do not exist at v1.21.0.
+-- 20260923000000_risk_categories creates and back-fills them from the enum
+-- earlier in the same upgrade, so v1.x data cannot violate it. What can
+-- still stop 20261125000000 on a v1.x upgrade is its role check, row 0.
 
 BEGIN TRANSACTION READ ONLY;
 
@@ -66,18 +72,5 @@ FROM user_roles
 WHERE regexp_replace(regexp_replace(lower(user_id), '^(urn:uuid:)?\{?', ''), '\}$', '')
           ~ '^(-*[0-9a-f]-*){32}$'
   AND user_id !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
-
--- 4. migrations/sql/20261125000000_drop_risk_category_enum.sql:
---    risks whose category_id is NULL, points at no category, or points at a
---    category whose slug is not the risk's enum category. The migration also
---    refuses to run unless its role is a superuser or BYPASSRLS (check 0).
-SELECT '4 risks: category_id disagrees with category' AS check_name,
-       count(*)::text                                 AS n
-FROM risks r
-LEFT JOIN org_risk_categories c
-       ON c.tenant_id = r.tenant_id AND c.id = r.category_id
-WHERE r.category_id IS NULL
-   OR c.id IS NULL
-   OR c.slug <> r.category::text;
 
 ROLLBACK;
