@@ -139,6 +139,15 @@ func ValidateInherentScore(methodology dbx.RiskMethodology, inherentScore []byte
 		return fmt.Errorf("%w: %v", ErrInherentScoreInvalid, err)
 	}
 	if err := schema.Validate(parsed); err != nil {
+		// A likelihood or impact sent as a string ("3") reaches here as
+		// "got string, want integer" with no hint at the fix. Name the
+		// field and the rule instead (#3128). Same 400, same error class;
+		// only the message changes, and only for input already refused.
+		if !Monetary(methodology) {
+			if kindErr := checkScoreFieldKinds(inherentScore); kindErr != nil {
+				return kindErr
+			}
+		}
 		return fmt.Errorf("%w: %v", ErrInherentScoreInvalid, err)
 	}
 	if methodology == dbx.RiskMethodologyFair {
