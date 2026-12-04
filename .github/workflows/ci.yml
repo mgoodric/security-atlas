@@ -1555,6 +1555,9 @@ jobs:
       # which ATLAS_HTTP_URL values get --allow-insecure-http.
       - name: Run http-endpoint self-test
         run: bash scripts/http-endpoint_test.sh
+      # #3125: SOC2_CROSSWALK picks, replaces or skips the SOC 2 crosswalk.
+      - name: Run crosswalks self-test
+        run: bash scripts/crosswalks_test.sh
       # #2033: the scratch-cluster script must refuse a Postgres it did not
       # start. The runner image ships PostgreSQL server binaries off PATH;
       # the test skips (exit 0) if none are found. One matrix leg is enough.
