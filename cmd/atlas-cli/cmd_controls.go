@@ -354,49 +354,57 @@ func kindlessFixtureWarnings(path string, bundle *control.Bundle) ([]string, err
 // control.yaml; then it returns each directory directly under it that has
 // one, in name order (#1784), and refuses a directory with none.
 func bundlePathsUnder(path string) ([]string, error) {
+	out, _, err := bundlePathsAndSkipped(path)
+	return out, err
+}
+
+// bundlePathsAndSkipped is bundlePathsUnder that also counts the directories
+// directly under a folder of bundles that have no control.yaml. `controls
+// upload` reports that count as "skipped" (#3129).
+func bundlePathsAndSkipped(path string) (bundles []string, skipped int, err error) {
 	info, err := os.Stat(path)
 	if err != nil || !info.IsDir() {
-		return []string{path}, nil
+		return []string{path}, 0, nil
 	}
 	if _, err := os.Stat(filepath.Join(path, "control.yaml")); err == nil {
-		return []string{path}, nil
+		return []string{path}, 0, nil
 	}
 	entries, err := os.ReadDir(path)
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+		return nil, 0, fmt.Errorf("read %s: %w", path, err)
 	}
-	var out []string
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
 		}
 		p := filepath.Join(path, e.Name())
 		if _, err := os.Stat(filepath.Join(p, "control.yaml")); err == nil {
-			out = append(out, p)
+			bundles = append(bundles, p)
+		} else {
+			skipped++
 		}
 	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("%s has no control.yaml, and no bundle directory under it has one", path)
+	if len(bundles) == 0 {
+		return nil, 0, fmt.Errorf("%s has no control.yaml, and no bundle directory under it has one", path)
 	}
-	return out, nil
+	return bundles, skipped, nil
 }
 
 func newControlsUploadCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "upload <path>",
-		Short: "upload a control bundle to the platform",
-		Args:  cobra.ExactArgs(1),
+		Short: "upload a control bundle, or every bundle directory under a folder, to the platform",
+		Long: "Upload a control bundle (a directory with control.yaml, or a .tar.gz/.tgz). " +
+			"A directory with no control.yaml of its own uploads every bundle directory " +
+			"directly under it, as `controls validate` does. A folder upload continues past " +
+			"a bundle that fails, prints `uploaded N, skipped N, failed N` (skipped counts " +
+			"subdirectories without a control.yaml), and exits non-zero if any bundle failed.",
+		Args: cobra.ExactArgs(1),
 		PreRunE: func(_ *cobra.Command, _ []string) error {
 			return resolveControlsAuth()
 		},
-		RunE: func(_ *cobra.Command, args []string) error {
-			path := args[0]
-			// Validate locally first so we never burn a network round trip
-			// on a malformed bundle.
-			if _, err := loadBundleFromPath(path); err != nil {
-				return err
-			}
-			return uploadBundleHTTP(path)
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runControlsUpload(cmd.OutOrStdout(), args[0], uploadBundleHTTP)
 		},
 	}
 	// Slice 196: OAuth client_credentials flags. When both --client-id +
@@ -411,6 +419,43 @@ func newControlsUploadCmd() *cobra.Command {
 	cmd.Flags().StringVar(&controlsAuth.issuer, "issuer", "",
 		"OAuth issuer URL (defaults to --endpoint when unset)")
 	return cmd
+}
+
+// runControlsUpload uploads the bundle at path, or each bundle under a folder
+// of bundles (#3129). A single bundle behaves as it always did: the local
+// validation or upload error is returned as is and no summary is printed. A
+// folder continues past a failing bundle, prints the summary line, and
+// returns an error naming every failure if any bundle failed.
+func runControlsUpload(out io.Writer, path string, upload func(string) error) error {
+	paths, skipped, err := bundlePathsAndSkipped(path)
+	if err != nil {
+		return err
+	}
+	send := func(p string) error {
+		// Validate locally first so we never burn a network round trip
+		// on a malformed bundle.
+		if _, err := loadBundleFromPath(p); err != nil {
+			return err
+		}
+		return upload(p)
+	}
+	if len(paths) == 1 && paths[0] == path {
+		return send(path)
+	}
+	var failures []string
+	uploaded := 0
+	for _, p := range paths {
+		if err := send(p); err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", p, err))
+			continue
+		}
+		uploaded++
+	}
+	_, _ = fmt.Fprintf(out, "uploaded %d, skipped %d, failed %d\n", uploaded, skipped, len(failures))
+	if len(failures) > 0 {
+		return fmt.Errorf("%d of %d bundle(s) failed to upload:\n%s", len(failures), len(paths), strings.Join(failures, "\n"))
+	}
+	return nil
 }
 
 // loadBundleFromPath dispatches on path shape: directory -> ParseDirectory,
