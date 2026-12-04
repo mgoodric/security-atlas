@@ -119,6 +119,9 @@ func TestLoadSCFWorkbook_CombinesColumnsWithPrefix(t *testing.T) {
 		{"Identity", "Access", "IAC-01", "", "5.15\n5.16\nA.6.1"},
 		{"People", "Staff", "HRS-01", "", "6.3\n7.2\n8.34"},
 		{"Terms", "Terms", "GOV-09", "", "3.0\n3.1"},
+		// Sections 1 and 2 are dropped too, and so is a section 3 code that
+		// already carries the prefix.
+		{"Scope", "Scope", "GOV-10", "", "1.1\n2.1\nA.3.4"},
 	})
 	path := filepath.Join(t.TempDir(), "scf-iso.xlsx")
 	if err := f.SaveAs(path); err != nil {
@@ -158,6 +161,43 @@ func TestLoadSCFWorkbook_CombinesColumnsWithPrefix(t *testing.T) {
 		if strings.HasPrefix(m.RequirementCode, "A.") != strings.Contains(m.Rationale, "27002") {
 			t.Fatalf("rationale should cite the column the code came from: %+v", m)
 		}
+	}
+}
+
+// #3133: the section filter belongs to the "=A." spec. A standalone 27002
+// import keeps every code the column lists, as on main.
+func TestLoadSCFWorkbook_Standalone27002KeepsSection3(t *testing.T) {
+	t.Parallel()
+	f := excelize.NewFile()
+	mustSetSheetName(t, f, "Sheet1", "Focal Documents")
+	mustSetRows(t, f, "Focal Documents", [][]interface{}{
+		{"Geography", "SCF Column Header", "Focal Document Identifier (FDI)", "Source", "Focal Document Name (FDN)"},
+		{"General", "ISO\n27002\n2022", "general-iso-27002-2022", "ISO", "ISO/IEC 27002:2022"},
+	})
+	if _, err := f.NewSheet("SCF 2026.3"); err != nil {
+		t.Fatalf("NewSheet: %v", err)
+	}
+	mustSetRows(t, f, "SCF 2026.3", [][]interface{}{
+		{"SCF Domain", "SCF Control", "SCF #", "ISO\n27002\n2022"},
+		{"Governance", "Program", "GOV-02", "3.1\n5.1"},
+	})
+	path := filepath.Join(t.TempDir(), "scf-iso27002.xlsx")
+	if err := f.SaveAs(path); err != nil {
+		t.Fatalf("SaveAs: %v", err)
+	}
+	cw, err := soc2import.LoadSCFWorkbook(path, soc2import.SCFWorkbookOptions{
+		FrameworkColumns: []string{"ISO 27002 2022"},
+		AllowCodeTitles:  true,
+	})
+	if err != nil {
+		t.Fatalf("LoadSCFWorkbook: %v", err)
+	}
+	var codes []string
+	for _, r := range cw.Requirements {
+		codes = append(codes, r.Code)
+	}
+	if got, want := strings.Join(codes, ","), "3.1,5.1"; got != want {
+		t.Fatalf("requirement codes = %s; want %s", got, want)
 	}
 }
 

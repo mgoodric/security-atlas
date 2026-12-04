@@ -153,9 +153,12 @@ version already imported with `A.3.0`-`A.3.2` keeps them: requirements of a
 and this change adds no way to delete them. Re-running the preset into the same
 slug and version does not clean up either: it keeps the same source, so it
 [retires](#retiring-edges) the old `A.3.x` edges and leaves those requirements
-unmapped, still in `requirement_count` and the coverage denominator. To get a
+unmapped, still in `requirement_count` and the coverage denominator. Edges
+written before `crosswalk_source` existed (#1971) are never retired by a
+workbook import, so on such an install the `A.3.x` rows stay mapped. To get a
 clean set, re-import under a new `--framework-version`, for example
-`2022-scf-2026.3`.
+`2022-scf-2026.3`. The old version stays `current`, so move your scopes and
+reports to the new version after the re-import.
 
 The Annex A codes take their titles and bodies from the bundled
 `iso27001-2022.yaml` (see [Requirement titles](#requirement-titles)). That
