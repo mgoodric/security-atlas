@@ -1,6 +1,7 @@
 package risk
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -169,22 +170,47 @@ func TestPageFilterSeverityBounds(t *testing.T) {
 	}
 }
 
-// #3128: a string score is refused with a message that names the field and
-// says to send a number, not the schema's "got string, want integer". The
-// status class (ErrInherentScoreInvalid -> 400) is unchanged; a numeric
-// score still validates.
-func TestPrepareCreateScoresStringScoreMessage(t *testing.T) {
+// #3128: a non-number likelihood or impact is refused with a message that
+// names the field and says to send a number, not the schema's "got string,
+// want integer" or its file:// path. The class (ErrInherentScoreInvalid ->
+// 400) is unchanged, on create and on the PATCH path; a numeric score still
+// validates.
+func TestScoreKindMessage(t *testing.T) {
 	t.Parallel()
+	cases := []struct {
+		name, score, field, kind string
+	}{
+		{"likelihood string", `{"likelihood":"3","impact":4}`, "likelihood", "a string"},
+		{"impact string", `{"likelihood":3,"impact":"4"}`, "impact", "a string"},
+		{"likelihood null", `{"likelihood":null,"impact":4}`, "likelihood", "null"},
+		{"impact boolean", `{"likelihood":3,"impact":true}`, "impact", "a boolean"},
+	}
 	for _, m := range []dbx.RiskMethodology{dbx.RiskMethodologyNist80030, dbx.RiskMethodologyQualitative5x5} {
-		_, _, err := PrepareCreateScores(m, []byte(`{"likelihood":"3","impact":4}`), nil)
-		if !errors.Is(err, ErrInherentScoreInvalid) {
-			t.Fatalf("%s: err = %v, want ErrInherentScoreInvalid", m, err)
-		}
-		if !strings.Contains(err.Error(), "inherent_score.likelihood must be a JSON number, got a string") {
-			t.Fatalf("%s: message = %q", m, err)
-		}
-		if strings.Contains(err.Error(), "want integer") {
-			t.Fatalf("%s: schema text leaked: %q", m, err)
+		for _, tc := range cases {
+			want := "inherent_score." + tc.field + " must be a JSON number, got " + tc.kind
+			check := func(t *testing.T, path string, err error) {
+				t.Helper()
+				if !errors.Is(err, ErrInherentScoreInvalid) {
+					t.Fatalf("%s: err = %v, want ErrInherentScoreInvalid", path, err)
+				}
+				for _, bad := range []string{"want integer", "file://", "jsonschema"} {
+					if strings.Contains(err.Error(), bad) {
+						t.Fatalf("%s: schema text %q leaked: %q", path, bad, err)
+					}
+				}
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("%s: message = %q, want %q", path, err, want)
+				}
+			}
+			t.Run(string(m)+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				_, _, err := PrepareCreateScores(m, []byte(tc.score), nil)
+				check(t, "create", err)
+
+				base := Risk{Title: "r", Methodology: m, InherentScore: []byte(`{"likelihood":3,"impact":3}`), Treatment: dbx.RiskTreatmentUntreated}
+				_, _, _, err = applyRecordFields(base, RecordFields{InherentScore: json.RawMessage(tc.score)})
+				check(t, "patch", err)
+			})
 		}
 		inh, _, err := PrepareCreateScores(m, []byte(`{"likelihood":3,"impact":4}`), nil)
 		if err != nil || string(inh) != `{"likelihood":3,"impact":4}` {
