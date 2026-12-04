@@ -1518,7 +1518,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/aggregation-rules/evaluate:
     post:
-      summary: POST /v1/aggregation-rules/evaluate
+      summary: POST /v1/aggregation-rules/evaluate — optional ?include_existing=true counts risks written before each rule's activation, for every active rule in the tenant, and marks the meta-risk so later evaluations keep them; default false
       tags: [risks]
       operationId: post-v1-aggregation-rules-evaluate
       security:
@@ -1552,7 +1552,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/aggregation-rules/{id}/activate:
     patch:
-      summary: PATCH /v1/aggregation-rules/{id}/activate
+      summary: PATCH /v1/aggregation-rules/{id}/activate — optional ?include_existing=true also counts risks written before activation and runs one evaluation of the rule; default false
       tags: [risks]
       operationId: patch-v1-aggregation-rules-id-activate
       security:

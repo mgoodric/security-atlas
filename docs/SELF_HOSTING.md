@@ -253,10 +253,10 @@ EOF
 # 3. Bring the stack up as usual, and check the import line in the logs.
 just self-host-up
 docker compose -f deploy/docker/docker-compose.yml logs atlas-bootstrap \
-  | grep -E 'release_version=|uploaded [0-9]+ control bundles'
+  | grep -E 'release_version=|uploaded [0-9]+, skipped|seeding none'
 #   release_version=2025.4 framework_version_id=... new_version=true status=current
 #   release_version=test-2026.3 framework_version_id=... new_version=true status=legacy
-#   uploaded 0 control bundles
+#   [bootstrap] no control bundles under /repo/local/no-controls; seeding none
 #   release_version=2025.4 framework_version_id=... new_version=false status=current
 ```
 

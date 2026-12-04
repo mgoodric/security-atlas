@@ -299,23 +299,29 @@ atlas-cli oauth bind-client "$OAUTH_CLIENT_ID" --tenant "$ATLAS_BOOTSTRAP_TENANT
 
 # ----- Phase 5b: upload the 65 stock control bundles -----
 log "uploading control bundles from $CONTROLS_DIR ..."
-uploaded=0
-for dir in "$CONTROLS_DIR"/*/; do
-    [ -f "$dir/control.yaml" ] || continue
-    # atlas-cli refuses plain http:// to a non-loopback host (#2257).
-    # INSECURE_HTTP_FLAG is --allow-insecure-http only for the compose
-    # service http://atlas:<port>, which never leaves the host, and empty
-    # otherwise (#2353, http-endpoint.sh). Unquoted so empty adds no arg.
+# #3145: the folder form tries every bundle, prints one line per bundle and
+# an `uploaded N, skipped N, failed N` summary, then exits non-zero if any
+# failed (set -eu stops bootstrap there). One run names every bad bundle
+# instead of stopping at the first. Directories without a control.yaml are
+# skipped, as the old per-directory loop did.
+# atlas-cli refuses plain http:// to a non-loopback host (#2257).
+# INSECURE_HTTP_FLAG is --allow-insecure-http only for the compose
+# service http://atlas:<port>, which never leaves the host, and empty
+# otherwise (#2353, http-endpoint.sh). Unquoted so empty adds no arg.
+# An empty or non-existent CONTROLS_DIR is the documented "seed none" setup
+# (docs/SELF_HOSTING.md, .env.example); the CLI errors on an empty folder, so
+# guard here and carry on to the later phases.
+if ls "$CONTROLS_DIR"/*/control.yaml >/dev/null 2>&1; then
     # shellcheck disable=SC2086
-    atlas-cli controls upload "$dir" \
+    atlas-cli controls upload "$CONTROLS_DIR" \
         $INSECURE_HTTP_FLAG \
         --endpoint "$ATLAS_HTTP_URL" \
         --issuer "$ATLAS_HTTP_URL" \
         --client-id "$OAUTH_CLIENT_ID" \
         --client-secret "$OAUTH_CLIENT_SECRET"
-    uploaded=$((uploaded + 1))
-done
-log "uploaded $uploaded control bundles"
+else
+    log "no control bundles under $CONTROLS_DIR; seeding none"
+fi
 
 # security-atlas#3061: the stock controls and the SOC 2 edges just bound in
 # the sample's legacy release. Re-importing the operator's catalog is a
