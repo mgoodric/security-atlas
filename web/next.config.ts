@@ -50,6 +50,10 @@ function resolveAtlasHTTPURL(): string {
 }
 
 const nextConfig: NextConfig = {
+  // `next dev` writes a web/AGENTS.md when it detects an AI agent. The
+  // repo-root AGENTS.md is the canonical agent context; a second copy
+  // here would drift and dirty the tree (#3130).
+  agentRules: false,
   // Slice 037: emit a self-contained `.next/standalone` server bundle so
   // web.Dockerfile's runtime stage ships only the traced production
   // dependencies (a few MB) instead of the full node_modules tree. The
