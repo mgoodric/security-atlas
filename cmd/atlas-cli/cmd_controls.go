@@ -398,7 +398,7 @@ func newControlsUploadCmd() *cobra.Command {
 		Long: "Upload a control bundle (a directory with control.yaml, or a .tar.gz/.tgz). " +
 			"A directory with no control.yaml of its own uploads every bundle directory " +
 			"directly under it, as `controls validate` does. A folder upload continues past " +
-			"a bundle that fails, prints `uploaded N, skipped N, failed N` (skipped counts " +
+			"a bundle that fails, prints `<path>: uploaded` or `<path>: failed: <reason>` per bundle, then `uploaded N, skipped N, failed N` (skipped counts " +
 			"non-hidden subdirectories without a control.yaml), and exits non-zero if any bundle failed.",
 		Args: cobra.ExactArgs(1),
 		PreRunE: func(_ *cobra.Command, _ []string) error {
@@ -425,7 +425,8 @@ func newControlsUploadCmd() *cobra.Command {
 // runControlsUpload uploads the bundle at path, or each bundle under a folder
 // of bundles (#3129). A single bundle behaves as it always did: the local
 // validation or upload error is returned as is and no summary is printed. A
-// folder continues past a failing bundle, prints the summary line, and
+// folder continues past a failing bundle, prints one line per bundle (path and
+// outcome) and then the summary line, and
 // returns an error naming every failure if any bundle failed.
 func runControlsUpload(out io.Writer, path string, upload func(string) error) error {
 	paths, skipped, err := bundlePathsAndSkipped(path)
@@ -448,9 +449,14 @@ func runControlsUpload(out io.Writer, path string, upload func(string) error) er
 	for _, p := range paths {
 		if err := send(p); err != nil {
 			failures = append(failures, fmt.Sprintf("%s: %v", p, err))
+			// First line only: a test-gate rejection is a multi-line report,
+			// which the final error below carries in full.
+			reason, _, _ := strings.Cut(err.Error(), "\n")
+			_, _ = fmt.Fprintf(out, "%s: failed: %s\n", p, reason)
 			continue
 		}
 		uploaded++
+		_, _ = fmt.Fprintf(out, "%s: uploaded\n", p)
 	}
 	_, _ = fmt.Fprintf(out, "uploaded %d, skipped %d, failed %d\n", uploaded, skipped, len(failures))
 	if len(failures) > 0 {

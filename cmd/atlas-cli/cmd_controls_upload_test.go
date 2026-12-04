@@ -45,7 +45,7 @@ func TestControlsUpload_FolderUploadsEachBundle(t *testing.T) {
 	if len(got) != 2 || got[0] != a || got[1] != b {
 		t.Errorf("uploaded %v, want [%s %s]", got, a, b)
 	}
-	if want := "uploaded 2, skipped 1, failed 0\n"; out.String() != want {
+	if want := a + ": uploaded\n" + b + ": uploaded\nuploaded 2, skipped 1, failed 0\n"; out.String() != want {
 		t.Errorf("summary = %q, want %q", out.String(), want)
 	}
 }
@@ -71,8 +71,12 @@ func TestControlsUpload_FolderReportsBadBundleAndExitsNonZero(t *testing.T) {
 	if len(got) != 1 || got[0] != good {
 		t.Errorf("uploaded %v, want only %s", got, good)
 	}
-	if want := "uploaded 1, skipped 0, failed 1\n"; out.String() != want {
-		t.Errorf("summary = %q, want %q", out.String(), want)
+	// The bad bundle fails local validation: its line carries the path and a
+	// reason on one line, and the good bundle's line precedes it.
+	lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
+	if len(lines) != 3 || lines[0] != good+": uploaded" ||
+		!strings.HasPrefix(lines[1], bad+": failed: ") || lines[2] != "uploaded 1, skipped 0, failed 1" {
+		t.Errorf("output = %q", out.String())
 	}
 }
 
@@ -94,7 +98,8 @@ func TestControlsUpload_FolderContinuesPastUploadError(t *testing.T) {
 	if err == nil || len(got) != 2 {
 		t.Fatalf("err=%v got=%v, want error and both attempted", err, got)
 	}
-	if want := "uploaded 1, skipped 0, failed 1\n"; out.String() != want {
+	a := filepath.Join(root, "bundle-a")
+	if want := a + ": uploaded\n" + b + ": failed: HTTP 500\nuploaded 1, skipped 0, failed 1\n"; out.String() != want {
 		t.Errorf("summary = %q, want %q", out.String(), want)
 	}
 }
