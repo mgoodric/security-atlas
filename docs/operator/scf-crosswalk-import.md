@@ -150,8 +150,12 @@ sections 1, 2 and 4). The filter applies to that spec only (#3133); a
 standalone `ISO 27002 2022` import and every other column are unfiltered. A
 version already imported with `A.3.0`-`A.3.2` keeps them: requirements of a
 `current` version can't be updated (see [Frozen versions](#frozen-versions)),
-and this change adds no way to delete them. To get a clean set, re-import under
-a new `--framework-version`, for example `2022-scf-2026.3`.
+and this change adds no way to delete them. Re-running the preset into the same
+slug and version does not clean up either: it keeps the same source, so it
+[retires](#retiring-edges) the old `A.3.x` edges and leaves those requirements
+unmapped, still in `requirement_count` and the coverage denominator. To get a
+clean set, re-import under a new `--framework-version`, for example
+`2022-scf-2026.3`.
 
 The Annex A codes take their titles and bodies from the bundled
 `iso27001-2022.yaml` (see [Requirement titles](#requirement-titles)). That
