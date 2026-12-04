@@ -68,6 +68,22 @@ func loadTitlesFile(p string) (titleSet, error) {
 	return out, nil
 }
 
+// titlesFileSlug returns the framework_slug a titles file declares, or "" when
+// it declares none. A workbook import defaults its framework slug to it, so a
+// workbook named by --titles <bundled yaml> lands on the bundled slug and not
+// on the Focal Documents-derived one (#3132).
+func titlesFileSlug(p string) (string, error) {
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return "", fmt.Errorf("crosswalk: read titles %s: %w", p, err)
+	}
+	var doc titlesYAML
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return "", fmt.Errorf("crosswalk: parse titles %s: %w", p, err)
+	}
+	return doc.FrameworkSlug, nil
+}
+
 // bundledTitles returns the titles of the bundled crosswalk YAML whose
 // framework_slug is slug, or nil when no bundled file covers it.
 func bundledTitles(fsys fs.FS, slug string) (titleSet, error) {

@@ -83,6 +83,17 @@ type focalDocument struct {
 //   - SCF OLIR STRM workbooks: a sheet with Focal Document Element,
 //     Relationship, Reference Document Element, and Strength columns.
 func LoadSCFWorkbook(path string, opts SCFWorkbookOptions) (*Crosswalk, error) {
+	// #3132: --titles names a crosswalk YAML, which declares the framework's
+	// slug. Without --framework-slug the workbook would derive its own from
+	// Focal Documents (general-aicpa-tsc-2017) and sit beside the bundled
+	// framework (soc2). An explicit --framework-slug still wins.
+	if opts.TitlesPath != "" && opts.FrameworkSlug == "" {
+		slug, err := titlesFileSlug(opts.TitlesPath)
+		if err != nil {
+			return nil, err
+		}
+		opts.FrameworkSlug = slug
+	}
 	f, err := excelize.OpenFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("crosswalk: open SCF workbook %s: %w", path, err)

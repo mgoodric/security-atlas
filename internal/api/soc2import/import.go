@@ -432,6 +432,15 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 		return Report{}, err
 	}
 
+	// 0b. #3132: a slug no framework carries yet, whose issuer and version a
+	//     differently-slugged framework already carries, is probably the same
+	//     standard under a second slug (soc2 vs general-aicpa-tsc-2017). Warn,
+	//     read-only; the import proceeds so a legitimate sibling still lands.
+	siblings, err := siblingFrameworkSlugs(ctx, tx, cw)
+	if err != nil {
+		return Report{}, err
+	}
+
 	// 1. Upsert the framework row. Deterministic UUID derived from the
 	//    framework slug so re-imports never duplicate.
 	frameworkID := uuidFromString("framework-" + cw.FrameworkSlug)
@@ -494,6 +503,11 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 		IsNewVersion:          isNew,
 		SCFRelease:            release,
 		MappingsByAttribution: map[string]int{},
+	}
+	if len(siblings) > 0 {
+		report.Warnings = append(report.Warnings, fmt.Sprintf(
+			"framework slug %q is new, but %s already carries issuer %q at version %q; if this is the same standard, re-import with --framework-slug %s (or --titles <bundled yaml>) to avoid a parallel framework",
+			cw.FrameworkSlug, strings.Join(siblings, ", "), cw.FrameworkIssuer, cw.FrameworkVersion, siblings[0]))
 	}
 
 	// 3. Upsert requirement rows. Track ids for the mapping pass. The
@@ -968,4 +982,42 @@ func parseDate(s string) pgtype.Date {
 		return pgtype.Date{}
 	}
 	return pgtype.Date{Time: t, Valid: true}
+}
+
+// siblingFrameworkSlugs lists global frameworks under a different slug that
+// share cw's issuer (case-insensitive) and version, when no framework carries
+// cw's slug yet. It reads only; nothing is written.
+func siblingFrameworkSlugs(ctx context.Context, tx pgx.Tx, cw *Crosswalk) ([]string, error) {
+	var exists bool
+	if err := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM frameworks WHERE slug = $1 AND tenant_id IS NULL)`,
+		cw.FrameworkSlug).Scan(&exists); err != nil {
+		return nil, fmt.Errorf("crosswalk: look up framework %q: %w", cw.FrameworkSlug, err)
+	}
+	if exists || cw.FrameworkIssuer == "" {
+		return nil, nil
+	}
+	rows, err := tx.Query(ctx,
+		`SELECT DISTINCT f.slug
+		   FROM frameworks f
+		   JOIN framework_versions v ON v.framework_id = f.id
+		  WHERE f.tenant_id IS NULL
+		    AND f.slug <> $1
+		    AND lower(f.issuer) = lower($2)
+		    AND v.version = $3
+		  ORDER BY f.slug`,
+		cw.FrameworkSlug, cw.FrameworkIssuer, cw.FrameworkVersion)
+	if err != nil {
+		return nil, fmt.Errorf("crosswalk: look up sibling frameworks: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var slug string
+		if err := rows.Scan(&slug); err != nil {
+			return nil, fmt.Errorf("crosswalk: scan sibling framework: %w", err)
+		}
+		out = append(out, slug)
+	}
+	return out, rows.Err()
 }
