@@ -173,7 +173,7 @@ deployment:
   ~1,400-anchor catalog.
 - **`controls/soc2/`** — the 65 stock control bundles.
 
-Two variables in `deploy/docker/.env` override them. Both are paths
+Variables in `deploy/docker/.env` override them. The paths are
 **inside the bootstrap container**, where your clone is mounted
 read-only at `/repo`, so a file at `<clone>/local/scf.json` is
 `/repo/local/scf.json`.
@@ -182,6 +182,29 @@ read-only at `/repo`, so a file at `<clone>/local/scf.json` is
 | -------------- | ------------------------------------------- | ---------------------------------------------------------------------------- |
 | `SCF_CATALOG`  | `/repo/migrations/fixtures/scf-sample.json` | your SCF release, converted to the importer's JSON shape (below)             |
 | `CONTROLS_DIR` | `/repo/controls/soc2`                       | your own control bundles, or an empty or non-existent directory to seed none |
+
+A third variable, `SOC2_CROSSWALK`, picks the SOC 2 crosswalk.
+
+**`SOC2_CROSSWALK`** (#3125). The bundled SOC 2 crosswalk is
+agent-drafted (`community_draft`) and claims `soc2:2017`. An imported
+framework version is frozen (#1768), so if you want a different one (say,
+the SCF Council's own mappings for your release), say so before the first
+boot: the bootstrap would otherwise import the bundled edges first and you
+could not replace them.
+
+- Unset or empty: the bundled file, as before.
+- A path (inside the container, like the others): that file is imported
+  instead, and the bundled one is not.
+- `none`: no SOC 2 crosswalk is imported, so no `soc2` framework row exists
+  until you import one yourself with `atlas-cli catalog import-crosswalk`.
+  The stock SOC 2 controls then map to no framework requirements.
+
+A BYO `SCF_CATALOG` does not change this default: the bundled crosswalk
+is still imported, so the choice stays explicit (decision:
+`docs/audit-log/3125-soc2-crosswalk-switch-decisions.md`). A missing file
+named by `SOC2_CROSSWALK` stops the bootstrap with an error. Whatever you
+choose, the bootstrap never re-imports the bundled SOC 2 file over it on a
+later boot.
 
 The importer reads JSON, not SCF's Excel workbook. Convert the release
 into this shape (the contract is `internal/api/scfimport/catalog.go`;
