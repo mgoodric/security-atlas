@@ -133,6 +133,45 @@ func jsonKind(v json.RawMessage) string {
 	}
 }
 
+// scoreNumber reads a score field as a JSON number. A string, boolean,
+// object, array or null is not one (ok false); the one rule behind both
+// score checks.
+func scoreNumber(v json.RawMessage) (n float64, ok bool) {
+	if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+		return 0, false
+	}
+	if err := json.Unmarshal(v, &n); err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+// checkScoreFieldKinds refuses a non-FAIR inherent_score whose likelihood
+// or impact is present but not a JSON number (the two fields the
+// methodology schemas type; the others stay with ValidateScoreNumbers and
+// its 422), after the methodology schema has already refused the score, to
+// replace the schema's "got string, want integer" with a message that names
+// the field and the fix (#3128). It wraps ErrInherentScoreInvalid, so the create and
+// edit paths keep their 400. A blob that is not an object is left to the
+// schema.
+func checkScoreFieldKinds(raw []byte) error {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil
+	}
+	for _, key := range []string{"likelihood", "impact"} {
+		v, present := m[key]
+		if !present {
+			continue
+		}
+		if _, ok := scoreNumber(v); !ok {
+			return fmt.Errorf("%w: inherent_score.%s must be a JSON number, got %s (send a bare number such as 3, not a quoted \"3\")",
+				ErrInherentScoreInvalid, key, jsonKind(v))
+		}
+	}
+	return nil
+}
+
 // unscoredScore reports whether a score blob is unscored: empty, `null`
 // or `{}`.
 func unscoredScore(raw []byte) bool {
@@ -156,8 +195,8 @@ func checkScoreFields(name string, raw []byte) error {
 		if !present {
 			continue
 		}
-		var n float64
-		if err := json.Unmarshal(v, &n); err != nil || bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+		n, ok := scoreNumber(v)
+		if !ok {
 			return fmt.Errorf("%w: %s.%s must be a JSON number, got %s", ErrScoreNotNumeric, name, f.key, jsonKind(v))
 		}
 		if n < f.lo || n > f.hi {
