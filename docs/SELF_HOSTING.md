@@ -175,12 +175,12 @@ deployment:
 
 Variables in `deploy/docker/.env` override them. The paths are
 **inside the bootstrap container**, where your clone is mounted
-read-only at `/repo`, so a file at `<clone>/local/scf.json` is
-`/repo/local/scf.json`.
+read-only at `/repo`, so a file at `<clone>/local/scf.xlsx` is
+`/repo/local/scf.xlsx`.
 
 | Variable       | Default                                     | Set it to                                                                    |
 | -------------- | ------------------------------------------- | ---------------------------------------------------------------------------- |
-| `SCF_CATALOG`  | `/repo/migrations/fixtures/scf-sample.json` | your SCF release, converted to the importer's JSON shape (below)             |
+| `SCF_CATALOG`  | `/repo/migrations/fixtures/scf-sample.json` | your SCF release: the published `.xlsx` workbook, or a JSON catalog (below)  |
 | `CONTROLS_DIR` | `/repo/controls/soc2`                       | your own control bundles, or an empty or non-existent directory to seed none |
 
 A third variable, `SOC2_CROSSWALK`, picks the SOC 2 crosswalk.
@@ -206,9 +206,33 @@ named by `SOC2_CROSSWALK` stops the bootstrap with an error. Whatever you
 choose, the bootstrap never re-imports the bundled SOC 2 file over it on a
 later boot.
 
-The importer reads JSON, not SCF's Excel workbook. Convert the release
-into this shape (the contract is `internal/api/scfimport/catalog.go`;
-`scf_id`, `family` and `title` are required per control):
+The importer reads SCF's published Excel workbook
+(`secure-controls-framework-scf-<release>.xlsx`) directly; there is no
+conversion step. It takes either format, chosen by the file extension
+(`.xlsx`, case-insensitive; anything else is read as JSON):
+
+- **The published `.xlsx` workbook (recommended).** The importer reads
+  the `SCF <release>` sheet and its `SCF #`, `SCF Control` and
+  `Secure Controls Framework (SCF) Control Description` columns
+  (`internal/api/scfimport/workbook.go`). **The release label comes from
+  that sheet's name**: a sheet named `SCF 2026.3` imports as
+  `release_version=2026.3`. The family is the prefix of the `SCF #`
+  (`IAC` for `IAC-37`). The workbook carries no release date, so the
+  release's `effective_from` stays empty. If the workbook has several
+  `SCF <release>` sheets, the first in sheet order is read. The bootstrap
+  imports `SCF_CATALOG` with no flags, on every boot, so a workbook used
+  as `SCF_CATALOG` must name its release in that sheet name (otherwise it
+  is refused), or you use a JSON catalog. To override the label or set a
+  date (`YYYY-MM-DD`) for a manual import, run `atlas-cli catalog
+import-scf` yourself with `--release-version` / `--release-date`, which
+  apply to `.xlsx` only. The
+  workbook's `Legacy SCF #` column is **not** read, so anchors imported
+  this way carry no `legacy_scf_id`.
+- **A JSON catalog.** The older shape, still accepted; the bundled sample
+  is one. Use it when you need `legacy_scf_id`, or want to set the
+  release label and date in the file. The contract is
+  `internal/api/scfimport/catalog.go`; `scf_id`, `family` and `title` are
+  required per control:
 
 ```json
 {
@@ -227,9 +251,9 @@ into this shape (the contract is `internal/api/scfimport/catalog.go`;
 }
 ```
 
-`legacy_scf_id` is optional: the control's code in the previous SCF
-release, as the workbook's `Legacy SCF #` column gives it. Leave it out
-when the control is new or you don't have it. Anchors store it, and the
+`legacy_scf_id` is optional and JSON-only: the control's code in the
+previous SCF release, as the workbook's `Legacy SCF #` column gives it.
+Leave it out when the control is new or you don't have it. Anchors store it, and the
 anchor API returns it (`GET /v1/anchors`, `GET /v1/anchors/{id}`). An
 imported release is frozen, with one exception: re-importing the same
 `release_version` with `legacy_scf_id` filled in sets it on anchors stored
@@ -239,13 +263,13 @@ is refused.
 Then, **before the first `just self-host-up`**:
 
 ```bash
-# 1. Put the converted catalog somewhere in the clone (don't commit it;
-#    check the SCF license terms before redistributing it).
-mkdir -p local && cp ~/Downloads/scf-2025.4.json local/scf.json
+# 1. Put the workbook somewhere in the clone (don't commit it; check the
+#    SCF license terms before redistributing it).
+mkdir -p local && cp ~/Downloads/secure-controls-framework-scf-2025-4.xlsx local/scf.xlsx
 
 # 2. Point the bootstrap at it, and seed no stock controls.
 cat >> deploy/docker/.env <<'EOF'
-SCF_CATALOG=/repo/local/scf.json
+SCF_CATALOG=/repo/local/scf.xlsx
 CONTROLS_DIR=/repo/local/no-controls
 EOF
 
@@ -299,7 +323,7 @@ Things to know:
   prints) also bind in `test-2026.3`. After importing one, import your
   catalog again so its edges move onto your release, with the path the
   container sees:
-  `docker compose -f deploy/docker/docker-compose.yml run --rm --entrypoint atlas-cli atlas-bootstrap catalog import-scf /repo/local/scf.json`.
+  `docker compose -f deploy/docker/docker-compose.yml run --rm --entrypoint atlas-cli atlas-bootstrap catalog import-scf /repo/local/scf.xlsx`.
   The next boot does the same.
 - **Stock policies link through your release, by code and title.**
   `atlas-cli policy seed-stock` resolves the policies' declared release
