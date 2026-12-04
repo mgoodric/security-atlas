@@ -1269,7 +1269,10 @@ jobs:
       # **/*.test.ts (slice 450). `typecheck` also runs tsconfig.test.json,
       # so a type error in a vitest file reddens this job, and merge-gate
       # with it (#1895), and tsconfig.e2e.json, which checks every
-      # Playwright spec (#2374, #2605).
+      # Playwright spec (#2374, #2605). It runs `next typegen` first,
+      # because next-env.d.ts is untracked and a clean checkout would
+      # otherwise lack Next's global types, such as static image imports
+      # (#3144).
       - name: Typecheck web workspace (app + tests + e2e specs)
         run: npm run typecheck --workspace @security-atlas/web
       - name: Build web workspace

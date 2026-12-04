@@ -4,6 +4,11 @@
   "compilerOptions": {
     "noEmit": true
   },
-  "include": ["vitest.config.ts", "**/*.test.ts", "help/markdown.d.ts"],
+  "include": [
+    "next-env.d.ts",
+    "vitest.config.ts",
+    "**/*.test.ts",
+    "help/markdown.d.ts"
+  ],
   "exclude": ["node_modules", "tools", "e2e", ".next"]
 }
