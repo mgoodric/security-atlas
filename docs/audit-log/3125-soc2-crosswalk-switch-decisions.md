@@ -9,7 +9,7 @@ The ticket recommended no; taken as given. With your own SCF release the bundled
 
 ## D2 — The converge pass keeps excluding the bundled file in every mode
 
-`converge-crosswalks --exclude soc2-tsc-2017.yaml` is unchanged (the name now comes from `SOC2_BUNDLED_NAME`). With `none` or a BYO file the exclude names a file that was not imported; the exclude only stops the converge pass from re-importing the bundled file, which is what an adopter who opted out needs. The first-install hint block still lists the other bundled crosswalks and still skips the SOC 2 file, since an adopter who chose `none` or their own file does not want a command to import the bundled one.
+`converge-crosswalks --exclude soc2-tsc-2017.yaml` is unchanged (the name now comes from `SOC2_BUNDLED_NAME`). With `none` or a BYO file the exclude names a file that was not imported; the exclude only stops the converge pass from re-importing the bundled file, which is what an adopter who opted out needs. The first-install hint block still lists the other bundled crosswalks and still skips the SOC 2 file, since an adopter who chose `none` or their own file does not want a command to import the bundled one. Under `none` the `soc2` row never exists, so "first install" is true on every boot and the hint repeats each time. That is noise, not a fault; the detection is unchanged on the default path, and a stub test cannot see it because the stub `psql` always answers 0.
 
 ## D3 — A missing `SOC2_CROSSWALK` file is an error
 
