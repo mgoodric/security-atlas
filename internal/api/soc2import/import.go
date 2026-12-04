@@ -506,7 +506,7 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 	}
 	if len(siblings) > 0 {
 		report.Warnings = append(report.Warnings, fmt.Sprintf(
-			"framework slug %q is new, but %s already carries issuer %q at version %q. This import has committed %q as a new framework. If it is the same standard, re-import with --framework-slug %s (or --titles <bundled yaml>), then have a maintainer delete the %q framework: deleting a catalog framework is allowed (ADR 0019), but there is no CLI command for it",
+			"framework slug %q is new, but %s already carries issuer %q at version %q. This import has committed %q as a new framework. If it is the same standard, re-import with --framework-slug %s (or --titles <bundled yaml>), then remove the %q framework (no command removes a stray framework yet: see issue #3147)",
 			cw.FrameworkSlug, strings.Join(siblings, ", "), cw.FrameworkIssuer, cw.FrameworkVersion, cw.FrameworkSlug, siblings[0], cw.FrameworkSlug))
 	}
 

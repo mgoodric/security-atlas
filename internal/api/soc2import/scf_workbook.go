@@ -90,20 +90,25 @@ func LoadSCFWorkbook(path string, opts SCFWorkbookOptions) (*Crosswalk, error) {
 	// identity. Without --framework-slug the workbook would derive its own
 	// slug, name, issuer and version from Focal Documents
 	// (general-iso-27001-2022, version 27001.2022) and land beside, or on top
-	// of, the bundled framework (iso27001, version 2022). So when the YAML
-	// supplies the slug it supplies the rest too. Explicit flags still win,
-	// and an explicit --framework-slug takes nothing from the YAML.
+	// of, the bundled framework (iso27001, version 2022); and it carries no
+	// release date, which UpsertFrameworkVersion would write over the bundled
+	// version's effective_from as NULL. So when the YAML names the framework
+	// being imported, it supplies the rest of its identity too. That is when
+	// --framework-slug is empty or equals the YAML's slug; a different explicit
+	// slug names a different framework and takes nothing from the YAML.
+	// Explicit --framework-* flags always win.
 	if opts.TitlesPath != "" {
 		tf, err := loadTitlesFile(opts.TitlesPath)
 		if err != nil {
 			return nil, err
 		}
 		opts.titles = tf
-		if opts.FrameworkSlug == "" && tf.Slug != "" {
+		if tf.Slug != "" && (opts.FrameworkSlug == "" || opts.FrameworkSlug == tf.Slug) {
 			opts.FrameworkSlug = tf.Slug
 			opts.FrameworkName = firstNonEmpty(opts.FrameworkName, tf.Name)
 			opts.FrameworkIssuer = firstNonEmpty(opts.FrameworkIssuer, tf.Issuer)
 			opts.FrameworkVersion = firstNonEmpty(opts.FrameworkVersion, tf.Version)
+			opts.ReleaseDate = firstNonEmpty(opts.ReleaseDate, tf.ReleaseDate)
 		}
 	}
 	f, err := excelize.OpenFile(path)

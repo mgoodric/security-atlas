@@ -31,14 +31,15 @@ type titlesYAML struct {
 	FrameworkName    string        `yaml:"framework_name"`
 	FrameworkIssuer  string        `yaml:"framework_issuer"`
 	FrameworkVersion string        `yaml:"framework_version"`
+	ReleaseDate      string        `yaml:"release_date"`
 	Requirements     []Requirement `yaml:"requirements"`
 }
 
 // titlesFile is a loaded --titles file: the framework identity it declares
 // (any of which may be empty) and the titles it carries.
 type titlesFile struct {
-	Slug, Name, Issuer, Version string
-	Titles                      titleSet
+	Slug, Name, Issuer, Version, ReleaseDate string
+	Titles                                   titleSet
 }
 
 // CodeOnlyTitlesError lists the requirements a workbook import would title
@@ -56,8 +57,8 @@ func (e *CodeOnlyTitlesError) Error() string {
 
 // loadTitlesFile reads a titles file in the crosswalk YAML requirements
 // format (code, title, body) together with the framework identity it
-// declares. A workbook import defaults its framework slug, name, issuer and
-// version to that identity, so a workbook named by --titles <bundled yaml>
+// declares. A workbook import defaults its framework slug, name, issuer,
+// version and release date to that identity, so a workbook named by --titles <bundled yaml>
 // lands on the bundled framework and version, not on the Focal
 // Documents-derived ones (#3132).
 func loadTitlesFile(p string) (*titlesFile, error) {
@@ -82,7 +83,8 @@ func loadTitlesFile(p string) (*titlesFile, error) {
 	return &titlesFile{
 		Slug: doc.FrameworkSlug, Name: doc.FrameworkName,
 		Issuer: doc.FrameworkIssuer, Version: doc.FrameworkVersion,
-		Titles: out,
+		ReleaseDate: doc.ReleaseDate,
+		Titles:      out,
 	}, nil
 }
 

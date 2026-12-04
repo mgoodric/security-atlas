@@ -41,6 +41,24 @@ func TestLoadSCFWorkbook_TitlesYAMLSuppliesIdentity(t *testing.T) {
 	if got.FrameworkVersion != "2022" {
 		t.Fatalf("version = %q; want 2022 (not the FDI-derived 27001.2022)", got.FrameworkVersion)
 	}
+	// The workbook has no release date; without the YAML's, the import would
+	// write the bundled version's effective_from as NULL.
+	if got.ReleaseDate != "2022-10-25" || got.ReleaseDate != bundled.ReleaseDate {
+		t.Fatalf("release date = %q; want the bundled %q", got.ReleaseDate, bundled.ReleaseDate)
+	}
+
+	// An explicit --framework-slug equal to the YAML's names the same
+	// framework, so the rest of the identity still defaults from the YAML.
+	same := load(soc2import.SCFWorkbookOptions{TitlesPath: bundledISOPath, FrameworkSlug: bundled.FrameworkSlug})
+	if same.FrameworkVersion != "2022" || same.FrameworkName != bundled.FrameworkName ||
+		same.FrameworkIssuer != bundled.FrameworkIssuer || same.ReleaseDate != bundled.ReleaseDate {
+		t.Fatalf("equal explicit slug: %q %q %q %q; want the bundled identity",
+			same.FrameworkVersion, same.FrameworkName, same.FrameworkIssuer, same.ReleaseDate)
+	}
+	sameOver := load(soc2import.SCFWorkbookOptions{TitlesPath: bundledISOPath, FrameworkSlug: bundled.FrameworkSlug, ReleaseDate: "2030-01-02"})
+	if sameOver.ReleaseDate != "2030-01-02" || sameOver.FrameworkVersion != "2022" {
+		t.Fatalf("explicit --release-date lost: %q %q", sameOver.ReleaseDate, sameOver.FrameworkVersion)
+	}
 
 	// Explicit flags still win over the YAML's identity.
 	over := load(soc2import.SCFWorkbookOptions{TitlesPath: bundledISOPath, FrameworkVersion: "9", FrameworkName: "Mine", FrameworkIssuer: "Me"})
@@ -51,7 +69,7 @@ func TestLoadSCFWorkbook_TitlesYAMLSuppliesIdentity(t *testing.T) {
 	// An explicit --framework-slug takes nothing from the YAML: that slug may
 	// name a different framework.
 	other := load(soc2import.SCFWorkbookOptions{TitlesPath: bundledISOPath, FrameworkSlug: "mine"})
-	if other.FrameworkSlug != "mine" || other.FrameworkVersion != "27001.2022" || other.FrameworkName != "Focal ISO 27001 name" {
-		t.Fatalf("explicit slug inherited the YAML identity: %q %q %q", other.FrameworkSlug, other.FrameworkVersion, other.FrameworkName)
+	if other.FrameworkSlug != "mine" || other.FrameworkVersion != "27001.2022" || other.FrameworkName != "Focal ISO 27001 name" || other.ReleaseDate != "" {
+		t.Fatalf("explicit slug inherited the YAML identity: %q %q %q %q", other.FrameworkSlug, other.FrameworkVersion, other.FrameworkName, other.ReleaseDate)
 	}
 }

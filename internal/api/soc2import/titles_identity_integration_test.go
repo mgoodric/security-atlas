@@ -33,6 +33,7 @@ framework_slug: ` + identitySlug + `
 framework_name: Identity test framework
 framework_issuer: Identity Issuer
 framework_version: "2022"
+release_date: "2022-10-25"
 source_attribution: community_draft
 scf_release: ` + scfreleasetest.ReleaseA + `
 requirements:
@@ -84,7 +85,7 @@ mappings:
 	}
 
 	rows, err := pool.Query(ctx, `
-		SELECT fv.version, fv.status::text, f.name, f.issuer
+		SELECT fv.version, fv.status::text, f.name, f.issuer, COALESCE(fv.effective_from::text, 'NULL')
 		FROM frameworks f JOIN framework_versions fv ON fv.framework_id = f.id
 		WHERE f.slug = $1 AND f.tenant_id IS NULL`, identitySlug)
 	if err != nil {
@@ -93,13 +94,13 @@ mappings:
 	defer rows.Close()
 	n := 0
 	for rows.Next() {
-		var version, status, name, issuer string
-		if err := rows.Scan(&version, &status, &name, &issuer); err != nil {
+		var version, status, name, issuer, effectiveFrom string
+		if err := rows.Scan(&version, &status, &name, &issuer, &effectiveFrom); err != nil {
 			t.Fatalf("scan: %v", err)
 		}
 		n++
-		if version != "2022" || status != "current" || name != "Identity test framework" || issuer != "Identity Issuer" {
-			t.Errorf("framework row = version %q status %q name %q issuer %q; want 2022 current, name and issuer unchanged", version, status, name, issuer)
+		if version != "2022" || status != "current" || name != "Identity test framework" || issuer != "Identity Issuer" || effectiveFrom != "2022-10-25" {
+			t.Errorf("framework row = version %q status %q name %q issuer %q effective_from %q; want 2022 current, name, issuer and effective_from unchanged", version, status, name, issuer, effectiveFrom)
 		}
 	}
 	if n != 1 {
