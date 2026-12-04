@@ -380,7 +380,8 @@ func bundlePathsAndSkipped(path string) (bundles []string, skipped int, err erro
 		p := filepath.Join(path, e.Name())
 		if _, err := os.Stat(filepath.Join(p, "control.yaml")); err == nil {
 			bundles = append(bundles, p)
-		} else {
+		} else if !strings.HasPrefix(e.Name(), ".") {
+			// Hidden directories (.git, .cache) are not bundle candidates.
 			skipped++
 		}
 	}
@@ -398,7 +399,7 @@ func newControlsUploadCmd() *cobra.Command {
 			"A directory with no control.yaml of its own uploads every bundle directory " +
 			"directly under it, as `controls validate` does. A folder upload continues past " +
 			"a bundle that fails, prints `uploaded N, skipped N, failed N` (skipped counts " +
-			"subdirectories without a control.yaml), and exits non-zero if any bundle failed.",
+			"non-hidden subdirectories without a control.yaml), and exits non-zero if any bundle failed.",
 		Args: cobra.ExactArgs(1),
 		PreRunE: func(_ *cobra.Command, _ []string) error {
 			return resolveControlsAuth()

@@ -25,11 +25,16 @@ func writeNamedBundle(t *testing.T, root, name string) string {
 
 // #3129: a folder of two bundles uploads both and prints the summary.
 func TestControlsUpload_FolderUploadsEachBundle(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	a := writeNamedBundle(t, root, "bundle-a")
 	b := writeNamedBundle(t, root, "bundle-b")
-	if err := os.MkdirAll(filepath.Join(root, "notes"), 0o750); err != nil {
-		t.Fatal(err)
+	// A plain subdirectory without a control.yaml is skipped; a hidden one
+	// (.git) is not counted.
+	for _, d := range []string{"notes", ".git"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o750); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var got []string
 	var out bytes.Buffer
@@ -47,6 +52,7 @@ func TestControlsUpload_FolderUploadsEachBundle(t *testing.T) {
 
 // One bad bundle is reported and fails the run; the good one still uploads.
 func TestControlsUpload_FolderReportsBadBundleAndExitsNonZero(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	good := writeNamedBundle(t, root, "bundle-a-good")
 	bad := writeNamedBundle(t, root, "bundle-b-bad")
@@ -72,6 +78,7 @@ func TestControlsUpload_FolderReportsBadBundleAndExitsNonZero(t *testing.T) {
 
 // A server-side failure on one bundle does not stop the rest.
 func TestControlsUpload_FolderContinuesPastUploadError(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeNamedBundle(t, root, "bundle-a")
 	b := writeNamedBundle(t, root, "bundle-b")
@@ -95,6 +102,7 @@ func TestControlsUpload_FolderContinuesPastUploadError(t *testing.T) {
 // A single-bundle path behaves as before: the error comes back unwrapped and
 // no summary is printed.
 func TestControlsUpload_SingleBundleUnchanged(t *testing.T) {
+	t.Parallel()
 	dir := writeNamedBundle(t, t.TempDir(), "bundle-solo")
 	var out bytes.Buffer
 	called := 0
