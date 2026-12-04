@@ -264,8 +264,9 @@ later boot, as long as `SOC2_CROSSWALK` stays set.
 Changing it after the first boot doesn't take back what earlier boots
 imported. An import retires only the edges its own file wrote, matched by
 file name (#1971). So a differently named file updates the `soc2` edges it
-shares with the earlier file and adds its own, and the earlier file's other
-edges stay. A file named `soc2-tsc-2017.yaml` counts as the bundled one.
+shares with the earlier file (unless its `source_attribution` ranks lower
+than the stored edge's; those edges are skipped) and adds its own, and the
+earlier file's other edges stay. A file named `soc2-tsc-2017.yaml` counts as the bundled one.
 A different `version:` creates a new framework version and demotes the old
 one to legacy.
 

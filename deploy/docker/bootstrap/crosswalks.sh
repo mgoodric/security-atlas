@@ -12,8 +12,9 @@
 # boots imported. An import retires only the edges its own file wrote, matched
 # by file name (#1971; ownsEdge in internal/api/soc2import/import.go, the
 # Source set in loader.go), so a differently named file updates the edges it
-# shares with the earlier one and adds its own, and the earlier file's other
-# edges stay. A file named soc2-tsc-2017.yaml counts as the bundled one.
+# shares with the earlier one (unless its source_attribution ranks lower than
+# the stored edge's; those are skipped) and adds its own, and the earlier
+# file's other edges stay. A file named soc2-tsc-2017.yaml counts as the bundled one.
 #
 # Callers set: CROSSWALKS_DIR PSQL_URL COMPOSE_ARGS BOOTSTRAP_SERVICE and the
 # functions log, in_container.
