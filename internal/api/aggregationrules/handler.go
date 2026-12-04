@@ -20,12 +20,25 @@
 // that flips a rule to `active` and makes it live; every activation /
 // deactivation writes an append-only aggregation_rule_audit_log row naming
 // the actor.
+//
+// A rule counts only risks written at or after its activation ("no re-fire
+// on historical data"), so a rule activated after a register import ignores
+// the imported risks. Both PATCH .../activate and POST .../evaluate accept
+// ?include_existing=true (default false, per call, nothing stored on the
+// rule) to lift that floor: the window is then the last window_days. On
+// activate it also runs one evaluation of that rule in the same
+// transaction, so the flag has an effect at once. The meta-risk's dedupe
+// key is unchanged, a repeat evaluation updates the same meta-risk, and the
+// meta-risk is marked so later default evaluations keep counting the
+// children that evaluation linked. The generated meta-risk has no
+// org_unit_id; see docs/audit-log/3134-aggregation-rule-include-existing-decisions.md.
 package aggregationrules
 
 import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -227,9 +240,17 @@ func (h *Handler) transition(w http.ResponseWriter, r *http.Request, activate bo
 		return
 	}
 
+	includeExisting := false
+	if activate {
+		var ok bool
+		if includeExisting, ok = includeExistingParam(w, r); !ok {
+			return
+		}
+	}
+
 	var sr aggrule.StoredRule
 	if activate {
-		sr, err = h.store.Activate(r.Context(), id, actor)
+		sr, err = h.store.ActivateWith(r.Context(), id, actor, includeExisting)
 	} else {
 		sr, err = h.store.Deactivate(r.Context(), id, actor)
 	}
@@ -290,7 +311,11 @@ func (h *Handler) EvaluateNow(w http.ResponseWriter, r *http.Request) {
 		httpresp.WriteError(w, http.StatusUnauthorized, "tenant context missing")
 		return
 	}
-	evals, err := h.store.Evaluate(r.Context(), nil)
+	includeExisting, ok := includeExistingParam(w, r)
+	if !ok {
+		return
+	}
+	evals, err := h.store.EvaluateWith(r.Context(), nil, aggrule.EvalOptions{IncludeExisting: includeExisting})
 	if err != nil {
 		httperr.WriteInternal(w, r, "evaluate aggregation rules", err)
 		return
@@ -303,6 +328,23 @@ func (h *Handler) EvaluateNow(w http.ResponseWriter, r *http.Request) {
 }
 
 // ----- helpers -----
+
+// includeExistingParam reads the ?include_existing= query parameter (#3134).
+// Absent means false: a rule never counts risks that predate its activation
+// unless the caller asks. It writes a 400 and returns false for a value that
+// is not a boolean.
+func includeExistingParam(w http.ResponseWriter, r *http.Request) (value, ok bool) {
+	raw := r.URL.Query().Get("include_existing")
+	if raw == "" {
+		return false, true
+	}
+	v, err := strconv.ParseBool(raw)
+	if err != nil {
+		httpresp.WriteError(w, http.StatusBadRequest, "include_existing must be true or false")
+		return false, false
+	}
+	return v, true
+}
 
 // formatFromContentType maps a request Content-Type onto an aggrule.Format.
 // The media-type parameter (e.g. "; charset=utf-8") is ignored.
