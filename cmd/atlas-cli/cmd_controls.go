@@ -381,7 +381,7 @@ func bundlePathsAndSkipped(path string) (bundles []string, skipped int, err erro
 		if _, err := os.Stat(filepath.Join(p, "control.yaml")); err == nil {
 			bundles = append(bundles, p)
 		} else if !strings.HasPrefix(e.Name(), ".") {
-			// Hidden directories (.git, .cache) are not bundle candidates.
+			// Hidden directories without a control.yaml (.git, .cache) are not counted as skipped.
 			skipped++
 		}
 	}
