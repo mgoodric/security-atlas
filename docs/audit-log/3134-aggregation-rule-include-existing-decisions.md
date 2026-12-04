@@ -55,6 +55,7 @@ The meta-risk keeps a null `org_unit_id`. Reading the code:
 
 Revisit with a rollup decision (does a meta-risk count in its parent unit's
 rollup, and is it excluded from FAIR exposure?). No ticket filed: the owner of
-that decision is the risk-hierarchy work, and the reporter's need (a unit on
-the meta-risk) can be met with `PATCH /v1/risks/{id}` placement, which the
-placement rule already checks.
+that decision is the risk-hierarchy work. The reporter's need (a unit on the
+meta-risk) may be met with `PATCH /v1/risks/{id}` placement: `placement.go`
+has no refusal for rule-generated risks, but that was read, not run, so it is
+unverified.

@@ -30,7 +30,7 @@ func TestEngine_IncludeExisting_3134(t *testing.T) {
 	seedRisk(t, admin, tenant, "imp2", 4, 3, []string{"ownership"}, &team1, old)
 	seedRisk(t, admin, tenant, "imp3", 3, 3, []string{"ownership"}, &team2, old)
 
-	rule := createAndActivate(t, store, ctx, makeRule("ownership-cross-team", "ownership", 3, 2, 90, "max"))
+	createAndActivate(t, store, ctx, makeRule("ownership-cross-team", "ownership", 3, 2, 90, "max"))
 
 	// The reporter's repro: default evaluate is no_match with zero risks.
 	evals, err := store.Evaluate(ctx, nil)
@@ -79,7 +79,6 @@ func TestEngine_IncludeExisting_3134(t *testing.T) {
 	if n := metaRiskCount(t, admin, tenant); n != 1 {
 		t.Fatalf("meta-risks after default: %d, want 1", n)
 	}
-	_ = rule
 }
 
 func TestActivateWith_IncludeExisting_3134(t *testing.T) {
