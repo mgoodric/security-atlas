@@ -45,10 +45,10 @@ run_case() {
     set +e
     if [ "$2" = "-" ]; then
         out="$(env -u SOC2_CROSSWALK PATH="$tmp/bin:$PATH" CALLS="$CALLS" CROSSWALKS_DIR="$tmp/cw" PSQL_URL=x \
-            sh -c '. "$1"; log() { echo "$*"; }; in_container() { return 1; }; import_soc2_crosswalk' _ "$HELPER" 2>&1)"
+            sh -c 'set -eu; . "$1"; log() { echo "$*"; }; in_container() { return 1; }; import_soc2_crosswalk' _ "$HELPER" 2>&1)"
     else
         out="$(SOC2_CROSSWALK="$2" PATH="$tmp/bin:$PATH" CALLS="$CALLS" CROSSWALKS_DIR="$tmp/cw" PSQL_URL=x \
-            sh -c '. "$1"; log() { echo "$*"; }; in_container() { return 1; }; import_soc2_crosswalk' _ "$HELPER" 2>&1)"
+            sh -c 'set -eu; . "$1"; log() { echo "$*"; }; in_container() { return 1; }; import_soc2_crosswalk' _ "$HELPER" 2>&1)"
     fi
     rc=$?
     set -e
@@ -61,6 +61,7 @@ run_case default -
 
 # empty string behaves as unset
 run_case empty ""
+[ "$rc" = 0 ] || bad "empty exits 0; got rc=$rc"
 [ "$calls" = "atlas-cli catalog import-crosswalk $tmp/cw/soc2-tsc-2017.yaml" ] && ok || bad "empty imports bundled file; got $calls"
 
 # BYO path: that file, not the bundled one
@@ -77,6 +78,28 @@ case "$out" in *"soc2-tsc-2017.yaml"*) bad "hint must not list the bundled SOC 2
 # missing BYO file fails closed, imports nothing
 run_case missing "$tmp/nope.yaml"
 [ "$rc" != 0 ] && [ -z "$calls" ] && ok || bad "missing file must fail with no import; got rc=$rc calls=$calls"
+
+case "$out" in *"'none'"*) ok ;; *) bad "missing-file error names none; got $out" ;; esac
+
+# a path containing a space is passed as one argument
+mkdir -p "$tmp/with space"
+: >"$tmp/with space/own.yaml"
+run_case space "$tmp/with space/own.yaml"
+[ "$rc" = 0 ] && [ "$calls" = "atlas-cli catalog import-crosswalk $tmp/with space/own.yaml" ] && ok || bad "space path imported intact; got rc=$rc calls=$calls"
+
+# a directory is "not a regular file", not "not found"
+run_case dir "$tmp/cw"
+[ "$rc" != 0 ] && [ -z "$calls" ] && ok || bad "directory must fail with no import; got rc=$rc calls=$calls"
+case "$out" in *"not a regular file"*) ok ;; *) bad "directory error says not a regular file; got $out" ;; esac
+
+# an unreadable file gets its own message (skipped when running as root)
+if [ "$(id -u)" != 0 ]; then
+    : >"$tmp/unreadable.yaml"
+    chmod 000 "$tmp/unreadable.yaml"
+    run_case unreadable "$tmp/unreadable.yaml"
+    [ "$rc" != 0 ] && [ -z "$calls" ] && ok || bad "unreadable file must fail with no import; got rc=$rc calls=$calls"
+    case "$out" in *"not readable"*) ok ;; *) bad "unreadable error says not readable; got $out" ;; esac
+fi
 
 # bootstrap.sh wiring: sources the helper, and converge still excludes the bundled name
 grep -q 'import_soc2_crosswalk' "$BOOT" && ok || bad "bootstrap.sh calls import_soc2_crosswalk"

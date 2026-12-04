@@ -260,7 +260,9 @@ is still imported, so the choice stays explicit (decision:
 `docs/audit-log/3125-soc2-crosswalk-switch-decisions.md`). A missing file
 named by `SOC2_CROSSWALK` stops the bootstrap with an error. Whatever you
 choose, the bootstrap never re-imports the bundled SOC 2 file over it on a
-later boot.
+later boot, as long as `SOC2_CROSSWALK` stays set. Changing it after the
+first boot does not remove edges already written (a framework version is
+frozen, #1768); it only changes what the next boot imports.
 
 Then, **before the first `just self-host-up`**:
 

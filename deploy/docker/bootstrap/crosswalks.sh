@@ -26,8 +26,16 @@ import_soc2_crosswalk() {
     if [ "$_soc2_src" = "none" ]; then
         log "SOC2_CROSSWALK=none: importing no SOC 2 crosswalk"
     else
-        if [ ! -f "$_soc2_src" ]; then
+        if [ ! -e "$_soc2_src" ]; then
             log "ERROR: SOC2_CROSSWALK file not found: $_soc2_src (set it to a crosswalk file, or to 'none' to skip)"
+            return 1
+        fi
+        if [ ! -f "$_soc2_src" ]; then
+            log "ERROR: SOC2_CROSSWALK is not a regular file: $_soc2_src (set it to a crosswalk file, or to 'none' to skip)"
+            return 1
+        fi
+        if [ ! -r "$_soc2_src" ]; then
+            log "ERROR: SOC2_CROSSWALK file is not readable: $_soc2_src"
             return 1
         fi
         log "importing SOC 2 crosswalk from $_soc2_src ..."

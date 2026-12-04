@@ -15,7 +15,7 @@
 #   1. wait for Postgres to accept connections
 #   2. seed: default tenant + builtin scope dimension + default scope cell
 #      + default local user (argon2id password hash)
-#   3. import the SCF catalog + the bundled SOC 2 crosswalk, and re-import
+#   3. import the SCF catalog + the bundled SOC 2 crosswalk (or SOC2_CROSSWALK), and re-import
 #      every other bundled crosswalk already imported (#2014)
 #   4. wait for the atlas server's /health to return 200
 #   5. ensure an OAuth client + upload the 65 stock control bundles
