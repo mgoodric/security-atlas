@@ -18,13 +18,13 @@ import (
 )
 
 func TestIdempotencyWindowMatchesAppliedSweepPolicy(t *testing.T) {
-	admin := dbtest.NewMigratePool(t)
+	pool := dbtest.NewAppPool(t) // pg_policies is readable by any role
 	ctx := context.Background()
 
 	var qual string
-	if err := admin.QueryRow(ctx, `
+	if err := pool.QueryRow(ctx, `
 		SELECT qual FROM pg_policies
-		WHERE schemaname = current_schema()
+		WHERE schemaname = 'public'
 		  AND tablename = 'exception_idempotency_keys'
 		  AND policyname = 'tenant_delete'`).Scan(&qual); err != nil {
 		t.Fatalf("read applied tenant_delete policy: %v", err)
@@ -37,7 +37,7 @@ func TestIdempotencyWindowMatchesAppliedSweepPolicy(t *testing.T) {
 	}
 	// Let Postgres convert the literal to seconds rather than parsing it here.
 	var policySeconds float64
-	if err := admin.QueryRow(ctx, `SELECT extract(epoch FROM $1::interval)::float8`, m[1]).Scan(&policySeconds); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT extract(epoch FROM $1::interval)::float8`, m[1]).Scan(&policySeconds); err != nil {
 		t.Fatalf("convert policy interval %q: %v", m[1], err)
 	}
 	if want := exception.IdempotencyWindow.Seconds(); policySeconds != want {

@@ -35,6 +35,6 @@ func TestIdempotencySweepPolicyMatchesIdempotencyWindow(t *testing.T) {
 		t.Fatalf("parse hours %q: %v", m[1], err)
 	}
 	if got := time.Duration(hours) * time.Hour; got != IdempotencyWindow {
-		t.Fatalf("sweep policy interval is %v, IdempotencyWindow is %v; change both together", got, IdempotencyWindow)
+		t.Fatalf("sweep policy interval in %s is %v, IdempotencyWindow is %v; change both together", path, got, IdempotencyWindow)
 	}
 }
