@@ -45,8 +45,8 @@ type IssueRequest struct {
 	// Role labels for an unbound key (api_keys.owner_roles, #3162). Only the
 	// five canonical roles (admin, grc_engineer, control_owner, auditor,
 	// viewer) derive anything; free text grants nothing. Empty = a bare key.
-	// The caller must hold each canonical role live, as on the HTTP twin
-	// POST /v1/admin/credentials.
+	// The same mint guard as the HTTP twin POST /v1/admin/credentials applies.
+	// Admin credentials, the only callers admitted here, always pass it.
 	OwnerRoles    []string `protobuf:"bytes,5,rep,name=owner_roles,json=ownerRoles,proto3" json:"owner_roles,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

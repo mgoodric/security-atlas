@@ -94,7 +94,7 @@ func newCredentialsIssueCmd() *cobra.Command {
 	cmd.Flags().StringVar(&f.scope, "scope", "", "scope predicate (JSON string)")
 	cmd.Flags().StringVar(&f.kinds, "kinds", "", "comma-separated evidence_kind identifiers (empty = all)")
 	cmd.Flags().StringSliceVar(&f.ownerRoles, "owner-roles", nil,
-		"role labels the key holds, comma-separated or repeated: "+strings.Join(canonicalOwnerRoles, ", ")+" (default: none, a bare key holds grc_engineer)")
+		"role labels the key holds, comma-separated or repeated: "+roleList()+" (default: none, a bare key holds grc_engineer)")
 	cmd.Flags().StringVar(&f.ttl, "ttl", "0", "time-to-live (e.g., 24h, 30d; 0 or 0d = no expiry). With --reset-bootstrap: 0 = the server default of 24h, at most 168h")
 	// Slice 073 — recovery flags. --reset-bootstrap is the discoverable
 	// flag; --force is the foot-gun gate. See docs/issues/073-*.md AC-8.
@@ -107,32 +107,31 @@ func newCredentialsIssueCmd() *cobra.Command {
 	return cmd
 }
 
-// canonicalOwnerRoles are the only owner_roles labels that derive a role on
-// an unbound key since v2.0.0 (#2596); free text grants nothing, so the CLI
-// refuses it rather than minting a key that quietly holds nothing (#3162).
-var canonicalOwnerRoles = []string{
-	string(authz.RoleAdmin),
-	string(authz.RoleGRCEngineer),
-	string(authz.RoleControlOwner),
-	string(authz.RoleAuditor),
-	string(authz.RoleViewer),
+// roleList is the canonical role names, comma-joined, for help and errors.
+func roleList() string {
+	names := make([]string, 0, 5)
+	for _, r := range authz.CanonicalRoles() {
+		names = append(names, string(r))
+	}
+	return strings.Join(names, ", ")
 }
 
 // parseOwnerRoles validates --owner-roles. set is whether the flag was
 // given: a flag given with no value, or with an empty element ("viewer,"),
-// is an error, not a bare key. A name outside the canonical five is
+// is an error, not a bare key. Free text derives no role since v2.0.0
+// (#2596), so a name outside the canonical five is
 // refused with the list of valid ones.
 func parseOwnerRoles(roles []string, set bool) ([]string, error) {
 	if !set {
 		return nil, nil
 	}
 	if len(roles) == 0 {
-		return nil, fmt.Errorf("--owner-roles is empty; name at least one of: %s", strings.Join(canonicalOwnerRoles, ", "))
+		return nil, fmt.Errorf("--owner-roles is empty; name at least one of: %s", roleList())
 	}
 	out := make([]string, 0, len(roles))
 	for _, r := range roles {
-		if !slices.Contains(canonicalOwnerRoles, r) {
-			return nil, fmt.Errorf("--owner-roles %q is not a role; use one of: %s", r, strings.Join(canonicalOwnerRoles, ", "))
+		if !authz.IsCanonical(authz.Role(r)) {
+			return nil, fmt.Errorf("--owner-roles %q is not a role; use one of: %s", r, roleList())
 		}
 		if !slices.Contains(out, r) {
 			out = append(out, r)
