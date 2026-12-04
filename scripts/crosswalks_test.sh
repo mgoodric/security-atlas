@@ -26,6 +26,9 @@ mkdir -p "$tmp/bin" "$tmp/cw"
 cat >"$tmp/bin/atlas-cli" <<'EOF'
 #!/bin/sh
 echo "atlas-cli $*" >>"$CALLS"
+# one line per call, each argument followed by "|": a path with a space split
+# into two words shows up as two fields.
+{ printf 'argv:'; printf '%s|' "$@"; echo; } >>"$CALLS.argv"
 EOF
 cat >"$tmp/bin/psql" <<'EOF'
 #!/bin/sh
@@ -42,6 +45,7 @@ bad() { fail=$((fail + 1)); echo "FAIL: $1" >&2; }
 run_case() {
     CALLS="$tmp/calls.$1"
     : >"$CALLS"
+    : >"$CALLS.argv"
     set +e
     if [ "$2" = "-" ]; then
         out="$(env -u SOC2_CROSSWALK PATH="$tmp/bin:$PATH" CALLS="$CALLS" CROSSWALKS_DIR="$tmp/cw" PSQL_URL=x \
@@ -86,6 +90,7 @@ mkdir -p "$tmp/with space"
 : >"$tmp/with space/own.yaml"
 run_case space "$tmp/with space/own.yaml"
 [ "$rc" = 0 ] && [ "$calls" = "atlas-cli catalog import-crosswalk $tmp/with space/own.yaml" ] && ok || bad "space path imported intact; got rc=$rc calls=$calls"
+[ "$(cat "$CALLS.argv")" = "argv:catalog|import-crosswalk|$tmp/with space/own.yaml|" ] && ok || bad "space path is one argument; got $(cat "$CALLS.argv")"
 
 # a directory is "not a regular file", not "not found"
 run_case dir "$tmp/cw"

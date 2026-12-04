@@ -240,11 +240,10 @@ without one. A re-import that gives a different value from the stored one
 is refused.
 
 **`SOC2_CROSSWALK`** (#3125). The bundled SOC 2 crosswalk is
-agent-drafted (`community_draft`) and claims `soc2:2017`. An imported
-framework version is frozen (#1768), so if you want a different one (say,
-the SCF Council's own mappings for your release), say so before the first
-boot: the bootstrap would otherwise import the bundled edges first and you
-could not replace them.
+agent-drafted (`community_draft`) and claims `soc2:2017`. If you want a
+different one (say, the SCF Council's own mappings for your release), say
+so before the first boot: the bootstrap would otherwise import the bundled
+edges first, and a later import does not take them back (below).
 
 - Unset or empty: the bundled file, as before.
 - A path (inside the container, like the others): that file is imported
@@ -260,9 +259,15 @@ is still imported, so the choice stays explicit (decision:
 `docs/audit-log/3125-soc2-crosswalk-switch-decisions.md`). A missing file
 named by `SOC2_CROSSWALK` stops the bootstrap with an error. Whatever you
 choose, the bootstrap never re-imports the bundled SOC 2 file over it on a
-later boot, as long as `SOC2_CROSSWALK` stays set. Changing it after the
-first boot does not remove edges already written (a framework version is
-frozen, #1768); it only changes what the next boot imports.
+later boot, as long as `SOC2_CROSSWALK` stays set.
+
+Changing it after the first boot doesn't take back what earlier boots
+imported. An import retires only the edges its own file wrote, matched by
+file name (#1971). So a differently named file updates the `soc2` edges it
+shares with the earlier file and adds its own, and the earlier file's other
+edges stay. A file named `soc2-tsc-2017.yaml` counts as the bundled one.
+A different `version:` creates a new framework version and demotes the old
+one to legacy.
 
 Then, **before the first `just self-host-up`**:
 

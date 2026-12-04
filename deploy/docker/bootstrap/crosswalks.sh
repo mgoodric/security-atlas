@@ -8,9 +8,12 @@
 #   unset / empty   the bundled $CROSSWALKS_DIR/soc2-tsc-2017.yaml (default)
 #   <path>          that file, in place of the bundled one
 #   none            import no SOC 2 crosswalk
-# A framework version is frozen once imported (#1768), so the choice has to
-# be made before the first boot; a later boot cannot replace edges already
-# written.
+# Choose before the first boot: a later change does not take back what earlier
+# boots imported. An import retires only the edges its own file wrote, matched
+# by file name (#1971; ownsEdge in internal/api/soc2import/import.go, the
+# Source set in loader.go), so a differently named file updates the edges it
+# shares with the earlier one and adds its own, and the earlier file's other
+# edges stay. A file named soc2-tsc-2017.yaml counts as the bundled one.
 #
 # Callers set: CROSSWALKS_DIR PSQL_URL COMPOSE_ARGS BOOTSTRAP_SERVICE and the
 # functions log, in_container.
@@ -35,7 +38,7 @@ import_soc2_crosswalk() {
             return 1
         fi
         if [ ! -r "$_soc2_src" ]; then
-            log "ERROR: SOC2_CROSSWALK file is not readable: $_soc2_src"
+            log "ERROR: SOC2_CROSSWALK file is not readable: $_soc2_src (set it to a crosswalk file, or to 'none' to skip)"
             return 1
         fi
         log "importing SOC 2 crosswalk from $_soc2_src ..."
