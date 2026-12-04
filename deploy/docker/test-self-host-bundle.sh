@@ -890,6 +890,28 @@ USERS_AFTER="$(db_count 'SELECT count(*) FROM users')"
 [ "${USERS_AFTER}" = "${USERS_BEFORE}" ]       || fail "users changed on re-run: ${USERS_BEFORE} -> ${USERS_AFTER}"
 log "atlas-bootstrap re-run exited 0 with identical row counts (idempotent)"
 
+# security-atlas#3145: CONTROLS_DIR pointing at a non-existent directory is the
+# documented "seed none" setup (docs/SELF_HOSTING.md, .env.example). Bootstrap
+# must log it and carry on to the later phases, not abort under `set -eu`.
+log "re-running atlas-bootstrap with a non-existent CONTROLS_DIR (seed-none check)"
+set +e
+SEEDNONE_OUT="$("${COMPOSE[@]}" run --rm -e CONTROLS_DIR=/nonexistent-controls atlas-bootstrap 2>&1)"
+SEEDNONE_RC=$?
+set -e
+printf '%s\n' "${SEEDNONE_OUT}"
+[ "${SEEDNONE_RC}" = "0" ] || fail "atlas-bootstrap with a non-existent CONTROLS_DIR exited ${SEEDNONE_RC}, want 0"
+case "${SEEDNONE_OUT}" in
+    *"seeding none"*) ;;
+    *) fail "atlas-bootstrap with a non-existent CONTROLS_DIR did not log 'seeding none'" ;;
+esac
+case "${SEEDNONE_OUT}" in
+    *"bootstrap complete"*) ;;
+    *) fail "atlas-bootstrap with a non-existent CONTROLS_DIR did not reach 'bootstrap complete'" ;;
+esac
+[ "$(db_count 'SELECT count(*) FROM controls')" = "${CONTROLS_BEFORE}" ] \
+    || fail "controls changed on the seed-none re-run"
+log "atlas-bootstrap with a non-existent CONTROLS_DIR seeded none and completed"
+
 # ---------------------------------------------------------------------
 # Slice 473 — AC-7: REPRODUCE THE MIGRATE-ON-UPGRADE INCIDENT.
 #
