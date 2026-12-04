@@ -50,7 +50,10 @@ Two things to do before you migrate:
    migrations abort on legacy data or on a role that cannot see every tenant;
    [`scripts/precheck-v2-aborting-migrations.sql`](https://github.com/mgoodric/security-atlas/blob/main/scripts/precheck-v2-aborting-migrations.sql)
    runs the data checks for three of them and reports the role check for the
-   fourth. The `dry-run-*`
+   fourth. With that role row false, the upgrade most likely fails
+   earlier, at `20260923000000_risk_categories` (its seed and back-fill
+   run under FORCE RLS), with a less specific error (not run). The
+   `dry-run-*`
    scripts size behavior changes and do not check the abort conditions.
 2. Stop the old server before you migrate, and do not freeze an audit
    period between the migrate step and the new server coming up.
@@ -253,12 +256,12 @@ Down migrations are never run automatically.
 
 Each pre-checks, deletes nothing and raises. Repair the data, then re-run.
 
-| Migration                                     | Aborts when                                                                                                                                                                                                                                                                                                               |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `20260808000000_sample_evidence_tenant_fk`    | `cross-tenant evidence links exist: sample_evidence=%, sample_annotations=%`                                                                                                                                                                                                                                              |
-| `20261271000000_group_mapping_idp_config_fk`  | group-role mappings whose `idp_config_id` is missing or in another tenant                                                                                                                                                                                                                                                 |
-| `20261283000000_user_roles_canonical_user_id` | `user_roles` rows with a non-canonical uuid; fix per [`docs/runbooks/user-roles-canonical-user-id.md`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/docs/runbooks/user-roles-canonical-user-id.md)                                                                                                              |
-| `20261125000000_drop_risk_category_enum`      | the migrate role is not a superuser or `BYPASSRLS` (check row 0 of the pre-check). Its data check, a risk whose `category_id` slug disagrees with its enum `category`, cannot fail on a v1.x database: `20260923000000_risk_categories` creates `category_id` and back-fills it from the enum earlier in the same upgrade |
+| Migration                                     | Aborts when                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `20260808000000_sample_evidence_tenant_fk`    | `cross-tenant evidence links exist: sample_evidence=%, sample_annotations=%`                                                                                                                                                                                                                                                                                                                                                                            |
+| `20261271000000_group_mapping_idp_config_fk`  | group-role mappings whose `idp_config_id` is missing or in another tenant                                                                                                                                                                                                                                                                                                                                                                               |
+| `20261283000000_user_roles_canonical_user_id` | `user_roles` rows with a non-canonical uuid; fix per [`docs/runbooks/user-roles-canonical-user-id.md`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/docs/runbooks/user-roles-canonical-user-id.md)                                                                                                                                                                                                                                            |
+| `20261125000000_drop_risk_category_enum`      | the migrate role is not a superuser or `BYPASSRLS` (check row 0 of the pre-check; with row 0 false the run most likely fails earlier, at `20260923000000_risk_categories`, with a less specific error, not run). Its data check, a risk whose `category_id` slug disagrees with its enum `category`, cannot fail on a v1.x database: `20260923000000_risk_categories` creates `category_id` and back-fills it from the enum earlier in the same upgrade |
 
 ### Rewrites existing rows
 

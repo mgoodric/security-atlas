@@ -23,6 +23,9 @@
 -- 20260923000000_risk_categories creates and back-fills them from the enum
 -- earlier in the same upgrade, so v1.x data cannot violate it. What can
 -- still stop 20261125000000 on a v1.x upgrade is its role check, row 0.
+-- With row 0 false the upgrade most likely fails earlier, at
+-- 20260923000000_risk_categories (its seed and back-fill run under FORCE
+-- RLS), with a less specific error (not run).
 
 BEGIN TRANSACTION READ ONLY;
 
