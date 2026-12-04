@@ -45,14 +45,25 @@ restoring the checkpoint if needed.
 
 Two things to do before you migrate:
 
-1. Run the read-only dry-run scripts listed in
+1. Run the read-only scripts listed in
    [Run these before you migrate](#run-these-before-you-migrate). Four
-   migrations abort on data they cannot map, and the dry runs find that
-   data first.
-2. Do not freeze an audit period between the migrate step and the server
-   coming up. Migrations `20261290000000_evidence_routed_kinds` and `20261304000000_evidence_routing_kind_cutover`
-   add routing cut-over tables, and periods frozen before the cut-over keep
-   reading the old control set.
+   migrations abort on legacy data; [`scripts/precheck-v2-aborting-migrations.sql`](https://github.com/mgoodric/security-atlas/blob/main/scripts/precheck-v2-aborting-migrations.sql)
+   runs each one's own check and reports a count for it. The `dry-run-*`
+   scripts size behavior changes and do not check the abort conditions.
+2. Stop the old server before you migrate, and do not freeze an audit
+   period between the migrate step and the new server coming up.
+   `20261290000000_evidence_routed_kinds` records the instant it applied as
+   a global cut-over. An audit period frozen (or a sample population
+   created or frozen) **before** that instant keeps reading exactly the
+   evidence it read before routing existed: control-free records of a
+   routed kind are excluded (`routed.KindsAsOf` in
+   [`internal/evidence/routed/routed.go`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/internal/evidence/routed/routed.go)).
+   `20261304000000_evidence_routing_kind_cutover` does the same per kind.
+   Under Compose the risk is an **old binary running against the migrated
+   schema**: a freeze it records lands after the cut-over but was made by
+   code that predates routing. Migration `20261311000000` also makes an
+   older binary's freeze fail (`audit period % is frozen without a recorded
+control set`), so roll the binary and the schema together.
 
 ---
 
@@ -92,8 +103,9 @@ The refusal on upload reads:
 An unknown label is a 404 (`unknown SCF release`), as is a code that is not
 in that release.
 
-No tool bulk-adds `scf_release` to existing control.yaml files; that is a
-manual edit (not found in the source).
+No tool bulk-adds `scf_release` to existing control.yaml files (none found
+in the source); that is a manual edit until
+[#3160](https://github.com/mgoodric/security-atlas/issues/3160) lands.
 
 <!-- prettier-ignore-start -->
 !!! warning "Adding the pin to one of your own controls supersedes it"
@@ -106,7 +118,8 @@ manual edit (not found in the source).
     old id (owners, evidence, evaluations, exceptions, risk links,
     walkthroughs) stay on the superseded row
     ([`docs/audit-log/1908-control-description-in-place-decisions.md`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/docs/audit-log/1908-control-description-in-place-decisions.md)).
-    **Unverified:** no mechanism that carries them across was found in the source.
+    No mechanism that carries them across was found in the source;
+    [#3161](https://github.com/mgoodric/security-atlas/issues/3161) tracks adding one.
     Stored controls without `scf_release` keep working, because only
     upload enforces the field, so you do not have to retrofit pins until
     you next re-upload a bundle.
@@ -157,7 +170,7 @@ becomes legacy (`deploy/docker/bootstrap/bootstrap.sh`). Then:
    `freshness_class` moved from `monthly` to `annual` (`changelog.d/2891.fixed.md`).
    On the first boot each is superseded by a new version. Owners, evidence,
    exceptions and risk links stay with the old version and you move them by
-   hand. Those changelog entries name no other superseded stock control; the
+   hand until [#3161](https://github.com/mgoodric/security-atlas/issues/3161) lands. Those changelog entries name no other superseded stock control; the
    list was not re-derived by diffing all 65 bundles (**unverified**).
 2. Unpinned controls move to the current release's anchor only if the same
    code has the same title (`SameCodeAndTitle`). The rest stay on their old
@@ -199,18 +212,31 @@ The trigger does not scan existing rows.
 
 ## Run these before you migrate
 
-Each script is read-only and counts the rows the matching change affects.
+Every script here is read-only (`BEGIN TRANSACTION READ ONLY`) and takes no flags. Run each as
+the migrate/owner role, which bypasses RLS:
 
-| Script                                                                                                                                                              | Tells you                                                          |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| [`scripts/dry-run-2401-roleless-users.sql`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/scripts/dry-run-2401-roleless-users.sql)                         | Users with no `user_roles` row, who get 403 on every tenant route  |
-| [`scripts/dry-run-2381-roles.sql`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/scripts/dry-run-2381-roles.sql)                                           | Viewer and auditor sessions that lose evidence writes              |
-| [`scripts/dry-run-2402-key-roles.sql`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/scripts/dry-run-2402-key-roles.sql)                                   | API keys whose label-derived role changes                          |
-| [`scripts/dry-run-2431-bound-key-ceiling.sql`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/scripts/dry-run-2431-bound-key-ceiling.sql)                   | User-bound keys (typically connector keys) that lose evidence push |
-| [`scripts/dry-run-2490-risk-score-numbers.sql`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/scripts/dry-run-2490-risk-score-numbers.sql)                 | Stored risks whose score is not a JSON number                      |
-| [`scripts/dry-run-2524-policy-audiences.sql`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/scripts/dry-run-2524-policy-audiences.sql)                     | Policy audiences the migration rewrites to `everyone`              |
-| [`scripts/owner-link-dry-run.sql`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/scripts/owner-link-dry-run.sql)                                           | Risk and vendor owners that will be linked to a user               |
-| [`scripts/dry-run-2240-overlay-requirement-tenant.sql`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/scripts/dry-run-2240-overlay-requirement-tenant.sql) | Cross-tenant overlay edges (the new guard checks new writes only)  |
+```bash
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/<script>.sql
+```
+
+Under `atlas_app` the counts see only the current tenant, or none, and read
+low without saying so. The pre-check script reports whether your role
+qualifies on its first row. Fetch the scripts from the v2.0.0 tag; the
+pre-check is new in this guide and lives on `main`.
+
+| Script                                                                                                                                                              | Tells you                                                                                                                                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`scripts/precheck-v2-aborting-migrations.sql`](https://github.com/mgoodric/security-atlas/blob/main/scripts/precheck-v2-aborting-migrations.sql)                   | **Counts the data that makes four migrations abort** (must all be 0): cross-tenant sample evidence links, dangling group-mapping `idp_config_id`, non-canonical `user_roles.user_id`, risk category slug mismatch |
+| [`scripts/dry-run-2239-roles.sql`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/scripts/dry-run-2239-roles.sql)                                           | Whose effective roles change once JWT sessions derive roles from `user_roles` (#2239), counted per tenant and role set                                                                                            |
+| [`scripts/dry-run-2450-vendor-owner-audit.sql`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/scripts/dry-run-2450-vendor-owner-audit.sql)                 | Vendor owner changes that move from `me_audit_log` into `vendor_audit_log` (#2450)                                                                                                                                |
+| [`scripts/dry-run-2401-roleless-users.sql`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/scripts/dry-run-2401-roleless-users.sql)                         | Users with no `user_roles` row, who get 403 on every tenant route                                                                                                                                                 |
+| [`scripts/dry-run-2381-roles.sql`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/scripts/dry-run-2381-roles.sql)                                           | Viewer and auditor sessions that lose evidence writes                                                                                                                                                             |
+| [`scripts/dry-run-2402-key-roles.sql`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/scripts/dry-run-2402-key-roles.sql)                                   | API keys whose label-derived role changes                                                                                                                                                                         |
+| [`scripts/dry-run-2431-bound-key-ceiling.sql`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/scripts/dry-run-2431-bound-key-ceiling.sql)                   | User-bound keys (typically connector keys) that lose evidence push                                                                                                                                                |
+| [`scripts/dry-run-2490-risk-score-numbers.sql`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/scripts/dry-run-2490-risk-score-numbers.sql)                 | Stored risks whose score is not a JSON number                                                                                                                                                                     |
+| [`scripts/dry-run-2524-policy-audiences.sql`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/scripts/dry-run-2524-policy-audiences.sql)                     | Policy audiences the migration rewrites to `everyone`                                                                                                                                                             |
+| [`scripts/owner-link-dry-run.sql`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/scripts/owner-link-dry-run.sql)                                           | Risk and vendor owners that will be linked to a user                                                                                                                                                              |
+| [`scripts/dry-run-2240-overlay-requirement-tenant.sql`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/scripts/dry-run-2240-overlay-requirement-tenant.sql) | Cross-tenant overlay edges (the new guard checks new writes only)                                                                                                                                                 |
 
 ---
 
@@ -271,8 +297,10 @@ PostgreSQL 15 even though `CONTRIBUTING.md` says 16+.
 ### Free-text role labels derive nothing (breaking, #2596)
 
 For an **unbound API key, a `client_credentials` token or a legacy
-credential**, the `owner_roles` label is the grant. In v1.21.0 any
-non-empty label that was not viewer/auditor-only became `control_owner`. In
+credential**, the `owner_roles` label is the grant. In v1.21.0 **any
+non-empty label became `control_owner`**, with no viewer or auditor exception
+(`case len(cred.OwnerRoles) > 0` in `derivedRolesFor`,
+[`internal/authz/input.go:135` at v1.21.0](https://github.com/mgoodric/security-atlas/blob/v1.21.0/internal/authz/input.go#L135)). In
 v2 only the canonical names `admin`, `grc_engineer`, `control_owner`,
 `auditor` and `viewer` count, and free text is dropped
 (`labelRoles` and `derivedRolesFor` in
@@ -287,6 +315,7 @@ decision log
 | Unbound key or token, free-text label only | `control_owner`    | no role; the normal 403                      |
 | Same, free text plus a canonical name      | `control_owner`    | only the canonical part                      |
 | Same, label `grc_engineer` or `admin`      | `control_owner`    | `grc_engineer` or `admin` (widens)           |
+| Unbound key, label `viewer` or `auditor`   | `control_owner`    | only `viewer` or `auditor` (narrows)         |
 | No label at all                            | `grc_engineer`     | `grc_engineer` (kept for connector push)     |
 | Key bound to a user                        | owner's live roles | label is a ceiling on the owner's live roles |
 
@@ -295,7 +324,8 @@ credential, mint a replacement with a canonical role through
 `POST /v1/admin/credentials` and `owner_roles: ["control_owner"]` (or
 whichever role it needs); `owner_roles` is settable only on the HTTP route
 ([`internal/api/admincreds/http.go`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/internal/api/admincreds/http.go)),
-so `atlas-cli credentials issue` yields a bare key. A tenant admin cannot
+so `atlas-cli credentials issue` yields a bare key until
+[#3162](https://github.com/mgoodric/security-atlas/issues/3162) adds the flag. A tenant admin cannot
 mint an `is_admin` or `is_approver` key, and must hold every role it
 labels. The exact 403 body for a denied route was not traced (**unverified**).
 
@@ -343,7 +373,9 @@ go install github.com/oasdiff/oasdiff@latest       # 1.42.0 when run
 oasdiff summary   old.yaml new.yaml
 oasdiff breaking  old.yaml new.yaml --format text
 oasdiff changelog old.yaml new.yaml --format text
-# proto: extract each tag's proto/ tree, then compare (default FILE rules)
+# proto: extract each tag's proto/ tree, then compare. buf's default FILE
+# rules apply, which match this repo's.
+mkdir -p old-proto new-proto
 git archive v1.21.0 proto | tar -x -C old-proto
 git archive v2.0.0  proto | tar -x -C new-proto
 (cd new-proto/proto && buf breaking . --against ../../old-proto/proto)
@@ -407,7 +439,7 @@ The methodology schema runs first, then the number check
 - Aggregation-rule and overlay writes with no credential id: 401 `credential missing`; they were recorded as actor `system` (`changelog.d/2375.fixed.md`).
 - Admin: removing the last tenant admin refused; `super_admin` as a mapped role 400; `POST /v1/admin/credentials` accepts new `purpose: "policy-sync"`, and such keys are refused on every other route (`changelog.d/2849.added.md`, `changelog.d/2503-4.changed.md`, `changelog.d/2643.fixed.md`).
 - `POST /v1/admin/install/reset-bootstrap`: the required client-supplied `token` is dropped; the server mints the recovery key and returns it. Needs `super_admin` (an admin credential suffices only on a single-tenant install). `oasdiff` flags a "required body added"; the endpoint already existed, so that is an artifact ([`internal/api/install_reset.go`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/internal/api/install_reset.go)).
-- Sign-in with an unusable saved IdP config returns a generic 503. An IdP issuer in a private address range is refused unless `ATLAS_OIDC_ALLOW_PRIVATE_ISSUERS=true`. Webhook and Slack delivery to a receiver that redirects (3xx) fails (`changelog.d/2609-3.security.md`, `changelog.d/2034.security.md`, `changelog.d/2304.security.md`; changelog only).
+- Sign-in with an unusable saved IdP config returns a generic 503. An IdP issuer in a private address range is refused unless `ATLAS_OIDC_ALLOW_PRIVATE_ISSUERS=true`. Webhook and Slack delivery to a receiver that redirects (3xx) fails (`changelog.d/2534.security.md` and `internal/auth/oidc/oidc.go` for the private-issuer opt-in; `changelog.d/2609-3.security.md`, `changelog.d/2034.security.md`, `changelog.d/2304.security.md` for the rest; changelog only).
 
 ### Response changes
 
@@ -458,7 +490,7 @@ across the upgrade.
 ## Checklist
 
 1. Take the checkpoint ([Upgrade](upgrade.md), step 2).
-2. Run the dry-run scripts and repair data the aborting migrations name.
+2. Run `precheck-v2-aborting-migrations.sql` and repair every non-zero count, then run the `dry-run-*` scripts to size the behavior changes.
 3. Re-mint unbound API keys and machine credentials whose `owner_roles` is free text.
 4. Assign a role to every user with none.
 5. Add `scf_release` to control bundles, crosswalks and importers before the next upload (`atlas-cli controls validate`).
