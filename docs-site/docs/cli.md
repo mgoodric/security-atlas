@@ -320,7 +320,9 @@ security-atlas-cli controls upload ./bundles
 `scf_release`. `upload` continues past a bundle that fails (local validation
 or the server), then prints `uploaded N, skipped N, failed N` and exits
 non-zero if any bundle failed; the error names each failed bundle. `skipped`
-counts non-hidden subdirectories with no `control.yaml`. A path that is itself
+counts non-hidden subdirectories with no `control.yaml`, and non-hidden broken
+symlinks, each also printed as `<path>: skipped: broken symlink`. A symlink to
+a bundle directory is followed and uploads as a bundle. A path that is itself
 a bundle (or a `.tar.gz`) uploads as a single bundle and prints no summary.
 
 ## features
