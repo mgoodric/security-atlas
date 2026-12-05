@@ -870,21 +870,42 @@ func operationID(r RouteSpec) string {
 
 // yamlSafe returns a YAML-safe rendering of s. The current generator
 // only needs to handle the Summary field (one-line ASCII strings); we
-// quote with double-quote-and-escape when the content contains a YAML
-// special character (colon followed by space, leading/trailing
-// whitespace, etc.). For the generator's current input set, none of
-// the summaries triggers quoting, so the format stays plain.
+// quote with double-quote-and-escape whenever a plain scalar would not
+// parse back to the same string (see needsYAMLQuoting).
 func yamlSafe(s string) string {
 	// Quote if the string starts with a YAML-special character or
 	// contains `: ` (the YAML key/value separator), which would
 	// otherwise be misparsed as nested keys.
-	if needsYAMLQuoting(s) {
-		// Double-quote + escape backslashes + double quotes.
-		escaped := strings.ReplaceAll(s, `\`, `\\`)
-		escaped = strings.ReplaceAll(escaped, `"`, `\"`)
-		return `"` + escaped + `"`
+	if !needsYAMLQuoting(s) {
+		return s
 	}
-	return s
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r == '"':
+			b.WriteString(`\"`)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+// yamlReservedScalars are plain scalars a YAML parser resolves to a
+// non-string (bool / null) under the 1.1 or 1.2 core schemas.
+var yamlReservedScalars = map[string]bool{
+	"true": true, "false": true, "null": true, "~": true,
+	"yes": true, "no": true, "on": true, "off": true, "y": true, "n": true,
 }
 
 // needsYAMLQuoting returns true when the string would be ambiguous
@@ -902,5 +923,20 @@ func needsYAMLQuoting(s string) bool {
 	case '-', '?', ':', ',', '[', ']', '{', '}', '#', '&', '*', '!', '|', '>', '\'', '"', '%', '@', '`':
 		return true
 	}
-	return strings.Contains(s, ": ")
+	// " #" (or tab + "#") starts a comment in a plain scalar and silently
+	// truncates the value; a trailing ":" reads as a mapping key.
+	if strings.Contains(s, ": ") || strings.HasSuffix(s, ":") ||
+		strings.Contains(s, " #") || strings.Contains(s, "\t#") {
+		return true
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	if yamlReservedScalars[strings.ToLower(s)] {
+		return true
+	}
+	// Number lookalikes (1, 1.5, 0x1f, 1e3, .inf, .nan, +1).
+	return (s[0] >= '0' && s[0] <= '9') || s[0] == '.' || s[0] == '+'
 }
