@@ -50,6 +50,12 @@ func TestParsedSchemaKeysAndEnumsAreStrings(t *testing.T) {
 			t.Errorf("property key %q parsed as %s, want !!str", k.Value, k.Tag)
 		}
 		keys = append(keys, k.Value)
+		// yaml.v3 reads on/no as strings (YAML 1.2), but js-yaml and
+		// PyYAML (1.1) read them as bools, so the tag alone does not
+		// prove the quoting. Assert the scalar is written quoted.
+		if (k.Value == "on" || k.Value == "null" || k.Value == "1") && !yamlQuoted(k) {
+			t.Errorf("property key %q is written plain; a YAML 1.1 parser would not read it as a string", k.Value)
+		}
 	}
 	if want := "on,null,1,a: b,a #b,mode"; strings.Join(keys, ",") != want {
 		t.Errorf("property keys round-tripped to %q, want %q", strings.Join(keys, ","), want)
@@ -69,9 +75,54 @@ func TestParsedSchemaKeysAndEnumsAreStrings(t *testing.T) {
 			t.Errorf("enum value %q parsed as %s, want !!str", v.Value, v.Tag)
 		}
 		got = append(got, v.Value)
+		if (v.Value == "on" || v.Value == "no") && !yamlQuoted(v) {
+			t.Errorf("enum value %q is written plain; a YAML 1.1 parser would read it as a bool", v.Value)
+		}
 	}
 	if strings.Join(got, "|") != strings.Join(enumVals, "|") {
 		t.Errorf("enum values round-tripped to %q, want %q", got, enumVals)
+	}
+}
+
+func yamlQuoted(n *yaml.Node) bool {
+	return n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle) != 0
+}
+
+// TestParsedRealSchemasKeysAndEnumsAreStrings walks the schemas Generate
+// writes for the real RouteSpecs and asserts every property key, required
+// name and enum item is a !!str.
+func TestParsedRealSchemasKeysAndEnumsAreStrings(t *testing.T) {
+	var out bytes.Buffer
+	if err := Generate(&out, RouteSpecs); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("generated spec is not valid YAML: %v", err)
+	}
+	schemas := yamlMapValue(yamlMapValue(doc.Content[0], "components"), "schemas")
+	if len(schemas.Content) == 0 {
+		t.Fatal("generated spec has no components.schemas")
+	}
+	for i := 0; i+1 < len(schemas.Content); i += 2 {
+		name, sch := schemas.Content[i].Value, schemas.Content[i+1]
+		props := yamlMapValue(sch, "properties")
+		for j := 0; j+1 < len(props.Content); j += 2 {
+			k, p := props.Content[j], props.Content[j+1]
+			if k.Tag != "!!str" {
+				t.Errorf("%s: property key %q parsed as %s", name, k.Value, k.Tag)
+			}
+			for _, e := range yamlMapValue(p, "enum").Content {
+				if e.Tag != "!!str" {
+					t.Errorf("%s.%s: enum value %q parsed as %s", name, k.Value, e.Value, e.Tag)
+				}
+			}
+		}
+		for _, r := range yamlMapValue(sch, "required").Content {
+			if r.Tag != "!!str" {
+				t.Errorf("%s: required name %q parsed as %s", name, r.Value, r.Tag)
+			}
+		}
 	}
 }
 
