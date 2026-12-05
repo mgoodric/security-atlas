@@ -111,7 +111,9 @@ sample_release_loaded() {
 #     sample's release. That command loads the file through the same
 #     loader import-crosswalk uses (yaml.v3, or the workbook reader for
 #     .xlsx), so bootstrap never parses YAML itself; any error, empty
-#     output or other value means no pin. `none` imports nothing.
+#     output or other value means no pin. `none` imports nothing. An older
+#     atlas-cli without the subcommand exits 0 and prints its help, which is
+#     not exactly the release, so the exact compare skips it.
 # Stock policies are not seeded by bootstrap.sh (no phase reads them; an
 # operator runs `atlas-cli policy seed-stock` afterwards), so they are not an
 # input here.

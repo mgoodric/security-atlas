@@ -165,12 +165,35 @@ sample_needed "$tmp/noctl" "$tmp/any.yaml" 0 "test-2026.3
 other
 "
 [ "$rc" != 0 ] && ok || bad "extra output lines skip the sample; rc=$rc"
+# an atlas-cli without the subcommand (an older image) prints its help and
+# exits 0: multi-line output that is not exactly the release, so it skips
+sample_needed "$tmp/noctl" "$tmp/any.yaml" 0 "security-atlas CLI
+
+Usage:
+  atlas-cli catalog [command]
+
+Available Commands:
+  import-crosswalk  import a framework crosswalk
+"
+[ "$rc" != 0 ] && ok || bad "an older atlas-cli printing help with exit 0 skips the sample; rc=$rc"
+sample_needed "$tmp/noctl" "$tmp/any.yaml" 0 "test-2026.3
+
+Usage:
+"
+[ "$rc" != 0 ] && ok || bad "the release followed by help text skips the sample; rc=$rc"
 sample_needed "$tmp/noctl" "$tmp/does-not-exist.yaml" 0 "test-2026.3
 "
 [ "$rc" != 0 ] && ok || bad "a missing file skips the sample without asking the command; rc=$rc"
 # stock controls still win over a skipped crosswalk
 sample_needed "$tmp/ctl" "$tmp/any.yaml" 1 ""
 [ "$rc" = 0 ] && ok || bad "stock controls pin even when the crosswalk does not; rc=$rc"
+
+# sample_release_name (#3126) reads the real bundled sample, not only the
+# stand-in above
+real_rel="$(SCF_SAMPLE="$ROOT/migrations/fixtures/scf-sample.json" sh -c 'set -eu; . "$1"; sample_release_name' _ "$HELPER")"
+[ "$real_rel" = "test-2026.3" ] && ok || bad "sample_release_name on migrations/fixtures/scf-sample.json = $real_rel; want test-2026.3"
+none_rel="$(SCF_SAMPLE="$tmp/does-not-exist.json" sh -c 'set -eu; . "$1"; sample_release_name' _ "$HELPER")"
+[ -z "$none_rel" ] && ok || bad "an unreadable sample gives no name; got $none_rel"
 
 # sample_release_loaded (#3126): keyed on the database, not on this boot
 sample_loaded() { # SAMPLE_COUNT -> rc

@@ -303,8 +303,11 @@ loads `test-2026.3` only if something it seeds pins to it:
   file with the same loader `import-crosswalk` uses, so a file the loader
   rejects, or reads differently than it looks (an unterminated or mismatched
   quote, a duplicate key, trailing text after the value, a value continued
-  onto the next line), does not count. Run it yourself to see what the
-  bootstrap sees.
+  onto the next line), does not count. A `.xlsx` workbook counts when its
+  `SCF <release>` sheet names `test-2026.3`. Run the command yourself to see
+  what the bootstrap sees. An image built before this command existed prints
+  its help text and exits 0; that is not exactly the release, so the
+  bootstrap skips the sample (rebuild the image to pick the command up).
 
 `SOC2_CROSSWALK=none`, and a file that declares your release, do not count.
 When neither applies, the bootstrap logs `not loading the bundled SCF sample`

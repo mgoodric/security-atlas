@@ -104,11 +104,52 @@ func TestCrosswalkRelease(t *testing.T) {
 	for _, tc := range skip {
 		t.Run("skip/"+tc.name, func(t *testing.T) {
 			out, err := runCrosswalkRelease(t, "cw.yaml", crosswalkWith(tc.release))
-			if err == nil && out == rel+"\n" {
+			if out == rel+"\n" {
 				t.Fatalf("printed the sample release for %q; the gate would pin", tc.release)
+			}
+			if err != nil && out != "" {
+				t.Errorf("an error must leave stdout empty; got %q", out)
 			}
 		})
 	}
+
+	// Cases from the third review: the key hidden in or spelled around other
+	// YAML. `prefix` goes before the whole document, `release` in the usual
+	// place. Each must skip, except where the real parser reads one clean
+	// document.
+	type shaped struct{ name, prefix, release string }
+	hidden := []shaped{
+		{"key text inside a multi-line quoted scalar", "", "notes: \"first line\n  scf_release: test-2026.3\"\n"},
+		{"key text inside a multi-line plain scalar", "", "notes: first line\n  scf_release: test-2026.3\n"},
+		{"key text inside a block scalar", "", "notes: |\n  scf_release: test-2026.3\n"},
+		{"key nested in a multi-line flow collection", "", "extra: {a: 1,\n  scf_release: test-2026.3}\n"},
+		{"key in a flow sequence mapping", "", "extra: [{scf_release: test-2026.3}]\n"},
+		{"root block scalar after ---", "--- |\n", "scf_release: test-2026.3\n"},
+		{"duplicate, double-quoted key", "", "scf_release: test-2026.3\n\"scf_release\": 2025.4\n"},
+		{"duplicate, single-quoted key", "", "scf_release: test-2026.3\n'scf_release': 2025.4\n"},
+		{"duplicate, space before the colon", "", "scf_release: test-2026.3\nscf_release : 2025.4\n"},
+		{"duplicate, explicit key", "", "scf_release: test-2026.3\n? scf_release\n: 2025.4\n"},
+		{"second document after ---", "", "scf_release: test-2026.3\n---\nscf_release: 2025.4\n"},
+	}
+	for _, tc := range hidden {
+		t.Run("skip/"+tc.name, func(t *testing.T) {
+			out, err := runCrosswalkRelease(t, "cw.yaml", tc.prefix+crosswalkWith(tc.release))
+			if out == rel+"\n" {
+				t.Fatalf("printed the sample release; the gate would pin")
+			}
+			if err != nil && out != "" {
+				t.Errorf("an error must leave stdout empty; got %q", out)
+			}
+		})
+	}
+	// A leading --- is one ordinary document, which the parser reads; it
+	// pins, the same as without the marker.
+	t.Run("pin/document start marker", func(t *testing.T) {
+		out, err := runCrosswalkRelease(t, "cw.yaml", "---\n"+crosswalkWith("scf_release: test-2026.3\n"))
+		if err != nil || out != rel+"\n" {
+			t.Fatalf("out = %q err = %v; want %q and no error", out, err, rel+"\n")
+		}
+	})
 
 	t.Run("skip/a file that fails the loader's validation", func(t *testing.T) {
 		out, err := runCrosswalkRelease(t, "cw.yaml", "scf_release: test-2026.3\n")
