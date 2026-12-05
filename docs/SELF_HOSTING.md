@@ -293,6 +293,23 @@ docker compose -f deploy/docker/docker-compose.yml logs atlas-bootstrap \
 #   release_version=2025.4 framework_version_id=... new_version=false status=current
 ```
 
+**When the sample loads (#3126).** With your own `SCF_CATALOG`, the bootstrap
+loads `test-2026.3` only if something it seeds pins to it:
+
+- stock controls: `CONTROLS_DIR` holds at least one `*/control.yaml`; or
+- the bundled SOC 2 crosswalk: `SOC2_CROSSWALK` is unset or empty.
+
+A `SOC2_CROSSWALK` file path (your own file) and `SOC2_CROSSWALK=none` do not
+count. The bootstrap does not seed the stock policies, so they are not a
+trigger. When neither applies it skips the sample and logs `not loading the
+bundled SCF sample`, and your release is the only SCF release. So the example
+above, which seeds no controls but keeps the default crosswalk, still loads
+the sample; add `SOC2_CROSSWALK=none` to `.env` as well to skip it. Decide
+before the first boot: a sample already loaded stays loaded (legacy), and
+removing it takes SQL. If you later import a bundled crosswalk or stock
+policies by hand, they declare `test-2026.3`, which must be loaded first
+(`atlas-cli catalog import-scf --keep-current <path>/scf-sample.json`).
+
 What the bootstrap does with your release (#3061):
 
 1. It imports your catalog. Your release is the current SCF release.

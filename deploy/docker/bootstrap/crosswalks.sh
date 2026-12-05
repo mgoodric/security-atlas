@@ -61,3 +61,26 @@ import_soc2_crosswalk() {
         done
     fi
 }
+
+# security-atlas#3126: does anything bootstrap seeds pin to the SCF sample
+# release (`scf_release: test-2026.3`)? Returns 0 when something does and
+# prints the reason on stdout. Bootstrap seeds two kinds of content that can
+# pin to it:
+#   - stock controls: CONTROLS_DIR holds at least one */control.yaml (the
+#     same test the controls phase uses);
+#   - the bundled SOC 2 crosswalk: SOC2_CROSSWALK unset or empty. A path is
+#     the operator's own file and `none` imports nothing, so neither counts.
+# Stock policies are not seeded by bootstrap.sh (no phase reads them), so
+# they are not an input here.
+# Callers set: CONTROLS_DIR (SOC2_CROSSWALK is read from the environment).
+sample_release_needed() {
+    if ls "$CONTROLS_DIR"/*/control.yaml >/dev/null 2>&1; then
+        echo "the stock controls under $CONTROLS_DIR"
+        return 0
+    fi
+    if [ -z "${SOC2_CROSSWALK:-}" ]; then
+        echo "the bundled SOC 2 crosswalk"
+        return 0
+    fi
+    return 1
+}

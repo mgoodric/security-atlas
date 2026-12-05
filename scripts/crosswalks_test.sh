@@ -106,6 +106,29 @@ if [ "$(id -u)" != 0 ]; then
     case "$out" in *"not readable"*) ok ;; *) bad "unreadable error says not readable; got $out" ;; esac
 fi
 
+# sample_release_needed (#3126): the sample loads only when stock controls or
+# the bundled SOC 2 crosswalk pin to it.
+mkdir -p "$tmp/ctl/a" "$tmp/noctl"
+: >"$tmp/ctl/a/control.yaml"
+sample_needed() { # CONTROLS_DIR SOC2_CROSSWALK -> rc, $out
+    set +e
+    out="$(SOC2_CROSSWALK="$2" CONTROLS_DIR="$1" sh -c 'set -eu; . "$1"; sample_release_needed' _ "$HELPER" 2>&1)"
+    rc=$?
+    set -e
+}
+sample_needed "$tmp/ctl" none
+[ "$rc" = 0 ] && ok || bad "stock controls load the sample even with SOC2_CROSSWALK=none; rc=$rc"
+sample_needed "$tmp/noctl" ""
+[ "$rc" = 0 ] && ok || bad "bundled crosswalk loads the sample with empty CONTROLS_DIR; rc=$rc"
+sample_needed "$tmp/noctl" none
+[ "$rc" != 0 ] && [ -z "$out" ] && ok || bad "no controls + SOC2_CROSSWALK=none skips the sample; rc=$rc out=$out"
+sample_needed "$tmp/nope" "$tmp/own.yaml"
+[ "$rc" != 0 ] && ok || bad "missing CONTROLS_DIR + own crosswalk skips the sample; rc=$rc"
+
+# bootstrap.sh wiring: the sample load is gated, and the skip is logged
+grep -q 'sample_release_needed' "$BOOT" && ok || bad "bootstrap.sh gates the sample on sample_release_needed"
+grep -q 'not loading the bundled SCF sample' "$BOOT" && ok || bad "bootstrap.sh logs the sample skip"
+
 # bootstrap.sh wiring: sources the helper, and converge still excludes the bundled name
 grep -q 'import_soc2_crosswalk' "$BOOT" && ok || bad "bootstrap.sh calls import_soc2_crosswalk"
 grep -q -- '--exclude "\$SOC2_BUNDLED_NAME"' "$BOOT" && ok || bad "converge-crosswalks keeps excluding the bundled SOC 2 file"
