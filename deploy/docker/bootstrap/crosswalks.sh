@@ -97,6 +97,48 @@ sample_release_loaded() {
     [ "${_sl_n:-0}" != "0" ]
 }
 
+# security-atlas#3126: the top-level `scf_release:` value of a crosswalk
+# YAML file, or nothing when it is absent or anything about it is ambiguous.
+# Only an unambiguous reading may pin the sample, because loading it is
+# permanent; so when in doubt this prints nothing. It prints a value only if:
+#   - exactly one column-0 `scf_release:` line exists (a duplicate key is
+#     ambiguous);
+#   - `scf_release:` is followed by at least one space;
+#   - the value is bare (no quote character anywhere in it) or wrapped in a
+#     matching "..." (no backslash) or '...';
+#   - after the value come only whitespace, or whitespace and a `# comment`;
+#   - the next non-blank line is not indented (an indented line would
+#     continue a plain scalar).
+# Only a trailing CR is stripped (CRLF files); a CR inside the value stays
+# in it and so never equals a release name.
+crosswalk_declared_release() {
+    awk -v sq="'" '
+    { line = $0; sub(/\r$/, "", line) }
+    pending && line !~ /^[ \t]*$/ { if (line ~ /^[ \t]/) bad = 1; pending = 0 }
+    line ~ /^scf_release:/ { count++; decl = line; pending = 1 }
+    END {
+        if (count != 1 || bad) exit
+        rest = substr(decl, length("scf_release:") + 1)
+        if (rest !~ /^ /) exit
+        sub(/^ +/, "", rest)
+        first = substr(rest, 1, 1)
+        if (first == "\"") {
+            if (!match(rest, /^"[^"\\]*"/)) exit
+            v = substr(rest, 2, RLENGTH - 2)
+        } else if (first == sq) {
+            if (!match(rest, "^" sq "[^" sq "]*" sq)) exit
+            v = substr(rest, 2, RLENGTH - 2)
+        } else {
+            if (!match(rest, /^[^ \t]+/)) exit
+            v = substr(rest, 1, RLENGTH)
+            if (index(v, "\"") || index(v, sq)) exit
+        }
+        tail = substr(rest, RLENGTH + 1)
+        if (tail !~ /^[ \t]*$/ && tail !~ /^[ \t]+#/) exit
+        print v
+    }' "$1"
+}
+
 # security-atlas#3126: does anything bootstrap seeds pin to the SCF sample
 # release? Returns 0 when something does and prints the reason on stdout.
 # When the gate cannot tell it errs toward SKIPPING: loading the sample is
@@ -131,14 +173,7 @@ sample_release_needed() {
         *.xlsx) return 1 ;;
         esac
         _sample_rel="$(sample_release_name)"
-        # tr strips CR so a CRLF file reads as its LF form. The whole line
-        # must match: the value, an optional closing quote, then only
-        # whitespace or whitespace and a `# comment`. `test-2026.3 extra`,
-        # its quoted form and `test-2026.3<TAB>extra` match neither
-        # expression, so they never pin the sample (loading it is permanent).
-        _declared="$(tr -d '\r' <"$SOC2_CROSSWALK" | sed -n \
-            -e "s/^scf_release:[[:space:]]*[\"']\{0,1\}\([^\"'#[:space:]]*\)[\"']\{0,1\}[[:space:]]*$/\1/p" \
-            -e "s/^scf_release:[[:space:]]*[\"']\{0,1\}\([^\"'#[:space:]]*\)[\"']\{0,1\}[[:space:]][[:space:]]*#.*$/\1/p" | head -n 1)"
+        _declared="$(crosswalk_declared_release "$SOC2_CROSSWALK")"
         if [ -n "$_sample_rel" ] && [ "$_declared" = "$_sample_rel" ]; then
             echo "$SOC2_CROSSWALK, which declares scf_release $_sample_rel"
             return 0

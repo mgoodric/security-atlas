@@ -163,9 +163,29 @@ printf 'scf_release: test-2026.3 extra\n' >"$tmp/trail1.yaml"
 printf 'scf_release: "test-2026.3" extra\n' >"$tmp/trail2.yaml"
 printf 'scf_release: test-2026.3\textra\n' >"$tmp/trail3.yaml"
 printf 'scf_release: test-2026.3#x\n' >"$tmp/trail4.yaml"
-for f in trail1 trail2 trail3 trail4; do
+printf 'scf_release: "test-2026.3'"'"'\n' >"$tmp/mixq.yaml"
+printf 'scf_release: "test-2026.3\n' >"$tmp/unterm.yaml"
+printf 'scf_release: test-2026.3"\n' >"$tmp/onesided.yaml"
+printf "scf_release: 'test-2026.3\n" >"$tmp/unterm2.yaml"
+printf 'scf_release: test-2026.3\n  continued\n' >"$tmp/cont.yaml"
+printf 'scf_release: test-2026.3\n\n  continued\n' >"$tmp/cont2.yaml"
+printf 'scf_release:test-2026.3\n' >"$tmp/nospace.yaml"
+printf 'scf_release: test-2026.3\nother: 1\nscf_release: 2025.4\n' >"$tmp/dup.yaml"
+printf 'scf_release: test-2026.3\rx\n' >"$tmp/midcr.yaml"
+printf 'scf_release: "test-2026.3\\n"\n' >"$tmp/escape.yaml"
+printf "scf_release: 'test-2026.3''x'\n" >"$tmp/sqescape.yaml"
+for f in trail1 trail2 trail3 trail4 mixq unterm unterm2 onesided cont cont2 nospace dup midcr escape sqescape; do
     sample_needed "$tmp/noctl" "$tmp/$f.yaml"
-    [ "$rc" != 0 ] && ok || bad "$f.yaml has trailing content after the release and must not pin; rc=$rc"
+    [ "$rc" != 0 ] && ok || bad "$f.yaml is ambiguous or has trailing content after the release and must not pin; rc=$rc"
+done
+# must-pin: unambiguous forms, plain, quoted both ways, comments, CRLF, a following unindented key
+printf "scf_release: 'test-2026.3'\n" >"$tmp/pin-sq.yaml"
+printf 'scf_release: test-2026.3\nversion: 1\n' >"$tmp/pin-next.yaml"
+printf 'scf_release: test-2026.3\n\nversion: 1\n' >"$tmp/pin-blank.yaml"
+printf '# header\nscf_release: "test-2026.3" # c\r\nversion: 1\r\n' >"$tmp/pin-crlf.yaml"
+for f in pin-sq pin-next pin-blank pin-crlf; do
+    sample_needed "$tmp/noctl" "$tmp/$f.yaml"
+    [ "$rc" = 0 ] && ok || bad "$f.yaml is unambiguous and must pin; rc=$rc"
 done
 printf 'scf_release: "test-2026x3"\n' >"$tmp/lookalike.yaml"
 sample_needed "$tmp/noctl" "$tmp/lookalike.yaml"
