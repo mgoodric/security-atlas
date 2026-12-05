@@ -131,9 +131,14 @@ sample_release_needed() {
         *.xlsx) return 1 ;;
         esac
         _sample_rel="$(sample_release_name)"
-        # tr strips CR so a CRLF file reads as its LF form; the value stops
-        # at a quote, `#` or any whitespace.
-        _declared="$(tr -d '\r' <"$SOC2_CROSSWALK" | sed -n "s/^scf_release:[[:space:]]*[\"']\{0,1\}\([^\"'#[:space:]]*\).*/\1/p" | head -n 1)"
+        # tr strips CR so a CRLF file reads as its LF form. The whole line
+        # must match: the value, an optional closing quote, then only
+        # whitespace or whitespace and a `# comment`. `test-2026.3 extra`,
+        # its quoted form and `test-2026.3<TAB>extra` match neither
+        # expression, so they never pin the sample (loading it is permanent).
+        _declared="$(tr -d '\r' <"$SOC2_CROSSWALK" | sed -n \
+            -e "s/^scf_release:[[:space:]]*[\"']\{0,1\}\([^\"'#[:space:]]*\)[\"']\{0,1\}[[:space:]]*$/\1/p" \
+            -e "s/^scf_release:[[:space:]]*[\"']\{0,1\}\([^\"'#[:space:]]*\)[\"']\{0,1\}[[:space:]][[:space:]]*#.*$/\1/p" | head -n 1)"
         if [ -n "$_sample_rel" ] && [ "$_declared" = "$_sample_rel" ]; then
             echo "$SOC2_CROSSWALK, which declares scf_release $_sample_rel"
             return 0
