@@ -110,9 +110,12 @@ fi
 # the bundled SOC 2 crosswalk pin to it.
 mkdir -p "$tmp/ctl/a" "$tmp/noctl"
 : >"$tmp/ctl/a/control.yaml"
+printf '{\n  "release_version": "test-2026.3",\n  "x": 1\n}\n' >"$tmp/sample.json"
+printf 'scf_release: "test-2026.3"  # sample\n' >"$tmp/pins-sample.yaml"
+printf 'scf_release: "2025.4"\n' >"$tmp/pins-byo.yaml"
 sample_needed() { # CONTROLS_DIR SOC2_CROSSWALK -> rc, $out
     set +e
-    out="$(SOC2_CROSSWALK="$2" CONTROLS_DIR="$1" sh -c 'set -eu; . "$1"; sample_release_needed' _ "$HELPER" 2>&1)"
+    out="$(SOC2_CROSSWALK="$2" CONTROLS_DIR="$1" SCF_SAMPLE="$tmp/sample.json" sh -c 'set -eu; . "$1"; sample_release_needed' _ "$HELPER" 2>&1)"
     rc=$?
     set -e
 }
@@ -122,8 +125,10 @@ sample_needed "$tmp/noctl" ""
 [ "$rc" = 0 ] && ok || bad "bundled crosswalk loads the sample with empty CONTROLS_DIR; rc=$rc"
 sample_needed "$tmp/noctl" none
 [ "$rc" != 0 ] && [ -z "$out" ] && ok || bad "no controls + SOC2_CROSSWALK=none skips the sample; rc=$rc out=$out"
-sample_needed "$tmp/nope" "$tmp/own.yaml"
-[ "$rc" != 0 ] && ok || bad "missing CONTROLS_DIR + own crosswalk skips the sample; rc=$rc"
+sample_needed "$tmp/nope" "$tmp/pins-byo.yaml"
+[ "$rc" != 0 ] && ok || bad "missing CONTROLS_DIR + crosswalk on the BYO release skips the sample; rc=$rc"
+sample_needed "$tmp/noctl" "$tmp/pins-sample.yaml"
+[ "$rc" = 0 ] && ok || bad "a crosswalk file declaring the sample release loads it; rc=$rc"
 
 # bootstrap.sh wiring: the sample load is gated, and the skip is logged
 grep -q 'sample_release_needed' "$BOOT" && ok || bad "bootstrap.sh gates the sample on sample_release_needed"

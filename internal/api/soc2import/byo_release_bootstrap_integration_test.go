@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -583,5 +584,34 @@ func TestBYOBootstrap_SOC2CrosswalkPathReplacesTheBundledFile(t *testing.T) {
 		if c == dropped {
 			t.Fatalf("requirement %s, mapped only by the bundled file, has an edge; the bundled file was imported", dropped)
 		}
+	}
+}
+
+// (6) #3126: a BYO install that seeds nothing pinned to the sample (no stock
+// bundles, SOC2_CROSSWALK=none) does not load it. bootstrap.sh decides this
+// in sample_release_needed (scripts/crosswalks_test.sh covers the shell gate);
+// this plays the sequence it leaves: the BYO catalog alone, then the
+// remaining phases. The operator's release is the only SCF release and
+// scf_anchors holds exactly its controls.
+func TestBYOBootstrap_NothingPinnedToTheSampleSkipsIt(t *testing.T) {
+	pool, _, _ := byoFixture(t)
+	byo := realReleaseCatalog(t)
+	importSCFLikeCLI(t, pool, byo, false)
+	// The tail of bootstrap: the converge pass and a re-import of the catalog.
+	importSCFLikeCLI(t, pool, byo, false)
+
+	if got, want := currentSCFRelease(t, pool), []string{byoRelease + ":current"}; !slices.Equal(got, want) {
+		t.Fatalf("SCF releases = %v; want only %v", got, want)
+	}
+	counted := queryStrings(t, pool, `
+		SELECT count(*)::text FROM scf_anchors a
+		JOIN framework_versions fv ON fv.id = a.framework_version_id
+		JOIN frameworks f ON f.id = fv.framework_id
+		WHERE f.slug = 'scf' AND f.tenant_id IS NULL`)
+	if len(counted) != 1 || counted[0] != strconv.Itoa(len(byo.Controls)) {
+		t.Fatalf("scf_anchors = %v; want %d (the BYO catalog's controls)", counted, len(byo.Controls))
+	}
+	if got := queryStrings(t, pool, `SELECT slug FROM frameworks WHERE slug = 'soc2'`); len(got) != 0 {
+		t.Fatalf("soc2 framework rows = %v; want none", got)
 	}
 }

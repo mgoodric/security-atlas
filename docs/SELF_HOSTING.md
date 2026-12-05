@@ -297,11 +297,15 @@ docker compose -f deploy/docker/docker-compose.yml logs atlas-bootstrap \
 loads `test-2026.3` only if something it seeds pins to it:
 
 - stock controls: `CONTROLS_DIR` holds at least one `*/control.yaml`; or
-- the bundled SOC 2 crosswalk: `SOC2_CROSSWALK` is unset or empty.
+- the bundled SOC 2 crosswalk: `SOC2_CROSSWALK` is unset or empty; or
+- your own `SOC2_CROSSWALK` file, if its `scf_release:` line names
+  `test-2026.3` (an import fails when its declared release is not loaded).
 
-A `SOC2_CROSSWALK` file path (your own file) and `SOC2_CROSSWALK=none` do not
-count. The bootstrap does not seed the stock policies, so they are not a
-trigger. When neither applies it skips the sample and logs `not loading the
+`SOC2_CROSSWALK=none`, and a file that declares your release, do not count.
+The bootstrap does not seed the stock policies (you run
+`atlas-cli policy seed-stock` yourself), so they are not a trigger: run
+`seed-stock` on an install that skipped the sample and it stops, naming the
+unloaded `test-2026.3`. When neither applies it skips the sample and logs `not loading the
 bundled SCF sample`, and your release is the only SCF release. So the example
 above, which seeds no controls but keeps the default crosswalk, still loads
 the sample; add `SOC2_CROSSWALK=none` to `.env` as well to skip it. Decide

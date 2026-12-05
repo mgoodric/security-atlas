@@ -68,11 +68,15 @@ import_soc2_crosswalk() {
 # pin to it:
 #   - stock controls: CONTROLS_DIR holds at least one */control.yaml (the
 #     same test the controls phase uses);
-#   - the bundled SOC 2 crosswalk: SOC2_CROSSWALK unset or empty. A path is
-#     the operator's own file and `none` imports nothing, so neither counts.
-# Stock policies are not seeded by bootstrap.sh (no phase reads them), so
-# they are not an input here.
-# Callers set: CONTROLS_DIR (SOC2_CROSSWALK is read from the environment).
+#   - the SOC 2 crosswalk: SOC2_CROSSWALK unset or empty (the bundled file,
+#     which declares the sample's release), or a path to a file whose
+#     `scf_release:` line names the sample's release (import-crosswalk fails
+#     when a declared release is not loaded, #1774). `none` imports nothing.
+# Stock policies are not seeded by bootstrap.sh (no phase reads them; an
+# operator runs `atlas-cli policy seed-stock` afterwards), so they are not an
+# input here.
+# Callers set: CONTROLS_DIR SCF_SAMPLE (SOC2_CROSSWALK is read from the
+# environment).
 sample_release_needed() {
     if ls "$CONTROLS_DIR"/*/control.yaml >/dev/null 2>&1; then
         echo "the stock controls under $CONTROLS_DIR"
@@ -81,6 +85,13 @@ sample_release_needed() {
     if [ -z "${SOC2_CROSSWALK:-}" ]; then
         echo "the bundled SOC 2 crosswalk"
         return 0
+    fi
+    if [ "$SOC2_CROSSWALK" != "none" ] && [ -f "$SOC2_CROSSWALK" ]; then
+        _sample_rel="$(sed -n 's/^[[:space:]]*"release_version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SCF_SAMPLE" | head -n 1)"
+        if [ -n "$_sample_rel" ] && grep -E "^scf_release:[[:space:]]*[\"']?${_sample_rel}[\"']?[[:space:]]*(#.*)?$" "$SOC2_CROSSWALK" >/dev/null 2>&1; then
+            echo "$SOC2_CROSSWALK, which declares scf_release $_sample_rel"
+            return 0
+        fi
     fi
     return 1
 }
