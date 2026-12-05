@@ -40,6 +40,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // Generate writes the OpenAPI 3.1 YAML representation of the given
@@ -868,23 +869,58 @@ func operationID(r RouteSpec) string {
 	return out
 }
 
-// yamlSafe returns a YAML-safe rendering of s. The current generator
-// only needs to handle the Summary field (one-line ASCII strings); we
-// quote with double-quote-and-escape when the content contains a YAML
-// special character (colon followed by space, leading/trailing
-// whitespace, etc.). For the generator's current input set, none of
-// the summaries triggers quoting, so the format stays plain.
+// yamlSafe returns a YAML-safe rendering of s: plain when a YAML parser
+// reads it back unchanged, otherwise a double-quoted scalar (see
+// needsYAMLQuoting). Non-printable runes are written as escapes, and
+// bytes that are not valid UTF-8 become U+FFFD, since YAML cannot carry
+// them.
 func yamlSafe(s string) string {
-	// Quote if the string starts with a YAML-special character or
-	// contains `: ` (the YAML key/value separator), which would
-	// otherwise be misparsed as nested keys.
-	if needsYAMLQuoting(s) {
-		// Double-quote + escape backslashes + double quotes.
-		escaped := strings.ReplaceAll(s, `\`, `\\`)
-		escaped = strings.ReplaceAll(escaped, `"`, `\"`)
-		return `"` + escaped + `"`
+	if !needsYAMLQuoting(s) {
+		return s
 	}
-	return s
+	var b strings.Builder
+	b.WriteByte('"')
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			b.WriteString(`�`)
+			i++
+			continue
+		}
+		i += size
+		switch {
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r == '"':
+			b.WriteString(`\"`)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case isYAMLControl(r):
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+// isYAMLControl reports whether r must not appear raw in a YAML scalar:
+// C0 and C1 controls, DEL, the line/paragraph separators U+2028/U+2029
+// (line breaks in YAML 1.1), the BOM U+FEFF, and the U+FFFE/U+FFFF
+// noncharacters.
+func isYAMLControl(r rune) bool {
+	return r < 0x20 || (r >= 0x7f && r <= 0x9f) ||
+		r == 0x2028 || r == 0x2029 || r == 0xFEFF || r == 0xFFFE || r == 0xFFFF
+}
+
+// yamlReservedScalars are plain scalars a YAML parser resolves to a
+// non-string (bool / null) under the 1.1 or 1.2 core schemas.
+var yamlReservedScalars = map[string]bool{
+	"true": true, "false": true, "null": true, "~": true,
+	"yes": true, "no": true, "on": true, "off": true, "y": true, "n": true,
 }
 
 // needsYAMLQuoting returns true when the string would be ambiguous
@@ -902,5 +938,27 @@ func needsYAMLQuoting(s string) bool {
 	case '-', '?', ':', ',', '[', ']', '{', '}', '#', '&', '*', '!', '|', '>', '\'', '"', '%', '@', '`':
 		return true
 	}
-	return strings.Contains(s, ": ")
+	// " #" (or tab + "#") starts a comment in a plain scalar and silently
+	// truncates the value; a trailing ":" reads as a mapping key.
+	if strings.Contains(s, ": ") || strings.HasSuffix(s, ":") ||
+		strings.Contains(s, " #") || strings.Contains(s, "\t#") {
+		return true
+	}
+	if !utf8.ValidString(s) {
+		return true
+	}
+	for _, r := range s {
+		if isYAMLControl(r) {
+			return true
+		}
+	}
+	// "=" is the YAML 1.1 value tag; "<<" is the merge key.
+	if s == "=" || s == "<<" {
+		return true
+	}
+	if yamlReservedScalars[strings.ToLower(s)] {
+		return true
+	}
+	// Number lookalikes (1, 1.5, 0x1f, 1e3, .inf, .nan, +1).
+	return (s[0] >= '0' && s[0] <= '9') || s[0] == '.' || s[0] == '+'
 }
