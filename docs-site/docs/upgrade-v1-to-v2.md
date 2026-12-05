@@ -327,10 +327,15 @@ decision log
 There is **no SQL migration and no dry-run script** for this change. To fix a
 credential, mint a replacement with a canonical role through
 `POST /v1/admin/credentials` and `owner_roles: ["control_owner"]` (or
-whichever role it needs); `owner_roles` is settable only on the HTTP route
+whichever role it needs). In v2.0.0 `owner_roles` is settable only on the HTTP route
 ([`internal/api/admincreds/http.go`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/internal/api/admincreds/http.go)),
-so `atlas-cli credentials issue` yields a bare key until
-[#3162](https://github.com/mgoodric/security-atlas/issues/3162) adds the flag. A tenant admin cannot
+so `atlas-cli credentials issue` yields a bare key there. Releases after
+v2.1.0 add `atlas-cli credentials issue --owner-roles control_owner`
+([#3162](https://github.com/mgoodric/security-atlas/issues/3162),
+[#3164](https://github.com/mgoodric/security-atlas/pull/3164)): it takes one or
+more of the five canonical roles, comma-separated or repeated, and sets them at
+issue time. The flag does not combine with `--reset-bootstrap`; see
+[`cli.md`](cli.md#credentials). Both paths apply the same mint guard: a tenant admin cannot
 mint an `is_admin` or `is_approver` key, and must hold every role it
 labels. The exact 403 body for a denied route was not traced (**unverified**).
 
