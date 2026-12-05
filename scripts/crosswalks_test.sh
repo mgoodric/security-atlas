@@ -18,7 +18,7 @@ BOOT="$ROOT/deploy/docker/bootstrap/bootstrap.sh"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/bin" "$tmp/cw"
+mkdir -p "$tmp/bin" "$tmp/bin-crwl" "$tmp/cw"
 : >"$tmp/cw/soc2-tsc-2017.yaml"
 : >"$tmp/cw/hipaa.yaml"
 : >"$tmp/own.yaml"
@@ -112,15 +112,29 @@ if [ "$(id -u)" != 0 ]; then
 fi
 
 # sample_release_needed (#3126): the sample loads only when stock controls or
-# the bundled SOC 2 crosswalk pin to it.
+# the SOC 2 crosswalk pin to it. Whether a crosswalk FILE pins is decided by
+# `atlas-cli catalog crosswalk-release` (the real YAML loader; its parse cases
+# are Go tests in cmd/atlas-cli/cmd_catalog_crosswalk_release_test.go). The
+# stub atlas-cli answers from $CW_EXIT and $CW_OUT only, so these cases check
+# the gate's exit-code and output handling and never fake a parse.
 mkdir -p "$tmp/ctl/a" "$tmp/noctl"
 : >"$tmp/ctl/a/control.yaml"
 printf '{\n  "release_version": "test-2026.3",\n  "x": 1\n}\n' >"$tmp/sample.json"
-printf 'scf_release: "test-2026.3"  # sample\n' >"$tmp/pins-sample.yaml"
-printf 'scf_release: "2025.4"\n' >"$tmp/pins-byo.yaml"
-sample_needed() { # CONTROLS_DIR SOC2_CROSSWALK -> rc, $out
+: >"$tmp/any.yaml"
+cat >"$tmp/bin-crwl/atlas-cli" <<'EOF'
+#!/bin/sh
+# argv: catalog crosswalk-release <path>
+if [ "$1 $2" = "catalog crosswalk-release" ]; then
+    printf '%s' "${CW_OUT-}"
+    exit "${CW_EXIT:-0}"
+fi
+exit 0
+EOF
+chmod +x "$tmp/bin-crwl/atlas-cli"
+sample_needed() { # CONTROLS_DIR SOC2_CROSSWALK [CW_EXIT CW_OUT] -> rc, $out
     set +e
-    out="$(SOC2_CROSSWALK="$2" CONTROLS_DIR="$1" SCF_SAMPLE="$tmp/sample.json" sh -c 'set -eu; . "$1"; sample_release_needed' _ "$HELPER" 2>&1)"
+    out="$(PATH="$tmp/bin-crwl:$PATH" CW_EXIT="${3:-0}" CW_OUT="${4-}" SOC2_CROSSWALK="$2" CONTROLS_DIR="$1" SCF_SAMPLE="$tmp/sample.json" \
+        sh -c 'set -eu; . "$1"; sample_release_needed' _ "$HELPER" 2>&1)"
     rc=$?
     set -e
 }
@@ -130,66 +144,33 @@ sample_needed "$tmp/noctl" ""
 [ "$rc" = 0 ] && ok || bad "bundled crosswalk loads the sample with empty CONTROLS_DIR; rc=$rc"
 sample_needed "$tmp/noctl" none
 [ "$rc" != 0 ] && [ -z "$out" ] && ok || bad "no controls + SOC2_CROSSWALK=none skips the sample; rc=$rc out=$out"
-sample_needed "$tmp/nope" "$tmp/pins-byo.yaml"
-[ "$rc" != 0 ] && ok || bad "missing CONTROLS_DIR + crosswalk on the BYO release skips the sample; rc=$rc"
-sample_needed "$tmp/noctl" "$tmp/pins-sample.yaml"
-[ "$rc" = 0 ] && ok || bad "a crosswalk file declaring the sample release loads it; rc=$rc"
-: >"$tmp/book.xlsx"
-cp "$tmp/pins-sample.yaml" "$tmp/BOOK.XLSX"
-sample_needed "$tmp/noctl" "$tmp/book.xlsx"
-[ "$rc" != 0 ] && ok || bad "a workbook (.xlsx) does not pin the sample; rc=$rc"
-sample_needed "$tmp/noctl" "$tmp/BOOK.XLSX"
-[ "$rc" != 0 ] && ok || bad "classification is case-insensitive: .XLSX is a workbook; rc=$rc"
-cp "$tmp/pins-sample.yaml" "$tmp/own.txt"
-sample_needed "$tmp/noctl" "$tmp/own.txt"
-[ "$rc" = 0 ] && ok || bad "a non-.xlsx file is read as YAML, as the CLI does; rc=$rc"
-cp "$tmp/pins-byo.yaml" "$tmp/own-byo.txt"
-sample_needed "$tmp/noctl" "$tmp/own-byo.txt"
-[ "$rc" != 0 ] && ok || bad "a non-.xlsx file declaring the BYO release skips the sample; rc=$rc"
-printf 'scf_release: test-2026.3\r\nother: 1\r\n' >"$tmp/crlf.yaml"
-sample_needed "$tmp/noctl" "$tmp/crlf.yaml"
-[ "$rc" = 0 ] && ok || bad "an unquoted CRLF value pins the sample; rc=$rc"
-printf 'scf_release: test-2026.3\t# tab\n' >"$tmp/tab.yaml"
-sample_needed "$tmp/noctl" "$tmp/tab.yaml"
-[ "$rc" = 0 ] && ok || bad "a value followed by a tab pins the sample; rc=$rc"
-printf 'scf_release: test-2026.3\t# tab comment\n' >"$tmp/tabcomment.yaml"
-sample_needed "$tmp/noctl" "$tmp/tabcomment.yaml"
-[ "$rc" = 0 ] && ok || bad "a value then TAB then a # comment pins the sample; rc=$rc"
-printf 'scf_release: "test-2026.3"   \r\n' >"$tmp/quoted-crlf.yaml"
-sample_needed "$tmp/noctl" "$tmp/quoted-crlf.yaml"
-[ "$rc" = 0 ] && ok || bad "a quoted CRLF value with trailing spaces pins the sample; rc=$rc"
-# must-skip: anything after the value that is not whitespace or a comment
-printf 'scf_release: test-2026.3 extra\n' >"$tmp/trail1.yaml"
-printf 'scf_release: "test-2026.3" extra\n' >"$tmp/trail2.yaml"
-printf 'scf_release: test-2026.3\textra\n' >"$tmp/trail3.yaml"
-printf 'scf_release: test-2026.3#x\n' >"$tmp/trail4.yaml"
-printf 'scf_release: "test-2026.3'"'"'\n' >"$tmp/mixq.yaml"
-printf 'scf_release: "test-2026.3\n' >"$tmp/unterm.yaml"
-printf 'scf_release: test-2026.3"\n' >"$tmp/onesided.yaml"
-printf "scf_release: 'test-2026.3\n" >"$tmp/unterm2.yaml"
-printf 'scf_release: test-2026.3\n  continued\n' >"$tmp/cont.yaml"
-printf 'scf_release: test-2026.3\n\n  continued\n' >"$tmp/cont2.yaml"
-printf 'scf_release:test-2026.3\n' >"$tmp/nospace.yaml"
-printf 'scf_release: test-2026.3\nother: 1\nscf_release: 2025.4\n' >"$tmp/dup.yaml"
-printf 'scf_release: test-2026.3\rx\n' >"$tmp/midcr.yaml"
-printf 'scf_release: "test-2026.3\\n"\n' >"$tmp/escape.yaml"
-printf "scf_release: 'test-2026.3''x'\n" >"$tmp/sqescape.yaml"
-for f in trail1 trail2 trail3 trail4 mixq unterm unterm2 onesided cont cont2 nospace dup midcr escape sqescape; do
-    sample_needed "$tmp/noctl" "$tmp/$f.yaml"
-    [ "$rc" != 0 ] && ok || bad "$f.yaml is ambiguous or has trailing content after the release and must not pin; rc=$rc"
-done
-# must-pin: unambiguous forms, plain, quoted both ways, comments, CRLF, a following unindented key
-printf "scf_release: 'test-2026.3'\n" >"$tmp/pin-sq.yaml"
-printf 'scf_release: test-2026.3\nversion: 1\n' >"$tmp/pin-next.yaml"
-printf 'scf_release: test-2026.3\n\nversion: 1\n' >"$tmp/pin-blank.yaml"
-printf '# header\nscf_release: "test-2026.3" # c\r\nversion: 1\r\n' >"$tmp/pin-crlf.yaml"
-for f in pin-sq pin-next pin-blank pin-crlf; do
-    sample_needed "$tmp/noctl" "$tmp/$f.yaml"
-    [ "$rc" = 0 ] && ok || bad "$f.yaml is unambiguous and must pin; rc=$rc"
-done
-printf 'scf_release: "test-2026x3"\n' >"$tmp/lookalike.yaml"
-sample_needed "$tmp/noctl" "$tmp/lookalike.yaml"
-[ "$rc" != 0 ] && ok || bad "the release is compared exactly, not as a regex; rc=$rc"
+# a crosswalk file: only exit 0 with exactly the sample's release pins
+sample_needed "$tmp/noctl" "$tmp/any.yaml" 0 "test-2026.3
+"
+[ "$rc" = 0 ] && ok || bad "exit 0 printing exactly the sample release pins it; rc=$rc"
+sample_needed "$tmp/noctl" "$tmp/any.yaml" 0 "test-2026.3"
+[ "$rc" = 0 ] && ok || bad "exit 0 printing the release without a newline pins it; rc=$rc"
+sample_needed "$tmp/nope" "$tmp/any.yaml" 0 "2025.4
+"
+[ "$rc" != 0 ] && ok || bad "exit 0 printing another release skips the sample; rc=$rc"
+sample_needed "$tmp/noctl" "$tmp/any.yaml" 0 ""
+[ "$rc" != 0 ] && ok || bad "exit 0 printing nothing skips the sample; rc=$rc"
+sample_needed "$tmp/noctl" "$tmp/any.yaml" 1 "test-2026.3
+"
+[ "$rc" != 0 ] && ok || bad "a failing command skips the sample even if it printed the release; rc=$rc"
+sample_needed "$tmp/noctl" "$tmp/any.yaml" 0 "test-2026.3 extra
+"
+[ "$rc" != 0 ] && ok || bad "output that is not exactly the release skips the sample; rc=$rc"
+sample_needed "$tmp/noctl" "$tmp/any.yaml" 0 "test-2026.3
+other
+"
+[ "$rc" != 0 ] && ok || bad "extra output lines skip the sample; rc=$rc"
+sample_needed "$tmp/noctl" "$tmp/does-not-exist.yaml" 0 "test-2026.3
+"
+[ "$rc" != 0 ] && ok || bad "a missing file skips the sample without asking the command; rc=$rc"
+# stock controls still win over a skipped crosswalk
+sample_needed "$tmp/ctl" "$tmp/any.yaml" 1 ""
+[ "$rc" = 0 ] && ok || bad "stock controls pin even when the crosswalk does not; rc=$rc"
 
 # sample_release_loaded (#3126): keyed on the database, not on this boot
 sample_loaded() { # SAMPLE_COUNT -> rc

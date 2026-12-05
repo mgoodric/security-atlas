@@ -97,48 +97,6 @@ sample_release_loaded() {
     [ "${_sl_n:-0}" != "0" ]
 }
 
-# security-atlas#3126: the top-level `scf_release:` value of a crosswalk
-# YAML file, or nothing when it is absent or anything about it is ambiguous.
-# Only an unambiguous reading may pin the sample, because loading it is
-# permanent; so when in doubt this prints nothing. It prints a value only if:
-#   - exactly one column-0 `scf_release:` line exists (a duplicate key is
-#     ambiguous);
-#   - `scf_release:` is followed by at least one space;
-#   - the value is bare (no quote character anywhere in it) or wrapped in a
-#     matching "..." (no backslash) or '...';
-#   - after the value come only whitespace, or whitespace and a `# comment`;
-#   - the next non-blank line is not indented (an indented line would
-#     continue a plain scalar).
-# Only a trailing CR is stripped (CRLF files); a CR inside the value stays
-# in it and so never equals a release name.
-crosswalk_declared_release() {
-    awk -v sq="'" '
-    { line = $0; sub(/\r$/, "", line) }
-    pending && line !~ /^[ \t]*$/ { if (line ~ /^[ \t]/) bad = 1; pending = 0 }
-    line ~ /^scf_release:/ { count++; decl = line; pending = 1 }
-    END {
-        if (count != 1 || bad) exit
-        rest = substr(decl, length("scf_release:") + 1)
-        if (rest !~ /^ /) exit
-        sub(/^ +/, "", rest)
-        first = substr(rest, 1, 1)
-        if (first == "\"") {
-            if (!match(rest, /^"[^"\\]*"/)) exit
-            v = substr(rest, 2, RLENGTH - 2)
-        } else if (first == sq) {
-            if (!match(rest, "^" sq "[^" sq "]*" sq)) exit
-            v = substr(rest, 2, RLENGTH - 2)
-        } else {
-            if (!match(rest, /^[^ \t]+/)) exit
-            v = substr(rest, 1, RLENGTH)
-            if (index(v, "\"") || index(v, sq)) exit
-        }
-        tail = substr(rest, RLENGTH + 1)
-        if (tail !~ /^[ \t]*$/ && tail !~ /^[ \t]+#/) exit
-        print v
-    }' "$1"
-}
-
 # security-atlas#3126: does anything bootstrap seeds pin to the SCF sample
 # release? Returns 0 when something does and prints the reason on stdout.
 # When the gate cannot tell it errs toward SKIPPING: loading the sample is
@@ -148,12 +106,12 @@ crosswalk_declared_release() {
 #   - stock controls: CONTROLS_DIR holds at least one */control.yaml (the
 #     same test the controls phase uses);
 #   - the SOC 2 crosswalk: SOC2_CROSSWALK unset or empty (the bundled file,
-#     which declares the sample's release); or a path to a file whose
-#     top-level `scf_release:` names the sample's release. Files are
-#     classified as import-crosswalk does: only a case-insensitive .xlsx is
-#     a workbook (its release comes from a sheet name, and no realistic
-#     workbook pins the sample), every other file is read as YAML.
-#     `none` imports nothing.
+#     which declares the sample's release); or a path to a file for which
+#     `atlas-cli catalog crosswalk-release` exits 0 and prints exactly the
+#     sample's release. That command loads the file through the same
+#     loader import-crosswalk uses (yaml.v3, or the workbook reader for
+#     .xlsx), so bootstrap never parses YAML itself; any error, empty
+#     output or other value means no pin. `none` imports nothing.
 # Stock policies are not seeded by bootstrap.sh (no phase reads them; an
 # operator runs `atlas-cli policy seed-stock` afterwards), so they are not an
 # input here.
@@ -169,12 +127,10 @@ sample_release_needed() {
         return 0
     fi
     if [ "$SOC2_CROSSWALK" != "none" ] && [ -f "$SOC2_CROSSWALK" ]; then
-        case "$(printf '%s' "$SOC2_CROSSWALK" | tr '[:upper:]' '[:lower:]')" in
-        *.xlsx) return 1 ;;
-        esac
         _sample_rel="$(sample_release_name)"
-        _declared="$(crosswalk_declared_release "$SOC2_CROSSWALK")"
-        if [ -n "$_sample_rel" ] && [ "$_declared" = "$_sample_rel" ]; then
+        # Only a clean exit that prints exactly the sample's release pins.
+        if _declared="$(atlas-cli catalog crosswalk-release "$SOC2_CROSSWALK" 2>/dev/null)" &&
+            [ -n "$_sample_rel" ] && [ "$_declared" = "$_sample_rel" ]; then
             echo "$SOC2_CROSSWALK, which declares scf_release $_sample_rel"
             return 0
         fi

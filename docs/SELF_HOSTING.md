@@ -298,10 +298,13 @@ loads `test-2026.3` only if something it seeds pins to it:
 
 - stock controls: `CONTROLS_DIR` holds at least one `*/control.yaml`; or
 - the bundled SOC 2 crosswalk: `SOC2_CROSSWALK` is unset or empty; or
-- your own `SOC2_CROSSWALK` file, if its top-level `scf_release:` line names
-  `test-2026.3`. Every file is read this way except a `.xlsx` workbook
-  (matched case-insensitively), whose release comes from a sheet name and
-  which does not count.
+- your own `SOC2_CROSSWALK` file, if `atlas-cli catalog crosswalk-release
+<file>` exits 0 and prints exactly `test-2026.3`. That command loads the
+  file with the same loader `import-crosswalk` uses, so a file the loader
+  rejects, or reads differently than it looks (an unterminated or mismatched
+  quote, a duplicate key, trailing text after the value, a value continued
+  onto the next line), does not count. Run it yourself to see what the
+  bootstrap sees.
 
 `SOC2_CROSSWALK=none`, and a file that declares your release, do not count.
 When neither applies, the bootstrap logs `not loading the bundled SCF sample`

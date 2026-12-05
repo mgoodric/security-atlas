@@ -69,32 +69,33 @@ See [Tenant membership](tenant-membership.md) for opting in to multi-tenant.
 
 ## Command tree
 
-| Command                                  | What it does                                                              |
-| ---------------------------------------- | ------------------------------------------------------------------------- |
-| `evidence push`                          | Push one evidence record to the ledger                                    |
-| `evidence verify`                        | Walk the ledger and re-check each record's stored hash                    |
-| `credentials issue`                      | Issue an API key (bearer returned once)                                   |
-| `credentials rotate` / `revoke` / `list` | API-key lifecycle                                                         |
-| `catalog import-scf <path>`              | Import the SCF catalog (JSON or SCF `.xlsx`) into Postgres                |
-| `catalog import-crosswalk <path>`        | Import a framework→SCF crosswalk YAML (alias: `import-soc2`)              |
-| `catalog converge-crosswalks <dir>`      | Re-import each crosswalk YAML in `<dir>` already imported                 |
-| `controls validate <path>`               | Validate a control bundle, or a folder of them, locally (no network call) |
-| `controls test <bundle-dir>`             | Run a bundle's test cases against fixture evidence                        |
-| `controls upload <path>`                 | Upload a control bundle, or a folder of bundles, to the platform          |
-| `policy seed-stock`                      | Seed the 5 stock policies as draft rows for a tenant                      |
-| `oscal-export`                           | Export the OSCAL audit-handoff bundle for a **frozen** period             |
-| `oscal sign` / `verify` / `config-check` | Sign, verify, and inspect OSCAL bundle signing config                     |
-| `features list` / `set <key> <on\|off>`  | Per-tenant feature-flag toggles (admin only)                              |
-| `bootstrap hash-password`                | Read a password from stdin, print its argon2id hash                       |
-| `oauth issue-client <name>`              | Issue an OAuth `client_credentials` identity bound to a tenant            |
-| `oauth bind-client <client_id>`          | Bind an existing OAuth client to a tenant                                 |
-| `oauth unbound-rows [--purge]`           | List (or purge) rows left in the all-zeros tenant                         |
-| `oauth add-redirect-uri <id> <uri>`      | Register a redirect URI for an OAuth client                               |
-| `oauth migrate-api-key <api_key>`        | Issue an OAuth client mirroring a legacy API key                          |
-| `keys list` / `rotate` / `prune`         | JWT signing-key lifecycle                                                 |
-| `login`                                  | Authenticate via OAuth device code (RFC 8628)                             |
-| `demo seed` / `teardown`                 | Demo-dataset management (requires `ATLAS_ENABLE_DEMO_SEED=true`)          |
-| `version`                                | Print version, commit, and build metadata                                 |
+| Command                                  | What it does                                                                       |
+| ---------------------------------------- | ---------------------------------------------------------------------------------- |
+| `evidence push`                          | Push one evidence record to the ledger                                             |
+| `evidence verify`                        | Walk the ledger and re-check each record's stored hash                             |
+| `credentials issue`                      | Issue an API key (bearer returned once)                                            |
+| `credentials rotate` / `revoke` / `list` | API-key lifecycle                                                                  |
+| `catalog import-scf <path>`              | Import the SCF catalog (JSON or SCF `.xlsx`) into Postgres                         |
+| `catalog import-crosswalk <path>`        | Import a framework→SCF crosswalk YAML (alias: `import-soc2`)                       |
+| `catalog crosswalk-release <path>`       | Print the SCF release a crosswalk file declares (reads the file only; no database) |
+| `catalog converge-crosswalks <dir>`      | Re-import each crosswalk YAML in `<dir>` already imported                          |
+| `controls validate <path>`               | Validate a control bundle, or a folder of them, locally (no network call)          |
+| `controls test <bundle-dir>`             | Run a bundle's test cases against fixture evidence                                 |
+| `controls upload <path>`                 | Upload a control bundle, or a folder of bundles, to the platform                   |
+| `policy seed-stock`                      | Seed the 5 stock policies as draft rows for a tenant                               |
+| `oscal-export`                           | Export the OSCAL audit-handoff bundle for a **frozen** period                      |
+| `oscal sign` / `verify` / `config-check` | Sign, verify, and inspect OSCAL bundle signing config                              |
+| `features list` / `set <key> <on\|off>`  | Per-tenant feature-flag toggles (admin only)                                       |
+| `bootstrap hash-password`                | Read a password from stdin, print its argon2id hash                                |
+| `oauth issue-client <name>`              | Issue an OAuth `client_credentials` identity bound to a tenant                     |
+| `oauth bind-client <client_id>`          | Bind an existing OAuth client to a tenant                                          |
+| `oauth unbound-rows [--purge]`           | List (or purge) rows left in the all-zeros tenant                                  |
+| `oauth add-redirect-uri <id> <uri>`      | Register a redirect URI for an OAuth client                                        |
+| `oauth migrate-api-key <api_key>`        | Issue an OAuth client mirroring a legacy API key                                   |
+| `keys list` / `rotate` / `prune`         | JWT signing-key lifecycle                                                          |
+| `login`                                  | Authenticate via OAuth device code (RFC 8628)                                      |
+| `demo seed` / `teardown`                 | Demo-dataset management (requires `ATLAS_ENABLE_DEMO_SEED=true`)                   |
+| `version`                                | Print version, commit, and build metadata                                          |
 
 Run `security-atlas-cli <command> --help` for the authoritative flag set —
 the tables below cover the flags operators reach for most often.
