@@ -283,7 +283,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/action-plans — paged by cursor, filterable by ?status= and ?q= (title contains, any case; */
+        /** GET /v1/action-plans — paged by cursor, filterable by ?status= and ?q= (title contains, any case; #2618) */
         get: operations["get-v1-action-plans"];
         put?: never;
         /** POST /v1/action-plans */
@@ -509,7 +509,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/admin/controls/held-back — the tenant's stock controls whose shipped update the boot seed holds back behind a reviewed SCF re-anchor, each with the approved revision and the shipped manifest it is missing (tenant admin; */
+        /** GET /v1/admin/controls/held-back — the tenant's stock controls whose shipped update the boot seed holds back behind a reviewed SCF re-anchor, each with the approved revision and the shipped manifest it is missing (tenant admin; #2358) */
         get: operations["get-v1-admin-controls-held-back"];
         put?: never;
         post?: never;
@@ -578,7 +578,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/admin/crosswalk-edge-remap-proposals — list crosswalk-edge remap proposals after an SCF release (super_admin; */
+        /** GET /v1/admin/crosswalk-edge-remap-proposals — list crosswalk-edge remap proposals after an SCF release (super_admin; #1777) */
         get: operations["get-v1-admin-crosswalk-edge-remap-proposals"];
         put?: never;
         post?: never;
@@ -597,7 +597,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged — approve every open unchanged edge remap (super_admin; */
+        /** POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged — approve every open unchanged edge remap (super_admin; #1777) */
         post: operations["post-v1-admin-crosswalk-edge-remap-proposals-approve-unchanged"];
         delete?: never;
         options?: never;
@@ -614,7 +614,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve — copy the edge onto its successor anchor (super_admin; */
+        /** POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve — copy the edge onto its successor anchor (super_admin; #1777) */
         post: operations["post-v1-admin-crosswalk-edge-remap-proposals-id-approve"];
         delete?: never;
         options?: never;
@@ -631,7 +631,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/admin/crosswalk-edge-remap-proposals/{id}/keep-legacy — keep the edge on its legacy anchor only, final (super_admin; */
+        /** POST /v1/admin/crosswalk-edge-remap-proposals/{id}/keep-legacy — keep the edge on its legacy anchor only, final (super_admin; #1777) */
         post: operations["post-v1-admin-crosswalk-edge-remap-proposals-id-keep-legacy"];
         delete?: never;
         options?: never;
@@ -648,7 +648,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/admin/crosswalk-edge-remap-proposals/{id}/reject — reject an edge remap, revisitable (super_admin; */
+        /** POST /v1/admin/crosswalk-edge-remap-proposals/{id}/reject — reject an edge remap, revisitable (super_admin; #1777) */
         post: operations["post-v1-admin-crosswalk-edge-remap-proposals-id-reject"];
         delete?: never;
         options?: never;
@@ -1049,7 +1049,7 @@ export interface paths {
         delete: operations["delete-v1-admin-sso"];
         options?: never;
         head?: never;
-        /** PATCH /v1/admin/sso — upsert the primary IdP config, incl. trust_unverified_email_for_link (strict default false; */
+        /** PATCH /v1/admin/sso — upsert the primary IdP config, incl. trust_unverified_email_for_link (strict default false; #1944) */
         patch: operations["patch-v1-admin-sso"];
         trace?: never;
     };
@@ -1524,10 +1524,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/audit-periods/{id}/auditors — list the period's auditors (admin; */
+        /** GET /v1/audit-periods/{id}/auditors — list the period's auditors (admin; #2118) */
         get: operations["get-v1-audit-periods-id-auditors"];
         put?: never;
-        /** POST /v1/audit-periods/{id}/auditors — assign an auditor to the period (admin; */
+        /** POST /v1/audit-periods/{id}/auditors — assign an auditor to the period (admin; #2118) */
         post: operations["post-v1-audit-periods-id-auditors"];
         delete?: never;
         options?: never;
@@ -1545,7 +1545,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** DELETE /v1/audit-periods/{id}/auditors/{userID} — remove an auditor from the period (admin; */
+        /** DELETE /v1/audit-periods/{id}/auditors/{userID} — remove an auditor from the period (admin; #2118) */
         delete: operations["delete-v1-audit-periods-id-auditors-userID"];
         options?: never;
         head?: never;
@@ -1952,7 +1952,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/controls — the organisation's active controls; with ?include=state, one page of them with their state and the unpaged total, filtered by ?result, ?freshness, ?owner (a user id, or none), ?family, ?framework, ?anchor_fit, ?legacy_anchor=true (an undecided SCF remap proposal; each row carries legacy_anchor, */
+        /** GET /v1/controls — the organisation's active controls; with ?include=state, one page of them with their state and the unpaged total, filtered by ?result, ?freshness, ?owner (a user id, or none), ?family, ?framework, ?anchor_fit, ?legacy_anchor=true (an undecided SCF remap proposal; each row carries legacy_anchor, #2392) and ?scope, sorted by ?sort=[-]scf_id|name|family|state|freshness|last_observed_at|owner|frameworks (by default failing first, then stalest evidence; #2131) */
         get: operations["get-v1-controls"];
         put?: never;
         post?: never;
@@ -2122,9 +2122,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/controls/imports/settings — the tenant's control import settings, including the local-Ollama rerank opt-in (tenant-admin; */
+        /** GET /v1/controls/imports/settings — the tenant's control import settings, including the local-Ollama rerank opt-in (tenant-admin; #2079) */
         get: operations["get-v1-controls-imports-settings"];
-        /** PUT /v1/controls/imports/settings — opt the tenant in or out of reranking import candidates on local Ollama (tenant-admin; */
+        /** PUT /v1/controls/imports/settings — opt the tenant in or out of reranking import candidates on local Ollama (tenant-admin; #2079) */
         put: operations["put-v1-controls-imports-settings"];
         post?: never;
         delete?: never;
@@ -2259,7 +2259,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/controls/remap-proposals — the tenant's SCF remap proposals, one per control left on an older SCF release's anchor, filterable by class, class_not and status, keyset paged by limit and cursor with a total; a pending proposal whose control has a newer version is left out (#1775, */
+        /** GET /v1/controls/remap-proposals — the tenant's SCF remap proposals, one per control left on an older SCF release's anchor, filterable by class, class_not and status, keyset paged by limit and cursor with a total; a pending proposal whose control has a newer version is left out (#1775, #2325) */
         get: operations["get-v1-controls-remap-proposals"];
         put?: never;
         post?: never;
@@ -3389,7 +3389,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/frameworks — the global framework catalog; ?include=versions adds each framework's versions plus the caller's own tenant-private frameworks and versions (#2086, */
+        /** GET /v1/frameworks — the global framework catalog; ?include=versions adds each framework's versions plus the caller's own tenant-private frameworks and versions (#2086, #2414) */
         get: operations["get-v1-frameworks"];
         put?: never;
         post?: never;
@@ -3614,7 +3614,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/mapping-overlays/import — import overlay edges from a CSV or YAML body (?format=csv|yaml or Content-Type); every row names its scf_release (a CSV needs the column, */
+        /** POST /v1/mapping-overlays/import — import overlay edges from a CSV or YAML body (?format=csv|yaml or Content-Type); every row names its scf_release (a CSV needs the column, #1774); all or nothing unless ?partial=true; bad rows reported by row and reason */
         post: operations["post-v1-mapping-overlays-import"];
         delete?: never;
         options?: never;
@@ -4564,7 +4564,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/policies:sync — full-set push of policy pages from a policy connector (Confluence, SharePoint */
+        /** POST /v1/policies:sync — full-set push of policy pages from a policy connector (Confluence, SharePoint #2837); a policy-sync API key only, every other caller refused; new pages become published synced policies, a version bump the next version superseding the previous, a body or property change without one drift (property drift names the changed keys), a page's first sync takes over a published imported policy with its title; per-page report (created, new_version, taken_over, unchanged, drift, skipped with reason, missing for a previously synced page absent from the push, whose policy stays in force, unreadable for a page sent with unreadable set and an unreadable_reason in place of its body, which counts as present and leaves its policy unchanged), plus a warning when more than half of the source's policies are missing; an empty pages list for a source with published synced policies is refused 422 unless allow_empty is true (#2850, #2851, #2853, #2854, #2877, #2902, #3000) */
         post: operations["post-v1-policies_sync"];
         delete?: never;
         options?: never;
@@ -5113,7 +5113,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/risks/imports/{id}/approve — approve every pending row, creating each as a risk through the risk store; a row whose organisation risk ID is already on a risk of the tenant is marked duplicate and nothing is created; a row takes the category and themes its values map to, and a row with an unmapped category or theme value is rejected with those values as the reason (#2844); a person who is a tenant admin or holds the approver flag must approve, never a grc_engineer and never the batch's uploader (403 otherwise, */
+        /** POST /v1/risks/imports/{id}/approve — approve every pending row, creating each as a risk through the risk store; a row whose organisation risk ID is already on a risk of the tenant is marked duplicate and nothing is created; a row takes the category and themes its values map to, and a row with an unmapped category or theme value is rejected with those values as the reason (#2844); a person who is a tenant admin or holds the approver flag must approve, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); each decision is audit-logged (#2839) */
         post: operations["post-v1-risks-imports-id-approve"];
         delete?: never;
         options?: never;
@@ -5147,7 +5147,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/risks/imports/{id}/rows/{row}/approve — approve one staged row, creating it as a risk through the risk store or marking it duplicate; no body; a person who is a tenant admin or holds the approver flag must approve, never a grc_engineer and never the batch's uploader (403 otherwise, */
+        /** POST /v1/risks/imports/{id}/rows/{row}/approve — approve one staged row, creating it as a risk through the risk store or marking it duplicate; no body; a person who is a tenant admin or holds the approver flag must approve, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); 409 when already decided, 422 when the risk store refuses the row's values; audit-logged (#2847) */
         post: operations["post-v1-risks-imports-id-rows-row-approve"];
         delete?: never;
         options?: never;
@@ -5164,7 +5164,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/risks/imports/{id}/rows/{row}/reject — reject a staged row; body {reason} (required); a person who is a tenant admin or holds the approver flag must reject, never a grc_engineer and never the batch's uploader (403 otherwise, */
+        /** POST /v1/risks/imports/{id}/rows/{row}/reject — reject a staged row; body {reason} (required); a person who is a tenant admin or holds the approver flag must reject, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); audit-logged (#2839) */
         post: operations["post-v1-risks-imports-id-rows-row-reject"];
         delete?: never;
         options?: never;

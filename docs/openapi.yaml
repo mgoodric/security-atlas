@@ -307,7 +307,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/action-plans:
     get:
-      summary: GET /v1/action-plans — paged by cursor, filterable by ?status= and ?q= (title contains, any case; #2618)
+      summary: "GET /v1/action-plans — paged by cursor, filterable by ?status= and ?q= (title contains, any case; #2618)"
       tags: [action-plans]
       operationId: get-v1-action-plans
       security:
@@ -628,7 +628,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/admin/controls/held-back:
     get:
-      summary: GET /v1/admin/controls/held-back — the tenant's stock controls whose shipped update the boot seed holds back behind a reviewed SCF re-anchor, each with the approved revision and the shipped manifest it is missing (tenant admin; #2358)
+      summary: "GET /v1/admin/controls/held-back — the tenant's stock controls whose shipped update the boot seed holds back behind a reviewed SCF re-anchor, each with the approved revision and the shipped manifest it is missing (tenant admin; #2358)"
       tags: [controls]
       operationId: get-v1-admin-controls-held-back
       security:
@@ -709,7 +709,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/admin/crosswalk-edge-remap-proposals:
     get:
-      summary: GET /v1/admin/crosswalk-edge-remap-proposals — list crosswalk-edge remap proposals after an SCF release (super_admin; #1777)
+      summary: "GET /v1/admin/crosswalk-edge-remap-proposals — list crosswalk-edge remap proposals after an SCF release (super_admin; #1777)"
       tags: [admin-crosswalk-remap]
       operationId: get-v1-admin-crosswalk-edge-remap-proposals
       security:
@@ -729,7 +729,7 @@ paths:
                 $ref: "#/components/schemas/Error"
   /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged:
     post:
-      summary: POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged — approve every open unchanged edge remap (super_admin; #1777)
+      summary: "POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged — approve every open unchanged edge remap (super_admin; #1777)"
       tags: [admin-crosswalk-remap]
       operationId: post-v1-admin-crosswalk-edge-remap-proposals-approve-unchanged
       security:
@@ -743,7 +743,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/admin/crosswalk-edge-remap-proposals/{id}/approve:
     post:
-      summary: POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve — copy the edge onto its successor anchor (super_admin; #1777)
+      summary: "POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve — copy the edge onto its successor anchor (super_admin; #1777)"
       tags: [admin-crosswalk-remap]
       operationId: post-v1-admin-crosswalk-edge-remap-proposals-id-approve
       security:
@@ -763,7 +763,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/admin/crosswalk-edge-remap-proposals/{id}/keep-legacy:
     post:
-      summary: POST /v1/admin/crosswalk-edge-remap-proposals/{id}/keep-legacy — keep the edge on its legacy anchor only, final (super_admin; #1777)
+      summary: "POST /v1/admin/crosswalk-edge-remap-proposals/{id}/keep-legacy — keep the edge on its legacy anchor only, final (super_admin; #1777)"
       tags: [admin-crosswalk-remap]
       operationId: post-v1-admin-crosswalk-edge-remap-proposals-id-keep-legacy
       security:
@@ -783,7 +783,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/admin/crosswalk-edge-remap-proposals/{id}/reject:
     post:
-      summary: POST /v1/admin/crosswalk-edge-remap-proposals/{id}/reject — reject an edge remap, revisitable (super_admin; #1777)
+      summary: "POST /v1/admin/crosswalk-edge-remap-proposals/{id}/reject — reject an edge remap, revisitable (super_admin; #1777)"
       tags: [admin-crosswalk-remap]
       operationId: post-v1-admin-crosswalk-edge-remap-proposals-id-reject
       security:
@@ -1273,7 +1273,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Ack"
     patch:
-      summary: PATCH /v1/admin/sso — upsert the primary IdP config, incl. trust_unverified_email_for_link (strict default false; #1944)
+      summary: "PATCH /v1/admin/sso — upsert the primary IdP config, incl. trust_unverified_email_for_link (strict default false; #1944)"
       tags: [admin-sso]
       operationId: patch-v1-admin-sso
       security:
@@ -1796,7 +1796,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/audit-periods/{id}/auditors:
     get:
-      summary: GET /v1/audit-periods/{id}/auditors — list the period's auditors (admin; #2118)
+      summary: "GET /v1/audit-periods/{id}/auditors — list the period's auditors (admin; #2118)"
       tags: [audit-periods]
       operationId: get-v1-audit-periods-id-auditors
       security:
@@ -1815,7 +1815,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Ack"
     post:
-      summary: POST /v1/audit-periods/{id}/auditors — assign an auditor to the period (admin; #2118)
+      summary: "POST /v1/audit-periods/{id}/auditors — assign an auditor to the period (admin; #2118)"
       tags: [audit-periods]
       operationId: post-v1-audit-periods-id-auditors
       security:
@@ -1835,7 +1835,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/audit-periods/{id}/auditors/{userID}:
     delete:
-      summary: DELETE /v1/audit-periods/{id}/auditors/{userID} — remove an auditor from the period (admin; #2118)
+      summary: "DELETE /v1/audit-periods/{id}/auditors/{userID} — remove an auditor from the period (admin; #2118)"
       tags: [audit-periods]
       operationId: delete-v1-audit-periods-id-auditors-userID
       security:
@@ -2368,7 +2368,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/controls:
     get:
-      summary: GET /v1/controls — the organisation's active controls; with ?include=state, one page of them with their state and the unpaged total, filtered by ?result, ?freshness, ?owner (a user id, or none), ?family, ?framework, ?anchor_fit, ?legacy_anchor=true (an undecided SCF remap proposal; each row carries legacy_anchor, #2392) and ?scope, sorted by ?sort=[-]scf_id|name|family|state|freshness|last_observed_at|owner|frameworks (by default failing first, then stalest evidence; #2131)
+      summary: "GET /v1/controls — the organisation's active controls; with ?include=state, one page of them with their state and the unpaged total, filtered by ?result, ?freshness, ?owner (a user id, or none), ?family, ?framework, ?anchor_fit, ?legacy_anchor=true (an undecided SCF remap proposal; each row carries legacy_anchor, #2392) and ?scope, sorted by ?sort=[-]scf_id|name|family|state|freshness|last_observed_at|owner|frameworks (by default failing first, then stalest evidence; #2131)"
       tags: [controls]
       operationId: get-v1-controls
       security:
@@ -2526,7 +2526,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/controls/imports/settings:
     get:
-      summary: GET /v1/controls/imports/settings — the tenant's control import settings, including the local-Ollama rerank opt-in (tenant-admin; #2079)
+      summary: "GET /v1/controls/imports/settings — the tenant's control import settings, including the local-Ollama rerank opt-in (tenant-admin; #2079)"
       tags: [controls]
       operationId: get-v1-controls-imports-settings
       security:
@@ -2539,7 +2539,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Ack"
     put:
-      summary: PUT /v1/controls/imports/settings — opt the tenant in or out of reranking import candidates on local Ollama (tenant-admin; #2079)
+      summary: "PUT /v1/controls/imports/settings — opt the tenant in or out of reranking import candidates on local Ollama (tenant-admin; #2079)"
       tags: [controls]
       operationId: put-v1-controls-imports-settings
       security:
@@ -2697,7 +2697,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/controls/remap-proposals:
     get:
-      summary: GET /v1/controls/remap-proposals — the tenant's SCF remap proposals, one per control left on an older SCF release's anchor, filterable by class, class_not and status, keyset paged by limit and cursor with a total; a pending proposal whose control has a newer version is left out (#1775, #2325)
+      summary: "GET /v1/controls/remap-proposals — the tenant's SCF remap proposals, one per control left on an older SCF release's anchor, filterable by class, class_not and status, keyset paged by limit and cursor with a total; a pending proposal whose control has a newer version is left out (#1775, #2325)"
       tags: [controls]
       operationId: get-v1-controls-remap-proposals
       security:
@@ -4142,7 +4142,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/frameworks:
     get:
-      summary: GET /v1/frameworks — the global framework catalog; ?include=versions adds each framework's versions plus the caller's own tenant-private frameworks and versions (#2086, #2414)
+      summary: "GET /v1/frameworks — the global framework catalog; ?include=versions adds each framework's versions plus the caller's own tenant-private frameworks and versions (#2086, #2414)"
       tags: [frameworks]
       operationId: get-v1-frameworks
       security:
@@ -4367,7 +4367,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/mapping-overlays/import:
     post:
-      summary: POST /v1/mapping-overlays/import — import overlay edges from a CSV or YAML body (?format=csv|yaml or Content-Type); every row names its scf_release (a CSV needs the column, #1774); all or nothing unless ?partial=true; bad rows reported by row and reason
+      summary: "POST /v1/mapping-overlays/import — import overlay edges from a CSV or YAML body (?format=csv|yaml or Content-Type); every row names its scf_release (a CSV needs the column, #1774); all or nothing unless ?partial=true; bad rows reported by row and reason"
       tags: [mapping-overlays]
       operationId: post-v1-mapping-overlays-import
       security:
@@ -5563,7 +5563,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/policies:sync:
     post:
-      summary: POST /v1/policies:sync — full-set push of policy pages from a policy connector (Confluence, SharePoint #2837); a policy-sync API key only, every other caller refused; new pages become published synced policies, a version bump the next version superseding the previous, a body or property change without one drift (property drift names the changed keys), a page's first sync takes over a published imported policy with its title; per-page report (created, new_version, taken_over, unchanged, drift, skipped with reason, missing for a previously synced page absent from the push, whose policy stays in force, unreadable for a page sent with unreadable set and an unreadable_reason in place of its body, which counts as present and leaves its policy unchanged), plus a warning when more than half of the source's policies are missing; an empty pages list for a source with published synced policies is refused 422 unless allow_empty is true (#2850, #2851, #2853, #2854, #2877, #2902, #3000)
+      summary: "POST /v1/policies:sync — full-set push of policy pages from a policy connector (Confluence, SharePoint #2837); a policy-sync API key only, every other caller refused; new pages become published synced policies, a version bump the next version superseding the previous, a body or property change without one drift (property drift names the changed keys), a page's first sync takes over a published imported policy with its title; per-page report (created, new_version, taken_over, unchanged, drift, skipped with reason, missing for a previously synced page absent from the push, whose policy stays in force, unreadable for a page sent with unreadable set and an unreadable_reason in place of its body, which counts as present and leaves its policy unchanged), plus a warning when more than half of the source's policies are missing; an empty pages list for a source with published synced policies is refused 422 unless allow_empty is true (#2850, #2851, #2853, #2854, #2877, #2902, #3000)"
       tags: [policies]
       operationId: post-v1-policies_sync
       security:
@@ -6295,7 +6295,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/risks/imports/{id}/approve:
     post:
-      summary: POST /v1/risks/imports/{id}/approve — approve every pending row, creating each as a risk through the risk store; a row whose organisation risk ID is already on a risk of the tenant is marked duplicate and nothing is created; a row takes the category and themes its values map to, and a row with an unmapped category or theme value is rejected with those values as the reason (#2844); a person who is a tenant admin or holds the approver flag must approve, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); each decision is audit-logged (#2839)
+      summary: "POST /v1/risks/imports/{id}/approve — approve every pending row, creating each as a risk through the risk store; a row whose organisation risk ID is already on a risk of the tenant is marked duplicate and nothing is created; a row takes the category and themes its values map to, and a row with an unmapped category or theme value is rejected with those values as the reason (#2844); a person who is a tenant admin or holds the approver flag must approve, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); each decision is audit-logged (#2839)"
       tags: [risks]
       operationId: post-v1-risks-imports-id-approve
       security:
@@ -6335,7 +6335,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/risks/imports/{id}/rows/{row}/approve:
     post:
-      summary: POST /v1/risks/imports/{id}/rows/{row}/approve — approve one staged row, creating it as a risk through the risk store or marking it duplicate; no body; a person who is a tenant admin or holds the approver flag must approve, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); 409 when already decided, 422 when the risk store refuses the row's values; audit-logged (#2847)
+      summary: "POST /v1/risks/imports/{id}/rows/{row}/approve — approve one staged row, creating it as a risk through the risk store or marking it duplicate; no body; a person who is a tenant admin or holds the approver flag must approve, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); 409 when already decided, 422 when the risk store refuses the row's values; audit-logged (#2847)"
       tags: [risks]
       operationId: post-v1-risks-imports-id-rows-row-approve
       security:
@@ -6360,7 +6360,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/risks/imports/{id}/rows/{row}/reject:
     post:
-      summary: POST /v1/risks/imports/{id}/rows/{row}/reject — reject a staged row; body {reason} (required); a person who is a tenant admin or holds the approver flag must reject, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); audit-logged (#2839)
+      summary: "POST /v1/risks/imports/{id}/rows/{row}/reject — reject a staged row; body {reason} (required); a person who is a tenant admin or holds the approver flag must reject, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); audit-logged (#2839)"
       tags: [risks]
       operationId: post-v1-risks-imports-id-rows-row-reject
       security:
