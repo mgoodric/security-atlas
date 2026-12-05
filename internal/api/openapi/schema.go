@@ -374,7 +374,7 @@ func writeStructSchema(w io.Writer, name string, t reflect.Type) error {
 	if len(req) > 0 {
 		b.WriteString("      required:\n")
 		for _, n := range req {
-			fmt.Fprintf(&b, "        - %s\n", n)
+			fmt.Fprintf(&b, "        - %s\n", yamlSafe(n))
 		}
 	}
 	b.WriteString("      additionalProperties: false\n")
@@ -382,7 +382,7 @@ func writeStructSchema(w io.Writer, name string, t reflect.Type) error {
 		b.WriteString("      properties:\n")
 	}
 	for _, f := range fields {
-		fmt.Fprintf(&b, "        %s:\n", f.Name)
+		fmt.Fprintf(&b, "        %s:\n", yamlSafe(f.Name))
 		if vals := enumFor(name, f.Name); vals != nil {
 			if f.Type.Kind() != reflect.String {
 				return fmt.Errorf("openapi: enum on %s.%s, which is %s, not a string", name, f.Name, f.Type)
@@ -390,7 +390,7 @@ func writeStructSchema(w io.Writer, name string, t reflect.Type) error {
 			b.WriteString("          type: string\n")
 			b.WriteString("          enum:\n")
 			for _, v := range vals {
-				fmt.Fprintf(&b, "            - %s\n", v)
+				fmt.Fprintf(&b, "            - %s\n", yamlSafe(v))
 			}
 			continue
 		}

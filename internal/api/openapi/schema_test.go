@@ -11,7 +11,78 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"gopkg.in/yaml.v3"
 )
+
+type schemaHazardKeys struct {
+	On    string `json:"on"`
+	Null  string `json:"null"`
+	Num   string `json:"1"`
+	Colon string `json:"a: b"`
+	Hash  string `json:"a #b"`
+	Mode  string `json:"mode"`
+}
+
+// TestParsedSchemaKeysAndEnumsAreStrings parses the generated components
+// with a real YAML parser and asserts every property key, required name
+// and enum value is a !!str. A plain `on`, `null`, `1` or `.inf` is read
+// as a bool, null or number by yaml.v3, js-yaml and PyYAML, and `: ` or
+// ` #` in a key breaks the parse; the drift check cannot see either.
+func TestParsedSchemaKeysAndEnumsAreStrings(t *testing.T) {
+	enumVals := []string{"on", "no", "null", "1", ".inf", "a: b", "a #b", "plain"}
+	withSchemas(t, []ResponseSchema{{Method: "GET", Path: "/x", Type: reflect.TypeOf(schemaHazardKeys{})}},
+		[]SchemaEnum{{Schema: "schemaHazardKeys", Field: "mode", Values: enumVals}})
+	var buf bytes.Buffer
+	if err := writeSchemaComponents(&buf); err != nil {
+		t.Fatal(err)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte("components:\n  schemas:\n"+buf.String()), &doc); err != nil {
+		t.Fatalf("generated components are not valid YAML: %v\n%s", err, buf.String())
+	}
+	schemas := yamlMapValue(yamlMapValue(doc.Content[0], "components"), "schemas")
+	sch := yamlMapValue(schemas, "schemaHazardKeys")
+	props := yamlMapValue(sch, "properties")
+	var keys []string
+	for i := 0; i < len(props.Content); i += 2 {
+		k := props.Content[i]
+		if k.Tag != "!!str" {
+			t.Errorf("property key %q parsed as %s, want !!str", k.Value, k.Tag)
+		}
+		keys = append(keys, k.Value)
+	}
+	if want := "on,null,1,a: b,a #b,mode"; strings.Join(keys, ",") != want {
+		t.Errorf("property keys round-tripped to %q, want %q", strings.Join(keys, ","), want)
+	}
+	req := yamlMapValue(sch, "required").Content
+	if len(req) != 6 {
+		t.Errorf("required has %d names, want 6", len(req))
+	}
+	for _, n := range req {
+		if n.Tag != "!!str" {
+			t.Errorf("required name %q parsed as %s, want !!str", n.Value, n.Tag)
+		}
+	}
+	var got []string
+	for _, v := range yamlMapValue(yamlMapValue(props, "mode"), "enum").Content {
+		if v.Tag != "!!str" {
+			t.Errorf("enum value %q parsed as %s, want !!str", v.Value, v.Tag)
+		}
+		got = append(got, v.Value)
+	}
+	if strings.Join(got, "|") != strings.Join(enumVals, "|") {
+		t.Errorf("enum values round-tripped to %q, want %q", got, enumVals)
+	}
+}
+
+func yamlMapValue(n *yaml.Node, key string) *yaml.Node {
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			return n.Content[i+1]
+		}
+	}
+	return &yaml.Node{}
+}
 
 type schemaInner struct {
 	Code string `json:"code"`
