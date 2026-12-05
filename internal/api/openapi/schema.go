@@ -361,7 +361,7 @@ func writeSchemaComponents(w io.Writer) error {
 func writeStructSchema(w io.Writer, name string, t reflect.Type) error {
 	fields := jsonFields(t)
 	var b strings.Builder
-	fmt.Fprintf(&b, "    %s:\n", name)
+	fmt.Fprintf(&b, "    %s:\n", yamlSafe(name))
 	b.WriteString("      type: object\n")
 	var req []string
 	for _, f := range fields {
