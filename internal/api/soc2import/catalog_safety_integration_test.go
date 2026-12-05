@@ -210,22 +210,87 @@ func TestDeleteFramework_DryRunThenDelete(t *testing.T) {
 	}
 }
 
-func TestDeleteFramework_RefusesAnSCFCatalog(t *testing.T) {
-	pool := dbtest.NewMigratePool(t)
-	ensureSCFLoaded(t, pool)
-	var slug string
-	if err := pool.QueryRow(context.Background(), `
-		SELECT f.slug FROM frameworks f JOIN framework_versions fv ON fv.framework_id = f.id
-		JOIN scf_anchors a ON a.framework_version_id = fv.id
-		WHERE f.tenant_id IS NULL LIMIT 1`).Scan(&slug); err != nil {
+// A framework whose version owns SCF anchors is refused whatever its slug;
+// the cascade would wipe every crosswalk and control binding.
+func TestDeleteFramework_RefusesAFrameworkOwningSCFAnchors(t *testing.T) {
+	pool := safetySetup(t)
+	ctx := context.Background()
+	if _, err := soc2import.Import(ctx, pool, safetyCrosswalk("1", "")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := soc2import.DeleteFramework(context.Background(), pool, slug, soc2import.DeleteFrameworkOptions{Execute: true}); err == nil {
-		t.Fatalf("delete of SCF-anchor-owning framework %q was not refused", slug)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO scf_anchors (id, framework_version_id, scf_id, family, title)
+		SELECT $2::uuid, fv.id, 'ZZZ-01', 'ZZZ', 'fixture anchor'
+		FROM framework_versions fv JOIN frameworks f ON f.id = fv.framework_id
+		WHERE f.slug = $1 AND f.tenant_id IS NULL`, safetySlug, uuid.NewString()); err != nil {
+		t.Fatalf("seed anchor: %v", err)
 	}
-	var n int
-	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM scf_anchors`).Scan(&n); err != nil || n == 0 {
-		t.Fatalf("scf_anchors after a refused delete: %d (err %v)", n, err)
+	_, err := soc2import.DeleteFramework(ctx, pool, safetySlug, soc2import.DeleteFrameworkOptions{Execute: true, DeleteTenantData: true})
+	if err == nil || !strings.Contains(err.Error(), "owns 1 SCF anchors") {
+		t.Fatalf("err = %v, want the SCF-anchor refusal", err)
+	}
+	if frameworkCount(t, pool) != 1 {
+		t.Fatal("a refused delete removed the framework")
+	}
+}
+
+func overlayEdge(t *testing.T, pool *pgxpool.Pool, tenant, status string) {
+	t.Helper()
+	retired := ""
+	if status == "retired" {
+		retired = ", retirement_reason, retired_by, retired_at"
+	}
+	vals := ""
+	if status == "retired" {
+		vals = ", 'fixture', 'test', now()"
+	}
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO fw_to_scf_overlay_edges (tenant_id, framework_requirement_id, scf_anchor_id, relationship_type, strength, rationale, source_ref, status, created_by`+retired+`)
+		SELECT $2::uuid, fr.id, (SELECT a.id FROM scf_anchors a WHERE a.scf_id = 'AST-01' LIMIT 1), 'intersects_with', 0.5, 'fixture', 'fixture', $3, 'test'`+vals+`
+		FROM framework_requirements fr JOIN framework_versions fv ON fv.id = fr.framework_version_id JOIN frameworks f ON f.id = fv.framework_id
+		WHERE f.slug = $1 AND f.tenant_id IS NULL AND fr.code = 'R-1'`, safetySlug, tenant, status); err != nil {
+		t.Fatalf("seed %s overlay edge: %v", status, err)
+	}
+}
+
+// An active tenant overlay edge refuses the delete even with
+// --delete-tenant-data (the catalog-delete trigger would, with a worse
+// message); a retired one is history and goes with the opt-in. Promote/revert
+// history cascades and is counted.
+func TestDeleteFramework_OverlayEdgesAndLifecycleHistory(t *testing.T) {
+	pool := safetySetup(t)
+	ctx := context.Background()
+	if _, err := soc2import.Import(ctx, pool, safetyCrosswalk("1", "")); err != nil {
+		t.Fatal(err)
+	}
+	tenant := dbtest.SeedTenant(t, pool, "fw_to_scf_overlay_edges")
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM fw_to_scf_overlay_edge_audit_log WHERE tenant_id = $1`, tenant)
+	})
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO framework_version_audit (framework_id, framework_version_id, action, to_status, actor_id)
+		SELECT f.id, fv.id, 'promote', 'current', $2::uuid
+		FROM framework_versions fv JOIN frameworks f ON f.id = fv.framework_id WHERE f.slug = $1 AND f.tenant_id IS NULL`, safetySlug, uuid.NewString()); err != nil {
+		t.Fatalf("seed lifecycle audit: %v", err)
+	}
+
+	overlayEdge(t, pool, tenant, "active")
+	_, err := soc2import.DeleteFramework(ctx, pool, safetySlug, soc2import.DeleteFrameworkOptions{Execute: true, DeleteTenantData: true})
+	if err == nil || !strings.Contains(err.Error(), "fw_to_scf_overlay_edges.framework_requirement_id (active): 1") {
+		t.Fatalf("err = %v, want an active-overlay-edge refusal", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM fw_to_scf_overlay_edges WHERE tenant_id = $1`, tenant); err != nil {
+		t.Fatal(err)
+	}
+
+	overlayEdge(t, pool, tenant, "retired")
+	_, err = soc2import.DeleteFramework(ctx, pool, safetySlug, soc2import.DeleteFrameworkOptions{Execute: true})
+	if err == nil || !strings.Contains(err.Error(), "(retired): 1") || !strings.Contains(err.Error(), "--delete-tenant-data") {
+		t.Fatalf("err = %v, want a retired-overlay-edge refusal naming --delete-tenant-data", err)
+	}
+	plan, err := soc2import.DeleteFramework(ctx, pool, safetySlug, soc2import.DeleteFrameworkOptions{Execute: true, DeleteTenantData: true})
+	if err != nil || !plan.Deleted || plan.LifecycleHistory != 1 {
+		t.Fatalf("delete: plan %+v, err %v; want deleted with 1 lifecycle history row", plan, err)
 	}
 }
 

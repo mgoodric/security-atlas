@@ -420,14 +420,15 @@ those requirements to SCF anchors, and nothing else. It refuses, and changes
 nothing, when:
 
 - the slug is `scf`, or any version of the framework owns SCF anchors;
-- a tenant audit period or controls-import batch references one of its
-  versions. This command never removes those; retire them first;
-- a tenant framework scope, posture target, CSF rating or profile, or overlay
-  edge references it. The refusal names each count; pass
-  `--delete-tenant-data` to remove those rows with the framework.
+- a tenant audit period, controls-import batch or active overlay edge
+  references one of its versions. This command never removes those; retire
+  them first;
+- a tenant framework scope, posture target, CSF rating or profile, remap
+  proposal or retired overlay edge references it. The refusal names each
+  count; pass `--delete-tenant-data` to remove those rows with the framework.
 
-The same `delete-framework` is the only supported removal; do not `DELETE FROM
-frameworks` by hand.
+Its promote and revert history goes with it; the dry run prints that count.
+Do not `DELETE FROM frameworks` by hand.
 
 An import never edits a stored version's lifecycle either: re-importing a
 version keeps its status (a `legacy` version stays legacy) and keeps its

@@ -238,6 +238,12 @@ func diffRelease(release string, stored []dbx.ScfAnchor, incoming []Control) *Re
 func importIntoTx(ctx context.Context, tx pgx.Tx, cat *Catalog, opts Options) (Report, error) {
 	q := dbx.New(tx)
 
+	// #3147: refuse a malformed release date before anything is read or written.
+	effectiveFrom, err := parseDate(cat.ReleaseDate)
+	if err != nil {
+		return Report{}, fmt.Errorf("scfimport: %w", err)
+	}
+
 	// 0. A release label that is already imported is frozen: compare before
 	//    any write. Identical content is a no-op; a difference is refused.
 	//    A version row with no anchors yet (a load that never inserted any)
@@ -317,10 +323,6 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cat *Catalog, opts Options) (R
 	}
 
 	// 3. Upsert the framework_version pinned to the imported release.
-	effectiveFrom, err := parseDate(cat.ReleaseDate)
-	if err != nil {
-		return Report{}, fmt.Errorf("scfimport: %w", err)
-	}
 	version, err := q.UpsertFrameworkVersion(ctx, dbx.UpsertFrameworkVersionParams{
 		ID:            uuidFromString("scf-" + cat.ReleaseVersion),
 		FrameworkID:   framework.ID,

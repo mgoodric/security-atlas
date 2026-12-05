@@ -19,7 +19,7 @@ type DeleteFrameworkOptions struct {
 	// DeleteTenantData also removes tenant-owned rows that hang off the
 	// framework's versions and that the schema can remove without touching
 	// audit history: framework scopes, posture targets, CSF tier ratings and
-	// profiles, and overlay edges. Without it their presence refuses the
+	// profiles, remap proposals and retired overlay edges. Without it their presence refuses the
 	// delete. Audit periods and control-import batches always refuse.
 	DeleteTenantData bool
 }
@@ -30,6 +30,11 @@ type DeleteFrameworkPlan struct {
 	Versions     int
 	Requirements int
 	Edges        int
+	// LifecycleHistory counts framework_version_audit and
+	// framework_version_migrations rows (promote/revert history and version
+	// carry-over reviews). They cascade with the framework; the count is
+	// reported so the loss is visible.
+	LifecycleHistory int
 	// Blockers counts rows that always refuse the delete, by "table.column".
 	Blockers map[string]int
 	// TenantData counts tenant rows removed only with DeleteTenantData, by
@@ -52,18 +57,25 @@ type versionRef struct {
 var blockerRefs = []versionRef{
 	{"audit_periods.framework_version_id", `SELECT count(*) FROM audit_periods WHERE framework_version_id IN (SELECT id FROM framework_versions WHERE framework_id = $1)`},
 	{"control_import_batches.framework_version_id", `SELECT count(*) FROM control_import_batches WHERE framework_version_id IN (SELECT id FROM framework_versions WHERE framework_id = $1)`},
+	{"fw_to_scf_overlay_edges.framework_requirement_id (active)", `SELECT count(*) FROM fw_to_scf_overlay_edges WHERE status = 'active' AND framework_requirement_id IN (SELECT r.id FROM framework_requirements r JOIN framework_versions v ON v.id = r.framework_version_id WHERE v.framework_id = $1)`},
 	{"control_import_batches.scf_framework_version_id", `SELECT count(*) FROM control_import_batches WHERE scf_framework_version_id IN (SELECT id FROM framework_versions WHERE framework_id = $1)`},
 }
 
 // tenantDataRefs are tenant rows the delete removes when asked.
 // framework_scopes is ON DELETE RESTRICT, so it is deleted explicitly first;
-// the rest cascade.
+// the rest cascade. A retired overlay edge is history, not a live assertion:
+// the catalog-delete trigger (#2240) records its cascade in the overlay audit
+// log. An active one makes that trigger refuse, so it is a blocker above.
 var tenantDataRefs = []versionRef{
 	{"framework_scopes.framework_version_id", `SELECT count(*) FROM framework_scopes WHERE framework_version_id IN (SELECT id FROM framework_versions WHERE framework_id = $1)`},
 	{"framework_posture_targets.framework_version_id", `SELECT count(*) FROM framework_posture_targets WHERE framework_version_id IN (SELECT id FROM framework_versions WHERE framework_id = $1)`},
 	{"csf_tier_ratings.framework_version_id", `SELECT count(*) FROM csf_tier_ratings WHERE framework_version_id IN (SELECT id FROM framework_versions WHERE framework_id = $1)`},
 	{"csf_profiles.framework_version_id", `SELECT count(*) FROM csf_profiles WHERE framework_version_id IN (SELECT id FROM framework_versions WHERE framework_id = $1)`},
-	{"fw_to_scf_overlay_edges.framework_requirement_id", `SELECT count(*) FROM fw_to_scf_overlay_edges WHERE framework_requirement_id IN (SELECT r.id FROM framework_requirements r JOIN framework_versions v ON v.id = r.framework_version_id WHERE v.framework_id = $1)`},
+	{"fw_to_scf_overlay_edges.framework_requirement_id (retired)", `SELECT count(*) FROM fw_to_scf_overlay_edges WHERE status <> 'active' AND framework_requirement_id IN (SELECT r.id FROM framework_requirements r JOIN framework_versions v ON v.id = r.framework_version_id WHERE v.framework_id = $1)`},
+	{"framework_scope_applicability.framework_requirement_id", `SELECT count(*) FROM framework_scope_applicability WHERE framework_requirement_id IN (SELECT r.id FROM framework_requirements r JOIN framework_versions v ON v.id = r.framework_version_id WHERE v.framework_id = $1)`},
+	{"scf_remap_proposals.target_framework_version_id", `SELECT count(*) FROM scf_remap_proposals WHERE target_framework_version_id IN (SELECT id FROM framework_versions WHERE framework_id = $1)`},
+	{"scf_edge_remap_proposals.target_framework_version_id", `SELECT count(*) FROM scf_edge_remap_proposals WHERE target_framework_version_id IN (SELECT id FROM framework_versions WHERE framework_id = $1)`},
+	{"scf_overlay_remap_proposals.target_framework_version_id", `SELECT count(*) FROM scf_overlay_remap_proposals WHERE target_framework_version_id IN (SELECT id FROM framework_versions WHERE framework_id = $1)`},
 }
 
 // DeleteFramework removes one global (catalog) framework, its versions, their
@@ -75,7 +87,8 @@ var tenantDataRefs = []versionRef{
 //   - the slug names no global framework;
 //   - the framework is the SCF itself or any of its versions owns SCF anchors
 //     (deleting those cascades through every crosswalk and control binding);
-//   - a tenant audit period or controls-import batch references a version;
+//   - a tenant audit period, controls-import batch or active overlay edge
+//     references a version;
 //   - a tenant framework scope, posture target, CSF rating or profile, or
 //     overlay edge references one and opts.DeleteTenantData is not set.
 //
@@ -123,6 +136,7 @@ func DeleteFramework(ctx context.Context, db pgxBeginner, slug string, opts Dele
 	}{
 		{&plan.Versions, `SELECT count(*) FROM framework_versions WHERE framework_id = $1`},
 		{&plan.Requirements, `SELECT count(*) FROM framework_requirements r JOIN framework_versions v ON v.id = r.framework_version_id WHERE v.framework_id = $1`},
+		{&plan.LifecycleHistory, `SELECT (SELECT count(*) FROM framework_version_audit WHERE framework_id = $1) + (SELECT count(*) FROM framework_version_migrations WHERE framework_id = $1)`},
 		{&plan.Edges, `SELECT count(*) FROM fw_to_scf_edges e JOIN framework_requirements r ON r.id = e.framework_requirement_id JOIN framework_versions v ON v.id = r.framework_version_id WHERE v.framework_id = $1`},
 	}
 	for _, c := range counts {
