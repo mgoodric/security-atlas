@@ -230,6 +230,7 @@ Add `--page-size` to tune the keyset page size (default 1000).
 ```sh
 security-atlas-cli credentials issue \
   --scope '{"environment":"prod"}' --kinds sast.scan_result.v1 --ttl 720h
+security-atlas-cli credentials issue --owner-roles viewer   # a read-only key
 security-atlas-cli credentials list
 security-atlas-cli credentials rotate --id <credential id>
 security-atlas-cli credentials revoke --id <credential id>
@@ -239,6 +240,14 @@ The bearer is printed exactly once, at issue time. `--kinds` empty means all
 evidence kinds; `--ttl` takes a Go duration (`24h`, `90m`) or whole days
 (`30d`), and `--ttl 0` (the default) means no expiry. So does any zero
 duration, such as `0d` or `0h`.
+
+`--owner-roles` sets the role the key holds: one or more of `admin`,
+`grc_engineer`, `control_owner`, `auditor` and `viewer`, comma-separated or
+repeated (`--owner-roles auditor,viewer`). Free text derives no role, so the
+CLI refuses any other name, and an empty value, with the list. Without the
+flag the key is bare and holds `grc_engineer`. The server applies the same
+mint guard as `POST /v1/admin/credentials`. The flag does not combine with
+`--reset-bootstrap`.
 
 These commands need an admin `--token`, and they act only in that
 credential's tenant: a `--tenant` naming another tenant is refused, and
