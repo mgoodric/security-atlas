@@ -87,6 +87,15 @@ sample_release_needed() {
         return 0
     fi
     if [ "$SOC2_CROSSWALK" != "none" ] && [ -f "$SOC2_CROSSWALK" ]; then
+        case "$SOC2_CROSSWALK" in
+        *.yaml | *.yml) ;;
+        *)
+            # A workbook names its release in a sheet, which is not read
+            # here; load the sample rather than risk a failed import.
+            echo "$SOC2_CROSSWALK, a non-YAML crosswalk whose release is not read here"
+            return 0
+            ;;
+        esac
         _sample_rel="$(sed -n 's/^[[:space:]]*"release_version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SCF_SAMPLE" | head -n 1)"
         if [ -n "$_sample_rel" ] && grep -E "^scf_release:[[:space:]]*[\"']?${_sample_rel}[\"']?[[:space:]]*(#.*)?$" "$SOC2_CROSSWALK" >/dev/null 2>&1; then
             echo "$SOC2_CROSSWALK, which declares scf_release $_sample_rel"

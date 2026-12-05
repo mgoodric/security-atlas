@@ -298,8 +298,10 @@ loads `test-2026.3` only if something it seeds pins to it:
 
 - stock controls: `CONTROLS_DIR` holds at least one `*/control.yaml`; or
 - the bundled SOC 2 crosswalk: `SOC2_CROSSWALK` is unset or empty; or
-- your own `SOC2_CROSSWALK` file, if its `scf_release:` line names
-  `test-2026.3` (an import fails when its declared release is not loaded).
+- your own `SOC2_CROSSWALK` file, if it is a YAML file whose `scf_release:`
+  line names `test-2026.3`, or any non-YAML file (a workbook's release is not
+  read, so the sample loads to be safe). An import fails when its declared
+  release is not loaded.
 
 `SOC2_CROSSWALK=none`, and a file that declares your release, do not count.
 The bootstrap does not seed the stock policies (you run

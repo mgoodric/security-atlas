@@ -129,6 +129,9 @@ sample_needed "$tmp/nope" "$tmp/pins-byo.yaml"
 [ "$rc" != 0 ] && ok || bad "missing CONTROLS_DIR + crosswalk on the BYO release skips the sample; rc=$rc"
 sample_needed "$tmp/noctl" "$tmp/pins-sample.yaml"
 [ "$rc" = 0 ] && ok || bad "a crosswalk file declaring the sample release loads it; rc=$rc"
+: >"$tmp/book.xlsx"
+sample_needed "$tmp/noctl" "$tmp/book.xlsx"
+[ "$rc" = 0 ] && ok || bad "a non-YAML crosswalk loads the sample; rc=$rc"
 
 # bootstrap.sh wiring: the sample load is gated, and the skip is logged
 grep -q 'sample_release_needed' "$BOOT" && ok || bad "bootstrap.sh gates the sample on sample_release_needed"
