@@ -11,7 +11,189 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"gopkg.in/yaml.v3"
 )
+
+type schemaHazardKeys struct {
+	On    string `json:"on"`
+	Null  string `json:"null"`
+	Num   string `json:"1"`
+	Colon string `json:"a: b"`
+	Hash  string `json:"a #b"`
+	Mode  string `json:"mode"`
+}
+
+// TestParsedSchemaKeysAndEnumsAreStrings parses the generated components
+// with a real YAML parser and asserts every property key, required name
+// and enum value is a !!str. A plain `on`, `null`, `1` or `.inf` is read
+// as a bool, null or number by yaml.v3, js-yaml and PyYAML, and `: ` or
+// ` #` in a key breaks the parse; the drift check cannot see either.
+func TestParsedSchemaKeysAndEnumsAreStrings(t *testing.T) {
+	enumVals := []string{"on", "no", "null", "1", ".inf", "a: b", "a #b", "plain"}
+	withSchemas(t, []ResponseSchema{{Method: "GET", Path: "/x", Type: reflect.TypeOf(schemaHazardKeys{})}},
+		[]SchemaEnum{{Schema: "schemaHazardKeys", Field: "mode", Values: enumVals}})
+	var buf bytes.Buffer
+	if err := writeSchemaComponents(&buf); err != nil {
+		t.Fatal(err)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte("components:\n  schemas:\n"+buf.String()), &doc); err != nil {
+		t.Fatalf("generated components are not valid YAML: %v\n%s", err, buf.String())
+	}
+	schemas := yamlMapValue(yamlMapValue(doc.Content[0], "components"), "schemas")
+	sch := yamlMapValue(schemas, "schemaHazardKeys")
+	props := yamlMapValue(sch, "properties")
+	var keys []string
+	for i := 0; i < len(props.Content); i += 2 {
+		k := props.Content[i]
+		if k.Tag != "!!str" {
+			t.Errorf("property key %q parsed as %s, want !!str", k.Value, k.Tag)
+		}
+		keys = append(keys, k.Value)
+		// yaml.v3 reads on/no as strings (YAML 1.2), but js-yaml and
+		// PyYAML (1.1) read them as bools, so the tag alone does not
+		// prove the quoting. Assert the scalar is written quoted.
+		if (k.Value == "on" || k.Value == "null" || k.Value == "1") && !yamlQuoted(k) {
+			t.Errorf("property key %q is written plain; a YAML 1.1 parser would not read it as a string", k.Value)
+		}
+	}
+	if want := "on,null,1,a: b,a #b,mode"; strings.Join(keys, ",") != want {
+		t.Errorf("property keys round-tripped to %q, want %q", strings.Join(keys, ","), want)
+	}
+	req := yamlMapValue(sch, "required").Content
+	if len(req) != 6 {
+		t.Errorf("required has %d names, want 6", len(req))
+	}
+	for _, n := range req {
+		if n.Tag != "!!str" {
+			t.Errorf("required name %q parsed as %s, want !!str", n.Value, n.Tag)
+		}
+		if (n.Value == "on" || n.Value == "null" || n.Value == "1") && !yamlQuoted(n) {
+			t.Errorf("required name %q is written plain; a YAML 1.1 parser would not read it as a string", n.Value)
+		}
+	}
+	var got []string
+	for _, v := range yamlMapValue(yamlMapValue(props, "mode"), "enum").Content {
+		if v.Tag != "!!str" {
+			t.Errorf("enum value %q parsed as %s, want !!str", v.Value, v.Tag)
+		}
+		got = append(got, v.Value)
+		if (v.Value == "on" || v.Value == "no") && !yamlQuoted(v) {
+			t.Errorf("enum value %q is written plain; a YAML 1.1 parser would read it as a bool", v.Value)
+		}
+	}
+	if strings.Join(got, "|") != strings.Join(enumVals, "|") {
+		t.Errorf("enum values round-tripped to %q, want %q", got, enumVals)
+	}
+}
+
+func yamlQuoted(n *yaml.Node) bool {
+	return n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle) != 0
+}
+
+// TestParsedRealSchemasKeysAndEnumsAreStrings walks the schemas Generate
+// writes for the real RouteSpecs and asserts every property key, required
+// name and enum item is a !!str.
+func TestParsedRealSchemasKeysAndEnumsAreStrings(t *testing.T) {
+	var out bytes.Buffer
+	if err := Generate(&out, RouteSpecs); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("generated spec is not valid YAML: %v", err)
+	}
+	schemas := yamlMapValue(yamlMapValue(doc.Content[0], "components"), "schemas")
+	if len(schemas.Content) == 0 {
+		t.Fatal("generated spec has no components.schemas")
+	}
+	var nSchemas, nEnums, nRequired int
+	for i := 0; i+1 < len(schemas.Content); i += 2 {
+		nameNode, sch := schemas.Content[i], schemas.Content[i+1]
+		name := nameNode.Value
+		nSchemas++
+		if nameNode.Tag != "!!str" {
+			t.Errorf("schema name %q parsed as %s", name, nameNode.Tag)
+		}
+		props := yamlMapValue(sch, "properties")
+		for j := 0; j+1 < len(props.Content); j += 2 {
+			k, p := props.Content[j], props.Content[j+1]
+			if k.Tag != "!!str" {
+				t.Errorf("%s: property key %q parsed as %s", name, k.Value, k.Tag)
+			}
+			for _, e := range yamlMapValue(p, "enum").Content {
+				nEnums++
+				if e.Tag != "!!str" {
+					t.Errorf("%s.%s: enum value %q parsed as %s", name, k.Value, e.Value, e.Tag)
+				}
+			}
+		}
+		for _, r := range yamlMapValue(sch, "required").Content {
+			nRequired++
+			if r.Tag != "!!str" {
+				t.Errorf("%s: required name %q parsed as %s", name, r.Value, r.Tag)
+			}
+		}
+	}
+	// A walk that visits nothing proves nothing: fail if the spec ever
+	// stops carrying enums or required names to check.
+	if nEnums == 0 || nRequired == 0 {
+		t.Fatalf("walk visited %d schemas, %d enum items, %d required names; want at least one of each", nSchemas, nEnums, nRequired)
+	}
+}
+
+// null and on are legal Go type names that YAML 1.1 reads as a null and a
+// bool when they are written as a plain components.schemas key.
+type null struct {
+	A string `json:"a"`
+}
+
+type on struct {
+	A string `json:"a"`
+}
+
+type schemaHazardNames struct {
+	N null `json:"n"`
+	O on   `json:"o"`
+}
+
+func TestParsedSchemaComponentNamesAreQuoted(t *testing.T) {
+	withSchemas(t, []ResponseSchema{{Method: "GET", Path: "/x", Type: reflect.TypeOf(schemaHazardNames{})}}, nil)
+	var buf bytes.Buffer
+	if err := writeSchemaComponents(&buf); err != nil {
+		t.Fatal(err)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte("components:\n  schemas:\n"+buf.String()), &doc); err != nil {
+		t.Fatalf("generated components are not valid YAML: %v\n%s", err, buf.String())
+	}
+	schemas := yamlMapValue(yamlMapValue(doc.Content[0], "components"), "schemas")
+	seen := map[string]bool{}
+	for i := 0; i+1 < len(schemas.Content); i += 2 {
+		k := schemas.Content[i]
+		seen[k.Value] = true
+		if k.Tag != "!!str" {
+			t.Errorf("schema name %q parsed as %s, want !!str", k.Value, k.Tag)
+		}
+		if (k.Value == "null" || k.Value == "on") && !yamlQuoted(k) {
+			t.Errorf("schema name %q is written plain", k.Value)
+		}
+	}
+	for _, want := range []string{"null", "on", "schemaHazardNames"} {
+		if !seen[want] {
+			t.Errorf("schema %q missing from %v", want, seen)
+		}
+	}
+}
+
+func yamlMapValue(n *yaml.Node, key string) *yaml.Node {
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			return n.Content[i+1]
+		}
+	}
+	return &yaml.Node{}
+}
 
 type schemaInner struct {
 	Code string `json:"code"`
