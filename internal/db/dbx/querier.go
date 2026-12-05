@@ -4553,6 +4553,16 @@ type Querier interface {
 	// Insert or update a framework_versions row. Same deterministic-id pattern
 	// as UpsertFramework above (avoids the NULLs-distinct gotcha on natural-key
 	// ON CONFLICT targets).
+	//
+	// #3147: on conflict the stored row wins wherever the import is silent or
+	// would change the lifecycle. An import without a release date keeps the
+	// stored effective_from / effective_to (a workbook carries no date, and a
+	// bundled version's date must survive a re-import). status is never
+	// rewritten: an existing legacy or withdrawn version stays so, because
+	// promoting it to current without demoting the version that holds that slot
+	// would break the at-most-one-current invariant. Promotion and revert go
+	// through internal/frameworkversion; the caller reads the returned status
+	// to decide whether to move frameworks.latest_version_id.
 	UpsertFrameworkVersion(ctx context.Context, arg UpsertFrameworkVersionParams) (FrameworkVersion, error)
 	// Set or overwrite the argon2id hash for a user. Idempotent so password-change
 	// and initial-provisioning go through the same path.

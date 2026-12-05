@@ -91,12 +91,14 @@ func TestUUIDString_InvalidReturnsEmpty(t *testing.T) {
 	}
 }
 
-// parseDate accepts "" and the YYYY-MM-DD form; anything else returns an
-// invalid pgtype.Date so the importer's UpsertFrameworkVersion call still
-// succeeds when the YAML omits release_date.
+// parseDate accepts "" (no date) and the YYYY-MM-DD form; anything else is an
+// error, so a typo cannot silently blank a stored effective_from (#3147).
 func TestParseDate_Empty(t *testing.T) {
 	t.Parallel()
-	got := parseDate("")
+	got, err := parseDate("")
+	if err != nil {
+		t.Fatalf("empty string is no date, not an error: %v", err)
+	}
 	if got.Valid {
 		t.Fatalf("empty string should produce invalid pgtype.Date; got %+v", got)
 	}
@@ -104,7 +106,10 @@ func TestParseDate_Empty(t *testing.T) {
 
 func TestParseDate_Valid(t *testing.T) {
 	t.Parallel()
-	got := parseDate("2017-04-01")
+	got, err := parseDate("2017-04-01")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !got.Valid {
 		t.Fatal("valid ISO date should produce a valid pgtype.Date")
 	}
@@ -115,22 +120,20 @@ func TestParseDate_Valid(t *testing.T) {
 
 func TestParseDate_Malformed(t *testing.T) {
 	t.Parallel()
-	// Each of these is malformed and should fall through to the zero
-	// pgtype.Date. The importer treats Valid=false as "no release date"
-	// so a bad string never blows up a transaction.
 	for _, bad := range []string{
 		"not-a-date",
 		"2017/04/01",
 		"April 1 2017",
 		"2017-13-01", // month 13
 		"2017-04",    // missing day
+		" 2017-04-01",
 	} {
 		bad := bad
 		t.Run(bad, func(t *testing.T) {
 			t.Parallel()
-			got := parseDate(bad)
-			if got.Valid {
-				t.Fatalf("parseDate(%q) should be invalid; got %+v", bad, got)
+			got, err := parseDate(bad)
+			if err == nil || got.Valid {
+				t.Fatalf("parseDate(%q) should be an error; got %+v, %v", bad, got, err)
 			}
 		})
 	}
@@ -459,5 +462,33 @@ func TestIsFrozenVersionStatus(t *testing.T) {
 	}
 	if isFrozenVersionStatus(dbx.FrameworkVersionStatus("draft")) {
 		t.Error("an unfrozen status must not read as frozen")
+	}
+}
+
+// #3147: DeleteFramework refuses these before it touches the database, so a
+// nil handle is enough.
+func TestDeleteFramework_RefusesBeforeTheDatabase(t *testing.T) {
+	t.Parallel()
+	for slug, want := range map[string]string{
+		"":     "slug is required",
+		"  ":   "slug is required",
+		"scf":  "control spine",
+		" scf": "control spine",
+	} {
+		plan, err := DeleteFramework(context.Background(), nil, slug, DeleteFrameworkOptions{Execute: true})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("DeleteFramework(%q): err = %v, want %q", slug, err, want)
+		}
+		if plan.Deleted {
+			t.Fatalf("DeleteFramework(%q) reported a delete", slug)
+		}
+	}
+}
+
+func TestFormatCounts_IsSortedAndStable(t *testing.T) {
+	t.Parallel()
+	got := formatCounts(map[string]int{"b.col": 2, "a.col": 1})
+	if got != "a.col: 1, b.col: 2" {
+		t.Fatalf("formatCounts = %q", got)
 	}
 }

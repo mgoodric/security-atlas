@@ -17,12 +17,22 @@ RETURNING *;
 -- Insert or update a framework_versions row. Same deterministic-id pattern
 -- as UpsertFramework above (avoids the NULLs-distinct gotcha on natural-key
 -- ON CONFLICT targets).
+--
+-- #3147: on conflict the stored row wins wherever the import is silent or
+-- would change the lifecycle. An import without a release date keeps the
+-- stored effective_from / effective_to (a workbook carries no date, and a
+-- bundled version's date must survive a re-import). status is never
+-- rewritten: an existing legacy or withdrawn version stays so, because
+-- promoting it to current without demoting the version that holds that slot
+-- would break the at-most-one-current invariant. Promotion and revert go
+-- through internal/frameworkversion; the caller reads the returned status
+-- to decide whether to move frameworks.latest_version_id.
 INSERT INTO framework_versions (id, tenant_id, framework_id, version, effective_from, effective_to, status, requirement_count, oscal_catalog_uri)
 VALUES ($1, NULL, $2, $3, $4, $5, $6, 0, NULL)
 ON CONFLICT (id) DO UPDATE
-SET status         = EXCLUDED.status,
-    effective_from = EXCLUDED.effective_from,
-    effective_to   = EXCLUDED.effective_to
+SET effective_from = COALESCE(EXCLUDED.effective_from, framework_versions.effective_from),
+    effective_to   = COALESCE(EXCLUDED.effective_to, framework_versions.effective_to),
+    status         = framework_versions.status
 RETURNING *;
 
 -- name: DemoteCurrentFrameworkVersions :exec

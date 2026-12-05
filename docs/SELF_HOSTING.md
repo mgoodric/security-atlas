@@ -401,6 +401,41 @@ Things to know:
 
 ---
 
+### Removing a stray framework
+
+A workbook import without the right `--framework-slug` commits a parallel
+framework beside the bundled one, and prints a warning naming it (#3132).
+Re-import onto the right slug, then remove the stray with
+`atlas-cli catalog delete-framework <slug>` (#3147). It needs the
+`atlas_migrate` DSN (`--dsn` or `DATABASE_URL`) and is a dry run unless you
+pass `--yes`:
+
+```bash
+atlas-cli catalog delete-framework general-aicpa-tsc-2017          # prints what it would remove
+atlas-cli catalog delete-framework general-aicpa-tsc-2017 --yes    # removes it, in one transaction
+```
+
+It removes the framework, its versions, their requirements and the edges from
+those requirements to SCF anchors, and nothing else. It refuses, and changes
+nothing, when:
+
+- the slug is `scf`, or any version of the framework owns SCF anchors;
+- a tenant audit period or controls-import batch references one of its
+  versions. This command never removes those; retire them first;
+- a tenant framework scope, posture target, CSF rating or profile, or overlay
+  edge references it. The refusal names each count; pass
+  `--delete-tenant-data` to remove those rows with the framework.
+
+The same `delete-framework` is the only supported removal; do not `DELETE FROM
+frameworks` by hand.
+
+An import never edits a stored version's lifecycle either: re-importing a
+version keeps its status (a `legacy` version stays legacy) and keeps its
+release date when the import carries none. A malformed `--release-date` (not
+`YYYY-MM-DD`) is refused. An import cannot add a requirement titled with only
+its code (`--allow-code-titles`) to a version that already exists; import into
+a new `--framework-version` or supply `--titles`.
+
 ## One organisation by default
 
 A fresh install is a **single-tenant install**: one tenant, the bootstrap

@@ -317,7 +317,10 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cat *Catalog, opts Options) (R
 	}
 
 	// 3. Upsert the framework_version pinned to the imported release.
-	effectiveFrom := parseDate(cat.ReleaseDate)
+	effectiveFrom, err := parseDate(cat.ReleaseDate)
+	if err != nil {
+		return Report{}, fmt.Errorf("scfimport: %w", err)
+	}
 	version, err := q.UpsertFrameworkVersion(ctx, dbx.UpsertFrameworkVersionParams{
 		ID:            uuidFromString("scf-" + cat.ReleaseVersion),
 		FrameworkID:   framework.ID,
@@ -332,7 +335,7 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cat *Catalog, opts Options) (R
 
 	// 4. Point frameworks.latest_version_id at this row, unless it was
 	//    loaded as legacy beside the current one.
-	if !asLegacy {
+	if !asLegacy && version.Status == dbx.FrameworkVersionStatusCurrent {
 		if err := q.SetLatestVersion(ctx, dbx.SetLatestVersionParams{
 			ID:              framework.ID,
 			LatestVersionID: pgtype.UUID{Bytes: version.ID.Bytes, Valid: true},
@@ -350,7 +353,7 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cat *Catalog, opts Options) (R
 		FrameworkID:        uuidString(framework.ID),
 		FrameworkVersionID: uuidString(version.ID),
 		IsNewVersion:       isNew,
-		Status:             string(status),
+		Status:             string(version.Status),
 	}
 	for _, ctl := range cat.Controls {
 		subtopics, err := json.Marshal(ctl.Subtopics)
@@ -458,13 +461,16 @@ func uuidString(u pgtype.UUID) string {
 
 func pgtypeText(s string) string { return s }
 
-func parseDate(s string) pgtype.Date {
+// parseDate reads a release date: "" is no date, anything else must be
+// YYYY-MM-DD. A malformed value is an error rather than a silent NULL, so a
+// typo cannot blank a stored effective_from (#3147).
+func parseDate(s string) (pgtype.Date, error) {
 	if s == "" {
-		return pgtype.Date{}
+		return pgtype.Date{}, nil
 	}
 	t, err := time.Parse("2006-01-02", s)
 	if err != nil {
-		return pgtype.Date{}
+		return pgtype.Date{}, fmt.Errorf("release date %q is not YYYY-MM-DD", s)
 	}
-	return pgtype.Date{Time: t, Valid: true}
+	return pgtype.Date{Time: t, Valid: true}, nil
 }
