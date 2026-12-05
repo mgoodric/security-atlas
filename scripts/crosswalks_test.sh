@@ -35,7 +35,7 @@ EOF
 cat >"$tmp/bin/psql" <<'EOF'
 #!/bin/sh
 case "$*" in
-*framework_versions*) echo "${SAMPLE_COUNT:-0}" ;;
+*framework_versions*) [ -z "${PSQL_FAIL:-}" ] || exit 1; echo "${SAMPLE_COUNT:-0}" ;;
 *) echo 0 ;;
 esac
 EOF
@@ -146,6 +146,12 @@ sample_needed "$tmp/noctl" "$tmp/own.txt"
 cp "$tmp/pins-byo.yaml" "$tmp/own-byo.txt"
 sample_needed "$tmp/noctl" "$tmp/own-byo.txt"
 [ "$rc" != 0 ] && ok || bad "a non-.xlsx file declaring the BYO release skips the sample; rc=$rc"
+printf 'scf_release: test-2026.3\r\nother: 1\r\n' >"$tmp/crlf.yaml"
+sample_needed "$tmp/noctl" "$tmp/crlf.yaml"
+[ "$rc" = 0 ] && ok || bad "an unquoted CRLF value pins the sample; rc=$rc"
+printf 'scf_release: test-2026.3\t# tab\n' >"$tmp/tab.yaml"
+sample_needed "$tmp/noctl" "$tmp/tab.yaml"
+[ "$rc" = 0 ] && ok || bad "a value followed by a tab pins the sample; rc=$rc"
 printf 'scf_release: "test-2026x3"\n' >"$tmp/lookalike.yaml"
 sample_needed "$tmp/noctl" "$tmp/lookalike.yaml"
 [ "$rc" != 0 ] && ok || bad "the release is compared exactly, not as a regex; rc=$rc"
@@ -162,6 +168,13 @@ sample_loaded 1
 [ "$rc" = 0 ] && ok || bad "a sample in framework_versions reads as loaded; rc=$rc"
 sample_loaded 0
 [ "$rc" != 0 ] && ok || bad "no sample row reads as not loaded; rc=$rc"
+set +e
+out="$(PATH="$tmp/bin:$PATH" PSQL_FAIL=1 PSQL_URL=x SCF_SAMPLE="$tmp/sample.json" \
+    sh -c 'set -eu; . "$1"; log() { echo "$*"; }; sample_release_loaded' _ "$HELPER" 2>&1)"
+rc=$?
+set -e
+[ "$rc" != 0 ] && ok || bad "a failed lookup reads as not loaded; rc=$rc"
+case "$out" in *"WARNING: could not check"*) ok ;; *) bad "a failed lookup logs a warning; got $out" ;; esac
 
 # the first-install hint (#3126): with the sample not loaded it prints the
 # load command first, then the existing import-crosswalk reminder

@@ -325,7 +325,7 @@ docker compose -f deploy/docker/docker-compose.yml run --rm --entrypoint atlas-c
 ```
 
 Then run `seed-stock` or the `import-crosswalk` command again, and restart the
-bootstrap so it re-binds the new content onto your release. Without
+bootstrap so it re-binds any new crosswalk edges onto your release. Without
 `--keep-current` the sample would become the current release. When the
 sample is not loaded the bootstrap prints this command beside the
 `import-crosswalk` hints.

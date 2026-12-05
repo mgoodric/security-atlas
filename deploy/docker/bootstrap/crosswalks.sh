@@ -16,8 +16,8 @@
 # the stored edge's; those are skipped) and adds its own, and the earlier
 # file's other edges stay. A file named soc2-tsc-2017.yaml counts as the bundled one.
 #
-# Callers set: CROSSWALKS_DIR PSQL_URL COMPOSE_ARGS BOOTSTRAP_SERVICE and the
-# functions log, in_container.
+# Callers set: CROSSWALKS_DIR PSQL_URL COMPOSE_ARGS BOOTSTRAP_SERVICE
+# SCF_SAMPLE CONTROLS_DIR and the functions log, in_container.
 
 # The bundled file's name. converge-crosswalks always excludes it: with a BYO
 # SOC 2 crosswalk the bundled file must never be re-imported over it, and
@@ -88,7 +88,12 @@ sample_release_name() {
 sample_release_loaded() {
     _sl_rel="$(sample_release_name)"
     [ -n "$_sl_rel" ] || return 1
-    _sl_n="$(psql "$PSQL_URL" -tAc "SELECT count(*) FROM framework_versions fv JOIN frameworks f ON f.id = fv.framework_id WHERE f.slug = 'scf' AND f.tenant_id IS NULL AND fv.version = '$_sl_rel'")" || return 1
+    _sl_n="$(psql "$PSQL_URL" -tAc "SELECT count(*) FROM framework_versions fv JOIN frameworks f ON f.id = fv.framework_id WHERE f.slug = 'scf' AND f.tenant_id IS NULL AND fv.version = '$_sl_rel'")" || {
+        # A failed lookup reads as "not loaded", the safe side, but say so:
+        # it skips the re-bind import and prints the load hint.
+        log "WARNING: could not check whether SCF release $_sl_rel is loaded (psql failed); treating it as not loaded"
+        return 1
+    }
     [ "${_sl_n:-0}" != "0" ]
 }
 
@@ -126,7 +131,9 @@ sample_release_needed() {
         *.xlsx) return 1 ;;
         esac
         _sample_rel="$(sample_release_name)"
-        _declared="$(sed -n "s/^scf_release:[[:space:]]*[\"']\{0,1\}\([^\"'# ]*\).*/\1/p" "$SOC2_CROSSWALK" | head -n 1)"
+        # tr strips CR so a CRLF file reads as its LF form; the value stops
+        # at a quote, `#` or any whitespace.
+        _declared="$(tr -d '\r' <"$SOC2_CROSSWALK" | sed -n "s/^scf_release:[[:space:]]*[\"']\{0,1\}\([^\"'#[:space:]]*\).*/\1/p" | head -n 1)"
         if [ -n "$_sample_rel" ] && [ "$_declared" = "$_sample_rel" ]; then
             echo "$SOC2_CROSSWALK, which declares scf_release $_sample_rel"
             return 0
