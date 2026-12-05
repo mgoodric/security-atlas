@@ -194,7 +194,7 @@ func Seed(ctx context.Context, pool *pgxpool.Pool, tenantID uuid.UUID, policies 
 		linkedIDs, missing, fallbacks, err := anchorResolver.Resolve(ctx, release, sp.FrontMatter.LinkedControlIDs)
 		switch {
 		case errors.Is(err, scfrelease.ErrUnknownRelease):
-			return Report{}, fmt.Errorf("seed: %s declares SCF release %q, which is not loaded; load it with `atlas-cli catalog import-scf`, then seed again: %w",
+			return Report{}, fmt.Errorf("seed: %s declares SCF release %q, which is not loaded; load it with `atlas-cli catalog import-scf --keep-current <catalog>` (without --keep-current it becomes the current release), then seed again: %w",
 				sp.FrontMatter.Title, release, err)
 		case err != nil:
 			return Report{}, fmt.Errorf("seed: resolve anchors for %s: %w", sp.FrontMatter.Title, err)

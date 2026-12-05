@@ -30,9 +30,14 @@ echo "atlas-cli $*" >>"$CALLS"
 # into two words shows up as two fields.
 { printf 'argv:'; printf '%s|' "$@"; echo; } >>"$CALLS.argv"
 EOF
+# psql stub: the sample-release lookup (#3126) answers $SAMPLE_COUNT (default
+# 0, not loaded); every other query answers 0 (no soc2 framework row).
 cat >"$tmp/bin/psql" <<'EOF'
 #!/bin/sh
-echo 0
+case "$*" in
+*framework_versions*) echo "${SAMPLE_COUNT:-0}" ;;
+*) echo 0 ;;
+esac
 EOF
 chmod +x "$tmp/bin/atlas-cli" "$tmp/bin/psql"
 
@@ -130,12 +135,59 @@ sample_needed "$tmp/nope" "$tmp/pins-byo.yaml"
 sample_needed "$tmp/noctl" "$tmp/pins-sample.yaml"
 [ "$rc" = 0 ] && ok || bad "a crosswalk file declaring the sample release loads it; rc=$rc"
 : >"$tmp/book.xlsx"
+cp "$tmp/pins-sample.yaml" "$tmp/BOOK.XLSX"
 sample_needed "$tmp/noctl" "$tmp/book.xlsx"
-[ "$rc" = 0 ] && ok || bad "a non-YAML crosswalk loads the sample; rc=$rc"
+[ "$rc" != 0 ] && ok || bad "a workbook (.xlsx) does not pin the sample; rc=$rc"
+sample_needed "$tmp/noctl" "$tmp/BOOK.XLSX"
+[ "$rc" != 0 ] && ok || bad "classification is case-insensitive: .XLSX is a workbook; rc=$rc"
+cp "$tmp/pins-sample.yaml" "$tmp/own.txt"
+sample_needed "$tmp/noctl" "$tmp/own.txt"
+[ "$rc" = 0 ] && ok || bad "a non-.xlsx file is read as YAML, as the CLI does; rc=$rc"
+cp "$tmp/pins-byo.yaml" "$tmp/own-byo.txt"
+sample_needed "$tmp/noctl" "$tmp/own-byo.txt"
+[ "$rc" != 0 ] && ok || bad "a non-.xlsx file declaring the BYO release skips the sample; rc=$rc"
+printf 'scf_release: "test-2026x3"\n' >"$tmp/lookalike.yaml"
+sample_needed "$tmp/noctl" "$tmp/lookalike.yaml"
+[ "$rc" != 0 ] && ok || bad "the release is compared exactly, not as a regex; rc=$rc"
+
+# sample_release_loaded (#3126): keyed on the database, not on this boot
+sample_loaded() { # SAMPLE_COUNT -> rc
+    set +e
+    PATH="$tmp/bin:$PATH" SAMPLE_COUNT="$1" PSQL_URL=x SCF_SAMPLE="$tmp/sample.json" \
+        sh -c 'set -eu; . "$1"; sample_release_loaded' _ "$HELPER" >/dev/null 2>&1
+    rc=$?
+    set -e
+}
+sample_loaded 1
+[ "$rc" = 0 ] && ok || bad "a sample in framework_versions reads as loaded; rc=$rc"
+sample_loaded 0
+[ "$rc" != 0 ] && ok || bad "no sample row reads as not loaded; rc=$rc"
+
+# the first-install hint (#3126): with the sample not loaded it prints the
+# load command first, then the existing import-crosswalk reminder
+hint() { # SAMPLE_COUNT in_container(0|1) -> $out
+    set +e
+    out="$(env -u SOC2_CROSSWALK SOC2_CROSSWALK=none PATH="$tmp/bin:$PATH" SAMPLE_COUNT="$1" CALLS="$tmp/hint.calls" CROSSWALKS_DIR="$tmp/cw" PSQL_URL=x \
+        SCF_SAMPLE="$tmp/sample.json" COMPOSE_ARGS="-f c.yml" BOOTSTRAP_SERVICE=svc \
+        sh -c 'set -eu; . "$1"; log() { echo "$*"; }; if [ "$2" = 1 ]; then in_container() { return 0; }; else in_container() { return 1; }; fi; import_soc2_crosswalk' _ "$HELPER" "$2" 2>&1)"
+    set -e
+}
+hint 0 0
+case "$out" in *"atlas-cli catalog import-scf --keep-current $tmp/sample.json"*) ok ;; *) bad "hint prints the load command outside a container; got $out" ;; esac
+loadpos="${out%%import-scf --keep-current*}"
+hippos="${out%%import-crosswalk $tmp/cw/hipaa.yaml*}"
+[ "${#loadpos}" -lt "${#hippos}" ] && ok || bad "the load command comes before the import-crosswalk lines; got $out"
+hint 0 1
+case "$out" in *"docker compose -f c.yml run --rm --entrypoint atlas-cli svc catalog import-scf --keep-current /repo/migrations/fixtures/scf-sample.json"*) ok ;; *) bad "hint prints the compose load command in a container; got $out" ;; esac
+hint 1 0
+case "$out" in *"import-scf --keep-current"*) bad "no load command when the sample is loaded; got $out" ;; *) ok ;; esac
+case "$out" in *"import-crosswalk $tmp/cw/hipaa.yaml"*) ok ;; *) bad "the reminder still prints when the sample is loaded; got $out" ;; esac
 
 # bootstrap.sh wiring: the sample load is gated, and the skip is logged
 grep -q 'sample_release_needed' "$BOOT" && ok || bad "bootstrap.sh gates the sample on sample_release_needed"
 grep -q 'not loading the bundled SCF sample' "$BOOT" && ok || bad "bootstrap.sh logs the sample skip"
+grep -q 'BYO_CATALOG" = "1" \] && sample_release_loaded' "$BOOT" && ok || bad "the re-bind import is keyed on the sample being in the database"
+grep -q 'SAMPLE_LOADED' "$BOOT" && bad "bootstrap.sh must not key the re-bind on this boot's decision" || ok
 
 # bootstrap.sh wiring: sources the helper, and converge still excludes the bundled name
 grep -q 'import_soc2_crosswalk' "$BOOT" && ok || bad "bootstrap.sh calls import_soc2_crosswalk"

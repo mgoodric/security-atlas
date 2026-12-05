@@ -298,29 +298,43 @@ loads `test-2026.3` only if something it seeds pins to it:
 
 - stock controls: `CONTROLS_DIR` holds at least one `*/control.yaml`; or
 - the bundled SOC 2 crosswalk: `SOC2_CROSSWALK` is unset or empty; or
-- your own `SOC2_CROSSWALK` file, if it is a YAML file whose `scf_release:`
-  line names `test-2026.3`, or any non-YAML file (a workbook's release is not
-  read, so the sample loads to be safe). An import fails when its declared
-  release is not loaded.
+- your own `SOC2_CROSSWALK` file, if its top-level `scf_release:` line names
+  `test-2026.3`. Every file is read this way except a `.xlsx` workbook
+  (matched case-insensitively), whose release comes from a sheet name and
+  which does not count.
 
 `SOC2_CROSSWALK=none`, and a file that declares your release, do not count.
+When neither applies, the bootstrap logs `not loading the bundled SCF sample`
+and your release is the only SCF release. The example above seeds no controls
+but keeps the default crosswalk, so it still loads the sample; add
+`SOC2_CROSSWALK=none` to `.env` as well to skip it. When the gate cannot
+tell, it skips: a sample loaded in error is permanent (only SQL removes it),
+while one skipped in error fails loudly and is a one-command fix, below.
+Decide before the first boot.
+
 The bootstrap does not seed the stock policies (you run
-`atlas-cli policy seed-stock` yourself), so they are not a trigger: run
-`seed-stock` on an install that skipped the sample and it stops, naming the
-unloaded `test-2026.3`. When neither applies it skips the sample and logs `not loading the
-bundled SCF sample`, and your release is the only SCF release. So the example
-above, which seeds no controls but keeps the default crosswalk, still loads
-the sample; add `SOC2_CROSSWALK=none` to `.env` as well to skip it. Decide
-before the first boot: a sample already loaded stays loaded (legacy), and
-removing it takes SQL. If you later import a bundled crosswalk or stock
-policies by hand, they declare `test-2026.3`, which must be loaded first
-(`atlas-cli catalog import-scf --keep-current <path>/scf-sample.json`).
+`atlas-cli policy seed-stock` yourself), so they do not trigger the load. The
+stock policies, and the bundled crosswalks the bootstrap prints commands for,
+declare `test-2026.3`, and a declared release that is not loaded is refused.
+On an install that skipped the sample, load it first, as legacy, from the
+repo root:
+
+```bash
+docker compose -f deploy/docker/docker-compose.yml run --rm --entrypoint atlas-cli \
+  atlas-bootstrap catalog import-scf --keep-current /repo/migrations/fixtures/scf-sample.json
+```
+
+Then run `seed-stock` or the `import-crosswalk` command again, and restart the
+bootstrap so it re-binds the new content onto your release. Without
+`--keep-current` the sample would become the current release. When the
+sample is not loaded the bootstrap prints this command beside the
+`import-crosswalk` hints.
 
 What the bootstrap does with your release (#3061):
 
 1. It imports your catalog. Your release is the current SCF release.
-2. It also loads the bundled sample, `test-2026.3`, with
-   `atlas-cli catalog import-scf --keep-current`. That flag loads a new
+2. When something pins to it (above), it also loads the bundled sample,
+   `test-2026.3`, with `atlas-cli catalog import-scf --keep-current`. That flag loads a new
    release as **legacy** and leaves the current one alone, so your release
    stays current. The stock controls, the bundled crosswalks and the stock
    policies all declare `scf_release: test-2026.3`, and a declared release
@@ -340,11 +354,13 @@ What the bootstrap does with your release (#3061):
    the sample do not.) Such an edge waits in the crosswalk-edge remap
    queue for a super-admin.
 
-Every later boot repeats these steps, and each one is a no-op.
+Every later boot repeats these steps, and each one is a no-op. The final
+re-import runs whenever `test-2026.3` is in the database, whether or not this
+boot loaded it.
 
 Things to know:
 
-- **The sample stays loaded.** `GET /v1/frameworks?include=versions` lists
+- **A loaded sample stays loaded.** `GET /v1/frameworks?include=versions` lists
   `test-2026.3` as a legacy SCF release beside yours. Default coverage reads
   the current release, so the sample's anchors don't count toward it.
 - **`--keep-current` is one-way.** A release loaded with it stays legacy:

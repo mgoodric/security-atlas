@@ -46,6 +46,18 @@ import_soc2_crosswalk() {
         atlas-cli catalog import-crosswalk "$_soc2_src" || return 1
     fi
     if [ "$_soc2_present" = "0" ]; then
+        # #3126: the bundled crosswalks declare the sample's release, so they
+        # fail until it is loaded; an install that skipped it prints the load
+        # command first.
+        if [ -n "$(sample_release_name)" ] && ! sample_release_loaded; then
+            if in_container; then
+                log "the bundled crosswalks below declare SCF release $(sample_release_name), which is not loaded; load it first, from the repo root:"
+                log "  docker compose $COMPOSE_ARGS run --rm --entrypoint atlas-cli $BOOTSTRAP_SERVICE catalog import-scf --keep-current /repo/migrations/fixtures/scf-sample.json"
+            else
+                log "the bundled crosswalks below declare SCF release $(sample_release_name), which is not loaded; load it first:"
+                log "  atlas-cli catalog import-scf --keep-current $SCF_SAMPLE"
+            fi
+        fi
         if in_container; then
             log "other bundled framework crosswalks are not imported; to add one, run from the repo root:"
         else
@@ -62,16 +74,39 @@ import_soc2_crosswalk() {
     fi
 }
 
+# security-atlas#3126: the release name the bundled sample declares, read
+# from $SCF_SAMPLE (JSON `release_version`). Prints nothing if unreadable.
+sample_release_name() {
+    [ -r "${SCF_SAMPLE:-}" ] || return 0
+    sed -n 's/^[[:space:]]*"release_version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SCF_SAMPLE" | head -n 1
+}
+
+# security-atlas#3126: is the sample release in the database right now?
+# Returns 0 when it is. The re-bind import and the first-install hint key on
+# this, not on what this boot decided, so a boot that skips the load still
+# re-binds on an install whose sample is already loaded.
+sample_release_loaded() {
+    _sl_rel="$(sample_release_name)"
+    [ -n "$_sl_rel" ] || return 1
+    _sl_n="$(psql "$PSQL_URL" -tAc "SELECT count(*) FROM framework_versions fv JOIN frameworks f ON f.id = fv.framework_id WHERE f.slug = 'scf' AND f.tenant_id IS NULL AND fv.version = '$_sl_rel'")" || return 1
+    [ "${_sl_n:-0}" != "0" ]
+}
+
 # security-atlas#3126: does anything bootstrap seeds pin to the SCF sample
-# release (`scf_release: test-2026.3`)? Returns 0 when something does and
-# prints the reason on stdout. Bootstrap seeds two kinds of content that can
-# pin to it:
+# release? Returns 0 when something does and prints the reason on stdout.
+# When the gate cannot tell it errs toward SKIPPING: loading the sample is
+# permanent (only SQL removes it), while a needed sample that was skipped
+# fails loudly (import-crosswalk refuses an unloaded declared release, #1774)
+# and one `import-scf --keep-current` plus a re-run recovers.
 #   - stock controls: CONTROLS_DIR holds at least one */control.yaml (the
 #     same test the controls phase uses);
 #   - the SOC 2 crosswalk: SOC2_CROSSWALK unset or empty (the bundled file,
-#     which declares the sample's release), or a path to a file whose
-#     `scf_release:` line names the sample's release (import-crosswalk fails
-#     when a declared release is not loaded, #1774). `none` imports nothing.
+#     which declares the sample's release); or a path to a file whose
+#     top-level `scf_release:` names the sample's release. Files are
+#     classified as import-crosswalk does: only a case-insensitive .xlsx is
+#     a workbook (its release comes from a sheet name, and no realistic
+#     workbook pins the sample), every other file is read as YAML.
+#     `none` imports nothing.
 # Stock policies are not seeded by bootstrap.sh (no phase reads them; an
 # operator runs `atlas-cli policy seed-stock` afterwards), so they are not an
 # input here.
@@ -87,17 +122,12 @@ sample_release_needed() {
         return 0
     fi
     if [ "$SOC2_CROSSWALK" != "none" ] && [ -f "$SOC2_CROSSWALK" ]; then
-        case "$SOC2_CROSSWALK" in
-        *.yaml | *.yml) ;;
-        *)
-            # A workbook names its release in a sheet, which is not read
-            # here; load the sample rather than risk a failed import.
-            echo "$SOC2_CROSSWALK, a non-YAML crosswalk whose release is not read here"
-            return 0
-            ;;
+        case "$(printf '%s' "$SOC2_CROSSWALK" | tr '[:upper:]' '[:lower:]')" in
+        *.xlsx) return 1 ;;
         esac
-        _sample_rel="$(sed -n 's/^[[:space:]]*"release_version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$SCF_SAMPLE" | head -n 1)"
-        if [ -n "$_sample_rel" ] && grep -E "^scf_release:[[:space:]]*[\"']?${_sample_rel}[\"']?[[:space:]]*(#.*)?$" "$SOC2_CROSSWALK" >/dev/null 2>&1; then
+        _sample_rel="$(sample_release_name)"
+        _declared="$(sed -n "s/^scf_release:[[:space:]]*[\"']\{0,1\}\([^\"'# ]*\).*/\1/p" "$SOC2_CROSSWALK" | head -n 1)"
+        if [ -n "$_sample_rel" ] && [ "$_declared" = "$_sample_rel" ]; then
             echo "$SOC2_CROSSWALK, which declares scf_release $_sample_rel"
             return 0
         fi

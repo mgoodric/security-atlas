@@ -3,24 +3,28 @@
 detection_tier_actual: manual_review
 detection_tier_target: unit
 
-The crosswalk-path hard-fail (D2) was found in review, not by a test.
+The crosswalk-path hard-fail, the file classification and the re-bind gate (D2, D3) were found in review, not by a test.
+
+## D0 — When the gate cannot tell, it skips
+
+Loading the sample is permanent (only SQL removes it): that is the #3126 bug. A sample skipped when it was needed fails loudly: `import-crosswalk` and `seed-stock` refuse an unloaded declared release (#1774), and recovery is one `import-scf --keep-current` plus a re-run. Every ambiguity below resolves toward skipping.
 
 ## D1 — Stock policies are not a gate input
 
-The ticket asked for a definition of "stock policies are being seeded". Bootstrap does not seed them: no phase of `bootstrap.sh` reads `policies/stock`. The callers are the operator-run `atlas-cli policy seed-stock` (`cmd/atlas-cli/cmd_policies.go`) and `atlas-cli demo` (`internal/demoseed`). So the question is decidable from bootstrap's own inputs, and the answer is "never". Consequence: on a BYO install with no controls and `SOC2_CROSSWALK=none`, a later `seed-stock` refuses until the operator loads the sample by hand, because a declared release that is not loaded is an error (`internal/policy/seed/seed.go:197`, #1774). Documented in `docs/SELF_HOSTING.md`. The alternative, loading the sample whenever the operator might seed policies later, is the behaviour this ticket removes.
+The ticket asked for a definition of "stock policies are being seeded". Bootstrap does not seed them: no phase of `bootstrap.sh` reads `policies/stock`; the only caller of `seed.Seed` is `cmd/atlas-cli/cmd_policies.go` (plus `atlas-cli demo`, `internal/demoseed`). So the question is decidable from bootstrap's own inputs, and the answer is "never". On a BYO install with no controls and `SOC2_CROSSWALK=none`, `seed-stock` refuses until the operator loads the sample (`internal/policy/seed/seed.go`, #1774), which fails closed. The refusal text now names `--keep-current`, since following it without the flag would make the sample the current release. `docs/SELF_HOSTING.md` gives the exact compose recovery command.
 
-## D2 — A SOC 2 crosswalk path counts when it declares the sample's release
+## D2 — A SOC 2 crosswalk path pins when its `scf_release:` names the sample's release
 
-`import-crosswalk` fails when its declared `scf_release` is not loaded (#1774), and `import_soc2_crosswalk` returns 1 under `set -eu`, which would stop boot. So a path does not skip the gate by being a path: a YAML file whose top-level `scf_release:` line names the sample's release (read from `scf-sample.json`) loads the sample. A non-YAML file (a workbook names its release in a sheet) is not read and always loads the sample, the safe side. `none` never counts.
+`import-crosswalk` fails when its declared release is not loaded, which stops boot under `set -eu`. Files are classified as the CLI does: only a case-insensitive `.xlsx` is a workbook (its release comes from an "SCF <release>" sheet and no realistic workbook pins the sample), and every other file is read as YAML. The declared release is compared exactly (string equality), not as a regex.
 
-## D3 — The final re-bind import is gated on the sample having loaded
+## D3 — The final re-bind import keys on the sample being in the database
 
-`BYO_CATALOG` still marks a BYO install; the re-import that re-binds stock content runs only when `SAMPLE_LOADED=1`, since with no sample there is nothing to move and the "re-binding stock content" log line would be false.
+The re-import that re-binds stock content runs when `BYO_CATALOG=1` and `test-2026.3` is in `framework_versions` (`sample_release_loaded`), not on this boot's decision. An install whose sample an earlier boot loaded still re-binds on a boot that skips the load, and converge re-imports into the sample on every boot.
 
-## D4 — The printed `import-crosswalk` hint is unchanged
+## D4 — The first-install hint prints the sample load command when it is not loaded
 
-On a first install the bootstrap still prints the other bundled crosswalk commands. They declare `test-2026.3`, so on an install that skipped the sample they fail until it is loaded. Left as is: the fix belongs with the hint's own ticket, not this gate.
+The other bundled crosswalks declare `test-2026.3`, so they fail on an install that skipped it. When the sample is not in the database the hint prints `import-scf --keep-current` first (compose form in a container, plain form outside), then the existing `import-crosswalk` lines.
 
 ## D5 — The gate lives in `crosswalks.sh`
 
-`sample_release_needed` sits beside `import_soc2_crosswalk` so `scripts/crosswalks_test.sh` can source and test it. AC1 was measured by running the real `bootstrap.sh` phases 1-3 on scratch Postgres against a BYO catalog, main against the branch (main: `byo-1 current 20` plus `test-2026.3 legacy 98`; branch: `byo-1 current 20` only).
+`sample_release_needed`, `sample_release_loaded` and `sample_release_name` sit beside `import_soc2_crosswalk` so `scripts/crosswalks_test.sh` can source and test them. AC1 and AC2 were measured by running the real `bootstrap.sh` phases 1-3 on scratch Postgres: no controls plus `SOC2_CROSSWALK=none` leaves only `byo-1 current 20` (main also leaves `test-2026.3 legacy 98`); BYO plus the stock controls loads the sample as legacy beside the BYO release. Phase 5b (control upload) needs a running atlas server and was not run.
