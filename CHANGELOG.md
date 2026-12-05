@@ -14,6 +14,42 @@ Unreleased changes are not written here. Each PR adds a fragment under
 into the release's section at release time. Preview them with
 `bash scripts/changelog.sh render`.
 
+## [2.2.0](https://github.com/mgoodric/security-atlas/compare/v2.1.0...v2.2.0) (2026-12-05)
+
+
+### Features
+
+* **atlas-cli:** per-bundle output lines in controls upload folder mode ([#3145](https://github.com/mgoodric/security-atlas/issues/3145)) ([#3151](https://github.com/mgoodric/security-atlas/issues/3151)) ([8b1c33e](https://github.com/mgoodric/security-atlas/commit/8b1c33e964e66206838df32f97984070aaeaf636))
+* **bootstrap:** SOC2_CROSSWALK replaces or skips the bundled SOC 2 crosswalk ([#3125](https://github.com/mgoodric/security-atlas/issues/3125)) ([#3158](https://github.com/mgoodric/security-atlas/issues/3158)) ([2e9bc9c](https://github.com/mgoodric/security-atlas/commit/2e9bc9ca61c0fc0a6bee4d4d7b2ed785405209d1))
+* **cli:** controls upload accepts a folder of bundles, as validate does ([#3140](https://github.com/mgoodric/security-atlas/issues/3140)) ([bb382e9](https://github.com/mgoodric/security-atlas/commit/bb382e9e6eb52329326dbc046d095108aae58893))
+* **credentials:** set owner_roles from atlas-cli and the gRPC admin service ([#3162](https://github.com/mgoodric/security-atlas/issues/3162)) ([#3164](https://github.com/mgoodric/security-atlas/issues/3164)) ([3783f90](https://github.com/mgoodric/security-atlas/commit/3783f9061f06de3744f921af654bd82a96ba5531))
+* **risk:** include_existing option on aggregation rule activate and evaluate ([#3134](https://github.com/mgoodric/security-atlas/issues/3134)) ([#3149](https://github.com/mgoodric/security-atlas/issues/3149)) ([bc1c2a2](https://github.com/mgoodric/security-atlas/commit/bc1c2a2781d8b41f47921fec62dd442f81c5b031))
+
+
+### Bug Fixes
+
+* **bootstrap:** load the sample SCF release only when something pins to it ([#3166](https://github.com/mgoodric/security-atlas/issues/3166)) ([14793eb](https://github.com/mgoodric/security-atlas/commit/14793eb6dc539285adff085552cdc420553c1453))
+* **catalog:** skip ISO 27002 section 3 when importing the Annex A column ([#3150](https://github.com/mgoodric/security-atlas/issues/3150)) ([b4bb713](https://github.com/mgoodric/security-atlas/commit/b4bb7132327da193038ba6599eb6e7694f50e9e2))
+* **catalog:** workbook import defaults its slug to the --titles YAML and warns on a sibling slug ([#3143](https://github.com/mgoodric/security-atlas/issues/3143)) ([c502725](https://github.com/mgoodric/security-atlas/commit/c5027253e37e615347af48621d786219bef4927b))
+* **cli:** controls upload/validate follow symlinked bundle directories ([#3157](https://github.com/mgoodric/security-atlas/issues/3157)) ([e204887](https://github.com/mgoodric/security-atlas/commit/e2048875f608a4d0220e09ff298bf58fd01e5977))
+* **evidence:** redirect pushes to a superseded control id to its bundle's head ([#3121](https://github.com/mgoodric/security-atlas/issues/3121)) ([95230f5](https://github.com/mgoodric/security-atlas/commit/95230f5e8c240fa4751f005130b8421f38e6e88e)), closes [#1910](https://github.com/mgoodric/security-atlas/issues/1910)
+* **openapi:** quote schema keys, required names and enum values with yamlSafe ([#3170](https://github.com/mgoodric/security-atlas/issues/3170)) ([b057619](https://github.com/mgoodric/security-atlas/commit/b057619ea3015ba0001ca64be799d1063c911d43))
+* **openapi:** quote summaries containing " #" so parsers do not truncate them ([#3167](https://github.com/mgoodric/security-atlas/issues/3167)) ([dc19cf6](https://github.com/mgoodric/security-atlas/commit/dc19cf6bb69ff06bc73f728f36c426937189d081))
+* **release:** drop the Homebrew formulas that push to a missing tap ([#3119](https://github.com/mgoodric/security-atlas/issues/3119)) ([8807e80](https://github.com/mgoodric/security-atlas/commit/8807e80e86352be4735d7088ad8a73651ab4b81b)), closes [#3115](https://github.com/mgoodric/security-atlas/issues/3115)
+* **risk:** keep the server file path out of inherent_score validation errors ([#3139](https://github.com/mgoodric/security-atlas/issues/3139)) ([758cb10](https://github.com/mgoodric/security-atlas/commit/758cb10b8c2d66478869240a6850d8fdd0e9904b))
+* **risks:** string score on create names the field and says to send a number ([#3128](https://github.com/mgoodric/security-atlas/issues/3128)) ([#3142](https://github.com/mgoodric/security-atlas/issues/3142)) ([a9ff680](https://github.com/mgoodric/security-atlas/commit/a9ff68020e94a87cc91e22e76472f8be1233a14a))
+* **sdk-go, github:** bound the webhook push and harden retry clamps ([#3118](https://github.com/mgoodric/security-atlas/issues/3118)) ([56ad50f](https://github.com/mgoodric/security-atlas/commit/56ad50fd8543b99a4c8d47f228d576f7d4a62ca7)), closes [#3116](https://github.com/mgoodric/security-atlas/issues/3116)
+* **web:** next dev no longer dirties the working tree ([#3130](https://github.com/mgoodric/security-atlas/issues/3130)) ([#3141](https://github.com/mgoodric/security-atlas/issues/3141)) ([db74ffe](https://github.com/mgoodric/security-atlas/commit/db74ffe9af952fa8d9058c0369e4dc34cb105cd0))
+* **web:** run next typegen before typecheck ([#3144](https://github.com/mgoodric/security-atlas/issues/3144)) ([#3146](https://github.com/mgoodric/security-atlas/issues/3146)) ([8993a0f](https://github.com/mgoodric/security-atlas/commit/8993a0fe44930d64b6785ddf3a90218405287090))
+
+
+### Documentation
+
+* **audit-log:** close-out check for the chromedp websocket-dial flake ([#1846](https://github.com/mgoodric/security-atlas/issues/1846)) ([#3122](https://github.com/mgoodric/security-atlas/issues/3122)) ([2a2e568](https://github.com/mgoodric/security-atlas/commit/2a2e568ecb6572ad866d6a56349db65a5c12ecbb))
+* **self-host:** SCF_CATALOG takes the published .xlsx workbook ([#3131](https://github.com/mgoodric/security-atlas/issues/3131)) ([#3156](https://github.com/mgoodric/security-atlas/issues/3156)) ([8ac8139](https://github.com/mgoodric/security-atlas/commit/8ac8139f9aa2c033b28222ac2ab269897e56e947))
+* **upgrade:** describe credentials issue --owner-roles in the v1-to-v2 guide ([#3169](https://github.com/mgoodric/security-atlas/issues/3169)) ([dbe6b2d](https://github.com/mgoodric/security-atlas/commit/dbe6b2de3b96a821710e72e4b7f1d70494da72a1))
+* v1.x to v2 upgrade guide; list every v2 API contract change ([#3127](https://github.com/mgoodric/security-atlas/issues/3127)) ([#3159](https://github.com/mgoodric/security-atlas/issues/3159)) ([4b8f851](https://github.com/mgoodric/security-atlas/commit/4b8f85110573779327a732bae087eab23a4532a9))
+
 ## [2.1.0](https://github.com/mgoodric/security-atlas/compare/v2.0.0...v2.1.0) (2026-11-28)
 
 
