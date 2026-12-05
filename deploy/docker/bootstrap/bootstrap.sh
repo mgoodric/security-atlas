@@ -154,11 +154,21 @@ atlas-cli catalog import-scf "$SCF_CATALOG"
 # loaded is a frozen no-op (#1768). After the stock uploads, the operator's
 # catalog is imported again (below) so the stock controls and SOC 2 edges
 # move onto its anchors wherever the code and title match.
+#
+# security-atlas#3126: the sample loads only when something bootstrap seeds
+# pins to it (sample_release_needed, crosswalks.sh). Otherwise it would be a
+# permanent legacy release, removable only with SQL.
+# shellcheck source=deploy/docker/bootstrap/crosswalks.sh
+. "$BOOTSTRAP_DIR/crosswalks.sh"
 BYO_CATALOG=0
 if [ "$SCF_CATALOG" != "$SCF_SAMPLE" ]; then
     BYO_CATALOG=1
-    log "loading the bundled SCF sample beside it, for the stock content's pin ..."
-    atlas-cli catalog import-scf --keep-current "$SCF_SAMPLE"
+    if _sample_reason="$(sample_release_needed)"; then
+        log "loading the bundled SCF sample beside it, for the pin of $_sample_reason ..."
+        atlas-cli catalog import-scf --keep-current "$SCF_SAMPLE"
+    else
+        log "not loading the bundled SCF sample: no stock controls and no bundled SOC 2 crosswalk to pin to it"
+    fi
 fi
 
 # security-atlas#1721: without a crosswalk the stock SOC 2 controls map to
@@ -176,8 +186,6 @@ BOOTSTRAP_SERVICE="${ATLAS_BOOTSTRAP_SERVICE:-atlas-bootstrap}"
 #
 # security-atlas#3125: SOC2_CROSSWALK replaces the bundled file or, as
 # `none`, skips the import; see crosswalks.sh.
-# shellcheck source=deploy/docker/bootstrap/crosswalks.sh
-. "$BOOTSTRAP_DIR/crosswalks.sh"
 import_soc2_crosswalk
 
 # security-atlas#2014: converge every other bundled crosswalk this install
@@ -319,7 +327,12 @@ fi
 # frozen no-op that runs the re-bind (#1971) and the edge carry (#2315):
 # each moves onto the current release where the anchor keeps its code and
 # title, and the rest are queued for review.
-if [ "$BYO_CATALOG" = "1" ]; then
+#
+# security-atlas#3126: keyed on the sample being in the database, not on this
+# boot's decision, so a boot that skipped the load still re-binds on an
+# install whose sample an earlier boot loaded (converge, above, re-imports
+# into it every boot). With no sample there is nothing to re-bind.
+if [ "$BYO_CATALOG" = "1" ] && sample_release_loaded; then
     log "re-binding stock content onto $SCF_CATALOG ..."
     atlas-cli catalog import-scf "$SCF_CATALOG"
 fi
