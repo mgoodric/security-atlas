@@ -809,6 +809,8 @@ Related governance documents for operators:
 
 See [`CHANGELOG.md`](../CHANGELOG.md) for breaking-change notes per release. When a release notes a breaking change, the upgrade path is documented in that release's notes.
 
+Coming from v1.x? Read [Upgrading from v1.x to v2](../docs-site/docs/upgrade-v1-to-v2.md) first: it covers `scf_release` pinning, in-place versus rebuild, the migrations that rewrite or refuse data, and every API contract change in v2.
+
 ---
 
 ## Getting help
