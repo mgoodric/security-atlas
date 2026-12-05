@@ -8,7 +8,7 @@
 // (authz.IsTenantAdmin, #2503). A tenant admin by role, with no admin
 // credential, works only with keys it could hold itself: it cannot mint,
 // rotate or revoke an is_admin or is_approver key, and cannot label a key
-// with a canonical role it does not hold live (mintWithinCaller). A tenant
+// with a canonical role it does not hold live (MintWithinCaller). A tenant
 // admin that is itself a key mints no key wider than itself: no later
 // expiry, no wider scope, no other kinds (boundByCallerKey).
 package admincreds
@@ -184,7 +184,7 @@ func (h *Handler) Issue(w http.ResponseWriter, r *http.Request) {
 	}
 	// requireAdmin returning true guarantees the credential is in context.
 	cred, _ := authctx.CredentialFromContext(r.Context())
-	if msg := mintWithinCaller(cred, req.IsAdmin, req.IsApprover, req.OwnerRoles); msg != "" {
+	if msg := MintWithinCaller(cred, req.IsAdmin, req.IsApprover, req.OwnerRoles); msg != "" {
 		httpresp.WriteError(w, http.StatusForbidden, msg)
 		return
 	}
@@ -440,7 +440,7 @@ func requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	// #2503: a tenant admin by its live roles manages its own tenant's API
-	// keys, within mintWithinCaller.
+	// keys, within MintWithinCaller.
 	if !authz.IsTenantAdmin(cred) {
 		httpresp.WriteError(w, http.StatusForbidden, "admin credential required")
 		return false
@@ -455,7 +455,7 @@ func auditActor(cred credstore.Credential) apikeystore.Actor {
 	return apikeystore.ActorOf(cred)
 }
 
-// mintWithinCaller reports why cred may not hold a key with these flags and
+// MintWithinCaller reports why cred may not hold a key with these flags and
 // role labels, or "" when it may (#2503 D6). An admin credential
 // (cred.IsAdmin: the super_admin claim, or an admin-flagged key) may mint
 // anything, as before. A tenant admin by role may not mint an is_admin key,
@@ -463,7 +463,7 @@ func auditActor(cred credstore.Credential) apikeystore.Actor {
 // segments, nor an is_approver key. Each canonical role label must be one
 // the caller holds live, and a live admin holds every tenant role; a
 // free-text label grants nothing (#2595) and passes.
-func mintWithinCaller(cred credstore.Credential, isAdmin, isApprover bool, ownerRoles []string) string {
+func MintWithinCaller(cred credstore.Credential, isAdmin, isApprover bool, ownerRoles []string) string {
 	if cred.IsAdmin {
 		return ""
 	}
@@ -522,7 +522,7 @@ func boundByCallerKey(cred credstore.Credential, ttl time.Duration, predicate st
 }
 
 // callerMayHandle refuses a rotate or revoke of a key the caller could not
-// have minted (mintWithinCaller), writing the 403. A rotate hands back a new
+// have minted (MintWithinCaller), writing the 403. A rotate hands back a new
 // plaintext with the same flags, so a tenant admin rotating an is_admin key
 // would get an admin credential. For the same reason a rotate is refused when
 // the successor, which keeps the key's TTL, scope and kinds, would be wider
@@ -543,7 +543,7 @@ func (h *Handler) callerMayHandle(w http.ResponseWriter, r *http.Request, cred c
 		if parsed, perr := parseCredID(c.ID); perr != nil || parsed != id {
 			continue
 		}
-		if msg := mintWithinCaller(cred, c.IsAdmin, c.IsApprover, c.OwnerRoles); msg != "" {
+		if msg := MintWithinCaller(cred, c.IsAdmin, c.IsApprover, c.OwnerRoles); msg != "" {
 			httpresp.WriteError(w, http.StatusForbidden, "this key is outside what a tenant admin manages: "+msg)
 			return false
 		}
