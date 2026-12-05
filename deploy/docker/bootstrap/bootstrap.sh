@@ -15,7 +15,7 @@
 #   1. wait for Postgres to accept connections
 #   2. seed: default tenant + builtin scope dimension + default scope cell
 #      + default local user (argon2id password hash)
-#   3. import the SCF catalog + the bundled SOC 2 crosswalk, and re-import
+#   3. import the SCF catalog + the bundled SOC 2 crosswalk (or SOC2_CROSSWALK), and re-import
 #      every other bundled crosswalk already imported (#2014)
 #   4. wait for the atlas server's /health to return 200
 #   5. ensure an OAuth client + upload the 65 stock control bundles
@@ -68,6 +68,9 @@ SCF_SAMPLE="$REPO_ROOT/migrations/fixtures/scf-sample.json"
 SCF_CATALOG="${SCF_CATALOG:-$SCF_SAMPLE}"
 CONTROLS_DIR="${CONTROLS_DIR:-$REPO_ROOT/controls/soc2}"
 CROSSWALKS_DIR="${CROSSWALKS_DIR:-$REPO_ROOT/data/crosswalks}"
+# security-atlas#3125: a crosswalk file to import in place of the bundled SOC 2
+# one, or `none` to import none. Empty = the bundled file.
+SOC2_CROSSWALK="${SOC2_CROSSWALK:-}"
 
 log() { echo "[bootstrap] $*"; }
 
@@ -170,24 +173,12 @@ fi
 # First install = the SOC 2 framework row did not exist before this import.
 COMPOSE_ARGS="${ATLAS_COMPOSE_ARGS:--f deploy/docker/docker-compose.yml}"
 BOOTSTRAP_SERVICE="${ATLAS_BOOTSTRAP_SERVICE:-atlas-bootstrap}"
-SOC2_PRESENT="$(psql "$PSQL_URL" -tAc "SELECT count(*) FROM frameworks WHERE slug = 'soc2'")"
-log "importing SOC 2 crosswalk from $CROSSWALKS_DIR/soc2-tsc-2017.yaml ..."
-atlas-cli catalog import-crosswalk "$CROSSWALKS_DIR/soc2-tsc-2017.yaml"
-if [ "$SOC2_PRESENT" = "0" ]; then
-    if in_container; then
-        log "other bundled framework crosswalks are not imported; to add one, run from the repo root:"
-    else
-        log "other bundled framework crosswalks are not imported; to add one, run:"
-    fi
-    for cw in "$CROSSWALKS_DIR"/*.yaml; do
-        [ "$(basename "$cw")" = "soc2-tsc-2017.yaml" ] && continue
-        if in_container; then
-            log "  docker compose $COMPOSE_ARGS run --rm --entrypoint atlas-cli $BOOTSTRAP_SERVICE catalog import-crosswalk /repo/data/crosswalks/$(basename "$cw")"
-        else
-            log "  atlas-cli catalog import-crosswalk $cw"
-        fi
-    done
-fi
+#
+# security-atlas#3125: SOC2_CROSSWALK replaces the bundled file or, as
+# `none`, skips the import; see crosswalks.sh.
+# shellcheck source=deploy/docker/bootstrap/crosswalks.sh
+. "$BOOTSTRAP_DIR/crosswalks.sh"
+import_soc2_crosswalk
 
 # security-atlas#2014: converge every other bundled crosswalk this install
 # already imported to the bundled file, so an upgrade moves HIPAA, ISO, PCI
@@ -196,7 +187,7 @@ fi
 # bundled file no longer lists (every one is printed) and keeps edges other
 # sources wrote. A failure is a warning: it never blocks boot.
 log "converging the other imported bundled crosswalks in $CROSSWALKS_DIR ..."
-if ! atlas-cli catalog converge-crosswalks --exclude soc2-tsc-2017.yaml "$CROSSWALKS_DIR"; then
+if ! atlas-cli catalog converge-crosswalks --exclude "$SOC2_BUNDLED_NAME" "$CROSSWALKS_DIR"; then
     log "WARNING: a bundled crosswalk did not converge (see above); boot continues, re-run it with atlas-cli catalog import-crosswalk"
 fi
 

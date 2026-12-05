@@ -173,7 +173,7 @@ deployment:
   ~1,400-anchor catalog.
 - **`controls/soc2/`** — the 65 stock control bundles.
 
-Two variables in `deploy/docker/.env` override them. Both are paths
+Variables in `deploy/docker/.env` override them. The paths are
 **inside the bootstrap container**, where your clone is mounted
 read-only at `/repo`, so a file at `<clone>/local/scf.xlsx` is
 `/repo/local/scf.xlsx`.
@@ -182,6 +182,8 @@ read-only at `/repo`, so a file at `<clone>/local/scf.xlsx` is
 | -------------- | ------------------------------------------- | ---------------------------------------------------------------------------- |
 | `SCF_CATALOG`  | `/repo/migrations/fixtures/scf-sample.json` | your SCF release: the published `.xlsx` workbook, or a JSON catalog (below)  |
 | `CONTROLS_DIR` | `/repo/controls/soc2`                       | your own control bundles, or an empty or non-existent directory to seed none |
+
+A third variable, `SOC2_CROSSWALK`, picks the SOC 2 crosswalk (below).
 
 The importer reads SCF's published Excel workbook
 (`secure-controls-framework-scf-<release>.xlsx`) directly; there is no
@@ -236,6 +238,37 @@ imported release is frozen, with one exception: re-importing the same
 `release_version` with `legacy_scf_id` filled in sets it on anchors stored
 without one. A re-import that gives a different value from the stored one
 is refused.
+
+**`SOC2_CROSSWALK`** (#3125). The bundled SOC 2 crosswalk is
+agent-drafted (`community_draft`) and claims `soc2:2017`. If you want a
+different one (say, the SCF Council's own mappings for your release), say
+so before the first boot: the bootstrap would otherwise import the bundled
+edges first, and a later import does not take them back (below).
+
+- Unset or empty: the bundled file, as before.
+- A path (inside the container, like the others): that file is imported
+  instead, and the bundled one is not.
+- `none`: no SOC 2 crosswalk is imported, so no `soc2` framework row exists
+  until you import one yourself with `atlas-cli catalog import-crosswalk`.
+  The stock SOC 2 controls then map to no framework requirements. The
+  bootstrap's "other bundled crosswalks are not imported" hint repeats on
+  every boot in this mode, because it prints whenever no `soc2` row exists.
+
+A BYO `SCF_CATALOG` does not change this default: the bundled crosswalk
+is still imported, so the choice stays explicit (decision:
+`docs/audit-log/3125-soc2-crosswalk-switch-decisions.md`). A missing file
+named by `SOC2_CROSSWALK` stops the bootstrap with an error. Whatever you
+choose, the bootstrap never re-imports the bundled SOC 2 file over it on a
+later boot, as long as `SOC2_CROSSWALK` stays set.
+
+Changing it after the first boot doesn't take back what earlier boots
+imported. An import retires only the edges its own file wrote, matched by
+file name (#1971). So a differently named file updates the `soc2` edges it
+shares with the earlier file (unless its `source_attribution` ranks lower
+than the stored edge's; those edges are skipped) and adds its own, and the
+earlier file's other edges stay. A file named `soc2-tsc-2017.yaml` counts as the bundled one.
+A different `version:` creates a new framework version and demotes the old
+one to legacy.
 
 Then, **before the first `just self-host-up`**:
 
@@ -775,6 +808,8 @@ Related governance documents for operators:
 ## Upgrading from an older release
 
 See [`CHANGELOG.md`](../CHANGELOG.md) for breaking-change notes per release. When a release notes a breaking change, the upgrade path is documented in that release's notes.
+
+Coming from v1.x? Read [Upgrading from v1.x to v2](../docs-site/docs/upgrade-v1-to-v2.md) first: it covers `scf_release` pinning, in-place versus rebuild, the migrations that rewrite or refuse data, and every API contract change in v2.
 
 ---
 

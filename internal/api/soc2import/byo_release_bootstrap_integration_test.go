@@ -106,6 +106,13 @@ func importSCFLikeCLI(t *testing.T, pool *pgxpool.Pool, cat *scfimport.Catalog, 
 // the default install (SCF_CATALOG is the sample).
 func bootSequence(t *testing.T, pool, app *pgxpool.Pool, tenant string, byo *scfimport.Catalog) {
 	t.Helper()
+	bootSequenceWith(t, pool, app, tenant, byo, loadCrosswalk(t))
+}
+
+// bootSequenceWith is bootSequence with the SOC 2 crosswalk chosen the way
+// SOC2_CROSSWALK chooses it (#3125): the file to import, or nil for `none`.
+func bootSequenceWith(t *testing.T, pool, app *pgxpool.Pool, tenant string, byo *scfimport.Catalog, cw *soc2import.Crosswalk) {
+	t.Helper()
 	sample := loadSCFSample(t)
 	if byo == nil {
 		importSCFLikeCLI(t, pool, sample, false)
@@ -115,8 +122,10 @@ func bootSequence(t *testing.T, pool, app *pgxpool.Pool, tenant string, byo *scf
 			t.Fatalf("sample loaded with --keep-current has status %q; want legacy", rep.Status)
 		}
 	}
-	if _, err := soc2import.Import(context.Background(), pool, loadCrosswalk(t)); err != nil {
-		t.Fatalf("import SOC 2 crosswalk: %v", err)
+	if cw != nil {
+		if _, err := soc2import.Import(context.Background(), pool, cw); err != nil {
+			t.Fatalf("import SOC 2 crosswalk: %v", err)
+		}
 	}
 	store := control.NewStore(app)
 	for _, dir := range stockBundleDirs(t) {
@@ -524,5 +533,55 @@ func TestBYOBootstrap_DefaultInstallIsUnchanged(t *testing.T) {
 	assertStockPolicyLinks(t, rep)
 	if len(rep.ReleaseFallbacks) != 0 {
 		t.Errorf("ReleaseFallbacks = %v; want none on the default install", rep.ReleaseFallbacks)
+	}
+}
+
+// (4) SOC2_CROSSWALK=none (#3125): no SOC 2 crosswalk is imported, and the
+// rest of the bootstrap (stock control upload, the BYO re-import, stock
+// policy seeding) neither fails nor creates the soc2 framework row.
+func TestBYOBootstrap_SOC2CrosswalkNoneLeavesNoSOC2Framework(t *testing.T) {
+	for name, byo := range map[string]*scfimport.Catalog{"default": nil, "byo": realReleaseCatalog(t)} {
+		t.Run(name, func(t *testing.T) {
+			pool, app, tenant := byoFixture(t)
+			bootSequenceWith(t, pool, app, tenant, byo, nil)
+			if got := queryStrings(t, pool, `SELECT slug FROM frameworks WHERE slug = 'soc2'`); len(got) != 0 {
+				t.Fatalf("soc2 framework rows after boot = %v; want none", got)
+			}
+			seedStock(t, pool, app, tenant)
+			if got := queryStrings(t, pool, `SELECT slug FROM frameworks WHERE slug = 'soc2'`); len(got) != 0 {
+				t.Fatalf("soc2 framework rows after seed-stock = %v; want none", got)
+			}
+		})
+	}
+}
+
+// (5) SOC2_CROSSWALK=<path> (#3125): the named file is imported and the
+// bundled one is not, so a requirement only the bundled file maps is absent.
+func TestBYOBootstrap_SOC2CrosswalkPathReplacesTheBundledFile(t *testing.T) {
+	pool, app, tenant := byoFixture(t)
+	own := loadCrosswalk(t)
+	if len(own.Mappings) < 2 {
+		t.Fatalf("bundled crosswalk has %d mappings; need 2 to tell a replacement from the original", len(own.Mappings))
+	}
+	dropped := own.Mappings[len(own.Mappings)-1].RequirementCode
+	var kept []soc2import.Mapping
+	for _, m := range own.Mappings {
+		if m.RequirementCode != dropped {
+			kept = append(kept, m)
+		}
+	}
+	if len(kept) == len(own.Mappings) {
+		t.Fatalf("dropping %s removed nothing", dropped)
+	}
+	own.Mappings = kept
+	bootSequenceWith(t, pool, app, tenant, nil, own)
+	covered := soc2CurrentCoverage(t, pool)
+	if len(covered) == 0 {
+		t.Fatal("the replacement crosswalk produced no edges")
+	}
+	for _, c := range covered {
+		if c == dropped {
+			t.Fatalf("requirement %s, mapped only by the bundled file, has an edge; the bundled file was imported", dropped)
+		}
 	}
 }
