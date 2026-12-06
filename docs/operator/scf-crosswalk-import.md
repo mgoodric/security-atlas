@@ -148,6 +148,8 @@ which is not Annex A. With the `ISO 27002 2022=A.` spec the importer reads only
 that column's sections 5-8, so no `A.3.x` requirements appear (it also skips
 sections 1, 2 and 4). The filter applies to that spec only (#3133); a
 standalone `ISO 27002 2022` import and every other column are unfiltered. A
+re-import into such a version prints a warning naming the stale rows, and
+`--strict` makes it exit non-zero (#3154). A
 version already imported with `A.3.0`-`A.3.2` keeps them: requirements of a
 `current` version can't be updated (see [Frozen versions](#frozen-versions)),
 and this change adds no way to delete them. Re-running the preset into the same

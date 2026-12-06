@@ -224,6 +224,9 @@ func newCatalogImportCrosswalkCmd() *cobra.Command {
 			if w := report.LegacyPointsOfFocusWarning(); w != "" {
 				_, _ = fmt.Fprintf(os.Stderr, "warning: %s\n", w)
 			}
+			if w := report.StaleISOSectionsWarning(); w != "" {
+				_, _ = fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+			}
 			for _, line := range cw.PointsOfFocusRollUp.Summary() {
 				fmt.Println(line)
 			}
@@ -239,6 +242,7 @@ func newCatalogImportCrosswalkCmd() *cobra.Command {
 			return errors.Join(
 				strictDifferedErr(strict, report.RequirementsDiffered),
 				strictLegacyPointsOfFocusErr(strict, report.LegacyPointsOfFocus),
+				strictStaleISOSectionsErr(strict, report.StaleISOSections),
 			)
 		},
 	}
@@ -252,7 +256,7 @@ func newCatalogImportCrosswalkCmd() *cobra.Command {
 	cmd.Flags().StringVar(&titlesPath, "titles", "", "crosswalk-format YAML whose requirement titles and bodies override the bundled crosswalk's for SCF workbook imports (its mappings are ignored); also the default for --framework-slug, and, when that slug is unset or equals the YAML's, for --framework-name, --framework-issuer, --framework-version and --release-date, so a bundled YAML lands on its own framework")
 	cmd.Flags().BoolVar(&allowCodeTitles, "allow-code-titles", false, "let SCF workbook requirements that no title source covers import titled with their code")
 	cmd.Flags().StringVar(&scfRelease, "scf-release", "", "SCF release the crosswalk's SCF codes belong to; the only way to declare it for an OLIR STRM workbook, which names none (a wide workbook takes it from its \"SCF <release>\" sheet, a YAML file from scf_release)")
-	cmd.Flags().BoolVar(&strict, "strict", false, "exit non-zero when a frozen framework version kept its stored text for a requirement whose incoming title, body or points of focus differ, or when the target version keeps point-of-focus requirement rows from before the roll-up")
+	cmd.Flags().BoolVar(&strict, "strict", false, "exit non-zero when a frozen framework version kept its stored text for a requirement whose incoming title, body or points of focus differ, or when the target version keeps point-of-focus requirement rows from before the roll-up, or ISO A.1-A.4 rows from 27002 sections 1-4")
 	return cmd
 }
 
@@ -296,6 +300,17 @@ func strictLegacyPointsOfFocusErr(strict bool, codes []string) error {
 		return nil
 	}
 	return fmt.Errorf("crosswalk: --strict: %d point-of-focus requirement row(s) from before the roll-up still count toward coverage (the import committed); import into a new --framework-version: %s",
+		len(codes), strings.Join(codes, ", "))
+}
+
+// strictStaleISOSectionsErr fails a --strict import whose target version keeps
+// A.1.x-A.4.x requirement rows from before #3133 (#3154). The import has
+// already committed; the error changes only the exit status.
+func strictStaleISOSectionsErr(strict bool, codes []string) error {
+	if !strict || len(codes) == 0 {
+		return nil
+	}
+	return fmt.Errorf("crosswalk: --strict: %d ISO A.1-A.4 requirement row(s) still count toward coverage (the import committed); import into a new --framework-version: %s",
 		len(codes), strings.Join(codes, ", "))
 }
 

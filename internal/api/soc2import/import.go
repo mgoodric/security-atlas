@@ -55,6 +55,14 @@ type Report struct {
 	// them. The rows they leave behind count as uncovered.
 	LegacyPointsOfFocusEdgesRetired int
 
+	// StaleISOSections lists the requirement rows of the target version whose
+	// code is `A.1.x`-`A.4.x` and that the crosswalk does not list, sorted.
+	// An import before #3133 read 27002 sections 1-4 under the `A.` prefix;
+	// the rows stay in a frozen version, unmapped, and count toward
+	// requirement_count and coverage. Only an import into a new framework
+	// version drops them (#3154).
+	StaleISOSections []string
+
 	EdgesCreated   int
 	EdgesUpdated   int
 	EdgesUnchanged int
@@ -614,6 +622,11 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 		return Report{}, err
 	}
 	report.LegacyPointsOfFocus = legacyPOF
+	stale, err := staleISOSections(ctx, q, version.ID, cw)
+	if err != nil {
+		return Report{}, err
+	}
+	report.StaleISOSections = stale
 
 	// 4. Keep framework_versions.requirement_count in sync.
 	count, err := q.CountFrameworkRequirementsForVersion(ctx, version.ID)
@@ -943,6 +956,58 @@ func legacyPointsOfFocus(ctx context.Context, q *dbx.Queries, versionID pgtype.U
 	}
 	slices.Sort(codes)
 	return codes, nil
+}
+
+// staleISOSections lists the version's stored requirement codes of the form
+// A.1.x-A.4.x that the crosswalk does not list, sorted (#3154). Annex A has
+// no such controls: the codes came from 27002 sections 1-4 (#3133).
+func staleISOSections(ctx context.Context, q *dbx.Queries, versionID pgtype.UUID, cw *Crosswalk) ([]string, error) {
+	stored, err := q.ListFrameworkRequirementsForVersion(ctx, versionID)
+	if err != nil {
+		return nil, fmt.Errorf("crosswalk: list requirements: %w", err)
+	}
+	listed := make(map[string]struct{}, len(cw.Requirements))
+	for _, r := range cw.Requirements {
+		listed[r.Code] = struct{}{}
+	}
+	var codes []string
+	for _, s := range stored {
+		if _, ok := listed[s.Code]; ok {
+			continue
+		}
+		if isStaleISOSectionCode(s.Code) {
+			codes = append(codes, s.Code)
+		}
+	}
+	slices.Sort(codes)
+	return codes, nil
+}
+
+// isStaleISOSectionCode reports an `A.<1-4>.<n>` code.
+func isStaleISOSectionCode(code string) bool {
+	rest, ok := strings.CutPrefix(code, "A.")
+	if !ok {
+		return false
+	}
+	section, _, ok := strings.Cut(rest, ".")
+	if !ok {
+		return false
+	}
+	switch section {
+	case "1", "2", "3", "4":
+		return true
+	}
+	return false
+}
+
+// StaleISOSectionsWarning renders StaleISOSections as one operator warning,
+// or "" when there are none (#3154).
+func (r Report) StaleISOSectionsWarning() string {
+	if len(r.StaleISOSections) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("framework version %s keeps %d requirement row(s) from ISO 27002 sections 1-4 imported as Annex A (%s); they are unmapped and still count toward requirement_count and coverage; import into a new --framework-version to drop them (docs/operator/scf-crosswalk-import.md#combining-columns-iso-27001)",
+		r.FrameworkVersion, len(r.StaleISOSections), strings.Join(r.StaleISOSections, ", "))
 }
 
 // LegacyPointsOfFocusWarning renders LegacyPointsOfFocus as one operator
