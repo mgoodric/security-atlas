@@ -159,7 +159,9 @@ workbook import, so on such an install the `A.3.x` rows stay mapped. To get a
 clean set, re-import under a new `--framework-version`, for example
 `2022-scf-2026.3`. The old version is demoted to `legacy`, but scopes and
 reports pinned to it stay there, so move them to the new version after the
-re-import.
+re-import. An import into a version that still holds such `A.1.x`-`A.4.x` rows
+prints a warning naming them and pointing here, and `--strict` makes it exit
+non-zero (#3154).
 
 The Annex A codes take their titles and bodies from the bundled
 `iso27001-2022.yaml` (see [Requirement titles](#requirement-titles)). That
