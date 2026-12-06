@@ -497,16 +497,19 @@ func TestDeleteFramework_ActiveOverlayEdgeBlocks(t *testing.T) {
 	mustExec(t, pool, `INSERT INTO fw_to_scf_overlay_edges (id, tenant_id, framework_requirement_id, scf_anchor_id, relationship_type, strength, rationale, source_ref, status, created_by)
 		VALUES ($1, $2, $3, $4, 'intersects_with', 0.5, 'fixture', 'fixture', 'active', 'test')`, uuid.NewString(), ids.tenant, ids.requirementID, ids.sampleAnchorID)
 
-	// Confirm the plan's real total, so a refusal cannot be the confirmation.
-	dry, _ := frameworkversion.DeleteFramework(ctx, pool, safetySlug, frameworkversion.DeleteOptions{DeleteTenantData: true})
-	plan, err := deleteAll(ctx, pool, dry.Plan.Total())
-	if err == nil {
-		t.Fatalf("an active overlay edge did not block the delete; plan %+v", plan.Plan.Tables)
+	// The dry run names it, before any write; it is not the confirmation and
+	// not the mid-delete trigger.
+	dry, err := frameworkversion.DeleteFramework(ctx, pool, safetySlug, frameworkversion.DeleteOptions{DeleteTenantData: true})
+	if err == nil || !strings.Contains(err.Error(), "active tenant overlay edge") || !strings.Contains(err.Error(), "retire them first") {
+		t.Fatalf("dry run: err = %v, want the active-overlay-edge blocker", err)
 	}
-	if errors.Is(err, frameworkversion.ErrDeleteNotConfirmed) {
-		t.Fatalf("refused on the confirmation, not on the edge: %v", err)
+	if dry.ActiveOverlayEdges != 1 {
+		t.Fatalf("ActiveOverlayEdges = %d, want 1", dry.ActiveOverlayEdges)
 	}
-	t.Logf("refusal: %v", err)
+	plan, err := deleteAll(ctx, pool, 1)
+	if err == nil || errors.Is(err, frameworkversion.ErrDeleteNotConfirmed) || strings.Contains(err.Error(), "SQLSTATE") {
+		t.Fatalf("execute: err = %v, want the blocker, refused before any write (plan %+v)", err, plan.Plan.Tables)
+	}
 	if frameworkCount(t, pool) != 1 {
 		t.Fatalf("a refused delete removed the framework (err %v)", err)
 	}

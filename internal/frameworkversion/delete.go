@@ -36,6 +36,9 @@ type DeletePlan struct {
 	Slug    string
 	Plan    tenantpurge.ClosurePlan
 	Deleted bool
+	// ActiveOverlayEdges counts active tenant overlay edges on the framework's
+	// requirements. Any one refuses the delete (the #2240 guard): retire it first.
+	ActiveOverlayEdges int64
 	// AuditID is the tenant_data_purges row of a committed delete.
 	AuditID uuid.UUID
 }
@@ -58,6 +61,8 @@ type Beginner interface {
 //
 //   - the slug names no global framework, or is the SCF itself or owns SCF
 //     anchors (the cascade would reach every crosswalk and control binding);
+//   - an active tenant overlay edge is on one of its requirements (retire it
+//     first; the #2240 guard would refuse it mid-delete anyway);
 //   - a tenant row in the closure sits in an append-only ledger or a table a
 //     delete trigger guards (an audit period, an overlay-remap decision);
 //   - tenant rows are in the closure and opts.DeleteTenantData is not set;
@@ -111,6 +116,15 @@ func DeleteFramework(ctx context.Context, db Beginner, slug string, opts DeleteO
 	}
 	out.Plan = closure.Plan()
 
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM fw_to_scf_overlay_edges e
+		JOIN framework_requirements r ON r.id = e.framework_requirement_id
+		JOIN framework_versions v ON v.id = r.framework_version_id
+		WHERE v.framework_id = $1 AND e.status = 'active'`, frameworkID).Scan(&out.ActiveOverlayEdges); err != nil {
+		return out, fmt.Errorf("delete framework: count active overlay edges: %w", err)
+	}
+	if out.ActiveOverlayEdges > 0 {
+		return out, fmt.Errorf("delete framework: %q has %d active tenant overlay edge(s) on its requirements; retire them first (an active edge is a live mapping)", slug, out.ActiveOverlayEdges)
+	}
 	if b := out.Plan.Blockers(); len(b) > 0 {
 		return out, fmt.Errorf("delete framework: %q has tenant rows in tables that are never deleted from (%s); retire them first", slug, formatCounts(b))
 	}

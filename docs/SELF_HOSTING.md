@@ -430,12 +430,18 @@ It refuses, and changes nothing, when:
 - the slug is `scf`, or any version of the framework owns SCF anchors;
 - a tenant has rows in an append-only or delete-guarded table that cascades
   from it (an audit period, a posture target, an overlay remap proposal). No
-  flag overrides this; retire those first. An active tenant overlay edge
-  blocks it the same way (the #2240 guard); retire the edge first;
+  flag overrides this; retire those first;
+- a tenant has an active overlay edge on one of its requirements. The dry run
+  lists it as a blocker, before any write, and no flag overrides it; retire
+  the edge first (an active edge is a live mapping, and the #2240 guard
+  refuses the delete under it);
 - a tenant has rows in a deletable table that cascades from it (framework
   scopes and their applicability, CSF ratings, profiles and selections,
-  retired overlay edges, import batches). The refusal names each count; pass
-  `--delete-tenant-data` to remove them with the framework;
+  retired overlay edges, import batches and their rows, rejected rows and candidates,
+  decision scope predicates). An import batch that points at the stray only
+  through `scf_framework_version_id` is deleted with consent too. The refusal
+  names each count; pass `--delete-tenant-data` to remove them with the
+  framework;
 - `--confirm-rows` is not the total the dry run printed.
 
 Do not `DELETE FROM frameworks` by hand.

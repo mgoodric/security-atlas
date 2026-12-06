@@ -86,6 +86,9 @@ func printDeleteFrameworkPlan(w io.Writer, p frameworkversion.DeletePlan) {
 		verb = "deleted"
 	}
 	_, _ = fmt.Fprintf(w, "%s framework=%s total_rows=%d\n", verb, p.Slug, p.Plan.Total())
+	if p.ActiveOverlayEdges > 0 {
+		_, _ = fmt.Fprintf(w, "  BLOCKED: %d active tenant overlay edge(s) on this framework's requirements; retire them first\n", p.ActiveOverlayEdges)
+	}
 	for _, t := range p.Plan.Tables {
 		line := fmt.Sprintf("  %s rows=%d", t.Table, t.Rows)
 		if t.TenantRows > 0 {
