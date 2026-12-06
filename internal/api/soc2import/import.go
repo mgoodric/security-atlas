@@ -617,12 +617,12 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 	//     (#1731). The importer never deletes a requirement, so they stay in
 	//     the denominator; report them so the operator imports into a new
 	//     framework version instead (#2026).
-	legacyPOF, err := legacyPointsOfFocus(ctx, q, version.ID, cw)
+	legacyPOF, err := storedUnlisted(ctx, q, version.ID, cw, isPointOfFocusCode)
 	if err != nil {
 		return Report{}, err
 	}
 	report.LegacyPointsOfFocus = legacyPOF
-	stale, err := staleISOSections(ctx, q, version.ID, cw)
+	stale, err := storedUnlisted(ctx, q, version.ID, cw, isStaleISOSectionCode)
 	if err != nil {
 		return Report{}, err
 	}
@@ -934,9 +934,11 @@ func differedFields(existing dbx.FrameworkRequirement, r Requirement) []string {
 	return fields
 }
 
-// legacyPointsOfFocus lists the version's stored requirement codes that are
-// point-of-focus codes the crosswalk does not list, sorted.
-func legacyPointsOfFocus(ctx context.Context, q *dbx.Queries, versionID pgtype.UUID, cw *Crosswalk) ([]string, error) {
+// storedUnlisted lists the version's stored requirement codes that the
+// crosswalk does not list and that match, sorted. Both the legacy
+// point-of-focus warning (#2026) and the stale ISO section warning (#3154)
+// use it: one scan, two predicates.
+func storedUnlisted(ctx context.Context, q *dbx.Queries, versionID pgtype.UUID, cw *Crosswalk, match func(code string) bool) ([]string, error) {
 	stored, err := q.ListFrameworkRequirementsForVersion(ctx, versionID)
 	if err != nil {
 		return nil, fmt.Errorf("crosswalk: list requirements: %w", err)
@@ -950,7 +952,7 @@ func legacyPointsOfFocus(ctx context.Context, q *dbx.Queries, versionID pgtype.U
 		if _, ok := listed[s.Code]; ok {
 			continue
 		}
-		if _, _, ok := parsePointOfFocus(s.Code); ok {
+		if match(s.Code) {
 			codes = append(codes, s.Code)
 		}
 	}
@@ -958,31 +960,14 @@ func legacyPointsOfFocus(ctx context.Context, q *dbx.Queries, versionID pgtype.U
 	return codes, nil
 }
 
-// staleISOSections lists the version's stored requirement codes of the form
-// A.1.x-A.4.x that the crosswalk does not list, sorted (#3154). Annex A has
-// no such controls: the codes came from 27002 sections 1-4 (#3133).
-func staleISOSections(ctx context.Context, q *dbx.Queries, versionID pgtype.UUID, cw *Crosswalk) ([]string, error) {
-	stored, err := q.ListFrameworkRequirementsForVersion(ctx, versionID)
-	if err != nil {
-		return nil, fmt.Errorf("crosswalk: list requirements: %w", err)
-	}
-	listed := make(map[string]struct{}, len(cw.Requirements))
-	for _, r := range cw.Requirements {
-		listed[r.Code] = struct{}{}
-	}
-	var codes []string
-	for _, s := range stored {
-		if _, ok := listed[s.Code]; ok {
-			continue
-		}
-		if isStaleISOSectionCode(s.Code) {
-			codes = append(codes, s.Code)
-		}
-	}
-	slices.Sort(codes)
-	return codes, nil
+// isPointOfFocusCode reports a SOC 2 point-of-focus code (`CC1.1-POF1`).
+func isPointOfFocusCode(code string) bool {
+	_, _, ok := parsePointOfFocus(code)
+	return ok
 }
 
+// Annex A has no A.1-A.4 controls: such codes came from 27002 sections 1-4
+// imported before #3133.
 // isStaleISOSectionCode reports an `A.<1-4>.<n>` code.
 func isStaleISOSectionCode(code string) bool {
 	rest, ok := strings.CutPrefix(code, "A.")
@@ -1006,7 +991,7 @@ func (r Report) StaleISOSectionsWarning() string {
 	if len(r.StaleISOSections) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("framework version %s keeps %d requirement row(s) from ISO 27002 sections 1-4 imported as Annex A (%s); they are unmapped and still count toward requirement_count and coverage; import into a new --framework-version to drop them (docs/operator/scf-crosswalk-import.md#combining-columns-iso-27001)",
+	return fmt.Sprintf("framework version %s keeps %d requirement row(s) from ISO 27002 sections 1-4 imported as Annex A (%s); they still count toward requirement_count and coverage; import into a new --framework-version to drop them (docs/operator/scf-crosswalk-import.md#combining-columns-iso-27001)",
 		r.FrameworkVersion, len(r.StaleISOSections), strings.Join(r.StaleISOSections, ", "))
 }
 

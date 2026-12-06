@@ -296,22 +296,24 @@ func differedPhrase(fields []string) string {
 // keeps point-of-focus requirement rows from before the roll-up (#2026). The
 // import has already committed; the error changes only the exit status.
 func strictLegacyPointsOfFocusErr(strict bool, codes []string) error {
-	if !strict || len(codes) == 0 {
-		return nil
-	}
-	return fmt.Errorf("crosswalk: --strict: %d point-of-focus requirement row(s) from before the roll-up still count toward coverage (the import committed); import into a new --framework-version: %s",
-		len(codes), strings.Join(codes, ", "))
+	return strictRowsErr(strict, codes, "point-of-focus requirement row(s) from before the roll-up still count toward coverage")
 }
 
-// strictStaleISOSectionsErr fails a --strict import whose target version keeps
-// A.1.x-A.4.x requirement rows from before #3133 (#3154). The import has
-// already committed; the error changes only the exit status.
-func strictStaleISOSectionsErr(strict bool, codes []string) error {
+// strictRowsErr fails a --strict import that left stale requirement rows in a
+// frozen version. The import has already committed; the error changes only
+// the exit status.
+func strictRowsErr(strict bool, codes []string, what string) error {
 	if !strict || len(codes) == 0 {
 		return nil
 	}
-	return fmt.Errorf("crosswalk: --strict: %d ISO A.1-A.4 requirement row(s) still count toward coverage (the import committed); import into a new --framework-version: %s",
-		len(codes), strings.Join(codes, ", "))
+	return fmt.Errorf("crosswalk: --strict: %d %s (the import committed); import into a new --framework-version: %s",
+		len(codes), what, strings.Join(codes, ", "))
+}
+
+// strictStaleISOSectionsErr is the same gate for A.1.x-A.4.x requirement rows
+// left from before #3133 (#3154); the message is the one place it differs.
+func strictStaleISOSectionsErr(strict bool, codes []string) error {
+	return strictRowsErr(strict, codes, "ISO A.1-A.4 requirement row(s) still count toward coverage")
 }
 
 // strictDifferedErr fails a --strict import whose frozen framework version
