@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/mgoodric/security-atlas/internal/catalog"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/scfrelease"
 )
@@ -433,7 +433,7 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 	}
 
 	// 0a. #3147: refuse a malformed release date before anything is written.
-	effectiveFrom, err := parseDate(cw.ReleaseDate)
+	effectiveFrom, err := catalog.ParseReleaseDate(cw.ReleaseDate)
 	if err != nil {
 		return Report{}, fmt.Errorf("crosswalk: %w", err)
 	}
@@ -991,21 +991,6 @@ func uuidString(u pgtype.UUID) string {
 		return ""
 	}
 	return uuid.UUID(u.Bytes).String()
-}
-
-// parseDate reads a release date. "" is no date (Valid=false); anything
-// else must be YYYY-MM-DD. A malformed value is an error, never a silent
-// NULL: the upsert keeps a stored effective_from only when the import is
-// silent about it, so a typo must stop the import instead (#3147).
-func parseDate(s string) (pgtype.Date, error) {
-	if s == "" {
-		return pgtype.Date{}, nil
-	}
-	t, err := time.Parse("2006-01-02", s)
-	if err != nil {
-		return pgtype.Date{}, fmt.Errorf("release date %q is not YYYY-MM-DD", s)
-	}
-	return pgtype.Date{Time: t, Valid: true}, nil
 }
 
 // siblingFrameworkSlugs lists global frameworks under a different slug that

@@ -91,54 +91,6 @@ func TestUUIDString_InvalidReturnsEmpty(t *testing.T) {
 	}
 }
 
-// parseDate accepts "" (no date) and the YYYY-MM-DD form; anything else is an
-// error, so a typo cannot silently blank a stored effective_from (#3147).
-func TestParseDate_Empty(t *testing.T) {
-	t.Parallel()
-	got, err := parseDate("")
-	if err != nil {
-		t.Fatalf("empty string is no date, not an error: %v", err)
-	}
-	if got.Valid {
-		t.Fatalf("empty string should produce invalid pgtype.Date; got %+v", got)
-	}
-}
-
-func TestParseDate_Valid(t *testing.T) {
-	t.Parallel()
-	got, err := parseDate("2017-04-01")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !got.Valid {
-		t.Fatal("valid ISO date should produce a valid pgtype.Date")
-	}
-	if got.Time.Year() != 2017 || got.Time.Month() != 4 || got.Time.Day() != 1 {
-		t.Fatalf("parsed date wrong: %+v", got.Time)
-	}
-}
-
-func TestParseDate_Malformed(t *testing.T) {
-	t.Parallel()
-	for _, bad := range []string{
-		"not-a-date",
-		"2017/04/01",
-		"April 1 2017",
-		"2017-13-01", // month 13
-		"2017-04",    // missing day
-		" 2017-04-01",
-	} {
-		bad := bad
-		t.Run(bad, func(t *testing.T) {
-			t.Parallel()
-			got, err := parseDate(bad)
-			if err == nil || got.Valid {
-				t.Fatalf("parseDate(%q) should be an error; got %+v, %v", bad, got, err)
-			}
-		})
-	}
-}
-
 // edgeContentEqual returns true only when every one of the four content
 // attributes match. Used by importIntoTx to decide Unchanged vs Updated
 // on a re-import. Each branch must reject if its field differs.
@@ -462,33 +414,5 @@ func TestIsFrozenVersionStatus(t *testing.T) {
 	}
 	if isFrozenVersionStatus(dbx.FrameworkVersionStatus("draft")) {
 		t.Error("an unfrozen status must not read as frozen")
-	}
-}
-
-// #3147: DeleteFramework refuses these before it touches the database, so a
-// nil handle is enough.
-func TestDeleteFramework_RefusesBeforeTheDatabase(t *testing.T) {
-	t.Parallel()
-	for slug, want := range map[string]string{
-		"":     "slug is required",
-		"  ":   "slug is required",
-		"scf":  "control spine",
-		" scf": "control spine",
-	} {
-		plan, err := DeleteFramework(context.Background(), nil, slug, DeleteFrameworkOptions{Execute: true})
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Fatalf("DeleteFramework(%q): err = %v, want %q", slug, err, want)
-		}
-		if plan.Deleted {
-			t.Fatalf("DeleteFramework(%q) reported a delete", slug)
-		}
-	}
-}
-
-func TestFormatCounts_IsSortedAndStable(t *testing.T) {
-	t.Parallel()
-	got := formatCounts(map[string]int{"b.col": 2, "a.col": 1})
-	if got != "a.col: 1, b.col: 2" {
-		t.Fatalf("formatCounts = %q", got)
 	}
 }

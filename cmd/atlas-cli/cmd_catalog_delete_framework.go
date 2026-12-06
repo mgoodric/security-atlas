@@ -2,37 +2,46 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
-	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/cobra"
 
-	"github.com/mgoodric/security-atlas/internal/api/soc2import"
+	"github.com/mgoodric/security-atlas/internal/frameworkversion"
 )
 
 // newCatalogDeleteFrameworkCmd wires `atlas-cli catalog delete-framework
 // <slug>` (#3147): the supported way to remove one stray global framework,
 // such as the parallel framework an import commits under the wrong slug
-// (#3132). It is a dry run unless --yes is passed.
+// (#3132). It is a dry run unless --confirm-rows restates the total the dry
+// run printed, the same shape as `oauth unbound-rows --purge` (ADR 0032).
 func newCatalogDeleteFrameworkCmd() *cobra.Command {
 	var dsn string
-	var yes bool
+	var confirmRows int64
 	var deleteTenantData bool
 	cmd := &cobra.Command{
 		Use:   "delete-framework <slug>",
-		Short: "remove one global framework with its versions, requirements and crosswalk edges (dry run unless --yes)",
-		Long: "Remove one global framework: its versions, their requirements, and the edges from " +
-			"those requirements to SCF anchors. Without --yes it prints what it would remove and " +
-			"changes nothing. It refuses the SCF itself, any framework that owns SCF anchors, and any " +
-			"framework a tenant audit period, controls-import batch or active overlay edge references. Tenant framework " +
-			"scopes, posture targets, CSF ratings and profiles, remap proposals and retired overlay edges refuse it unless " +
-			"--delete-tenant-data is passed. Needs the atlas_migrate role (--dsn or DATABASE_URL).",
+		Short: "remove one global framework and everything that cascades from it (dry run unless --confirm-rows)",
+		Long: "Remove one global framework. What goes with it is computed from the database's foreign " +
+			"keys at run time: its versions, requirements and crosswalk edges, the edges' review " +
+			"history, and any tenant row that cascades from them (scopes, posture targets, CSF " +
+			"ratings and profiles, remap proposals, ...). Without --confirm-rows it prints every " +
+			"table and row count that would go and changes nothing. A delete needs --confirm-rows " +
+			"set to the total the dry run printed. Tenant rows need --delete-tenant-data as well. " +
+			"It refuses the SCF itself, any framework that owns SCF anchors, and any framework " +
+			"with tenant rows in an append-only ledger or a table a delete trigger guards (an audit " +
+			"period, a remap decision). The rows are locked, so a concurrent writer cannot add a " +
+			"referencer mid-delete. A committed delete is recorded in tenant_data_purges. Needs the " +
+			"atlas_migrate role (--dsn or DATABASE_URL).",
 		Args: cobra.ExactArgs(1),
-		PreRunE: func(_ *cobra.Command, _ []string) error {
+		PreRunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Flags().Changed("confirm-rows") && confirmRows <= 0 {
+				return errors.New("--confirm-rows must be a positive row count")
+			}
 			if dsn == "" {
 				dsn = os.Getenv("DATABASE_URL")
 			}
@@ -50,42 +59,49 @@ func newCatalogDeleteFrameworkCmd() *cobra.Command {
 			}
 			defer pool.Close()
 
-			plan, err := soc2import.DeleteFramework(ctx, pool, args[0], soc2import.DeleteFrameworkOptions{
-				Execute:          yes,
+			plan, err := frameworkversion.DeleteFramework(ctx, pool, args[0], frameworkversion.DeleteOptions{
+				Execute:          cmd.Flags().Changed("confirm-rows"),
+				ConfirmRows:      confirmRows,
 				DeleteTenantData: deleteTenantData,
+				OSUser:           currentOSUser(),
 			})
-			if err != nil {
-				return err
-			}
+			// Show the plan even when a refusal follows: it is what the
+			// operator needs to act on.
 			printDeleteFrameworkPlan(cmd.OutOrStdout(), plan)
-			return nil
+			return err
 		},
 	}
 	cmd.Flags().StringVar(&dsn, "dsn", "", "Postgres DSN (env: DATABASE_URL)")
-	cmd.Flags().BoolVar(&yes, "yes", false, "perform the delete; without it the command only reports what it would remove")
-	cmd.Flags().BoolVar(&deleteTenantData, "delete-tenant-data", false, "also remove tenant framework scopes, posture targets, CSF ratings and profiles, remap proposals and retired overlay edges that reference the framework")
+	cmd.Flags().Int64Var(&confirmRows, "confirm-rows", 0, "the total row count the dry run printed; the delete refuses any other number")
+	cmd.Flags().BoolVar(&deleteTenantData, "delete-tenant-data", false, "also remove the tenant rows that cascade from the framework")
 	return cmd
 }
 
-func printDeleteFrameworkPlan(w io.Writer, p soc2import.DeleteFrameworkPlan) {
+func printDeleteFrameworkPlan(w io.Writer, p frameworkversion.DeletePlan) {
+	if len(p.Plan.Tables) == 0 {
+		return
+	}
 	verb := "would delete"
 	if p.Deleted {
 		verb = "deleted"
 	}
-	_, _ = fmt.Fprintf(w, "%s framework=%s versions=%d requirements=%d edges=%d\n",
-		verb, p.Slug, p.Versions, p.Requirements, p.Edges)
-	if p.LifecycleHistory > 0 {
-		_, _ = fmt.Fprintf(w, "lifecycle history rows removed with it=%d\n", p.LifecycleHistory)
+	_, _ = fmt.Fprintf(w, "%s framework=%s total_rows=%d\n", verb, p.Slug, p.Plan.Total())
+	for _, t := range p.Plan.Tables {
+		line := fmt.Sprintf("  %s rows=%d", t.Table, t.Rows)
+		if t.TenantRows > 0 {
+			line += fmt.Sprintf(" tenant_rows=%d", t.TenantRows)
+		}
+		if t.Retained != "" && t.TenantRows > 0 {
+			line += " retained=" + t.Retained
+		}
+		_, _ = fmt.Fprintln(w, line)
 	}
-	keys := make([]string, 0, len(p.TenantData))
-	for k := range p.TenantData {
-		keys = append(keys, k)
+	for _, n := range p.Plan.Nulled {
+		_, _ = fmt.Fprintf(w, "  %s: %d row(s) outside the framework lose this reference (set to NULL)\n", n.Table, n.Rows)
 	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		_, _ = fmt.Fprintf(w, "tenant data %s=%d\n", k, p.TenantData[k])
+	if p.Deleted {
+		_, _ = fmt.Fprintf(w, "recorded in tenant_data_purges id=%s\n", p.AuditID)
+		return
 	}
-	if !p.Deleted {
-		_, _ = fmt.Fprintln(w, "dry run: nothing changed; pass --yes to delete")
-	}
+	_, _ = fmt.Fprintf(w, "dry run: nothing changed; to delete, pass --confirm-rows %d\n", p.Plan.Total())
 }

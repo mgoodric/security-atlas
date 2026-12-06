@@ -32,12 +32,12 @@ import (
 	"os"
 	"reflect"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/mgoodric/security-atlas/internal/catalog"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 )
 
@@ -239,7 +239,7 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cat *Catalog, opts Options) (R
 	q := dbx.New(tx)
 
 	// #3147: refuse a malformed release date before anything is read or written.
-	effectiveFrom, err := parseDate(cat.ReleaseDate)
+	effectiveFrom, err := catalog.ParseReleaseDate(cat.ReleaseDate)
 	if err != nil {
 		return Report{}, fmt.Errorf("scfimport: %w", err)
 	}
@@ -462,17 +462,3 @@ func uuidString(u pgtype.UUID) string {
 }
 
 func pgtypeText(s string) string { return s }
-
-// parseDate reads a release date: "" is no date, anything else must be
-// YYYY-MM-DD. A malformed value is an error rather than a silent NULL, so a
-// typo cannot blank a stored effective_from (#3147).
-func parseDate(s string) (pgtype.Date, error) {
-	if s == "" {
-		return pgtype.Date{}, nil
-	}
-	t, err := time.Parse("2006-01-02", s)
-	if err != nil {
-		return pgtype.Date{}, fmt.Errorf("release date %q is not YYYY-MM-DD", s)
-	}
-	return pgtype.Date{Time: t, Valid: true}, nil
-}

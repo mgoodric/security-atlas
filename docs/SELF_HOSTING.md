@@ -407,27 +407,37 @@ A workbook import without the right `--framework-slug` commits a parallel
 framework beside the bundled one, and prints a warning naming it (#3132).
 Re-import onto the right slug, then remove the stray with
 `atlas-cli catalog delete-framework <slug>` (#3147). It needs the
-`atlas_migrate` DSN (`--dsn` or `DATABASE_URL`) and is a dry run unless you
-pass `--yes`:
+`atlas_migrate` DSN (`--dsn` or `DATABASE_URL`). With no `--confirm-rows` it
+is a dry run that prints every table and row count it would remove; a delete
+restates that total:
 
 ```bash
-atlas-cli catalog delete-framework general-aicpa-tsc-2017          # prints what it would remove
-atlas-cli catalog delete-framework general-aicpa-tsc-2017 --yes    # removes it, in one transaction
+atlas-cli catalog delete-framework general-aicpa-tsc-2017                        # dry run: lists tables and rows
+atlas-cli catalog delete-framework general-aicpa-tsc-2017 --confirm-rows 123     # removes exactly that, in one transaction
 ```
 
-It removes the framework, its versions, their requirements and the edges from
-those requirements to SCF anchors, and nothing else. It refuses, and changes
-nothing, when:
+What goes with the framework is read from the database's foreign keys at run
+time, not from a fixed list: its versions, requirements, crosswalk edges and
+their tier and remap history, its promote and revert history, and any tenant
+row that cascades from them. Each deleted row is counted, the rows are locked
+for the transaction so a concurrent write cannot add a referencer
+mid-delete, and a committed delete leaves a `tenant_data_purges` row
+(`kind = framework_delete`). Rows outside the framework that merely point at it
+(`frameworks.latest_version_id`) are set to NULL and listed.
+
+It refuses, and changes nothing, when:
 
 - the slug is `scf`, or any version of the framework owns SCF anchors;
-- a tenant audit period, controls-import batch or active overlay edge
-  references one of its versions. This command never removes those; retire
-  them first;
-- a tenant framework scope, posture target, CSF rating or profile, remap
-  proposal or retired overlay edge references it. The refusal names each
-  count; pass `--delete-tenant-data` to remove those rows with the framework.
+- a tenant has rows in an append-only or delete-guarded table that cascades
+  from it (an audit period, a posture target, an overlay remap proposal). No
+  flag overrides this; retire those first. An active tenant overlay edge
+  blocks it the same way (the #2240 guard); retire the edge first;
+- a tenant has rows in a deletable table that cascades from it (framework
+  scopes and their applicability, CSF ratings, profiles and selections,
+  retired overlay edges, import batches). The refusal names each count; pass
+  `--delete-tenant-data` to remove them with the framework;
+- `--confirm-rows` is not the total the dry run printed.
 
-Its promote and revert history goes with it; the dry run prints that count.
 Do not `DELETE FROM frameworks` by hand.
 
 An import never edits a stored version's lifecycle either: re-importing a

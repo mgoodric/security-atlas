@@ -5,7 +5,7 @@ detection_tier_target: integration
 
 The four hazards were found in the review of #3143, not by a test. Each is now an integration test against real Postgres.
 
-No schema change and no migration: the latest migration on `main` is `20261317000000`, and nothing here needed a column, constraint or trigger.
+One migration, `20261318000000_tenant_data_purges_kind` (the latest on `main` was `20261317000000`): `tenant_data_purges` gains `kind` and `subject` so the framework delete is recorded in the ADR 0032 table beside the unbound-row purge.
 
 ## D1 — The upsert keeps the stored row wherever the import is silent or would change the lifecycle
 
@@ -21,14 +21,27 @@ Both `parseDate` copies returned an invalid date for any parse failure, which th
 
 The immutability trigger blocks UPDATE only, so an INSERT slips a requirement into a frozen version, and a code-only title cannot be fixed afterwards. Decision: refuse inserting a requirement whose title is its own code into a version that existed before the import. A titled requirement may still be added: a bundled YAML that gains a requirement should land on its own version, and refusing every insert would break that. A new version takes code-only titles as before. The error names `--framework-version` and `--titles`. Enforced in `importIntoTx`, since the loader has no database; no INSERT trigger, because it would block the titled case too.
 
-## D4 — `atlas-cli catalog delete-framework <slug>` is the removal procedure
+## D4 — `atlas-cli catalog delete-framework <slug>` is the removal procedure, built on the ADR 0032 mechanism
 
-It is a CLI over a `soc2import.DeleteFramework` function, mirroring how the stray was created: no HTTP route, no authz surface, no OpenAPI entry. It is a dry run unless `--yes`, runs in one transaction, and needs the `atlas_migrate` DSN, whose `BYPASSRLS` makes the tenant counts cover every tenant (the integration test seeds a tenant scope and gets a readable refusal, not an FK error).
+The first cut listed the referencing tables by hand. Review found it missed tables (edge and overlay remap proposals and decisions reached through edge ids, `decision_scope_predicates`, `csf_profile_selections`, `fw_to_scf_edge_tier_transitions`), counted a remap table by the wrong column, and could be raced: a row committed between the count and the delete cascaded away uncounted. A second, hand-maintained mechanism beside `PurgeUnboundRows` is what ADR 0032 rules out, so it was replaced.
 
-The referencer lists come from the live schema, not from reading migrations: `pg_constraint` on a migrated scratch cluster, every FK into `frameworks`, `framework_versions` and `framework_requirements`. The `no action`/`restrict` tables (`framework_scopes`, `audit_periods`, `control_import_batches` twice) are all handled. Every tenant-scoped cascading table is counted too: posture targets, CSF ratings and profiles, the three remap-proposal tables, scope applicability and overlay edges.
+`internal/tenantpurge` is the shared code, extracted from `internal/auth/oauthclient/unboundrows.go` with no behavior change there (its tests pass unmodified apart from the moved unit tests): the runtime classification of tenant tables into append-only ledgers and delete-guarded tables, the `pg_constraint` foreign-key listing, the ledger-unchanged proof, and the `tenant_data_purges` record. `tenantpurge.PlanClosure` adds what the framework delete needs and the unbound purge did not: a closure walk rooted at the `frameworks` row. It follows every cascade, restrict and no-action foreign key to a fixpoint, so transitive cascades are covered and the next migration that adds a cascading FK is covered without an edit here. `SET NULL` referencers are not removed; the plan counts them (`frameworks.latest_version_id`).
 
-Refusals, all before any write: slug `scf` or a framework owning SCF anchors (the cascade would wipe every crosswalk); a tenant `audit_periods`, `control_import_batches` or active overlay-edge reference (never removed; an active overlay edge also trips the #2240 catalog-delete trigger, which has a worse message); a tenant `framework_scopes`, `framework_posture_targets`, `csf_tier_ratings`, `csf_profiles`, remap-proposal, scope-applicability or retired-overlay-edge reference, unless `--delete-tenant-data`. A retired overlay edge is history; the trigger records its cascade in the overlay audit log. `framework_scopes` is `ON DELETE RESTRICT` and is deleted explicitly first; the rest cascade.
+Rows are identified by primary key, not `ctid`: a cascade that `SET NULL`s `frameworks.latest_version_id` rewrites the framework tuple, and a `ctid` captured earlier then matches nothing (found by the integration test, which left the framework behind). A table without a primary key refuses the walk.
 
-`framework_version_audit` (promote and revert history) and `framework_version_migrations` cascade with the framework by design (the FKs are `ON DELETE CASCADE`). They are catalog history with no tenant owner; the plan counts them and the CLI prints the count so the loss is visible. A stray created by an import has none.
+Every closure row is locked `FOR UPDATE` as it joins. A foreign-key insert takes `FOR KEY SHARE` on its parent, so a concurrent writer blocks until the delete ends and then fails on the missing parent; `TestDeleteFramework_ConcurrentReferencerBlocksUntilDeleteEnds` holds the plan open, inserts from a second connection, and asserts it blocks and then gets a foreign-key violation. The review offered locking or `REPEATABLE READ` with a serialization failure treated as a refusal; this uses locking, which makes the delete wait instead of fail.
 
-The `#3132` sibling-slug warning now names the command.
+The ledger-unchanged proof is not-shrunk, not equal, and counts only ledgers the delete can reach (closure tables and tables with a foreign key into one). `PurgeUnboundRows` can demand equality because it runs under `REPEATABLE READ`; this delete runs under `READ COMMITTED`, where an unrelated tenant's append would otherwise fail it, and the overlay-edge guard trigger itself appends to `fw_to_scf_overlay_edge_audit_log` when a retired edge cascades (both caught by tests, `TestDeleteFramework_RetiredOverlayEdgeIsDeletedWithConsent` and `..._UnrelatedLedgerAppendDoesNotFailTheDelete`). A ledger still never loses a row. Not counting unreachable ledgers also avoids whole-table counts of tables like `evidence_records`.
+
+`frameworkversion.DeleteFramework` (moved out of `soc2import`; the importers do not call it) wraps the walk and refuses, before any write:
+
+- slug `scf`, or a framework owning SCF anchors;
+- a tenant row in a table that is an append-only ledger or guarded by a BEFORE DELETE trigger (`audit_periods`, `framework_posture_targets`, the overlay remap tables), whatever consent is given;
+- tenant rows in a deletable table (scopes, CSF ratings and profiles, overlay edges) without `--delete-tenant-data`;
+- a `--confirm-rows` that is not the plan's total.
+
+Catalog tables (`frameworks`, versions, requirements, edges) carry a NULL `tenant_id` and classify as ledgers because the app role cannot delete them. Only rows with a non-NULL `tenant_id` count toward a refusal or the ledger-unchanged proof, so the catalog rows the delete exists to remove are not mistaken for protected ledgers. A global-catalog remap proposal or decision (`scf_edge_remap_*`) has no tenant and goes with its edge; a tenant overlay remap decision blocks.
+
+A committed delete writes a `tenant_data_purges` row (`kind = framework_delete`, `subject` = the slug) in the same transaction. It is a dry run unless `--confirm-rows N` restates the dry run's total, the same shape as `oauth unbound-rows --purge`. It needs the `atlas_migrate` DSN: `BYPASSRLS` makes the counts cover every tenant.
+
+The `#3132` sibling-slug warning names the command. Both importers now share `catalog.ParseReleaseDate` for the strict `YYYY-MM-DD` rule.
