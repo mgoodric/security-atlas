@@ -109,6 +109,11 @@ oidc:
 bootstrap:
   tenantId: "00000000-0000-4000-8000-000000000001"
   defaultUserEmail: admin@example.com
+  # Paths inside the bootstrap image; see values.yaml. A production install
+  # normally sets scfCatalog to a full SCF release baked into a derived image.
+  scfCatalog: /repo/migrations/fixtures/scf-sample.json
+  controlsDir: /repo/controls/soc2
+  soc2Crosswalk: ""
 
 # --- 4. Pre-created Secret — NO inline credentials in any values file. ---
 # Create the Secret out-of-band BEFORE `helm install`. It must carry every

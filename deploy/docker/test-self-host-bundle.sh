@@ -50,7 +50,7 @@
 #               2026-06-05 production incident: a binary moving forward
 #               while the migrate step would otherwise be stranded.
 #
-# Usage:  deploy/docker/test-self-host-bundle.sh {bundled|external|proxy|migrate}
+# Usage:  deploy/docker/test-self-host-bundle.sh {bundled|external|proxy|migrate|crosswalk}
 #
 # Exit code 0 = every assertion passed. Non-zero on the first failure.
 #
@@ -103,8 +103,9 @@ set -euo pipefail
 
 MODE="${1:-}"
 if [ "${MODE}" != "bundled" ] && [ "${MODE}" != "external" ] \
-    && [ "${MODE}" != "proxy" ] && [ "${MODE}" != "migrate" ]; then
-    echo "usage: $0 {bundled|external|proxy|migrate}" >&2
+    && [ "${MODE}" != "proxy" ] && [ "${MODE}" != "migrate" ] \
+    && [ "${MODE}" != "crosswalk" ]; then
+    echo "usage: $0 {bundled|external|proxy|migrate|crosswalk}" >&2
     exit 2
 fi
 
@@ -214,7 +215,8 @@ EOF
 # Slice 470: `proxy` mode is the bundled stack plus the reverse-proxy overlay,
 # so it shares bundled mode's trust-on-the-docker-network Postgres auth and
 # the repo's 01-roles.sql initdb script.
-if [ "${MODE}" = "bundled" ] || [ "${MODE}" = "proxy" ] || [ "${MODE}" = "migrate" ]; then
+if [ "${MODE}" = "bundled" ] || [ "${MODE}" = "proxy" ] || [ "${MODE}" = "migrate" ] \
+    || [ "${MODE}" = "crosswalk" ]; then
     echo "POSTGRES_HOST_AUTH_METHOD=trust" >> "${ENV_FILE}"
     echo "PG_INITDB_ROLES=../../migrations/bootstrap/01-roles.sql" >> "${ENV_FILE}"
     # In bundled mode the migrate role connects with no password over the
@@ -226,6 +228,13 @@ if [ "${MODE}" = "bundled" ] || [ "${MODE}" = "proxy" ] || [ "${MODE}" = "migrat
 else
     echo "POSTGRES_HOST_AUTH_METHOD=" >> "${ENV_FILE}"
     echo "PG_INITDB_ROLES=/dev/null" >> "${ENV_FILE}"
+fi
+
+# security-atlas#3163: `crosswalk` mode boots the bundled stack with
+# SOC2_CROSSWALK=none, so the first real bootstrap run imports no SOC 2
+# crosswalk. docker-compose.yml forwards the variable to atlas-bootstrap.
+if [ "${MODE}" = "crosswalk" ]; then
+    echo "SOC2_CROSSWALK=none" >> "${ENV_FILE}"
 fi
 
 # Slice 470: pin TRUSTED_PROXY_CIDRS into .env.test so EVERY compose
@@ -516,6 +525,72 @@ PG_CID="$("${COMPOSE[@]}" ps -q postgres)"
 db_count() {
     docker exec -i "${PG_CID}" psql -U postgres -d security_atlas -t -A -c "$1" 2>/dev/null | tr -d '[:space:]'
 }
+
+# ---------------------------------------------------------------------
+# security-atlas#3163 — CROSSWALK MODE ONLY: SOC2_CROSSWALK end to end.
+#
+# The stack above booted with SOC2_CROSSWALK=none (.env.test), so the real
+# bootstrap.sh ran once with it. Assert no `soc2` framework row exists, then
+# re-run atlas-bootstrap (atlas is up, so it completes) with SOC2_CROSSWALK set
+# to a path, and assert that file's framework was imported, via the bundled
+# HIPAA file, whose slug differs from `soc2`. Finally, a path that does not
+# exist must fail the run rather than skip silently. This mode skips the
+# shared assertions below: they expect the default SOC 2 import.
+# ---------------------------------------------------------------------
+if [ "${MODE}" = "crosswalk" ]; then
+    CW_FILE="/repo/data/crosswalks/hipaa-security-rule.yaml"
+    CW_SLUG="hipaa_security_rule"
+
+    [ "$(db_count "SELECT count(*) FROM frameworks WHERE slug = 'soc2'")" = "0" ] \
+        || fail "SOC2_CROSSWALK=none: a soc2 framework row exists after the first boot"
+    [ "$(db_count "SELECT count(*) FROM frameworks WHERE slug = '${CW_SLUG}'")" = "0" ] \
+        || fail "SOC2_CROSSWALK=none: ${CW_SLUG} was imported before the path run"
+    NONE_LOG="$("${COMPOSE[@]}" logs --no-color atlas-bootstrap 2>&1 || true)"
+    case "${NONE_LOG}" in
+        *"SOC2_CROSSWALK=none: importing no SOC 2 crosswalk"*) ;;
+        *) fail "first boot did not log the SOC2_CROSSWALK=none skip" ;;
+    esac
+    log "SOC2_CROSSWALK=none: first boot imported no soc2 framework"
+
+    log "re-running atlas-bootstrap with SOC2_CROSSWALK=${CW_FILE}"
+    set +e
+    # The path goes in .env.test, not `run -e`, so it reaches the container
+    # through compose's own `${SOC2_CROSSWALK:-}` interpolation, the route an
+    # operator's .env takes. This is a re-run by design: atlas is already up.
+    sed -i.bak "s#^SOC2_CROSSWALK=.*#SOC2_CROSSWALK=${CW_FILE}#" "${ENV_FILE}"
+    rm -f "${ENV_FILE}.bak"
+    CW_OUT="$("${COMPOSE[@]}" run --rm atlas-bootstrap 2>&1)"
+    CW_RC=$?
+    set -e
+    printf '%s\n' "${CW_OUT}"
+    [ "${CW_RC}" = "0" ] || fail "atlas-bootstrap with SOC2_CROSSWALK=${CW_FILE} exited ${CW_RC}, want 0"
+    case "${CW_OUT}" in
+        *"importing SOC 2 crosswalk from ${CW_FILE}"*) ;;
+        *) fail "atlas-bootstrap did not log importing ${CW_FILE}" ;;
+    esac
+    [ "$(db_count "SELECT count(*) FROM frameworks WHERE slug = '${CW_SLUG}'")" = "1" ] \
+        || fail "SOC2_CROSSWALK=${CW_FILE}: framework ${CW_SLUG} was not imported"
+    [ "$(db_count "SELECT count(*) FROM frameworks WHERE slug = 'soc2'")" = "0" ] \
+        || fail "SOC2_CROSSWALK=${CW_FILE}: the bundled soc2 file was imported as well"
+    log "SOC2_CROSSWALK=<path>: ${CW_SLUG} imported, soc2 still absent"
+
+    set +e
+    sed -i.bak "s#^SOC2_CROSSWALK=.*#SOC2_CROSSWALK=/nonexistent-crosswalk.yaml#" "${ENV_FILE}"
+    rm -f "${ENV_FILE}.bak"
+    CW_BAD_OUT="$("${COMPOSE[@]}" run --rm atlas-bootstrap 2>&1)"
+    CW_BAD_RC=$?
+    set -e
+    printf '%s\n' "${CW_BAD_OUT}"
+    [ "${CW_BAD_RC}" != "0" ] || fail "atlas-bootstrap with a missing SOC2_CROSSWALK file exited 0, want non-zero"
+    case "${CW_BAD_OUT}" in
+        *"SOC2_CROSSWALK file not found"*) ;;
+        *) fail "atlas-bootstrap with a missing SOC2_CROSSWALK file did not name the error" ;;
+    esac
+    log "SOC2_CROSSWALK=<missing path> failed the run"
+
+    log "ALL ASSERTIONS PASSED (${MODE})"
+    exit 0
+fi
 
 # Assertion 4: 65 control rows.
 CONTROLS="$(db_count 'SELECT count(*) FROM controls')"
