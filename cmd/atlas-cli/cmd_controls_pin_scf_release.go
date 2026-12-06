@@ -1,0 +1,174 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
+
+	"github.com/mgoodric/security-atlas/internal/control"
+)
+
+// pinOutcome is what pinSCFRelease decided for one control.yaml.
+type pinOutcome int
+
+const (
+	pinChanged       pinOutcome = iota // scf_release line inserted
+	pinAlreadyPinned                   // scf_release already declared; untouched
+	pinSkipped                         // UUID anchor, anchor_fit: none, no anchor, or unsupported layout
+)
+
+var anchorLineRE = regexp.MustCompile(`^scf_anchor_id[ \t]*:[ \t]*\S`)
+
+// pinSCFRelease returns the control.yaml bytes with `scf_release: <label>`
+// inserted directly after the top-level scf_anchor_id line, and the outcome.
+// Nothing else is rewritten: the bytes are split on "\n" and re-joined, so
+// comments, key order and line endings survive. reason is non-empty for a
+// pinSkipped outcome.
+func pinSCFRelease(src []byte, label string) (out []byte, outcome pinOutcome, reason string, err error) {
+	var m control.Manifest
+	if err := yaml.Unmarshal(src, &m); err != nil {
+		return nil, 0, "", fmt.Errorf("parse control.yaml: %w", err)
+	}
+	ref := strings.TrimSpace(m.SCFAnchorID)
+	switch {
+	case ref == "":
+		return src, pinSkipped, "no scf_anchor_id", nil
+	case strings.TrimSpace(m.SCFRelease) != "":
+		return src, pinAlreadyPinned, "", nil
+	}
+	if _, uerr := uuid.Parse(ref); uerr == nil {
+		return src, pinSkipped, "scf_anchor_id is a UUID", nil
+	}
+	if m.AnchorFit == control.AnchorFitNone {
+		return src, pinSkipped, "anchor_fit is none; validate and upload still refuse a code anchor without scf_release, so remove scf_anchor_id or add scf_release by hand", nil
+	}
+
+	lines := bytes.Split(src, []byte("\n"))
+	idx := -1
+	for i, l := range lines {
+		if anchorLineRE.Match(l) {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return src, pinSkipped, "scf_anchor_id is not a single-line top-level key", nil
+	}
+	// A value continued on indented lines (block scalar, wrapped flow value)
+	// would be split by an insert after the first line.
+	if idx+1 < len(lines) {
+		next := lines[idx+1]
+		if len(next) > 0 && (next[0] == ' ' || next[0] == '\t') {
+			return src, pinSkipped, "scf_anchor_id value spans several lines", nil
+		}
+	}
+
+	val, merr := yaml.Marshal(label)
+	if merr != nil {
+		return nil, 0, "", merr
+	}
+	ins := "scf_release: " + strings.TrimRight(string(val), "\n")
+	if bytes.HasSuffix(lines[idx], []byte("\r")) {
+		ins += "\r"
+	}
+	res := make([][]byte, 0, len(lines)+1)
+	res = append(res, lines[:idx+1]...)
+	res = append(res, []byte(ins))
+	res = append(res, lines[idx+1:]...)
+	return bytes.Join(res, []byte("\n")), pinChanged, "", nil
+}
+
+// pinSCFReleaseDir applies pinSCFRelease to every bundle under path and
+// reports one line per changed or skipped bundle plus a summary. With dryRun
+// nothing is written.
+func pinSCFReleaseDir(out io.Writer, path, label string, dryRun bool) error {
+	paths, _, broken, err := bundlePathsAndSkipped(path)
+	printBroken(out, broken)
+	if err != nil {
+		return err
+	}
+	var changed, pinned, skipped int
+	for _, p := range paths {
+		if info, serr := os.Stat(p); serr != nil || !info.IsDir() {
+			return fmt.Errorf("%s: pin-scf-release takes a bundle directory or a folder of them, not a tarball", p)
+		}
+		file := filepath.Join(p, "control.yaml")
+		src, err := os.ReadFile(file) //nolint:gosec // operator-supplied bundle path
+		if err != nil {
+			return fmt.Errorf("%s: %w", p, err)
+		}
+		res, outcome, reason, err := pinSCFRelease(src, label)
+		if err != nil {
+			return fmt.Errorf("%s: %w", p, err)
+		}
+		switch outcome {
+		case pinChanged:
+			changed++
+			verb := "pinned"
+			if dryRun {
+				verb = "would pin"
+			} else {
+				info, serr := os.Stat(file)
+				if serr != nil {
+					return fmt.Errorf("%s: %w", p, serr)
+				}
+				if werr := os.WriteFile(file, res, info.Mode().Perm()); werr != nil {
+					return fmt.Errorf("%s: %w", p, werr)
+				}
+			}
+			_, _ = fmt.Fprintf(out, "%s: %s scf_release: %s\n", p, verb, label)
+		case pinAlreadyPinned:
+			pinned++
+		default:
+			skipped++
+			_, _ = fmt.Fprintf(out, "%s: skipped: %s\n", p, reason)
+		}
+	}
+	verb := "changed"
+	if dryRun {
+		verb = "would change"
+	}
+	_, _ = fmt.Fprintf(out, "%s %d, already pinned %d, skipped %d\n", verb, changed, pinned, skipped)
+	return nil
+}
+
+func newControlsPinSCFReleaseCmd() *cobra.Command {
+	var label string
+	var dryRun bool
+	cmd := &cobra.Command{
+		Use:   "pin-scf-release <dir>",
+		Short: "add scf_release to control.yaml bundles that name an SCF code without one (local, no network)",
+		Long: "For each bundle under <dir> (a bundle directory, or a folder of them as `controls validate` accepts) " +
+			"whose scf_anchor_id is an SCF code and which declares no scf_release, insert `scf_release: <label>` " +
+			"directly after the scf_anchor_id line. Nothing else in the file changes. An existing scf_release is " +
+			"never overwritten; a bundle whose scf_anchor_id is a UUID, or whose anchor_fit is none, is not touched. " +
+			"--dry-run lists the bundles it would change and writes nothing. A second run changes nothing. " +
+			"Prints `changed N, already pinned N, skipped N`.\n\n" +
+			"WARNING: pinning a non-stock control supersedes it. Only description, external_refs and anchor_fit_note " +
+			"change a control in place, so the next `controls upload` of a pinned bundle mints a new control id at " +
+			"version+1, and rows keyed on the old id (owners, evidence, evaluations, exceptions, risk links, " +
+			"walkthroughs) stay on the superseded row. This command edits files only and uploads nothing.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.TrimSpace(label) == "" {
+				return errors.New("--scf-release is required and must not be empty")
+			}
+			if strings.ContainsAny(label, "\r\n") {
+				return errors.New("--scf-release must be a single line")
+			}
+			return pinSCFReleaseDir(cmd.OutOrStdout(), args[0], strings.TrimSpace(label), dryRun)
+		},
+	}
+	cmd.Flags().StringVar(&label, "scf-release", "", "SCF release label the codes are from (required), e.g. 2026.1")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "list the bundles that would change; write nothing")
+	return cmd
+}

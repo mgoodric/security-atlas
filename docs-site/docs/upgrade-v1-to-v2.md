@@ -108,9 +108,13 @@ The refusal on upload reads:
 An unknown label is a 404 (`unknown SCF release`), as is a code that is not
 in that release.
 
-No tool bulk-adds `scf_release` to existing control.yaml files (none found
-in the source); that is a manual edit until
-[#3160](https://github.com/mgoodric/security-atlas/issues/3160) lands.
+To add the line to every such bundle in one run, use
+`atlas-cli controls pin-scf-release <dir> --scf-release <label>`. It inserts
+`scf_release: <label>` directly after `scf_anchor_id` and changes nothing else
+in the file. It never overwrites an existing `scf_release` and never touches a
+UUID anchor or an `anchor_fit: none` bundle. `--dry-run` lists what it would
+change and writes nothing; a second run changes nothing. It edits files only
+and uploads nothing. Read the warning below first.
 
 <!-- prettier-ignore-start -->
 !!! warning "Adding the pin to one of your own controls supersedes it"

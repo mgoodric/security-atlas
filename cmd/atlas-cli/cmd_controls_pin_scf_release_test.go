@@ -1,0 +1,214 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestPinSCFRelease(t *testing.T) {
+	const head = "bundle_schema_version: \"1\"\nbundle_id: b\ntitle: T\n"
+	tests := []struct {
+		name    string
+		src     string
+		want    string
+		outcome pinOutcome
+	}{
+		{
+			name:    "code without release gains the line; comments and order survive",
+			src:     "# top comment\n" + head + "scf_anchor_id: IAC-06 # inline\n# keep me\nimplementation_type: manual_attested\n",
+			want:    "# top comment\n" + head + "scf_anchor_id: IAC-06 # inline\nscf_release: \"2026.1\"\n# keep me\nimplementation_type: manual_attested\n",
+			outcome: pinChanged,
+		},
+		{
+			name:    "anchor on last line without trailing newline",
+			src:     head + "scf_anchor_id: IAC-06",
+			want:    head + "scf_anchor_id: IAC-06\nscf_release: \"2026.1\"",
+			outcome: pinChanged,
+		},
+		{
+			name:    "CRLF preserved",
+			src:     "bundle_id: b\r\ntitle: T\r\nscf_anchor_id: IAC-06\r\nimplementation_type: manual_attested\r\n",
+			want:    "bundle_id: b\r\ntitle: T\r\nscf_anchor_id: IAC-06\r\nscf_release: \"2026.1\"\r\nimplementation_type: manual_attested\r\n",
+			outcome: pinChanged,
+		},
+		{
+			name:    "existing release is never overwritten",
+			src:     head + "scf_anchor_id: IAC-06\nscf_release: 2025.4\n",
+			want:    head + "scf_anchor_id: IAC-06\nscf_release: 2025.4\n",
+			outcome: pinAlreadyPinned,
+		},
+		{
+			name:    "UUID anchor untouched",
+			src:     head + "scf_anchor_id: 0b1f6c2e-5d3a-4f8e-9a77-1c2d3e4f5a6b\n",
+			want:    head + "scf_anchor_id: 0b1f6c2e-5d3a-4f8e-9a77-1c2d3e4f5a6b\n",
+			outcome: pinSkipped,
+		},
+		{
+			name:    "anchor_fit none untouched",
+			src:     head + "scf_anchor_id: IAC-06\nanchor_fit: none\nanchor_fit_note: no fit\n",
+			want:    head + "scf_anchor_id: IAC-06\nanchor_fit: none\nanchor_fit_note: no fit\n",
+			outcome: pinSkipped,
+		},
+		{
+			name:    "no anchor untouched",
+			src:     head,
+			want:    head,
+			outcome: pinSkipped,
+		},
+		{
+			name:    "multi-line anchor value is skipped, not split",
+			src:     head + "scf_anchor_id:\n  IAC-06\n",
+			want:    head + "scf_anchor_id:\n  IAC-06\n",
+			outcome: pinSkipped,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, outcome, _, err := pinSCFRelease([]byte(tc.src), "2026.1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if outcome != tc.outcome {
+				t.Errorf("outcome = %d, want %d", outcome, tc.outcome)
+			}
+			if string(got) != tc.want {
+				t.Errorf("bytes:\n got %q\nwant %q", got, tc.want)
+			}
+			if outcome == pinChanged { // idempotent
+				again, o2, _, err := pinSCFRelease(got, "2026.1")
+				if err != nil || o2 != pinAlreadyPinned || !bytes.Equal(again, got) {
+					t.Errorf("second run not a no-op: %v %d", err, o2)
+				}
+			}
+		})
+	}
+}
+
+func writePinBundle(t *testing.T, root, name, anchorLines string) string {
+	t.Helper()
+	dir := filepath.Join(root, name)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	y := "bundle_schema_version: \"1\"\nbundle_id: " + name + "\ntitle: " + name + "\n" + anchorLines + "implementation_type: manual_attested\n"
+	if err := os.WriteFile(filepath.Join(dir, "control.yaml"), []byte(y), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func runPinControls(t *testing.T, sub string, args ...string) (string, error) {
+	t.Helper()
+	cmd := newRootCmd()
+	var out bytes.Buffer
+	cmd.SetArgs(append([]string{"controls", sub}, args...))
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	cmd.SetOut(&out)
+	cmd.SetErr(&bytes.Buffer{})
+	err := cmd.Execute()
+	return out.String(), err
+}
+
+func pinSnapshot(t *testing.T, root string) map[string]string {
+	t.Helper()
+	m := map[string]string{}
+	_ = filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			b, _ := os.ReadFile(p) //nolint:gosec // test temp dir
+			m[p] = string(b)
+		}
+		return nil
+	})
+	return m
+}
+
+func pinMapsEqual(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if b[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+func TestControlsPinSCFRelease_DirDryRunRoundTripAndIdempotence(t *testing.T) {
+	root := t.TempDir()
+	writePinBundle(t, root, "a-needs", "scf_anchor_id: IAC-06\n")
+	writePinBundle(t, root, "b-pinned", "scf_anchor_id: IAC-06\nscf_release: 2025.4\n")
+	writePinBundle(t, root, "c-uuid", "scf_anchor_id: 0b1f6c2e-5d3a-4f8e-9a77-1c2d3e4f5a6b\n")
+
+	if _, err := runPinControls(t, "validate", root); err == nil {
+		t.Fatal("validate should reject a code anchor without scf_release")
+	}
+
+	before := pinSnapshot(t, root)
+	out, err := runPinControls(t, "pin-scf-release", root, "--scf-release", "2026.1", "--dry-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "would change 1, already pinned 1, skipped 1") {
+		t.Errorf("dry-run summary:\n%s", out)
+	}
+	if got := pinSnapshot(t, root); !pinMapsEqual(before, got) {
+		t.Error("--dry-run wrote files")
+	}
+
+	out, err = runPinControls(t, "pin-scf-release", root, "--scf-release", "2026.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "changed 1, already pinned 1, skipped 1") {
+		t.Errorf("summary:\n%s", out)
+	}
+	after := pinSnapshot(t, root)
+	for p, b := range before {
+		if strings.Contains(p, "a-needs") {
+			if !strings.Contains(after[p], "scf_anchor_id: IAC-06\nscf_release: \"2026.1\"\n") {
+				t.Errorf("a-needs not pinned:\n%s", after[p])
+			}
+		} else if after[p] != b {
+			t.Errorf("%s changed", p)
+		}
+	}
+
+	if _, err := runPinControls(t, "validate", root); err != nil {
+		t.Fatalf("validate after pin: %v", err)
+	}
+
+	if _, err := runPinControls(t, "pin-scf-release", root, "--scf-release", "2026.1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := pinSnapshot(t, root); !pinMapsEqual(after, got) {
+		t.Error("second run changed files")
+	}
+}
+
+// A code anchor with anchor_fit: none is skipped (per #3160) but validate and
+// upload still refuse it; the skip line must say what to do about that.
+func TestControlsPinSCFRelease_AnchorFitNoneSkipSaysWhatToDo(t *testing.T) {
+	root := t.TempDir()
+	writePinBundle(t, root, "d-none", "scf_anchor_id: IAC-06\nanchor_fit: none\nanchor_fit_note: no fit\n")
+	out, err := runPinControls(t, "pin-scf-release", root, "--scf-release", "2026.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "skipped: anchor_fit is none") || !strings.Contains(out, "still refuse") {
+		t.Errorf("skip line lacks guidance:\n%s", out)
+	}
+}
+
+func TestControlsPinSCFRelease_EmptyLabelFails(t *testing.T) {
+	root := t.TempDir()
+	writePinBundle(t, root, "a", "scf_anchor_id: IAC-06\n")
+	for _, args := range [][]string{{root}, {root, "--scf-release", ""}, {root, "--scf-release", "  "}} {
+		if _, err := runPinControls(t, "pin-scf-release", args...); err == nil {
+			t.Errorf("args %v: want error", args)
+		}
+	}
+}
