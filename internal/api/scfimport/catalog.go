@@ -32,12 +32,12 @@ import (
 	"os"
 	"reflect"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/mgoodric/security-atlas/internal/catalog"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 )
 
@@ -238,6 +238,12 @@ func diffRelease(release string, stored []dbx.ScfAnchor, incoming []Control) *Re
 func importIntoTx(ctx context.Context, tx pgx.Tx, cat *Catalog, opts Options) (Report, error) {
 	q := dbx.New(tx)
 
+	// #3147: refuse a malformed release date before anything is read or written.
+	effectiveFrom, err := catalog.ParseReleaseDate(cat.ReleaseDate)
+	if err != nil {
+		return Report{}, fmt.Errorf("scfimport: %w", err)
+	}
+
 	// 0. A release label that is already imported is frozen: compare before
 	//    any write. Identical content is a no-op; a difference is refused.
 	//    A version row with no anchors yet (a load that never inserted any)
@@ -317,7 +323,6 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cat *Catalog, opts Options) (R
 	}
 
 	// 3. Upsert the framework_version pinned to the imported release.
-	effectiveFrom := parseDate(cat.ReleaseDate)
 	version, err := q.UpsertFrameworkVersion(ctx, dbx.UpsertFrameworkVersionParams{
 		ID:            uuidFromString("scf-" + cat.ReleaseVersion),
 		FrameworkID:   framework.ID,
@@ -332,7 +337,7 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cat *Catalog, opts Options) (R
 
 	// 4. Point frameworks.latest_version_id at this row, unless it was
 	//    loaded as legacy beside the current one.
-	if !asLegacy {
+	if !asLegacy && version.Status == dbx.FrameworkVersionStatusCurrent {
 		if err := q.SetLatestVersion(ctx, dbx.SetLatestVersionParams{
 			ID:              framework.ID,
 			LatestVersionID: pgtype.UUID{Bytes: version.ID.Bytes, Valid: true},
@@ -350,7 +355,7 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cat *Catalog, opts Options) (R
 		FrameworkID:        uuidString(framework.ID),
 		FrameworkVersionID: uuidString(version.ID),
 		IsNewVersion:       isNew,
-		Status:             string(status),
+		Status:             string(version.Status),
 	}
 	for _, ctl := range cat.Controls {
 		subtopics, err := json.Marshal(ctl.Subtopics)
@@ -457,14 +462,3 @@ func uuidString(u pgtype.UUID) string {
 }
 
 func pgtypeText(s string) string { return s }
-
-func parseDate(s string) pgtype.Date {
-	if s == "" {
-		return pgtype.Date{}
-	}
-	t, err := time.Parse("2006-01-02", s)
-	if err != nil {
-		return pgtype.Date{}
-	}
-	return pgtype.Date{Time: t, Valid: true}
-}

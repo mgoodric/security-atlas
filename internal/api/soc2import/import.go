@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/mgoodric/security-atlas/internal/catalog"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/scfrelease"
 )
@@ -432,6 +432,12 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 		return Report{}, err
 	}
 
+	// 0a. #3147: refuse a malformed release date before anything is written.
+	effectiveFrom, err := catalog.ParseReleaseDate(cw.ReleaseDate)
+	if err != nil {
+		return Report{}, fmt.Errorf("crosswalk: %w", err)
+	}
+
 	// 0b. #3132: a slug no framework carries yet, whose issuer and version a
 	//     differently-slugged framework already carries, is probably the same
 	//     standard under a second slug (soc2 vs general-aicpa-tsc-2017). Warn,
@@ -480,7 +486,7 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 		ID:            versionID,
 		FrameworkID:   framework.ID,
 		Version:       cw.FrameworkVersion,
-		EffectiveFrom: parseDate(cw.ReleaseDate),
+		EffectiveFrom: effectiveFrom,
 		EffectiveTo:   pgtype.Date{},
 		Status:        dbx.FrameworkVersionStatusCurrent,
 	})
@@ -488,11 +494,16 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 		return Report{}, fmt.Errorf("crosswalk: upsert framework_version: %w", err)
 	}
 
-	if err := q.SetLatestVersion(ctx, dbx.SetLatestVersionParams{
-		ID:              framework.ID,
-		LatestVersionID: pgtype.UUID{Bytes: version.ID.Bytes, Valid: true},
-	}); err != nil {
-		return Report{}, fmt.Errorf("crosswalk: set latest version: %w", err)
+	// The upsert keeps a stored status (#3147), so re-importing a legacy
+	// version leaves it legacy; only a current version is the framework's
+	// latest.
+	if version.Status == dbx.FrameworkVersionStatusCurrent {
+		if err := q.SetLatestVersion(ctx, dbx.SetLatestVersionParams{
+			ID:              framework.ID,
+			LatestVersionID: pgtype.UUID{Bytes: version.ID.Bytes, Valid: true},
+		}); err != nil {
+			return Report{}, fmt.Errorf("crosswalk: set latest version: %w", err)
+		}
 	}
 
 	report := Report{
@@ -506,8 +517,8 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 	}
 	if len(siblings) > 0 {
 		report.Warnings = append(report.Warnings, fmt.Sprintf(
-			"framework slug %q is new, but %s already carries issuer %q at version %q. This import has committed %q as a new framework. If it is the same standard, re-import with --framework-slug %s (or --titles <bundled yaml>), then remove the %q framework (no command removes a stray framework yet: see issue #3147)",
-			cw.FrameworkSlug, strings.Join(siblings, ", "), cw.FrameworkIssuer, cw.FrameworkVersion, cw.FrameworkSlug, siblings[0], cw.FrameworkSlug))
+			"framework slug %q is new, but %s already carries issuer %q at version %q. This import has committed %q as a new framework. If it is the same standard, re-import with --framework-slug %s (or --titles <bundled yaml>), then remove the %q framework (`atlas-cli catalog delete-framework %s`)",
+			cw.FrameworkSlug, strings.Join(siblings, ", "), cw.FrameworkIssuer, cw.FrameworkVersion, cw.FrameworkSlug, siblings[0], cw.FrameworkSlug, cw.FrameworkSlug))
 	}
 
 	// 3. Upsert requirement rows. Track ids for the mapping pass. The
@@ -567,6 +578,15 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 			}
 			report.RequirementsUpdated++
 		case errors.Is(lookupErr, pgx.ErrNoRows):
+			// #3147: the immutability trigger blocks UPDATE only, so an
+			// INSERT would slip a new requirement into a frozen version.
+			// A requirement that is only its own code (--allow-code-titles)
+			// cannot be retitled later, so it may not join a version that
+			// already exists; a titled one may, since a version can gain a
+			// requirement a later bundled YAML ships.
+			if !isNew && r.Title == r.Code {
+				return Report{}, fmt.Errorf("crosswalk: requirement %s of %s %s has no title but its code, and that version already exists; a framework version cannot be retitled once imported. Pass --titles <yaml> with its title, or import into a new --framework-version", r.Code, cw.FrameworkSlug, cw.FrameworkVersion)
+			}
 			row, err := q.UpsertFrameworkRequirement(ctx, dbx.UpsertFrameworkRequirementParams{
 				ID:                 reqID,
 				FrameworkVersionID: version.ID,
@@ -971,17 +991,6 @@ func uuidString(u pgtype.UUID) string {
 		return ""
 	}
 	return uuid.UUID(u.Bytes).String()
-}
-
-func parseDate(s string) pgtype.Date {
-	if s == "" {
-		return pgtype.Date{}
-	}
-	t, err := time.Parse("2006-01-02", s)
-	if err != nil {
-		return pgtype.Date{}
-	}
-	return pgtype.Date{Time: t, Valid: true}
 }
 
 // siblingFrameworkSlugs lists global frameworks under a different slug that

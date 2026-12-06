@@ -401,6 +401,58 @@ Things to know:
 
 ---
 
+### Removing a stray framework
+
+A workbook import without the right `--framework-slug` commits a parallel
+framework beside the bundled one, and prints a warning naming it (#3132).
+Re-import onto the right slug, then remove the stray with
+`atlas-cli catalog delete-framework <slug>` (#3147). It needs the
+`atlas_migrate` DSN (`--dsn` or `DATABASE_URL`). With no `--confirm-rows` it
+is a dry run that prints every table and row count it would remove; a delete
+restates that total:
+
+```bash
+atlas-cli catalog delete-framework general-aicpa-tsc-2017                        # dry run: lists tables and rows
+atlas-cli catalog delete-framework general-aicpa-tsc-2017 --confirm-rows 123     # removes exactly that, in one transaction
+```
+
+What goes with the framework is read from the database's foreign keys at run
+time, not from a fixed list: its versions, requirements, crosswalk edges and
+their tier and remap history, its promote and revert history, and any tenant
+row that cascades from them. Each deleted row is counted, the rows are locked
+for the transaction so a concurrent write cannot add a referencer
+mid-delete, and a committed delete leaves a `tenant_data_purges` row
+(`kind = framework_delete`). Rows outside the framework that merely point at it
+(`frameworks.latest_version_id`) are set to NULL and listed.
+
+It refuses, and changes nothing, when:
+
+- the slug is `scf`, or any version of the framework owns SCF anchors;
+- a tenant has rows in an append-only or delete-guarded table that cascades
+  from it (an audit period, a posture target, an overlay remap proposal). No
+  flag overrides this; retire those first;
+- a tenant has an active overlay edge on one of its requirements. The dry run
+  lists it as a blocker, before any write, and no flag overrides it; retire
+  the edge first (an active edge is a live mapping, and the #2240 guard
+  refuses the delete under it);
+- a tenant has rows in a deletable table that cascades from it (framework
+  scopes and their applicability, CSF ratings, profiles and selections,
+  retired overlay edges, import batches and their rows, rejected rows and candidates,
+  decision scope predicates). An import batch that points at the stray only
+  through `scf_framework_version_id` is deleted with consent too. The refusal
+  names each count; pass `--delete-tenant-data` to remove them with the
+  framework;
+- `--confirm-rows` is not the total the dry run printed.
+
+Do not `DELETE FROM frameworks` by hand.
+
+An import never edits a stored version's lifecycle either: re-importing a
+version keeps its status (a `legacy` version stays legacy) and keeps its
+release date when the import carries none. A malformed `--release-date` (not
+`YYYY-MM-DD`) is refused. An import cannot add a requirement titled with only
+its code (`--allow-code-titles`) to a version that already exists; import into
+a new `--framework-version` or supply `--titles`.
+
 ## One organisation by default
 
 A fresh install is a **single-tenant install**: one tenant, the bootstrap
