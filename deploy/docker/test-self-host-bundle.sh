@@ -554,7 +554,12 @@ if [ "${MODE}" = "crosswalk" ]; then
 
     log "re-running atlas-bootstrap with SOC2_CROSSWALK=${CW_FILE}"
     set +e
-    CW_OUT="$("${COMPOSE[@]}" run --rm -e "SOC2_CROSSWALK=${CW_FILE}" atlas-bootstrap 2>&1)"
+    # The path goes in .env.test, not `run -e`, so it reaches the container
+    # through compose's own `${SOC2_CROSSWALK:-}` interpolation, the route an
+    # operator's .env takes. This is a re-run by design: atlas is already up.
+    sed -i.bak "s#^SOC2_CROSSWALK=.*#SOC2_CROSSWALK=${CW_FILE}#" "${ENV_FILE}"
+    rm -f "${ENV_FILE}.bak"
+    CW_OUT="$("${COMPOSE[@]}" run --rm atlas-bootstrap 2>&1)"
     CW_RC=$?
     set -e
     printf '%s\n' "${CW_OUT}"
@@ -570,7 +575,9 @@ if [ "${MODE}" = "crosswalk" ]; then
     log "SOC2_CROSSWALK=<path>: ${CW_SLUG} imported, soc2 still absent"
 
     set +e
-    CW_BAD_OUT="$("${COMPOSE[@]}" run --rm -e SOC2_CROSSWALK=/nonexistent-crosswalk.yaml atlas-bootstrap 2>&1)"
+    sed -i.bak "s#^SOC2_CROSSWALK=.*#SOC2_CROSSWALK=/nonexistent-crosswalk.yaml#" "${ENV_FILE}"
+    rm -f "${ENV_FILE}.bak"
+    CW_BAD_OUT="$("${COMPOSE[@]}" run --rm atlas-bootstrap 2>&1)"
     CW_BAD_RC=$?
     set -e
     printf '%s\n' "${CW_BAD_OUT}"

@@ -51,6 +51,7 @@ out="$(render --set bootstrap.soc2Crosswalk=none)"
 expect_env none "$out" SOC2_CROSSWALK '"none"'
 
 out="$(render -f "$chart/values-production.yaml")"
+expect_env production "$out" CONTROLS_DIR '"/repo/controls/soc2"'
 expect_env production "$out" SCF_CATALOG '"/repo/migrations/fixtures/scf-sample.json"'
 expect_env production "$out" SOC2_CROSSWALK '""'
 

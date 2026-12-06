@@ -1497,8 +1497,8 @@ jobs:
   #
   # This block is appended as a self-contained job so it rebase-merges
   # cleanly alongside other in-flight ci.yml edits. It brings the
-  # docker-compose self-host bundle up against a fresh checkout in TWO
-  # deploy shapes and asserts the slice-037 acceptance criteria actually
+  # docker-compose self-host bundle up against a fresh checkout in one
+  # deploy shape per matrix mode (bundled, external, proxy, migrate, crosswalk) and asserts the slice-037 acceptance criteria actually
   # pass — covering slice 065 AC-7 (bootstrap idempotency on re-run),
   # AC-9 (bootstrap against a non-superuser / shared Postgres) and AC-12
   # (end-to-end install in both deploy shapes). The assertion logic lives

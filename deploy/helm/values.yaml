@@ -267,8 +267,9 @@ bootstrap:
   # -- SCF catalog to import: a release's .xlsx workbook or a JSON catalog.
   #    The default is the bundled sample, not a full release.
   scfCatalog: /repo/migrations/fixtures/scf-sample.json
-  # -- Directory of stock control bundles to upload. An empty or
-  #    non-existent directory seeds no controls.
+  # -- Directory of stock control bundles to upload. A non-existent or
+  #    control-less directory seeds none; an empty value falls back to this
+  #    default. A custom path must exist in the bootstrap image.
   controlsDir: /repo/controls/soc2
   # -- SOC 2 crosswalk to import. Empty = the bundled file; a path = that
   #    file instead (it must exist in the image); `none` = import none.
