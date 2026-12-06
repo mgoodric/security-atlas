@@ -81,6 +81,9 @@ high-traffic ones:
 | `artifacts.s3PublicEndpoint`                         | `""`                                                        | Browser-reachable endpoint for download links. Set with bundled MinIO.                     |
 | `artifacts.forcePathStyle`                           | `""`                                                        | `true` / `false` / empty (= path-style, as an endpoint is always set). `false` for AWS S3. |
 | `oidc.issuer` / `.clientId` / `.redirectUrl`         | `""`                                                        | OIDC relying-party config. Empty issuer = local-user mode.                                 |
+| `bootstrap.scfCatalog`                               | `/repo/migrations/fixtures/scf-sample.json`                 | SCF catalog the migrate Job imports (path inside the bootstrap image).                     |
+| `bootstrap.controlsDir`                              | `/repo/controls/soc2`                                       | Stock control bundles to upload. Empty or missing directory seeds none.                    |
+| `bootstrap.soc2Crosswalk`                            | `""`                                                        | SOC 2 crosswalk: empty = bundled file, a path = that file instead, `none` = import none.   |
 | `secrets.existingSecret`                             | `""`                                                        | Name of a pre-created Secret. Set this for production.                                     |
 | `secrets.*` (inline)                                 | `changeme`                                                  | Placeholder credentials — used only when `existingSecret` is unset.                        |
 | `ingress.enabled`                                    | `false`                                                     | Render an Ingress.                                                                         |

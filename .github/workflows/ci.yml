@@ -1537,7 +1537,10 @@ jobs:
         # asserts the new migration applied AND the backend served only
         # after migrate completed (the service_completed_successfully gate
         # held), AND a second migrate run is an idempotent no-reseed no-op.
-        mode: [bundled, external, proxy, migrate]
+        #
+        # security-atlas#3163: `crosswalk` mode boots with SOC2_CROSSWALK=none,
+        # then with a path, and checks which framework rows exist.
+        mode: [bundled, external, proxy, migrate, crosswalk]
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -1677,6 +1680,8 @@ jobs:
         run: bash scripts/test-helm-artifacts.sh
       - name: helm template test (OIDC key mount and fsGroup, #2609)
         run: bash scripts/test-helm-oidc-key.sh
+      - name: helm template test (bootstrap path variables, #3163)
+        run: bash scripts/test-helm-bootstrap-paths.sh
 
   helm-lint-stub:
     name: Helm chart · lint + template

@@ -261,6 +261,18 @@ bootstrap:
   tenantId: "00000000-0000-4000-8000-000000000001"
   # -- Default local sign-in email seeded on first boot.
   defaultUserEmail: admin@example.com
+  # security-atlas#3163: the three paths bootstrap.sh reads, with Compose's
+  # defaults (deploy/docker/docker-compose.yml). All are paths INSIDE the
+  # bootstrap image, which bakes the repo at /repo.
+  # -- SCF catalog to import: a release's .xlsx workbook or a JSON catalog.
+  #    The default is the bundled sample, not a full release.
+  scfCatalog: /repo/migrations/fixtures/scf-sample.json
+  # -- Directory of stock control bundles to upload. An empty or
+  #    non-existent directory seeds no controls.
+  controlsDir: /repo/controls/soc2
+  # -- SOC 2 crosswalk to import. Empty = the bundled file; a path = that
+  #    file instead (it must exist in the image); `none` = import none.
+  soc2Crosswalk: ""
 
 # ---------------------------------------------------------------------------
 # secrets — credential material. TWO modes:

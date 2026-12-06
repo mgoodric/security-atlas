@@ -115,6 +115,14 @@ spec:
             # REPO_ROOT to /repo but we set it explicitly for clarity.
             - name: REPO_ROOT
               value: /repo
+            # security-atlas#3163: the bootstrap path variables, as in the
+            # Compose bundle. See `bootstrap.*` in values.yaml.
+            - name: SCF_CATALOG
+              value: {{ .Values.bootstrap.scfCatalog | quote }}
+            - name: CONTROLS_DIR
+              value: {{ .Values.bootstrap.controlsDir | quote }}
+            - name: SOC2_CROSSWALK
+              value: {{ .Values.bootstrap.soc2Crosswalk | quote }}
           resources:
             requests:
               cpu: 100m
