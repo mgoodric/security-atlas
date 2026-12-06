@@ -201,6 +201,11 @@ func TestControlsPinSCFRelease_AnchorFitNoneSkipSaysWhatToDo(t *testing.T) {
 	if !strings.Contains(out, "skipped: anchor_fit is none") || !strings.Contains(out, "still refuse") {
 		t.Errorf("skip line lacks guidance:\n%s", out)
 	}
+	// Pins the documented limit (#3160): MissingSCFRelease ignores
+	// anchor_fit, so validate still refuses this bundle after the pin.
+	if _, err := runPinControls(t, "validate", root); err == nil {
+		t.Error("validate accepted a code anchor with anchor_fit none and no scf_release; update the docs and this test")
+	}
 }
 
 func TestControlsPinSCFRelease_EmptyLabelFails(t *testing.T) {
