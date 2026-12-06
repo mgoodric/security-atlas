@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
@@ -26,39 +25,44 @@ const (
 	pinSkipped                         // UUID anchor, anchor_fit: none, no anchor, or unsupported layout
 )
 
-var releaseKeyRE = regexp.MustCompile(`^scf_release[ \t]*:`)
+// releaseKeyRE matches a top-level scf_release key written plain or quoted.
+var releaseKeyRE = regexp.MustCompile(`^["']?scf_release["']?[ \t]*:`)
 
+// anchorLineRE matches a plain, single-line top-level scf_anchor_id entry.
 var anchorLineRE = regexp.MustCompile(`^scf_anchor_id[ \t]*:[ \t]*\S`)
 
 // pinSCFRelease returns the control.yaml bytes with `scf_release: <label>`
 // inserted directly after the top-level scf_anchor_id line, and the outcome.
 // Nothing else is rewritten: the bytes are split on "\n" and re-joined, so
 // comments, key order and line endings survive. reason is non-empty for a
-// pinSkipped outcome.
+// pinSkipped outcome. The result is re-parsed before it is reported as
+// changed; a file that does not parse back to the same anchor plus the label
+// is skipped, never written.
 func pinSCFRelease(src []byte, label string) (out []byte, outcome pinOutcome, reason string, err error) {
+	// A plain Unmarshal, not control.ParseDirectory: this command must work on
+	// bundles that validate would reject (that is its job), so it reads only
+	// the manifest fields it decides on. A file that is not YAML, or repeats a
+	// key, is an error and stops the run.
 	var m control.Manifest
 	if err := yaml.Unmarshal(src, &m); err != nil {
 		return nil, 0, "", fmt.Errorf("parse control.yaml: %w", err)
 	}
-	ref := strings.TrimSpace(m.SCFAnchorID)
 	switch {
-	case ref == "":
+	case strings.TrimSpace(m.SCFAnchorID) == "":
 		return src, pinSkipped, "no scf_anchor_id", nil
 	case strings.TrimSpace(m.SCFRelease) != "":
 		return src, pinAlreadyPinned, "", nil
-	}
-	if _, uerr := uuid.Parse(ref); uerr == nil {
+	case !m.MissingSCFRelease():
 		return src, pinSkipped, "scf_anchor_id is a UUID", nil
-	}
-	if m.AnchorFit == control.AnchorFitNone {
+	case m.AnchorFit == control.AnchorFitNone:
 		return src, pinSkipped, "anchor_fit is none; validate and upload still refuse a code anchor without scf_release, so remove scf_anchor_id or add scf_release by hand", nil
 	}
 
 	lines := bytes.Split(src, []byte("\n"))
 	idx := -1
 	for i, l := range lines {
-		// An empty scf_release key is present but unset; a second key would
-		// make the file unparseable, so leave it for the author.
+		// An empty scf_release key (plain or quoted) is present but unset; a
+		// second key would make the file unparseable, so leave it to the author.
 		if releaseKeyRE.Match(l) {
 			return src, pinSkipped, "scf_release is present but empty; set it by hand", nil
 		}
@@ -67,14 +71,16 @@ func pinSCFRelease(src []byte, label string) (out []byte, outcome pinOutcome, re
 		}
 	}
 	if idx < 0 {
-		return src, pinSkipped, "scf_anchor_id is not a single-line top-level key", nil
+		return src, pinSkipped, "scf_anchor_id is not a plain single-line top-level key (quoted key, flow-style mapping, or value on the next line); edit by hand", nil
 	}
 	// A value continued on indented lines (block scalar, wrapped flow value)
-	// would be split by an insert after the first line.
+	// would be split by an insert after the first line. An indented comment or
+	// blank line is not a continuation.
 	if idx+1 < len(lines) {
 		next := lines[idx+1]
-		if len(next) > 0 && (next[0] == ' ' || next[0] == '\t') {
-			return src, pinSkipped, "scf_anchor_id value spans several lines", nil
+		t := bytes.TrimSpace(next)
+		if len(next) > 0 && (next[0] == ' ' || next[0] == '\t') && len(t) > 0 && t[0] != '#' {
+			return src, pinSkipped, "scf_anchor_id value spans several lines; edit by hand", nil
 		}
 	}
 
@@ -90,7 +96,47 @@ func pinSCFRelease(src []byte, label string) (out []byte, outcome pinOutcome, re
 	res = append(res, lines[:idx+1]...)
 	res = append(res, []byte(ins))
 	res = append(res, lines[idx+1:]...)
-	return bytes.Join(res, []byte("\n")), pinChanged, "", nil
+	joined := bytes.Join(res, []byte("\n"))
+
+	var check control.Manifest
+	if yaml.Unmarshal(joined, &check) != nil || check.SCFRelease != label || check.SCFAnchorID != m.SCFAnchorID {
+		return src, pinSkipped, "the edited file did not parse back to the same scf_anchor_id plus the new scf_release; edit by hand", nil
+	}
+	return joined, pinChanged, "", nil
+}
+
+// writeFileAtomic writes data to path via a temp file in the same directory
+// and a rename, keeping path's current mode, so an interrupted write never
+// leaves a half-written control.yaml.
+func writeFileAtomic(path string, data []byte) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".control.yaml.*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	fail := func(err error) error {
+		_ = tmp.Close()
+		_ = os.Remove(name)
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Chmod(info.Mode().Perm()); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fail(err)
+	}
+	if err := os.Rename(name, path); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	return nil
 }
 
 // pinSCFReleaseDir applies pinSCFRelease to every bundle under path and
@@ -123,11 +169,7 @@ func pinSCFReleaseDir(out io.Writer, path, label string, dryRun bool) error {
 			if dryRun {
 				verb = "would pin"
 			} else {
-				info, serr := os.Stat(file)
-				if serr != nil {
-					return fmt.Errorf("%s: %w", p, serr)
-				}
-				if werr := os.WriteFile(file, res, info.Mode().Perm()); werr != nil {
+				if werr := writeFileAtomic(file, res); werr != nil {
 					return fmt.Errorf("%s: %w", p, werr)
 				}
 			}

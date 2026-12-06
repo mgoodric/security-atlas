@@ -349,7 +349,7 @@ For each bundle whose `scf_anchor_id` is an SCF code and which declares no
 `scf_release` is never overwritten, and a UUID anchor or `anchor_fit: none`
 bundle is left alone. `--dry-run` writes nothing. It is idempotent and prints
 `changed N, already pinned N, skipped N`. An empty `--scf-release` exits
-non-zero. Local only: it uploads nothing.
+non-zero. Local only: it uploads nothing. Each file is written atomically (temp file + rename, mode kept). An error midway stops the run; files already pinned stay pinned, and a re-run is safe because it skips them.
 
 A bundle with a code `scf_anchor_id` and `anchor_fit: none` is skipped and
 named, but `validate` and `upload` still refuse it without an `scf_release`:

@@ -53,6 +53,30 @@ func TestPinSCFRelease(t *testing.T) {
 			outcome: pinSkipped,
 		},
 		{
+			name:    "quoted empty scf_release key is left alone, not duplicated",
+			src:     head + "scf_anchor_id: IAC-06\n\"scf_release\": \"\"\n",
+			want:    head + "scf_anchor_id: IAC-06\n\"scf_release\": \"\"\n",
+			outcome: pinSkipped,
+		},
+		{
+			name:    "quoted scf_anchor_id key is skipped, not edited",
+			src:     head + "\"scf_anchor_id\": IAC-06\n",
+			want:    head + "\"scf_anchor_id\": IAC-06\n",
+			outcome: pinSkipped,
+		},
+		{
+			name:    "flow-style document is skipped, not edited",
+			src:     "{bundle_id: b, title: T, scf_anchor_id: IAC-06}\n",
+			want:    "{bundle_id: b, title: T, scf_anchor_id: IAC-06}\n",
+			outcome: pinSkipped,
+		},
+		{
+			name:    "indented comment after the anchor is not a continuation",
+			src:     head + "scf_anchor_id: IAC-06\n  # why this code\nimplementation_type: manual_attested\n",
+			want:    head + "scf_anchor_id: IAC-06\nscf_release: \"2026.1\"\n  # why this code\nimplementation_type: manual_attested\n",
+			outcome: pinChanged,
+		},
+		{
 			name:    "UUID anchor untouched",
 			src:     head + "scf_anchor_id: 0b1f6c2e-5d3a-4f8e-9a77-1c2d3e4f5a6b\n",
 			want:    head + "scf_anchor_id: 0b1f6c2e-5d3a-4f8e-9a77-1c2d3e4f5a6b\n",
@@ -217,6 +241,69 @@ func TestControlsPinSCFRelease_AnchorFitNoneSkipSaysWhatToDo(t *testing.T) {
 	// anchor_fit, so validate still refuses this bundle after the pin.
 	if _, err := runPinControls(t, "validate", root); err == nil {
 		t.Error("validate accepted a code anchor with anchor_fit none and no scf_release; update the docs and this test")
+	}
+}
+
+func TestControlsPinSCFRelease_DryRunNamesTheBundle(t *testing.T) {
+	root := t.TempDir()
+	dir := writePinBundle(t, root, "a", "scf_anchor_id: IAC-06\n")
+	out, err := runPinControls(t, "pin-scf-release", dir, "--scf-release", "2026.1", "--dry-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "a: would pin scf_release: 2026.1") {
+		t.Errorf("dry-run output:\n%s", out)
+	}
+}
+
+func TestControlsPinSCFRelease_SingleBundleDirAndMode(t *testing.T) {
+	root := t.TempDir()
+	dir := writePinBundle(t, root, "a", "scf_anchor_id: IAC-06\n")
+	file := filepath.Join(dir, "control.yaml")
+	if err := os.Chmod(file, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runPinControls(t, "pin-scf-release", dir, "--scf-release", "2026.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "changed 1, already pinned 0, skipped 0") {
+		t.Errorf("summary:\n%s", out)
+	}
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o640 {
+		t.Errorf("mode = %v, want 0640", info.Mode().Perm())
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Errorf("temp file left behind: %v", entries)
+	}
+}
+
+func TestControlsPinSCFRelease_TarballArgErrors(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "b.tar.gz")
+	if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runPinControls(t, "pin-scf-release", f, "--scf-release", "2026.1"); err == nil {
+		t.Error("a .tar.gz argument should error")
+	}
+}
+
+func TestControlsPinSCFRelease_MultiLineLabelFails(t *testing.T) {
+	root := t.TempDir()
+	dir := writePinBundle(t, root, "a", "scf_anchor_id: IAC-06\n")
+	for _, label := range []string{"2026.1\nscf_anchor_id: X", "2026.1\r"} {
+		if _, err := runPinControls(t, "pin-scf-release", dir, "--scf-release", label); err == nil {
+			t.Errorf("label %q: want error", label)
+		}
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, "control.yaml")) //nolint:gosec // test temp dir
+	if strings.Contains(string(b), "scf_release") {
+		t.Errorf("file edited despite bad label:\n%s", b)
 	}
 }
 
