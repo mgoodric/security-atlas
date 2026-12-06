@@ -26,6 +26,8 @@ const (
 	pinSkipped                         // UUID anchor, anchor_fit: none, no anchor, or unsupported layout
 )
 
+var releaseKeyRE = regexp.MustCompile(`^scf_release[ \t]*:`)
+
 var anchorLineRE = regexp.MustCompile(`^scf_anchor_id[ \t]*:[ \t]*\S`)
 
 // pinSCFRelease returns the control.yaml bytes with `scf_release: <label>`
@@ -55,9 +57,13 @@ func pinSCFRelease(src []byte, label string) (out []byte, outcome pinOutcome, re
 	lines := bytes.Split(src, []byte("\n"))
 	idx := -1
 	for i, l := range lines {
-		if anchorLineRE.Match(l) {
+		// An empty scf_release key is present but unset; a second key would
+		// make the file unparseable, so leave it for the author.
+		if releaseKeyRE.Match(l) {
+			return src, pinSkipped, "scf_release is present but empty; set it by hand", nil
+		}
+		if idx < 0 && anchorLineRE.Match(l) {
 			idx = i
-			break
 		}
 	}
 	if idx < 0 {

@@ -41,6 +41,18 @@ func TestPinSCFRelease(t *testing.T) {
 			outcome: pinAlreadyPinned,
 		},
 		{
+			name:    "empty scf_release value is left alone, not duplicated",
+			src:     head + "scf_anchor_id: IAC-06\nscf_release: \"\"\n",
+			want:    head + "scf_anchor_id: IAC-06\nscf_release: \"\"\n",
+			outcome: pinSkipped,
+		},
+		{
+			name:    "bare scf_release key is left alone, not duplicated",
+			src:     head + "scf_anchor_id: IAC-06\nscf_release:\n",
+			want:    head + "scf_anchor_id: IAC-06\nscf_release:\n",
+			outcome: pinSkipped,
+		},
+		{
 			name:    "UUID anchor untouched",
 			src:     head + "scf_anchor_id: 0b1f6c2e-5d3a-4f8e-9a77-1c2d3e4f5a6b\n",
 			want:    head + "scf_anchor_id: 0b1f6c2e-5d3a-4f8e-9a77-1c2d3e4f5a6b\n",
