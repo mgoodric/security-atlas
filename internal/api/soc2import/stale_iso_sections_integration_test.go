@@ -12,20 +12,18 @@ import (
 	"github.com/mgoodric/security-atlas/internal/dbtest"
 )
 
-const staleISOSlug = "stale-iso-test"
-
-// #3154: an import into a version that already holds A.1.x-A.4.x requirement
-// rows (read from 27002 sections 1-4 before #3133) names them and points at a
-// new framework version; a fresh version prints nothing.
-func TestImport_ReportsStaleISOSectionRows(t *testing.T) {
+// importWithA3Rows imports cw under slug with A.3.x rows listed, then again
+// without them, and returns the second report.
+func importWithA3Rows(t *testing.T, slug string) soc2import.Report {
+	t.Helper()
 	pool := dbtest.NewMigratePool(t)
 	ctx := context.Background()
-	resetFrameworkCatalog(t, pool, staleISOSlug)
-	t.Cleanup(func() { resetFrameworkCatalog(t, pool, staleISOSlug) })
+	resetFrameworkCatalog(t, pool, slug)
+	t.Cleanup(func() { resetFrameworkCatalog(t, pool, slug) })
 	ensureSCFLoaded(t, pool)
 
 	cw := loadRolledUpWorkbook(t, "2022")
-	cw.FrameworkSlug = staleISOSlug
+	cw.FrameworkSlug = slug
 
 	// The import before #3133: the crosswalk also lists A.3.x rows.
 	stale := *cw
@@ -45,6 +43,14 @@ func TestImport_ReportsStaleISOSectionRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Import: %v", err)
 	}
+	return report
+}
+
+// #3154: an import into an iso27001 version that already holds A.1.x-A.4.x
+// requirement rows (read from 27002 sections 1-4 before #3133) names them and
+// points at a new framework version; a fresh version prints nothing.
+func TestImport_ReportsStaleISOSectionRows(t *testing.T) {
+	report := importWithA3Rows(t, "iso27001")
 	if want := []string{"A.3.0", "A.3.1"}; !reflect.DeepEqual(report.StaleISOSections, want) {
 		t.Fatalf("StaleISOSections = %v; want %v (A.5.1 is a control and must not be named)", report.StaleISOSections, want)
 	}
@@ -55,13 +61,23 @@ func TestImport_ReportsStaleISOSectionRows(t *testing.T) {
 		}
 	}
 
-	fresh := *cw
-	fresh.FrameworkVersion = "2022-r2"
-	got, err := soc2import.Import(ctx, pool, &fresh)
+	pool := dbtest.NewMigratePool(t)
+	cw := loadRolledUpWorkbook(t, "2022-r2")
+	cw.FrameworkSlug = "iso27001"
+	got, err := soc2import.Import(context.Background(), pool, cw)
 	if err != nil {
 		t.Fatalf("Import into a new version: %v", err)
 	}
 	if len(got.StaleISOSections) != 0 || got.StaleISOSectionsWarning() != "" {
 		t.Fatalf("a fresh version reported stale rows: %v", got.StaleISOSections)
+	}
+}
+
+// #3154: another standard's Annex A (ISO 42001, 27018) uses A.1-A.4 codes
+// legitimately, so a non-iso27001 slug reports nothing.
+func TestImport_StaleISOSectionsIgnoresOtherFrameworks(t *testing.T) {
+	report := importWithA3Rows(t, "stale-iso-other")
+	if len(report.StaleISOSections) != 0 || report.StaleISOSectionsWarning() != "" {
+		t.Fatalf("a non-iso27001 framework reported stale rows: %v", report.StaleISOSections)
 	}
 }

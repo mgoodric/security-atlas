@@ -622,11 +622,13 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 		return Report{}, err
 	}
 	report.LegacyPointsOfFocus = legacyPOF
-	stale, err := storedUnlisted(ctx, q, version.ID, cw, isStaleISOSectionCode)
-	if err != nil {
-		return Report{}, err
+	if cw.FrameworkSlug == iso27001Slug {
+		stale, err := storedUnlisted(ctx, q, version.ID, cw, isStaleISOSectionCode)
+		if err != nil {
+			return Report{}, err
+		}
+		report.StaleISOSections = stale
 	}
-	report.StaleISOSections = stale
 
 	// 4. Keep framework_versions.requirement_count in sync.
 	count, err := q.CountFrameworkRequirementsForVersion(ctx, version.ID)
@@ -934,10 +936,13 @@ func differedFields(existing dbx.FrameworkRequirement, r Requirement) []string {
 	return fields
 }
 
+// iso27001Slug is the framework whose A.1-A.4 rows are stale (#3154).
+const iso27001Slug = "iso27001"
+
 // storedUnlisted lists the version's stored requirement codes that the
 // crosswalk does not list and that match, sorted. Both the legacy
 // point-of-focus warning (#2026) and the stale ISO section warning (#3154)
-// use it: one scan, two predicates.
+// call it: one helper, two predicates (each call lists the version once).
 func storedUnlisted(ctx context.Context, q *dbx.Queries, versionID pgtype.UUID, cw *Crosswalk, match func(code string) bool) ([]string, error) {
 	stored, err := q.ListFrameworkRequirementsForVersion(ctx, versionID)
 	if err != nil {
@@ -966,9 +971,10 @@ func isPointOfFocusCode(code string) bool {
 	return ok
 }
 
-// Annex A has no A.1-A.4 controls: such codes came from 27002 sections 1-4
-// imported before #3133.
-// isStaleISOSectionCode reports an `A.<1-4>.<n>` code.
+// isStaleISOSectionCode reports an `A.<1-4>.<n>` code. ISO 27001's Annex A has
+// no such controls: they came from 27002 sections 1-4 imported before #3133.
+// Callers apply it to the iso27001 framework only; other standards' Annex A
+// (42001, 27018) use these codes legitimately.
 func isStaleISOSectionCode(code string) bool {
 	rest, ok := strings.CutPrefix(code, "A.")
 	if !ok {
