@@ -114,11 +114,7 @@ func runListUnboundRows(ctx context.Context, out io.Writer, db txBeginner) error
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	counts, err := oauthclient.ListUnboundRows(ctx, tx)
-	if err != nil {
-		return err
-	}
-	triggers, err := oauthclient.ListUnboundTriggers(ctx, tx)
+	counts, triggers, err := oauthclient.ListUnboundWithTriggers(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -163,7 +159,7 @@ func writeUnboundListing(out io.Writer, counts []oauthclient.UnboundTableCount, 
 		}
 	}
 	for _, tg := range triggers {
-		if _, err := fmt.Fprintf(out, "trigger\t%s\t%s\tfires on %s; what a trigger body writes is not proven unchanged\n", tg.Table, tg.Trigger, tg.Events); err != nil {
+		if _, err := fmt.Fprintf(out, "trigger\t%s\t%s\tfires on %s; what a trigger body writes is not proven unchanged\n", tg.Table, tg.Trigger, tg.Describe()); err != nil {
 			return err
 		}
 	}

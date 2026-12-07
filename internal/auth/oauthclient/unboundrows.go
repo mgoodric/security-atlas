@@ -88,18 +88,19 @@ func ListUnboundRows(ctx context.Context, tx pgx.Tx) ([]UnboundTableCount, error
 	return counts, tenantpurge.MapBusy(err)
 }
 
-// ListUnboundTriggers lists the user DELETE or UPDATE triggers on the tables a
-// purge would delete from. The purge's ledger check compares whole-table
-// counts, which a trigger that updates a ledger row, or deletes one and
-// inserts another, does not move; so the operator is shown the triggers
-// (#3189). Informational: it changes nothing about what the purge does.
-func ListUnboundTriggers(ctx context.Context, tx pgx.Tx) ([]tenantpurge.UserTrigger, error) {
+// ListUnboundWithTriggers is ListUnboundRows plus the user DELETE or UPDATE
+// triggers on the tables a purge would delete from, from one listing. The
+// purge's ledger check compares whole-table counts, which a trigger that
+// updates a ledger row, or deletes one and inserts another, does not move; so
+// the operator is shown the triggers (#3189). The triggers are informational:
+// they change nothing about what the purge does or its digest.
+func ListUnboundWithTriggers(ctx context.Context, tx pgx.Tx) ([]UnboundTableCount, []tenantpurge.UserTrigger, error) {
 	if err := tenantpurge.SetLockTimeout(ctx, tx); err != nil {
-		return nil, fmt.Errorf("oauthclient: %w", err)
+		return nil, nil, fmt.Errorf("oauthclient: %w", err)
 	}
 	counts, refs, err := listUnbound(ctx, tx)
 	if err != nil {
-		return nil, tenantpurge.MapBusy(err)
+		return nil, nil, tenantpurge.MapBusy(err)
 	}
 	var purgeable []tableRef
 	for i, c := range counts {
@@ -108,10 +109,10 @@ func ListUnboundTriggers(ctx context.Context, tx pgx.Tx) ([]tenantpurge.UserTrig
 		}
 	}
 	if len(purgeable) == 0 {
-		return nil, nil
+		return counts, nil, nil
 	}
-	out, err := tenantpurge.UserTriggers(ctx, tx, purgeable)
-	return out, tenantpurge.MapBusy(err)
+	triggers, err := tenantpurge.UserTriggers(ctx, tx, purgeable)
+	return counts, triggers, tenantpurge.MapBusy(err)
 }
 
 // PurgeDigest is the confirmation token for a purge of counts: the purgeable

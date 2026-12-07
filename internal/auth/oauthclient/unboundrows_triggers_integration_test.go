@@ -29,9 +29,9 @@ func TestListUnboundTriggers_NamesAUserTriggerOnAPurgeableTable(t *testing.T) {
 			t.Fatalf("%s: %v", ddl, err)
 		}
 	}
-	got, err := oauthclient.ListUnboundTriggers(ctx, tx)
+	_, got, err := oauthclient.ListUnboundWithTriggers(ctx, tx)
 	if err != nil {
-		t.Fatalf("ListUnboundTriggers: %v", err)
+		t.Fatalf("ListUnboundWithTriggers: %v", err)
 	}
 	for _, tg := range got {
 		if tg.Trigger == "t3189_unbound_probe" {

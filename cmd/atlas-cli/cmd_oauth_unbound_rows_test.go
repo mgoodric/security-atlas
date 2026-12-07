@@ -84,12 +84,21 @@ func TestWriteUnboundListing(t *testing.T) {
 
 	// A user trigger on a table the purge deletes from is named (#3189).
 	var withTrigger bytes.Buffer
-	triggers := []tenantpurge.UserTrigger{{Table: "controls", Trigger: "controls_audit", Events: "DELETE,UPDATE"}}
+	triggers := []tenantpurge.UserTrigger{{Table: "controls", Trigger: "controls_audit", Events: "DELETE,UPDATE", DeleteGuard: false}}
 	if err := writeUnboundListing(&withTrigger, counts[:1], triggers); err != nil {
 		t.Fatal(err)
 	}
 	if want := "trigger\tcontrols\tcontrols_audit\tfires on DELETE,UPDATE; what a trigger body writes is not proven unchanged\n"; !strings.Contains(withTrigger.String(), want) {
 		t.Errorf("listing = %q, want it to contain %q", withTrigger.String(), want)
+	}
+
+	var withGuard bytes.Buffer
+	guard := []tenantpurge.UserTrigger{{Table: "controls", Trigger: "controls_guard", Events: "DELETE", DeleteGuard: true}}
+	if err := writeUnboundListing(&withGuard, counts[:1], guard); err != nil {
+		t.Fatal(err)
+	}
+	if want := "fires on DELETE (delete guard);"; !strings.Contains(withGuard.String(), want) {
+		t.Errorf("listing = %q, want it to contain %q", withGuard.String(), want)
 	}
 }
 

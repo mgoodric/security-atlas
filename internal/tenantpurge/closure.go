@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -82,6 +83,9 @@ type UserTrigger struct {
 	Trigger string `json:"trigger"`
 	// Events is "DELETE", "UPDATE" or "DELETE,UPDATE".
 	Events string `json:"events"`
+	// DeleteGuard is true for a row-level BEFORE DELETE trigger: the kind
+	// that makes a table RetainedDeleteTrigger, because it can refuse a row.
+	DeleteGuard bool `json:"delete_guard,omitempty"`
 }
 
 // Total is every row the delete removes, catalog and tenant.
@@ -270,6 +274,10 @@ func PlanClosure(ctx context.Context, tx pgx.Tx, root Root) (*Closure, error) {
 		}
 		c.plan.Tables = append(c.plan.Tables, ct)
 	}
+	touched := map[TableRef]bool{}
+	for t := range member {
+		touched[t] = true
+	}
 	for _, fk := range fks {
 		// A self-referencing key (framework_scopes.superseded_by) counts too:
 		// a row outside the closure that points into it is nulled like any
@@ -283,16 +291,8 @@ func PlanClosure(ctx context.Context, tx pgx.Tx, root Root) (*Closure, error) {
 		}
 		if n.Rows > 0 {
 			c.plan.Nulled = append(c.plan.Nulled, n)
-		}
-	}
-	touched := map[TableRef]bool{}
-	for t := range member {
-		touched[t] = true
-	}
-	for _, fk := range fks {
-		// A SET NULL / SET DEFAULT child is updated by the delete, which
-		// fires its UPDATE triggers.
-		if member[fk.Parent] && !followsDelete(fk) {
+			// The delete updates these rows, which fires the child's UPDATE
+			// triggers.
 			touched[fk.Child] = true
 		}
 	}
@@ -538,6 +538,7 @@ func snapshotLedgers(ctx context.Context, tx pgx.Tx, member map[TableRef]bool, f
 		// foreign key into a closure row. The latter are deleted, nulled, or
 		// block the delete, and so are the ones a ledger proof has to watch.
 		var reachable []string
+		args := []any{t.String()}
 		if member[t] {
 			reachable = append(reachable, identExpr("t", cols)+` IN (SELECT pk FROM `+closureTable+` WHERE tbl = $1)`)
 		}
@@ -545,13 +546,13 @@ func snapshotLedgers(ctx context.Context, tx pgx.Tx, member map[TableRef]bool, f
 			if fk.Child != t || !member[fk.Parent] {
 				continue
 			}
+			args = append(args, fk.Parent.String())
 			reachable = append(reachable, `EXISTS (SELECT 1 FROM `+fk.Parent.Ident()+` p JOIN `+closureTable+` x
-				ON x.tbl = `+quoteLiteral(fk.Parent.String())+` AND x.pk = `+identExpr("p", pks[fk.Parent])+` WHERE `+joinOn(fk, "t", "p")+`)`)
+				ON x.tbl = $`+strconv.Itoa(len(args))+` AND x.pk = `+identExpr("p", pks[fk.Parent])+` WHERE `+joinOn(fk, "t", "p")+`)`)
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO `+ledgerTable+` (tbl, pk)
 			SELECT $1, `+identExpr("t", cols)+` FROM `+t.Ident()+` t WHERE t.tenant_id IS NOT NULL
-			AND (`+strings.Join(reachable, " OR ")+`)
-			ON CONFLICT DO NOTHING`, t.String()); err != nil {
+			AND (`+strings.Join(reachable, " OR ")+`)`, args...); err != nil {
 			return proof, fmt.Errorf("tenantpurge: snapshot tenant rows of %s: %w", t, err)
 		}
 		proof.byID[t] = cols
@@ -607,14 +608,17 @@ func sortedRefs(set map[TableRef]bool) []TableRef {
 }
 
 // UserTriggers lists the enabled, user-defined DELETE or UPDATE triggers on
-// tables. Internal triggers (the ones enforcing foreign keys) are left out.
+// tables. Internal triggers (the ones enforcing foreign keys) are left out. A
+// row-level BEFORE DELETE trigger is flagged DeleteGuard, the same predicate
+// tenantTablesSQL uses to retain a table.
 func UserTriggers(ctx context.Context, tx pgx.Tx, tables []TableRef) ([]UserTrigger, error) {
 	idents := make([]string, len(tables))
 	for i, t := range tables {
 		idents[i] = t.Ident()
 	}
 	rows, err := tx.Query(ctx, `SELECT n.nspname, c.relname, g.tgname,
-			concat_ws(',', CASE WHEN (g.tgtype & 8) <> 0 THEN 'DELETE' END, CASE WHEN (g.tgtype & 16) <> 0 THEN 'UPDATE' END)
+			concat_ws(',', CASE WHEN (g.tgtype & 8) <> 0 THEN 'DELETE' END, CASE WHEN (g.tgtype & 16) <> 0 THEN 'UPDATE' END),
+			(g.tgtype & 1) <> 0 AND (g.tgtype & 2) <> 0 AND (g.tgtype & 8) <> 0
 		FROM pg_trigger g
 		JOIN pg_class c ON c.oid = g.tgrelid
 		JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -631,11 +635,21 @@ func UserTriggers(ctx context.Context, tx pgx.Tx, tables []TableRef) ([]UserTrig
 			t      TableRef
 			name   string
 			events string
+			guard  bool
 		)
-		if err := rows.Scan(&t.Schema, &t.Name, &name, &events); err != nil {
+		if err := rows.Scan(&t.Schema, &t.Name, &name, &events, &guard); err != nil {
 			return nil, fmt.Errorf("tenantpurge: list user triggers: %w", err)
 		}
-		out = append(out, UserTrigger{Table: t.String(), Trigger: name, Events: events})
+		out = append(out, UserTrigger{Table: t.String(), Trigger: name, Events: events, DeleteGuard: guard})
 	}
 	return out, rows.Err()
+}
+
+// Describe is the trigger's events, with " (delete guard)" appended for a
+// guard, for the dry-run printers.
+func (u UserTrigger) Describe() string {
+	if u.DeleteGuard {
+		return u.Events + " (delete guard)"
+	}
+	return u.Events
 }

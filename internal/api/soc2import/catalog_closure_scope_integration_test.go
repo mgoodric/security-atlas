@@ -53,8 +53,8 @@ func TestClosure_PlanListsUserTriggers(t *testing.T) {
 			t.Errorf("an internal foreign-key trigger is listed: %+v", tg)
 		}
 	}
-	if got == nil || got.Table != "framework_versions" || got.Events != "DELETE,UPDATE" {
-		t.Fatalf("Triggers = %+v, want t3189_probe on framework_versions firing on DELETE,UPDATE", closure.Plan().Triggers)
+	if got == nil || got.Table != "framework_versions" || got.Events != "DELETE,UPDATE" || !got.DeleteGuard {
+		t.Fatalf("Triggers = %+v, want t3189_probe on framework_versions firing on DELETE,UPDATE as a delete guard", closure.Plan().Triggers)
 	}
 }
 
