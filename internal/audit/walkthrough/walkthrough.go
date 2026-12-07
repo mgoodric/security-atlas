@@ -231,9 +231,9 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Walkthrough, error) {
 	// REPEATABLE READ: the row and its attachments are read from one
 	// snapshot. At READ COMMITTED a concurrent attach committing between
 	// the two reads left the row's hash stale against the new attachment
-	// set and logged a false tamper_detected (#3191). The tx writes
-	// (tamper log) only after both reads, so it needs no read-only mode.
-	err := s.inTxOpts(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+	// set and logged a false tamper_detected (#3191). The tx can't be
+	// read-only: it writes the tamper log, after both reads.
+	err := s.inTxRaw(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(ctx context.Context, tx pgx.Tx, q *dbx.Queries, tenantID uuid.UUID) error {
 		row, err := q.GetWalkthroughByID(ctx, dbx.GetWalkthroughByIDParams{
 			TenantID: pgUUID(tenantID),
 			ID:       pgUUID(id),
@@ -262,7 +262,10 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Walkthrough, error) {
 			out.TamperDetected = true
 			// Best-effort: log the detection. A failure here does NOT
 			// fail the Get -- the auditor still needs to see the row.
-			_ = logTamper(ctx, q, tenantID, row.ID, wt.CanonicalHash, recomputed)
+			// The write runs in a savepoint: in Postgres a failed
+			// statement aborts the whole transaction, so without it the
+			// Commit below would fail and Get would return an error.
+			logTamperBestEffort(ctx, tx, tenantID, row.ID, wt.CanonicalHash, recomputed)
 		}
 		return nil
 	})
@@ -652,6 +655,23 @@ func logTamper(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID, id pgtyp
 		})
 }
 
+// logTamperBestEffort writes the tamper_detected row inside a savepoint
+// and swallows any failure, rolling back to the savepoint so the
+// enclosing transaction stays usable and can still commit.
+func logTamperBestEffort(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, id pgtype.UUID, stored, recomputed []byte) {
+	sp, err := tx.Begin(ctx) // nested Begin on a pgx.Tx is a SAVEPOINT
+	if err != nil {
+		return
+	}
+	if err := logTamper(ctx, dbx.New(sp), tenantID, id, stored, recomputed); err != nil {
+		_ = sp.Rollback(ctx)
+		return
+	}
+	if err := sp.Commit(ctx); err != nil { // RELEASE SAVEPOINT
+		_ = sp.Rollback(ctx)
+	}
+}
+
 // verifyStoredHash is the mutation paths' gate: on a real mismatch it
 // writes the tamper_detected row and returns ErrTampered (failing
 // closed, unlike Get). The caller must commit the transaction on
@@ -839,6 +859,14 @@ func (s *Store) inTx(ctx context.Context, fn func(context.Context, *dbx.Queries,
 // inTxOpts is inTx with explicit transaction options (Get uses
 // REPEATABLE READ so its two reads share one snapshot).
 func (s *Store) inTxOpts(ctx context.Context, opts pgx.TxOptions, fn func(context.Context, *dbx.Queries, uuid.UUID) error) error {
+	return s.inTxRaw(ctx, opts, func(ctx context.Context, _ pgx.Tx, q *dbx.Queries, tenantID uuid.UUID) error {
+		return fn(ctx, q, tenantID)
+	})
+}
+
+// inTxRaw is inTxOpts that also hands fn the pgx.Tx, for callers that
+// need a savepoint (Get's best-effort tamper log).
+func (s *Store) inTxRaw(ctx context.Context, opts pgx.TxOptions, fn func(context.Context, pgx.Tx, *dbx.Queries, uuid.UUID) error) error {
 	tenantStr, err := tenancy.TenantFromContext(ctx)
 	if err != nil {
 		return err
@@ -856,7 +884,7 @@ func (s *Store) inTxOpts(ctx context.Context, opts pgx.TxOptions, fn func(contex
 		return err
 	}
 	q := dbx.New(tx)
-	if err := fn(ctx, q, tenantID); err != nil {
+	if err := fn(ctx, tx, q, tenantID); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
