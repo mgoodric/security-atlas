@@ -17,9 +17,8 @@ CREATE TABLE control_carry_forward_audit_log (
     subject_module TEXT NOT NULL DEFAULT 'core',
 
     CONSTRAINT control_carry_forward_audit_log_counts_object
-        CHECK (jsonb_typeof(counts) = 'object'),
-    FOREIGN KEY (tenant_id, old_control_id) REFERENCES controls (tenant_id, id) ON DELETE RESTRICT,
-    FOREIGN KEY (tenant_id, new_control_id) REFERENCES controls (tenant_id, id) ON DELETE RESTRICT
+        CHECK (jsonb_typeof(counts) = 'object')
+    -- No foreign keys to controls: the log outlives the control rows it names.
 );
 
 CREATE INDEX control_carry_forward_audit_log_tenant_occurred
@@ -35,3 +34,18 @@ CREATE POLICY tenant_write ON control_carry_forward_audit_log
 -- Intentionally NO update / delete policies: append-only.
 
 GRANT SELECT, INSERT ON control_carry_forward_audit_log TO atlas_app;
+
+-- Append-only for every role, the owner included: RLS alone does not bind a
+-- BYPASSRLS session.
+CREATE OR REPLACE FUNCTION control_carry_forward_audit_log_append_only()
+RETURNS TRIGGER AS $$
+BEGIN
+    RAISE EXCEPTION 'control_carry_forward_audit_log is append-only: % denied', TG_OP
+        USING ERRCODE = 'restrict_violation';
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER control_carry_forward_audit_log_append_only_trg
+    BEFORE UPDATE OR DELETE ON control_carry_forward_audit_log
+    FOR EACH ROW
+    EXECUTE FUNCTION control_carry_forward_audit_log_append_only();

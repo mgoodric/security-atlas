@@ -371,8 +371,8 @@ security-atlas-cli controls carry-forward <old-control-id>
 
 Calls `POST /v1/controls/{id}/carry-forward`; the credential must be a tenant
 admin's. `<old-control-id>` is a superseded control. In one transaction it
-re-points the control's owner, exception, risk, decision, action-plan, change,
-walkthrough, checklist and personnel-checklist links to the bundle's current
+re-points the control's owner, exception, risk, decision, action-plan, change
+and personnel-checklist links to the bundle's current
 version, copies its incident links (that table is insert-only, so the old rows
 stay), and writes a `control_carry_forward_audit_log` row with the per-table
 counts. `--dry-run` runs the same transaction and rolls it back, so the counts
@@ -383,9 +383,10 @@ behind. A second run moves nothing. It exits non-zero with HTTP 409 when
 
 Evidence, evaluations, freshness, audit populations, frozen audit-period control
 sets and policy links stay on the old control: evidence is an append-only
-ledger. A walkthrough, or an action plan's control link, recorded under a frozen
-audit period stays too, so the frozen period keeps reading as it did. Push or
-upload evidence to the current version.
+ledger. Walkthroughs stay too (their hash covers the control, so a moved one
+would read as tampered), as do checklist items (immutable) and an action plan's
+control link recorded under a frozen audit period. New evidence lands on the
+current version automatically (#1910); history stays readable on the old one.
 
 ## features
 

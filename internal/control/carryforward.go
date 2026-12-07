@@ -80,11 +80,10 @@ var carryForwardSpecs = []carryForwardSpec{
 	},
 	{table: "change_controls", controlCol: "control_id", keyCols: []string{"change_id"}},
 	{table: "exceptions", controlCol: "control_id"},
-	{
-		table: "walkthroughs", controlCol: "control_id",
-		frozenFilter: `SELECT 1 FROM audit_periods ap WHERE ap.tenant_id = o.tenant_id AND ap.id = o.audit_period_id AND ap.status = 'frozen'`,
-	},
-	{table: "checklist_items", controlCol: "control_id"},
+	// walkthroughs and checklist_items are kept on the old id on purpose: a
+	// walkthrough's canonical_hash covers control_id, so moving it reads as
+	// tampering, and checklist items are immutable with citations naming the
+	// control (decisions log D1).
 	{table: "personnel_security_checklists", controlCol: "control_id"},
 	{
 		table: "incident_controls", controlCol: "control_id", keyCols: []string{"incident_id"},

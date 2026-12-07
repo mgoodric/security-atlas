@@ -39,7 +39,7 @@ func newControlsImportApproveClearCmd() *cobra.Command {
 }
 
 func approveClearImport(out io.Writer, batch string, jsonOutput bool) error {
-	raw, err := callControlImport("POST", "/v1/controls/imports/"+url.PathEscape(batch)+"/approve-clear", []byte("{}"))
+	raw, err := callPlatformAPI("POST", "/v1/controls/imports/"+url.PathEscape(batch)+"/approve-clear", []byte("{}"))
 	if err != nil {
 		return err
 	}

@@ -2448,7 +2448,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/controls/{id}/carry-forward — re-point a superseded control's owner, exception, risk, decision, action-plan, change, incident, walkthrough and checklist links to its successor in one transaction, with per-table counts; ?dry_run=true reports the counts without writing; idempotent; 409 when the control has no successor, 404 for another tenant's control (tenant admin; #3161) */
+        /** POST /v1/controls/{id}/carry-forward — re-point a superseded control's owner, exception, risk, decision, action-plan, change, incident and personnel-checklist links to its successor in one transaction, with per-table counts; ?dry_run=true reports the counts without writing; idempotent; 409 when the control has no successor, 404 for another tenant's control (tenant admin; #3161) */
         post: operations["post-v1-controls-id-carry-forward"];
         delete?: never;
         options?: never;

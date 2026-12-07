@@ -67,7 +67,7 @@ func TestCarryForwardSQL_Shapes(t *testing.T) {
 	}
 
 	// Rows under a frozen audit period are excluded from the count and the move.
-	for _, table := range []string{"walkthroughs", "action_plan_controls"} {
+	for _, table := range []string{"action_plan_controls"} {
 		count, move := carryForwardSQL(byTable[table])
 		for name, sql := range map[string]string{"count": count, "move": move} {
 			if !strings.Contains(sql, "ap.status = 'frozen'") {
@@ -87,6 +87,7 @@ func TestCarryForwardTables_NeverMovesTheKeepList(t *testing.T) {
 	}
 	for _, kept := range []string{
 		"evidence_records", "evidence_freshness", "control_evaluations", "control_drift_snapshots",
+		"walkthroughs", "checklist_items",
 		"populations", "audit_period_frozen_controls", "policies", "control_manifest_revisions",
 		"scf_remap_proposals", "scf_remap_decisions", "stock_control_holdbacks",
 	} {

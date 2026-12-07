@@ -7,8 +7,8 @@
 // docs/audit-log/3161-control-carry-forward-decisions.md.
 //
 // Authz: tenant admin only. The authz middleware resolves the path to
-// write-on-controls, which also admits grc_engineer and control_owner, so the
-// handler checks authz.IsTenantAdmin as the gate (the same live-role check
+// write-on-controls, which OPA also admits to grc_engineer (not to
+// control_owner), so the handler checks authz.IsTenantAdmin as the gate (the same live-role check
 // GET /v1/admin/controls/held-back uses).
 package controls
 

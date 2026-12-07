@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/audit/period"
+	"github.com/mgoodric/security-atlas/internal/audit/walkthrough"
 	"github.com/mgoodric/security-atlas/internal/control"
 	"github.com/mgoodric/security-atlas/internal/dbtest"
 )
@@ -71,8 +72,6 @@ func cfSeedAll(t *testing.T, admin *pgxpool.Pool, tenant string, controlID uuid.
 	exec(`INSERT INTO changes (id, tenant_id, title, proposed_by) VALUES ($1, $2, 'Carry change', $3)`, changeID, tenant, user)
 	exec(`INSERT INTO change_controls (change_id, control_id, tenant_id, linked_by) VALUES ($1, $2, $3, $4)`,
 		changeID, controlID, tenant, user)
-	exec(`INSERT INTO walkthroughs (id, tenant_id, control_id, narrative, canonical_hash, created_by)
-	      VALUES ($1, $2, $3, 'walked', decode(repeat('00', 32), 'hex'), 'tester')`, uuid.New(), tenant, controlID)
 	exec(`INSERT INTO personnel_security_checklists (tenant_id, control_id, workflow_kind, source, person_external_id, due_at)
 	      VALUES ($1, $2, 'onboarding', 'manual', 'p-1', $3)`, tenant, controlID, now)
 	return s
@@ -90,7 +89,6 @@ func cfMovable(t *testing.T, admin *pgxpool.Pool, tenant string, id uuid.UUID) i
 		`SELECT count(*) FROM action_plan_controls WHERE tenant_id=$1 AND control_id=$2`,
 		`SELECT count(*) FROM change_controls WHERE tenant_id=$1 AND control_id=$2`,
 		`SELECT count(*) FROM exceptions WHERE tenant_id=$1 AND control_id=$2`,
-		`SELECT count(*) FROM walkthroughs WHERE tenant_id=$1 AND control_id=$2`,
 		`SELECT count(*) FROM personnel_security_checklists WHERE tenant_id=$1 AND control_id=$2`,
 		`SELECT count(*) FROM incident_controls WHERE tenant_id=$1 AND control_id=$2`,
 	} {
@@ -112,9 +110,9 @@ func TestCarryForward(t *testing.T) {
 	seeded, code := seedSCFAnchor(t, admin, "IAC-3161", "IAC")
 	code += "@" + releaseOfAnchor(t, admin, seeded)
 	tenant := dbtest.SeedTenant(t, admin,
-		"control_carry_forward_audit_log", "incident_controls", "incidents",
+		"incident_controls", "incidents",
 		"decision_controls", "decisions", "action_plan_controls", "action_plans",
-		"change_controls", "changes", "walkthroughs", "audit_periods", "personnel_security_checklists",
+		"change_controls", "changes", "walkthrough_audit_log", "walkthrough_attachments", "walkthroughs", "audit_periods", "personnel_security_checklists",
 		"control_manifest_revisions", "risk_control_links", "risks", "exceptions",
 		"control_owner_assignments", "evidence_records", "controls",
 	)
@@ -138,6 +136,14 @@ func TestCarryForward(t *testing.T) {
 
 	v1 := upload(ctx, "carry", "Access review v1")
 	links := cfSeedAll(t, admin, tenant, v1.ControlID)
+
+	// A real walkthrough: its canonical_hash covers control_id, so moving it
+	// would make Get report tampering. Carry-forward must leave it alone.
+	wts := walkthrough.NewStore(walkthrough.Config{Pool: app})
+	wt, err := wts.Create(ctx, walkthrough.CreateInput{ControlID: v1.ControlID, Narrative: "Walked the access review.", CreatedBy: "tester"})
+	if err != nil {
+		t.Fatalf("create walkthrough: %v", err)
+	}
 
 	// A frozen audit period records the control set as it stands now: v1.
 	fwID := seedFrameworkVersionForCarry(t, admin)
@@ -172,9 +178,6 @@ func TestCarryForward(t *testing.T) {
 		sql  string
 		args []any
 	}{
-		{`INSERT INTO walkthroughs (id, tenant_id, control_id, narrative, canonical_hash, created_by, audit_period_id)
-		  VALUES ($1, $2, $3, 'walked in the period', decode(repeat('01', 32), 'hex'), 'tester', $4)`,
-			[]any{uuid.New(), tenant, v1.ControlID, p.ID}},
 		{`INSERT INTO action_plans (id, tenant_id, title, owner_id, audit_period_id) VALUES ($1, $2, 'Frozen plan', $3, $4)`,
 			[]any{frozenPlan, tenant, planOwner, p.ID}},
 		{`INSERT INTO action_plan_controls (action_plan_id, control_id, tenant_id, linked_by) VALUES ($1, $2, $3, $4)`,
@@ -217,8 +220,8 @@ func TestCarryForward(t *testing.T) {
 	if _, err := store.CarryForward(ctxB, v1.ControlID, "tester", false); !errors.Is(err, control.ErrControlNotFound) {
 		t.Fatalf("cross-tenant: err = %v, want ErrControlNotFound", err)
 	}
-	if got := cfMovable(t, admin, tenant, v1.ControlID); got != 12 {
-		t.Fatalf("tenant B's call changed tenant A's rows: %d on v1, want 12", got)
+	if got := cfMovable(t, admin, tenant, v1.ControlID); got != 10 {
+		t.Fatalf("tenant B's call changed tenant A's rows: %d on v1, want 10", got)
 	}
 
 	// Dry run: exact counts, no write, no audit row.
@@ -229,8 +232,8 @@ func TestCarryForward(t *testing.T) {
 	if !dry.DryRun || dry.NewControlID != v3.ControlID {
 		t.Fatalf("dry run result: %+v, want successor %s", dry, v3.ControlID)
 	}
-	if got := cfMovable(t, admin, tenant, v1.ControlID); got != 12 {
-		t.Fatalf("dry run moved rows: %d on v1, want 12", got)
+	if got := cfMovable(t, admin, tenant, v1.ControlID); got != 10 {
+		t.Fatalf("dry run moved rows: %d on v1, want 10", got)
 	}
 	if n := cfCount(t, admin, `SELECT count(*) FROM control_carry_forward_audit_log WHERE tenant_id=$1`, tenant); n != 0 {
 		t.Fatalf("dry run wrote %d audit rows", n)
@@ -238,7 +241,7 @@ func TestCarryForward(t *testing.T) {
 
 	// Real run. 10 movable rows on v1 (two risk links: one from
 	// seedControlLinks, one on links.riskID). The owner and the risk link on
-	// links.riskID collide with the successor's and stay; the other 8 move,
+	// links.riskID collide with the successor's and stay; the other 7 move,
 	// the incident link as a copy.
 	res, err := store.CarryForward(ctx, v1.ControlID, "tester", false)
 	if err != nil {
@@ -247,20 +250,19 @@ func TestCarryForward(t *testing.T) {
 	if res.NewControlID != v3.ControlID {
 		t.Fatalf("successor = %s, want v3 %s", res.NewControlID, v3.ControlID)
 	}
-	if got := cfMoved(res); got != 8 || cfMoved(dry) != 8 {
-		t.Fatalf("moved %d (dry run said %d), want 8: %+v", got, cfMoved(dry), res.Tables)
+	if got := cfMoved(res); got != 7 || cfMoved(dry) != 7 {
+		t.Fatalf("moved %d (dry run said %d), want 7: %+v", got, cfMoved(dry), res.Tables)
 	}
 	// Every moved table now points at v3; the colliding owner and risk link,
 	// and the insert-only incident link, are the ones left on v1.
-	if got := cfMovable(t, admin, tenant, v1.ControlID); got != 5 {
-		t.Fatalf("rows left on v1 = %d, want 5 (owner, risk link, incident link, and the two frozen-period rows)", got)
+	if got := cfMovable(t, admin, tenant, v1.ControlID); got != 4 {
+		t.Fatalf("rows left on v1 = %d, want 4 (owner, risk link, incident link, and the frozen-period plan link)", got)
 	}
 	for table, q := range map[string]string{
 		"exceptions":                    `SELECT count(*) FROM exceptions WHERE tenant_id=$1 AND control_id=$2`,
 		"decision_controls":             `SELECT count(*) FROM decision_controls WHERE tenant_id=$1 AND target_id=$2`,
 		"action_plan_controls":          `SELECT count(*) FROM action_plan_controls WHERE tenant_id=$1 AND control_id=$2`,
 		"change_controls":               `SELECT count(*) FROM change_controls WHERE tenant_id=$1 AND control_id=$2`,
-		"walkthroughs":                  `SELECT count(*) FROM walkthroughs WHERE tenant_id=$1 AND control_id=$2`,
 		"personnel_security_checklists": `SELECT count(*) FROM personnel_security_checklists WHERE tenant_id=$1 AND control_id=$2`,
 		"incident_controls":             `SELECT count(*) FROM incident_controls WHERE tenant_id=$1 AND control_id=$2`,
 	} {
@@ -286,8 +288,15 @@ func TestCarryForward(t *testing.T) {
 		t.Fatalf("frozen control set was rewritten to name v3")
 	}
 
+	gotWT, err := wts.Get(ctx, wt.ID)
+	if err != nil {
+		t.Fatalf("get walkthrough: %v", err)
+	}
+	if gotWT.TamperDetected || gotWT.ControlID != v1.ControlID {
+		t.Fatalf("walkthrough after carry-forward: tamper=%v control=%s, want no tamper on v1 %s", gotWT.TamperDetected, gotWT.ControlID, v1.ControlID)
+	}
+
 	for table, q := range map[string]string{
-		"walkthroughs":         `SELECT count(*) FROM walkthroughs WHERE tenant_id=$1 AND control_id=$2 AND audit_period_id IS NOT NULL`,
 		"action_plan_controls": `SELECT count(*) FROM action_plan_controls WHERE tenant_id=$1 AND control_id=$2 AND action_plan_id IN (SELECT id FROM action_plans WHERE audit_period_id IS NOT NULL)`,
 	} {
 		if n := cfCount(t, admin, q, tenant, v1.ControlID); n != 1 {
@@ -313,8 +322,8 @@ func TestCarryForward(t *testing.T) {
 	if got := cfMoved(again); got != 0 {
 		t.Fatalf("second call moved %d rows, want 0: %+v", got, again.Tables)
 	}
-	if got := cfMovable(t, admin, tenant, v1.ControlID); got != 5 {
-		t.Fatalf("rows on v1 after the second call = %d, want 5", got)
+	if got := cfMovable(t, admin, tenant, v1.ControlID); got != 4 {
+		t.Fatalf("rows on v1 after the second call = %d, want 4", got)
 	}
 }
 

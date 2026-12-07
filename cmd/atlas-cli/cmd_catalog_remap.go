@@ -257,7 +257,7 @@ func newCatalogRemapApproveUnchangedCmd() *cobra.Command {
 		Args:    cobra.NoArgs,
 		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			raw, err := callControlImport("POST", "/v1/controls/remap-proposals/approve-unchanged", []byte("{}"))
+			raw, err := callPlatformAPI("POST", "/v1/controls/remap-proposals/approve-unchanged", []byte("{}"))
 			if err != nil {
 				return err
 			}
@@ -288,7 +288,7 @@ func decideRemap(out io.Writer, id, verb string, body map[string]any, jsonOutput
 	if err != nil {
 		return fmt.Errorf("encode request: %w", err)
 	}
-	raw, err := callControlImport("POST", "/v1/controls/remap-proposals/"+url.PathEscape(id)+"/"+verb, payload)
+	raw, err := callPlatformAPI("POST", "/v1/controls/remap-proposals/"+url.PathEscape(id)+"/"+verb, payload)
 	if err != nil {
 		return err
 	}

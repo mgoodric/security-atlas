@@ -79,12 +79,12 @@ func newControlsImportShowCmd() *cobra.Command {
 }
 
 func getControlImport(path string) ([]byte, error) {
-	return callControlImport(http.MethodGet, path, nil)
+	return callPlatformAPI(http.MethodGet, path, nil)
 }
 
-// callControlImport sends one control import API request and returns the
+// callPlatformAPI sends one platform API request (control import, remap, carry-forward) and returns the
 // body of a successful response, or the API's error message.
-func callControlImport(method, path string, payload []byte) ([]byte, error) {
+func callPlatformAPI(method, path string, payload []byte) ([]byte, error) {
 	var reqBody io.Reader
 	if payload != nil {
 		reqBody = bytes.NewReader(payload)

@@ -14,7 +14,7 @@ import (
 
 // newControlsCarryForwardCmd registers `controls carry-forward <control-id>`
 // (#3161): re-point a superseded control's owner, exception, risk, decision,
-// action-plan, change, incident, walkthrough and checklist links to its
+// action-plan, change, incident and personnel-checklist links to its
 // successor. --dry-run prints the per-table counts without writing. The
 // credential must belong to a tenant admin.
 func newControlsCarryForwardCmd() *cobra.Command {
@@ -26,12 +26,12 @@ func newControlsCarryForwardCmd() *cobra.Command {
 		Use:   "carry-forward <control-id>",
 		Short: "re-point a superseded control's links to its successor",
 		Long: "A superseding upload gives a control a new id and leaves its owner, exceptions, " +
-			"risk, decision, action-plan, change, incident, walkthrough and checklist links on the " +
+			"risk, decision, action-plan, change, incident and personnel-checklist links on the " +
 			"old one. This moves them to the control's current version, in one transaction, and " +
 			"records the counts in an audit log. It is safe to run twice: the second run moves " +
-			"nothing. Evidence, evaluations, freshness, audit populations and policy links stay " +
-			"where they are (evidence is an append-only ledger); push or upload evidence to the " +
-			"new control. --dry-run prints what would move and changes nothing. Tenant admin only. " +
+			"nothing. Evidence, walkthroughs, checklist items, evaluations, freshness, audit " +
+			"populations and policy links stay where they are (evidence is an append-only ledger); " +
+			"new evidence lands on the current version automatically (#1910). --dry-run prints what would move and changes nothing. Tenant admin only. " +
 			"Refused with 409 when <control-id> is already the current version.",
 		Args:    cobra.ExactArgs(1),
 		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
@@ -40,7 +40,7 @@ func newControlsCarryForwardCmd() *cobra.Command {
 			if dryRun {
 				path += "?dry_run=true"
 			}
-			raw, err := callControlImport("POST", path, nil)
+			raw, err := callPlatformAPI("POST", path, nil)
 			if err != nil {
 				return err
 			}
