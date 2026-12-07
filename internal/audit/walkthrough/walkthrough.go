@@ -307,16 +307,30 @@ func (s *Store) List(ctx context.Context) ([]Walkthrough, error) {
 }
 
 // CheckAttachable reports whether AddAttachment would accept an
-// attachment for walkthrough id right now: ErrNotFound, ErrFinalized or
-// ErrPeriodFrozen, the same as AddAttachment, or nil. The upload handler
+// attachment for walkthrough id right now: ErrNotFound, ErrFinalized,
+// ErrPeriodFrozen or ErrTampered, the same as AddAttachment, or nil. The upload handler
 // calls it before storing the blob, so a rejected attach does not leave
 // an artifact nothing references (security-atlas#1939). AddAttachment
 // repeats the checks under its own transaction; this is not a lock.
 func (s *Store) CheckAttachable(ctx context.Context, id uuid.UUID, actor string) error {
-	return s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
-		_, err := s.attachableRow(ctx, q, tenantID, id, actor)
-		return err
+	var refused error
+	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+		row, err := s.attachableRow(ctx, q, tenantID, id, actor)
+		if err != nil {
+			return err
+		}
+		// Same tamper check as AddAttachment (#3184), so a tampered draft
+		// is refused before the blob is stored. Commits so the
+		// tamper_detected row persists.
+		if err := verifyStoredHash(ctx, q, tenantID, row); err != nil {
+			return refuseTampered(err, &refused)
+		}
+		return nil
 	})
+	if err == nil {
+		err = refused
+	}
+	return err
 }
 
 // attachableRow loads walkthrough id and rejects it unless it is a draft
