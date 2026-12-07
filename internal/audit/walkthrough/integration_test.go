@@ -633,3 +633,84 @@ func TestCreate_SubMicrosecondClockIsNotTamper(t *testing.T) {
 		t.Fatalf("created_at = %s, want truncation to %s", got.CreatedAt.Format(time.RFC3339Nano), want.Format(time.RFC3339Nano))
 	}
 }
+
+// Get's tamper log is best-effort (#3193): a failing log INSERT must not
+// abort the read transaction, so Get still returns the walkthrough with
+// tampered=true. A trigger rejecting tamper_detected rows forces the
+// INSERT to fail.
+func TestGet_TamperLogFailureStillReturnsWalkthrough(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, admin)
+	ctrlID := seedControl(t, admin, tenant)
+
+	store := walkthrough.NewStore(walkthrough.Config{Pool: app})
+	ctx := dbtest.WithTenantCtx(t, tenant)
+
+	w, err := store.Create(ctx, walkthrough.CreateInput{ControlID: ctrlID, Narrative: "log-fail narrative", CreatedBy: "key_test_3193"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if _, err := store.AddAttachment(ctx, walkthrough.AttachInput{
+		WalkthroughID:  w.ID,
+		StorageKey:     "tenant-" + tenant + "/" + uuid.NewString(),
+		ContentType:    "image/png",
+		SizeBytes:      128,
+		SHA256Hex:      "3333333333333333333333333333333333333333333333333333333333333333",
+		AnnotationsRaw: []byte(`{}`),
+		UploadedBy:     "key_test_3193",
+	}); err != nil {
+		t.Fatalf("AddAttachment: %v", err)
+	}
+	if _, err := admin.Exec(context.Background(), `
+		UPDATE walkthrough_attachments
+		SET sha256_hash = '4444444444444444444444444444444444444444444444444444444444444444'
+		WHERE tenant_id = $1 AND walkthrough_id = $2
+	`, tenant, w.ID); err != nil {
+		t.Fatalf("out-of-band tamper: %v", err)
+	}
+
+	// Force the tamper_detected INSERT to fail, for this tenant only.
+	if _, err := admin.Exec(context.Background(), `
+		DROP TRIGGER IF EXISTS wt_3193_reject_tamper_log ON walkthrough_audit_log;
+		CREATE OR REPLACE FUNCTION wt_3193_reject_tamper_log() RETURNS trigger AS $$
+		BEGIN
+			IF NEW.action = 'tamper_detected' AND NEW.tenant_id = '`+tenant+`'::uuid THEN
+				RAISE EXCEPTION 'forced tamper log failure (#3193 test)';
+			END IF;
+			RETURN NEW;
+		END $$ LANGUAGE plpgsql;
+		CREATE TRIGGER wt_3193_reject_tamper_log BEFORE INSERT ON walkthrough_audit_log
+			FOR EACH ROW EXECUTE FUNCTION wt_3193_reject_tamper_log();
+	`); err != nil {
+		t.Fatalf("install failing trigger: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(context.Background(), `
+			DROP TRIGGER IF EXISTS wt_3193_reject_tamper_log ON walkthrough_audit_log;
+			DROP FUNCTION IF EXISTS wt_3193_reject_tamper_log();
+		`); err != nil {
+			t.Errorf("drop failing trigger: %v", err)
+		}
+	})
+
+	got, err := store.Get(ctx, w.ID)
+	if err != nil {
+		t.Fatalf("Get must survive a failed tamper log write, got: %v", err)
+	}
+	if !got.TamperDetected {
+		t.Fatalf("expected tamper_detected=true")
+	}
+	if got.ID != w.ID {
+		t.Fatalf("Get returned wrong walkthrough")
+	}
+	rows, err := store.ListAuditLog(ctx, w.ID)
+	if err != nil {
+		t.Fatalf("ListAuditLog: %v", err)
+	}
+	for _, r := range rows {
+		if r.Action == "tamper_detected" {
+			t.Fatalf("tamper_detected row exists despite forced failure")
+		}
+	}
+}
