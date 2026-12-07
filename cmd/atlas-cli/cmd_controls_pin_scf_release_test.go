@@ -104,11 +104,13 @@ func TestPinSCFRelease(t *testing.T) {
 			reason:  "did not parse back",
 		},
 		{
-			name:    "non-breaking-space anchor value does not panic",
-			src:     head + "scf_anchor_id:  \nimplementation_type: manual_attested\n",
-			want:    head + "scf_anchor_id:  \nimplementation_type: manual_attested\n",
+			// \S matches U+00A0 but TrimSpace strips it: the inline value is
+			// empty, so the block-scalar check must not index v[0].
+			name:    "non-breaking-space inline value with a continuation line does not panic",
+			src:     head + "scf_anchor_id: \u00a0\n  IAC-06\nimplementation_type: manual_attested\n",
+			want:    head + "scf_anchor_id: \u00a0\n  IAC-06\nimplementation_type: manual_attested\n",
 			outcome: pinSkipped,
-			reason:  "no scf_anchor_id",
+			reason:  "spans several lines",
 		},
 		{
 			name:    "wrapped anchor value on an indented line is skipped",
