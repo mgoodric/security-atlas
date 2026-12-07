@@ -57,6 +57,11 @@ var ErrFinalized = errors.New("walkthrough: already finalized")
 // anti-criterion P0-3 ("no mutation after period freeze").
 var ErrPeriodFrozen = errors.New("walkthrough: audit period is frozen")
 
+// ErrTampered is returned by AddAttachment, CheckAttachable and Finalize when the stored
+// canonical_hash does not match the row's current content. They refuse
+// rather than re-hash, which would erase the evidence of tampering.
+var ErrTampered = errors.New("walkthrough: stored hash does not match content (tamper detected)")
+
 // Status enumerates the walkthrough lifecycle states. The DB CHECK
 // constraint mirrors this enum.
 type Status string
@@ -234,30 +239,11 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Walkthrough, error) {
 			}
 			return fmt.Errorf("get walkthrough: %w", err)
 		}
-		wt := walkthroughFromRow(row)
-		atts, err := q.ListWalkthroughAttachments(ctx, dbx.ListWalkthroughAttachmentsParams{
-			TenantID:      pgUUID(tenantID),
-			WalkthroughID: pgUUID(id),
-		})
-		if err != nil {
-			return fmt.Errorf("list attachments: %w", err)
-		}
-		wt.Attachments = make([]Attachment, len(atts))
-		for i, a := range atts {
-			wt.Attachments[i] = attachmentFromRow(a)
-		}
 		// AC-6 tamper detection: re-hash the current content + sorted
 		// attachment hashes, compare to the stored canonical_hash.
-		recomputed, err := computeHash(hashInputs{
-			ControlID:        wt.ControlID,
-			Narrative:        wt.Narrative,
-			Transcript:       wt.Transcript,
-			CreatedBy:        wt.CreatedBy,
-			CreatedAt:        wt.CreatedAt,
-			AttachmentHashes: sortedHashes(wt.Attachments),
-		})
+		wt, recomputed, tampered, err := checkStoredHash(ctx, q, tenantID, row)
 		if err != nil {
-			return fmt.Errorf("recompute hash: %w", err)
+			return err
 		}
 		// Copy the assembled walkthrough into the function result, then
 		// flip TamperDetected on `out` directly when the hash mismatch
@@ -267,15 +253,11 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Walkthrough, error) {
 		// through the value copy and flags the local-var write as
 		// useless.)
 		out = wt
-		if !hashEqual(recomputed, wt.CanonicalHash) && !precisionArtifact(wt, wt.CanonicalHash) {
+		if tampered {
 			out.TamperDetected = true
 			// Best-effort: log the detection. A failure here does NOT
 			// fail the Get -- the auditor still needs to see the row.
-			_ = writeLog(ctx, q, tenantID, row.ID, "tamper_detected", "system",
-				map[string]any{
-					"stored_hash":     hex.EncodeToString(wt.CanonicalHash),
-					"recomputed_hash": hex.EncodeToString(recomputed),
-				})
+			_ = logTamper(ctx, q, tenantID, row.ID, wt.CanonicalHash, recomputed)
 		}
 		return nil
 	})
@@ -302,22 +284,36 @@ func (s *Store) List(ctx context.Context) ([]Walkthrough, error) {
 }
 
 // CheckAttachable reports whether AddAttachment would accept an
-// attachment for walkthrough id right now: ErrNotFound, ErrFinalized or
-// ErrPeriodFrozen, the same as AddAttachment, or nil. The upload handler
+// attachment for walkthrough id right now: ErrNotFound, ErrFinalized,
+// ErrPeriodFrozen or ErrTampered, the same as AddAttachment, or nil. The upload handler
 // calls it before storing the blob, so a rejected attach does not leave
 // an artifact nothing references (security-atlas#1939). AddAttachment
 // repeats the checks under its own transaction; this is not a lock.
 func (s *Store) CheckAttachable(ctx context.Context, id uuid.UUID, actor string) error {
-	return s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
-		_, err := s.attachableRow(ctx, q, tenantID, id, actor)
-		return err
+	var refused error
+	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+		row, err := s.attachableRow(ctx, q, tenantID, id, actor)
+		if err != nil {
+			return err
+		}
+		// Same tamper check as AddAttachment (#3184), so a tampered draft
+		// is refused before the blob is stored. Commits so the
+		// tamper_detected row persists.
+		if err := verifyStoredHash(ctx, q, tenantID, row); err != nil {
+			return refuseTampered(err, &refused)
+		}
+		return nil
 	})
+	if err == nil {
+		err = refused
+	}
+	return err
 }
 
 // attachableRow loads walkthrough id and rejects it unless it is a draft
 // in an unfrozen period. A frozen-period rejection is audit-logged.
 func (s *Store) attachableRow(ctx context.Context, q *dbx.Queries, tenantID, id uuid.UUID, actor string) (dbx.Walkthrough, error) {
-	row, err := q.GetWalkthroughByID(ctx, dbx.GetWalkthroughByIDParams{
+	row, err := q.GetWalkthroughByIDForUpdate(ctx, dbx.GetWalkthroughByIDForUpdateParams{
 		TenantID: pgUUID(tenantID),
 		ID:       pgUUID(id),
 	})
@@ -349,7 +345,9 @@ func (s *Store) attachableRow(ctx context.Context, q *dbx.Queries, tenantID, id 
 // the canonical_hash to commit to the new attachment set. AC-2 + AC-3.
 //
 // Rejects with ErrFinalized when the walkthrough is finalized; rejects
-// with ErrPeriodFrozen when the walkthrough's audit_period is frozen.
+// with ErrPeriodFrozen when the walkthrough's audit_period is frozen;
+// rejects with ErrTampered (and logs tamper_detected) when the stored
+// hash does not match the row's content.
 func (s *Store) AddAttachment(ctx context.Context, in AttachInput) (Walkthrough, error) {
 	if in.WalkthroughID == uuid.Nil {
 		return Walkthrough{}, fmt.Errorf("walkthrough: walkthrough_id required")
@@ -369,10 +367,16 @@ func (s *Store) AddAttachment(ctx context.Context, in AttachInput) (Walkthrough,
 	}
 
 	var out Walkthrough
+	var refused error
 	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
 		row, err := s.attachableRow(ctx, q, tenantID, in.WalkthroughID, in.UploadedBy)
 		if err != nil {
 			return err
+		}
+		// Verify before writing: re-hashing a tampered row would erase
+		// the evidence (#3184).
+		if err := verifyStoredHash(ctx, q, tenantID, row); err != nil {
+			return refuseTampered(err, &refused)
 		}
 		if _, err := q.CreateWalkthroughAttachment(ctx, dbx.CreateWalkthroughAttachmentParams{
 			ID:            pgUUID(uuid.New()),
@@ -442,6 +446,9 @@ func (s *Store) AddAttachment(ctx context.Context, in AttachInput) (Walkthrough,
 		out = walkthroughFromRow(updated)
 		return nil
 	})
+	if err == nil && refused != nil {
+		return Walkthrough{}, refused
+	}
 	return out, err
 }
 
@@ -449,14 +456,17 @@ func (s *Store) AddAttachment(ctx context.Context, in AttachInput) (Walkthrough,
 // canonical_hash one final time. AC-3 (commitment time).
 //
 // Rejects with ErrFinalized when already finalized; rejects with
-// ErrPeriodFrozen when the audit_period is frozen.
+// ErrPeriodFrozen when the audit_period is frozen; rejects with
+// ErrTampered (and logs tamper_detected) when the stored hash does not
+// match the row's content.
 func (s *Store) Finalize(ctx context.Context, id uuid.UUID, actor string) (Walkthrough, error) {
 	if actor == "" {
 		return Walkthrough{}, fmt.Errorf("walkthrough: actor required")
 	}
 	var out Walkthrough
+	var refused error
 	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
-		row, err := q.GetWalkthroughByID(ctx, dbx.GetWalkthroughByIDParams{
+		row, err := q.GetWalkthroughByIDForUpdate(ctx, dbx.GetWalkthroughByIDForUpdateParams{
 			TenantID: pgUUID(tenantID),
 			ID:       pgUUID(id),
 		})
@@ -480,6 +490,11 @@ func (s *Store) Finalize(ctx context.Context, id uuid.UUID, actor string) (Walkt
 					map[string]any{"attempted_action": "walkthrough_finalized"})
 			}
 			return err
+		}
+		// Verify before writing: re-hashing a tampered row would erase
+		// the evidence (#3184).
+		if err := verifyStoredHash(ctx, q, tenantID, row); err != nil {
+			return refuseTampered(err, &refused)
 		}
 		// Recompute the hash one last time so the stored value matches
 		// the as-finalized content.
@@ -542,6 +557,9 @@ func (s *Store) Finalize(ctx context.Context, id uuid.UUID, actor string) (Walkt
 		}
 		return nil
 	})
+	if err == nil && refused != nil {
+		return Walkthrough{}, refused
+	}
 	return out, err
 }
 
@@ -584,6 +602,80 @@ func (s *Store) assertPeriodNotFrozen(ctx context.Context, q *dbx.Queries, tenan
 		return ErrPeriodFrozen
 	}
 	return nil
+}
+
+// checkStoredHash loads the row's attachments and re-hashes the current
+// content, comparing against the stored canonical_hash. A match, or a
+// #3180 precision artifact, is not tampering. It returns the assembled
+// walkthrough (with attachments), the recomputed hash and the verdict.
+// Writes nothing; the callers decide how to log (Get is best-effort,
+// the mutations fail closed).
+func checkStoredHash(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID, row dbx.Walkthrough) (wt Walkthrough, recomputed []byte, tampered bool, err error) {
+	wt = walkthroughFromRow(row)
+	atts, err := q.ListWalkthroughAttachments(ctx, dbx.ListWalkthroughAttachmentsParams{
+		TenantID:      pgUUID(tenantID),
+		WalkthroughID: row.ID,
+	})
+	if err != nil {
+		return wt, nil, false, fmt.Errorf("list attachments: %w", err)
+	}
+	wt.Attachments = make([]Attachment, len(atts))
+	for i, a := range atts {
+		wt.Attachments[i] = attachmentFromRow(a)
+	}
+	recomputed, err = computeHash(hashInputs{
+		ControlID:        wt.ControlID,
+		Narrative:        wt.Narrative,
+		Transcript:       wt.Transcript,
+		CreatedBy:        wt.CreatedBy,
+		CreatedAt:        wt.CreatedAt,
+		AttachmentHashes: sortedHashes(wt.Attachments),
+	})
+	if err != nil {
+		return wt, nil, false, fmt.Errorf("recompute hash: %w", err)
+	}
+	tampered = !hashEqual(recomputed, wt.CanonicalHash) && !precisionArtifact(wt, wt.CanonicalHash)
+	return wt, recomputed, tampered, nil
+}
+
+// logTamper writes the tamper_detected audit row.
+func logTamper(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID, id pgtype.UUID, stored, recomputed []byte) error {
+	return writeLog(ctx, q, tenantID, id, "tamper_detected", "system",
+		map[string]any{
+			"stored_hash":     hex.EncodeToString(stored),
+			"recomputed_hash": hex.EncodeToString(recomputed),
+		})
+}
+
+// verifyStoredHash is the mutation paths' gate: on a real mismatch it
+// writes the tamper_detected row and returns ErrTampered (failing
+// closed, unlike Get). The caller must commit the transaction on
+// ErrTampered so the log row persists (see refuseTampered). The row must
+// have been read with GetWalkthroughByIDForUpdate so no concurrent
+// mutation can re-stamp the hash between the row and attachment reads.
+func verifyStoredHash(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID, row dbx.Walkthrough) error {
+	wt, recomputed, tampered, err := checkStoredHash(ctx, q, tenantID, row)
+	if err != nil {
+		return err
+	}
+	if !tampered {
+		return nil
+	}
+	if err := logTamper(ctx, q, tenantID, row.ID, wt.CanonicalHash, recomputed); err != nil {
+		return err
+	}
+	return ErrTampered
+}
+
+// refuseTampered lets a mutation's transaction commit when verification
+// failed with ErrTampered (so the tamper_detected row is kept) and
+// records the error for the caller to return after the commit.
+func refuseTampered(err error, refused *error) error {
+	if errors.Is(err, ErrTampered) {
+		*refused = err
+		return nil
+	}
+	return err
 }
 
 // ----- hash -----
