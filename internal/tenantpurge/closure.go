@@ -424,7 +424,6 @@ func countNulled(ctx context.Context, tx pgx.Tx, fk ForeignKey, pks map[TableRef
 	tenantExprs := "0, NULL::text[]"
 	if tenantScoped {
 		tenantExprs = "count(c.tenant_id), array_agg(DISTINCT c.tenant_id::text ORDER BY c.tenant_id::text) FILTER (WHERE c.tenant_id IS NOT NULL)"
-	} else {
 	}
 	q := `SELECT count(*), ` + tenantExprs + ` FROM ` + fk.Child.Ident() + ` c
 		WHERE EXISTS (SELECT 1 FROM ` + fk.Parent.Ident() + ` p JOIN ` + closureTable + ` x
