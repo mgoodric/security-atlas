@@ -407,13 +407,15 @@ A workbook import without the right `--framework-slug` commits a parallel
 framework beside the bundled one, and prints a warning naming it (#3132).
 Re-import onto the right slug, then remove the stray with
 `atlas-cli catalog delete-framework <slug>` (#3147). It needs the
-`atlas_migrate` DSN (`--dsn` or `DATABASE_URL`). With no `--confirm-rows` it
-is a dry run that prints every table and row count it would remove; a delete
-restates that total:
+`atlas_migrate` DSN (`--dsn` or `DATABASE_URL`). With no `--confirm-digest` it
+is a dry run that prints every table and row count it would remove, and a
+digest of them; a delete restates that digest. The digest is the row total
+plus a hash of each table's count, so a plan whose rows moved between tables
+since the dry run is refused even when the total is unchanged:
 
 ```bash
-atlas-cli catalog delete-framework general-aicpa-tsc-2017                        # dry run: lists tables and rows
-atlas-cli catalog delete-framework general-aicpa-tsc-2017 --confirm-rows 123     # removes exactly that, in one transaction
+atlas-cli catalog delete-framework general-aicpa-tsc-2017                                         # dry run: lists tables and rows, prints the digest
+atlas-cli catalog delete-framework general-aicpa-tsc-2017 --confirm-digest 123-0123456789ab       # removes exactly that, in one transaction
 ```
 
 What goes with the framework is read from the database's foreign keys at run
@@ -422,27 +424,37 @@ their tier and remap history, its promote and revert history, and any tenant
 row that cascades from them. Each deleted row is counted, the rows are locked
 for the transaction so a concurrent write cannot add a referencer
 mid-delete, and a committed delete leaves a `tenant_data_purges` row
-(`kind = framework_delete`). Rows outside the framework that merely point at it
-(`frameworks.latest_version_id`) are set to NULL and listed.
+(`kind = framework_delete`) with the tenant rows per table and the tenants
+they belonged to (`tenant_purged`), the catalog rows (`catalog_purged`), and
+the rows that were only changed (`nulled`). Rows outside the framework that
+merely point at it are set to NULL and listed: `frameworks.latest_version_id`
+is catalog data, but a tenant's `framework_scopes.superseded_by` is a tenant
+row that is changed, so it is counted as tenant data and needs
+`--delete-tenant-data` like a deleted one. A lock another transaction holds
+for more than 5 seconds stops the command with a "busy, retry" error and
+changes nothing; run it again.
 
-It refuses, and changes nothing, when:
+It refuses, and changes nothing, when (one run names every reason that
+applies):
 
-- the slug is `scf`, or any version of the framework owns SCF anchors;
+- the slug is `scf`, or any version of the framework owns SCF anchors (checked
+  again on the locked plan, in case one was added after the first check);
 - a tenant has rows in an append-only or delete-guarded table that cascades
-  from it (an audit period, a posture target, an overlay remap proposal). No
-  flag overrides this; retire those first;
-- a tenant has an active overlay edge on one of its requirements. The dry run
-  lists it as a blocker, before any write, and no flag overrides it; retire
-  the edge first (an active edge is a live mapping, and the #2240 guard
-  refuses the delete under it);
+  from it (an audit period, a posture target, an overlay remap proposal), or
+  that would only have a reference to it cleared. No flag overrides this;
+  retire those first;
+- a tenant has an active overlay edge on one of the framework's
+  requirements. The dry run lists it as a blocker, before any write, and no
+  flag overrides it; retire the edge first (an active edge is a live mapping,
+  and the #2240 guard refuses the delete under it);
 - a tenant has rows in a deletable table that cascades from it (framework
   scopes and their applicability, CSF ratings, profiles and selections,
-  retired overlay edges, import batches and their rows, rejected rows and candidates,
-  decision scope predicates). An import batch that points at the stray only
-  through `scf_framework_version_id` is deleted with consent too. The refusal
-  names each count; pass `--delete-tenant-data` to remove them with the
-  framework;
-- `--confirm-rows` is not the total the dry run printed.
+  retired overlay edges, import batches and their rows, rejected rows and
+  candidates, decision scope predicates). An import batch that points at the
+  stray only through `scf_framework_version_id` is deleted with consent too.
+  The refusal names each count; pass `--delete-tenant-data` to remove them
+  with the framework;
+- `--confirm-digest` is not the digest the dry run printed.
 
 Do not `DELETE FROM frameworks` by hand.
 

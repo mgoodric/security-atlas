@@ -219,7 +219,7 @@ controls	12	retained: referenced by 40 retained row(s) in evidence_records
 evidence_records	40	retained: append-only ledger (ADR-0012, tombstone only)
 risks	3
 purgeable total	3
-to delete them: atlas-cli oauth unbound-rows --purge --confirm-rows 3
+to delete them: atlas-cli oauth unbound-rows --purge --confirm-digest 3-54b0e392d752
 ```
 
 `DATABASE_URL` must be the BYPASSRLS `atlas_migrate` connection; an
@@ -243,18 +243,21 @@ RLS-bound role sees none of these rows.
   references `controls` with `ON DELETE CASCADE`). In practice,
   controls with evidence stay.
 - **Not part of the confirmation.** Retained rows don't count toward
-  `--confirm-rows`.
+  `--confirm-digest`.
 
 There is no in-place reassign: tenant-scoped tables reference each
 other through `(tenant_id, id)` keys, so rows cannot be moved one
 table at a time. To keep the data, re-create it in the right tenant
 with a bound client (for controls, re-run `atlas-cli controls upload`
 with that client's credentials). Then take a database backup and
-purge, restating the purgeable total the listing printed:
+purge, restating the digest the listing printed. The digest is the
+purgeable total plus a hash of every purgeable table's row count, so a
+purge whose rows moved between tables since the listing is refused even
+when the total is the same:
 
 ```bash
 DATABASE_URL=postgres://... \
-  atlas-cli oauth unbound-rows --purge --confirm-rows 3
+  atlas-cli oauth unbound-rows --purge --confirm-digest 3-54b0e392d752
 purged	risks	3
 kept	controls	12	retained: referenced by 40 retained row(s) in evidence_records
 kept	evidence_records	40	retained: append-only ledger (ADR-0012, tombstone only)

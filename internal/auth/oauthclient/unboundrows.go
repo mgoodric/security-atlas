@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mgoodric/security-atlas/internal/tenantpurge"
 )
@@ -46,10 +45,6 @@ import (
 // operator re-creates the data under a bound client and then purges; see
 // docs-site/docs/migration/oauth.md.
 
-// pgErrForeignKeyViolation is the SQLSTATE a DELETE raises while a row in
-// another table still references the deleted row.
-const pgErrForeignKeyViolation = "23503"
-
 // The ledger and retention vocabulary lives in internal/tenantpurge (ADR
 // 0032), shared with the framework delete (#3147).
 const (
@@ -86,8 +81,24 @@ type foreignKey struct {
 // all-zeros tenant, with the row count and, for a table a purge keeps, why.
 // Tables with no such rows are left out. It only reads.
 func ListUnboundRows(ctx context.Context, tx pgx.Tx) ([]UnboundTableCount, error) {
+	if err := tenantpurge.SetLockTimeout(ctx, tx); err != nil {
+		return nil, fmt.Errorf("oauthclient: %w", err)
+	}
 	counts, _, err := listUnbound(ctx, tx)
-	return counts, err
+	return counts, tenantpurge.MapBusy(err)
+}
+
+// PurgeDigest is the confirmation token for a purge of counts: the purgeable
+// total plus a hash of each purgeable table's row count. PurgeUnboundRows
+// takes it as its confirmation, and ListUnboundRows' caller prints it.
+func PurgeDigest(counts []UnboundTableCount) string {
+	var purgeable []tenantpurge.Count
+	for _, c := range counts {
+		if c.Retained == "" {
+			purgeable = append(purgeable, c)
+		}
+	}
+	return tenantpurge.CountsDigest(PurgeableRows(counts), purgeable)
 }
 
 // SelfRetainedTables returns the display names of the tenant-scoped tables a
@@ -115,27 +126,37 @@ func PurgeableRows(counts []UnboundTableCount) int64 { return tenantpurge.Purgea
 // not retained, records the purge in tenant_data_purges, and returns what
 // it deleted and kept, per table.
 //
-// confirmRows must equal PurgeableRows of a ListUnboundRows in the same
+// confirm must equal PurgeDigest of a ListUnboundRows in the same
 // transaction; otherwise nothing is deleted and the error wraps
 // ErrPurgeNotConfirmed. That makes the operator restate what they looked
-// at, and refuses a purge whose rows changed since. Run it in a
-// REPEATABLE READ transaction so the listing and the purge see one
-// snapshot.
+// at, and refuses a purge whose rows changed since, in total or in how they
+// split across tables. Run it in a REPEATABLE READ transaction so the
+// listing and the purge see one snapshot.
 //
 // Tables are deleted in name order, each under a savepoint. A table whose
 // delete trips a foreign key is retried on the next pass, after its
 // children are gone; a purge that stops making progress fails. A purge that
-// would change a retained table's all-zeros rows fails. On failure the
-// caller should roll the transaction back.
-func PurgeUnboundRows(ctx context.Context, tx pgx.Tx, confirmRows int64, osUser string) (PurgeResult, error) {
+// would change a retained table's all-zeros rows fails. Locks are waited for
+// at most tenantpurge.LockTimeout, past which the error wraps
+// tenantpurge.ErrBusy. On failure the caller should roll the transaction
+// back.
+func PurgeUnboundRows(ctx context.Context, tx pgx.Tx, confirm string, osUser string) (PurgeResult, error) {
+	res, err := purgeUnboundRows(ctx, tx, confirm, osUser)
+	return res, tenantpurge.MapBusy(err)
+}
+
+func purgeUnboundRows(ctx context.Context, tx pgx.Tx, confirm string, osUser string) (PurgeResult, error) {
+	if err := tenantpurge.SetLockTimeout(ctx, tx); err != nil {
+		return PurgeResult{}, fmt.Errorf("oauthclient: %w", err)
+	}
 	before, refs, err := listUnbound(ctx, tx)
 	if err != nil {
 		return PurgeResult{}, err
 	}
 	total := PurgeableRows(before)
-	if total != confirmRows {
-		return PurgeResult{}, fmt.Errorf("%w: %d purgeable row(s) in the all-zeros tenant, %d confirmed",
-			ErrPurgeNotConfirmed, total, confirmRows)
+	if digest := PurgeDigest(before); digest != confirm {
+		return PurgeResult{}, fmt.Errorf("%w: the purge's digest is %s (%d purgeable row(s) in the all-zeros tenant), %q confirmed",
+			ErrPurgeNotConfirmed, digest, total, confirm)
 	}
 	// With nothing to delete there is no cascade to guard against, so the
 	// ledgers are not counted.
@@ -354,23 +375,11 @@ func countUnbound(ctx context.Context, tx pgx.Tx, table tableRef) (int64, error)
 // returns false, with the savepoint rolled back, when a foreign key still
 // references them.
 func deleteUnbound(ctx context.Context, tx pgx.Tx, table tableRef) (bool, error) {
-	sp, err := tx.Begin(ctx)
+	ok, err := tenantpurge.TryDelete(ctx, tx, "DELETE FROM "+table.Ident()+" WHERE tenant_id = $1", uuid.Nil)
 	if err != nil {
-		return false, fmt.Errorf("oauthclient: savepoint for %s: %w", table, err)
-	}
-	q := "DELETE FROM " + table.Ident() + " WHERE tenant_id = $1"
-	if _, err := sp.Exec(ctx, q, uuid.Nil); err != nil {
-		_ = sp.Rollback(ctx)
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == pgErrForeignKeyViolation {
-			return false, nil
-		}
 		return false, fmt.Errorf("oauthclient: delete all-zeros rows in %s: %w", table, err)
 	}
-	if err := sp.Commit(ctx); err != nil {
-		return false, fmt.Errorf("oauthclient: release savepoint for %s: %w", table, err)
-	}
-	return true, nil
+	return ok, nil
 }
 
 // The tenantpurge calls below return their own "tenantpurge: " errors; the
