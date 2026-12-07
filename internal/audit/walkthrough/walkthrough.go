@@ -162,7 +162,10 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Walkthrough, error)
 		return Walkthrough{}, fmt.Errorf("walkthrough: control_id must be non-zero")
 	}
 
-	now := s.clock().UTC()
+	// Truncate to microseconds: the hash covers created_at, and Postgres stores
+	// timestamptz at microsecond precision, so a nanosecond clock reading would
+	// hash differently from the value Get reads back (#3180).
+	now := s.clock().UTC().Truncate(time.Microsecond)
 	var out Walkthrough
 	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
 		if err := s.assertPeriodNotFrozen(ctx, q, tenantID, in.AuditPeriodID); err != nil {

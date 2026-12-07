@@ -18,7 +18,9 @@ package walkthrough_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -520,9 +522,24 @@ func TestRLS_TenantBoundaryEnforced(t *testing.T) {
 	}
 }
 
-// #3180: a walkthrough hashed over a nanosecond created_at (Linux clock,
-// before Create truncated) and stored at microseconds reads as clean, with
-// no tamper_detected row; a real content change still reads as tampered.
+// legacyHash replicates the canonical hash a pre-#3178 Create stamped: over
+// the nanosecond created_at, no attachments (computeHash is unexported).
+func legacyHash(controlID uuid.UUID, narrative, createdBy string, createdAt time.Time) []byte {
+	buf, _ := json.Marshal(struct {
+		ControlID        string   `json:"control_id"`
+		Narrative        string   `json:"narrative"`
+		Transcript       string   `json:"transcript"`
+		CreatedBy        string   `json:"created_by"`
+		CreatedAt        string   `json:"created_at"`
+		AttachmentHashes []string `json:"attachment_hashes"`
+	}{controlID.String(), narrative, "", createdBy, createdAt.UTC().Format(time.RFC3339Nano), nil})
+	sum := sha256.Sum256(buf)
+	return sum[:]
+}
+
+// #3180: a row created before Create truncated, hashed over a nanosecond
+// created_at and stored at microseconds, reads as clean with no
+// tamper_detected row; a real content change still reads as tampered.
 func TestGet_NanosecondCreatedAtIsNotTamper(t *testing.T) {
 	// 345 and 678 ns remainders: below and above 500, so the test fails if
 	// the column ever rounds instead of truncating.
@@ -546,6 +563,12 @@ func nanosecondNotTamper(t *testing.T, nsec int) {
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
+	}
+	// Make it a legacy row: stamp the hash Create used to produce.
+	if _, err := admin.Exec(context.Background(), `
+		UPDATE walkthroughs SET canonical_hash = $3 WHERE tenant_id = $1 AND id = $2
+	`, tenant, w.ID, legacyHash(ctrlID, "ns narrative", "key_test_3180", nsClock)); err != nil {
+		t.Fatalf("seed legacy hash: %v", err)
 	}
 	got, err := store.Get(ctx, w.ID)
 	if err != nil {
@@ -575,5 +598,38 @@ func nanosecondNotTamper(t *testing.T, nsec int) {
 	}
 	if !got.TamperDetected {
 		t.Fatalf("content change must still read as tampered")
+	}
+}
+
+// #3180: Create hashes created_at, and Postgres stores timestamptz at
+// microsecond precision. A clock with sub-microsecond digits (any Linux
+// time.Now) made Get recompute a different hash from the stored value and
+// report a fresh walkthrough as tampered. No attachment is added, so Get's
+// recompute is the first comparison against the Create-time hash.
+func TestCreate_SubMicrosecondClockIsNotTamper(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, admin)
+	ctrlID := seedControl(t, admin, tenant)
+
+	store := walkthrough.NewStore(walkthrough.Config{
+		Pool:  app,
+		Clock: func() time.Time { return time.Date(2026, 12, 6, 12, 0, 0, 123456789, time.UTC) },
+	})
+	ctx := dbtest.WithTenantCtx(t, tenant)
+
+	w, err := store.Create(ctx, walkthrough.CreateInput{ControlID: ctrlID, Narrative: "ns clock", CreatedBy: "tester"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	got, err := store.Get(ctx, w.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.TamperDetected {
+		t.Fatalf("fresh walkthrough reads as tampered: created_at %s", got.CreatedAt.Format(time.RFC3339Nano))
+	}
+	if want := time.Date(2026, 12, 6, 12, 0, 0, 123456000, time.UTC); !got.CreatedAt.Equal(want) {
+		t.Fatalf("created_at = %s, want truncation to %s", got.CreatedAt.Format(time.RFC3339Nano), want.Format(time.RFC3339Nano))
 	}
 }
