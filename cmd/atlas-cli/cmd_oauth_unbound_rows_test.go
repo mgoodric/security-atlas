@@ -20,15 +20,14 @@ func TestValidateUnboundRowsFlags(t *testing.T) {
 		name       string
 		purge      bool
 		confirmSet bool
-		confirm    int64
+		confirm    string
 		wantErr    string
 	}{
 		{name: "list only", wantErr: ""},
-		{name: "purge with confirmation", purge: true, confirmSet: true, confirm: 3},
-		{name: "purge without confirmation refused", purge: true, wantErr: "--purge requires --confirm-rows"},
-		{name: "confirmation without purge refused", confirmSet: true, confirm: 3, wantErr: "only applies with --purge"},
-		{name: "zero confirmation refused", purge: true, confirmSet: true, confirm: 0, wantErr: "positive"},
-		{name: "negative confirmation refused", purge: true, confirmSet: true, confirm: -1, wantErr: "positive"},
+		{name: "purge with confirmation", purge: true, confirmSet: true, confirm: "3-0123456789ab"},
+		{name: "purge without confirmation refused", purge: true, wantErr: "--purge requires --confirm-digest"},
+		{name: "confirmation without purge refused", confirmSet: true, confirm: "3-0123456789ab", wantErr: "only applies with --purge"},
+		{name: "empty confirmation refused", purge: true, confirmSet: true, confirm: "", wantErr: "must be the digest"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -69,7 +68,7 @@ func TestWriteUnboundListing(t *testing.T) {
 	want := "controls\t2\n" +
 		"evidence_records\t5\tretained: append-only ledger (ADR-0012, tombstone only)\n" +
 		"risks\t1\n" +
-		"purgeable total\t3\nto delete them: atlas-cli oauth unbound-rows --purge --confirm-rows 3\n"
+		"purgeable total\t3\nto delete them: atlas-cli oauth unbound-rows --purge --confirm-digest " + oauthclient.PurgeDigest(counts) + "\n"
 	if got := out.String(); got != want {
 		t.Errorf("listing = %q, want %q", got, want)
 	}
@@ -110,7 +109,7 @@ func TestUnboundRowsCmd_RefusesPurgeWithoutConfirmBeforeDB(t *testing.T) {
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 	err := cmd.Execute()
-	if err == nil || !strings.Contains(err.Error(), "--confirm-rows") {
-		t.Fatalf("err = %v, want the --confirm-rows refusal (before DATABASE_URL is checked)", err)
+	if err == nil || !strings.Contains(err.Error(), "--confirm-digest") {
+		t.Fatalf("err = %v, want the --confirm-digest refusal (before DATABASE_URL is checked)", err)
 	}
 }

@@ -28,7 +28,7 @@ func TestDeleteFramework_RefusesBeforeTheDatabase(t *testing.T) {
 		"scf":  "control spine",
 		" scf": "control spine",
 	} {
-		_, err := DeleteFramework(context.Background(), failBeginner{t}, slug, DeleteOptions{Execute: true, ConfirmRows: 1})
+		_, err := DeleteFramework(context.Background(), failBeginner{t}, slug, DeleteOptions{Execute: true, ConfirmDigest: "1-0123456789ab"})
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("DeleteFramework(%q): err = %v, want it to contain %q", slug, err, want)
 		}

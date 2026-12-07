@@ -8,6 +8,7 @@ package soc2import_test
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -192,9 +193,13 @@ func planTable(p frameworkversion.DeletePlan, table string) (rows, tenantRows in
 	return 0, 0, false
 }
 
-func deleteAll(ctx context.Context, pool *pgxpool.Pool, confirm int64) (frameworkversion.DeletePlan, error) {
+// anyDigest is a confirmation that matches no plan, for a refusal that must
+// come before the confirmation is read.
+const anyDigest = "0-000000000000"
+
+func deleteAll(ctx context.Context, pool *pgxpool.Pool, confirm string) (frameworkversion.DeletePlan, error) {
 	return frameworkversion.DeleteFramework(ctx, pool, safetySlug, frameworkversion.DeleteOptions{
-		Execute: true, ConfirmRows: confirm, DeleteTenantData: true, OSUser: "test",
+		Execute: true, ConfirmDigest: confirm, DeleteTenantData: true, OSUser: "test",
 	})
 }
 
@@ -217,14 +222,14 @@ func TestDeleteFramework_DryRunThenConfirmedDelete(t *testing.T) {
 		t.Fatal("a dry run removed the framework")
 	}
 
-	if _, err := deleteAll(ctx, pool, plan.Plan.Total()+1); !errors.Is(err, frameworkversion.ErrDeleteNotConfirmed) {
+	if _, err := deleteAll(ctx, pool, plan.Digest+"x"); !errors.Is(err, frameworkversion.ErrDeleteNotConfirmed) {
 		t.Fatalf("wrong confirmation: err = %v, want ErrDeleteNotConfirmed", err)
 	}
 	if frameworkCount(t, pool) != 1 {
 		t.Fatal("an unconfirmed delete removed the framework")
 	}
 
-	done, err := deleteAll(ctx, pool, plan.Plan.Total())
+	done, err := deleteAll(ctx, pool, plan.Digest)
 	if err != nil || !done.Deleted {
 		t.Fatalf("delete: plan %+v, err %v", done, err)
 	}
@@ -261,7 +266,7 @@ func TestDeleteFramework_RefusesAFrameworkOwningSCFAnchors(t *testing.T) {
 		WHERE f.slug = $1 AND f.tenant_id IS NULL`, safetySlug, uuid.NewString()); err != nil {
 		t.Fatalf("seed anchor: %v", err)
 	}
-	if _, err := deleteAll(ctx, pool, 1); err == nil || !strings.Contains(err.Error(), "owns 1 SCF anchors") {
+	if _, err := deleteAll(ctx, pool, anyDigest); err == nil || !strings.Contains(err.Error(), "owns 1 SCF anchors") {
 		t.Fatalf("err = %v, want the SCF-anchor refusal", err)
 	}
 	if frameworkCount(t, pool) != 1 {
@@ -360,10 +365,28 @@ func TestDeleteFramework_PlanCoversEveryReferencer(t *testing.T) {
 			t.Errorf("plan: %s rows = %d (listed %v), want exactly %d; plan: %+v", table, rows, ok, want, plan.Plan.Tables)
 		}
 	}
+	// Which of them refuse the delete. This pins the classification the
+	// database makes today, so a table that turns into a ledger (or stops
+	// being one) shows up here instead of in an operator's refusal.
+	var blockers []string
+	for _, b := range plan.Plan.Blockers() {
+		blockers = append(blockers, b.Table)
+	}
+	sort.Strings(blockers)
+	if got := strings.Join(blockers, ","); got != wantRefereeBlockers {
+		t.Errorf("blocker tables = %s, want %s", got, wantRefereeBlockers)
+	}
+	if err == nil {
+		t.Error("the dry run did not refuse, though the plan has blockers")
+	}
 	if frameworkCount(t, pool) != 1 {
 		t.Fatal("a dry run removed the framework")
 	}
 }
+
+// wantRefereeBlockers is the tables, among those TestDeleteFramework_PlanCoversEveryReferencer
+// seeds, whose tenant rows the delete refuses to touch.
+const wantRefereeBlockers = "framework_posture_targets,scf_overlay_remap_proposals"
 
 // A tenant audit period (a frozen period's delete guard refuses every role)
 // blocks the delete however the caller consents.
@@ -374,7 +397,7 @@ func TestDeleteFramework_AuditPeriodBlocksEvenWithConsent(t *testing.T) {
 	periodID := uuid.NewString()
 	mustExec(t, pool, `INSERT INTO audit_periods (id, tenant_id, name, framework_version_id, period_start, period_end, created_by) VALUES ($1, $2, 'p', $3, '2025-01-01', '2025-12-31', 'test')`, periodID, ids.tenant, ids.versionID)
 
-	plan, err := deleteAll(ctx, pool, 1)
+	plan, err := deleteAll(ctx, pool, anyDigest)
 	if err == nil || !strings.Contains(err.Error(), "audit_periods") || !strings.Contains(err.Error(), "never deleted from") {
 		t.Fatalf("err = %v, want an audit_periods refusal", err)
 	}
@@ -404,7 +427,7 @@ func TestDeleteFramework_TenantRowsNeedConsent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dry run with consent: %v", err)
 	}
-	done, err := deleteAll(ctx, pool, plan.Plan.Total())
+	done, err := deleteAll(ctx, pool, plan.Digest)
 	if err != nil || !done.Deleted {
 		t.Fatalf("delete: plan %+v, err %v", done, err)
 	}
@@ -421,7 +444,7 @@ func TestDeleteFramework_LedgerTenantRowBlocksEvenWithConsent(t *testing.T) {
 	ctx := context.Background()
 	ids := seedStray(t, pool)
 	mustExec(t, pool, `INSERT INTO framework_posture_targets (tenant_id, framework_version_id, target_value, warning_threshold, critical_threshold, direction, updated_by) VALUES ($1, $2, 90, 80, 70, 'higher_is_better', 'test')`, ids.tenant, ids.versionID)
-	_, err := deleteAll(ctx, pool, 1)
+	_, err := deleteAll(ctx, pool, anyDigest)
 	if err == nil || !strings.Contains(err.Error(), "framework_posture_targets: 1") || !strings.Contains(err.Error(), "never deleted from") {
 		t.Fatalf("err = %v, want a framework_posture_targets refusal", err)
 	}
@@ -506,8 +529,8 @@ func TestDeleteFramework_ActiveOverlayEdgeBlocks(t *testing.T) {
 	if dry.ActiveOverlayEdges != 1 {
 		t.Fatalf("ActiveOverlayEdges = %d, want 1", dry.ActiveOverlayEdges)
 	}
-	plan, err := deleteAll(ctx, pool, 1)
-	if err == nil || errors.Is(err, frameworkversion.ErrDeleteNotConfirmed) || strings.Contains(err.Error(), "SQLSTATE") {
+	plan, err := deleteAll(ctx, pool, anyDigest)
+	if err == nil || errors.Is(err, frameworkversion.ErrDeleteNotConfirmed) || strings.Contains(err.Error(), "SQLSTATE") || !strings.Contains(err.Error(), "active tenant overlay edge") {
 		t.Fatalf("execute: err = %v, want the blocker, refused before any write (plan %+v)", err, plan.Plan.Tables)
 	}
 	if frameworkCount(t, pool) != 1 {
@@ -535,7 +558,7 @@ func TestDeleteFramework_RetiredOverlayEdgeIsDeletedWithConsent(t *testing.T) {
 	if rows, tenantRows, ok := planTable(plan, "fw_to_scf_overlay_edges"); !ok || rows != 1 || tenantRows != 1 {
 		t.Fatalf("plan: overlay edges rows=%d tenant=%d listed=%v; plan %+v", rows, tenantRows, ok, plan.Plan.Tables)
 	}
-	done, err := deleteAll(ctx, pool, plan.Plan.Total())
+	done, err := deleteAll(ctx, pool, plan.Digest)
 	if err != nil || !done.Deleted {
 		t.Fatalf("delete: plan %+v, err %v", done, err)
 	}
