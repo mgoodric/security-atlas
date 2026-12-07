@@ -15,6 +15,9 @@ import (
 	"github.com/google/uuid"
 )
 
+// NOTE: integration_test.go's legacyHash duplicates computeHash's wire shape
+// (#3180). Change computeHash and update that copy too.
+
 // fixedTime returns a stable wall-clock used across the hash tests so the
 // expected-bytes assertions can be hard-coded.
 func fixedTime() time.Time {
