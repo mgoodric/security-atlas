@@ -78,7 +78,7 @@ func pinSCFRelease(src []byte, label string) (out []byte, outcome pinOutcome, re
 	// inside it.
 	// anchorLineRE guarantees a ':' then a value after the key name.
 	rest := bytes.TrimSpace(lines[idx][len("scf_anchor_id"):])
-	if v := bytes.TrimSpace(rest[1:]); v[0] == '|' || v[0] == '>' {
+	if v := bytes.TrimSpace(rest[1:]); len(v) > 0 && (v[0] == '|' || v[0] == '>') {
 		return src, pinSkipped, "scf_anchor_id is a block scalar; edit by hand", nil
 	}
 	// A value continued on indented lines (wrapped flow value) would be split

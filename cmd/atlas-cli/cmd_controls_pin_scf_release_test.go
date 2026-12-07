@@ -90,6 +90,27 @@ func TestPinSCFRelease(t *testing.T) {
 			reason:  "block scalar",
 		},
 		{
+			name:    "tagged block scalar reaches the re-parse backstop and is skipped",
+			src:     head + "scf_anchor_id: !!str >-\n  # IAC-06\nimplementation_type: manual_attested\n",
+			want:    head + "scf_anchor_id: !!str >-\n  # IAC-06\nimplementation_type: manual_attested\n",
+			outcome: pinSkipped,
+			reason:  "did not parse back",
+		},
+		{
+			name:    "anchored block scalar reaches the re-parse backstop and is skipped",
+			src:     head + "scf_anchor_id: &a >-\n  # IAC-06\nimplementation_type: manual_attested\n",
+			want:    head + "scf_anchor_id: &a >-\n  # IAC-06\nimplementation_type: manual_attested\n",
+			outcome: pinSkipped,
+			reason:  "did not parse back",
+		},
+		{
+			name:    "non-breaking-space anchor value does not panic",
+			src:     head + "scf_anchor_id:  \nimplementation_type: manual_attested\n",
+			want:    head + "scf_anchor_id:  \nimplementation_type: manual_attested\n",
+			outcome: pinSkipped,
+			reason:  "no scf_anchor_id",
+		},
+		{
 			name:    "wrapped anchor value on an indented line is skipped",
 			src:     head + "scf_anchor_id: IAC-06\n  continued\n",
 			want:    head + "scf_anchor_id: IAC-06\n  continued\n",
