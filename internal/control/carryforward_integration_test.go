@@ -97,6 +97,16 @@ func cfMovable(t *testing.T, admin *pgxpool.Pool, tenant string, id uuid.UUID) i
 	return total
 }
 
+// cfAuditRows counts the rows a carry-forward writes into the three
+// per-record audit tables (#3179) for this tenant.
+func cfAuditRows(t *testing.T, admin *pgxpool.Pool, tenant string) (risk, owner, exception int) {
+	t.Helper()
+	risk = cfCount(t, admin, `SELECT count(*) FROM risk_audit_log WHERE tenant_id=$1 AND action_type IN ('control_linked','control_unlinked')`, tenant)
+	owner = cfCount(t, admin, `SELECT count(*) FROM control_owner_assignment_audit_log WHERE tenant_id=$1`, tenant)
+	exception = cfCount(t, admin, `SELECT count(*) FROM exception_audit_log WHERE tenant_id=$1 AND action=$2`, tenant, control.ActionExceptionCarriedForward)
+	return risk, owner, exception
+}
+
 func cfMoved(res control.CarryForwardResult) (moved int64) {
 	for _, tb := range res.Tables {
 		moved += tb.Moved
@@ -189,7 +199,7 @@ func TestCarryForward(t *testing.T) {
 	}
 
 	// The active version has no successor.
-	if _, err := store.CarryForward(ctx, v1.ControlID, "tester", false); !errors.Is(err, control.ErrNoSuccessor) {
+	if _, err := store.CarryForward(ctx, v1.ControlID, "tester", uuid.Nil, false); !errors.Is(err, control.ErrNoSuccessor) {
 		t.Fatalf("active control: err = %v, want ErrNoSuccessor", err)
 	}
 
@@ -217,7 +227,7 @@ func TestCarryForward(t *testing.T) {
 	evidenceBefore := cfCount(t, admin, `SELECT count(*) FROM evidence_records WHERE tenant_id=$1 AND control_id=$2`, tenant, v1.ControlID)
 
 	// Tenant B cannot carry tenant A's control forward, and nothing changes.
-	if _, err := store.CarryForward(ctxB, v1.ControlID, "tester", false); !errors.Is(err, control.ErrControlNotFound) {
+	if _, err := store.CarryForward(ctxB, v1.ControlID, "tester", uuid.Nil, false); !errors.Is(err, control.ErrControlNotFound) {
 		t.Fatalf("cross-tenant: err = %v, want ErrControlNotFound", err)
 	}
 	if got := cfMovable(t, admin, tenant, v1.ControlID); got != 10 {
@@ -225,7 +235,7 @@ func TestCarryForward(t *testing.T) {
 	}
 
 	// Dry run: exact counts, no write, no audit row.
-	dry, err := store.CarryForward(ctx, v1.ControlID, "tester", true)
+	dry, err := store.CarryForward(ctx, v1.ControlID, "tester", uuid.Nil, true)
 	if err != nil {
 		t.Fatalf("dry run: %v", err)
 	}
@@ -238,12 +248,15 @@ func TestCarryForward(t *testing.T) {
 	if n := cfCount(t, admin, `SELECT count(*) FROM control_carry_forward_audit_log WHERE tenant_id=$1`, tenant); n != 0 {
 		t.Fatalf("dry run wrote %d audit rows", n)
 	}
+	if r, o, e := cfAuditRows(t, admin, tenant); r+o+e != 0 {
+		t.Fatalf("dry run left per-record audit rows: risk=%d owner=%d exception=%d", r, o, e)
+	}
 
 	// Real run. 10 movable rows on v1 (two risk links: one from
 	// seedControlLinks, one on links.riskID). The owner and the risk link on
 	// links.riskID collide with the successor's and stay; the other 7 move,
 	// the incident link as a copy.
-	res, err := store.CarryForward(ctx, v1.ControlID, "tester", false)
+	res, err := store.CarryForward(ctx, v1.ControlID, "tester", uuid.Nil, false)
 	if err != nil {
 		t.Fatalf("carry forward: %v", err)
 	}
@@ -307,6 +320,31 @@ func TestCarryForward(t *testing.T) {
 		}
 	}
 
+	// Per-record audit rows (#3179): the one risk link that moved wrote a
+	// control_unlinked on v1 and a control_linked on v3; the link that
+	// collided with the successor's wrote nothing. The one exception that
+	// moved wrote one row carrying its state. The owner collided, so no
+	// owner row.
+	if r, o, e := cfAuditRows(t, admin, tenant); r != 2 || o != 0 || e != 1 {
+		t.Fatalf("per-record audit rows: risk=%d owner=%d exception=%d, want 2, 0, 1", r, o, e)
+	}
+	if n := cfCount(t, admin, `SELECT count(*) FROM risk_audit_log WHERE tenant_id=$1 AND actor='tester'
+		AND action_type='control_unlinked' AND before_state->>'control_id'=$2 AND after_state->'control_id' = 'null'::jsonb`,
+		tenant, v1.ControlID.String()); n != 1 {
+		t.Fatalf("control_unlinked rows on v1: %d, want 1", n)
+	}
+	if n := cfCount(t, admin, `SELECT count(*) FROM risk_audit_log WHERE tenant_id=$1 AND actor='tester'
+		AND action_type='control_linked' AND after_state->>'control_id'=$2 AND before_state->'control_id' = 'null'::jsonb`,
+		tenant, v3.ControlID.String()); n != 1 {
+		t.Fatalf("control_linked rows on v3: %d, want 1", n)
+	}
+	if n := cfCount(t, admin, `SELECT count(*) FROM exception_audit_log l JOIN exceptions x ON x.tenant_id=l.tenant_id AND x.id=l.exception_id
+		WHERE l.tenant_id=$1 AND l.action=$2 AND l.actor='tester' AND x.control_id=$3
+		  AND l.from_state=x.status AND l.to_state=x.status AND l.reason LIKE '%' || $4 || '%' || $3::text || '%'`,
+		tenant, control.ActionExceptionCarriedForward, v3.ControlID, v1.ControlID.String()); n != 1 {
+		t.Fatalf("exception audit rows: %d, want 1 naming v1 -> v3 at the exception's state", n)
+	}
+
 	// One audit row for the real run, naming both ids and the counts.
 	if n := cfCount(t, admin, `SELECT count(*) FROM control_carry_forward_audit_log
 		WHERE tenant_id=$1 AND old_control_id=$2 AND new_control_id=$3 AND counts->'exceptions'->>'moved' = '1'`,
@@ -315,7 +353,7 @@ func TestCarryForward(t *testing.T) {
 	}
 
 	// Second call moves nothing.
-	again, err := store.CarryForward(ctx, v1.ControlID, "tester", false)
+	again, err := store.CarryForward(ctx, v1.ControlID, "tester", uuid.Nil, false)
 	if err != nil {
 		t.Fatalf("second carry forward: %v", err)
 	}
@@ -324,6 +362,82 @@ func TestCarryForward(t *testing.T) {
 	}
 	if got := cfMovable(t, admin, tenant, v1.ControlID); got != 4 {
 		t.Fatalf("rows on v1 after the second call = %d, want 4", got)
+	}
+	if r, o, e := cfAuditRows(t, admin, tenant); r != 2 || o != 0 || e != 1 {
+		t.Fatalf("second call wrote per-record audit rows: risk=%d owner=%d exception=%d, want 2, 0, 1", r, o, e)
+	}
+}
+
+// TestCarryForwardOwnerAudit (#3179): an owner assignment that moves writes
+// one control_owner_assignment_audit_log row on the successor, attributed to
+// the calling user. A caller that is not a user is refused before anything
+// moves, because the ledger records a users.id.
+func TestCarryForwardOwnerAudit(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	seeded, code := seedSCFAnchor(t, admin, "IAC-3179", "IAC")
+	code += "@" + releaseOfAnchor(t, admin, seeded)
+	tenant := dbtest.SeedTenant(t, admin,
+		"control_owner_assignments", "control_manifest_revisions", "controls",
+	)
+	store := control.NewStore(app)
+	ctx := dbtest.WithTenantCtx(t, tenant)
+
+	upload := func(title string) control.UploadResult {
+		t.Helper()
+		b, err := control.FinalizeBundleForHTTP(manifestWith("carry-owner", code, title, "Carry owner."))
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		res, err := store.Upload(ctx, b, "key_admin")
+		if err != nil {
+			t.Fatalf("upload: %v", err)
+		}
+		return res
+	}
+	v1 := upload("Owner v1")
+	owner := uuid.New()
+	if _, err := admin.Exec(context.Background(),
+		`INSERT INTO control_owner_assignments (tenant_id, control_id, owner_user_id, assigned_by) VALUES ($1, $2, $3, $4)`,
+		tenant, v1.ControlID, owner, uuid.New()); err != nil {
+		t.Fatalf("seed owner: %v", err)
+	}
+	v2 := upload("Owner v2")
+
+	// A non-user caller is refused; nothing moves and nothing is written.
+	if _, err := store.CarryForward(ctx, v1.ControlID, "key_admin", uuid.Nil, false); !errors.Is(err, control.ErrActorNotUser) {
+		t.Fatalf("machine caller: err = %v, want ErrActorNotUser", err)
+	}
+	if n := cfCount(t, admin, `SELECT count(*) FROM control_owner_assignments WHERE tenant_id=$1 AND control_id=$2`, tenant, v1.ControlID); n != 1 {
+		t.Fatalf("owner left v1 on a refused call: %d rows on v1, want 1", n)
+	}
+	if _, o, _ := cfAuditRows(t, admin, tenant); o != 0 {
+		t.Fatalf("refused call wrote %d owner audit rows", o)
+	}
+
+	// A dry run needs no user: a machine credential can preview the counts.
+	dry, err := store.CarryForward(ctx, v1.ControlID, "key_admin", uuid.Nil, true)
+	if err != nil {
+		t.Fatalf("machine dry run: %v", err)
+	}
+	if cfMoved(dry) != 1 {
+		t.Fatalf("machine dry run moved %d, want the owner row counted: %+v", cfMoved(dry), dry.Tables)
+	}
+	if _, o, _ := cfAuditRows(t, admin, tenant); o != 0 {
+		t.Fatalf("dry run wrote %d owner audit rows", o)
+	}
+
+	actor := uuid.New()
+	if _, err := store.CarryForward(ctx, v1.ControlID, actor.String(), actor, false); err != nil {
+		t.Fatalf("carry forward: %v", err)
+	}
+	if n := cfCount(t, admin, `SELECT count(*) FROM control_owner_assignment_audit_log
+		WHERE tenant_id=$1 AND actor_user_id=$2 AND owner_user_id=$3 AND control_ids = ARRAY[$4]::uuid[] AND NOT is_bulk`,
+		tenant, actor, owner, v2.ControlID); n != 1 {
+		t.Fatalf("owner audit rows for the successor: %d, want 1", n)
+	}
+	if _, o, _ := cfAuditRows(t, admin, tenant); o != 1 {
+		t.Fatalf("owner audit rows = %d, want 1", o)
 	}
 }
 

@@ -90,6 +90,9 @@ const (
 	KindModuleAccess Kind = "module_access"
 	// KindVendor is vendor_audit_log (#2450): a vendor's owner changes.
 	KindVendor Kind = "vendor"
+	// KindControlCarryForward is control_carry_forward_audit_log (#3179):
+	// a superseded control's links carried to its successor.
+	KindControlCarryForward Kind = "control_carry_forward"
 )
 
 // SubjectModule constants (slice 180). The module identifier tagged onto
@@ -126,6 +129,7 @@ var AllKinds = []Kind{
 	KindPostureTarget,
 	KindModuleAccess,
 	KindVendor,
+	KindControlCarryForward,
 }
 
 // IsCanonical reports whether k is one of the canonical kinds in [AllKinds].

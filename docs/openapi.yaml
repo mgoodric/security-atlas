@@ -2935,7 +2935,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/controls/{id}/carry-forward:
     post:
-      summary: "POST /v1/controls/{id}/carry-forward — re-point a superseded control's owner, exception, risk, decision, action-plan, change, incident and personnel-checklist links to its successor in one transaction, with per-table counts; ?dry_run=true reports the counts without writing; idempotent; 409 when the control has no successor, 404 for another tenant's control (tenant admin; #3161)"
+      summary: "POST /v1/controls/{id}/carry-forward — re-point a superseded control's owner, exception, risk, decision, action-plan, change, incident and personnel-checklist links to its successor in one transaction, with per-table counts; ?dry_run=true reports the counts without writing; idempotent; 409 when the control has no successor, 404 for another tenant's control, 403 when a real run would move an owner assignment and the caller is not a user (an unbound key, an oauth client or the bootstrap admin; a dry run is not refused); writes per-record audit rows for the risk links, exceptions and owner it moves (tenant admin; #3161, #3179)"
       tags: [controls]
       operationId: post-v1-controls-id-carry-forward
       security:

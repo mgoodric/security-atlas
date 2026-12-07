@@ -38,6 +38,8 @@ var coreKinds = map[unifiedlog.Kind]string{
 	unifiedlog.KindMappingOverlay: "frameworks",
 	unifiedlog.KindPostureTarget:  "frameworks",
 	unifiedlog.KindControlImport:  "controls",
+	// #3179: carry-forward moves a control's links; controls are core.
+	unifiedlog.KindControlCarryForward: "controls",
 }
 
 // #2804: every canonical kind is classified exactly once, as an optional
