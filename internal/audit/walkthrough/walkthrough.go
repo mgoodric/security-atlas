@@ -261,7 +261,7 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Walkthrough, error) {
 		// through the value copy and flags the local-var write as
 		// useless.)
 		out = wt
-		if !hashEqual(recomputed, wt.CanonicalHash) {
+		if !hashEqual(recomputed, wt.CanonicalHash) && !precisionArtifact(wt, wt.CanonicalHash) {
 			out.TamperDetected = true
 			// Best-effort: log the detection. A failure here does NOT
 			// fail the Get -- the auditor still needs to see the row.
@@ -635,6 +635,29 @@ func computeHash(in hashInputs) ([]byte, error) {
 	}
 	sum := sha256.Sum256(buf)
 	return sum[:], nil
+}
+
+// precisionArtifact reports whether stored was hashed over a created_at
+// with sub-microsecond digits that timestamptz later truncated. Rows
+// created on a nanosecond clock before Create truncated its clock carry
+// such a hash; Get recomputes over the microsecond value and would
+// otherwise report them as tampered (#3180). Read-time only: nothing is
+// rewritten. Any content difference still fails every candidate.
+func precisionArtifact(wt Walkthrough, stored []byte) bool {
+	for ns := time.Duration(1); ns < time.Microsecond; ns++ {
+		h, err := computeHash(hashInputs{
+			ControlID:        wt.ControlID,
+			Narrative:        wt.Narrative,
+			Transcript:       wt.Transcript,
+			CreatedBy:        wt.CreatedBy,
+			CreatedAt:        wt.CreatedAt.Add(ns),
+			AttachmentHashes: sortedHashes(wt.Attachments),
+		})
+		if err == nil && hashEqual(h, stored) {
+			return true
+		}
+	}
+	return false
 }
 
 func sortedHashes(atts []Attachment) []string {
