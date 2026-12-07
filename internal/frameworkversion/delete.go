@@ -111,8 +111,14 @@ func deleteFramework(ctx context.Context, db Beginner, slug string, opts DeleteO
 		return out, fmt.Errorf("delete framework: begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	// PlanClosure sets lock_timeout before its first locking statement; the
-	// two reads below take no row locks.
+	// Set here, and again in PlanClosure: the two SELECTs below take no row
+	// locks but do take AccessShareLock, which waits behind an
+	// AccessExclusiveLock (LOCK TABLE, some DDL). PlanClosure also sets it
+	// because it is a public entry point other callers use without this
+	// function.
+	if err := tenantpurge.SetLockTimeout(ctx, tx); err != nil {
+		return out, fmt.Errorf("delete framework: %w", err)
+	}
 
 	var frameworkID uuid.UUID
 	if err := tx.QueryRow(ctx,

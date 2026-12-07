@@ -248,6 +248,45 @@ func TestDeleteFramework_LockedFrameworkIsBusyNotAHang(t *testing.T) {
 	}
 }
 
+// A table-level ACCESS EXCLUSIVE lock blocks even the plain reads that come
+// before the closure's row locks. The lock timeout covers them: both runs give
+// up with ErrBusy instead of waiting out the command's deadline.
+func TestDeleteFramework_TableLockedIsBusyNotAHang(t *testing.T) {
+	pool := safetySetup(t)
+	ctx := context.Background()
+	seedStray(t, pool)
+
+	holder, err := pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(ctx) }()
+	if _, err := holder.Exec(ctx, `LOCK TABLE frameworks IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, opts := range map[string]frameworkversion.DeleteOptions{
+		"dry run": {DeleteTenantData: true},
+		"execute": {Execute: true, ConfirmDigest: anyDigest, DeleteTenantData: true},
+	} {
+		start := time.Now()
+		_, err := frameworkversion.DeleteFramework(ctx, pool, safetySlug, opts)
+		elapsed := time.Since(start)
+		if !errors.Is(err, tenantpurge.ErrBusy) {
+			t.Fatalf("%s: err = %v, want ErrBusy", name, err)
+		}
+		if elapsed < 4*time.Second || elapsed > 12*time.Second {
+			t.Errorf("%s: gave up after %v, want about the 5s lock timeout", name, elapsed)
+		}
+	}
+	if err := holder.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if frameworkCount(t, pool) != 1 {
+		t.Fatal("a busy delete removed the framework")
+	}
+}
+
 // A row that already exists and is repointed at the stray after the plan is
 // counted must block until the delete commits and then fail on the missing
 // parent, not be deleted by the cascade uncounted. Driven through
