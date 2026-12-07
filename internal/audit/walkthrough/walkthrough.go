@@ -228,7 +228,12 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Walkthrough, error)
 // changed) -- the surfaced flag is the signal.
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (Walkthrough, error) {
 	var out Walkthrough
-	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+	// REPEATABLE READ: the row and its attachments are read from one
+	// snapshot. At READ COMMITTED a concurrent attach committing between
+	// the two reads left the row's hash stale against the new attachment
+	// set and logged a false tamper_detected (#3191). The tx writes
+	// (tamper log) only after both reads, so it needs no read-only mode.
+	err := s.inTxOpts(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
 		row, err := q.GetWalkthroughByID(ctx, dbx.GetWalkthroughByIDParams{
 			TenantID: pgUUID(tenantID),
 			ID:       pgUUID(id),
@@ -288,7 +293,8 @@ func (s *Store) List(ctx context.Context) ([]Walkthrough, error) {
 // ErrPeriodFrozen or ErrTampered, the same as AddAttachment, or nil. The upload handler
 // calls it before storing the blob, so a rejected attach does not leave
 // an artifact nothing references (security-atlas#1939). AddAttachment
-// repeats the checks under its own transaction; this is not a lock.
+// repeats the checks under its own transaction; it holds no lock across
+// to AddAttachment, which repeats the checks under its own lock.
 func (s *Store) CheckAttachable(ctx context.Context, id uuid.UUID, actor string) error {
 	var refused error
 	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
@@ -828,6 +834,12 @@ func writeLog(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID, walkthrou
 // ----- tx plumbing -----
 
 func (s *Store) inTx(ctx context.Context, fn func(context.Context, *dbx.Queries, uuid.UUID) error) error {
+	return s.inTxOpts(ctx, pgx.TxOptions{}, fn)
+}
+
+// inTxOpts is inTx with explicit transaction options (Get uses
+// REPEATABLE READ so its two reads share one snapshot).
+func (s *Store) inTxOpts(ctx context.Context, opts pgx.TxOptions, fn func(context.Context, *dbx.Queries, uuid.UUID) error) error {
 	tenantStr, err := tenancy.TenantFromContext(ctx)
 	if err != nil {
 		return err
@@ -836,7 +848,7 @@ func (s *Store) inTx(ctx context.Context, fn func(context.Context, *dbx.Queries,
 	if err != nil {
 		return fmt.Errorf("walkthrough: parse tenant id: %w", err)
 	}
-	tx, err := s.pool.Begin(ctx)
+	tx, err := s.pool.BeginTx(ctx, opts)
 	if err != nil {
 		return fmt.Errorf("walkthrough: begin tx: %w", err)
 	}
