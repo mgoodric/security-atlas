@@ -20,11 +20,11 @@ import (
 // (security-atlas#1876): list, and on request purge, the rows written to
 // the all-zeros tenant by OAuth clients that were unbound before #1739.
 // Listing is the default and only reads; --purge deletes, and only when
-// --confirm-rows restates the total the listing printed.
+// --confirm-digest restates the digest the listing printed.
 func newOAuthUnboundRowsCmd() *cobra.Command {
 	var (
-		purge       bool
-		confirmRows int64
+		purge         bool
+		confirmDigest string
 	)
 	cmd := &cobra.Command{
 		Use:   "unbound-rows",
@@ -38,10 +38,12 @@ Without flags the command only reads. Append-only ledger tables (such as
 evidence_records and every *_audit_log) are listed as retained and are never
 purged (ADR-0012: ledger disposal is by tombstone only), and so is any table
 whose rows a retained row references. To delete the rest, run it again with
---purge and --confirm-rows set to the purgeable total the listing printed.
-The purge runs in one transaction and changes nothing when the total no
-longer matches. It prints each table it purged and kept, and records the
-purge in the tenant_data_purges table.
+--purge and --confirm-digest set to the digest the listing printed. The
+digest covers each purgeable table's count, not only their sum. The purge
+runs in one transaction and changes nothing when the digest no longer
+matches. A lock held longer than 5 seconds makes it stop with a "busy,
+retry" error and change nothing. It prints each table it purged and kept,
+and records the purge in the tenant_data_purges table.
 
 There is no reassign. To keep the data, re-create it in the right tenant
 with a bound client (for controls, re-run 'atlas-cli controls upload'
@@ -52,10 +54,13 @@ connection, since an RLS-bound role sees none of these rows.
 
 Examples:
   DATABASE_URL=postgres://... atlas-cli oauth unbound-rows
-  DATABASE_URL=postgres://... atlas-cli oauth unbound-rows --purge --confirm-rows 42`,
+  DATABASE_URL=postgres://... atlas-cli oauth unbound-rows --purge --confirm-digest 42-0123456789ab`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := validateUnboundRowsFlags(purge, cmd.Flags().Changed("confirm-rows"), confirmRows); err != nil {
+			if cmd.Flags().Changed("confirm-rows") {
+				return errors.New("--confirm-rows was replaced by --confirm-digest <digest>: run without --purge and restate the digest the listing prints")
+			}
+			if err := validateUnboundRowsFlags(purge, cmd.Flags().Changed("confirm-digest"), confirmDigest); err != nil {
 				return err
 			}
 			dsn := os.Getenv("DATABASE_URL")
@@ -70,26 +75,29 @@ Examples:
 			}
 			defer pool.Close()
 			if purge {
-				return runPurgeUnboundRows(ctx, cmd.OutOrStdout(), pool, confirmRows, currentOSUser())
+				return runPurgeUnboundRows(ctx, cmd.OutOrStdout(), pool, confirmDigest, currentOSUser())
 			}
 			return runListUnboundRows(ctx, cmd.OutOrStdout(), pool)
 		},
 	}
-	cmd.Flags().BoolVar(&purge, "purge", false, "delete every all-zeros-tenant row (requires --confirm-rows)")
-	cmd.Flags().Int64Var(&confirmRows, "confirm-rows", 0, "the total row count the listing printed; the purge refuses any other number")
+	cmd.Flags().BoolVar(&purge, "purge", false, "delete every all-zeros-tenant row (requires --confirm-digest)")
+	cmd.Flags().StringVar(&confirmDigest, "confirm-digest", "", "the digest the listing printed; the purge refuses any other")
+	// The old flag stays only to refuse with a pointer to its replacement.
+	cmd.Flags().Int64("confirm-rows", 0, "replaced by --confirm-digest")
+	_ = cmd.Flags().MarkDeprecated("confirm-rows", "use --confirm-digest <digest> (printed by the listing)")
 	return cmd
 }
 
 // validateUnboundRowsFlags rejects a purge without a confirmation and a
 // confirmation without a purge, before any database is opened.
-func validateUnboundRowsFlags(purge, confirmSet bool, confirmRows int64) error {
+func validateUnboundRowsFlags(purge, confirmSet bool, confirm string) error {
 	switch {
 	case purge && !confirmSet:
-		return errors.New("--purge requires --confirm-rows <total>: run without --purge first and restate the total it prints")
+		return errors.New("--purge requires --confirm-digest <digest>: run without --purge first and restate the digest it prints")
 	case !purge && confirmSet:
-		return errors.New("--confirm-rows only applies with --purge")
-	case purge && confirmRows <= 0:
-		return errors.New("--confirm-rows must be a positive row count")
+		return errors.New("--confirm-digest only applies with --purge")
+	case purge && confirm == "":
+		return errors.New("--confirm-digest must be the digest the listing printed")
 	}
 	return nil
 }
@@ -112,15 +120,15 @@ func runListUnboundRows(ctx context.Context, out io.Writer, db txBeginner) error
 	return writeUnboundListing(out, counts)
 }
 
-func runPurgeUnboundRows(ctx context.Context, out io.Writer, db txBeginner, confirmRows int64, osUser string) error {
+func runPurgeUnboundRows(ctx context.Context, out io.Writer, db txBeginner, confirm string, osUser string) error {
 	tx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	res, err := oauthclient.PurgeUnboundRows(ctx, tx, confirmRows, osUser)
+	res, err := oauthclient.PurgeUnboundRows(ctx, tx, confirm, osUser)
 	if errors.Is(err, oauthclient.ErrPurgeNotConfirmed) {
-		return fmt.Errorf("%w; nothing was deleted. Run without --purge and restate the total", err)
+		return fmt.Errorf("%w; nothing was deleted. Run without --purge and restate the digest", err)
 	}
 	if err != nil {
 		return fmt.Errorf("purge rolled back, nothing was deleted: %w", err)
@@ -154,7 +162,7 @@ func writeUnboundListing(out io.Writer, counts []oauthclient.UnboundTableCount) 
 		_, err := fmt.Fprintln(out, "purgeable total\t0\nnothing to purge: every listed row is retained")
 		return err
 	}
-	_, err := fmt.Fprintf(out, "purgeable total\t%d\nto delete them: atlas-cli oauth unbound-rows --purge --confirm-rows %d\n", total, total)
+	_, err := fmt.Fprintf(out, "purgeable total\t%d\nto delete them: atlas-cli oauth unbound-rows --purge --confirm-digest %s\n", total, oauthclient.PurgeDigest(counts))
 	return err
 }
 

@@ -11,12 +11,17 @@ package tenantpurge
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // RetainedLedger is the reason given for an append-only ledger table.
@@ -265,6 +270,34 @@ type Record struct {
 	OSUser   string
 	Purged   []Count
 	Retained []Count
+	// TenantPurged, CatalogPurged and Nulled are the framework delete's
+	// split of Purged: tenant rows per table with the tenants they belonged
+	// to, the catalog rows (no tenant), and the rows outside the closure
+	// whose reference was set to NULL. The unbound-row purge leaves them
+	// empty.
+	TenantPurged  []TenantCount
+	CatalogPurged []Count
+	Nulled        []NulledColumn
+}
+
+// TenantCount is the tenant-owned rows a purge removed from one table, and
+// which tenants owned them.
+type TenantCount struct {
+	Table     string   `json:"table"`
+	Rows      int64    `json:"rows"`
+	TenantIDs []string `json:"tenant_ids"`
+}
+
+// NulledColumn is a foreign-key column outside the closure that a delete sets
+// to NULL (or its default) on rows that stay. TenantRows counts those with a
+// tenant, TenantIDs names the tenants, and Retained says why a table's rows
+// may never be changed (an append-only ledger, a delete guard).
+type NulledColumn struct {
+	Table      string   `json:"table"`
+	Rows       int64    `json:"rows"`
+	TenantRows int64    `json:"tenant_rows"`
+	TenantIDs  []string `json:"tenant_ids,omitempty"`
+	Retained   string   `json:"retained,omitempty"`
 }
 
 // RecordPurge writes the record in tx and returns its id. A committed purge
@@ -278,11 +311,23 @@ func RecordPurge(ctx context.Context, tx pgx.Tx, r Record) (uuid.UUID, error) {
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("tenantpurge: encode purge record: %w", err)
 	}
+	tenant, err := json.Marshal(nonNilSlice(r.TenantPurged))
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("tenantpurge: encode purge record: %w", err)
+	}
+	catalog, err := json.Marshal(NonNil(r.CatalogPurged))
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("tenantpurge: encode purge record: %w", err)
+	}
+	nulled, err := json.Marshal(nonNilSlice(r.Nulled))
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("tenantpurge: encode purge record: %w", err)
+	}
 	var id uuid.UUID
 	if err := tx.QueryRow(ctx,
-		`INSERT INTO tenant_data_purges (kind, subject, os_user, purged, retained, total_rows)
-		 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-		r.Kind, r.Subject, r.OSUser, purged, retained, PurgeableRows(r.Purged),
+		`INSERT INTO tenant_data_purges (kind, subject, os_user, purged, retained, total_rows, tenant_purged, catalog_purged, nulled)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+		r.Kind, r.Subject, r.OSUser, purged, retained, PurgeableRows(r.Purged), tenant, catalog, nulled,
 	).Scan(&id); err != nil {
 		return uuid.Nil, fmt.Errorf("tenantpurge: record purge: %w", err)
 	}
@@ -307,4 +352,99 @@ func NonNil(c []Count) []Count {
 		return []Count{}
 	}
 	return c
+}
+
+func nonNilSlice[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+// LockTimeout bounds how long a purge waits for any lock. A purge takes row
+// locks (FOR UPDATE on the closure) and deletes under them; without a bound,
+// one long transaction elsewhere leaves the CLI hanging until its own
+// five-minute context expires, holding whatever it already locked.
+const LockTimeout = "5s"
+
+// ErrBusy is returned when a purge could not get a lock in time (SQLSTATE
+// 55P03) or was chosen as a deadlock victim (40P01). Nothing was changed.
+var ErrBusy = errors.New("tenantpurge: busy, retry")
+
+// SetLockTimeout applies LockTimeout to the rest of tx. Call it before the
+// first statement that locks.
+func SetLockTimeout(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '"+LockTimeout+"'"); err != nil {
+		return fmt.Errorf("tenantpurge: set lock_timeout: %w", err)
+	}
+	return nil
+}
+
+// MapBusy turns a lock-timeout or deadlock error anywhere in err's chain into
+// one wrapping ErrBusy, and returns every other error (and nil) unchanged.
+func MapBusy(err error) error {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || (pgErr.Code != "55P03" && pgErr.Code != "40P01") {
+		return err
+	}
+	reason := "waited more than " + LockTimeout + " for a lock"
+	if pgErr.Code == "40P01" {
+		reason = "was chosen as a deadlock victim"
+	}
+	return fmt.Errorf("%w: another transaction holds rows this needs (it %s, SQLSTATE %s); nothing was changed: %w",
+		ErrBusy, reason, pgErr.Code, err)
+}
+
+// TryDelete runs a DELETE under a savepoint. It returns false, with the
+// savepoint rolled back and no error, when a foreign key still references the
+// rows (SQLSTATE 23503), so a caller can retry after the referencers go. Any
+// other failure is returned as is, for the caller to wrap.
+func TryDelete(ctx context.Context, tx pgx.Tx, sql string, args ...any) (bool, error) {
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("savepoint: %w", err)
+	}
+	if _, err := sp.Exec(ctx, sql, args...); err != nil {
+		_ = sp.Rollback(ctx)
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+			return false, nil
+		}
+		return false, err
+	}
+	if err := sp.Commit(ctx); err != nil {
+		return false, fmt.Errorf("release savepoint: %w", err)
+	}
+	return true, nil
+}
+
+// DigestEntry is one line of what a delete will do: a table (or a table's
+// tenant share) and its row count.
+type DigestEntry struct {
+	Key  string
+	Rows int64
+}
+
+// Digest is the token an operator restates to confirm a delete: the row total
+// and a hash of every entry, sorted by key. A total alone confirms any plan
+// of the same size, so a delete whose rows shifted between tables since the
+// dry run would pass; the hash fails it.
+func Digest(total int64, entries []DigestEntry) string {
+	sorted := append([]DigestEntry(nil), entries...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Key < sorted[j].Key })
+	var b strings.Builder
+	for _, e := range sorted {
+		fmt.Fprintf(&b, "%s\x00%d\n", e.Key, e.Rows)
+	}
+	sum := sha256.Sum256([]byte(b.String()))
+	return fmt.Sprintf("%d-%s", total, hex.EncodeToString(sum[:])[:12])
+}
+
+// CountsDigest is Digest over per-table counts, for the unbound-row purge.
+func CountsDigest(total int64, counts []Count) string {
+	entries := make([]DigestEntry, len(counts))
+	for i, c := range counts {
+		entries[i] = DigestEntry{Key: c.Table, Rows: c.Rows}
+	}
+	return Digest(total, entries)
 }

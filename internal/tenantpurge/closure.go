@@ -2,13 +2,11 @@ package tenantpurge
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // The closure of a delete (ADR 0032, security-atlas#3147).
@@ -53,6 +51,8 @@ type ClosureTable struct {
 	// non-NULL tenant_id. Catalog rows (NULL tenant_id) are the difference.
 	Rows       int64
 	TenantRows int64
+	// TenantIDs are the tenants that own the TenantRows.
+	TenantIDs []string
 	// Retained says why the table's tenant rows may never be deleted (an
 	// append-only ledger, a delete guard), or is empty.
 	Retained string
@@ -61,9 +61,11 @@ type ClosureTable struct {
 // ClosurePlan is what removing the root rows removes.
 type ClosurePlan struct {
 	Tables []ClosureTable
-	// Nulled counts rows outside the closure whose foreign key to a closure
-	// row is set to NULL (or its default) by the delete, by table.
-	Nulled []Count
+	// Nulled lists, per foreign-key column, the rows outside the closure
+	// whose reference to a closure row is set to NULL (or its default) by the
+	// delete. A tenant row in it is changed, so it needs the same consent as
+	// a deleted one, and is a blocker when its table is never written to.
+	Nulled []NulledColumn
 }
 
 // Total is every row the delete removes, catalog and tenant.
@@ -84,11 +86,17 @@ func (p ClosurePlan) Blockers() []Count {
 			out = append(out, Count{Table: t.Table, Rows: t.TenantRows, Retained: t.Retained})
 		}
 	}
+	for _, n := range p.Nulled {
+		if n.TenantRows > 0 && n.Retained != "" {
+			out = append(out, Count{Table: n.Table + " (set to NULL)", Rows: n.TenantRows, Retained: n.Retained})
+		}
+	}
 	return out
 }
 
-// TenantData is tenant rows in a table that may be deleted from. The caller
-// decides whether it consents.
+// TenantData is tenant rows in a table that may be deleted from, or whose
+// reference to a deleted row is set to NULL. The caller decides whether it
+// consents.
 func (p ClosurePlan) TenantData() []Count {
 	var out []Count
 	for _, t := range p.Tables {
@@ -96,7 +104,43 @@ func (p ClosurePlan) TenantData() []Count {
 			out = append(out, Count{Table: t.Table, Rows: t.TenantRows})
 		}
 	}
+	for _, n := range p.Nulled {
+		if n.TenantRows > 0 && n.Retained == "" {
+			out = append(out, Count{Table: n.Table + " (set to NULL)", Rows: n.TenantRows})
+		}
+	}
 	return out
+}
+
+// TenantCounts is the tenant rows the delete removes, per table, with the
+// tenants that own them.
+func (p ClosurePlan) TenantCounts() []TenantCount {
+	var out []TenantCount
+	for _, t := range p.Tables {
+		if t.TenantRows > 0 {
+			out = append(out, TenantCount{Table: t.Table, Rows: t.TenantRows, TenantIDs: t.TenantIDs})
+		}
+	}
+	return out
+}
+
+// Digest is the confirmation token for this plan: the row total plus a hash
+// of every table's row count, its tenant share, and every nulled column's
+// counts. Two plans that remove the same number of rows from different
+// tables, or move rows between tenant and catalog, have different digests.
+func (p ClosurePlan) Digest() string {
+	entries := make([]DigestEntry, 0, 2*len(p.Tables)+2*len(p.Nulled))
+	for _, t := range p.Tables {
+		entries = append(entries,
+			DigestEntry{Key: t.Table, Rows: t.Rows},
+			DigestEntry{Key: t.Table + "#tenant", Rows: t.TenantRows})
+	}
+	for _, n := range p.Nulled {
+		entries = append(entries,
+			DigestEntry{Key: "null:" + n.Table, Rows: n.Rows},
+			DigestEntry{Key: "null:" + n.Table + "#tenant", Rows: n.TenantRows})
+	}
+	return Digest(p.Total(), entries)
 }
 
 // Catalog is the closure's rows that belong to no tenant.
@@ -113,13 +157,10 @@ func (p ClosurePlan) Catalog() []Count {
 // Closure is a computed, locked closure. It holds a temporary table that
 // lives until the transaction ends.
 type Closure struct {
-	plan         ClosurePlan
-	members      []TableRef
-	tenantScoped map[TableRef]bool
-	retained     map[TableRef]string
-	pks          map[TableRef][]string
-	reach        map[TableRef]bool
-	ledgerBefore map[string]int64
+	plan    ClosurePlan
+	members []TableRef
+	pks     map[TableRef][]string
+	ledgers ledgerProof
 }
 
 // Plan returns what the delete would remove.
@@ -129,6 +170,9 @@ func (c *Closure) Plan() ClosurePlan { return c.plan }
 // Delete on the same tx to remove them. The caller owns the transaction: roll
 // it back for a dry run.
 func PlanClosure(ctx context.Context, tx pgx.Tx, root Root) (*Closure, error) {
+	if err := SetLockTimeout(ctx, tx); err != nil {
+		return nil, err
+	}
 	tables, selfRetained, err := TenantTables(ctx, tx)
 	if err != nil {
 		return nil, err
@@ -198,7 +242,7 @@ func PlanClosure(ctx context.Context, tx pgx.Tx, root Root) (*Closure, error) {
 		}
 	}
 
-	c := &Closure{tenantScoped: tenantScoped, retained: selfRetained, pks: pks}
+	c := &Closure{pks: pks}
 	for t := range member {
 		c.members = append(c.members, t)
 	}
@@ -211,27 +255,30 @@ func PlanClosure(ctx context.Context, tx pgx.Tx, root Root) (*Closure, error) {
 		c.plan.Tables = append(c.plan.Tables, ct)
 	}
 	for _, fk := range fks {
-		if !member[fk.Parent] || followsDelete(fk) || fk.Child == fk.Parent {
+		// A self-referencing key (framework_scopes.superseded_by) counts too:
+		// a row outside the closure that points into it is nulled like any
+		// other. countNulled leaves out the closure's own rows.
+		if !member[fk.Parent] || followsDelete(fk) {
 			continue
 		}
-		n, err := countNulled(ctx, tx, fk, pks)
+		n, err := countNulled(ctx, tx, fk, pks, tenantScoped[fk.Child], selfRetained[fk.Child])
 		if err != nil {
 			return nil, err
 		}
-		if n > 0 {
-			c.plan.Nulled = append(c.plan.Nulled, Count{Table: fk.Child.String() + "." + strings.Join(fk.ChildCols, ","), Rows: n})
+		if n.Rows > 0 {
+			c.plan.Nulled = append(c.plan.Nulled, n)
 		}
 	}
-	c.reach = map[TableRef]bool{}
+	reach := map[TableRef]bool{}
 	for t := range member {
-		c.reach[t] = true
+		reach[t] = true
 	}
 	for _, fk := range fks {
 		if member[fk.Parent] {
-			c.reach[fk.Child] = true
+			reach[fk.Child] = true
 		}
 	}
-	if c.ledgerBefore, err = tenantLedgerTotals(ctx, tx, c.reach, tenantScoped, selfRetained); err != nil {
+	if c.ledgers, err = snapshotLedgers(ctx, tx, reach, tenantScoped, selfRetained); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -273,11 +320,7 @@ func (c *Closure) Delete(ctx context.Context, tx pgx.Tx) error {
 			return fmt.Errorf("tenantpurge: delete left %d row(s) in %s", left, t)
 		}
 	}
-	after, err := tenantLedgerTotals(ctx, tx, c.reach, c.tenantScoped, c.retained)
-	if err != nil {
-		return err
-	}
-	return CompareLedgerNotShrunk(c.ledgerBefore, after)
+	return c.ledgers.verify(ctx, tx)
 }
 
 // followsDelete reports whether deleting a parent row deletes or blocks on
@@ -310,19 +353,28 @@ func loadPK(ctx context.Context, tx pgx.Tx, pks map[TableRef][]string, t TableRe
 	if _, ok := pks[t]; ok {
 		return nil
 	}
-	var cols []string
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(array_agg(a.attname ORDER BY k.ord), '{}')
-		FROM pg_index i
-		CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
-		JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
-		WHERE i.indrelid = $1::regclass AND i.indisprimary`, t.Ident()).Scan(&cols); err != nil {
-		return fmt.Errorf("tenantpurge: primary key of %s: %w", t, err)
+	cols, err := pkColumns(ctx, tx, t)
+	if err != nil {
+		return err
 	}
 	if len(cols) == 0 {
 		return fmt.Errorf("tenantpurge: %s has no primary key; the closure walk cannot identify its rows", t)
 	}
 	pks[t] = cols
 	return nil
+}
+
+// pkColumns returns t's primary-key columns in key order, or none.
+func pkColumns(ctx context.Context, tx pgx.Tx, t TableRef) ([]string, error) {
+	var cols []string
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(array_agg(a.attname ORDER BY k.ord), '{}')
+		FROM pg_index i
+		CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
+		JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+		WHERE i.indrelid = $1::regclass AND i.indisprimary`, t.Ident()).Scan(&cols); err != nil {
+		return nil, fmt.Errorf("tenantpurge: primary key of %s: %w", t, err)
+	}
+	return cols, nil
 }
 
 // refusePartitioned fails closed on a partitioned table: the delete and the
@@ -364,76 +416,132 @@ func addReferencing(ctx context.Context, tx pgx.Tx, fk ForeignKey, pks map[Table
 
 // countNulled counts child rows outside the closure that reference a closure
 // row through a SET NULL / SET DEFAULT foreign key.
-func countNulled(ctx context.Context, tx pgx.Tx, fk ForeignKey, pks map[TableRef][]string) (int64, error) {
+func countNulled(ctx context.Context, tx pgx.Tx, fk ForeignKey, pks map[TableRef][]string, tenantScoped bool, retained string) (NulledColumn, error) {
+	out := NulledColumn{Table: fk.Child.String() + "." + strings.Join(fk.ChildCols, ","), Retained: retained}
 	if err := loadPK(ctx, tx, pks, fk.Child); err != nil {
-		return 0, err
+		return out, err
 	}
-	q := `SELECT count(*) FROM ` + fk.Child.Ident() + ` c
+	tenantExprs := "0, NULL::text[]"
+	if tenantScoped {
+		tenantExprs = "count(c.tenant_id), array_agg(DISTINCT c.tenant_id::text ORDER BY c.tenant_id::text) FILTER (WHERE c.tenant_id IS NOT NULL)"
+	}
+	q := `SELECT count(*), ` + tenantExprs + ` FROM ` + fk.Child.Ident() + ` c
 		WHERE EXISTS (SELECT 1 FROM ` + fk.Parent.Ident() + ` p JOIN ` + closureTable + ` x
 		              ON x.tbl = $2 AND x.pk = ` + identExpr("p", pks[fk.Parent]) + ` WHERE ` + joinOn(fk) + `)
 		  AND NOT EXISTS (SELECT 1 FROM ` + closureTable + ` y WHERE y.tbl = $1 AND y.pk = ` + identExpr("c", pks[fk.Child]) + `)`
-	var n int64
-	if err := tx.QueryRow(ctx, q, fk.Child.String(), fk.Parent.String()).Scan(&n); err != nil {
-		return 0, fmt.Errorf("tenantpurge: count %s rows nulled via %s: %w", fk.Child, fk.Parent, err)
+	if err := tx.QueryRow(ctx, q, fk.Child.String(), fk.Parent.String()).Scan(&out.Rows, &out.TenantRows, &out.TenantIDs); err != nil {
+		return out, fmt.Errorf("tenantpurge: count %s rows nulled via %s: %w", fk.Child, fk.Parent, err)
 	}
-	return n, nil
+	return out, nil
 }
 
 func countClosureTable(ctx context.Context, tx pgx.Tx, t TableRef, pk []string, tenantScoped bool, retained string) (ClosureTable, error) {
-	tenantExpr := "0"
+	tenantExprs := "0, NULL::text[]"
 	if tenantScoped {
-		tenantExpr = "count(t.tenant_id)"
+		tenantExprs = "count(t.tenant_id), array_agg(DISTINCT t.tenant_id::text ORDER BY t.tenant_id::text) FILTER (WHERE t.tenant_id IS NOT NULL)"
 	}
-	q := `SELECT count(*), ` + tenantExpr + ` FROM ` + t.Ident() + ` t WHERE ` + identExpr("t", pk) + ` IN (
+	q := `SELECT count(*), ` + tenantExprs + ` FROM ` + t.Ident() + ` t WHERE ` + identExpr("t", pk) + ` IN (
 		SELECT pk FROM ` + closureTable + ` WHERE tbl = $1)`
 	ct := ClosureTable{Table: t.String(), Retained: retained}
-	if err := tx.QueryRow(ctx, q, t.String()).Scan(&ct.Rows, &ct.TenantRows); err != nil {
+	if err := tx.QueryRow(ctx, q, t.String()).Scan(&ct.Rows, &ct.TenantRows, &ct.TenantIDs); err != nil {
 		return ClosureTable{}, fmt.Errorf("tenantpurge: count closure rows in %s: %w", t, err)
 	}
 	return ct, nil
 }
 
-// tenantLedgerTotals counts the tenant-owned rows (non-NULL tenant_id) of each
-// ledger table the delete can reach: a closure member, or a table with a
-// foreign key into one. A catalog row in a ledger-classified table (the
-// framework catalog, which atlas_app cannot delete from) is what a framework
-// delete removes, so only tenant rows prove a ledger untouched. Ledgers the
-// delete cannot reach are not counted: a whole-table count of evidence_records
-// would be slow and could only ever change from someone else's write.
-func tenantLedgerTotals(ctx context.Context, tx pgx.Tx, reach, tenantScoped map[TableRef]bool, retained map[TableRef]string) (map[string]int64, error) {
-	out := map[string]int64{}
+const ledgerTable = "_tenantpurge_ledger"
+
+// ledgerProof is what a delete is later checked against to show it removed no
+// ledger row. It is the id of every tenant-owned row in each ledger table the
+// delete can reach (a closure member, or a table with a foreign key into one),
+// taken at plan time; a table without a primary key falls back to its row
+// count. A catalog row in a ledger-classified table (the framework catalog,
+// which atlas_app cannot delete from) is what a framework delete removes, so
+// only tenant rows prove a ledger untouched.
+//
+// Identity, not a count, because a count balances: a delete that removed one
+// ledger row while a concurrent writer appended another would pass it.
+//
+// What this does not see: a ledger that only a trigger body writes to or
+// deletes from. Neither pg_constraint nor pg_depend records what a plpgsql
+// body touches, so there is no catalog signal to reach it by, and a
+// whole-table identity of every ledger would cost a scan of evidence_records
+// on every delete. The proof is a backstop behind ClosurePlan.Blockers(),
+// which refuses before any write, and is not the only guard (#3172).
+type ledgerProof struct {
+	byID   map[TableRef][]string // ledger tables identified by primary key
+	counts map[TableRef]int64    // ledger tables with no primary key
+}
+
+func snapshotLedgers(ctx context.Context, tx pgx.Tx, reach, tenantScoped map[TableRef]bool, retained map[TableRef]string) (ledgerProof, error) {
+	proof := ledgerProof{byID: map[TableRef][]string{}, counts: map[TableRef]int64{}}
+	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE `+ledgerTable+` (
+		tbl text NOT NULL, pk text[] NOT NULL, PRIMARY KEY (tbl, pk)) ON COMMIT DROP`); err != nil {
+		return proof, fmt.Errorf("tenantpurge: create ledger snapshot: %w", err)
+	}
+	var tables []TableRef
 	for t := range tenantScoped {
-		if retained[t] == "" || !reach[t] {
+		if retained[t] != "" && reach[t] {
+			tables = append(tables, t)
+		}
+	}
+	sort.Slice(tables, func(i, j int) bool { return tables[i].String() < tables[j].String() })
+	for _, t := range tables {
+		cols, err := pkColumns(ctx, tx, t)
+		if err != nil {
+			return proof, err
+		}
+		if len(cols) == 0 {
+			var n int64
+			if err := tx.QueryRow(ctx, `SELECT count(tenant_id) FROM `+t.Ident()).Scan(&n); err != nil {
+				return proof, fmt.Errorf("tenantpurge: count tenant rows in %s: %w", t, err)
+			}
+			proof.counts[t] = n
 			continue
 		}
-		var n int64
-		if err := tx.QueryRow(ctx, `SELECT count(tenant_id) FROM `+t.Ident()).Scan(&n); err != nil {
-			return nil, fmt.Errorf("tenantpurge: count tenant rows in %s: %w", t, err)
+		if _, err := tx.Exec(ctx, `INSERT INTO `+ledgerTable+` (tbl, pk)
+			SELECT $1, `+identExpr("t", cols)+` FROM `+t.Ident()+` t WHERE t.tenant_id IS NOT NULL`, t.String()); err != nil {
+			return proof, fmt.Errorf("tenantpurge: snapshot tenant rows of %s: %w", t, err)
 		}
-		out[t.String()] = n
+		proof.byID[t] = cols
 	}
-	return out, nil
+	return proof, nil
+}
+
+// verify fails when any ledger row present at plan time is gone, or a
+// primary-key-less ledger has fewer tenant rows. Rows appended since, by the
+// delete's own guard triggers or by other writers, pass.
+func (p ledgerProof) verify(ctx context.Context, tx pgx.Tx) error {
+	for t, cols := range p.byID {
+		var gone int64
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM `+ledgerTable+` x WHERE x.tbl = $1
+			AND NOT EXISTS (SELECT 1 FROM `+t.Ident()+` t WHERE `+identExpr("t", cols)+` = x.pk)`, t.String()).Scan(&gone); err != nil {
+			return fmt.Errorf("tenantpurge: verify ledger %s: %w", t, err)
+		}
+		if gone != 0 {
+			return fmt.Errorf("tenantpurge: delete removed %d tenant row(s) from ledger table %s", gone, t)
+		}
+	}
+	for t, before := range p.counts {
+		var after int64
+		if err := tx.QueryRow(ctx, `SELECT count(tenant_id) FROM `+t.Ident()).Scan(&after); err != nil {
+			return fmt.Errorf("tenantpurge: count tenant rows in %s: %w", t, err)
+		}
+		if err := CompareLedgerNotShrunk(map[string]int64{t.String(): before}, map[string]int64{t.String(): after}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // deleteClosureRows deletes a table's closure rows under a savepoint. It
 // returns false, with the savepoint rolled back, when a foreign key still
 // references them.
 func deleteClosureRows(ctx context.Context, tx pgx.Tx, t TableRef, pk []string) (bool, error) {
-	sp, err := tx.Begin(ctx)
+	ok, err := TryDelete(ctx, tx, `DELETE FROM `+t.Ident()+` d WHERE `+identExpr("d", pk)+` IN (
+		SELECT pk FROM `+closureTable+` WHERE tbl = $1)`, t.String())
 	if err != nil {
-		return false, fmt.Errorf("tenantpurge: savepoint for %s: %w", t, err)
-	}
-	if _, err := sp.Exec(ctx, `DELETE FROM `+t.Ident()+` d WHERE `+identExpr("d", pk)+` IN (
-		SELECT pk FROM `+closureTable+` WHERE tbl = $1)`, t.String()); err != nil {
-		_ = sp.Rollback(ctx)
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
-			return false, nil
-		}
 		return false, fmt.Errorf("tenantpurge: delete rows in %s: %w", t, err)
 	}
-	if err := sp.Commit(ctx); err != nil {
-		return false, fmt.Errorf("tenantpurge: release savepoint for %s: %w", t, err)
-	}
-	return true, nil
+	return ok, nil
 }

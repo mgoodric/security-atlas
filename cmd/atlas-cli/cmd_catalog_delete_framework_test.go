@@ -14,7 +14,7 @@ import (
 func TestCatalogDeleteFramework_RefusesSCFBeforeConnecting(t *testing.T) {
 	cmd := newRootCmd()
 	cmd.SetArgs([]string{
-		"catalog", "delete-framework", "scf", "--confirm-rows", "5", "--delete-tenant-data",
+		"catalog", "delete-framework", "scf", "--confirm-digest", "5-0123456789ab", "--delete-tenant-data",
 		"--dsn", "postgres://unused@127.0.0.1:1/unused",
 	})
 	cmd.SilenceUsage = true
@@ -27,15 +27,15 @@ func TestCatalogDeleteFramework_RefusesSCFBeforeConnecting(t *testing.T) {
 	}
 }
 
-func TestCatalogDeleteFramework_RejectsNonPositiveConfirmation(t *testing.T) {
+func TestCatalogDeleteFramework_RejectsEmptyConfirmation(t *testing.T) {
 	cmd := newRootCmd()
-	cmd.SetArgs([]string{"catalog", "delete-framework", "stray", "--confirm-rows", "0", "--dsn", "postgres://unused@127.0.0.1:1/unused"})
+	cmd.SetArgs([]string{"catalog", "delete-framework", "stray", "--confirm-digest", "", "--dsn", "postgres://unused@127.0.0.1:1/unused"})
 	cmd.SilenceUsage = true
 	cmd.SilenceErrors = true
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
-	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "positive row count") {
-		t.Fatalf("err = %v, want the positive-count refusal", err)
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "must be the digest") {
+		t.Fatalf("err = %v, want the empty-digest refusal", err)
 	}
 }
 
@@ -48,8 +48,9 @@ func TestPrintDeleteFrameworkPlan(t *testing.T) {
 				{Table: "framework_scopes", Rows: 2, TenantRows: 2},
 				{Table: "audit_periods", Rows: 1, TenantRows: 1, Retained: tenantpurge.RetainedDeleteTrigger},
 			},
-			Nulled: []tenantpurge.Count{{Table: "frameworks.latest_version_id", Rows: 1}},
+			Nulled: []tenantpurge.NulledColumn{{Table: "frameworks.latest_version_id", Rows: 1}},
 		},
+		Digest: "4-0123456789ab",
 	}
 	var dry bytes.Buffer
 	printDeleteFrameworkPlan(&dry, plan)
@@ -58,7 +59,7 @@ func TestPrintDeleteFrameworkPlan(t *testing.T) {
 		"framework_scopes rows=2 tenant_rows=2",
 		"audit_periods rows=1 tenant_rows=1 retained=",
 		"frameworks.latest_version_id: 1 row(s)",
-		"dry run: nothing changed; to delete, pass --confirm-rows 4",
+		"dry run: nothing changed; to delete, pass --confirm-digest 4-0123456789ab\n",
 	} {
 		if !strings.Contains(dry.String(), want) {
 			t.Errorf("dry-run output missing %q:\n%s", want, dry.String())
@@ -69,5 +70,41 @@ func TestPrintDeleteFrameworkPlan(t *testing.T) {
 	printDeleteFrameworkPlan(&done, plan)
 	if !strings.HasPrefix(done.String(), "deleted framework=stray") || strings.Contains(done.String(), "dry run") {
 		t.Errorf("executed output wrong:\n%s", done.String())
+	}
+}
+
+// A dry run that needs consent says so in the hint.
+func TestPrintDeleteFrameworkPlan_ConsentHint(t *testing.T) {
+	plan := frameworkversion.DeletePlan{
+		Slug:         "stray",
+		Plan:         tenantpurge.ClosurePlan{Tables: []tenantpurge.ClosureTable{{Table: "framework_scopes", Rows: 1, TenantRows: 1}}},
+		Digest:       "1-0123456789ab",
+		NeedsConsent: true,
+	}
+	var out bytes.Buffer
+	printDeleteFrameworkPlan(&out, plan)
+	if want := "pass --confirm-digest 1-0123456789ab --delete-tenant-data\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("output missing %q:\n%s", want, out.String())
+	}
+}
+
+// A plan with a blocker prints each one and no command to run: the hint would
+// send the operator into a refusal (#3172).
+func TestPrintDeleteFrameworkPlan_BlockedHasNoHint(t *testing.T) {
+	plan := frameworkversion.DeletePlan{
+		Slug:     "stray",
+		Plan:     tenantpurge.ClosurePlan{Tables: []tenantpurge.ClosureTable{{Table: "frameworks", Rows: 1}}},
+		Digest:   "1-0123456789ab",
+		Blockers: []string{"2 active tenant overlay edge(s) on its requirements; retire them first", "tenant rows in tables that are never deleted from or changed (audit_periods: 1)"},
+	}
+	var out bytes.Buffer
+	printDeleteFrameworkPlan(&out, plan)
+	for _, want := range []string{"BLOCKED: 2 active tenant overlay edge(s)", "BLOCKED: tenant rows in tables that are never deleted from"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output missing %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "--confirm-digest") || strings.Contains(out.String(), "to delete, pass") {
+		t.Errorf("a blocked plan printed a delete command:\n%s", out.String())
 	}
 }
