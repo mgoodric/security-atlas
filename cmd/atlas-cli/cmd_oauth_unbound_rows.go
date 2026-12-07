@@ -57,6 +57,9 @@ Examples:
   DATABASE_URL=postgres://... atlas-cli oauth unbound-rows --purge --confirm-digest 42-0123456789ab`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Flags().Changed("confirm-rows") {
+				return errors.New("--confirm-rows was replaced by --confirm-digest <digest>: run without --purge and restate the digest the listing prints")
+			}
 			if err := validateUnboundRowsFlags(purge, cmd.Flags().Changed("confirm-digest"), confirmDigest); err != nil {
 				return err
 			}
@@ -79,6 +82,9 @@ Examples:
 	}
 	cmd.Flags().BoolVar(&purge, "purge", false, "delete every all-zeros-tenant row (requires --confirm-digest)")
 	cmd.Flags().StringVar(&confirmDigest, "confirm-digest", "", "the digest the listing printed; the purge refuses any other")
+	// The old flag stays only to refuse with a pointer to its replacement.
+	cmd.Flags().Int64("confirm-rows", 0, "replaced by --confirm-digest")
+	_ = cmd.Flags().MarkDeprecated("confirm-rows", "use --confirm-digest <digest> (printed by the listing)")
 	return cmd
 }
 

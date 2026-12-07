@@ -102,6 +102,29 @@ func TestWriteUnboundPurge(t *testing.T) {
 	}
 }
 
+// The retired flag still parses and refuses with a pointer to its replacement,
+// before any database is opened, and is hidden from --help.
+func TestUnboundRowsCmd_RetiredConfirmRowsPointsToDigest(t *testing.T) {
+	t.Setenv("DATABASE_URL", "")
+	cmd := newOAuthUnboundRowsCmd()
+	cmd.SetArgs([]string{"--purge", "--confirm-rows", "3"})
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	err := cmd.Execute()
+	if err == nil || strings.Contains(err.Error(), "unknown flag") || !strings.Contains(err.Error(), "replaced by --confirm-digest") {
+		t.Fatalf("err = %v, want the pointer to --confirm-digest", err)
+	}
+	var help bytes.Buffer
+	h := newOAuthUnboundRowsCmd()
+	h.SetOut(&help)
+	h.SetErr(&help)
+	h.SetArgs([]string{"--help"})
+	_ = h.Execute()
+	if strings.Contains(help.String(), "confirm-rows") {
+		t.Errorf("--help shows the retired flag:\n%s", help.String())
+	}
+}
+
 func TestUnboundRowsCmd_RefusesPurgeWithoutConfirmBeforeDB(t *testing.T) {
 	t.Setenv("DATABASE_URL", "")
 	cmd := newOAuthUnboundRowsCmd()

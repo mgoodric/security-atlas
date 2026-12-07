@@ -29,7 +29,7 @@ const postureTargetSQL = `INSERT INTO framework_posture_targets (tenant_id, fram
 
 // hookBeginner hands DeleteFramework a transaction that runs a callback at two
 // points the test cannot otherwise reach: after the pre-lock SCF-anchor count,
-// and just before Commit.
+// and after the closure is planned and locked, before it is deleted.
 type hookBeginner struct {
 	pool            *pgxpool.Pool
 	afterAnchorScan func()

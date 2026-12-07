@@ -111,9 +111,8 @@ func deleteFramework(ctx context.Context, db Beginner, slug string, opts DeleteO
 		return out, fmt.Errorf("delete framework: begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if err := tenantpurge.SetLockTimeout(ctx, tx); err != nil {
-		return out, fmt.Errorf("delete framework: %w", err)
-	}
+	// PlanClosure sets lock_timeout before its first locking statement; the
+	// two reads below take no row locks.
 
 	var frameworkID uuid.UUID
 	if err := tx.QueryRow(ctx,
