@@ -14,6 +14,7 @@ CREATE TABLE control_carry_forward_audit_log (
     old_control_id UUID NOT NULL,
     new_control_id UUID NOT NULL,
     counts         JSONB NOT NULL,
+    subject_module TEXT NOT NULL DEFAULT 'core',
 
     CONSTRAINT control_carry_forward_audit_log_counts_object
         CHECK (jsonb_typeof(counts) = 'object'),
