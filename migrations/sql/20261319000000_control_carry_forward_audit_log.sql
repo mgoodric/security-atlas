@@ -4,7 +4,8 @@
 -- to its successor. One row per committed call (a dry run writes nothing)
 -- naming the old and new control id, the actor, and per-table row counts as
 -- JSONB ({"<table>": {"moved": N, "left_behind": M}}). Append-only by RLS
--- construction: SELECT and INSERT policies only.
+-- construction (SELECT and INSERT policies only) and, for roles that bypass
+-- RLS, by the BEFORE UPDATE OR DELETE trigger at the end of this file.
 
 CREATE TABLE control_carry_forward_audit_log (
     id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
