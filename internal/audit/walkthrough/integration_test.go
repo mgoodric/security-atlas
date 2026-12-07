@@ -672,6 +672,7 @@ func TestGet_TamperLogFailureStillReturnsWalkthrough(t *testing.T) {
 
 	// Force the tamper_detected INSERT to fail, for this tenant only.
 	if _, err := admin.Exec(context.Background(), `
+		DROP TRIGGER IF EXISTS wt_3193_reject_tamper_log ON walkthrough_audit_log;
 		CREATE OR REPLACE FUNCTION wt_3193_reject_tamper_log() RETURNS trigger AS $$
 		BEGIN
 			IF NEW.action = 'tamper_detected' AND NEW.tenant_id = '`+tenant+`'::uuid THEN
