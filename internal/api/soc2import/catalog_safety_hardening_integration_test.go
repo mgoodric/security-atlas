@@ -269,11 +269,19 @@ func TestDeleteFramework_TableLockedIsBusyNotAHang(t *testing.T) {
 		"dry run": {DeleteTenantData: true},
 		"execute": {Execute: true, ConfirmDigest: anyDigest, DeleteTenantData: true},
 	} {
+		// A deadline, so a missing lock timeout fails here with a message
+		// instead of waiting on the holder until the test binary times out.
+		callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		start := time.Now()
-		_, err := frameworkversion.DeleteFramework(ctx, pool, safetySlug, opts)
+		_, err := frameworkversion.DeleteFramework(callCtx, pool, safetySlug, opts)
 		elapsed := time.Since(start)
+		cancel()
 		if !errors.Is(err, tenantpurge.ErrBusy) {
-			t.Fatalf("%s: err = %v, want ErrBusy", name, err)
+			t.Fatalf("%s: err = %v after %v, want ErrBusy (a deadline error means no lock_timeout bounded the wait)", name, err, elapsed)
+		}
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
+			t.Errorf("%s: the SQLSTATE was lost: %v", name, err)
 		}
 		if elapsed < 4*time.Second || elapsed > 12*time.Second {
 			t.Errorf("%s: gave up after %v, want about the 5s lock timeout", name, elapsed)
