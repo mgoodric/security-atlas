@@ -225,6 +225,12 @@ to delete them: atlas-cli oauth unbound-rows --purge --confirm-digest 3-54b0e392
 `DATABASE_URL` must be the BYPASSRLS `atlas_migrate` connection; an
 RLS-bound role sees none of these rows.
 
+When a purgeable table has a user `DELETE` or `UPDATE` trigger, the listing
+also prints a `trigger` line for it (table, trigger name, events). The
+purge's ledger check compares row counts, which a trigger that updates a
+ledger row, or deletes one and inserts another, does not move. The line is
+informational and does not change the digest.
+
 **Retained rows are never purged.**
 
 - **Append-only ledgers.** The evidence ledger and every audit log
