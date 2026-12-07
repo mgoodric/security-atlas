@@ -375,7 +375,10 @@ re-points the control's owner, exception, risk, decision, action-plan, change
 and personnel-checklist links to the bundle's current
 version, copies its incident links (that table is insert-only, so the old rows
 stay), and writes a `control_carry_forward_audit_log` row with the per-table
-counts. `--dry-run` runs the same transaction and rolls it back, so the counts
+counts, and a history row on each risk link, exception and owner it moves.
+A real run that moves an owner assignment needs a user credential, as
+owner assignment does: with the bootstrap admin, an unbound key or an
+OAuth client the server answers 403. `--dry-run` runs the same transaction and rolls it back, so the counts
 it prints are the ones a real run would move. A link the current version already
 holds, such as an owner it was assigned, is kept and the old row is left
 behind. A second run moves nothing. It exits non-zero with HTTP 409 when

@@ -96,6 +96,15 @@ describe("describeEvent", () => {
     });
   });
 
+  it("gives the exception carry-forward row its own sentence (#3179)", () => {
+    expect(
+      describeEvent(row("exception", "control_carried_forward")),
+    ).toMatchObject({
+      phrase: "carried the control link forward on",
+      noun: "exception",
+    });
+  });
+
   it("names a control carry-forward (#3179)", () => {
     expect(
       describeEvent(row("control_carry_forward", "carry_forward", "control")),

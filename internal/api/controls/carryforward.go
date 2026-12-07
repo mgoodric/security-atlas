@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
+	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
 	"github.com/mgoodric/security-atlas/internal/authz"
@@ -29,7 +30,7 @@ import (
 
 // carryForwarder is the store seam; control.Store satisfies it.
 type carryForwarder interface {
-	CarryForward(ctx context.Context, oldID uuid.UUID, actor string, dryRun bool) (control.CarryForwardResult, error)
+	CarryForward(ctx context.Context, oldID uuid.UUID, actor string, ownerActor uuid.UUID, dryRun bool) (control.CarryForwardResult, error)
 }
 
 // CarryForwardHandler serves POST /v1/controls/{id}/carry-forward.
@@ -69,11 +70,13 @@ func (h *CarryForwardHandler) Carry(w http.ResponseWriter, r *http.Request) {
 	}
 	// The tenancy middleware already put the credential's tenant in the
 	// request context; the store reads it from there.
-	actor := cred.UserID
-	if actor == "" {
-		actor = cred.ID
-	}
-	res, err := h.store.CarryForward(r.Context(), id, actor, dryRun)
+	// The text actor is the bare users(id) for a person (credstore.
+	// PrincipalOf), as the risk and exception writers record it, so the
+	// unified log resolves the name and the actor filter matches. The owner
+	// ledger wants a users(id) uuid: uuid.Nil for a caller that is not a
+	// user, which a real run that moves an owner refuses.
+	ownerActor, _ := credstore.CallerUserID(cred)
+	res, err := h.store.CarryForward(r.Context(), id, credstore.PrincipalOf(cred), ownerActor, dryRun)
 	switch {
 	case errors.Is(err, control.ErrControlNotFound):
 		httpresp.WriteError(w, http.StatusNotFound, "control not found")

@@ -22,10 +22,11 @@ type fakeCarry struct {
 	called bool
 	dryRun bool
 	actor  string
+	owner  uuid.UUID
 }
 
-func (f *fakeCarry) CarryForward(_ context.Context, id uuid.UUID, actor string, dryRun bool) (control.CarryForwardResult, error) {
-	f.called, f.dryRun, f.actor = true, dryRun, actor
+func (f *fakeCarry) CarryForward(_ context.Context, id uuid.UUID, actor string, ownerActor uuid.UUID, dryRun bool) (control.CarryForwardResult, error) {
+	f.called, f.dryRun, f.actor, f.owner = true, dryRun, actor, ownerActor
 	f.res.OldControlID = id
 	return f.res, f.err
 }
@@ -68,6 +69,35 @@ func TestCarryForward_TenantAdminOnly(t *testing.T) {
 		}
 		if c.want != http.StatusOK && f.called {
 			t.Errorf("%s: the store was called for a refused caller", c.name)
+		}
+	}
+}
+
+// #3179: the store gets the principal the other ledgers record (the bare
+// users(id) for a person, even behind a "user:" prefix) and, for the owner
+// ledger, the users(id) itself; a machine credential gets uuid.Nil.
+func TestCarryForward_ActorFormat(t *testing.T) {
+	t.Parallel()
+	const tenant = "00000000-0000-0000-0000-000000003179"
+	const user = "11111111-1111-1111-1111-111111113179"
+	id := uuid.NewString()
+	for _, c := range []struct {
+		name      string
+		cred      credstore.Credential
+		wantActor string
+		wantOwner uuid.UUID
+	}{
+		{"bare user id", credstore.Credential{ID: "jwt:a", TenantID: tenant, UserID: user, TenantRoles: []string{"admin"}}, user, uuid.MustParse(user)},
+		{"user: prefixed", credstore.Credential{ID: "jwt:b", TenantID: tenant, UserID: "user:" + user, TenantRoles: []string{"admin"}}, user, uuid.MustParse(user)},
+		{"machine key", credstore.Credential{ID: "key_m", TenantID: tenant, IsAdmin: true}, "key_m", uuid.Nil},
+	} {
+		f := &fakeCarry{}
+		cred := c.cred
+		if rr := serveCarry(f, &cred, id, ""); rr.Code != http.StatusOK {
+			t.Fatalf("%s: status %d (%s)", c.name, rr.Code, rr.Body.String())
+		}
+		if f.actor != c.wantActor || f.owner != c.wantOwner {
+			t.Errorf("%s: store got actor %q owner %s, want %q and %s", c.name, f.actor, f.owner, c.wantActor, c.wantOwner)
 		}
 	}
 }

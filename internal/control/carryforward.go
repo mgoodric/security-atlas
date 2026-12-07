@@ -8,8 +8,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/mgoodric/security-atlas/internal/identity"
+	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
@@ -79,10 +80,21 @@ const (
 	auditException carryAudit = "exception"
 )
 
+// carryActor is who a carry-forward is for. text is the principal recorded
+// in the text actor columns; user is the users(id) behind the caller, or
+// uuid.Nil when the caller is not a user. A dry run writes no audit rows and
+// needs no user.
+type carryActor struct {
+	text   string
+	user   uuid.UUID
+	dryRun bool
+}
+
 // ErrActorNotUser is returned when a carry-forward would move a control's
 // owner assignment but the caller is not a user. The owner audit ledger
 // records a users.id as the actor, and owner assignment itself refuses a
-// machine credential; carrying an owner is the same human action.
+// machine credential; carrying an owner is the same human action. A dry run
+// does not return it.
 var ErrActorNotUser = errors.New("control: carrying an owner assignment forward requires a user credential")
 
 // ActionExceptionCarriedForward is the exception_audit_log action written
@@ -139,7 +151,7 @@ func CarryForwardTables() []string {
 // Errors: ErrControlNotFound (no such control in the tenant, which is also
 // what another tenant's id looks like), ErrNoSuccessor (the control is the
 // active version).
-func (s *Store) CarryForward(ctx context.Context, oldID uuid.UUID, actor string, dryRun bool) (CarryForwardResult, error) {
+func (s *Store) CarryForward(ctx context.Context, oldID uuid.UUID, actor string, ownerActor uuid.UUID, dryRun bool) (CarryForwardResult, error) {
 	res := CarryForwardResult{OldControlID: oldID, DryRun: dryRun}
 	tenantStr, err := tenancy.TenantFromContext(ctx)
 	if err != nil {
@@ -189,7 +201,7 @@ func (s *Store) CarryForward(ctx context.Context, oldID uuid.UUID, actor string,
 	}
 
 	for _, spec := range carryForwardSpecs {
-		t, err := carryForwardOne(ctx, tx, spec, tenantID, oldID, res.NewControlID, actor)
+		t, err := carryForwardOne(ctx, tx, spec, tenantID, oldID, res.NewControlID, carryActor{text: actor, user: ownerActor, dryRun: dryRun})
 		if err != nil {
 			return res, err
 		}
@@ -260,7 +272,7 @@ func carryForwardSQL(spec carryForwardSpec) (countSQL, moveSQL string) {
 // then checks the statement affected exactly that many: an UPDATE that RLS or
 // a missing grant filters out changes zero rows without an error, and that
 // must not read as success.
-func carryForwardOne(ctx context.Context, tx pgx.Tx, spec carryForwardSpec, tenantID, oldID, newID uuid.UUID, actor string) (CarryForwardTable, error) {
+func carryForwardOne(ctx context.Context, tx pgx.Tx, spec carryForwardSpec, tenantID, oldID, newID uuid.UUID, actor carryActor) (CarryForwardTable, error) {
 	out := CarryForwardTable{Table: spec.table}
 	countSQL, moveSQL := carryForwardSQL(spec)
 	var expect int64
@@ -269,7 +281,7 @@ func carryForwardOne(ctx context.Context, tx pgx.Tx, spec carryForwardSpec, tena
 	}
 	if expect > 0 {
 		var changed int64
-		if spec.audit != "" {
+		if spec.audit != "" && !actor.dryRun {
 			n, err := moveAndAudit(ctx, tx, spec, moveSQL, tenantID, oldID, newID, actor)
 			if err != nil {
 				return out, err
@@ -313,16 +325,14 @@ type movedRow struct {
 // names exactly the rows this call moved, not rows the successor already
 // held, so a key collision left behind gets no audit row. It returns the
 // number of rows moved.
-func moveAndAudit(ctx context.Context, tx pgx.Tx, spec carryForwardSpec, moveSQL string, tenantID, oldID, newID uuid.UUID, actor string) (int64, error) {
+func moveAndAudit(ctx context.Context, tx pgx.Tx, spec carryForwardSpec, moveSQL string, tenantID, oldID, newID uuid.UUID, actor carryActor) (int64, error) {
 	returning := map[carryAudit]string{
 		auditRiskLink:  "risk_id",
 		auditOwner:     "owner_user_id",
 		auditException: "id, status",
 	}[spec.audit]
-	if spec.audit == auditOwner {
-		if _, ok := identity.UserID(actor); !ok {
-			return 0, ErrActorNotUser
-		}
+	if spec.audit == auditOwner && actor.user == uuid.Nil {
+		return 0, ErrActorNotUser
 	}
 	rows, err := tx.Query(ctx, moveSQL+" RETURNING "+returning, tenantID, oldID, newID)
 	if err != nil {
@@ -355,8 +365,12 @@ func moveAndAudit(ctx context.Context, tx pgx.Tx, spec carryForwardSpec, moveSQL
 	return int64(len(moved)), nil
 }
 
-// writeMovedAudit writes the per-record audit rows for one moved row.
-func writeMovedAudit(ctx context.Context, tx pgx.Tx, kind carryAudit, m movedRow, tenantID, oldID, newID uuid.UUID, actor string) error {
+// writeMovedAudit writes the per-record audit rows for one moved row through
+// the sqlc writers the owning handlers use, so there is one write path per
+// ledger.
+func writeMovedAudit(ctx context.Context, tx pgx.Tx, kind carryAudit, m movedRow, tenantID, oldID, newID uuid.UUID, actor carryActor) error {
+	q := dbx.New(tx)
+	pg := func(u uuid.UUID) pgtype.UUID { return pgtype.UUID{Bytes: u, Valid: true} }
 	switch kind {
 	case auditRiskLink:
 		// The same before/after shape as risk.Store.LinkControl and
@@ -376,34 +390,30 @@ func writeMovedAudit(ctx context.Context, tx pgx.Tx, kind carryAudit, m movedRow
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx,
-				`INSERT INTO risk_audit_log (tenant_id, risk_id, actor, action_type, before_state, after_state)
-				 VALUES ($1, $2, $3, $4, $5, $6)`,
-				tenantID, m.id, actor, r.action, before, after); err != nil {
+			if err := q.InsertRiskAuditLog(ctx, dbx.InsertRiskAuditLogParams{
+				TenantID: pg(tenantID), RiskID: pg(m.id), Actor: actor.text,
+				ActionType: r.action, BeforeState: before, AfterState: after,
+			}); err != nil {
 				return err
 			}
 		}
 		return nil
 	case auditOwner:
-		actorID, ok := identity.UserID(actor)
-		if !ok {
-			return ErrActorNotUser
-		}
 		// One row on the successor, as an assignment would write.
-		_, err := tx.Exec(ctx,
-			`INSERT INTO control_owner_assignment_audit_log
-			   (tenant_id, actor_user_id, owner_user_id, control_ids, is_bulk)
-			 VALUES ($1, $2, $3, $4, false)`,
-			tenantID, actorID, m.id, []uuid.UUID{newID})
+		_, err := q.InsertOwnerAssignmentAudit(ctx, dbx.InsertOwnerAssignmentAuditParams{
+			TenantID: pg(tenantID), ActorUserID: pg(actor.user), OwnerUserID: pg(m.id),
+			ControlIds: []pgtype.UUID{pg(newID)}, IsBulk: false,
+		})
 		return err
 	case auditException:
 		// The state does not change; from and to both carry it.
-		_, err := tx.Exec(ctx,
-			`INSERT INTO exception_audit_log
-			   (id, tenant_id, exception_id, action, actor, from_state, to_state, reason)
-			 VALUES ($1, $2, $3, $4, $5, $6, $6, $7)`,
-			uuid.New(), tenantID, m.id, ActionExceptionCarriedForward, actor, m.status,
-			fmt.Sprintf("control carried forward: %s -> %s", oldID, newID))
+		from := m.status
+		_, err := q.WriteExceptionAuditLog(ctx, dbx.WriteExceptionAuditLogParams{
+			ID: pg(uuid.New()), TenantID: pg(tenantID), ExceptionID: pg(m.id),
+			Action: ActionExceptionCarriedForward, Actor: actor.text,
+			FromState: &from, ToState: m.status,
+			Reason: fmt.Sprintf("control carried forward: %s -> %s", oldID, newID),
+		})
 		return err
 	}
 	return fmt.Errorf("unknown audit kind %q", kind)

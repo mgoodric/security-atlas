@@ -14,7 +14,8 @@ a missing per-record row shows).
 last touched by 20260815000000). That view has no branch for `risk_audit_log`,
 `vendor_audit_log` or any source added since, and the Activity page reads
 `/v1/admin/audit-log/unified` (`internal/audit/unifiedlog`). A new source goes
-where every recent one went. Rewriting the stale view is a larger change and is
+where every recent one went. The view's one other reader is `dashboard.sql`
+(filtered to evidence); no web or CLI caller reads it. Rewriting the stale view is a larger change and is
 not what the ticket's acceptance criterion needs ("the admin audit log lists
 carry-forward rows" is true on the surface the page reads).
 

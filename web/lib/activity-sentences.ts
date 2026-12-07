@@ -176,7 +176,10 @@ export const KIND_TEMPLATES: Record<AuditLogKind, Template | typeof GENERIC> = {
       "evidence record",
       row.action ? `(${humanizeAction(row.action)})` : "",
     ),
-  exception: lifecycle("exception"),
+  exception: (row) =>
+    row.action === "control_carried_forward"
+      ? sentence(row, "carried the control link forward on", "exception")
+      : lifecycle("exception")(row),
   sample: lifecycle("audit sample"),
   audit_period: lifecycle("audit period"),
   aggregation_rule: lifecycle("aggregation rule"),
