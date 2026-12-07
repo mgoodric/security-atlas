@@ -292,9 +292,8 @@ func (s *Store) List(ctx context.Context) ([]Walkthrough, error) {
 // attachment for walkthrough id right now: ErrNotFound, ErrFinalized,
 // ErrPeriodFrozen or ErrTampered, the same as AddAttachment, or nil. The upload handler
 // calls it before storing the blob, so a rejected attach does not leave
-// an artifact nothing references (security-atlas#1939). AddAttachment
-// repeats the checks under its own transaction; it holds no lock across
-// to AddAttachment, which repeats the checks under its own lock.
+// an artifact nothing references (security-atlas#1939). It holds no lock
+// across to AddAttachment, which repeats the checks under its own lock.
 func (s *Store) CheckAttachable(ctx context.Context, id uuid.UUID, actor string) error {
 	var refused error
 	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
