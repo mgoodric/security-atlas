@@ -416,7 +416,8 @@ func TestCarryForwardOwnerAudit(t *testing.T) {
 	}
 
 	actor := uuid.New()
-	if _, err := store.CarryForward(ctx, v1.ControlID, actor.String(), false); err != nil {
+	// A "user:<uuid>" principal is a user too (credstore.CallerUserID).
+	if _, err := store.CarryForward(ctx, v1.ControlID, "user:"+actor.String(), false); err != nil {
 		t.Fatalf("carry forward: %v", err)
 	}
 	if n := cfCount(t, admin, `SELECT count(*) FROM control_owner_assignment_audit_log

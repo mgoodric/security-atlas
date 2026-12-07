@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mgoodric/security-atlas/internal/identity"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
@@ -319,7 +320,7 @@ func moveAndAudit(ctx context.Context, tx pgx.Tx, spec carryForwardSpec, moveSQL
 		auditException: "id, status",
 	}[spec.audit]
 	if spec.audit == auditOwner {
-		if _, err := uuid.Parse(actor); err != nil {
+		if _, ok := identity.UserID(actor); !ok {
 			return 0, ErrActorNotUser
 		}
 	}
@@ -384,12 +385,12 @@ func writeMovedAudit(ctx context.Context, tx pgx.Tx, kind carryAudit, m movedRow
 		}
 		return nil
 	case auditOwner:
-		actorID, err := uuid.Parse(actor)
-		if err != nil {
+		actorID, ok := identity.UserID(actor)
+		if !ok {
 			return ErrActorNotUser
 		}
 		// One row on the successor, as an assignment would write.
-		_, err = tx.Exec(ctx,
+		_, err := tx.Exec(ctx,
 			`INSERT INTO control_owner_assignment_audit_log
 			   (tenant_id, actor_user_id, owner_user_id, control_ids, is_bulk)
 			 VALUES ($1, $2, $3, $4, false)`,
