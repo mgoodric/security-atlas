@@ -216,7 +216,7 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Walkthrough, error)
 // Tamper detection: the stored canonical_hash is compared to the hash
 // re-computed from the current attachment set. A mismatch flips
 // TamperDetected to true and writes a tamper_detected audit log row.
-// One exception: a hash that matches once up to 999 ns are added back to
+// One exception: a stored hash that matches after adding 1-999 ns to
 // created_at is a precision artifact of a pre-truncation Create (#3180),
 // not tampering, and sets no flag and writes no row.
 // The walkthrough is still returned (the auditor can inspect what
