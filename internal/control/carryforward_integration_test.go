@@ -139,13 +139,7 @@ func TestCarryForward(t *testing.T) {
 
 	// A real walkthrough: its canonical_hash covers control_id, so moving it
 	// would make Get report tampering. Carry-forward must leave it alone.
-	// WORKAROUND for #3180: Create hashes a nanosecond created_at that Postgres
-	// stores as microseconds, so Get reports tamper on a fresh walkthrough on
-	// Linux. Truncating the clock here keeps this test about carry-forward.
-	// Remove when #3180 is fixed.
-	wts := walkthrough.NewStore(walkthrough.Config{Pool: app, Clock: func() time.Time {
-		return time.Now().UTC().Truncate(time.Microsecond)
-	}})
+	wts := walkthrough.NewStore(walkthrough.Config{Pool: app})
 	wt, err := wts.Create(ctx, walkthrough.CreateInput{ControlID: v1.ControlID, Narrative: "Walked the access review.", CreatedBy: "tester"})
 	if err != nil {
 		t.Fatalf("create walkthrough: %v", err)
