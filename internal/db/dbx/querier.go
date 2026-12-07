@@ -1341,6 +1341,11 @@ type Querier interface {
 	// A theme the caller can see (built-in or its own), named by name or id.
 	GetVisibleThemeByRef(ctx context.Context, arg GetVisibleThemeByRefParams) (OrgTheme, error)
 	GetWalkthroughByID(ctx context.Context, arg GetWalkthroughByIDParams) (Walkthrough, error)
+	// Row-locking read for the mutation paths (AddAttachment, Finalize,
+	// CheckAttachable). Serialises concurrent mutations of one walkthrough so
+	// the stored-hash verification never races a commit that re-stamps the hash
+	// between the row read and the attachment read (#3184).
+	GetWalkthroughByIDForUpdate(ctx context.Context, arg GetWalkthroughByIDForUpdateParams) (Walkthrough, error)
 	// Read a user's webhook-channel master opt-in. Missing row = OPTED-OUT.
 	GetWebhookOptIn(ctx context.Context, arg GetWebhookOptInParams) (bool, error)
 	// Reports whether a source other than idp_config_id derives the user's role
