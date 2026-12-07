@@ -359,7 +359,33 @@ remove its `scf_anchor_id` or add the release by hand.
 !!! warning "Pinning a non-stock control supersedes it"
     The next `controls upload` of a pinned non-stock bundle mints a new control
     id at version+1; see [the upgrade guide](upgrade-v1-to-v2.md#adding-scf_release-to-existing-content).
+    Move its links to the new version with `controls carry-forward` (below).
 <!-- prettier-ignore-end -->
+
+### Carry a superseded control's links to its successor
+
+```sh
+security-atlas-cli controls carry-forward <old-control-id> --dry-run
+security-atlas-cli controls carry-forward <old-control-id>
+```
+
+Calls `POST /v1/controls/{id}/carry-forward`; the credential must be a tenant
+admin's. `<old-control-id>` is a superseded control. In one transaction it
+re-points the control's owner, exception, risk, decision, action-plan, change,
+walkthrough, checklist and personnel-checklist links to the bundle's current
+version, copies its incident links (that table is insert-only, so the old rows
+stay), and writes a `control_carry_forward_audit_log` row with the per-table
+counts. `--dry-run` runs the same transaction and rolls it back, so the counts
+it prints are the ones a real run would move. A link the current version already
+holds, such as an owner it was assigned, is kept and the old row is left
+behind. A second run moves nothing. It exits non-zero with HTTP 409 when
+`<old-control-id>` is already the current version.
+
+Evidence, evaluations, freshness, audit populations, frozen audit-period control
+sets and policy links stay on the old control: evidence is an append-only
+ledger. A walkthrough, or an action plan's control link, recorded under a frozen
+audit period stays too, so the frozen period keeps reading as it did. Push or
+upload evidence to the current version.
 
 ## features
 

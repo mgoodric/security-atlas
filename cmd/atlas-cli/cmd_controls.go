@@ -134,6 +134,7 @@ func newControlsCmd() *cobra.Command {
 	cmd.AddCommand(newControlsValidateCmd())
 	cmd.AddCommand(newControlsUploadCmd())
 	cmd.AddCommand(newControlsPinSCFReleaseCmd())
+	cmd.AddCommand(newControlsCarryForwardCmd())
 	cmd.AddCommand(newControlsTestCmd())
 	cmd.AddCommand(newControlsImportCmd())
 	return cmd
