@@ -609,22 +609,22 @@ func sortedRefs(set map[TableRef]bool) []TableRef {
 
 // UserTriggers lists the enabled, user-defined DELETE or UPDATE triggers on
 // tables. Internal triggers (the ones enforcing foreign keys) are left out. A
-// row-level BEFORE DELETE trigger is flagged DeleteGuard, the same predicate
-// tenantTablesSQL uses to retain a table.
+// row-level BEFORE DELETE trigger is flagged DeleteGuard, by the same
+// constant (deleteGuardTrigger) tenantTablesSQL uses to retain a table.
 func UserTriggers(ctx context.Context, tx pgx.Tx, tables []TableRef) ([]UserTrigger, error) {
 	idents := make([]string, len(tables))
 	for i, t := range tables {
 		idents[i] = t.Ident()
 	}
-	rows, err := tx.Query(ctx, `SELECT n.nspname, c.relname, g.tgname,
-			concat_ws(',', CASE WHEN (g.tgtype & 8) <> 0 THEN 'DELETE' END, CASE WHEN (g.tgtype & 16) <> 0 THEN 'UPDATE' END),
-			(g.tgtype & 1) <> 0 AND (g.tgtype & 2) <> 0 AND (g.tgtype & 8) <> 0
-		FROM pg_trigger g
-		JOIN pg_class c ON c.oid = g.tgrelid
+	rows, err := tx.Query(ctx, `SELECT n.nspname, c.relname, tg.tgname,
+			concat_ws(',', CASE WHEN (tg.tgtype & 8) <> 0 THEN 'DELETE' END, CASE WHEN (tg.tgtype & 16) <> 0 THEN 'UPDATE' END),
+			`+deleteGuardTrigger+`
+		FROM pg_trigger tg
+		JOIN pg_class c ON c.oid = tg.tgrelid
 		JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE g.tgrelid IN (SELECT x::regclass FROM unnest($1::text[]) x)
-		  AND NOT g.tgisinternal AND g.tgenabled <> 'D' AND (g.tgtype & 24) <> 0
-		ORDER BY n.nspname, c.relname, g.tgname`, idents)
+		WHERE tg.tgrelid IN (SELECT x::regclass FROM unnest($1::text[]) x)
+		  AND NOT tg.tgisinternal AND tg.tgenabled <> 'D' AND (tg.tgtype & 24) <> 0
+		ORDER BY n.nspname, c.relname, tg.tgname`, idents)
 	if err != nil {
 		return nil, fmt.Errorf("tenantpurge: list user triggers: %w", err)
 	}

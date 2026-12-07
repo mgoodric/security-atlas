@@ -226,8 +226,9 @@ to delete them: atlas-cli oauth unbound-rows --purge --confirm-digest 3-54b0e392
 RLS-bound role sees none of these rows.
 
 When a purgeable table has a user `DELETE` or `UPDATE` trigger, the listing
-also prints a `trigger` line for it (table, trigger name, events; a
-row-level `BEFORE DELETE` trigger is tagged `(delete guard)`). The
+also prints a `trigger` line for it (table, trigger name, events). A table with
+a row-level `BEFORE DELETE` trigger is already retained, so it never appears
+here; the `(delete guard)` tag shows only in `catalog delete-framework`. The
 purge's ledger check compares row counts, which a trigger that updates a
 ledger row, or deletes one and inserts another, does not move. The line is
 informational and does not change the digest.
