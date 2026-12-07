@@ -11,9 +11,9 @@ Both items came from the review of #3188 (non-blocking findings 3 and 4). Each h
 
 Scope of the table set: closure members, plus tables whose reference is set to NULL (SET NULL / SET DEFAULT children). The delete UPDATEs those rows, so it fires their UPDATE triggers. That second part goes slightly past the ticket's "closure member" wording; a trigger that writes a ledger fires from there just as it does from a member.
 
-## D2 — The unbound-rows purge is not changed
+## D2 — The unbound-rows dry run lists triggers too
 
-The ticket names both dry runs. `PurgeUnboundRows` has no closure and no identity snapshot: it compares whole-table ledger counts (`LedgerTotals`) before and after, so a trigger that writes or deletes a ledger row already moves a count it checks. The gap this ticket closes (a trigger the identity proof cannot see) does not exist there, so it prints nothing new. `tenantpurge.UserTriggers` is exported if that purge ever needs it.
+`PurgeUnboundRows` has no closure and no identity snapshot: it compares whole-table ledger counts (`LedgerTotals`) before and after. A count catches a trigger that deletes a ledger row, but not one that updates a row, or deletes one and inserts another (the #3172 failure). So the same gap exists there, and `oauth unbound-rows` now prints a `trigger` line per user DELETE/UPDATE trigger on the tables the purge would delete from (`oauthclient.ListUnboundTriggers`, one shared `tenantpurge.UserTriggers`). It is informational and changes nothing about what the purge does or its digest.
 
 ## D3 — Snapshot narrowing
 

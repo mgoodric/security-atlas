@@ -411,10 +411,10 @@ func refusePartitioned(ctx context.Context, tx pgx.Tx, t TableRef) error {
 	return nil
 }
 
-func joinOn(fk ForeignKey) string {
+func joinOn(fk ForeignKey, child, parent string) string {
 	on := make([]string, len(fk.ChildCols))
 	for i := range fk.ChildCols {
-		on[i] = "c." + pgx.Identifier{fk.ChildCols[i]}.Sanitize() + " = p." + pgx.Identifier{fk.ParentCols[i]}.Sanitize()
+		on[i] = child + "." + pgx.Identifier{fk.ChildCols[i]}.Sanitize() + " = " + parent + "." + pgx.Identifier{fk.ParentCols[i]}.Sanitize()
 	}
 	return strings.Join(on, " AND ")
 }
@@ -425,7 +425,7 @@ func addReferencing(ctx context.Context, tx pgx.Tx, fk ForeignKey, pks map[Table
 	q := `INSERT INTO ` + closureTable + ` (tbl, pk)
 		SELECT $1, ` + identExpr("c", pks[fk.Child]) + ` FROM ` + fk.Child.Ident() + ` c
 		WHERE EXISTS (SELECT 1 FROM ` + fk.Parent.Ident() + ` p JOIN ` + closureTable + ` x
-		              ON x.tbl = $2 AND x.pk = ` + identExpr("p", pks[fk.Parent]) + ` WHERE ` + joinOn(fk) + `)
+		              ON x.tbl = $2 AND x.pk = ` + identExpr("p", pks[fk.Parent]) + ` WHERE ` + joinOn(fk, "c", "p") + `)
 		  AND NOT EXISTS (SELECT 1 FROM ` + closureTable + ` y WHERE y.tbl = $1 AND y.pk = ` + identExpr("c", pks[fk.Child]) + `)
 		FOR UPDATE OF c`
 	tag, err := tx.Exec(ctx, q, fk.Child.String(), fk.Parent.String())
@@ -448,7 +448,7 @@ func countNulled(ctx context.Context, tx pgx.Tx, fk ForeignKey, pks map[TableRef
 	}
 	q := `SELECT count(*), ` + tenantExprs + ` FROM ` + fk.Child.Ident() + ` c
 		WHERE EXISTS (SELECT 1 FROM ` + fk.Parent.Ident() + ` p JOIN ` + closureTable + ` x
-		              ON x.tbl = $2 AND x.pk = ` + identExpr("p", pks[fk.Parent]) + ` WHERE ` + joinOn(fk) + `)
+		              ON x.tbl = $2 AND x.pk = ` + identExpr("p", pks[fk.Parent]) + ` WHERE ` + joinOn(fk, "c", "p") + `)
 		  AND NOT EXISTS (SELECT 1 FROM ` + closureTable + ` y WHERE y.tbl = $1 AND y.pk = ` + identExpr("c", pks[fk.Child]) + `)`
 	if err := tx.QueryRow(ctx, q, fk.Child.String(), fk.Parent.String()).Scan(&out.Rows, &out.TenantRows, &out.TenantIDs); err != nil {
 		return out, fmt.Errorf("tenantpurge: count %s rows nulled via %s: %w", fk.Child, fk.Parent, err)
@@ -546,7 +546,7 @@ func snapshotLedgers(ctx context.Context, tx pgx.Tx, member map[TableRef]bool, f
 				continue
 			}
 			reachable = append(reachable, `EXISTS (SELECT 1 FROM `+fk.Parent.Ident()+` p JOIN `+closureTable+` x
-				ON x.tbl = `+quoteLiteral(fk.Parent.String())+` AND x.pk = `+identExpr("p", pks[fk.Parent])+` WHERE `+strings.ReplaceAll(joinOn(fk), "c.", "t.")+`)`)
+				ON x.tbl = `+quoteLiteral(fk.Parent.String())+` AND x.pk = `+identExpr("p", pks[fk.Parent])+` WHERE `+joinOn(fk, "t", "p")+`)`)
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO `+ledgerTable+` (tbl, pk)
 			SELECT $1, `+identExpr("t", cols)+` FROM `+t.Ident()+` t WHERE t.tenant_id IS NOT NULL
