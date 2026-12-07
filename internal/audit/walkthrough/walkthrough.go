@@ -216,6 +216,9 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Walkthrough, error)
 // Tamper detection: the stored canonical_hash is compared to the hash
 // re-computed from the current attachment set. A mismatch flips
 // TamperDetected to true and writes a tamper_detected audit log row.
+// One exception: a stored hash that matches after adding 1-999 ns to
+// created_at is a precision artifact of a pre-truncation Create (#3180),
+// not tampering, and sets no flag and writes no row.
 // The walkthrough is still returned (the auditor can inspect what
 // changed) -- the surfaced flag is the signal.
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (Walkthrough, error) {
@@ -264,7 +267,7 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Walkthrough, error) {
 		// through the value copy and flags the local-var write as
 		// useless.)
 		out = wt
-		if !hashEqual(recomputed, wt.CanonicalHash) {
+		if !hashEqual(recomputed, wt.CanonicalHash) && !precisionArtifact(wt, wt.CanonicalHash) {
 			out.TamperDetected = true
 			// Best-effort: log the detection. A failure here does NOT
 			// fail the Get -- the auditor still needs to see the row.
@@ -638,6 +641,30 @@ func computeHash(in hashInputs) ([]byte, error) {
 	}
 	sum := sha256.Sum256(buf)
 	return sum[:], nil
+}
+
+// precisionArtifact reports whether stored was hashed over a created_at
+// with sub-microsecond digits that timestamptz later truncated. Rows
+// created on a nanosecond clock before Create truncated its clock carry
+// such a hash; Get recomputes over the microsecond value and would
+// otherwise report them as tampered (#3180). Read-time only: nothing is
+// rewritten. Any content difference still fails every candidate.
+func precisionArtifact(wt Walkthrough, stored []byte) bool {
+	atts := sortedHashes(wt.Attachments)
+	for ns := time.Duration(1); ns < time.Microsecond; ns++ {
+		h, err := computeHash(hashInputs{
+			ControlID:        wt.ControlID,
+			Narrative:        wt.Narrative,
+			Transcript:       wt.Transcript,
+			CreatedBy:        wt.CreatedBy,
+			CreatedAt:        wt.CreatedAt.Add(ns),
+			AttachmentHashes: atts,
+		})
+		if err == nil && hashEqual(h, stored) {
+			return true
+		}
+	}
+	return false
 }
 
 func sortedHashes(atts []Attachment) []string {
