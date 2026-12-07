@@ -65,10 +65,10 @@ func TestRESTCommandsRefuseNonLoopbackHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := callControlImport(http.MethodGet, "/v1/controls/imports/b1", nil)
-	wantRefused(t, "callControlImport", err)
+	_, err := callPlatformAPI(http.MethodGet, "/v1/controls/imports/b1", nil)
+	wantRefused(t, "callPlatformAPI", err)
 
-	// controls import export (#2297) goes through callControlImport.
+	// controls import export (#2297) goes through callPlatformAPI.
 	err = exportImport(&bytes.Buffer{}, "b1", filepath.Join(dir, "out"))
 	wantRefused(t, "controls import export", err)
 
@@ -121,8 +121,8 @@ func TestRESTCommandsAllowLoopbackHTTP(t *testing.T) {
 	t.Cleanup(srv.Close)
 	common.endpoint = srv.URL
 
-	if _, err := callControlImport(http.MethodGet, "/v1/controls/imports/b1", nil); err != nil {
-		t.Fatalf("callControlImport against loopback %s: %v", srv.URL, err)
+	if _, err := callPlatformAPI(http.MethodGet, "/v1/controls/imports/b1", nil); err != nil {
+		t.Fatalf("callPlatformAPI against loopback %s: %v", srv.URL, err)
 	}
 	if n := hits.Load(); n != 1 {
 		t.Fatalf("loopback server saw %d requests, want 1", n)

@@ -519,3 +519,36 @@ func TestRLS_TenantBoundaryEnforced(t *testing.T) {
 		t.Fatalf("RLS: tenant B get on tenant A walkthrough: expected ErrNotFound, got %v", err)
 	}
 }
+
+// #3180: Create hashes created_at, and Postgres stores timestamptz at
+// microsecond precision. A clock with sub-microsecond digits (any Linux
+// time.Now) made Get recompute a different hash from the stored value and
+// report a fresh walkthrough as tampered. No attachment is added, so Get's
+// recompute is the first comparison against the Create-time hash.
+func TestCreate_SubMicrosecondClockIsNotTamper(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, admin)
+	ctrlID := seedControl(t, admin, tenant)
+
+	store := walkthrough.NewStore(walkthrough.Config{
+		Pool:  app,
+		Clock: func() time.Time { return time.Date(2026, 12, 6, 12, 0, 0, 123456789, time.UTC) },
+	})
+	ctx := dbtest.WithTenantCtx(t, tenant)
+
+	w, err := store.Create(ctx, walkthrough.CreateInput{ControlID: ctrlID, Narrative: "ns clock", CreatedBy: "tester"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	got, err := store.Get(ctx, w.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.TamperDetected {
+		t.Fatalf("fresh walkthrough reads as tampered: created_at %s", got.CreatedAt.Format(time.RFC3339Nano))
+	}
+	if want := time.Date(2026, 12, 6, 12, 0, 0, 123456000, time.UTC); !got.CreatedAt.Equal(want) {
+		t.Fatalf("created_at = %s, want truncation to %s", got.CreatedAt.Format(time.RFC3339Nano), want.Format(time.RFC3339Nano))
+	}
+}

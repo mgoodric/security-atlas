@@ -330,6 +330,7 @@ POST /v1/controls/remap-proposals/{id}/approve 11
 POST /v1/controls/remap-proposals/{id}/keep-legacy 11
 POST /v1/controls/remap-proposals/{id}/reject 11
 POST /v1/controls/{id}/attestations 11
+POST /v1/controls/{id}/carry-forward 11
 POST /v1/controls/{id}/evaluate 11
 POST /v1/controls/{id}/owner 11
 POST /v1/controls:bulk-assign-owner 11

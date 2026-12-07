@@ -2439,6 +2439,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/controls/{id}/carry-forward": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /v1/controls/{id}/carry-forward — re-point a superseded control's owner, exception, risk, decision, action-plan, change, incident and personnel-checklist links to its successor in one transaction, with per-table counts; ?dry_run=true reports the counts without writing; idempotent; 409 when the control has no successor, 404 for another tenant's control (tenant admin; #3161) */
+        post: operations["post-v1-controls-id-carry-forward"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/controls/{id}/coverage": {
         parameters: {
             query?: never;
@@ -9766,6 +9783,28 @@ export interface operations {
         };
     };
     "get-v1-controls-id-bundle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "post-v1-controls-id-carry-forward": {
         parameters: {
             query?: never;
             header?: never;

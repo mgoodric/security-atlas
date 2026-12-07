@@ -129,8 +129,15 @@ and uploads nothing. Read the warning below first.
     old id (owners, evidence, evaluations, exceptions, risk links,
     walkthroughs) stay on the superseded row
     ([`docs/audit-log/1908-control-description-in-place-decisions.md`](https://github.com/mgoodric/security-atlas/blob/v2.0.0/docs/audit-log/1908-control-description-in-place-decisions.md)).
-    No mechanism that carries them across was found in the source;
-    [#3161](https://github.com/mgoodric/security-atlas/issues/3161) tracks adding one.
+    Run `atlas-cli controls carry-forward <old-control-id>` as a tenant
+    admin after the upload to move the owner, exception, risk, decision,
+    action-plan, change, incident and personnel-checklist links to the
+    new version (`--dry-run` prints the per-table counts first). Evidence
+    is an append-only ledger and does not move, nor do walkthroughs or
+    checklist items; new evidence lands on the current version automatically
+    (#1910) and history stays readable on the old version
+    ([#3161](https://github.com/mgoodric/security-atlas/issues/3161),
+    `docs/audit-log/3161-control-carry-forward-decisions.md`).
     Stored controls without `scf_release` keep working, because only
     upload enforces the field, so you do not have to retrofit pins until
     you next re-upload a bundle.
@@ -180,8 +187,10 @@ becomes legacy (`deploy/docker/bootstrap/bootstrap.sh`). Then:
    `changelog.d/2939.fixed.md`), and `soc2_cc1_4_competence_training`, whose
    `freshness_class` moved from `monthly` to `annual` (`changelog.d/2891.fixed.md`).
    On the first boot each is superseded by a new version. Owners, evidence,
-   exceptions and risk links stay with the old version and you move them by
-   hand until [#3161](https://github.com/mgoodric/security-atlas/issues/3161) lands. Those changelog entries name no other superseded stock control; the
+   exceptions and risk links stay with the old version. Run
+   `atlas-cli controls carry-forward <old-control-id>` as a tenant admin to
+   move the links across (`--dry-run` first); evidence does not move, but new evidence lands on
+   the current version automatically and history stays readable on the old one ([#3161](https://github.com/mgoodric/security-atlas/issues/3161)). Those changelog entries name no other superseded stock control; the
    list was not re-derived by diffing all 65 bundles (**unverified**).
 2. Unpinned controls move to the current release's anchor only if the same
    code has the same title (`SameCodeAndTitle`). The rest stay on their old
