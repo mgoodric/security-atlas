@@ -15,7 +15,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/auth/oauthclient"
 )
 
-func TestListUnboundTriggers_NamesAUserTriggerOnAPurgeableTable(t *testing.T) {
+func TestListUnboundWithTriggers_NamesAUserTriggerOnAPurgeableTable(t *testing.T) {
 	tx := beginRolledBack(t)
 	ctx := context.Background()
 	// UPDATE only: a BEFORE DELETE trigger would make risks a delete-guarded,

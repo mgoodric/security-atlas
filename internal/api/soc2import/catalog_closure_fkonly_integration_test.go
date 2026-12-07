@@ -28,7 +28,9 @@ func TestClosure_LedgerSnapshotFollowsASetNullKeyFromANonMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	// No RLS policy and no DELETE grant to atlas_app: classified a ledger.
+	// No RLS policy allows DELETE (the table has none at all), so the table is
+	// classified a ledger. That is the signal that applies here; atlas_app's
+	// grants are not what makes it one.
 	for _, ddl := range []string{
 		`CREATE TABLE public.t3189_ledger (id uuid PRIMARY KEY, tenant_id uuid,
 			version_id uuid REFERENCES framework_versions (id) ON DELETE SET NULL)`,
