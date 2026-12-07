@@ -33,7 +33,9 @@ const postureTargetSQL = `INSERT INTO framework_posture_targets (tenant_id, fram
 type hookBeginner struct {
 	pool            *pgxpool.Pool
 	afterAnchorScan func()
-	beforeCommit    func()
+	// afterPlan runs once the closure is planned and locked, before it is
+	// deleted: the window in which an unlocked referencer would be missed.
+	afterPlan func()
 }
 
 func (h hookBeginner) BeginTx(ctx context.Context, o pgx.TxOptions) (pgx.Tx, error) {
@@ -65,14 +67,11 @@ func (x *hookTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row 
 	if x.h.afterAnchorScan != nil && strings.Contains(sql, "FROM scf_anchors WHERE framework_version_id IN") {
 		return afterScan{Row: row, after: x.h.afterAnchorScan}
 	}
-	return row
-}
-
-func (x *hookTx) Commit(ctx context.Context) error {
-	if x.h.beforeCommit != nil {
-		x.h.beforeCommit()
+	// The active-overlay-edge count is the first statement after PlanClosure.
+	if x.h.afterPlan != nil && strings.Contains(sql, "FROM fw_to_scf_overlay_edges e") {
+		return afterScan{Row: row, after: x.h.afterPlan}
 	}
-	return x.Tx.Commit(ctx)
+	return row
 }
 
 func nulledColumn(p frameworkversion.DeletePlan, table string) (tenantpurge.NulledColumn, bool) {
@@ -270,7 +269,7 @@ func TestDeleteFramework_ConcurrentRepointBlocksUntilCommit(t *testing.T) {
 
 	repointed := make(chan error, 1)
 	var blocked bool
-	hook := hookBeginner{pool: pool, beforeCommit: func() {
+	hook := hookBeginner{pool: pool, afterPlan: func() {
 		go func() {
 			_, err := pool.Exec(context.Background(), `UPDATE csf_tier_ratings SET framework_version_id = $1 WHERE id = $2`, ids.versionID, ratingID)
 			repointed <- err

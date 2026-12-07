@@ -27,7 +27,7 @@ Declined: ledgers that only a trigger reaches. Neither `pg_constraint` nor `pg_d
 
 `--confirm-rows N` becomes `--confirm-digest <total>-<12 hex>`: the total, then the first 12 hex digits of a SHA-256 over the sorted per-table counts (and, for `delete-framework`, each table's tenant share and each nulled column). The total stays as a readable prefix so an operator can see the order of magnitude before pasting it. Twelve digits is 48 bits, enough against a plan that changed by accident; the digest is not a security boundary, the operator already holds the DSN.
 
-The flag was renamed rather than overloaded: `--confirm-rows` taking a string would lie about what it is. It is a breaking change to two CLI invocations; both are documented in `docs/SELF_HOSTING.md` and `docs-site/docs/migration/oauth.md`, which are updated, and both commands are young (#3147, #1876). `PurgeUnboundRows` now takes the digest string; nothing else about it changed.
+The flag was renamed rather than overloaded: `--confirm-rows` taking a string would lie about what it is. It is a breaking change to `oauth unbound-rows --purge` only; `catalog delete-framework` is still unreleased (its changelog fragment, `3147.fixed.md`, is still in `changelog.d/`), so it never had `--confirm-rows` in a release. Both are documented in `docs/SELF_HOSTING.md` and `docs-site/docs/migration/oauth.md`, which are updated. `PurgeUnboundRows` now takes the digest string; nothing else about it changed.
 
 ## D5 — The purge record splits tenant from catalog rows (item 6)
 

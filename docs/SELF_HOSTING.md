@@ -449,11 +449,11 @@ applies):
   and the #2240 guard refuses the delete under it);
 - a tenant has rows in a deletable table that cascades from it (framework
   scopes and their applicability, CSF ratings, profiles and selections,
-  retired overlay edges, import batches and their rows, rejected rows and candidates,
-  decision scope predicates). An import batch that points at the stray only
-  through `scf_framework_version_id` is deleted with consent too. The refusal
-  names each count; pass `--delete-tenant-data` to remove them with the
-  framework;
+  retired overlay edges, import batches and their rows, rejected rows and
+  candidates, decision scope predicates). An import batch that points at the
+  stray only through `scf_framework_version_id` is deleted with consent too.
+  The refusal names each count; pass `--delete-tenant-data` to remove them
+  with the framework;
 - `--confirm-digest` is not the digest the dry run printed.
 
 Do not `DELETE FROM frameworks` by hand.

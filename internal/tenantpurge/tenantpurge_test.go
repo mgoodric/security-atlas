@@ -51,6 +51,11 @@ func TestDigest(t *testing.T) {
 	if got := Digest(4, a); !strings.HasPrefix(got, "4-") || len(got) != len("4-")+12 {
 		t.Errorf("digest = %q, want <total>-<12 hex>", got)
 	}
+	// The value docs-site/docs/migration/oauth.md shows, computed there with
+	// `printf 'risks\0003\n' | shasum -a 256`.
+	if got := CountsDigest(3, []Count{{Table: "risks", Rows: 3}}); got != "3-54b0e392d752" {
+		t.Errorf("CountsDigest = %q, want 3-54b0e392d752 (the documented example)", got)
+	}
 }
 
 // A tenant row whose reference is cleared needs consent, and in a table that
