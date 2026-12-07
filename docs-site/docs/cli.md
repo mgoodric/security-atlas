@@ -80,6 +80,7 @@ See [Tenant membership](tenant-membership.md) for opting in to multi-tenant.
 | `catalog crosswalk-release <path>`       | Print the SCF release a crosswalk file declares (reads the file only; no database) |
 | `catalog converge-crosswalks <dir>`      | Re-import each crosswalk YAML in `<dir>` already imported                          |
 | `controls validate <path>`               | Validate a control bundle, or a folder of them, locally (no network call)          |
+| `controls pin-scf-release <dir>`         | Add `scf_release` to bundles that name an SCF code without one (local)             |
 | `controls test <bundle-dir>`             | Run a bundle's test cases against fixture evidence                                 |
 | `controls upload <path>`                 | Upload a control bundle, or a folder of bundles, to the platform                   |
 | `policy seed-stock`                      | Seed the 5 stock policies as draft rows for a tenant                               |
@@ -334,6 +335,31 @@ counts non-hidden subdirectories with no `control.yaml`, and non-hidden broken
 symlinks, each also printed as `<path>: skipped: broken symlink`. A symlink to
 a bundle directory is followed and uploads as a bundle. A path that is itself
 a bundle (or a `.tar.gz`) uploads as a single bundle and prints no summary.
+
+### Pin an SCF release on existing bundles
+
+```sh
+security-atlas-cli controls pin-scf-release ./bundles --scf-release 2026.1 --dry-run
+security-atlas-cli controls pin-scf-release ./bundles --scf-release 2026.1
+```
+
+For each bundle whose `scf_anchor_id` is an SCF code and which declares no
+`scf_release`, inserts `scf_release: <label>` directly after the
+`scf_anchor_id` line; the rest of the file stays byte-identical. An existing
+`scf_release` is never overwritten, and a UUID anchor or `anchor_fit: none`
+bundle is left alone. `--dry-run` writes nothing. It is idempotent and prints
+`changed N, already pinned N, skipped N`. An empty `--scf-release` exits
+non-zero. Local only: it uploads nothing. Each file is written atomically (temp file + rename, mode kept). An error midway stops the run; files already pinned stay pinned, and a re-run is safe: the pinned ones are reported as "already pinned".
+
+A bundle with a code `scf_anchor_id` and `anchor_fit: none` is skipped and
+named, but `validate` and `upload` still refuse it without an `scf_release`:
+remove its `scf_anchor_id` or add the release by hand.
+
+<!-- prettier-ignore-start -->
+!!! warning "Pinning a non-stock control supersedes it"
+    The next `controls upload` of a pinned non-stock bundle mints a new control
+    id at version+1; see [the upgrade guide](upgrade-v1-to-v2.md#adding-scf_release-to-existing-content).
+<!-- prettier-ignore-end -->
 
 ## features
 
