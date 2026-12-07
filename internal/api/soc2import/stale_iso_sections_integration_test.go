@@ -24,15 +24,14 @@ func importWithA3Rows(t *testing.T, slug string) (soc2import.Report, *pgxpool.Po
 	// The real iso27001 slug is reset the way the other ISO tests do it:
 	// resetISO clears fw_to_scf_overlay_edges first (#2240), which
 	// resetFrameworkCatalog does not.
-	reset := func() {
-		if slug == "iso27001" {
-			resetISO(t, pool)
-			return
-		}
+	// Like the sibling ISO tests, iso27001 is reset once at the start with no
+	// teardown; the throwaway slug is cleaned up after.
+	if slug == "iso27001" {
+		resetISO(t, pool)
+	} else {
 		resetFrameworkCatalog(t, pool, slug)
+		t.Cleanup(func() { resetFrameworkCatalog(t, pool, slug) })
 	}
-	reset()
-	t.Cleanup(reset)
 	ensureSCFLoaded(t, pool)
 
 	cw := loadRolledUpWorkbook(t, "2022")
