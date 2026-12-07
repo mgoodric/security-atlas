@@ -48,7 +48,8 @@ func TestPrintDeleteFrameworkPlan(t *testing.T) {
 				{Table: "framework_scopes", Rows: 2, TenantRows: 2},
 				{Table: "audit_periods", Rows: 1, TenantRows: 1, Retained: tenantpurge.RetainedDeleteTrigger},
 			},
-			Nulled: []tenantpurge.NulledColumn{{Table: "frameworks.latest_version_id", Rows: 1}},
+			Nulled:   []tenantpurge.NulledColumn{{Table: "frameworks.latest_version_id", Rows: 1}},
+			Triggers: []tenantpurge.UserTrigger{{Table: "framework_scopes", Trigger: "fs_audit", Events: "DELETE,UPDATE"}},
 		},
 		Digest: "4-0123456789ab",
 	}
@@ -59,6 +60,7 @@ func TestPrintDeleteFrameworkPlan(t *testing.T) {
 		"framework_scopes rows=2 tenant_rows=2",
 		"audit_periods rows=1 tenant_rows=1 retained=",
 		"frameworks.latest_version_id: 1 row(s)",
+		"trigger fs_audit on framework_scopes fires on DELETE,UPDATE",
 		"dry run: nothing changed; to delete, pass --confirm-digest 4-0123456789ab\n",
 	} {
 		if !strings.Contains(dry.String(), want) {

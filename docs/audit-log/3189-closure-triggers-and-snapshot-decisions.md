@@ -1,0 +1,24 @@
+# #3189 — closure dry run lists triggers; ledger snapshot bounded: decisions log
+
+detection_tier_actual: manual_review
+detection_tier_target: integration
+
+Both items came from the review of #3188 (non-blocking findings 3 and 4). Each has an integration test against real Postgres (`internal/api/soc2import/catalog_closure_scope_integration_test.go`).
+
+## D1 — Triggers are listed, not blocked, and not in the digest
+
+`ClosurePlan.Triggers` lists enabled, user-defined (`NOT tgisinternal`) DELETE or UPDATE triggers from `pg_trigger`. It is informational: a delete-guard table such as `audit_periods` has one by design, so a blocker would refuse every delete. The digest confirms row counts and is left unchanged, so existing confirmations stay valid. `atlas-cli catalog delete-framework` prints one line per trigger.
+
+Scope of the table set: closure members, plus tables whose reference is set to NULL (SET NULL / SET DEFAULT children). The delete UPDATEs those rows, so it fires their UPDATE triggers. That second part goes slightly past the ticket's "closure member" wording; a trigger that writes a ledger fires from there just as it does from a member.
+
+## D2 — The unbound-rows purge is not changed
+
+The ticket names both dry runs. `PurgeUnboundRows` has no closure and no identity snapshot: it compares whole-table ledger counts (`LedgerTotals`) before and after, so a trigger that writes or deletes a ledger row already moves a count it checks. The gap this ticket closes (a trigger the identity proof cannot see) does not exist there, so it prints nothing new. `tenantpurge.UserTriggers` is exported if that purge ever needs it.
+
+## D3 — Snapshot narrowing
+
+For each reachable ledger table with a primary key, the snapshot keeps tenant rows that are a closure row of that table, or that have a foreign key into a closure row (the same join as `countNulled`). `verify` still checks that each snapshot row exists; it does not re-apply the predicate, since a nulled row no longer matches it after the delete.
+
+A ledger table without a primary key keeps the whole-table tenant count: `verify` recounts the whole table, so a narrowed "before" would always pass.
+
+`TestClosure_LedgerProofIsIdentityNotCount` is unchanged and passes: the row it removes references the closure through `framework_version_id`.
