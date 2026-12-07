@@ -15,6 +15,7 @@ func TestPinSCFRelease(t *testing.T) {
 		src     string
 		want    string
 		outcome pinOutcome
+		reason  string // substring of the skip reason, for pinSkipped
 	}{
 		{
 			name:    "code without release gains the line; comments and order survive",
@@ -45,30 +46,35 @@ func TestPinSCFRelease(t *testing.T) {
 			src:     head + "scf_anchor_id: IAC-06\nscf_release: \"\"\n",
 			want:    head + "scf_anchor_id: IAC-06\nscf_release: \"\"\n",
 			outcome: pinSkipped,
+			reason:  "present but empty",
 		},
 		{
 			name:    "bare scf_release key is left alone, not duplicated",
 			src:     head + "scf_anchor_id: IAC-06\nscf_release:\n",
 			want:    head + "scf_anchor_id: IAC-06\nscf_release:\n",
 			outcome: pinSkipped,
+			reason:  "present but empty",
 		},
 		{
 			name:    "quoted empty scf_release key is left alone, not duplicated",
 			src:     head + "scf_anchor_id: IAC-06\n\"scf_release\": \"\"\n",
 			want:    head + "scf_anchor_id: IAC-06\n\"scf_release\": \"\"\n",
 			outcome: pinSkipped,
+			reason:  "present but empty",
 		},
 		{
 			name:    "quoted scf_anchor_id key is skipped, not edited",
 			src:     head + "\"scf_anchor_id\": IAC-06\n",
 			want:    head + "\"scf_anchor_id\": IAC-06\n",
 			outcome: pinSkipped,
+			reason:  "not a plain single-line",
 		},
 		{
 			name:    "flow-style document is skipped, not edited",
 			src:     "{bundle_id: b, title: T, scf_anchor_id: IAC-06}\n",
 			want:    "{bundle_id: b, title: T, scf_anchor_id: IAC-06}\n",
 			outcome: pinSkipped,
+			reason:  "not a plain single-line",
 		},
 		{
 			name:    "indented comment after the anchor is not a continuation",
@@ -77,38 +83,59 @@ func TestPinSCFRelease(t *testing.T) {
 			outcome: pinChanged,
 		},
 		{
+			name:    "block scalar anchor with a comment-looking body is skipped",
+			src:     head + "scf_anchor_id: >-\n  # IAC-06\nimplementation_type: manual_attested\n",
+			want:    head + "scf_anchor_id: >-\n  # IAC-06\nimplementation_type: manual_attested\n",
+			outcome: pinSkipped,
+			reason:  "block scalar",
+		},
+		{
+			name:    "wrapped anchor value on an indented line is skipped",
+			src:     head + "scf_anchor_id: IAC-06\n  continued\n",
+			want:    head + "scf_anchor_id: IAC-06\n  continued\n",
+			outcome: pinSkipped,
+			reason:  "spans several lines",
+		},
+		{
 			name:    "UUID anchor untouched",
 			src:     head + "scf_anchor_id: 0b1f6c2e-5d3a-4f8e-9a77-1c2d3e4f5a6b\n",
 			want:    head + "scf_anchor_id: 0b1f6c2e-5d3a-4f8e-9a77-1c2d3e4f5a6b\n",
 			outcome: pinSkipped,
+			reason:  "needs no scf_release",
 		},
 		{
 			name:    "anchor_fit none untouched",
 			src:     head + "scf_anchor_id: IAC-06\nanchor_fit: none\nanchor_fit_note: no fit\n",
 			want:    head + "scf_anchor_id: IAC-06\nanchor_fit: none\nanchor_fit_note: no fit\n",
 			outcome: pinSkipped,
+			reason:  "anchor_fit is none",
 		},
 		{
 			name:    "no anchor untouched",
 			src:     head,
 			want:    head,
 			outcome: pinSkipped,
+			reason:  "no scf_anchor_id",
 		},
 		{
 			name:    "multi-line anchor value is skipped, not split",
 			src:     head + "scf_anchor_id:\n  IAC-06\n",
 			want:    head + "scf_anchor_id:\n  IAC-06\n",
 			outcome: pinSkipped,
+			reason:  "not a plain single-line",
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, outcome, _, err := pinSCFRelease([]byte(tc.src), "2026.1")
+			got, outcome, reason, err := pinSCFRelease([]byte(tc.src), "2026.1")
 			if err != nil {
 				t.Fatal(err)
 			}
 			if outcome != tc.outcome {
 				t.Errorf("outcome = %d, want %d", outcome, tc.outcome)
+			}
+			if tc.outcome == pinSkipped && !strings.Contains(reason, tc.reason) {
+				t.Errorf("reason = %q, want it to contain %q", reason, tc.reason)
 			}
 			if string(got) != tc.want {
 				t.Errorf("bytes:\n got %q\nwant %q", got, tc.want)
@@ -314,5 +341,45 @@ func TestControlsPinSCFRelease_EmptyLabelFails(t *testing.T) {
 		if _, err := runPinControls(t, "pin-scf-release", args...); err == nil {
 			t.Errorf("args %v: want error", args)
 		}
+	}
+}
+
+// The re-parse is the backstop behind the line-level checks: an edit that
+// lands inside a block scalar must not count as pinned.
+func TestParsesPinned(t *testing.T) {
+	good := "scf_anchor_id: IAC-06\nscf_release: \"2026.1\"\n"
+	if !parsesPinned([]byte(good), "2026.1", "IAC-06") {
+		t.Error("a correct edit should pass")
+	}
+	// release inserted inside a block scalar, as a naive insert would do.
+	inside := "scf_anchor_id: >-\n  IAC-06\n  scf_release: \"2026.1\"\n"
+	if parsesPinned([]byte(inside), "2026.1", "IAC-06") {
+		t.Error("an edit inside a block scalar must fail the re-parse")
+	}
+	if parsesPinned([]byte("scf_anchor_id: IAC-06\nscf_release: x\nscf_release: y\n"), "x", "IAC-06") {
+		t.Error("a duplicate key must fail the re-parse")
+	}
+}
+
+func TestControlsPinSCFRelease_SymlinkedControlYamlStaysALink(t *testing.T) {
+	root := t.TempDir()
+	dir := writePinBundle(t, root, "a", "scf_anchor_id: IAC-06\n")
+	file := filepath.Join(dir, "control.yaml")
+	real := filepath.Join(root, "real-control.yaml")
+	if err := os.Rename(file, real); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, file); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runPinControls(t, "pin-scf-release", dir, "--scf-release", "2026.1"); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(file); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("control.yaml is no longer a symlink: %v %v", fi, err)
+	}
+	b, err := os.ReadFile(real) //nolint:gosec // test temp dir
+	if err != nil || !strings.Contains(string(b), "scf_release: \"2026.1\"") {
+		t.Errorf("link target not pinned: %v\n%s", err, b)
 	}
 }

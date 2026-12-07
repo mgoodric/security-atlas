@@ -53,7 +53,7 @@ func pinSCFRelease(src []byte, label string) (out []byte, outcome pinOutcome, re
 	case strings.TrimSpace(m.SCFRelease) != "":
 		return src, pinAlreadyPinned, "", nil
 	case !m.MissingSCFRelease():
-		return src, pinSkipped, "scf_anchor_id is a UUID", nil
+		return src, pinSkipped, "scf_anchor_id needs no scf_release (a UUID anchor)", nil
 	case m.AnchorFit == control.AnchorFitNone:
 		return src, pinSkipped, "anchor_fit is none; validate and upload still refuse a code anchor without scf_release, so remove scf_anchor_id or add scf_release by hand", nil
 	}
@@ -73,9 +73,17 @@ func pinSCFRelease(src []byte, label string) (out []byte, outcome pinOutcome, re
 	if idx < 0 {
 		return src, pinSkipped, "scf_anchor_id is not a plain single-line top-level key (quoted key, flow-style mapping, or value on the next line); edit by hand", nil
 	}
-	// A value continued on indented lines (block scalar, wrapped flow value)
-	// would be split by an insert after the first line. An indented comment or
-	// blank line is not a continuation.
+	// A block scalar (`|` or `>`) owns every indented line after its header,
+	// comment-looking ones included, so an insert after the header would land
+	// inside it.
+	// anchorLineRE guarantees a ':' then a value after the key name.
+	rest := bytes.TrimSpace(lines[idx][len("scf_anchor_id"):])
+	if v := bytes.TrimSpace(rest[1:]); v[0] == '|' || v[0] == '>' {
+		return src, pinSkipped, "scf_anchor_id is a block scalar; edit by hand", nil
+	}
+	// A value continued on indented lines (wrapped flow value) would be split
+	// by an insert after the first line. An indented comment or blank line is
+	// not a continuation.
 	if idx+1 < len(lines) {
 		next := lines[idx+1]
 		t := bytes.TrimSpace(next)
@@ -98,17 +106,29 @@ func pinSCFRelease(src []byte, label string) (out []byte, outcome pinOutcome, re
 	res = append(res, lines[idx+1:]...)
 	joined := bytes.Join(res, []byte("\n"))
 
-	var check control.Manifest
-	if yaml.Unmarshal(joined, &check) != nil || check.SCFRelease != label || check.SCFAnchorID != m.SCFAnchorID {
+	if !parsesPinned(joined, label, m.SCFAnchorID) {
 		return src, pinSkipped, "the edited file did not parse back to the same scf_anchor_id plus the new scf_release; edit by hand", nil
 	}
 	return joined, pinChanged, "", nil
 }
 
+// parsesPinned reports whether edited parses with the same scf_anchor_id and
+// scf_release == label: the check that backs every "changed" outcome.
+func parsesPinned(edited []byte, label, anchor string) bool {
+	var check control.Manifest
+	return yaml.Unmarshal(edited, &check) == nil && check.SCFRelease == label && check.SCFAnchorID == anchor
+}
+
 // writeFileAtomic writes data to path via a temp file in the same directory
-// and a rename, keeping path's current mode, so an interrupted write never
+// and a rename, keeping the file's current mode and following a symlink, so an interrupted write never
 // leaves a half-written control.yaml.
 func writeFileAtomic(path string, data []byte) error {
+	// Resolve a symlinked control.yaml first, so the rename replaces the
+	// target and the link stays a link.
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return err
