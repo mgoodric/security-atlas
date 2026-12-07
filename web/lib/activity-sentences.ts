@@ -222,6 +222,10 @@ export const KIND_TEMPLATES: Record<AuditLogKind, Template | typeof GENERIC> = {
       row.action === "owner_changed" ? "changed the owner of" : "changed",
       "vendor",
     ),
+  // #3179: the one action is `carry_forward`; the target is the superseded
+  // control, whose links moved to its successor.
+  control_carry_forward: (row) =>
+    sentence(row, "carried the links forward from", "control"),
 };
 
 function isKnownKind(kind: string): kind is AuditLogKind {

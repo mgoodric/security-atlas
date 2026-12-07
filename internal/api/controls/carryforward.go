@@ -79,6 +79,8 @@ func (h *CarryForwardHandler) Carry(w http.ResponseWriter, r *http.Request) {
 		httpresp.WriteError(w, http.StatusNotFound, "control not found")
 	case errors.Is(err, control.ErrNoSuccessor):
 		httpresp.WriteError(w, http.StatusConflict, "control has no successor: it is the active version of its bundle")
+	case errors.Is(err, control.ErrActorNotUser):
+		httpresp.WriteError(w, http.StatusForbidden, "carrying an owner assignment forward requires a user credential")
 	case err != nil:
 		httperr.WriteInternal(w, r, "carry forward control links", err)
 	default:

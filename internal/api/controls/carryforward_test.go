@@ -85,6 +85,7 @@ func TestCarryForward_StatusMappingAndDryRun(t *testing.T) {
 	}{
 		{"no successor is 409", control.ErrNoSuccessor, id, "", http.StatusConflict},
 		{"unknown control is 404", control.ErrControlNotFound, id, "", http.StatusNotFound},
+		{"owner carried by a non-user is 403", control.ErrActorNotUser, id, "", http.StatusForbidden},
 		{"store failure is 500", errors.New("boom"), id, "", http.StatusInternalServerError},
 		{"bad id is 400", nil, "not-a-uuid", "", http.StatusBadRequest},
 		{"bad dry_run is 400", nil, id, "?dry_run=maybe", http.StatusBadRequest},
