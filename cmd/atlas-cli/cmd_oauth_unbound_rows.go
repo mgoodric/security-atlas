@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mgoodric/security-atlas/internal/auth/oauthclient"
+	"github.com/mgoodric/security-atlas/internal/tenantpurge"
 )
 
 // newOAuthUnboundRowsCmd wires `atlas-cli oauth unbound-rows`
@@ -113,11 +114,11 @@ func runListUnboundRows(ctx context.Context, out io.Writer, db txBeginner) error
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	counts, err := oauthclient.ListUnboundRows(ctx, tx)
+	counts, triggers, err := oauthclient.ListUnboundWithTriggers(ctx, tx)
 	if err != nil {
 		return err
 	}
-	return writeUnboundListing(out, counts)
+	return writeUnboundListing(out, counts, triggers)
 }
 
 func runPurgeUnboundRows(ctx context.Context, out io.Writer, db txBeginner, confirm string, osUser string) error {
@@ -147,13 +148,18 @@ func currentOSUser() string {
 	return os.Getenv("USER")
 }
 
-func writeUnboundListing(out io.Writer, counts []oauthclient.UnboundTableCount) error {
+func writeUnboundListing(out io.Writer, counts []oauthclient.UnboundTableCount, triggers []tenantpurge.UserTrigger) error {
 	if len(counts) == 0 {
 		_, err := fmt.Fprintln(out, "no rows in the all-zeros tenant")
 		return err
 	}
 	for _, c := range counts {
 		if err := writeCountLine(out, "", c); err != nil {
+			return err
+		}
+	}
+	for _, tg := range triggers {
+		if _, err := fmt.Fprintf(out, "trigger\t%s\t%s\tfires on %s; what a trigger body writes is not proven unchanged\n", tg.Table, tg.Trigger, tg.Describe()); err != nil {
 			return err
 		}
 	}

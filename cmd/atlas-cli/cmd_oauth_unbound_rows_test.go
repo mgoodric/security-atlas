@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/mgoodric/security-atlas/internal/auth/oauthclient"
+	"github.com/mgoodric/security-atlas/internal/tenantpurge"
 )
 
 // Tests for security-atlas#1876: `atlas-cli oauth unbound-rows`. The
@@ -49,7 +50,7 @@ func TestValidateUnboundRowsFlags(t *testing.T) {
 func TestWriteUnboundListing(t *testing.T) {
 	t.Parallel()
 	var empty bytes.Buffer
-	if err := writeUnboundListing(&empty, nil); err != nil {
+	if err := writeUnboundListing(&empty, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := empty.String(); got != "no rows in the all-zeros tenant\n" {
@@ -62,7 +63,7 @@ func TestWriteUnboundListing(t *testing.T) {
 		{Table: "evidence_records", Rows: 5, Retained: oauthclient.RetainedLedger},
 		{Table: "risks", Rows: 1},
 	}
-	if err := writeUnboundListing(&out, counts); err != nil {
+	if err := writeUnboundListing(&out, counts, nil); err != nil {
 		t.Fatal(err)
 	}
 	want := "controls\t2\n" +
@@ -74,11 +75,30 @@ func TestWriteUnboundListing(t *testing.T) {
 	}
 
 	var retainedOnly bytes.Buffer
-	if err := writeUnboundListing(&retainedOnly, counts[1:2]); err != nil {
+	if err := writeUnboundListing(&retainedOnly, counts[1:2], nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := retainedOnly.String(); !strings.HasSuffix(got, "purgeable total\t0\nnothing to purge: every listed row is retained\n") {
 		t.Errorf("retained-only listing = %q", got)
+	}
+
+	// A user trigger on a table the purge deletes from is named (#3189).
+	var withTrigger bytes.Buffer
+	triggers := []tenantpurge.UserTrigger{{Table: "controls", Trigger: "controls_audit", Events: "DELETE,UPDATE", DeleteGuard: false}}
+	if err := writeUnboundListing(&withTrigger, counts[:1], triggers); err != nil {
+		t.Fatal(err)
+	}
+	if want := "trigger\tcontrols\tcontrols_audit\tfires on DELETE,UPDATE; what a trigger body writes is not proven unchanged\n"; !strings.Contains(withTrigger.String(), want) {
+		t.Errorf("listing = %q, want it to contain %q", withTrigger.String(), want)
+	}
+
+	var withGuard bytes.Buffer
+	guard := []tenantpurge.UserTrigger{{Table: "controls", Trigger: "controls_guard", Events: "DELETE", DeleteGuard: true}}
+	if err := writeUnboundListing(&withGuard, counts[:1], guard); err != nil {
+		t.Fatal(err)
+	}
+	if want := "fires on DELETE (delete guard);"; !strings.Contains(withGuard.String(), want) {
+		t.Errorf("listing = %q, want it to contain %q", withGuard.String(), want)
 	}
 }
 

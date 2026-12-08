@@ -115,6 +115,9 @@ func printDeleteFrameworkPlan(w io.Writer, p frameworkversion.DeletePlan) {
 		}
 		_, _ = fmt.Fprintln(w, line)
 	}
+	for _, tg := range p.Plan.Triggers {
+		_, _ = fmt.Fprintf(w, "  trigger %s on %s fires on %s; what a trigger body writes is not proven unchanged\n", tg.Trigger, tg.Table, tg.Describe())
+	}
 	if p.Deleted {
 		_, _ = fmt.Fprintf(w, "recorded in tenant_data_purges id=%s\n", p.AuditID)
 		return

@@ -62,6 +62,14 @@ func (t TableRef) String() string {
 	return t.Schema + "." + t.Name
 }
 
+// deleteGuardTrigger is the test for a user row-level BEFORE DELETE trigger on
+// a pg_trigger row aliased tg: the kind that can refuse a row. A table with
+// one is retained (RetainedDeleteTrigger), and UserTriggers flags it as a
+// DeleteGuard; both read this one constant so they cannot drift.
+const deleteGuardTrigger = `(tg.tgtype & 1) <> 0  -- ROW
+             AND (tg.tgtype & 2) <> 0  -- BEFORE
+             AND (tg.tgtype & 8) <> 0  -- DELETE`
+
 // tenantTablesSQL lists every ordinary or partitioned table (never a single
 // partition, which its parent already counts) outside the system schemas
 // that has a uuid tenant_id column, and whether a purge keeps it. Any one
@@ -90,9 +98,7 @@ SELECT n.nspname, c.relname,
        WHEN EXISTS (
            SELECT 1 FROM pg_trigger tg
            WHERE tg.tgrelid = c.oid AND NOT tg.tgisinternal
-             AND (tg.tgtype & 1) <> 0  -- ROW
-             AND (tg.tgtype & 2) <> 0  -- BEFORE
-             AND (tg.tgtype & 8) <> 0  -- DELETE
+             AND ` + deleteGuardTrigger + `
        ) THEN 'delete_trigger'
        ELSE '' END AS retained_kind
 FROM pg_class c

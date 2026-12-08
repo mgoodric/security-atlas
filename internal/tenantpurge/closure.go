@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -66,6 +67,25 @@ type ClosurePlan struct {
 	// delete. A tenant row in it is changed, so it needs the same consent as
 	// a deleted one, and is a blocker when its table is never written to.
 	Nulled []NulledColumn
+	// Triggers are the user DELETE or UPDATE triggers on the closure's tables
+	// and on the tables whose reference is nulled. A trigger body can write to
+	// or delete from a ledger, and nothing in pg_constraint or pg_depend says
+	// which, so the ledger proof cannot see it: the operator can. Informational
+	// only; it is not a blocker (a delete-guard table has one by design) and
+	// not part of the digest, which confirms row counts.
+	Triggers []UserTrigger
+}
+
+// UserTrigger is a user-defined DELETE or UPDATE trigger on a table a delete
+// touches.
+type UserTrigger struct {
+	Table   string `json:"table"`
+	Trigger string `json:"trigger"`
+	// Events is "DELETE", "UPDATE" or "DELETE,UPDATE".
+	Events string `json:"events"`
+	// DeleteGuard is true for a row-level BEFORE DELETE trigger: the kind
+	// that makes a table RetainedDeleteTrigger, because it can refuse a row.
+	DeleteGuard bool `json:"delete_guard,omitempty"`
 }
 
 // Total is every row the delete removes, catalog and tenant.
@@ -254,6 +274,10 @@ func PlanClosure(ctx context.Context, tx pgx.Tx, root Root) (*Closure, error) {
 		}
 		c.plan.Tables = append(c.plan.Tables, ct)
 	}
+	touched := map[TableRef]bool{}
+	for t := range member {
+		touched[t] = true
+	}
 	for _, fk := range fks {
 		// A self-referencing key (framework_scopes.superseded_by) counts too:
 		// a row outside the closure that points into it is nulled like any
@@ -267,18 +291,15 @@ func PlanClosure(ctx context.Context, tx pgx.Tx, root Root) (*Closure, error) {
 		}
 		if n.Rows > 0 {
 			c.plan.Nulled = append(c.plan.Nulled, n)
+			// The delete updates these rows, which fires the child's UPDATE
+			// triggers.
+			touched[fk.Child] = true
 		}
 	}
-	reach := map[TableRef]bool{}
-	for t := range member {
-		reach[t] = true
+	if c.plan.Triggers, err = UserTriggers(ctx, tx, sortedRefs(touched)); err != nil {
+		return nil, err
 	}
-	for _, fk := range fks {
-		if member[fk.Parent] {
-			reach[fk.Child] = true
-		}
-	}
-	if c.ledgers, err = snapshotLedgers(ctx, tx, reach, tenantScoped, selfRetained); err != nil {
+	if c.ledgers, err = snapshotLedgers(ctx, tx, member, fks, pks, tenantScoped, selfRetained); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -390,10 +411,10 @@ func refusePartitioned(ctx context.Context, tx pgx.Tx, t TableRef) error {
 	return nil
 }
 
-func joinOn(fk ForeignKey) string {
+func joinOn(fk ForeignKey, child, parent string) string {
 	on := make([]string, len(fk.ChildCols))
 	for i := range fk.ChildCols {
-		on[i] = "c." + pgx.Identifier{fk.ChildCols[i]}.Sanitize() + " = p." + pgx.Identifier{fk.ParentCols[i]}.Sanitize()
+		on[i] = child + "." + pgx.Identifier{fk.ChildCols[i]}.Sanitize() + " = " + parent + "." + pgx.Identifier{fk.ParentCols[i]}.Sanitize()
 	}
 	return strings.Join(on, " AND ")
 }
@@ -404,7 +425,7 @@ func addReferencing(ctx context.Context, tx pgx.Tx, fk ForeignKey, pks map[Table
 	q := `INSERT INTO ` + closureTable + ` (tbl, pk)
 		SELECT $1, ` + identExpr("c", pks[fk.Child]) + ` FROM ` + fk.Child.Ident() + ` c
 		WHERE EXISTS (SELECT 1 FROM ` + fk.Parent.Ident() + ` p JOIN ` + closureTable + ` x
-		              ON x.tbl = $2 AND x.pk = ` + identExpr("p", pks[fk.Parent]) + ` WHERE ` + joinOn(fk) + `)
+		              ON x.tbl = $2 AND x.pk = ` + identExpr("p", pks[fk.Parent]) + ` WHERE ` + joinOn(fk, "c", "p") + `)
 		  AND NOT EXISTS (SELECT 1 FROM ` + closureTable + ` y WHERE y.tbl = $1 AND y.pk = ` + identExpr("c", pks[fk.Child]) + `)
 		FOR UPDATE OF c`
 	tag, err := tx.Exec(ctx, q, fk.Child.String(), fk.Parent.String())
@@ -427,7 +448,7 @@ func countNulled(ctx context.Context, tx pgx.Tx, fk ForeignKey, pks map[TableRef
 	}
 	q := `SELECT count(*), ` + tenantExprs + ` FROM ` + fk.Child.Ident() + ` c
 		WHERE EXISTS (SELECT 1 FROM ` + fk.Parent.Ident() + ` p JOIN ` + closureTable + ` x
-		              ON x.tbl = $2 AND x.pk = ` + identExpr("p", pks[fk.Parent]) + ` WHERE ` + joinOn(fk) + `)
+		              ON x.tbl = $2 AND x.pk = ` + identExpr("p", pks[fk.Parent]) + ` WHERE ` + joinOn(fk, "c", "p") + `)
 		  AND NOT EXISTS (SELECT 1 FROM ` + closureTable + ` y WHERE y.tbl = $1 AND y.pk = ` + identExpr("c", pks[fk.Child]) + `)`
 	if err := tx.QueryRow(ctx, q, fk.Child.String(), fk.Parent.String()).Scan(&out.Rows, &out.TenantRows, &out.TenantIDs); err != nil {
 		return out, fmt.Errorf("tenantpurge: count %s rows nulled via %s: %w", fk.Child, fk.Parent, err)
@@ -462,18 +483,32 @@ const ledgerTable = "_tenantpurge_ledger"
 // Identity, not a count, because a count balances: a delete that removed one
 // ledger row while a concurrent writer appended another would pass it.
 //
+// Only the rows the delete can reach are identified: a ledger row in the
+// closure, or one with a foreign key into it. A whole-table identity would
+// copy every tenant row of a large ledger (evidence_records) on every delete.
+//
 // What this does not see: a ledger that only a trigger body writes to or
 // deletes from. Neither pg_constraint nor pg_depend records what a plpgsql
-// body touches, so there is no catalog signal to reach it by, and a
-// whole-table identity of every ledger would cost a scan of evidence_records
-// on every delete. The proof is a backstop behind ClosurePlan.Blockers(),
-// which refuses before any write, and is not the only guard (#3172).
+// body touches, so there is no catalog signal to reach it by. The plan lists
+// the user triggers on the tables a delete touches (ClosurePlan.Triggers) so
+// an operator can see that such a write is possible; the proof itself does
+// not cover it. It is a backstop behind ClosurePlan.Blockers(), which refuses
+// before any write, and is not the only guard (#3172, #3189).
 type ledgerProof struct {
 	byID   map[TableRef][]string // ledger tables identified by primary key
 	counts map[TableRef]int64    // ledger tables with no primary key
 }
 
-func snapshotLedgers(ctx context.Context, tx pgx.Tx, reach, tenantScoped map[TableRef]bool, retained map[TableRef]string) (ledgerProof, error) {
+func snapshotLedgers(ctx context.Context, tx pgx.Tx, member map[TableRef]bool, fks []ForeignKey, pks map[TableRef][]string, tenantScoped map[TableRef]bool, retained map[TableRef]string) (ledgerProof, error) {
+	reach := map[TableRef]bool{}
+	for t := range member {
+		reach[t] = true
+	}
+	for _, fk := range fks {
+		if member[fk.Parent] {
+			reach[fk.Child] = true
+		}
+	}
 	proof := ledgerProof{byID: map[TableRef][]string{}, counts: map[TableRef]int64{}}
 	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE `+ledgerTable+` (
 		tbl text NOT NULL, pk text[] NOT NULL, PRIMARY KEY (tbl, pk)) ON COMMIT DROP`); err != nil {
@@ -499,8 +534,25 @@ func snapshotLedgers(ctx context.Context, tx pgx.Tx, reach, tenantScoped map[Tab
 			proof.counts[t] = n
 			continue
 		}
+		// Only rows the delete can reach: a closure row of t, or a row with a
+		// foreign key into a closure row. The latter are deleted, nulled, or
+		// block the delete, and so are the ones a ledger proof has to watch.
+		var reachable []string
+		args := []any{t.String()}
+		if member[t] {
+			reachable = append(reachable, identExpr("t", cols)+` IN (SELECT pk FROM `+closureTable+` WHERE tbl = $1)`)
+		}
+		for _, fk := range fks {
+			if fk.Child != t || !member[fk.Parent] {
+				continue
+			}
+			args = append(args, fk.Parent.String())
+			reachable = append(reachable, `EXISTS (SELECT 1 FROM `+fk.Parent.Ident()+` p JOIN `+closureTable+` x
+				ON x.tbl = $`+strconv.Itoa(len(args))+` AND x.pk = `+identExpr("p", pks[fk.Parent])+` WHERE `+joinOn(fk, "t", "p")+`)`)
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO `+ledgerTable+` (tbl, pk)
-			SELECT $1, `+identExpr("t", cols)+` FROM `+t.Ident()+` t WHERE t.tenant_id IS NOT NULL`, t.String()); err != nil {
+			SELECT $1, `+identExpr("t", cols)+` FROM `+t.Ident()+` t WHERE t.tenant_id IS NOT NULL
+			AND (`+strings.Join(reachable, " OR ")+`)`, args...); err != nil {
 			return proof, fmt.Errorf("tenantpurge: snapshot tenant rows of %s: %w", t, err)
 		}
 		proof.byID[t] = cols
@@ -544,4 +596,60 @@ func deleteClosureRows(ctx context.Context, tx pgx.Tx, t TableRef, pk []string) 
 		return false, fmt.Errorf("tenantpurge: delete rows in %s: %w", t, err)
 	}
 	return ok, nil
+}
+
+func sortedRefs(set map[TableRef]bool) []TableRef {
+	out := make([]TableRef, 0, len(set))
+	for t := range set {
+		out = append(out, t)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].String() < out[j].String() })
+	return out
+}
+
+// UserTriggers lists the enabled, user-defined DELETE or UPDATE triggers on
+// tables. Internal triggers (the ones enforcing foreign keys) are left out. A
+// row-level BEFORE DELETE trigger is flagged DeleteGuard, by the same
+// constant (deleteGuardTrigger) tenantTablesSQL uses to retain a table.
+func UserTriggers(ctx context.Context, tx pgx.Tx, tables []TableRef) ([]UserTrigger, error) {
+	idents := make([]string, len(tables))
+	for i, t := range tables {
+		idents[i] = t.Ident()
+	}
+	rows, err := tx.Query(ctx, `SELECT n.nspname, c.relname, tg.tgname,
+			concat_ws(',', CASE WHEN (tg.tgtype & 8) <> 0 THEN 'DELETE' END, CASE WHEN (tg.tgtype & 16) <> 0 THEN 'UPDATE' END),
+			`+deleteGuardTrigger+`
+		FROM pg_trigger tg
+		JOIN pg_class c ON c.oid = tg.tgrelid
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE tg.tgrelid IN (SELECT x::regclass FROM unnest($1::text[]) x)
+		  AND NOT tg.tgisinternal AND tg.tgenabled <> 'D' AND (tg.tgtype & 24) <> 0
+		ORDER BY n.nspname, c.relname, tg.tgname`, idents)
+	if err != nil {
+		return nil, fmt.Errorf("tenantpurge: list user triggers: %w", err)
+	}
+	defer rows.Close()
+	var out []UserTrigger
+	for rows.Next() {
+		var (
+			t      TableRef
+			name   string
+			events string
+			guard  bool
+		)
+		if err := rows.Scan(&t.Schema, &t.Name, &name, &events, &guard); err != nil {
+			return nil, fmt.Errorf("tenantpurge: list user triggers: %w", err)
+		}
+		out = append(out, UserTrigger{Table: t.String(), Trigger: name, Events: events, DeleteGuard: guard})
+	}
+	return out, rows.Err()
+}
+
+// Describe is the trigger's events, with " (delete guard)" appended for a
+// guard, for the dry-run printers.
+func (u UserTrigger) Describe() string {
+	if u.DeleteGuard {
+		return u.Events + " (delete guard)"
+	}
+	return u.Events
 }
