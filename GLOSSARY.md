@@ -12,7 +12,7 @@ The output of the **evaluation stage** (canvas §4.3) — the read-only engine t
 - **`result`** is the slice-002 `evidence_result` enum (`pass` / `fail` / `na` / `inconclusive`). Zero in-window evidence → `inconclusive`, never `fail` (absence of evidence is not evidence of failure). Any in-window `fail` → `fail`; any in-window `pass` (no fail) → `pass`. Manual attestations are the exception: only the latest one in the window counts (see **Attestation** below).
 - **`freshness_status`** (`fresh` / `stale` / `no_evidence`) is orthogonal to `result`. Computed inline from raw `observed_at` + the control's `freshness_class` max-age (canvas §2.3) — the materialized freshness read-model is slice 016, which depends on 012. Out-of-window evidence never reaches the `result` computation.
 - **Idempotent + replayable.** The computed columns are a deterministic function of the ledger slice; wall clock enters only as the freshness-window cutoff and the `evaluated_at` stamp, never the result. Deleting every `control_evaluations` row and re-running `Replay` reproduces identical computed state.
-- **Live vs period-bounded.** `GET /v1/controls/{id}/state` is the slice-012 **live** entrypoint (per the AuditPeriod note below); `GET /v1/audit-periods/{id}/control-state` is slice 028's period-bounded entrypoint. The two share no SQL.
+- **Live vs period-bounded.** `GET /v1/controls/{id}/state` is the slice-012 **live** entrypoint (per the AuditPeriod note below); `GET /v1/audit-periods/{id}/control-state` is slice 028's period-bounded entrypoint. The live path never reads `audit_periods`; both decide which evidence they see through **Evidence visibility** (below), each from its own **Vantage**.
 
 ## Attestation (#2111)
 
@@ -347,7 +347,7 @@ A tenant-scoped, framework-scoped time window over which an auditor evaluates co
 - **`frozen_at`** is set on the freeze call; until then it is `NULL`. The append-only evidence ledger makes freezing cheap — we shift the read horizon (`observed_at <= frozen_at`, and `ingested_at <= frozen_at` so a backdated record written after the freeze stays out, #1699), no snapshot tables (canvas §8.4 verbatim; constitutional anti-criterion P0).
 - **`frozen_hash`** is the content commitment computed at freeze time. Inputs and canonical form are pinned in [ADR 0003](docs/adr/0003-audit-period-freeze-hash-inputs.md): `sha256(canonical_json({audit_period_id, period_start, period_end, framework_version_id, evidence_record_ids_sorted, control_ids_sorted}))`. `frozen_at` is NOT in the hash inputs — that lets AC-7 ("freezing the same content twice produces the same hash") hold.
 - **`frozen_by`** records the actor (slice 003 `key_<32hex>` for now; slice 034 OIDC subject post-graduation).
-- **Live evaluation isolation** — control-state queries that are NOT period-bounded (i.e., the future slice 012 path) do NOT join `audit_periods`. Period-bounded vs live is determined by _which endpoint the caller hits_. `GET /v1/audit-periods/:id/control-state` is the period-bounded entrypoint; `GET /v1/controls/:id/state` (slice 012 future) is the live entrypoint. AC-5 holds because the two paths share no SQL.
+- **Live evaluation isolation** — control-state queries that are NOT period-bounded (i.e., the future slice 012 path) do NOT join `audit_periods`. Period-bounded vs live is determined by _which endpoint the caller hits_. `GET /v1/audit-periods/:id/control-state` is the period-bounded entrypoint; `GET /v1/controls/:id/state` (slice 012 future) is the live entrypoint. AC-5 holds because the live path never reads `audit_periods`, not because the two paths share no code: both read evidence through **Evidence visibility**, from a live and a period **Vantage** respectively. `TestLiveEvaluation_UnaffectedByFreeze` holds the isolation.
 - **Population attachment (AC-4)** — slice 026 already added `populations.frozen_at` and uses `observed_at <= COALESCE(frozen_at, 'infinity')`; #1699 applies the same bound to `ingested_at`. Slice 028 adds `populations.audit_period_id` (NULLABLE composite FK to `audit_periods(tenant_id, id)`) and, on freeze, stamps `populations.frozen_at = period.frozen_at` for all populations whose `audit_period_id = period.id`. This is a write-once stamp: once a population's `frozen_at` is set, slice 026's existing query path enforces the horizon.
 - **Mutation rejection (AC-6)** — `Store.Freeze` is the only path that mutates `audit_periods` after creation, and it is guarded by `WHERE status='open'` in the SQL. Re-freezing returns `ErrAlreadyFrozen` (HTTP 409). No update path exists for frozen rows.
 - **Audit log** — `audit_period_audit_log` is append-only (SELECT + INSERT policies only under FORCE ROW LEVEL SECURITY; slice 011 / 013 / 026 / 035 / 036 pattern). Captures `period_created`, `period_frozen`, `freeze_rejected_already_frozen`, `population_attached`.
@@ -364,6 +364,30 @@ POST   /v1/audit-periods/{id}/populations/{popID}   AC-4 attach + stamp frozen_a
 ```
 
 P0 anti-criteria: no `evidence_records` snapshot table; no retroactive mutation of frozen rows (UPDATE guard); content-derived hash with no random salt (re-hash idempotence).
+
+## Evidence visibility (in design, `isa/evidence-visibility.md`)
+
+The answer to "which evidence records does control C see, from vantage V". One rule, decided in one place, for every reader of evidence for a control: evaluation, replay, audit-period control state, sample populations, summaries, citations, control detail, checklist, portfolio, freshness and auditor authorization. Always:
+
+- **Three ways a record reaches a control.** It names the control (`control_id`); it carries the control's id as its `control_ref` and is not of a routed kind; or it names no control and is of an unbound kind the control's evidence queries declare (ADR 0028 decision 9).
+- **Kinds as of a date.** Which kinds are routed depends on the routing cutover. A frozen period and a population read the kinds in force at their anchor, so a pinned read is the pre-cutover read (#2924 D6). A replay of an instant uses today's kinds (#2924 D5, deliberate).
+- **One clock.** Every horizon is a database-clock instant, the same clock that stamps `ingested_at` and `frozen_at` (#3038).
+- **Not exceptions, not control state.** Which exceptions are in force at T, and which evaluation row is a control's latest state at T, are separate questions that reuse the **Vantage** without belonging to this rule.
+
+Not **Coverage** (above), which asks whether a control is mapped and evidenced at all, not which records it sees.
+
+## Vantage (in design)
+
+The point from which **Evidence visibility** is read. Exactly one of:
+
+- **Live** — no horizon; what the platform shows now.
+- **Instant T** — everything observed and ingested by T. Evaluation reads live state as the instant "now" and a replay as an earlier instant.
+- **Period at a revision** — a frozen audit period's horizon (`frozen_at`) plus the records that freeze revisions up to that revision amended in (#1742). An open period reads as **Live**.
+- **Population** — a sample population's horizon, anchored on the earlier of its creation and its freeze.
+
+A period or population vantage may be **auditor-scoped**: it reaches a control by `control_id` and unbound kind only, never by `control_ref`, so an auditor sees exactly the set their authorization was decided over (#2470 D2). Whether every reader of one frozen period should agree on this is an open claim (ISC-3 of `isa/evidence-visibility.md`).
+
+_Avoid_: "view" (collides with SQL `VIEW`), "horizon" (that is the instant a vantage carries, not the vantage).
 
 ## Policy acknowledgment (slice 023)
 
