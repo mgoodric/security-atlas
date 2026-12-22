@@ -8,7 +8,7 @@ This file is created lazily as terms are resolved during design work. Most of th
 
 The output of the **evaluation stage** (canvas §4.3) — the read-only engine that consumes the append-only evidence ledger and computes per-control state. Lives in `internal/eval`. Always:
 
-- **Writes `control_evaluations`, never `evidence_records`.** The table is named `control_evaluations` (the issue spec's literal `control_state` is superseded). It is an **append-only evaluation ledger** — one row per evaluation run per `(control_id, scope_cell_id)`, latest-row-by-`evaluated_at` wins. Append-only is what makes point-in-time replay meaningful (an upsert "current state" table would destroy prior computed state) and matches the `evidence_audit_log` / `aggregation_rule_evaluations` precedent. Slice 016 (freshness read-model) and slice 020 (risk residual) consume this table by that name.
+- **Writes `control_evaluations`, never `evidence_records`.** The table is named `control_evaluations` (the issue spec's literal `control_state` is superseded). It is an **append-only evaluation ledger** — one row per evaluation run per `(control_id, scope_cell_id)`. The latest **live** row by `evaluated_at` is a cell's current state; a **Replay row** (below) never is, but it is the best judgment of the instant it replays. Append-only is what makes point-in-time replay meaningful (an upsert "current state" table would destroy prior computed state) and matches the `evidence_audit_log` / `aggregation_rule_evaluations` precedent. Slice 016 (freshness read-model) and slice 020 (risk residual) consume this table by that name.
 - **`result`** is the slice-002 `evidence_result` enum (`pass` / `fail` / `na` / `inconclusive`). Zero in-window evidence → `inconclusive`, never `fail` (absence of evidence is not evidence of failure). Any in-window `fail` → `fail`; any in-window `pass` (no fail) → `pass`. Manual attestations are the exception: only the latest one in the window counts (see **Attestation** below).
 - **`freshness_status`** (`fresh` / `stale` / `no_evidence`) is orthogonal to `result`. Computed inline from raw `observed_at` + the control's `freshness_class` max-age (canvas §2.3) — the materialized freshness read-model is slice 016, which depends on 012. Out-of-window evidence never reaches the `result` computation.
 - **Idempotent + replayable.** The computed columns are a deterministic function of the ledger slice; wall clock enters only as the freshness-window cutoff and the `evaluated_at` stamp, never the result. Deleting every `control_evaluations` row and re-running `Replay` reproduces identical computed state.
@@ -25,6 +25,18 @@ A person's signed statement that a manually operated control did or did not work
 - **Human only.** `actor_type` is always `human`; the handler never takes it from the request (AI-assist boundary).
 
 Not a **Policy acknowledgment** (below), which records that a person read a policy version.
+
+## Replay row (#3070, #3071)
+
+A `control_evaluations` row written by evaluating a control as of an earlier instant T rather than now; `evaluated_as_of` records T and `evaluated_at` records when the replay ran. Always:
+
+- **Never current state.** A read about now (a **Live** vantage) takes the latest live row and ignores replay rows (#3071 D2).
+- **The best judgment of T.** A read about a past instant (an **Instant** or **Period** vantage) ranks runs by the instant they judged, `COALESCE(evaluated_as_of, evaluated_at)`, and a live row wins a tie (#3071 D4). The OSCAL POA&M and assessment results read this way.
+- **Labelled where it is listed** (claimed, not yet true: ISC-3 of `isa/control-state.md`). A surface that lists evaluation rows shows a replay row as a replay of T, never as a run judged at `evaluated_at`. Today the History tab shows it as a run at `evaluated_at`.
+
+Vantages are defined under **Vantage** (`isa/evidence-visibility.md`).
+
+As of 2026-12-21 no production path writes one: every evaluation passes the live instant, and `Engine.Replay` has no caller outside tests.
 
 ## Evidence freshness + drift (slice 016)
 
@@ -186,9 +198,13 @@ active    → revoked    (approver-role required; a reason is required; #2113)
 
 No other transitions. `denied`, `expired` and `revoked` are terminal.
 
-- `revoked` — terminal. An approver ended the active exception before `expires_at`, with a reason recorded on its audit row (`revoked_by`, `revoked_at` on the exception). `expires_at` keeps the window that was granted. The engine reads only `active` exceptions, so the control returns to its normal result; revoking re-evaluates it as soon as the change commits (#2269).
+- `revoked` — terminal. An approver ended the active exception before `expires_at`, with a reason recorded on its audit row (`revoked_by`, `revoked_at` on the exception). `expires_at` keeps the window that was granted. The engine honours an exception only while it is **in force** (below), and a revoked one stops being in force at `revoked_at`, so the control returns to its normal result; revoking re-evaluates it as soon as the change commits (#2269).
 
 In the app, an exception is requested from its control (`/exceptions/new?control_id=…`) and carried through its life on `/exceptions/{id}`. The request's scope is never a null predicate: the scope picker's null means an unfinished choice, and the API refuses it, because a stored null would match every cell. The whole control is `{"op":"true"}`.
+
+**In force at T** — the exception waives evaluation at instant T: it was activated by T, not revoked by T, and T falls in `[effective_from, expires_at)`. Evaluation (live and replay) and the OSCAL assessment results ask this question; live evaluation asks it at T = now. Status is not consulted, so an exception stops being in force at `expires_at` without waiting for the sweep.
+
+**Active in the register at T** — the exception counts as active on the board brief at T: activated by T and neither revoked nor swept to `expired` by T. No window applies, so an exception past `expires_at` but not yet swept is still active in the register (and counted as past due), and one scheduled to start later already is (#3057 D2). Not the same question as **in force**, on purpose; do not reconcile the two.
 
 **`compensating_controls`** is a `TEXT[]` — free-form descriptions of what's being done instead. NOT an FK to `controls` (because compensating mitigations are often informal: "weekly manual review by SRE on-call until IAM federation lands"). A future slice can add `compensating_control_ids UUID[]` if a structured link becomes useful.
 
