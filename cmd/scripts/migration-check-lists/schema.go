@@ -35,6 +35,14 @@ type defined struct {
 	def checkDef
 }
 
+// changes is what one migration file did that needs comparing.
+type changes struct {
+	defs    []defined
+	renames []rename
+}
+
+type rename struct{ from, to string }
+
 func (s schema) clone() schema {
 	out := schema{}
 	for n, t := range s {
@@ -53,18 +61,18 @@ func (s schema) table(name string) *table {
 }
 
 // apply runs one migration's statements against s and returns the CHECKs
-// it created, in order, with the file's line comments.
-func (s schema) apply(sql string) ([]defined, []string, error) {
+// it created, in order, and its table renames, with the file's line comments.
+func (s schema) apply(sql string) (changes, []string, error) {
+	var out changes
 	toks, comments, err := lex(sql)
 	if err != nil {
-		return nil, nil, err
+		return out, nil, err
 	}
-	var out []defined
 	err = s.statements(toks, &out)
 	return out, comments, err
 }
 
-func (s schema) statements(toks []token, out *[]defined) error {
+func (s schema) statements(toks []token, out *changes) error {
 	for _, st := range split(toks, ";") {
 		if err := s.statement(st, out); err != nil {
 			return err
@@ -73,7 +81,7 @@ func (s schema) statements(toks []token, out *[]defined) error {
 	return nil
 }
 
-func (s schema) statement(st []token, out *[]defined) error {
+func (s schema) statement(st []token, out *changes) error {
 	if len(st) > 0 && st[0].is("do") {
 		for _, t := range st[1:] {
 			if t.kind != dollar && t.kind != str {
@@ -91,9 +99,13 @@ func (s schema) statement(st []token, out *[]defined) error {
 	}
 	// SQL assembled at run time: nothing here can say which constraint it
 	// writes, so refuse rather than skip it.
+	executes := slices.ContainsFunc(st, func(t token) bool { return t.is("execute") })
 	for _, t := range st {
 		if (t.kind == str || t.kind == dollar) && dynamicCheck(t.text) {
 			return fmt.Errorf("cannot attribute a CHECK built from a string: %.120q; write the ALTER TABLE as plain SQL", t.text)
+		}
+		if executes && (t.kind == str || t.kind == dollar) && reRenameTable.MatchString(t.text) {
+			return fmt.Errorf("cannot follow a table rename built from a string: %.120q; write the ALTER TABLE as plain SQL", t.text)
 		}
 	}
 	// Inside a DO block a statement can follow BEGIN or IF ... THEN, so
@@ -122,13 +134,18 @@ func (s schema) statement(st []token, out *[]defined) error {
 }
 
 var (
-	reAddCheck = regexp.MustCompile(`(?i)\badd\s+(constraint|check)\b`)
-	reTableDDL = regexp.MustCompile(`(?i)\b(create|alter)\s+table\b`)
-	reCheck    = regexp.MustCompile(`(?i)\bcheck\s*\(`)
+	reAddCheck    = regexp.MustCompile(`(?i)\badd\s+(constraint|check)\b`)
+	reTableDDL    = regexp.MustCompile(`(?i)\b(create|alter)\s+table\b`)
+	reCheck       = regexp.MustCompile(`(?i)\bcheck\s*\(`)
+	reRenameTable = regexp.MustCompile(`(?i)\balter\s+table\b[^;]*\brename\s+to\b`)
+	// WITH is reserved, so this is a row-security policy, never a CHECK
+	// constraint.
+	rePolicyCheck = regexp.MustCompile(`(?i)\bwith\s+check\s*\(`)
 )
 
 func dynamicCheck(s string) bool {
-	return reAddCheck.MatchString(s) || (reTableDDL.MatchString(s) && reCheck.MatchString(s))
+	return reAddCheck.MatchString(s) ||
+		(reTableDDL.MatchString(s) && reCheck.MatchString(rePolicyCheck.ReplaceAllString(s, "")))
 }
 
 // name reads an optionally schema-qualified name; public is implied.
@@ -162,7 +179,7 @@ func (s schema) dropTable(toks []token) {
 	}
 }
 
-func (s schema) createTable(toks []token, out *[]defined) error {
+func (s schema) createTable(toks []token, out *changes) error {
 	ifNot := len(toks) > 0 && toks[0].is("if")
 	n, rest := name(skip(toks, "if", "not", "exists"))
 	if n == "" || (ifNot && s[n] != nil) {
@@ -178,8 +195,11 @@ func (s schema) createTable(toks []token, out *[]defined) error {
 	}
 	elements := split(rest[1:closing(rest, 0)], ",")
 	for _, el := range elements {
-		if len(el) > 0 && el[0].kind == word && el[0].text == "like" {
-			return fmt.Errorf("table %s: CREATE TABLE (LIKE ...) is not supported by this check", n)
+		if len(el) > 0 && el[0].is("like") {
+			if err := s.like(n, el[1:], out); err != nil {
+				return err
+			}
+			continue
 		}
 		if isColumn(el) {
 			t.cols[el[0].text] = true
@@ -191,6 +211,59 @@ func (s schema) createTable(toks []token, out *[]defined) error {
 		}
 	}
 	return nil
+}
+
+// like is a LIKE element of CREATE TABLE: it copies the source's columns
+// and, with INCLUDING CONSTRAINTS or ALL, its CHECKs under the same names.
+func (s schema) like(tbl string, toks []token, out *changes) error {
+	from, options := name(toks)
+	src := s[from]
+	if src == nil {
+		return fmt.Errorf("table %s: LIKE %s: no earlier migration creates that table", tbl, from)
+	}
+	with := false
+	for i := 0; i+1 < len(options); i++ {
+		if o := options[i+1]; o.is("all") || o.is("constraints") {
+			if options[i].is("including") {
+				with = true
+			} else if options[i].is("excluding") {
+				with = false
+			}
+		}
+	}
+	t := s.table(tbl)
+	maps.Copy(t.cols, src.cols)
+	if with {
+		for _, n := range slices.Sorted(maps.Keys(src.checks)) {
+			t.checks[n] = src.checks[n]
+			out.defs = append(out.defs, defined{key{tbl, n}, src.checks[n]})
+		}
+	}
+	return nil
+}
+
+// renameTable moves a table to its new name. Its CHECKs count as created
+// under that name.
+func (s schema) renameTable(from string, toks []token, out *changes) {
+	t := s[from]
+	if t == nil {
+		return // IF EXISTS on a missing table does nothing
+	}
+	to, _ := name(toks)
+	if i := strings.LastIndexByte(from, '.'); i >= 0 {
+		to = from[:i+1] + to // RENAME TO keeps the schema
+	}
+	delete(s, from)
+	s[to] = t
+	for i := range out.defs {
+		if out.defs[i].table == from {
+			out.defs[i].table = to
+		}
+	}
+	for _, n := range slices.Sorted(maps.Keys(t.checks)) {
+		out.defs = append(out.defs, defined{key{to, n}, t.checks[n]})
+	}
+	out.renames = append(out.renames, rename{from, to})
 }
 
 func isColumn(el []token) bool {
@@ -209,7 +282,7 @@ func isColumn(el []token) bool {
 
 // checksIn records every CHECK in one column definition or table
 // constraint.
-func (s schema) checksIn(tbl string, el []token, out *[]defined) error {
+func (s schema) checksIn(tbl string, el []token, out *changes) error {
 	constraint := ""
 	for i := 0; i < len(el); i++ {
 		switch {
@@ -229,12 +302,11 @@ func (s schema) checksIn(tbl string, el []token, out *[]defined) error {
 	return nil
 }
 
-func (s schema) addCheck(tbl, constraint string, expr []token, out *[]defined) error {
-	// = ANY ('{a,b}'::text[]) hides its values inside one string.
-	for i := 0; i+2 < len(expr); i++ {
-		if (expr[i].is("any") || expr[i].is("all")) && expr[i+2].kind == str {
-			return fmt.Errorf("table %s: CHECK with an array written as a string %q; write ARRAY[...] or IN (...)", tbl, expr[i+2].text)
-		}
+func (s schema) addCheck(tbl, constraint string, expr []token, out *changes) error {
+	// = ANY ('{a,b}'::text[]) or ANY (string_to_array('a,b', ',')) hides
+	// its values inside one string.
+	if hidden, ok := hiddenList(expr); ok {
+		return fmt.Errorf("table %s: CHECK with an array written as a string %q; write ARRAY[...] or IN (...)", tbl, hidden)
 	}
 	t := s.table(tbl)
 	def := checkDef{List: map[string]bool{}, All: map[string]bool{}}
@@ -251,8 +323,29 @@ func (s schema) addCheck(tbl, constraint string, expr []token, out *[]defined) e
 	}
 	constraint = truncate(constraint, 63)
 	t.checks[constraint] = def
-	*out = append(*out, defined{key{tbl, constraint}, def})
+	out.defs = append(out.defs, defined{key{tbl, constraint}, def})
 	return nil
+}
+
+// hiddenList returns a string inside ANY, SOME or ALL (...) that is not an
+// element of an ARRAY[...].
+func hiddenList(expr []token) (string, bool) {
+	for i := 0; i+1 < len(expr); i++ {
+		quantifier := expr[i].is("any") || expr[i].is("some") || expr[i].is("all")
+		if !quantifier || !expr[i+1].is("(") {
+			continue
+		}
+		end := closing(expr, i+1)
+		for j := i + 2; j < end; j++ {
+			switch x := expr[j]; {
+			case x.is("array") && j+1 < end && expr[j+1].is("["):
+				j = closing(expr, j+1)
+			case x.kind == str || x.kind == dollar:
+				return x.text, true
+			}
+		}
+	}
+	return "", false
 }
 
 // autoName is Postgres's ChooseConstraintName for a CHECK: <table>_<col>_check
@@ -304,9 +397,14 @@ func truncate(s string, n int) string {
 	return s
 }
 
-func (s schema) alterTable(toks []token, out *[]defined) error {
+func (s schema) alterTable(toks []token, out *changes) error {
 	tbl, rest := name(skip(toks, "if", "exists", "only"))
 	if tbl == "" {
+		return nil
+	}
+	// Before s.table, which would create the source.
+	if r := skip(rest, "*"); len(r) > 2 && r[0].is("rename") && r[1].is("to") {
+		s.renameTable(tbl, r[2:], out)
 		return nil
 	}
 	t := s.table(tbl)
@@ -318,10 +416,8 @@ func (s schema) alterTable(toks []token, out *[]defined) error {
 		switch {
 		case verb.is("rename"):
 			switch {
-			case obj[0].is("to"):
-				return fmt.Errorf("table %s: RENAME TO is not supported by this check; it would lose the table's CHECK history", tbl)
 			case obj[0].is("constraint"):
-				return fmt.Errorf("table %s: RENAME CONSTRAINT is not supported by this check; drop and re-add it with the full list", tbl)
+				return fmt.Errorf("table %s: RENAME CONSTRAINT is not supported by this check; drop and re-add it with the full list. A new name is not compared with the old one, so copy the newest list yourself", tbl)
 			}
 			obj = skip(obj, "column")
 			if len(obj) > 2 {

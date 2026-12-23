@@ -1,11 +1,13 @@
 -- security-atlas — slice 278: demo-seed UI button meta-audit (DOWN).
 --
--- Reverts both action CHECK constraints to the slice-269 baseline.
--- This drops `demo_seed`, `demo_teardown`, `demo_seed_apply`, and
--- `demo_seed_teardown` from the admitted set.
+-- Reverts both action CHECK constraints to what was in force before the
+-- up file. `me_audit_log` drops `demo_seed`, `demo_teardown`,
+-- `demo_seed_apply` and `demo_seed_teardown`. `super_admin_audit_log`
+-- drops only `demo_seed` and `demo_teardown`; it had the other two
+-- already (#3277).
 --
 -- WARNING: rolling back this migration on a DB that has any rows
--- carrying the four dropped action values will FAIL the ALTER TABLE
+-- carrying a dropped action value will FAIL the ALTER TABLE
 -- ADD CONSTRAINT step (the CHECK can't be satisfied retroactively).
 -- Operator should:
 --
@@ -18,8 +20,8 @@
 -- atlas-edge demo deployment) or skip this rollback.
 --
 -- Reversibility note: the forward migration restored `demo_seed_apply`
--- + `demo_seed_teardown` that slice 269 had inadvertently dropped.
--- Rolling back drops them again; if the operator subsequently rolls
+-- + `demo_seed_teardown` on `me_audit_log`, which slice 269 had
+-- inadvertently dropped. Rolling back drops them there again; if the operator subsequently rolls
 -- back slice 205 too, the regression goes away.
 
 -- ===== 1. me_audit_log.action CHECK revert =====
@@ -63,5 +65,7 @@ ALTER TABLE super_admin_audit_log
     CHECK (action IN (
         'super_admin_grant',
         'super_admin_revoke',
-        'tenant_create'
+        'tenant_create',
+        'demo_seed_apply',
+        'demo_seed_teardown'
     ));
