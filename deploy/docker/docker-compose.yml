@@ -384,7 +384,10 @@ services:
       # The issuer above is a name
       # only the compose network resolves. Set it when operators use
       # another host name or a TLS proxy.
-      ATLAS_PUBLIC_BASE_URL: ${ATLAS_PUBLIC_BASE_URL:-http://localhost:${WEB_PORT:-3000}}
+      # #3247: the operator's value and the port-built default travel apart,
+      # so a port that holds an address cannot stop startup.
+      ATLAS_PUBLIC_BASE_URL: ${ATLAS_PUBLIC_BASE_URL:-}
+      ATLAS_PUBLIC_BASE_URL_DEFAULT: http://localhost:${WEB_PORT:-3000}
       ATLAS_KEYSTORE_PATH: /var/lib/atlas/keys
       ATLAS_DATA_DIR: /var/lib/atlas
       # Slice 196: the bootstrap container uploads 50 control bundles

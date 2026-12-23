@@ -86,7 +86,12 @@ const LEGACY_RESULT: Record<string, string> = {
 export const FRESHNESS_VALUES: ReadonlySet<string> = new Set(
   Object.keys(ENUM_LABELS.FreshnessState),
 );
-const ANCHOR_FIT_VALUES = new Set(["exact", "partial", "none"]);
+const ANCHOR_FIT_VALUES = new Set([
+  "exact",
+  "partial",
+  "none",
+  "not_mapped_yet",
+]);
 
 /**
  * One filter value as the platform will accept it, or `ALL` when the

@@ -166,6 +166,7 @@ async function mockRisk(ctx: BrowserContext, store: Store, me: string) {
             json(
               {
                 error: "risk: the proposer cannot approve their own acceptance",
+                code: "self_approval",
               },
               403,
             ),
@@ -255,9 +256,9 @@ test.describe("/risks/[id] acceptance (#2105)", () => {
       "2099-03-31",
     );
     await page.getByTestId("risk-acceptance-submit").click();
-    await expect(
-      page.getByTestId("risk-acceptance-submit-error"),
-    ).toContainText("cannot approve their own acceptance");
+    await expect(page.getByTestId("self-approval-refusal")).toContainText(
+      "cannot approve their own acceptance",
+    );
     expect(store.risk.acceptance_status).toBe("proposed");
 
     // 3. A second user approves from the risk page.

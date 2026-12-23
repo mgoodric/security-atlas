@@ -40,6 +40,7 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
+	"github.com/mgoodric/security-atlas/internal/api/people"
 	"github.com/mgoodric/security-atlas/internal/catalog"
 	"github.com/mgoodric/security-atlas/internal/control"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
@@ -149,7 +150,7 @@ type controlWithStateWire struct {
 	SCFAnchorID *string           `json:"scf_anchor_id"`
 	State       *controlStateWire `json:"state"`
 	Frameworks  []string          `json:"frameworks"`
-	// AnchorFit is exact|partial|none; AnchorFitNote explains a non-exact
+	// AnchorFit is exact|partial|none|not_mapped_yet; AnchorFitNote explains a non-exact
 	// fit and is null for an exact one (issue #1736).
 	AnchorFit     string  `json:"anchor_fit"`
 	AnchorFitNote *string `json:"anchor_fit_note"`
@@ -160,6 +161,9 @@ type controlWithStateWire struct {
 	// (#2128), or null when nobody is assigned. The manifest owner_role is
 	// the default owner role and is a separate field on the detail view.
 	OwnerUserID *string `json:"owner_user_id"`
+	// OwnerName is that person's display name, as GET /v1/people returns it
+	// (#3227). Omitted when nobody is assigned.
+	OwnerName string `json:"owner_name,omitempty"`
 	// LegacyAnchor is true while the control has an undecided SCF remap
 	// proposal (open or rejected): it is still on an older release's
 	// anchor and a reviewer has not settled it (#2392).
@@ -207,7 +211,7 @@ func parseListFilter(r *http.Request) (control.ListFilter, string) {
 	}
 	f.AnchorFit = q.Get("anchor_fit")
 	if !validAnchorFitFilter(f.AnchorFit) {
-		return f, "anchor_fit must be one of exact|partial|none"
+		return f, "anchor_fit must be one of exact|partial|none|not_mapped_yet"
 	}
 	// #2128: ?owner=<user id> narrows the page and total to that person's
 	// controls. RLS keeps another tenant's assignments invisible, so a
@@ -233,6 +237,8 @@ func parseListFilter(r *http.Request) (control.ListFilter, string) {
 		return f, "freshness must be one of fresh|stale|no_evidence"
 	}
 	f.Family = q.Get("family")
+	// #3227: ?ref= names one control the way a person would.
+	f.Ref = strings.TrimSpace(q.Get("ref"))
 	// The framework filter matches the catalog framework slugs the list's
 	// frameworks column shows; an unknown slug matches nothing.
 	f.Framework = q.Get("framework")
@@ -317,6 +323,14 @@ func controlWithStateWireFrom(row dbx.ListActiveControlsWithStateRow) controlWit
 	if row.OwnerUserID.Valid {
 		id := uuid.UUID(row.OwnerUserID.Bytes).String()
 		out.OwnerUserID = &id
+		var name, email string
+		if row.OwnerDisplayName != nil {
+			name = *row.OwnerDisplayName
+		}
+		if row.OwnerEmail != nil {
+			email = *row.OwnerEmail
+		}
+		out.OwnerName = people.DisplayName(name, email)
 	}
 	if len(row.FrameworkSlugs) > 0 {
 		out.Frameworks = catalog.SortedFrameworkDisplayCodes(row.FrameworkSlugs)
@@ -339,10 +353,10 @@ func controlWithStateWireFrom(row dbx.ListActiveControlsWithStateRow) controlWit
 }
 
 // validAnchorFitFilter reports whether `?anchor_fit=` is absent (no
-// filter) or one of the three fit values.
+// filter) or one of the fit values.
 func validAnchorFitFilter(v string) bool {
 	switch v {
-	case "", control.AnchorFitExact, control.AnchorFitPartial, control.AnchorFitNone:
+	case "", control.AnchorFitExact, control.AnchorFitPartial, control.AnchorFitNone, control.AnchorFitNotMapped:
 		return true
 	}
 	return false

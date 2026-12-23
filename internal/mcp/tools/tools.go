@@ -1,9 +1,9 @@
-// Package tools holds the six read-only MCP tool implementations.
+// Package tools holds the read-only MCP tool implementations.
 // Each tool wraps one platform HTTP endpoint and returns canonical
 // column shapes that mirror the platform's existing wire contract
 // (P0-A2: no MCP-only wide columns).
 //
-// Common patterns enforced across the six tools:
+// Common patterns enforced across the tools:
 //
 //   - List tools cap at default=100 max=500 (P0-A9).
 //   - Inputs decoded via stdlib encoding/json with DisallowUnknownFields
@@ -81,6 +81,7 @@ func All(client *mcp.Client) []mcp.Tool {
 	return []mcp.Tool{
 		NewListControls(client),
 		NewGetControl(client),
+		NewListNeedsAttention(client),
 		NewListRisks(client),
 		NewGetRisk(client),
 		NewListRiskCategories(client),

@@ -59,6 +59,9 @@ var deniedRegoBuiltins = map[string]bool{
 	"rego.parse_module":  true,
 	"trace":              true,
 	"print":              true,
+	// Recurses without checking for cancellation, so it would outlive
+	// regoEvalTimeout (#3227).
+	"graph.reachable_paths": true,
 }
 
 // evalSandboxCapabilities returns an OPA capability set with every network /
@@ -104,6 +107,11 @@ const evidenceQueryModuleName = "evidence_query.rego"
 // the policy population unbounded.
 var defaultRegoCache = regocache.New()
 
+// regoEvalTimeout bounds one Rego evidence query, compile included, matching
+// sqlStatementTimeout and jsonPathEvalTimeout (#3227). The upload dry run uses
+// an empty ledger, so it cannot catch a module that only runs away on records.
+const regoEvalTimeout = 5 * time.Second
+
 // evalRegoQuery compiles and evaluates a Rego evidence query against the
 // in-window records. Returns the policy's `result` assignment as a string.
 //
@@ -120,6 +128,8 @@ func evalRegoQuery(ctx context.Context, policy string, records []inWindowRecord,
 	if policy == "" {
 		return "", unevaluable(fmt.Errorf("%w: policy is empty", ErrRegoQuery))
 	}
+	ctx, cancel := context.WithTimeout(ctx, regoEvalTimeout)
+	defer cancel()
 
 	q, err := defaultRegoCache.GetOrPrepare(ctx, policy, evalSandboxCapabilities(), regoQuery, evidenceQueryModuleName)
 	if err != nil {
@@ -139,6 +149,9 @@ func evalRegoQuery(ctx context.Context, policy string, records []inWindowRecord,
 
 	rs, err := q.Eval(ctx, rego.EvalInput(input), rego.EvalTime(evaluatedAt))
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", fmt.Errorf("%w: timed out after %s", ErrRegoQuery, regoEvalTimeout)
+		}
 		return "", fmt.Errorf("%w: eval: %v", ErrRegoQuery, err)
 	}
 	if len(rs) == 0 || len(rs[0].Expressions) == 0 {

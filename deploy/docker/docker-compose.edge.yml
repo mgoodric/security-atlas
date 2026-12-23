@@ -321,7 +321,10 @@ services:
       OSCAL_SIGNING_KEY: ${OSCAL_SIGNING_KEY:-}
       # #3232: the web app as a browser reaches it, for the
       # `atlas-cli login` approval link.
-      ATLAS_PUBLIC_BASE_URL: ${ATLAS_PUBLIC_BASE_URL:-http://localhost:${EDGE_WEB_PORT:-3100}}
+      # #3247: the operator's value and the port-built default travel apart,
+      # so a port that holds an address cannot stop startup.
+      ATLAS_PUBLIC_BASE_URL: ${ATLAS_PUBLIC_BASE_URL:-}
+      ATLAS_PUBLIC_BASE_URL_DEFAULT: http://localhost:${EDGE_WEB_PORT:-3100}
       ATLAS_KEYSTORE_PATH: /var/lib/atlas/keys
       ATLAS_DATA_DIR: /var/lib/atlas
       ATLAS_OAUTH_TOKEN_RATE_PER_MIN: ${ATLAS_OAUTH_TOKEN_RATE_PER_MIN:-600}
