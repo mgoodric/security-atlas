@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -99,17 +101,19 @@ func (v *Verifier) VerifyOnce(ctx context.Context) (VerifyResult, error) {
 	name := *latest.ArtifactName
 	res.Name = name
 
-	// Fetch the artifact and verify its sha256 BEFORE replay (AC-5 / D7).
-	body, err := v.target.Get(ctx, name)
+	// Verify the artifact's sha256 BEFORE replay (AC-5 / D7). The artifact is
+	// streamed twice, once to hash and once to replay, so it is never held in
+	// memory.
+	size, got, err := v.hashArtifact(ctx, name)
 	if err != nil {
 		return fail("fetch artifact", err)
 	}
-	if got := HashBytes(body); got != latest.ContentHash {
+	if got != latest.ContentHash {
 		return fail("hash mismatch", fmt.Errorf("recorded=%s computed=%s", latest.ContentHash, got))
 	}
 
 	// Restore into an ephemeral DB, smoke-check, then DROP — even on failure.
-	tables, err := v.restoreAndSmoke(ctx, body)
+	tables, err := v.restoreAndSmoke(ctx, name, latest.ContentHash)
 	if err != nil {
 		return fail("restore+smoke", err)
 	}
@@ -118,7 +122,7 @@ func (v *Verifier) VerifyOnce(ctx context.Context) (VerifyResult, error) {
 	if _, err := dbx.New(v.pool).FinishBackupRunSucceeded(ctx, dbx.FinishBackupRunSucceededParams{
 		ID:           startRow.ID,
 		ArtifactName: &name,
-		SizeBytes:    int64(len(body)),
+		SizeBytes:    size,
 		ContentHash:  latest.ContentHash,
 		Detail:       boundDetail(fmt.Sprintf("smoke ok: %d tables", tables)),
 	}); err != nil {
@@ -129,13 +133,27 @@ func (v *Verifier) VerifyOnce(ctx context.Context) (VerifyResult, error) {
 	return res, nil
 }
 
+// hashArtifact streams an artifact and returns its length and sha256.
+func (v *Verifier) hashArtifact(ctx context.Context, name string) (int64, string, error) {
+	body, err := v.target.Get(ctx, name)
+	if err != nil {
+		return 0, "", err
+	}
+	defer func() { _ = body.Close() }()
+	h := newHashCounter()
+	if _, err := io.Copy(h, body); err != nil {
+		return 0, "", fmt.Errorf("backup: read %s: %w", name, err)
+	}
+	return h.n, h.sum(), nil
+}
+
 // restoreAndSmoke creates an ephemeral DB, replays the dump, runs the smoke
 // check, and DROPs the DB in a defer (P0-510-2: torn down on every path).
 // Returns the number of tables that materialized.
-func (v *Verifier) restoreAndSmoke(ctx context.Context, dump []byte) (int, error) {
+func (v *Verifier) restoreAndSmoke(ctx context.Context, name, wantHash string) (int, error) {
 	ephemeralName := fmt.Sprintf("atlas_restore_verify_%d", v.now().UnixNano())
 
-	admin, err := pgx.Connect(ctx, replaceDBName(v.migratorDSN, v.maintenanceDB))
+	admin, err := connect(ctx, replaceDBName(v.migratorDSN, v.maintenanceDB))
 	if err != nil {
 		return 0, fmt.Errorf("connect maintenance db: %w", err)
 	}
@@ -155,18 +173,70 @@ func (v *Verifier) restoreAndSmoke(ctx context.Context, dump []byte) (int, error
 		}
 	}()
 
-	eph, err := pgx.Connect(ctx, replaceDBName(v.migratorDSN, ephemeralName))
+	eph, err := connect(ctx, replaceDBName(v.migratorDSN, ephemeralName))
 	if err != nil {
 		return 0, fmt.Errorf("connect ephemeral db: %w", err)
 	}
 	defer func() { _ = eph.Close(ctx) }()
 
 	// Replay the self-contained dump (schema + data).
-	if _, err := eph.Exec(ctx, string(dump)); err != nil {
+	if err := v.replayArtifact(ctx, eph, name, wantHash); err != nil {
 		return 0, fmt.Errorf("replay dump: %w", err)
 	}
 
 	return smokeCheck(ctx, eph)
+}
+
+// replayBatchBytes is how much SQL is gathered before it is sent to the
+// server, to save a round trip per row.
+const replayBatchBytes = 1 << 20
+
+// replayArtifact streams the artifact into conn inside one transaction. It
+// hashes what it replays and commits only if that still matches wantHash, so
+// an artifact that changed after the first pass is not accepted.
+func (v *Verifier) replayArtifact(ctx context.Context, conn *pgx.Conn, name, wantHash string) error {
+	body, err := v.target.Get(ctx, name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = body.Close() }()
+
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var batch strings.Builder
+	flush := func() error {
+		if batch.Len() == 0 {
+			return nil
+		}
+		// No arguments, so pgx uses the simple protocol, which accepts
+		// several statements in one message.
+		_, err := tx.Exec(ctx, batch.String())
+		batch.Reset()
+		return err
+	}
+
+	h := newHashCounter()
+	if err := splitSQL(io.TeeReader(body, h), func(stmt []byte) error {
+		batch.Write(stmt)
+		batch.WriteByte('\n')
+		if batch.Len() < replayBatchBytes {
+			return nil
+		}
+		return flush()
+	}); err != nil {
+		return err
+	}
+	if err := flush(); err != nil {
+		return err
+	}
+	if got := h.sum(); got != wantHash {
+		return fmt.Errorf("hash mismatch during replay: recorded=%s computed=%s", wantHash, got)
+	}
+	return tx.Commit(ctx)
 }
 
 // smokeCheck proves the restore is faithful: at least one table materialized,

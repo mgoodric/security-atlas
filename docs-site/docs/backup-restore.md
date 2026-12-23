@@ -333,6 +333,7 @@ $COMPOSE exec -T postgres psql -U atlas_migrate -d security_atlas \
 #     record's stored hash against a recomputed canonical hash. Exits
 #     non-zero if any record was silently corrupted by the backup/restore.
 #     Read-only; safe to run against live data.
+# Needs DATABASE_URL_APP (the atlas_app connection) or --dsn.
 atlas evidence verify --all-tenants            # expect: mismatches=0, exit 0
 
 # (5) INTEGRITY (cryptographic, end-to-end) — a signed OSCAL export still

@@ -17,11 +17,13 @@
 // decided_by scfimport.CarryForwardDecider; a person decides the rest.
 //
 // Remap is a catalog act on bundled edges shared by every tenant, so the store
-// sets no tenant context, and RLS (#3251) leaves private edges out of its list. The super-admin gate is the caller's
-// (internal/api/admincrosswalkremap and internal/authz/rego_bundle). In the database the
-// app role can only read the queue and call scf_edge_remap_decide, which
-// validates each decision and appends it to scf_edge_remap_decisions in the
-// same statement.
+// sets no tenant context. An organisation's private requirements are out of
+// reach (#3264): RLS hides their proposals and decisions from the app role, and
+// both database functions treat them as absent. The super-admin gate is the
+// caller's (internal/api/admincrosswalkremap and internal/authz/rego_bundle).
+// In the database the app role can only read the queue and call
+// scf_edge_remap_decide, which validates each decision and appends it to
+// scf_edge_remap_decisions in the same statement.
 package crosswalkremap
 
 import (

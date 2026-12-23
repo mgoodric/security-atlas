@@ -72,8 +72,8 @@ CREATE CONSTRAINT TRIGGER users_delete_end_local_invites
 
 CREATE FUNCTION lock_user_email(tenant UUID, email TEXT) RETURNS void
     LANGUAGE sql AS $$
-    -- Namespace 16 is advisorylock.UserEmail.
-    SELECT pg_advisory_xact_lock(16, hashtext(tenant::text || ':' || lower(email)));
+    -- Namespace 18 is advisorylock.UserEmail.
+    SELECT pg_advisory_xact_lock(18, hashtext(tenant::text || ':' || lower(email)));
 $$;
 
 CREATE FUNCTION users_lock_email() RETURNS trigger
