@@ -31,7 +31,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -323,15 +322,11 @@ func (h *Handler) callerAllowedUnified(ctx context.Context, tenantID uuid.UUID, 
 	if isAdmin {
 		return true, nil
 	}
-	// A capped key may not use a role its owner holds outside the cap (#3223).
-	capped := authz.CapRoles(cred, []authz.Role{authz.RoleAuditor, authz.RoleGRCEngineer})
-	switch len(capped) {
-	case 0:
-		return false, nil
-	case 1:
-		// Capped to one of the two: the owner must hold that one. TenantRoles
-		// is the live roles authzmw resolved, already inside the cap.
-		return slices.Contains(cred.TenantRoles, string(capped[0])), nil
+	// A capped key may not use a role its owner holds outside the cap
+	// (#3223). Its live roles are already inside the cap, and an owner who is
+	// only an admin holds no auditor or grc_engineer row to probe (#3268).
+	if authz.IsCappedKey(cred) {
+		return authz.IsTenantAuditReader(cred), nil
 	}
 	userID := cred.UserID
 	if userID == "" {
