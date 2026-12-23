@@ -1,7 +1,7 @@
 // Slice 370 — FrameworkScope (slice 018), extracted from the former
 // `web/lib/api.ts` god-file.
 
-import { apiBaseURL, APIError } from "./base";
+import { apiBaseURL } from "./base";
 import { apiFetch, upstreamAPIError } from "./_shared";
 
 export type FrameworkScopeState =
