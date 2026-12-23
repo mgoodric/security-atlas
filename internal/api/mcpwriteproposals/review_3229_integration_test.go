@@ -246,3 +246,19 @@ func TestReview3229_ChunkedConfirmStillComparesTheVersion(t *testing.T) {
 		t.Errorf("confirm: %d; want 409", resp.StatusCode)
 	}
 }
+
+// The page resolves a category as confirm does, so it cannot name one that
+// confirm refuses as though it would be stored.
+func TestReview3229_ArchivedCategoryIsNotShownAsUsable(t *testing.T) {
+	f := newFiling(t)
+	admin := f.admin3229()
+	if _, err := f.admin.Exec(context.Background(),
+		`INSERT INTO org_risk_categories (tenant_id, slug, name, archived) VALUES ($1, 'retired', 'Retired', true)`, f.tenant); err != nil {
+		t.Fatalf("insert category: %v", err)
+	}
+	id := f.mustFile("create_risk", `{"title":"Fine","category":"retired"}`)
+	got := f.review(admin, id)
+	if line := got.line("Category"); !strings.Contains(line, "cannot be used") {
+		t.Errorf("category %q; want it marked unusable", line)
+	}
+}

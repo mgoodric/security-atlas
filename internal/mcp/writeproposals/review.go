@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
+	"github.com/mgoodric/security-atlas/internal/risk"
 )
 
 // Change is one field a proposal would set. Current is nil when the
@@ -259,22 +260,17 @@ func (d *describer) personName(id string) string {
 	return line(name)
 }
 
-// categoryName is the category a create_risk names by id, slug or name, or
-// the reference as proposed when none matches.
+// categoryName is the category confirm would assign, by the resolver the
+// applier uses. A reference it refuses is shown as filed and marked.
 func (d *describer) categoryName(ref string) string {
-	var name string
-	err := d.tx.QueryRow(d.ctx, `
-		SELECT name FROM org_risk_categories
-		WHERE tenant_id = $1 AND (id::text = $2 OR slug = $2 OR lower(name) = lower($2))
-		ORDER BY (id::text = $2 OR slug = $2) DESC LIMIT 1
-	`, d.tenantID, ref).Scan(&name)
+	category, err := risk.ResolveCategoryTx(d.ctx, d.q, d.tenantID, ref)
 	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		return ref
+	case risk.IsCategoryRefusal(err):
+		return line(ref) + " (cannot be used: unknown, archived or ambiguous)"
 	case err != nil:
 		d.fail(err)
 	}
-	return name
+	return category.Name
 }
 
 // words turns a stored value such as under_review into prose.
