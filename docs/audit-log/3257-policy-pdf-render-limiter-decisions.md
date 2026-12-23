@@ -15,10 +15,16 @@
 - `CHROME_DEBUG_URL` had a second fixed limit on every export: chromedp's 10s
   websocket dial timeout, which answered 500. `PrintHTML` now sets
   `remote.WithDialTimeout(0)`.
-- One limit remains: for a bare address such as `http://host:9222`, chromedp
-  asks `/json/version` for the websocket address under a fixed 20s limit with
-  no option to change it. A lookup that runs past it still answers 500.
-  `3239.fixed.md` names the exception.
+- Other chromedp limits remain, with no option on `remote.NewAllocator` to
+  change them: 30s on the TCP connect, 10s on the TLS handshake for `wss`, and
+  20s on the `/json/version` lookup for a bare address such as
+  `http://host:9222`. Hitting one answers 500. The changelog names them.
+- The policy page links to a Next route handler, not the `/v1` rewrite, which
+  Next cuts off after 30s. API clients that call `/v1` through the web
+  origin still get that cut-off; the changelog names it.
+- The error mapping stays local to the policies handler. Sharing it means a
+  new package and edits to the board, questionnaire and walkthrough handlers
+  and their tests.
 - The slow-start test stalls a `CHROME_DEBUG_URL` websocket dial for longer
   than 10s, so it needs no Chrome. A slow local launch ends at the same render
   context.
