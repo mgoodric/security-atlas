@@ -188,6 +188,8 @@ var gateSites2447 = func() map[string]gateSite2447 {
 		"checklist/handler.go Handler.LoadGeneration":    site(anyr, r2447(get, "/v1/controls/checklist/"+id)),
 		"controldetail/authz.go readsUnscopedEvidence": notRoute([]string{approver2447, ctlOwner2447},
 			"per-control evidence list (#2470): narrows a period-scoped caller to control_id resolution; never a refusal"),
+		"controls/attest.go AttestHandler.callerMayAttest": notRoute([]string{ctlOwner2447, approver2447},
+			"#3231: limits the assigned-owner grant to the roles OPA admits to the attestation write, so attest-form's caller_can_attest is false for a viewer named owner; never admits on role alone"),
 		"controlimports/settings.go requireTenantAdmin":      notRoute(adm, preRoute+" (control import LLM settings)"),
 		"controls/handlers.go Handler.UploadBundle":          site(adm, r2447(post, "/v1/controls:upload-bundle")),
 		"controls/heldback.go HeldBackHandler.List":          site(adm, r2447(get, "/v1/admin/controls/held-back")),
