@@ -132,7 +132,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
-  # #3380: a tag publishes stable images, and this workflow can be
+  # #3380: any tag publishes version tags, and this workflow can be
   # dispatched on one directly, so it checks too. The step is skipped on a
   # non-tag ref; the job still succeeds, so edge builds are unaffected.
   full-run:
@@ -152,7 +152,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Check the tagged commit
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
