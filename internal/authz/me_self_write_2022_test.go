@@ -24,6 +24,7 @@ var meSelfWrites = []meRoute{
 	{"PUT", "/v1/me/slack-channel"},
 	{"PUT", "/v1/me/webhook-channel"},
 	{"DELETE", "/v1/me/sessions"},
+	{"POST", "/v1/me/password"},
 	{"DELETE", "/v1/me/sessions/sess-abc"},
 	{"PATCH", "/v1/me/notifications/n-1/read"},
 }

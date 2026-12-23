@@ -39,6 +39,9 @@ export type MeProfile = {
   // tail, mirroring the `Plans/_archive/mockups/settings.html` "admin +
   // grc_engineer" pattern.
   roles: string[];
+  // #3226: a password can be changed here. False for people who sign in only
+  // through SSO, and for API-key bearers.
+  has_local_password: boolean;
 };
 
 export type MePatchRequest = {

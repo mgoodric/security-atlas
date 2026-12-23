@@ -29,6 +29,8 @@ var keyTokenRefusedPaths = []string{
 	"/v1/tenants",
 	"/v1/calendar/subscription",
 	"/v1/me/api-keys",
+	// #3226: a password change outlasts the key.
+	"/v1/me/password",
 	"/oauth/device_authorization/",
 }
 

@@ -691,6 +691,7 @@ var teardownTables = []string{
 	"api_keys",
 	"local_credentials",
 	"local_invites",
+	"local_password_resets",
 	"sessions",
 	"users",
 	"scope_cells",

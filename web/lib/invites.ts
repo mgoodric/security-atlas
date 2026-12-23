@@ -33,3 +33,9 @@ export type IssuedInvite = {
 export function inviteLink(origin: string, token: string): string {
   return `${origin}/login/invite#${token}`;
 }
+
+// #3226: a password reset link, built here for the same reason as the invite
+// link; the token rides in the fragment.
+export function resetLink(origin: string, token: string): string {
+  return `${origin}/login/reset#${token}`;
+}

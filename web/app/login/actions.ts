@@ -308,3 +308,42 @@ export async function acceptInvite(
   await setLocalSessionCookie(body.token, reqHeaders);
   redirect("/dashboard");
 }
+
+// resetPassword (#3226) sends a reset link's token and the new password to the
+// platform. It signs nobody in: the reset ends every session, and the person
+// signs in with the password they just chose. Refusals come back as state for
+// the same reason as acceptInvite's.
+export async function resetPassword(
+  _prev: { error: string; done: boolean },
+  formData: FormData,
+): Promise<{ error: string; done: boolean }> {
+  const token = String(formData.get("token") ?? "");
+  const password = String(formData.get("password") ?? "");
+  if (password !== String(formData.get("confirm") ?? "")) {
+    return { error: "the passwords do not match", done: false };
+  }
+
+  const reqHeaders = await headers();
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseURL()}/auth/local/reset`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        // The API rate-limits link attempts per client IP.
+        ...forwardedForHeaders(reqHeaders),
+      },
+      body: JSON.stringify({ token, password }),
+      cache: "no-store",
+    });
+  } catch {
+    return { error: "password service unavailable", done: false };
+  }
+  if (!response.ok) {
+    return {
+      error: await upstreamErrorMessage(response, "could not set the password"),
+      done: false,
+    };
+  }
+  return { error: "", done: true };
+}
