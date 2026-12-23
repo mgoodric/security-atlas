@@ -33,12 +33,19 @@ in-app list at all.
 
 ## D4. Where a new owner of several controls is sent
 
-`/controls?owner=<id>`: it lists every control they own, drafts included.
-Needs attention lists only active controls with work, so it can be empty for
-imported drafts and for controls that already pass.
+The payload's main link is now `/controls?owner=<id>`: it lists every control
+they own, drafts included. Needs attention lists only active controls with
+work, so it can be empty for imported drafts and for controls that already
+pass. The notifications page does not render the main link; it links each
+control, which was never affected.
 
 ## D5. Index
 
+A hash index on `control_ref`. A btree on `(tenant_id, control_ref)` was
+tried first and rejects a long ref (`index row requires 12832 bytes, maximum
+size is 8191`); `control_ref` is uncapped pusher text.
+
 Measured on Postgres 16, 1,000,000 records and 500 owned, never-evidenced
-controls, as `atlas_app`: 93,782 ms before (a sequential scan per control),
-26 ms after. Plain `CREATE INDEX`, as the repo's other migrations do.
+controls, as `atlas_app`: 93,782 ms without an index (a sequential scan per
+control), 6.8 ms with it. Plain `CREATE INDEX`, as the repo's other
+migrations do, so evidence writes wait while it builds.

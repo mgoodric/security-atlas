@@ -68,20 +68,26 @@ func TestAttest3256_RecordsWhatAdmittedTheAttestor(t *testing.T) {
 		t.Fatalf("assigned owner scope names the role: %s", got.scope)
 	}
 
-	// A retry after a reassignment still answers with the first record.
-	retry := basisBody("Retried.")
-	first := attestAndRead(t, s, owner, controlID, retry)
-	assignOwner(t, s, admin, controlID, selfID)
-	assignOwner(t, s, admin, controlID, ownerID)
-	if again := attestAndRead(t, s, owner, controlID, retry); again.recordID != first.recordID {
-		t.Fatalf("retry wrote a second record: %s != %s", again.recordID, first.recordID)
-	}
-
 	// Assigned by the attestor: recorded, not refused.
 	assignOwner(t, s, self, controlID, selfID)
 	got = attestAndRead(t, s, self, controlID, basisBody("Self."))
 	if got.authorizedBy != "assigned_owner" || !got.selfAssigned {
 		t.Fatalf("self-assigned owner: %+v", got)
+	}
+
+	// A retry after the basis changed still answers with the first record:
+	// assigned by the admin, then, before the retry, by the attestor.
+	assignOwner(t, s, admin, controlID, ownerID)
+	assignOwner(t, s, admin, controlID, selfID)
+	retry := basisBody("Retried.")
+	first := attestAndRead(t, s, self, controlID, retry)
+	if first.selfAssigned {
+		t.Fatalf("assigned by the admin: %+v", first)
+	}
+	assignOwner(t, s, admin, controlID, ownerID)
+	assignOwner(t, s, self, controlID, selfID)
+	if again := attestAndRead(t, s, self, controlID, retry); again.recordID != first.recordID {
+		t.Fatalf("retry wrote a second record: %s != %s", again.recordID, first.recordID)
 	}
 
 	// The admin flag on a caller who neither holds the role nor owns it.
