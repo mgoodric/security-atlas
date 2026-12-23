@@ -265,7 +265,8 @@ SELECT
     c.lifecycle_state,
     c.applicability_expr,
     c.freshness_class,
-    c.created_at
+    c.created_at,
+    control_own_id(c.external_refs) AS org_control_id
 FROM controls c
 WHERE c.scf_anchor_id = ANY($1::uuid[])
   AND c.superseded_by IS NULL
@@ -287,6 +288,7 @@ type ListControlsForAnchorsRow struct {
 	ApplicabilityExpr  string                    `json:"applicability_expr"`
 	FreshnessClass     *string                   `json:"freshness_class"`
 	CreatedAt          pgtype.Timestamptz        `json:"created_at"`
+	OrgControlID       string                    `json:"org_control_id"`
 }
 
 // AC-1 (controls arm). Given a list of SCF anchor ids, return every
@@ -320,6 +322,7 @@ func (q *Queries) ListControlsForAnchors(ctx context.Context, dollar_1 []pgtype.
 			&i.ApplicabilityExpr,
 			&i.FreshnessClass,
 			&i.CreatedAt,
+			&i.OrgControlID,
 		); err != nil {
 			return nil, err
 		}

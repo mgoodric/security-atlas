@@ -34,12 +34,7 @@ func seedRaceFixture(t *testing.T, admin *pgxpool.Pool) (string, SCFRelease, Fra
 			t.Fatalf("seed: %v\nsql: %s", err, sql)
 		}
 	}
-	exec(`INSERT INTO frameworks (id, tenant_id, slug, name, issuer, description)
-	      VALUES ($1, NULL, 'scf', 'Secure Controls Framework', 'SCF Council', '') ON CONFLICT DO NOTHING`, uuid.New())
-	var scfFW uuid.UUID
-	if err := admin.QueryRow(ctx, `SELECT id FROM frameworks WHERE slug = 'scf' AND tenant_id IS NULL`).Scan(&scfFW); err != nil {
-		t.Fatalf("read scf framework: %v", err)
-	}
+	scfFW := dbtest.SCFFrameworkID(t, admin)
 	var rel SCFRelease
 	err := admin.QueryRow(ctx, `
 		SELECT id::text, version FROM framework_versions
@@ -200,5 +195,45 @@ func TestApproveRow_ConcurrentBundleIDCollisionRollsBack(t *testing.T) {
 	}
 	if status != RowStatusPending || decided != nil || audits != 0 {
 		t.Errorf("row status %q decided_by %v audits %d; want pending, undecided, none", status, decided, audits)
+	}
+}
+
+// #3333: with two global 'scf' rows already there, one holding the current
+// release, the fixture uses that release and adds neither a third row nor a
+// second release.
+func TestSeedRaceFixture_AddsNoSCFFrameworkWhenTwoExist(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	ctx := context.Background()
+	empty, holder := uuid.New(), uuid.New()
+	t.Cleanup(func() {
+		_, _ = admin.Exec(ctx, `DELETE FROM frameworks WHERE id = ANY($1)`, []uuid.UUID{empty, holder})
+	})
+	for _, id := range []uuid.UUID{empty, holder} {
+		if _, err := admin.Exec(ctx, `INSERT INTO frameworks (id, tenant_id, slug, name, issuer)
+			VALUES ($1, NULL, 'scf', 'duplicate', 'test')`, id); err != nil {
+			t.Fatalf("seed framework: %v", err)
+		}
+	}
+	if _, err := admin.Exec(ctx, `INSERT INTO framework_versions (id, tenant_id, framework_id, version, status)
+		VALUES ($1, NULL, $2, $3, 'current')`, uuid.New(), holder, "dup-"+holder.String()[:8]); err != nil {
+		t.Fatalf("seed release: %v", err)
+	}
+	count := func() (frameworks, releases int) {
+		if err := admin.QueryRow(ctx, `
+			SELECT count(DISTINCT f.id), count(v.id) FROM frameworks f
+			LEFT JOIN framework_versions v ON v.framework_id = f.id
+			WHERE f.slug = 'scf' AND f.tenant_id IS NULL`).Scan(&frameworks, &releases); err != nil {
+			t.Fatalf("count: %v", err)
+		}
+		return frameworks, releases
+	}
+
+	frameworks, releases := count()
+	_, rel, _ := seedRaceFixture(t, admin)
+	if f, r := count(); f != frameworks || r != releases {
+		t.Errorf("fixture left %d scf frameworks and %d releases; want %d and %d", f, r, frameworks, releases)
+	}
+	if want := "dup-" + holder.String()[:8]; rel.Version != want {
+		t.Errorf("fixture release = %q, want the current one, %q", rel.Version, want)
 	}
 }

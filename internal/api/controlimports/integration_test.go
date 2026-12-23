@@ -203,18 +203,7 @@ func seedCatalog(t *testing.T, admin *pgxpool.Pool) testCatalog {
 func currentSCFRelease(t *testing.T, admin *pgxpool.Pool) (uuid.UUID, string) {
 	t.Helper()
 	ctx := context.Background()
-	var fwID uuid.UUID
-	if err := admin.QueryRow(ctx, `SELECT id FROM frameworks WHERE slug = 'scf' AND tenant_id IS NULL`).Scan(&fwID); err != nil {
-		if _, err := admin.Exec(ctx, `
-			INSERT INTO frameworks (id, tenant_id, slug, name, issuer, description)
-			VALUES ($1, NULL, 'scf', 'Secure Controls Framework', 'SCF Council', '')
-			ON CONFLICT DO NOTHING`, uuid.New()); err != nil {
-			t.Fatalf("insert scf framework: %v", err)
-		}
-		if err := admin.QueryRow(ctx, `SELECT id FROM frameworks WHERE slug = 'scf' AND tenant_id IS NULL`).Scan(&fwID); err != nil {
-			t.Fatalf("read scf framework: %v", err)
-		}
-	}
+	fwID := dbtest.SCFFrameworkID(t, admin)
 	read := func() (uuid.UUID, string, error) {
 		var id uuid.UUID
 		var version string

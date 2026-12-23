@@ -957,6 +957,9 @@ type Querier interface {
 	// which the handler maps to 404; RLS and the explicit tenant id both bind.
 	GetControlBundleForDetail(ctx context.Context, arg GetControlBundleForDetailParams) (string, error)
 	GetControlByID(ctx context.Context, arg GetControlByIDParams) (GetControlByIDRow, error)
+	// #3216: what names one control, superseded versions included: evidence
+	// stays on the version it was pushed against.
+	GetControlName(ctx context.Context, arg GetControlNameParams) (GetControlNameRow, error)
 	// Slice 468: server-backed control owner-assignment + saved filter-views.
 	//
 	// Every query here is tenant-scoped on tenant_id ($1 or sqlc.arg) AND runs
@@ -1979,6 +1982,10 @@ type Querier interface {
 	// RLS posture: `WHERE c.tenant_id = sqlc.arg(tenant_id)` is
 	// belt-and-suspenders alongside the GUC-driven RLS on `controls` and
 	// `control_evaluations` (invariant #6).
+	//
+	// #3216: sort_key 'scf_id' sorts by the ID the list shows, the
+	// organisation's own control ID when there is one and the SCF code
+	// otherwise. The key keeps its name so saved URLs and views still work.
 	// #2128: the person-owner "assign owner" writes (slice 468).
 	// #2131: the owner's name, read by the owner sort only.
 	ListActiveControlsWithState(ctx context.Context, arg ListActiveControlsWithStateParams) ([]ListActiveControlsWithStateRow, error)
@@ -1989,6 +1996,13 @@ type Querier interface {
 	// approaching / fresh bands (eval.FreshnessMaxAge owns the threshold), and
 	// writes `evidence.staleness` notifications into the slice-029 notifications
 	// store — one per-control alert on a threshold crossing, plus a weekly digest.
+	//
+	// staleness_rollup_log dedup keys (#3306):
+	//   'alert:bundle:<bundle_id>' the recipient has been told this control is
+	//                        stale, whichever version; deleted once it is
+	//                        fresh again.
+	//   'alert:baseline'     the recipient's first run is behind them.
+	//   'digest:<YYYY-Www>'  that week's digest is settled.
 	//
 	// All queries are tenant-scoped via the leading tenant_id; RLS under FORCE is
 	// the defense-in-depth boundary and the WHERE clause is the primary
@@ -3526,6 +3540,11 @@ type Querier interface {
 	// #3256: a deactivated user (disabled, or deprovisioned by SCIM) gets
 	// no digest; their opt-in row stays for reactivation.
 	ListSlackOptInUsers(ctx context.Context) ([]ListSlackOptInUsersRow, error)
+	// The rollup's freshness read: one row per ACTIVE control version that has a
+	// read-model row. A superseded version's row is never refreshed again, so it
+	// says nothing about the control today. earlier_had_evidence reports whether
+	// any other version in the bundle had evidence: a new version starts with none.
+	ListStalenessControls(ctx context.Context, tenantID pgtype.UUID) ([]ListStalenessControlsRow, error)
 	// Issue #2358: the tenant's stock controls whose shipped update the boot
 	// seed holds back. Each row names the active revision, the approved
 	// re-anchor that caused the hold, the shipped manifest being missed, and
@@ -4038,6 +4057,9 @@ type Querier interface {
 	// instead of applying a shipped manifest. One row per tenant and bundle;
 	// first_held_at restarts when a different shipped manifest is held back.
 	RecordStockControlHoldback(ctx context.Context, arg RecordStockControlHoldbackParams) error
+	// A control that is fresh again may alert again: drop every recipient's claim
+	// on it. The keys are 'alert:bundle:<bundle_id>'.
+	ReleaseStalenessAlertClaims(ctx context.Context, arg ReleaseStalenessAlertClaimsParams) error
 	// Clears every member of a group (Replace `members`, or Delete soft-disable).
 	// Returns affected-row count.
 	RemoveAllSCIMGroupMembers(ctx context.Context, arg RemoveAllSCIMGroupMembersParams) (int64, error)
@@ -4346,6 +4368,9 @@ type Querier interface {
 	// imported_by and imported_at are cleared, as policies_imported_fields_chk
 	// requires off imported rows.
 	TakeOverImportedPolicy(ctx context.Context, arg TakeOverImportedPolicyParams) (Policy, error)
+	// #3216: whether any active control has an own ID, so the list names its
+	// ID column the same on every page.
+	TenantHasOwnControlID(ctx context.Context, tenantID pgtype.UUID) (bool, error)
 	// Names are unique across the built-ins and the tenant's own themes; the
 	// two partial unique indexes only cover each namespace on its own.
 	ThemeNameTaken(ctx context.Context, arg ThemeNameTakenParams) (bool, error)

@@ -539,6 +539,26 @@ func TestCalendar_AgendaSourcesAllDashboardTypes(t *testing.T) {
 	}
 }
 
+// TestCalendar_DefaultWindowIncludesToday asserts #3326: with no `from`, as
+// the agenda asks, an item stored as 00:00 UTC today is listed.
+func TestCalendar_DefaultWindowIncludesToday(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, admin)
+	fvID := seedFrameworkVersion(t, admin)
+	y, m, d := time.Now().UTC().Date()
+	seedAuditPeriod(t, admin, tenant, fvID, time.Date(y, m, d, 0, 0, 0, 0, time.UTC))
+
+	env := testServer(t, app, tenant)
+	resp, body := get(t, env, "/v1/calendar?types=audit")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, body)
+	}
+	if events, _ := decodeJSON(t, body)["events"].([]any); len(events) != 1 {
+		t.Fatalf("events=%d want 1: %s", len(events), body)
+	}
+}
+
 // ----- ISC-94-5: truncation flag fires at the 500-event threshold -----
 
 func TestCalendar_TruncationFiresAt500Events(t *testing.T) {
@@ -650,7 +670,7 @@ func TestCalendarICS_FeedShapeValidates(t *testing.T) {
 		"PRODID:",
 		"BEGIN:VEVENT\r\n",
 		"UID:audit-",
-		"DTSTART:",
+		"DTSTART;VALUE=DATE:",
 		"DTSTAMP:",
 		"END:VEVENT\r\n",
 		"END:VCALENDAR\r\n",

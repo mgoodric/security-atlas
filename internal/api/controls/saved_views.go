@@ -72,9 +72,9 @@ const (
 // view's filter payload is narrowed to EXACTLY these keys (threat-model T).
 // MUST stay in sync with web/app/(authed)/controls/filters.ts ControlFilters.
 // anchor_fit is issue #1736; owner and sort are #2131 (the sort rides with
-// the filters so a saved view keeps its order). Each key is also a
+// the filters so a saved view keeps its order); ref is #3216. Each key is also a
 // `GET /v1/controls?include=state` parameter of the same name.
-var controlFilterKeys = []string{"framework", "family", "result", "freshness", "scope", "anchor_fit", "owner", "sort"}
+var controlFilterKeys = []string{"framework", "family", "result", "freshness", "scope", "anchor_fit", "owner", "ref", "sort"}
 
 // SavedViewsHandler binds the saved-views routes. pool may be nil in
 // unit-only servers (the route gates return 503).

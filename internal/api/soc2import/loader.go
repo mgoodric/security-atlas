@@ -184,6 +184,9 @@ func Load(path string) (*Crosswalk, error) {
 // YAML crosswalks were the only importer before workbook imports existed.
 const yamlSourcePrefix = "yaml:"
 
+// scfSlug is the slug internal/api/scfimport writes the SCF under.
+const scfSlug = "scf"
+
 // validate rejects malformed crosswalks. The strict checks (no silent
 // defaults, every row explicit) are the in-loader half of the slice's
 // crosswalk-mapping JUDGMENT boundary — schema enforcement, not "trust the
@@ -197,6 +200,12 @@ func validate(cw *Crosswalk) error {
 	}
 	if cw.FrameworkSlug == "" {
 		return errors.New("crosswalk: framework_slug is required")
+	}
+	// #3333: the SCF importer owns this slug. A crosswalk import derives its
+	// framework id its own way, so it would add a second global 'scf' row
+	// (UNIQUE (tenant_id, slug) treats NULL tenants as distinct).
+	if strings.EqualFold(strings.TrimSpace(cw.FrameworkSlug), scfSlug) {
+		return fmt.Errorf("crosswalk: framework_slug %q is reserved for the Secure Controls Framework; load an SCF catalog with `atlas-cli catalog import-scf`, or give the crosswalk its own framework slug", scfSlug)
 	}
 	if cw.FrameworkVersion == "" {
 		return errors.New("crosswalk: framework_version is required")

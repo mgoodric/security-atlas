@@ -20,9 +20,12 @@ package controldetail
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
@@ -123,6 +126,27 @@ func (s *Store) CountEvidenceForControl(ctx context.Context, controlID uuid.UUID
 		return qerr
 	})
 	return total, err
+}
+
+// ControlName reads what names one control, superseded versions included
+// (#3216). A control the tenant cannot see is nil, not an error.
+func (s *Store) ControlName(ctx context.Context, id uuid.UUID) (*namedControlWire, error) {
+	var out *namedControlWire
+	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+		r, err := q.GetControlName(ctx, dbx.GetControlNameParams{
+			TenantID: pgtype.UUID{Bytes: tenantID, Valid: true},
+			ID:       pgtype.UUID{Bytes: id, Valid: true},
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("controldetail: control name: %w", err)
+		}
+		out = namedControl(r.ID, &r.Title, r.ScfID, &r.BundleID, r.OrgControlID)
+		return nil
+	})
+	return out, err
 }
 
 // DemoEvidence returns which of ids the in-place demo seed added (#2043).

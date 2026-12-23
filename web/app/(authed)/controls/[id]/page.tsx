@@ -97,6 +97,7 @@ import {
 } from "./strip";
 
 import { HistoryPanel, MapPanel, OverviewPanel } from "./_sections/panels";
+import { ownControlLabel } from "@/lib/control-label";
 
 // Page size for the Evidence section. The /evidence list page is the
 // destination for full paginated browsing.
@@ -369,8 +370,15 @@ function ControlDetailPageInner() {
       data-testid="control-detail"
       titleTestId="control-title"
       headerTestId="control-header"
-      title={control.title}
-      back={<BackLink leaf={anchor ? anchor.scf_id : control.bundle_id} />}
+      title={ownControlLabel(control) ?? control.title}
+      back={
+        <BackLink
+          leaf={
+            control.org_control_id ||
+            (anchor ? anchor.scf_id : control.bundle_id)
+          }
+        />
+      }
       status={
         <>
           {anchor ? (

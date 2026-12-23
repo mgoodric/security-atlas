@@ -119,7 +119,8 @@ func (s *Store) SuggestForControl(ctx context.Context, id uuid.UUID) (ControlSug
 // match where, which follows the query's WHERE clause.
 func readUnanchored(ctx context.Context, tx pgx.Tx, where string, args ...any) ([]UnmappedControl, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT id::text, bundle_id, version, title, description, anchor_fit, anchor_fit_note, external_refs
+		SELECT id::text, bundle_id, version, title, description, anchor_fit, anchor_fit_note, external_refs,
+		       control_own_id(external_refs)
 		FROM controls
 		WHERE tenant_id = $1::uuid AND superseded_by IS NULL AND scf_anchor_id IS NULL `+where, args...)
 	if err != nil {
@@ -130,7 +131,7 @@ func readUnanchored(ctx context.Context, tx pgx.Tx, where string, args ...any) (
 	for rows.Next() {
 		c := UnmappedControl{TestedUnder: []TestedCriterion{}}
 		var raw []byte
-		if err := rows.Scan(&c.ID, &c.BundleID, &c.Version, &c.Title, &c.description, &c.AnchorFit, &c.AnchorFitNote, &raw); err != nil {
+		if err := rows.Scan(&c.ID, &c.BundleID, &c.Version, &c.Title, &c.description, &c.AnchorFit, &c.AnchorFitNote, &raw, &c.OrgControlID); err != nil {
 			return nil, fmt.Errorf("controlimport: scan unmapped control: %w", err)
 		}
 		var refs []control.ExternalRef
@@ -140,11 +141,8 @@ func readUnanchored(ctx context.Context, tx pgx.Tx, where string, args ...any) (
 			}
 		}
 		for _, r := range refs {
-			switch {
-			case r.Kind == control.ExternalRefKindTestedUnder:
+			if r.Kind == control.ExternalRefKindTestedUnder {
 				c.TestedUnder = append(c.TestedUnder, TestedCriterion{Framework: r.System, Code: r.ID})
-			case r.System == OrgControlRefSystem && c.OrgControlID == "":
-				c.OrgControlID = r.ID
 			}
 		}
 		// A hand-written bundle may carry no organisation reference.

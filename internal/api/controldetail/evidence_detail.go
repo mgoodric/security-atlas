@@ -47,6 +47,7 @@ var errEvidenceNotFound = errors.New("controldetail: evidence not found")
 type evidenceDetailReader interface {
 	EvidenceByID(ctx context.Context, id uuid.UUID) (dbx.EvidenceRecord, error)
 	DemoEvidence(ctx context.Context, ids []uuid.UUID) (demoprov.Set, error)
+	ControlName(ctx context.Context, id uuid.UUID) (*namedControlWire, error)
 }
 
 // RedactionLookup returns the x-redaction-rules for an evidence kind and
@@ -96,9 +97,12 @@ type evidenceDetailWire struct {
 	IngestionPath     string          `json:"ingestion_path"`
 	ControlID         *string         `json:"control_id"`
 	ControlRef        string          `json:"control_ref"`
-	ScopeCell         *string         `json:"scope_cell"`
-	ContentHash       string          `json:"content_hash"`
-	Demo              bool            `json:"demo,omitempty"`
+	// Control names the control_id's control, as the evidence list does
+	// (#3216); null when the record has none.
+	Control     *namedControlWire `json:"control"`
+	ScopeCell   *string           `json:"scope_cell"`
+	ContentHash string            `json:"content_hash"`
+	Demo        bool              `json:"demo,omitempty"`
 }
 
 // EvidenceDetail handles GET /v1/evidence/{id}.
@@ -141,6 +145,15 @@ func (h *Handler) EvidenceDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var control *namedControlWire
+	if rec.ControlID.Valid {
+		control, err = h.detail.ControlName(r.Context(), rec.ControlID.Bytes)
+		if err != nil {
+			httperr.WriteInternal(w, r, "controldetail", err)
+			return
+		}
+	}
+
 	out := evidenceDetailWire{
 		EvidenceID:        uuidString(rec.ID),
 		EvidenceKind:      rec.EvidenceKind,
@@ -156,6 +169,7 @@ func (h *Handler) EvidenceDetail(w http.ResponseWriter, r *http.Request) {
 		IngestionPath:     rec.IngestionPath,
 		ControlID:         uuidPtr(rec.ControlID),
 		ControlRef:        rec.ControlRef,
+		Control:           control,
 		ScopeCell:         uuidPtr(rec.ScopeID),
 		ContentHash:       rec.Hash,
 		Demo:              demo.Has(id),
