@@ -159,8 +159,10 @@ Waiting for approval (up to 900 seconds)...
 Open the URL in a browser, sign in via your IdP if not already
 signed in, and click **Approve**. The CLI's polling loop detects
 the approval and writes the resulting JWT to
-`~/.config/atlas/credentials.json` (mode 0600). Subsequent CLI
-commands present the JWT automatically.
+`~/.config/atlas/credentials.json` (mode 0600). Commands that call
+the HTTP API then present the JWT when no token is given. gRPC
+commands (`evidence push`, `credentials`) still need an API key. See
+[Which token is used](../cli.md#which-token-is-used).
 
 Re-run `atlas login` whenever the JWT expires (1 hour by default;
 the CLI surfaces an expired-token error on its next call).

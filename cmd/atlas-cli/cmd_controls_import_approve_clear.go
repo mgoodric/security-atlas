@@ -28,7 +28,7 @@ func newControlsImportApproveClearCmd() *cobra.Command {
 			"other row stays pending. The credential must belong to a person.",
 		Args: cobra.ExactArgs(1),
 		PreRunE: func(_ *cobra.Command, _ []string) error {
-			return resolveCommon()
+			return resolveHTTP()
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return approveClearImport(cmd.OutOrStdout(), args[0], jsonOutput)

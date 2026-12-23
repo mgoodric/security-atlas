@@ -46,7 +46,7 @@ func newTaxonomyThemesListCmd() *cobra.Command {
 		Use:     "list",
 		Short:   "list the built-in and organisation risk themes",
 		Args:    cobra.NoArgs,
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			raw, err := taxonomyRequest(http.MethodGet, "/v1/themes", nil)
 			if err != nil {
@@ -88,7 +88,7 @@ func newTaxonomyThemesAddCmd() *cobra.Command {
 		Use:     "add <name>",
 		Short:   "add an organisation theme",
 		Args:    cobra.ExactArgs(1),
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			raw, err := taxonomyRequest(http.MethodPost, "/v1/themes", map[string]string{
 				"name": args[0], "description": description,
@@ -109,7 +109,7 @@ func newTaxonomyThemesRenameCmd() *cobra.Command {
 		Use:     "rename <name|id> [--name <new name>] [--description <text>]",
 		Short:   "rename a theme on every risk and aggregation rule that uses it, or change its description",
 		Args:    cobra.ExactArgs(1),
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			body := map[string]string{}
 			if cmd.Flags().Changed("name") {
@@ -149,7 +149,7 @@ func newTaxonomyThemesDeleteCmd() *cobra.Command {
 		Use:     "delete <name|id>",
 		Short:   "delete a theme no risk or aggregation rule uses",
 		Args:    cobra.ExactArgs(1),
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if _, err := taxonomyRequest(http.MethodDelete, themePath(args[0]), nil); err != nil {
 				return err

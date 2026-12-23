@@ -14,12 +14,12 @@ binaries — build the target explicitly, or use `go run ./cmd/atlas-cli`.
 
 Every subcommand that talks to a running platform accepts these:
 
-| Flag                    | Env var                   | Notes                                                      |
-| ----------------------- | ------------------------- | ---------------------------------------------------------- |
-| `--endpoint`            | `SECURITY_ATLAS_ENDPOINT` | **gRPC** endpoint, e.g. `localhost:50051`                  |
-| `--token`               | `SECURITY_ATLAS_TOKEN`    | Bearer token                                               |
-| `--insecure`            | —                         | Disable TLS. Loopback endpoints only.                      |
-| `--allow-insecure-http` | —                         | Let REST commands use plain `http://` to any host. Unsafe. |
+| Flag                    | Env var                   | Notes                                                          |
+| ----------------------- | ------------------------- | -------------------------------------------------------------- |
+| `--endpoint`            | `SECURITY_ATLAS_ENDPOINT` | **gRPC** endpoint, e.g. `localhost:50051`                      |
+| `--token`               | `SECURITY_ATLAS_TOKEN`    | Bearer token. See [Which token is used](#which-token-is-used). |
+| `--insecure`            | —                         | Disable TLS. Loopback endpoints only.                          |
+| `--allow-insecure-http` | —                         | Let REST commands use plain `http://` to any host. Unsafe.     |
 
 `--insecure` is refused unless the endpoint's host is `localhost`, an address
 in `127.0.0.0/8` (including `::ffff:127.0.0.1`), or `::1`. The host is parsed,
@@ -28,6 +28,31 @@ literal and never consults DNS: a name that resolves to loopback, such as
 `127.0.0.1.nip.io`, is refused, and so is the fully qualified `localhost.`.
 Every connector applies the same rule to its own `--insecure`, on the
 registry dial as well as the push path.
+
+## Which token is used
+
+A command that calls the HTTP API takes the first of these that is set:
+
+1. `--token`
+2. `SECURITY_ATLAS_TOKEN`
+3. the sign-in saved by [`login`](#login), in `~/.config/atlas/credentials.json`
+
+`features` and `policy import` read `ATLAS_ADMIN_TOKEN` before all three.
+`controls upload --client-id` with `--client-secret` uses that OAuth client
+instead.
+
+The saved sign-in is used only when:
+
+- **the command calls the HTTP API.** `evidence push` and the `credentials`
+  commands use gRPC, which accepts API keys only. `credentials issue
+--reset-bootstrap` is the exception, because a signed-in reset goes over HTTP.
+- **the target is the server that issued it.** The scheme, host and port of
+  `--endpoint` (or `--http-endpoint`) must match the `--issuer` given to
+  `login`. `localhost` and `127.0.0.1` count as different hosts.
+- **it has not expired.** An expired sign-in stops the command with the
+  `login` command to run again.
+- **only you can read the file.** On macOS and Linux a file open to other
+  users is refused until you `chmod 600` it.
 
 ### Plain `http://` for REST commands
 
@@ -521,6 +546,5 @@ set. `--unbound` is right here: the token carries the tenant of the person
 who approves.
 
 The token is saved to `~/.config/atlas/credentials.json` (mode `0600`).
-Other commands do not read that file yet. A command that calls the HTTP API
-can be given its `access_token` as `--token`. `evidence push` cannot: it
-uses gRPC, which accepts API keys only.
+Commands that call the HTTP API use it when no token is given; see
+[Which token is used](#which-token-is-used).
