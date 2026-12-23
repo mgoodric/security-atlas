@@ -65,6 +65,7 @@ GET /v1/admin/sso
 GET /v1/admin/super-admins
 GET /v1/admin/tenants
 GET /v1/admin/users
+GET /v1/admin/users/invites
 GET /v1/admin/users/{id}
 GET /v1/admin/vendors/export
 GET /v1/aggregation-rules
@@ -265,6 +266,7 @@ PATCH /v1/risks/{id}/treatment
 PATCH /v1/tenants/{id}
 PATCH /v1/themes/{ref}
 PATCH /v1/vendors/{id}
+POST /auth/local/invite
 POST /auth/local/login
 POST /auth/logout
 POST /oauth/device_authorization
@@ -302,6 +304,9 @@ POST /v1/admin/sso/preflight
 POST /v1/admin/super-admins
 POST /v1/admin/tenants
 POST /v1/admin/users/assign
+POST /v1/admin/users/invites
+POST /v1/admin/users/invites/{id}/cancel
+POST /v1/admin/users/invites/{id}/reissue
 POST /v1/admin/users/revoke
 POST /v1/aggregation-rules
 POST /v1/aggregation-rules/evaluate
@@ -412,6 +417,7 @@ POST /v1/walkthroughs/{id}:finalize
 PUT /scim/v2/Groups/{id}
 PUT /scim/v2/Users/{id}
 PUT /v1/admin/llm-routing
+PUT /v1/admin/users/invites/settings
 PUT /v1/admin/users/{id}/module-access
 PUT /v1/board-packs/{id}/sections/{key}
 PUT /v1/controls/imports/settings

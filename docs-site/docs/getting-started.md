@@ -148,6 +148,16 @@ expect your own count. Uploads always land in the tenant of the
 credential that made them, so a control uploaded with this token is
 visible to you here.
 
+### Invite a second person
+
+Approvals need someone other than the person who asked, and an auditor
+needs their own account. Open **Admin → Users**, fill in **Invite a
+person** with a name, email and role, and send the link it gives you. They
+set a password and are signed in; no identity provider or email server is
+needed. To approve records, give them `grc_engineer` or `admin`. See
+[Invite a second person](install.md#invite-a-second-person) for expiry,
+reissue and how to turn invites off.
+
 ## 4. Load the SCF catalog
 
 The Secure Controls Framework is the spine: every framework requirement

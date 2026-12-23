@@ -41,6 +41,7 @@ import adminSuperAdminsSource from "@/help/modules/admin-super-admins.md";
 import adminTenantsSource from "@/help/modules/admin-tenants.md";
 import adminUsersSource from "@/help/modules/admin-users.md";
 import approvalsSource from "@/help/modules/approvals.md";
+import notificationsSource from "@/help/modules/notifications.md";
 import auditWorkspaceSource from "@/help/modules/audit-workspace.md";
 import auditsSource from "@/help/modules/audits.md";
 import boardPacksSource from "@/help/modules/board-packs.md";
@@ -94,6 +95,7 @@ export const HELP_SOURCES: Readonly<Record<string, string>> = {
   // #2149: Program.
   "dashboard.md": dashboardSource,
   "approvals.md": approvalsSource,
+  "notifications.md": notificationsSource,
   "calendar.md": calendarSource,
   "metrics.md": metricsSource,
   "activity.md": activitySource,

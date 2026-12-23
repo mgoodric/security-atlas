@@ -20,7 +20,7 @@ A person's signed statement that a manually operated control did or did not work
 
 - **Pass or fail.** Schema 1.2.0 carries `result` (`pass` / `fail`) and `fail_reason`, which a fail must have. A record with no `result` (every 1.0.0 and 1.1.0 attestation) is a pass. The record's ledger `result` is the attested one.
 - **The latest attestation wins.** In the freshness window, only the latest attestation speaks for the attestation outcome: a later pass clears an earlier fail, and a later fail overrides an earlier pass. "Latest" is the greatest `observed_at`, then `ingested_at`, then record id, so equal timestamps resolve the same way every time. Automated evidence keeps "any fail in the window fails", so an automated fail still fails the control whatever the last attestation said.
-- **Who attests.** A credential holding the control's **Owner role**, or a tenant admin. This is not the same check as Evaluate now, which takes the control's assigned **Owner** or an admin.
+- **Who attests.** A credential holding the control's **Owner role**, the control's assigned **Owner**, or a tenant admin. The assigned Owner still needs a role that may attest (`control_owner`, `grc_engineer` or admin); being named owner grants no role. Evaluate now is narrower: the assigned Owner or an admin.
 - **Evaluated at once.** The attest handler writes the ledger directly, not through the message bus, so it evaluates the control itself as soon as the record lands. The control page shows "Evaluating…" until that state arrives, for at most 30 seconds.
 - **Human only.** `actor_type` is always `human`; the handler never takes it from the request (AI-assist boundary).
 
@@ -431,7 +431,7 @@ When OIDC callback receives `(idp_issuer, idp_subject)`:
 
 2. **Established install, OIDC subject present in `user_tenants` for ≥1 tenant.** Normal login flow. If 1 tenant → auto-select. If ≥2 → show login picker (slice 141 AC).
 
-3. **Established install, OIDC subject NOT in `user_tenants`.** Reject with HTTP 403 + page "You don't have access to security-atlas. Contact your administrator." Page renders the configured admin contact email if set in install config (slice 037 area). No auto-create; no invite-link subsystem at v1 (slice 142 may add `super_admin`-issued invite tokens as a follow-on).
+3. **Established install, OIDC subject NOT in `user_tenants`.** Reject with HTTP 403 + page "You don't have access to security-atlas. Contact your administrator." Page renders the configured admin contact email if set in install config (slice 037 area). No auto-create: an OIDC sign-in never provisions a stranger. A tenant admin can instead invite a person with a one-time link and a local password (#3225, ADR 0029).
 
 The slice-034 OIDC callback handler is the single owner of this branch. The slice-082 bootstrap-key admin path (local/dev provisioning before OIDC is wired) is complementary, not redundant — that path provisions the very first admin via API key when no OIDC IdP is configured at install time.
 

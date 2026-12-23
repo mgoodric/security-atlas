@@ -217,7 +217,7 @@ export function AttestForm({
     setError(null);
     if (!form.caller_can_attest) {
       setError(
-        `Your account does not hold owner_role "${form.owner_role}" for this control.`,
+        `Only this control's owner, or an account holding owner_role "${form.owner_role}", can attest it.`,
       );
       return;
     }
@@ -282,9 +282,8 @@ export function AttestForm({
           className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900"
           data-testid="attest-role-banner"
         >
-          Your account does not hold owner_role{" "}
-          <code className="font-mono">{form.owner_role}</code>; the submit
-          button will be rejected.
+          Only this control&apos;s owner, or an account holding owner_role{" "}
+          <code className="font-mono">{form.owner_role}</code>, can attest it.
         </div>
       ) : null}
 
