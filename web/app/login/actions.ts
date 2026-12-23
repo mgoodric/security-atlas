@@ -3,6 +3,7 @@
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 
+import { upstreamErrorMessage } from "@/lib/api/_shared";
 import { apiBaseURL } from "@/lib/api/base";
 import { ATLAS_JWT_COOKIE } from "@/lib/auth";
 import {
@@ -238,17 +239,72 @@ export async function signInLocal(formData: FormData): Promise<void> {
     );
   }
 
+  await setLocalSessionCookie(body.token, reqHeaders);
+
+  redirect(target);
+}
+
+// setLocalSessionCookie stores the atlas JWT the platform returned for a
+// local sign-in (password login, or an accepted invite). 1 hour matches
+// AccessTokenLifetime (oauthapi.AccessTokenLifetime) and the JWT exp the
+// backend minted; the platform's JWT validator is the source of truth.
+async function setLocalSessionCookie(token: string, reqHeaders: Headers) {
   const jar = await cookies();
-  jar.set(ATLAS_JWT_COOKIE, body.token, {
+  jar.set(ATLAS_JWT_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
     secure: shouldUseSecureCookie(reqHeaders),
     path: "/",
-    // 1 hour — matches AccessTokenLifetime (oauthapi.AccessTokenLifetime)
-    // and the JWT exp the backend minted. Cookie expiry tracks token
-    // expiry; the platform's JWT validator is the source of truth either way.
     maxAge: 60 * 60,
   });
+}
 
-  redirect(target);
+// acceptInvite (#3225) sends the link's token and the chosen password to the
+// platform and signs the new user in. A refusal comes back as state, not a
+// redirect: the token lives in the page's URL fragment, and a redirect would
+// drop it, stranding someone whose first password was too short.
+export async function acceptInvite(
+  _prev: { error: string },
+  formData: FormData,
+): Promise<{ error: string }> {
+  const token = String(formData.get("token") ?? "");
+  const password = String(formData.get("password") ?? "");
+  if (password !== String(formData.get("confirm") ?? "")) {
+    return { error: "the passwords do not match" };
+  }
+
+  const reqHeaders = await headers();
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseURL()}/auth/local/invite`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        // The API rate-limits link attempts per client IP.
+        ...forwardedForHeaders(reqHeaders),
+      },
+      body: JSON.stringify({ token, password }),
+      cache: "no-store",
+    });
+  } catch {
+    return { error: "sign-in service unavailable" };
+  }
+  if (!response.ok) {
+    return {
+      error: await upstreamErrorMessage(
+        response,
+        "could not accept the invite",
+      ),
+    };
+  }
+
+  const body = (await response.json()) as { token?: string };
+  if (!body.token) {
+    // No authorization server wired: the account exists, the session does not.
+    redirect(
+      `/login?error=${encodeURIComponent("your account is ready; sign in")}`,
+    );
+  }
+  await setLocalSessionCookie(body.token, reqHeaders);
+  redirect("/dashboard");
 }

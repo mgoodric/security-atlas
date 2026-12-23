@@ -191,12 +191,17 @@ func (h *OwnerAssignHandler) AssignOwner(w http.ResponseWriter, r *http.Request)
 	}
 
 	var applied dbx.ControlOwnerAssignment
-	txErr := h.inTenantTx(r.Context(), func(ctx context.Context, q *dbx.Queries) error {
-		row, aerr := assignOwnerInTx(ctx, q, tenantUUID, actorUUID, controlID, ownerUUID)
+	txErr := h.inTenantTx(r.Context(), func(ctx context.Context, tx pgx.Tx, q *dbx.Queries) error {
+		row, changed, aerr := assignOwnerInTx(ctx, q, tenantUUID, actorUUID, controlID, ownerUUID)
 		if aerr != nil {
 			return aerr
 		}
 		applied = row
+		if changed {
+			if nerr := notifyNewOwner(ctx, tx, q, tenantUUID, actorUUID, ownerUUID, []uuid.UUID{controlID}); nerr != nil {
+				return nerr
+			}
+		}
 		// Audit: one row, is_bulk=false, control_ids = the single id.
 		_, ierr := q.InsertOwnerAssignmentAudit(ctx, dbx.InsertOwnerAssignmentAuditParams{
 			TenantID:    pgUUID(tenantUUID),
@@ -270,14 +275,23 @@ func (h *OwnerAssignHandler) BulkAssignOwner(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	txErr := h.inTenantTx(r.Context(), func(ctx context.Context, q *dbx.Queries) error {
+	txErr := h.inTenantTx(r.Context(), func(ctx context.Context, tx pgx.Tx, q *dbx.Queries) error {
+		changedIDs := make([]uuid.UUID, 0, len(controlUUIDs))
 		for _, cid := range controlUUIDs {
 			// PER-ITEM: the SAME check the single-item path runs. A
 			// cross-tenant / missing control or a bad owner fails the
 			// whole transaction here (rollback) — no silent partial apply.
-			if _, aerr := assignOwnerInTx(ctx, q, tenantUUID, actorUUID, cid, ownerUUID); aerr != nil {
+			_, changed, aerr := assignOwnerInTx(ctx, q, tenantUUID, actorUUID, cid, ownerUUID)
+			if aerr != nil {
 				return aerr
 			}
+			if changed {
+				changedIDs = append(changedIDs, cid)
+			}
+		}
+		// #3231: one notification covering every control that changed hands.
+		if nerr := notifyNewOwner(ctx, tx, q, tenantUUID, actorUUID, ownerUUID, changedIDs); nerr != nil {
+			return nerr
 		}
 		// One bulk audit row referencing the whole applied set.
 		ctrlPg := make([]pgtype.UUID, len(controlUUIDs))
@@ -317,6 +331,9 @@ func (h *OwnerAssignHandler) BulkAssignOwner(w http.ResponseWriter, r *http.Requ
 //  2. target owner is an active tenant user — else assignErrOwnerNotInTenant
 //  3. UPSERT the (tenant, control) -> owner row
 //
+// changed reports whether the owner differs from the one before the write
+// (#3231): re-assigning the same person notifies nobody.
+//
 // It does NOT write the audit row — the caller owns the audit shape (one row
 // per single assign; one bulk row per bulk assign) so the audit is exactly
 // the spec's "one event referencing N items" for bulk.
@@ -324,7 +341,7 @@ func assignOwnerInTx(
 	ctx context.Context,
 	q *dbx.Queries,
 	tenantID, actorID, controlID, ownerID uuid.UUID,
-) (dbx.ControlOwnerAssignment, error) {
+) (row dbx.ControlOwnerAssignment, changed bool, err error) {
 	var zero dbx.ControlOwnerAssignment
 
 	// 1. Per-item tenant + existence check. RLS hides cross-tenant rows, so
@@ -335,10 +352,10 @@ func assignOwnerInTx(
 		ID:       pgUUID(controlID),
 	})
 	if err != nil {
-		return zero, err
+		return zero, false, err
 	}
 	if !exists {
-		return zero, assignItemError{kind: assignErrControlNotFound, controlID: controlID}
+		return zero, false, assignItemError{kind: assignErrControlNotFound, controlID: controlID}
 	}
 
 	// 2. Target-owner validation (threat-model T). RLS hides cross-tenant
@@ -348,20 +365,34 @@ func assignOwnerInTx(
 		ID:       pgUUID(ownerID),
 	})
 	if err != nil {
-		return zero, err
+		return zero, false, err
 	}
 	if !ownerOK {
-		return zero, assignItemError{kind: assignErrOwnerNotInTenant, controlID: controlID}
+		return zero, false, assignItemError{kind: assignErrOwnerNotInTenant, controlID: controlID}
+	}
+
+	prior, err := q.GetControlOwnerAssignment(ctx, dbx.GetControlOwnerAssignmentParams{
+		TenantID:  pgUUID(tenantID),
+		ControlID: pgUUID(controlID),
+	})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		changed = true
+	case err != nil:
+		return zero, false, err
+	default:
+		changed = prior.OwnerUserID != pgUUID(ownerID)
 	}
 
 	// 3. Write. The (tenant_id) WITH CHECK on the RLS write policy is a
 	//    second tenant guard at the DB layer (invariant #6).
-	return q.UpsertControlOwner(ctx, dbx.UpsertControlOwnerParams{
+	row, err = q.UpsertControlOwner(ctx, dbx.UpsertControlOwnerParams{
 		TenantID:    pgUUID(tenantID),
 		ControlID:   pgUUID(controlID),
 		OwnerUserID: pgUUID(ownerID),
 		AssignedBy:  pgUUID(actorID),
 	})
+	return row, changed, err
 }
 
 // ----- helpers -----
@@ -369,7 +400,7 @@ func assignOwnerInTx(
 // inTenantTx runs fn inside a read-write tx with the tenant GUC applied so
 // RLS is enforced exactly as production. Commits on nil error, rolls back
 // otherwise — the all-or-nothing guarantee the bulk path relies on.
-func (h *OwnerAssignHandler) inTenantTx(ctx context.Context, fn func(context.Context, *dbx.Queries) error) error {
+func (h *OwnerAssignHandler) inTenantTx(ctx context.Context, fn func(context.Context, pgx.Tx, *dbx.Queries) error) error {
 	tx, err := h.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -378,7 +409,7 @@ func (h *OwnerAssignHandler) inTenantTx(ctx context.Context, fn func(context.Con
 	if terr := tenancy.ApplyTenant(ctx, tx); terr != nil {
 		return terr
 	}
-	if ferr := fn(ctx, dbx.New(tx)); ferr != nil {
+	if ferr := fn(ctx, tx, dbx.New(tx)); ferr != nil {
 		return ferr
 	}
 	return tx.Commit(ctx)
