@@ -22,15 +22,27 @@ import { PASSWORD_MAX, PASSWORD_MIN, PASSWORD_RULES } from "@/lib/invites";
 
 import { acceptInvite } from "../actions";
 
+// The token read from the address bar. It is taken out of the URL at once, so
+// a link left unfinished does not sit in the bar or the browser history.
+let takenToken = "";
+
 function subscribe(onChange: () => void): () => void {
-  window.addEventListener("hashchange", onChange);
-  return () => window.removeEventListener("hashchange", onChange);
+  const take = () => {
+    const hash = window.location.hash.slice(1);
+    if (!hash) return;
+    takenToken = hash;
+    window.history.replaceState(null, "", window.location.pathname);
+    onChange();
+  };
+  take();
+  window.addEventListener("hashchange", take);
+  return () => window.removeEventListener("hashchange", take);
 }
 
 export default function AcceptInvitePage() {
   const token = useSyncExternalStore(
     subscribe,
-    () => window.location.hash.slice(1),
+    () => takenToken,
     () => "",
   );
   const [state, action, pending] = useActionState(acceptInvite, {

@@ -4,8 +4,11 @@
 //
 // A link carries "<tenant id>.<secret>". The tenant id lets the
 // unauthenticated accept path run under that tenant's RLS on the app pool;
-// the secret is 256 random bits, and only its sha256 is stored. Nothing here
-// logs a token.
+// the secret is 256 random bits, and only its keyed HMAC (bearer.Hasher,
+// ADR-0002) is stored. Nothing here logs a token.
+//
+// A link carries its issuer's authority: it works only while that person is
+// still an active admin of the tenant.
 //
 // Every write adds its me_audit_log row in the same transaction.
 package invites
@@ -13,7 +16,6 @@ package invites
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -28,6 +30,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/mgoodric/security-atlas/internal/auth/bearer"
 	"github.com/mgoodric/security-atlas/internal/auth/password"
 	"github.com/mgoodric/security-atlas/internal/authz"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
@@ -36,6 +39,8 @@ import (
 
 // TTL is how long a link works after it is created or reissued.
 const TTL = 7 * 24 * time.Hour
+
+const pgUniqueViolation = "23505"
 
 // me_audit_log actions (migration 20261322000000).
 const (
@@ -57,6 +62,10 @@ var (
 	ErrAccountExists = errors.New("an account with this email already exists. It was not changed")
 	// ErrPending means the email already has an open invite.
 	ErrPending = errors.New("this email already has a pending invite. Reissue or cancel it")
+	// ErrNotAdmin means the caller is not a signed-in admin of the tenant.
+	// An API key or machine client has no standing that could be re-checked
+	// when the link is used, so it cannot issue one.
+	ErrNotAdmin = errors.New("only a signed-in admin can issue an invite")
 	// ErrNotFound means no open invite has this id in the tenant.
 	ErrNotFound = errors.New("pending invite not found")
 	// ErrInvalidInput wraps a message about the request's fields.
@@ -65,11 +74,14 @@ var (
 
 // Store runs under RLS on the app pool.
 type Store struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	hasher *bearer.Hasher
 }
 
-// NewStore returns a Store on the app pool.
-func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+// NewStore returns a Store on the app pool, hashing link secrets with hasher.
+func NewStore(pool *pgxpool.Pool, hasher *bearer.Hasher) *Store {
+	return &Store{pool: pool, hasher: hasher}
+}
 
 // Actor is the admin behind a write: the user the audit row names (uuid.Nil
 // for a caller that is not a user) and the credential's principal.
@@ -87,6 +99,9 @@ type Invite struct {
 	ExpiresAt   time.Time `json:"expires_at"`
 	CreatedAt   time.Time `json:"created_at"`
 	Expired     bool      `json:"expired"`
+	// InvitedBy is the email of the admin who created or last reissued the
+	// link, and so holds it.
+	InvitedBy string `json:"invited_by"`
 }
 
 // NewInput is a requested invite.
@@ -124,11 +139,6 @@ func newSecret() (string, error) {
 		return "", fmt.Errorf("invites: random secret: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(b), nil
-}
-
-func hashSecret(secret string) []byte {
-	h := sha256.Sum256([]byte(secret))
-	return h[:]
 }
 
 // ParseToken splits a link token into its tenant and secret. A token of any
@@ -197,6 +207,39 @@ func emailTaken(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, email string
 	return taken, nil
 }
 
+// activeAdmin reports whether userID is an active user of the tenant holding
+// the admin role, which may assign every role an invite can carry. With lock,
+// the rows are held to the end of the transaction, so a demotion, removal or
+// deactivation either commits first and is seen, or waits.
+func activeAdmin(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID, lock bool) (bool, error) {
+	q := `SELECT 1 FROM users u
+		JOIN user_roles ur ON ur.tenant_id = u.tenant_id AND ur.user_id = u.id::text
+		WHERE u.tenant_id = $1 AND u.id = $2 AND u.status = 'active' AND ur.role = $3`
+	if lock {
+		q += ` FOR SHARE`
+	}
+	var one int
+	err := tx.QueryRow(ctx, q, tenantID, userID, string(authz.RoleAdmin)).Scan(&one)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("invites: check inviter: %w", err)
+	}
+	return true, nil
+}
+
+func requireAdminActor(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, actor Actor) error {
+	ok, err := activeAdmin(ctx, tx, tenantID, actor.UserID, false)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNotAdmin
+	}
+	return nil
+}
+
 func audit(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, actor Actor, action string, before, after any) error {
 	blob := func(v any) ([]byte, error) {
 		if v == nil {
@@ -242,11 +285,13 @@ func stateOf(i Invite) auditState {
 	return auditState{InviteID: i.ID, Email: i.Email, Role: i.Role, ExpiresAt: i.ExpiresAt}
 }
 
-const inviteColumns = `id, email, display_name, role, expires_at, created_at, expires_at <= now()`
+const inviteColumns = `id, email, display_name, role, expires_at, created_at, expires_at <= now(),
+	COALESCE((SELECT u.email FROM users u
+		WHERE u.tenant_id = local_invites.tenant_id AND u.id = local_invites.created_by), '')`
 
 func scanInvite(row pgx.Row) (Invite, error) {
 	var i Invite
-	err := row.Scan(&i.ID, &i.Email, &i.DisplayName, &i.Role, &i.ExpiresAt, &i.CreatedAt, &i.Expired)
+	err := row.Scan(&i.ID, &i.Email, &i.DisplayName, &i.Role, &i.ExpiresAt, &i.CreatedAt, &i.Expired, &i.InvitedBy)
 	return i, err
 }
 
@@ -266,6 +311,9 @@ func (s *Store) Create(ctx context.Context, tenantID uuid.UUID, actor Actor, in 
 		if err := requireEnabled(ctx, tx, tenantID); err != nil {
 			return err
 		}
+		if err := requireAdminActor(ctx, tx, tenantID, actor); err != nil {
+			return err
+		}
 		taken, err := emailTaken(ctx, tx, tenantID, in.Email)
 		if err != nil {
 			return err
@@ -277,7 +325,7 @@ func (s *Store) Create(ctx context.Context, tenantID uuid.UUID, actor Actor, in 
 			`INSERT INTO local_invites (tenant_id, email, display_name, role, token_hash, expires_at, created_by)
 			 VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6), $7)
 			 RETURNING `+inviteColumns,
-			tenantID, in.Email, in.DisplayName, in.Role, hashSecret(secret), TTL.Seconds(), actor.Principal))
+			tenantID, in.Email, in.DisplayName, in.Role, s.hasher.Hash(secret), TTL.Seconds(), actor.UserID))
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.ConstraintName == "local_invites_one_open_per_email" {
 			return ErrPending
@@ -319,6 +367,7 @@ func (s *Store) List(ctx context.Context, tenantID uuid.UUID) ([]Invite, error) 
 
 // Reissue gives an open invite a new secret and expiry. The old link stops
 // working. An expired invite may be reissued; a used or cancelled one may not.
+// The new link is in actor's hands, so actor becomes its issuer.
 func (s *Store) Reissue(ctx context.Context, tenantID uuid.UUID, actor Actor, id uuid.UUID) (Invite, string, error) {
 	secret, err := newSecret()
 	if err != nil {
@@ -329,12 +378,15 @@ func (s *Store) Reissue(ctx context.Context, tenantID uuid.UUID, actor Actor, id
 		if err := requireEnabled(ctx, tx, tenantID); err != nil {
 			return err
 		}
+		if err := requireAdminActor(ctx, tx, tenantID, actor); err != nil {
+			return err
+		}
 		out, err = scanInvite(tx.QueryRow(ctx,
 			`UPDATE local_invites
-			    SET token_hash = $3, expires_at = now() + make_interval(secs => $4)
+			    SET token_hash = $3, expires_at = now() + make_interval(secs => $4), created_by = $5
 			  WHERE tenant_id = $1 AND id = $2 AND accepted_at IS NULL AND cancelled_at IS NULL
 			 RETURNING `+inviteColumns,
-			tenantID, id, hashSecret(secret), TTL.Seconds()))
+			tenantID, id, s.hasher.Hash(secret), TTL.Seconds(), actor.UserID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -411,13 +463,32 @@ func (s *Store) SetEnabled(ctx context.Context, tenantID uuid.UUID, actor Actor,
 
 // Accepted is the user an accepted invite created.
 type Accepted struct {
-	UserID      uuid.UUID
-	TenantID    uuid.UUID
-	DisplayName string
+	UserID   uuid.UUID
+	TenantID uuid.UUID
 }
 
 const usableInvite = `tenant_id = $1 AND token_hash = $2 AND accepted_at IS NULL
 	AND cancelled_at IS NULL AND expires_at > now()`
+
+// grantable refuses a link whose issuer may no longer grant its role, and one
+// whose email has since gained an account, which is left alone.
+func grantable(ctx context.Context, tx pgx.Tx, tenantID, issuer uuid.UUID, email string, lock bool) error {
+	ok, err := activeAdmin(ctx, tx, tenantID, issuer, lock)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrInvalidLink
+	}
+	taken, err := emailTaken(ctx, tx, tenantID, email)
+	if err != nil {
+		return err
+	}
+	if taken {
+		return ErrInvalidLink
+	}
+	return nil
+}
 
 // Accept uses a link once: it creates the local user with the invite's role
 // and the chosen password. A password that fails the policy returns
@@ -432,7 +503,7 @@ func (s *Store) Accept(ctx context.Context, token, plaintext string) (Accepted, 
 	if err := password.CheckPolicy(plaintext, ""); err != nil {
 		return Accepted{}, err
 	}
-	tokenHash := hashSecret(secret)
+	tokenHash := s.hasher.Hash(secret)
 
 	var email string
 	err = s.inTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
@@ -443,12 +514,18 @@ func (s *Store) Accept(ctx context.Context, token, plaintext string) (Accepted, 
 		if !on {
 			return ErrInvalidLink
 		}
-		err = tx.QueryRow(ctx, `SELECT email FROM local_invites WHERE `+usableInvite,
-			tenantID, tokenHash).Scan(&email)
+		var createdBy uuid.UUID
+		err = tx.QueryRow(ctx, `SELECT email, created_by FROM local_invites WHERE `+usableInvite,
+			tenantID, tokenHash).Scan(&email, &createdBy)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrInvalidLink
 		}
-		return err
+		if err != nil {
+			return fmt.Errorf("invites: look up link: %w", err)
+		}
+		// Every dead link is refused here, before the argon2id work, so
+		// none takes visibly longer than another.
+		return grantable(ctx, tx, tenantID, createdBy, email, false)
 	})
 	if err != nil {
 		return Accepted{}, err
@@ -472,9 +549,9 @@ func (s *Store) Accept(ctx context.Context, token, plaintext string) (Accepted, 
 		}
 		// The claim: of two concurrent accepts, the second matches no row.
 		var (
-			inviteID              uuid.UUID
-			role, name, createdBy string
-			expiresAt             time.Time
+			inviteID, createdBy uuid.UUID
+			role, name          string
+			expiresAt           time.Time
 		)
 		err = tx.QueryRow(ctx,
 			`UPDATE local_invites SET accepted_at = now(), accepted_user_id = $3
@@ -487,14 +564,8 @@ func (s *Store) Accept(ctx context.Context, token, plaintext string) (Accepted, 
 		if err != nil {
 			return fmt.Errorf("invites: claim: %w", err)
 		}
-		// The email may have gained an account (SSO, SCIM) since the invite.
-		// That account is left alone.
-		taken, err := emailTaken(ctx, tx, tenantID, email)
-		if err != nil {
+		if err := grantable(ctx, tx, tenantID, createdBy, email, true); err != nil {
 			return err
-		}
-		if taken {
-			return ErrInvalidLink
 		}
 		q := dbx.New(tx)
 		uid := pgtype.UUID{Bytes: out.UserID, Valid: true}
@@ -502,6 +573,11 @@ func (s *Store) Accept(ctx context.Context, token, plaintext string) (Accepted, 
 		if _, err := q.CreateUser(ctx, dbx.CreateUserParams{
 			ID: uid, TenantID: tid, Email: email, DisplayName: name, Status: "active",
 		}); err != nil {
+			// SSO or SCIM committed the same email since the check above.
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation {
+				return ErrInvalidLink
+			}
 			return fmt.Errorf("invites: create user: %w", err)
 		}
 		if err := q.UpsertLocalCredential(ctx, dbx.UpsertLocalCredentialParams{
@@ -512,10 +588,9 @@ func (s *Store) Accept(ctx context.Context, token, plaintext string) (Accepted, 
 		}
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO user_roles (tenant_id, user_id, role, granted_by) VALUES ($1, $2, $3, $4)`,
-			tenantID, out.UserID.String(), role, createdBy); err != nil {
+			tenantID, out.UserID.String(), role, "user:"+createdBy.String()); err != nil {
 			return fmt.Errorf("invites: grant role: %w", err)
 		}
-		out.DisplayName = name
 		return audit(ctx, tx, tenantID,
 			Actor{UserID: out.UserID, Principal: "user:" + out.UserID.String()},
 			ActionAccept, nil,

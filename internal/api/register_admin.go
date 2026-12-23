@@ -30,7 +30,6 @@ import (
 	scimapi "github.com/mgoodric/security-atlas/internal/api/scim"
 	"github.com/mgoodric/security-atlas/internal/auth/grouprole"
 	"github.com/mgoodric/security-atlas/internal/auth/idpconfig"
-	"github.com/mgoodric/security-atlas/internal/auth/invites"
 	"github.com/mgoodric/security-atlas/internal/crosswalkremap"
 	"github.com/mgoodric/security-atlas/internal/crosswalktier"
 	"github.com/mgoodric/security-atlas/internal/featureflag"
@@ -108,8 +107,10 @@ func (s *Server) registerAdmin(root *chi.Mux, featureFlagStore *featureflag.Stor
 		root.Get("/auth/oidc/callback", s.authHandler.OIDCCallback)
 		root.Post("/auth/local/login", s.authHandler.LocalLogin)
 		// #3225: accept a local invite. Unauthenticated like login.
-		s.authHandler.AttachInvites(invites.NewStore(s.dbPool))
-		root.Post("/auth/local/invite", s.authHandler.AcceptInvite)
+		if s.inviteStore != nil {
+			s.authHandler.AttachInvites(s.inviteStore)
+			root.Post("/auth/local/invite", s.authHandler.AcceptInvite)
+		}
 		root.Post("/auth/logout", s.authHandler.Logout)
 	}
 	// Slice 059: per-tenant feature flags admin API. Two admin-only
@@ -184,14 +185,16 @@ func (s *Server) registerAdmin(root *chi.Mux, featureFlagStore *featureflag.Stor
 	root.Get("/v1/admin/users", usersH.ListDispatch)
 	// #3225: invite a person with a link and a local password. Tenant admin
 	// only, in the caller's own tenant.
-	inviteMail := email.ConfigFromEnv()
-	invitesH := adminusers.NewInviteHandler(invites.NewStore(s.dbPool)).
-		WithEmail(inviteMail, email.NewSMTPProvider(inviteMail))
-	root.Get("/v1/admin/users/invites", invitesH.List)
-	root.Post("/v1/admin/users/invites", invitesH.Create)
-	root.Put("/v1/admin/users/invites/settings", invitesH.PutSettings)
-	root.Post("/v1/admin/users/invites/{id}/reissue", invitesH.Reissue)
-	root.Post("/v1/admin/users/invites/{id}/cancel", invitesH.Cancel)
+	if s.inviteStore != nil {
+		inviteMail := email.ConfigFromEnv()
+		invitesH := adminusers.NewInviteHandler(s.inviteStore).
+			WithEmail(inviteMail, email.NewSMTPProvider(inviteMail))
+		root.Get("/v1/admin/users/invites", invitesH.List)
+		root.Post("/v1/admin/users/invites", invitesH.Create)
+		root.Put("/v1/admin/users/invites/settings", invitesH.PutSettings)
+		root.Post("/v1/admin/users/invites/{id}/reissue", invitesH.Reissue)
+		root.Post("/v1/admin/users/invites/{id}/cancel", invitesH.Cancel)
+	}
 	root.Get("/v1/admin/users/{id}", usersH.Get)
 	root.Patch("/v1/admin/users/{id}/roles", usersH.PatchRoles)
 	// #2172: set a member's module access, next to their roles. Tenant

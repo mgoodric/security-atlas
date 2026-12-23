@@ -34,6 +34,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/schemaregistry"
 	"github.com/mgoodric/security-atlas/internal/artifact"
 	"github.com/mgoodric/security-atlas/internal/auth/apikeystore"
+	"github.com/mgoodric/security-atlas/internal/auth/invites"
 	"github.com/mgoodric/security-atlas/internal/auth/oidc"
 	"github.com/mgoodric/security-atlas/internal/auth/revocation"
 	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
@@ -84,6 +85,7 @@ type Server struct {
 	// (/v1/admin/scim-credentials) mount. cmd/atlas wires it once at
 	// startup with a BEARER_HASH_KEY-backed bearer.Hasher.
 	scimCredStore *scim.CredentialStore
+	inviteStore   *invites.Store
 	// Slice 034: user-facing auth routes (OIDC login/callback, local
 	// login, logout). Only mounted when set.
 	authHandler *authapi.Handler
@@ -453,6 +455,13 @@ func (s *Server) AttachCredstorePersistence(p credstore.Persister) (int, error) 
 // bearer.Hasher + the BYPASSRLS authPool (for the lookup-by-hash auth path).
 func (s *Server) AttachSCIM(store *scim.CredentialStore) {
 	s.scimCredStore = store
+}
+
+// AttachInvites wires local invites (#3225). The admin invite routes, and the
+// accept route when the auth handler is set, mount only when this is set.
+// cmd/atlas builds the store with the BEARER_HASH_KEY hasher.
+func (s *Server) AttachInvites(store *invites.Store) {
+	s.inviteStore = store
 }
 
 // AttachAuthHandler wires the slice-034 user-facing auth routes. The

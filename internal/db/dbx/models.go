@@ -2884,7 +2884,7 @@ type LocalInvite struct {
 	Role           string             `json:"role"`
 	TokenHash      []byte             `json:"token_hash"`
 	ExpiresAt      pgtype.Timestamptz `json:"expires_at"`
-	CreatedBy      string             `json:"created_by"`
+	CreatedBy      pgtype.UUID        `json:"created_by"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	AcceptedAt     pgtype.Timestamptz `json:"accepted_at"`
 	AcceptedUserID pgtype.UUID        `json:"accepted_user_id"`

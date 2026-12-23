@@ -21,7 +21,7 @@ CREATE TABLE local_invites (
     role             TEXT NOT NULL,
     token_hash       BYTEA NOT NULL,
     expires_at       TIMESTAMPTZ NOT NULL,
-    created_by       TEXT NOT NULL,
+    created_by       UUID NOT NULL,
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
     accepted_at      TIMESTAMPTZ NULL,
     accepted_user_id UUID NULL,

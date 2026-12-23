@@ -64,7 +64,4 @@ func TestSecrets(t *testing.T) {
 	if a == b || len(a) != 43 {
 		t.Fatalf("secrets = %q, %q", a, b)
 	}
-	if len(hashSecret(a)) != 32 {
-		t.Fatal("hash is not sha256")
-	}
 }

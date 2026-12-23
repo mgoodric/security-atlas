@@ -1,6 +1,6 @@
 # ADR 0029 — Local Accounts for Invited People
 
-**Status:** Accepted
+**Status:** Proposed, pending maintainer sign-off
 
 **Date:** 2026-12-22
 
@@ -17,12 +17,13 @@ A person reached the product through SSO or SCIM, or was the first admin. A team
 ## Decision
 
 1. **A tenant admin invites a person** by name, email and one role. The roles are the same canonical set role assignment accepts. The admin gets a link to copy; it is also emailed if they ask and SMTP and `ATLAS_PUBLIC_BASE_URL` are set.
-2. **The link is the credential.** It carries 256 random bits, works once, expires after seven days, and only its sha256 is stored. The secret sits in the URL fragment (`/login/invite#…`), which browsers do not send, so no server or proxy access log records it. A plain hash, not the keyed HMAC of [ADR 0002](0002-bearer-token-storage.md), is enough for a random secret of that size.
+2. **The link is the credential.** It carries 256 random bits, works once, expires after seven days, and only its keyed HMAC is stored. The secret sits in the URL fragment (`/login/invite#…`), which browsers do not send, so no server or proxy access log records it. The hash is the shared `bearer.Hasher` of [ADR 0002](0002-bearer-token-storage.md), keyed by `BEARER_HASH_KEY`, as for API keys and SCIM credentials; rotating that key therefore ends open links.
 3. **Accepting creates an ordinary local user**: a `users` row, a `local_credentials` row and the invited role, in one transaction with the claim on the link. The person is then signed in exactly as a password login signs in.
-4. **Every dead link answers alike**: used, expired, cancelled, replaced, switched off, unknown, or for an email that has since gained an account. The message says nothing about accounts.
-5. **An invite never touches an existing account.** Inviting an email that already has one in the tenant is refused. No password reset is built on this path.
-6. **An organisation can turn local invites off** (`tenants.local_invites_enabled`, default on, audited). Off refuses create and reissue and stops links already sent. It does not disable password sign-in for accounts that already exist.
-7. **Attempts are rate limited per source IP**, and create, reissue, cancel, accept and the setting change are written to `me_audit_log`.
+4. **A link carries its issuer's authority.** Accepting checks, in the same transaction, that the admin who created or last reissued the link is still an active admin of the tenant; demotion, removal and deactivation by any path (the UI, SCIM, group mappings) therefore end their open links. An API key or machine client cannot issue one, having no such standing to re-check.
+5. **Every dead link answers alike**: used, expired, cancelled, replaced, switched off, unknown, or for an email that has since gained an account. The message says nothing about accounts.
+6. **An invite never touches an existing account.** Inviting an email that already has one in the tenant is refused. No password reset is built on this path.
+7. **An organisation can turn local invites off** (`tenants.local_invites_enabled`, default on, audited). Off refuses create and reissue and stops links already sent. It does not disable password sign-in for accounts that already exist.
+8. **Attempts are rate limited per source IP**, and create, reissue, cancel, accept and the setting change are written to `me_audit_log`.
 
 ## Relation to "relying party only"
 
@@ -37,7 +38,7 @@ Atlas is still not an identity provider. It issues no identity to any other appl
 
 ## Consequences
 
-- Atlas now stores passwords for more than the first admin. There is no self-service password reset or change for them yet, and no multi-factor authentication. An organisation that needs either should use SSO and turn invites off.
+- Atlas now stores passwords for more than the first admin. There is no password change or reset for them yet ([#3226](https://github.com/mgoodric/security-atlas/issues/3226)), and no multi-factor authentication. An organisation that needs either should use SSO and turn invites off.
 - An SSO sign-in is not linked to an existing account that has a local password (`users.ErrIdentityConflict`, #1944). A person invited this way does not move to SSO later with the same email just by signing in. This ADR does not change that rule.
 - A lost, unused link is reissued. A forgotten password has no path in the product yet.
 - On an install with more than one tenant, password sign-in needs the tenant ID, as before.

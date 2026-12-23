@@ -114,6 +114,8 @@ test.describe("#3225 — invite a second person with a link", () => {
     try {
       const theirs = await invited.newPage();
       await theirs.goto(link);
+      // The token leaves the address bar as soon as the page has it.
+      await expect(theirs).toHaveURL(/\/login\/invite$/);
       // A refusal keeps the link usable on the same page.
       await theirs.getByLabel("New password").fill(PASSWORD);
       await theirs.getByLabel("Confirm password").fill(`${PASSWORD} typo`);

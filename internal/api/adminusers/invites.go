@@ -17,7 +17,9 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/textproto"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -28,7 +30,6 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
 	"github.com/mgoodric/security-atlas/internal/auth/invites"
-	"github.com/mgoodric/security-atlas/internal/auth/password"
 	"github.com/mgoodric/security-atlas/internal/notify/email"
 )
 
@@ -77,7 +78,6 @@ type inviteList struct {
 	Items          []invites.Invite `json:"items"`
 	Enabled        bool             `json:"enabled"`
 	EmailAvailable bool             `json:"email_available"`
-	PasswordPolicy string           `json:"password_policy"`
 }
 
 // scope gates the caller and returns their tenant and audit identity.
@@ -107,7 +107,7 @@ func writeInviteError(w http.ResponseWriter, r *http.Request, op string, err err
 	switch {
 	case errors.Is(err, invites.ErrInvalidInput):
 		httpresp.WriteError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, invites.ErrDisabled):
+	case errors.Is(err, invites.ErrDisabled), errors.Is(err, invites.ErrNotAdmin):
 		httpresp.WriteError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, invites.ErrAccountExists), errors.Is(err, invites.ErrPending):
 		httpresp.WriteError(w, http.StatusConflict, err.Error())
@@ -135,7 +135,7 @@ func (h *InviteHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpresp.WriteJSON(w, http.StatusOK, inviteList{
-		Items: items, Enabled: on, EmailAvailable: h.mail != nil, PasswordPolicy: password.PolicyText,
+		Items: items, Enabled: on, EmailAvailable: h.mail != nil,
 	})
 }
 
@@ -189,15 +189,28 @@ func (h *InviteHandler) writeIssued(w http.ResponseWriter, r *http.Request, stat
 	sent := false
 	if send && h.mail != nil {
 		if err := h.sendInvite(r.Context(), inv.Email, token); err != nil {
-			// The provider's errors name the server and the SMTP reply,
-			// never the message body, so the token is not in this line.
-			slog.ErrorContext(r.Context(), "send invite email", "invite_id", inv.ID, "err", err)
+			slog.ErrorContext(r.Context(), "send invite email", append([]any{"invite_id", inv.ID}, sendFailure(err)...)...)
 		} else {
 			sent = true
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	httpresp.WriteJSON(w, status, issuedInvite{Invite: inv, Token: token, EmailSent: sent})
+}
+
+// sendFailure says why a send failed without any text the mail server wrote:
+// a relay may quote the message it refused, and the message holds the link. A
+// network error names only addresses; a refusal is reported by its SMTP code.
+func sendFailure(err error) []any {
+	var network net.Error
+	if errors.As(err, &network) {
+		return []any{"err", network.Error()}
+	}
+	var reply *textproto.Error
+	if errors.As(err, &reply) {
+		return []any{"smtp_code", reply.Code}
+	}
+	return []any{"err", "smtp exchange failed"}
 }
 
 func (h *InviteHandler) sendInvite(ctx context.Context, to, token string) error {

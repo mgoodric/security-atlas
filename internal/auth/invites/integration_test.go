@@ -28,6 +28,7 @@ import (
 	authapi "github.com/mgoodric/security-atlas/internal/api/auth"
 	"github.com/mgoodric/security-atlas/internal/api/authzmw"
 	"github.com/mgoodric/security-atlas/internal/api/tenancymw"
+	"github.com/mgoodric/security-atlas/internal/auth/bearer"
 	"github.com/mgoodric/security-atlas/internal/auth/invites"
 	"github.com/mgoodric/security-atlas/internal/auth/jwt"
 	"github.com/mgoodric/security-atlas/internal/auth/jwtmw"
@@ -77,6 +78,7 @@ func (m *mailbox) Send(_ context.Context, msg email.Message) error {
 
 type stack struct {
 	signer *tokensign.Signer
+	engine *authz.Engine
 	admin  http.Handler
 	public *authapi.Handler
 	mail   *mailbox
@@ -95,7 +97,7 @@ func newStack(t *testing.T) stack {
 		t.Fatalf("engine: %v", err)
 	}
 	mail := &mailbox{}
-	h := adminusers.NewInviteHandler(invites.NewStore(app)).WithEmail(
+	h := adminusers.NewInviteHandler(invites.NewStore(app, hasher(t))).WithEmail(
 		email.Config{Host: "smtp.example.test", Sender: "atlas@example.test", BaseURL: issuer + "/"}, mail)
 	r := chi.NewRouter()
 	r.Get("/v1/admin/users/invites", h.List)
@@ -105,14 +107,17 @@ func newStack(t *testing.T) stack {
 	r.Post("/v1/admin/users/invites/{id}/cancel", h.Cancel)
 
 	public := authapi.New(nil, users.NewStore(app), sessions.NewStore(app, time.Hour), false, nil)
-	public.AttachInvites(invites.NewStore(app))
-	return stack{
-		signer: signer,
-		admin: jwtmw.Middleware(signer, nil, jwtmw.Options{ExpectedIssuer: issuer, ExpectedAudience: issuer})(
-			tenancymw.Middleware(authzmw.Middleware(engine, nil)(r))),
-		public: public,
-		mail:   mail,
-	}
+	public.AttachInvites(invites.NewStore(app, hasher(t)))
+	s := stack{signer: signer, engine: engine, public: public, mail: mail}
+	s.admin = s.wrap(t, r)
+	return s
+}
+
+// wrap puts the admin routes behind the auth, tenancy and authz layers.
+func (s stack) wrap(t *testing.T, r http.Handler) http.Handler {
+	t.Helper()
+	return jwtmw.Middleware(s.signer, nil, jwtmw.Options{ExpectedIssuer: issuer, ExpectedAudience: issuer})(
+		tenancymw.Middleware(authzmw.Middleware(s.engine, nil)(r)))
 }
 
 func seedTenant(t *testing.T) uuid.UUID {
@@ -142,6 +147,15 @@ func str(t *testing.T, sql string, args ...any) string {
 		t.Fatalf("query %q: %v", sql, err)
 	}
 	return s
+}
+
+func hasher(t *testing.T) *bearer.Hasher {
+	t.Helper()
+	h, err := bearer.NewHasher([]byte("test-bearer-hash-key-32-bytes-ok!!"))
+	if err != nil {
+		t.Fatalf("NewHasher: %v", err)
+	}
+	return h
 }
 
 // member seeds a local user holding role and returns their bearer.
@@ -217,9 +231,9 @@ func TestInviteAcceptCreatesUserWithRoleAndSignsIn(t *testing.T) {
 	got := s.invite(t, boss, "second@example.test", authz.RoleGRCEngineer)
 
 	secret := got.Token[strings.Index(got.Token, ".")+1:]
-	if n := str(t, `SELECT count(*)::text FROM local_invites WHERE tenant_id = $1 AND token_hash = sha256($2::bytea)`,
-		tenant, []byte(secret)); n != "1" {
-		t.Fatalf("rows holding sha256(secret) = %s, want 1", n)
+	if n := str(t, `SELECT count(*)::text FROM local_invites WHERE tenant_id = $1 AND token_hash = $2`,
+		tenant, hasher(t).Hash(secret)); n != "1" {
+		t.Fatalf("rows holding HMAC(secret) = %s, want 1", n)
 	}
 	if row := str(t, `SELECT row_to_json(i)::text FROM local_invites i WHERE tenant_id = $1`, tenant); strings.Contains(row, secret) {
 		t.Fatalf("the secret is stored: %s", row)

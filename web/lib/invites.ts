@@ -6,6 +6,7 @@ export const PASSWORD_MAX = 128;
 export const PASSWORD_RULES = `must be ${PASSWORD_MIN} to ${PASSWORD_MAX} characters and must not be your email address`;
 
 export type Invite = {
+  invited_by: string;
   id: string;
   email: string;
   display_name: string;

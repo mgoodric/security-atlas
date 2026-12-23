@@ -82,6 +82,16 @@ export function InvitesCard() {
       queryClient.invalidateQueries({ queryKey: ["admin", "invites"] }),
   });
 
+  function reissue(id: string, email: boolean) {
+    mutation.mutate(async () => {
+      setEmailAsked(email);
+      const res = await send(`${BASE}/${id}/reissue`, "POST", {
+        send_email: email,
+      });
+      return (await res.json()) as IssuedInvite;
+    });
+  }
+
   function create(e: React.FormEvent) {
     e.preventDefault();
     mutation.mutate(async () => {
@@ -238,6 +248,7 @@ export function InvitesCard() {
               <TableRow>
                 <TableHead>Pending invite</TableHead>
                 <TableHead>Role</TableHead>
+                <TableHead>Invited by</TableHead>
                 <TableHead>Expires</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
@@ -254,6 +265,7 @@ export function InvitesCard() {
                   <TableCell>
                     <RoleBadge role={i.role as Role} />
                   </TableCell>
+                  <TableCell className="text-xs">{i.invited_by}</TableCell>
                   <TableCell className="text-xs">
                     {i.expired ? "Expired " : ""}
                     <Timestamp value={i.expires_at} />
@@ -263,20 +275,20 @@ export function InvitesCard() {
                       variant="secondary"
                       size="sm"
                       disabled={!enabled || mutation.isPending}
-                      onClick={() =>
-                        mutation.mutate(async () => {
-                          setEmailAsked(sendEmail);
-                          const res = await send(
-                            `${BASE}/${i.id}/reissue`,
-                            "POST",
-                            { send_email: sendEmail },
-                          );
-                          return (await res.json()) as IssuedInvite;
-                        })
-                      }
+                      onClick={() => reissue(i.id, false)}
                     >
                       Reissue
                     </Button>
+                    {data.email_available ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={!enabled || mutation.isPending}
+                        onClick={() => reissue(i.id, true)}
+                      >
+                        Reissue and email
+                      </Button>
+                    ) : null}
                     <Button
                       variant="outline"
                       size="sm"
