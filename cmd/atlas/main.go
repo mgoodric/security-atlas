@@ -33,6 +33,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/auth/apikeystore"
 	"github.com/mgoodric/security-atlas/internal/auth/bearer"
 	"github.com/mgoodric/security-atlas/internal/auth/grouprole"
+	"github.com/mgoodric/security-atlas/internal/auth/invites"
 	"github.com/mgoodric/security-atlas/internal/auth/keystore"
 	"github.com/mgoodric/security-atlas/internal/auth/keystore/fsstore"
 	"github.com/mgoodric/security-atlas/internal/auth/oauthclient"
@@ -724,6 +725,8 @@ func main() {
 		// the admin /v1/admin/scim-credentials routes mount.
 		scimCredSvc := scim.NewCredentialStore(pool, authPool, hasher)
 		srv.AttachSCIM(scimCredSvc)
+		// #3225: local invite links are hashed with the same hasher.
+		srv.AttachInvites(invites.NewStore(pool, hasher))
 		fmt.Fprintf(os.Stderr, "atlas: scim_credentials store wired (SCIM provisioning ready)\n")
 
 		// Slice 192: wire the BYPASSRLS authPool into the Server so
