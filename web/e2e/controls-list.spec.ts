@@ -61,6 +61,11 @@ async function assignTo(page: Page, name: string): Promise<void> {
 }
 
 test.describe("/controls list view", () => {
+  // #3278: one worker. The seed deletes this user's saved views and owner
+  // assignments, so a second worker's beforeAll would undo a running test's
+  // writes. "default", not "serial": a failure does not skip the rest.
+  test.describe.configure({ mode: "default" });
+
   test.beforeAll(() => {
     seedFromFixture("controls-list");
   });

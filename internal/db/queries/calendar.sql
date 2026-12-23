@@ -58,6 +58,11 @@
 --   - Controls with NULL freshness_class are excluded (no cadence ->
 --     no scheduled review).
 --
+-- Time zones (#3278): adding days to a TIMESTAMPTZ keeps the session zone's
+-- wall clock, so across a daylight saving change the result is an hour off.
+-- Days are added in UTC: the cadence CASE is added to the UTC timestamp, and
+-- fixed periods are written in hours.
+--
 -- Result is ordered by starts_at ascending, then by event_id ascending for
 -- a deterministic order.
 --
@@ -240,7 +245,7 @@ FROM (
         ('Control review: ' || c.title)::text                         AS title,
         CASE
             WHEN le.last_evaluated_at IS NULL THEN sqlc.arg(now_ts)::timestamptz
-            ELSE le.last_evaluated_at +
+            ELSE ((le.last_evaluated_at AT TIME ZONE 'UTC') +
                 CASE c.freshness_class
                     WHEN 'realtime'  THEN INTERVAL '1 day'
                     WHEN 'daily'     THEN INTERVAL '7 days'
@@ -249,7 +254,7 @@ FROM (
                     WHEN 'quarterly' THEN INTERVAL '120 days'
                     WHEN 'annual'    THEN INTERVAL '400 days'
                     ELSE                 INTERVAL '90 days'
-                END
+                END) AT TIME ZONE 'UTC'
         END                                                           AS starts_at,
         NULL::timestamptz                                             AS ends_at,
         c.id::text                                                    AS related_entity_id,
@@ -257,7 +262,7 @@ FROM (
         c.freshness_class::text                                       AS summary,
         CASE
             WHEN le.last_evaluated_at IS NULL                              THEN 'overdue'
-            WHEN (le.last_evaluated_at +
+            WHEN (((le.last_evaluated_at AT TIME ZONE 'UTC') +
                   CASE c.freshness_class
                       WHEN 'realtime'  THEN INTERVAL '1 day'
                       WHEN 'daily'     THEN INTERVAL '7 days'
@@ -266,8 +271,8 @@ FROM (
                       WHEN 'quarterly' THEN INTERVAL '120 days'
                       WHEN 'annual'    THEN INTERVAL '400 days'
                       ELSE                 INTERVAL '90 days'
-                  END) <  sqlc.arg(now_ts)::timestamptz                    THEN 'overdue'
-            WHEN (le.last_evaluated_at +
+                  END) AT TIME ZONE 'UTC') <  sqlc.arg(now_ts)::timestamptz                    THEN 'overdue'
+            WHEN (((le.last_evaluated_at AT TIME ZONE 'UTC') +
                   CASE c.freshness_class
                       WHEN 'realtime'  THEN INTERVAL '1 day'
                       WHEN 'daily'     THEN INTERVAL '7 days'
@@ -276,7 +281,7 @@ FROM (
                       WHEN 'quarterly' THEN INTERVAL '120 days'
                       WHEN 'annual'    THEN INTERVAL '400 days'
                       ELSE                 INTERVAL '90 days'
-                  END) <= sqlc.arg(now_ts)::timestamptz + INTERVAL '14 days' THEN 'due-soon'
+                  END) AT TIME ZONE 'UTC') <= sqlc.arg(now_ts)::timestamptz + INTERVAL '336 hours' THEN 'due-soon'
             ELSE                                                            'upcoming'
         END                                                           AS status,
         c.freshness_class::text                                       AS cadence
@@ -297,7 +302,7 @@ FROM (
       AND (
             CASE
                 WHEN le.last_evaluated_at IS NULL THEN sqlc.arg(now_ts)::timestamptz
-                ELSE le.last_evaluated_at +
+                ELSE ((le.last_evaluated_at AT TIME ZONE 'UTC') +
                     CASE c.freshness_class
                         WHEN 'realtime'  THEN INTERVAL '1 day'
                         WHEN 'daily'     THEN INTERVAL '7 days'
@@ -306,13 +311,13 @@ FROM (
                         WHEN 'quarterly' THEN INTERVAL '120 days'
                         WHEN 'annual'    THEN INTERVAL '400 days'
                         ELSE                 INTERVAL '90 days'
-                    END
+                    END) AT TIME ZONE 'UTC'
             END
           ) >= sqlc.arg(from_ts)::timestamptz
       AND (
             CASE
                 WHEN le.last_evaluated_at IS NULL THEN sqlc.arg(now_ts)::timestamptz
-                ELSE le.last_evaluated_at +
+                ELSE ((le.last_evaluated_at AT TIME ZONE 'UTC') +
                     CASE c.freshness_class
                         WHEN 'realtime'  THEN INTERVAL '1 day'
                         WHEN 'daily'     THEN INTERVAL '7 days'
@@ -321,7 +326,7 @@ FROM (
                         WHEN 'quarterly' THEN INTERVAL '120 days'
                         WHEN 'annual'    THEN INTERVAL '400 days'
                         ELSE                 INTERVAL '90 days'
-                    END
+                    END) AT TIME ZONE 'UTC'
             END
           ) <  sqlc.arg(to_ts)::timestamptz
       AND (sqlc.arg(type_filter)::text = '' OR 'control' = ANY(string_to_array(sqlc.arg(type_filter)::text, ',')))
@@ -416,7 +421,7 @@ FROM (
         FROM (
             SELECT DISTINCT ON (pa.policy_version_id, pa.user_id)
                 pa.policy_version_id,
-                (pa.acknowledged_at + INTERVAL '365 days')::timestamptz AS lapses_at
+                (pa.acknowledged_at + INTERVAL '8760 hours')::timestamptz AS lapses_at
             FROM policy_acknowledgments pa
             JOIN policies pv
               ON pv.tenant_id = pa.tenant_id
@@ -453,7 +458,7 @@ FROM (
         psc.source                                                    AS summary,
         CASE
             WHEN psc.due_at < sqlc.arg(now_ts)::timestamptz THEN 'overdue'
-            WHEN psc.due_at <= sqlc.arg(now_ts)::timestamptz + INTERVAL '1 day' THEN 'due-soon'
+            WHEN psc.due_at <= sqlc.arg(now_ts)::timestamptz + INTERVAL '24 hours' THEN 'due-soon'
             ELSE 'upcoming'
         END                                                           AS status,
         NULL::text                                                    AS cadence

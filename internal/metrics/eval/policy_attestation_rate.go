@@ -3,6 +3,7 @@ package eval
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -24,7 +25,13 @@ import (
 // scheduler tick; the currently-published set is `policies` filtered to
 // status = 'published' (the policies_status_chk vocabulary is
 // draft|under_review|approved|published|superseded).
-type policyAttestationRateEvaluator struct{ pool *pgxpool.Pool }
+type policyAttestationRateEvaluator struct {
+	pool *pgxpool.Pool
+	// asOf fixes the window's reference time for tests; nil is the database
+	// clock. Windows are written in hours so the session TimeZone cannot move
+	// them across a daylight saving change (#3278).
+	asOf *time.Time
+}
 
 func (e *policyAttestationRateEvaluator) Name() string { return "policy_attestation_rate" }
 
@@ -33,7 +40,7 @@ func (e *policyAttestationRateEvaluator) Compute(ctx context.Context) (Result, e
 		WITH active_users AS (
 			SELECT DISTINCT user_id
 			FROM policy_acknowledgments
-			WHERE acknowledged_at >= now() - INTERVAL '365 days'
+			WHERE acknowledged_at >= COALESCE($1::timestamptz, now()) - INTERVAL '8760 hours'
 		),
 		current_policies AS (
 			SELECT id FROM policies WHERE status = 'published'
@@ -45,12 +52,12 @@ func (e *policyAttestationRateEvaluator) Compute(ctx context.Context) (Result, e
 			SELECT COUNT(*) AS got
 			FROM policy_acknowledgments pa
 			WHERE pa.policy_version_id IN (SELECT id FROM current_policies)
-			  AND pa.acknowledged_at >= now() - INTERVAL '365 days'
+			  AND pa.acknowledged_at >= COALESCE($1::timestamptz, now()) - INTERVAL '8760 hours'
 		)
 		SELECT (SELECT expected FROM needed), (SELECT got FROM actual)
 	`
 	var expected, got int
-	if err := e.pool.QueryRow(ctx, query).Scan(&expected, &got); err != nil {
+	if err := e.pool.QueryRow(ctx, query, e.asOf).Scan(&expected, &got); err != nil {
 		return Result{}, fmt.Errorf("policy_attestation_rate: query: %w", err)
 	}
 	return policyAttestationRateResult(expected, got), nil
