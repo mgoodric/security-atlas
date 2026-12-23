@@ -146,6 +146,7 @@ git clone https://github.com/mgoodric/security-atlas.git
 cd security-atlas
 
 # bring up local Postgres + apply migrations
+# (a container from an older checkout: run `just db-down && just db-up` once)
 just db-up
 export DATABASE_URL="postgres://atlas_migrate:atlas_migrate@localhost:5432/security_atlas?sslmode=disable"
 ATLAS_APP_PASSWORD=atlas_app just migrate-up

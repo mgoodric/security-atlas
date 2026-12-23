@@ -550,7 +550,7 @@ docker compose up -d
 # 5. Upgrade, including after Watchtower has updated the server. Watchtower
 #    only updates running containers, so it never runs `atlas-migrate`; these
 #    two commands do.
-docker compose pull && docker compose up -d
+docker compose pull atlas atlas-roles atlas-migrate && docker compose up -d
 
 # 6. Confirm the platform is alive.
 curl -fsSL http://localhost:8080/health
@@ -694,7 +694,7 @@ run this step. Watchtower only updates running containers unless
 `WATCHTOWER_INCLUDE_STOPPED` is set
 ([its arguments](https://containrrr.dev/watchtower/arguments/#include_stopped)),
 and `atlas-migrate` has exited, so a server it updates can be newer than the
-schema. After an update, run `docker compose pull` and `up -d` yourself.
+schema. After an update, run the upgrade commands below yourself.
 
 <!-- prettier-ignore-start -->
 !!! note "Why this is a dedicated service (the 2026-06-05 incident)"

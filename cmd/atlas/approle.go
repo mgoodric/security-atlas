@@ -32,8 +32,9 @@ type rowQuerier interface {
 
 // checkAppRole asks the database which role the application pool has. It
 // returns errWrongAppRole (wrapped) for a wrong role. Any other error means the
-// question could not be asked yet: the database is unreachable, or the login is
-// refused because atlas_app has no password yet on a first start.
+// question could not be asked, and is not a verdict on the role. That does not
+// keep the server up: loading stored credentials exits when it cannot reach the
+// database, and over the app pool (no DATABASE_URL) also on a refused login.
 func checkAppRole(ctx context.Context, db rowQuerier) error {
 	ctx, cancel := context.WithTimeout(ctx, appRoleAttemptTimeout)
 	defer cancel()

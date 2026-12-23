@@ -948,8 +948,9 @@ func main() {
 	// drains and the process exits 1 instead of running half-dead.
 	run, ctx := newRunGroup(ctx)
 
-	// #3308: the database was not answering at start; a wrong role found once
-	// it does stops the server.
+	// #3308: the role could not be asked at start and boot went on anyway, as
+	// with an atlas_app that has no password yet while DATABASE_URL is set.
+	// Keep asking; a wrong role stops the server.
 	if pool != nil && !appRoleChecked {
 		run.fatal("app role check", func() error {
 			return awaitAppRole(ctx, pool, appRoleRetryInterval, os.Stderr)

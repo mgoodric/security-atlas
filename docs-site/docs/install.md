@@ -266,13 +266,17 @@ The server now refuses to run unless `DATABASE_URL_APP` logs in as `atlas_app`
 (`NOSUPERUSER NOBYPASSRLS`), and refuses a `DATABASE_URL_APP` identical to
 `DATABASE_URL`. The shipped compose files and the chart's defaults already
 comply. If you connect the application as `postgres`, `atlas_migrate` or a role
-of your own, switch it to `atlas_app` before you upgrade. This includes a Helm
+of your own, switch it to `atlas_app` before you upgrade. IAM logins and
+short-lived database users are refused too: the check is on the role's name, so
+membership of `atlas_app` is not enough. This includes a Helm
 install with another `postgres.appUser`: the migrations grant to `atlas_app` by
 name.
 
-A refused `atlas_app` login, as on a first start before its password is set, is
-retried. A database that cannot be reached is not treated as a wrong role: the
-server still exits as before, so keep a restart policy on it.
+When `DATABASE_URL` is set, a refused `atlas_app` login, as on a first start
+before its password is set, is retried while the server runs. Without
+`DATABASE_URL` the server loads stored credentials over the application login,
+so a refused login makes it exit. A database that cannot be reached at start
+also makes it exit, as before. Keep a restart policy on the server.
 
 ## Upgrading a Helm install
 

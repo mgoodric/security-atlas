@@ -41,8 +41,9 @@
 #
 # Watchtower only updates running containers. It does not run the one-shot
 # `atlas-migrate`, so after an update that ships a migration (or on a schedule
-# of your own) run `docker compose pull && docker compose up -d`. It does not
-# re-read this file either.
+# of your own) run
+#   docker compose pull atlas atlas-roles atlas-migrate && docker compose up -d
+# (naming them leaves Postgres alone). It does not re-read this file either.
 
 services:
   atlas:
@@ -59,11 +60,11 @@ services:
     environment:
       # The application connection, as the atlas_app role. Row-level security
       # applies to it, and the server refuses any other role.
-      DATABASE_URL_APP: postgres://atlas_app:${ATLAS_APP_PASSWORD:?}@postgres:5432/security_atlas?sslmode=disable
+      DATABASE_URL_APP: postgres://atlas_app:${ATLAS_APP_PASSWORD}@postgres:5432/security_atlas?sslmode=disable
       # The atlas_migrate connection. The in-process backup and restore check,
       # the scheduled jobs, password reset links, loading stored push
       # credentials at start and the bundled schema import all use it.
-      DATABASE_URL: postgres://atlas_migrate:${ATLAS_MIGRATE_PASSWORD:?}@postgres:5432/security_atlas?sslmode=disable
+      DATABASE_URL: postgres://atlas_migrate:${ATLAS_MIGRATE_PASSWORD}@postgres:5432/security_atlas?sslmode=disable
       BEARER_HASH_KEY: ${BEARER_HASH_KEY:?}
       ATLAS_HTTP_ADDR: ":8080"
     ports:
@@ -107,7 +108,7 @@ services:
         condition: service_completed_successfully
     entrypoint: ["/bootstrap/migrate.sh"]
     environment:
-      DATABASE_URL: postgres://atlas_migrate:${ATLAS_MIGRATE_PASSWORD:?}@postgres:5432/security_atlas?sslmode=disable
+      DATABASE_URL: postgres://atlas_migrate:${ATLAS_MIGRATE_PASSWORD}@postgres:5432/security_atlas?sslmode=disable
       ATLAS_APP_PASSWORD: ${ATLAS_APP_PASSWORD:?}
       REPO_ROOT: /repo
     restart: "no"

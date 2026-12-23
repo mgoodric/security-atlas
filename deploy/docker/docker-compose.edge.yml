@@ -63,10 +63,11 @@
 #   un-labelled atlas-bootstrap-edge one-shot (which was the only migrate
 #   path), so the binary ran against a stale schema — the confirmed
 #   2026-06-05 incident (edge box 3 migrations behind -> masked HTTP
-#   500). atlas-migrate-edge now carries the label so Watchtower advances
-#   the migrate step in lockstep with the binary, AND atlas-edge is gated
-#   on it via `service_completed_successfully` so a binary update always
-#   re-runs migrate before serving. See bootstrap/migrate.sh.
+#   500). atlas-edge is gated on atlas-migrate-edge via
+#   `service_completed_successfully`, so `up -d` migrates before serving.
+#   The label on atlas-migrate-edge does not by itself make Watchtower run it:
+#   Watchtower skips exited containers unless WATCHTOWER_INCLUDE_STOPPED is
+#   set. After an update, run `pull` and `up -d`. See bootstrap/migrate.sh.
 #
 # RUN
 #
@@ -194,16 +195,14 @@ services:
   # override: applies roles + every un-applied forward migration + the
   # atlas_app password on EVERY bring-up, then exits 0.
   #
-  # This is the SERVICE THE 2026-06-05 INCIDENT NEEDED. Watchtower
-  # advances this migrate step (it carries the enable label) in lockstep
-  # with the atlas-edge binary, and atlas-edge is gated on it via
-  # `service_completed_successfully` (see the atlas-edge block) — so a
-  # Watchtower binary update can never serve against a stale schema.
+  # This is the SERVICE THE 2026-06-05 INCIDENT NEEDED. atlas-edge is gated
+  # on it via `service_completed_successfully` (see the atlas-edge block), so
+  # `up -d` migrates before serving. Watchtower skips exited containers by
+  # default, so its update of atlas-edge does not run this step.
   # --------------------------------------------------------------------
   atlas-migrate-edge:
     image: ghcr.io/mgoodric/security-atlas-bootstrap:edge
-    # Watchtower opt-IN — load-bearing on edge (see the WATCHTOWER header
-    # block). The migrate step MUST advance with the atlas-edge binary.
+    # Watchtower opt-IN label (see the WATCHTOWER header block).
     labels:
       com.centurylinklabs.watchtower.enable: "true"
     entrypoint: ["/bootstrap/migrate.sh"]
@@ -297,11 +296,9 @@ services:
         condition: service_completed_successfully
       # Slice 473 — FAIL-CLOSED migrate gate (P0-473-1, load-bearing).
       # atlas-edge does NOT serve until atlas-migrate-edge has exited 0.
-      # On a Watchtower binary update both advance together; the binary
-      # waits for the migrate step, so it never serves a stale schema. A
-      # migration failure leaves this condition unmet and atlas-edge never
-      # starts — the masked-500 class from the 2026-06-05 incident cannot
-      # recur.
+      # A Watchtower binary update does not run the migrate step; `up -d` does.
+      # A migration failure leaves this condition unmet and atlas-edge never
+      # starts.
       atlas-migrate-edge:
         condition: service_completed_successfully
       # Slice 065 deadlock avoidance carries to edge: bootstrap-edge stays

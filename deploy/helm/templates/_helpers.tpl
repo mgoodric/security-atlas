@@ -248,6 +248,9 @@ guesses against it. Pass a dict with `context` and `values`.
 {{/* DSNs of the chart-rendered Secrets (not used with secrets.existingSecret). */}}
 {{- define "security-atlas.appDsn" -}}
 {{- $pg := .Values.postgres -}}
+{{- if ne (toString $pg.appUser) "atlas_app" -}}
+{{- fail (printf "postgres.appUser is %q: the server only runs as atlas_app. Remove the override; the migration Job sets the atlas_app password from secrets.postgresAppPassword." (toString $pg.appUser)) -}}
+{{- end -}}
 {{- printf "postgres://%s:%s@%s:%v/%s?sslmode=%s" $pg.appUser .Values.secrets.postgresAppPassword $pg.host $pg.port $pg.database $pg.sslmode -}}
 {{- end -}}
 

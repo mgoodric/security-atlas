@@ -109,10 +109,10 @@ migration exits non-zero naming the file, and the `atlas` backend, gated
 on `atlas-migrate` via `service_completed_successfully`, **does not
 serve** against a partial schema.
 
-Because `atlas-migrate` carries the same Watchtower auto-update label as
-the `atlas` binary, a Watchtower-driven image update advances the migrate
-step in lockstep and the backend waits for it — a binary can never end up
-newer than its schema.
+A Watchtower-driven image update does not run this step. Watchtower only
+updates running containers unless `WATCHTOWER_INCLUDE_STOPPED` is set, and
+`atlas-migrate` has exited, so a server it updates can be newer than the
+schema. After such an update, run the upgrade commands yourself.
 
 The compose bundle builds the security-atlas images from your checkout, so
 update the checkout first and pass `--build`: `pull` alone refreshes only

@@ -324,10 +324,10 @@ the package public (or `docker login ghcr.io` with read access) first.
 **file**. Services, labels, and gating are operator-managed. Slice 473
 added the always-run, backend-gating `atlas-migrate-edge` service (the
 `atlas-edge` backend is gated on it via `service_completed_successfully`),
-so a binary update always re-runs migrations before serving — **but only
-on a box whose compose file ships that service.** A box still on a pre-473
-compose lets Watchtower advance the binary while migrations only ever ran
-once at first boot. Every image bump with a new migration then drifts the
+so `up -d` runs migrations before serving. A Watchtower update alone does
+not: it skips exited containers unless `WATCHTOWER_INCLUDE_STOPPED` is set, so
+run the commands above after it. A box still on a pre-473 compose has no
+migrate service at all. Every image bump with a new migration then drifts the
 schema (the confirmed 2026-06-05 and 2026-06-07 incidents).
 
 This is the slice-473 mechanism that
