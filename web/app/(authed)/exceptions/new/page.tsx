@@ -45,6 +45,7 @@ import {
   type RequestErrors,
   type SentKey,
 } from "../lifecycle";
+import { controlLabel } from "@/lib/control-label";
 
 export default function NewExceptionPage() {
   return (
@@ -175,7 +176,7 @@ function RequestForm() {
               const refusal = refusals.find((x) => x.id === id);
               return (
                 <li key={id} data-testid="exception-request-controls-item">
-                  {c ? `${c.scf_id} ${c.title}` : "A selected control"}
+                  {c ? controlLabel(c) : "A selected control"}
                   {refusal ? (
                     <span className="text-xs text-rose-600">
                       {" "}
@@ -209,7 +210,7 @@ function RequestForm() {
           ) : null}
           {controls.map((c) => (
             <option key={c.id} value={c.id}>
-              {c.scf_id} {c.title}
+              {controlLabel(c)}
             </option>
           ))}
         </select>

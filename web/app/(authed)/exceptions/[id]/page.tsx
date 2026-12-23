@@ -55,6 +55,7 @@ import {
 } from "@/lib/api/exceptions";
 
 import { isWholeControl, nextAction, statusPillClass } from "../lifecycle";
+import { controlLabel } from "@/lib/control-label";
 
 function noRetryOn(statuses: number[]) {
   return (count: number, err: unknown) =>
@@ -156,9 +157,7 @@ export default function ExceptionDetailPage({
   const ex = exQ.data?.exception;
   if (!ex) return null;
   const control = controlsQ.data?.find((c) => c.id === ex.control_id);
-  const controlLabel = control
-    ? `${control.scf_id} ${control.title}`
-    : ex.control_id;
+  const controlName = control ? controlLabel(control) : ex.control_id;
   const next = nextAction(ex.status);
   const base = `/exceptions/${encodeURIComponent(ex.id)}`;
 
@@ -167,7 +166,7 @@ export default function ExceptionDetailPage({
       data-testid="exception-detail"
       titleTestId="exception-title"
       headerTestId="exception-header"
-      title={`Exception: ${controlLabel}`}
+      title={`Exception: ${controlName}`}
       status={
         <>
           <span
@@ -192,7 +191,7 @@ export default function ExceptionDetailPage({
             className="underline-offset-2 hover:underline"
             data-testid="exception-control-link"
           >
-            {controlLabel}
+            {controlName}
           </Link>{" "}
           · expires{" "}
           <span className="font-mono text-xs" data-testid="exception-expires">

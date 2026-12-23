@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/mgoodric/security-atlas/internal/auth/revocation"
 	"github.com/mgoodric/security-atlas/internal/auth/users"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
@@ -72,6 +73,8 @@ type Session struct {
 	IPAddress  string
 	GeoCountry string
 	GeoCity    string
+	// Version is the user's session version at sign-in (#3285).
+	Version int64
 }
 
 // Store wraps the sessions table with tenancy plumbing.
@@ -143,6 +146,9 @@ type CreateInput struct {
 	IdpSubject string
 	UserAgent  string
 	IPAddress  string
+	// Version is the user's session version, read with or before the check
+	// the sign-in passed (#3285).
+	Version int64
 }
 
 // Create persists a new session and returns its id (cookie value).
@@ -171,6 +177,8 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Session, error) {
 		ExpiresAt:  pgtype.Timestamptz{Time: expiresAt, Valid: true},
 		UserAgent:  nullable(ua),
 		IpAddress:  nullable(in.IPAddress),
+
+		SessionVersion: in.Version,
 	})
 	if err != nil {
 		return Session{}, fmt.Errorf("sessions: create: %w", err)
@@ -216,6 +224,15 @@ func (s *Store) Read(ctx context.Context, tenantID uuid.UUID, id string) (Sessio
 		return Session{}, err
 	}
 	if !users.SignInAllowed(owner.Status, owner.Active) {
+		return Session{}, ErrRevoked
+	}
+	// #3285: a sign-in that was still being made when the password was reset
+	// leaves a row the reset could not revoke.
+	current, err := revocation.SessionVersion(ctx, tx, uuid.UUID(row.UserID.Bytes))
+	if err != nil {
+		return Session{}, err
+	}
+	if row.SessionVersion < current {
 		return Session{}, ErrRevoked
 	}
 	now := s.clock()
@@ -386,6 +403,7 @@ func sessionFromRow(row dbx.Session) Session {
 		UserID:     uuid.UUID(row.UserID.Bytes),
 		IdpIssuer:  row.IdpIssuer,
 		IdpSubject: row.IdpSubject,
+		Version:    row.SessionVersion,
 	}
 	if row.IssuedAt.Valid {
 		s.IssuedAt = row.IssuedAt.Time

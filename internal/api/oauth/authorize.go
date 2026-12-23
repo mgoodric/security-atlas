@@ -373,6 +373,7 @@ func (a *AuthorizeEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		AvailableTenants:    identity.AvailableTenants,
 		RolesJSON:           rolesJSON,
 		SuperAdmin:          identity.SuperAdmin,
+		SessionVersion:      sess.Version,
 		TTL:                 a.codeTTL,
 	}); ierr != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error",

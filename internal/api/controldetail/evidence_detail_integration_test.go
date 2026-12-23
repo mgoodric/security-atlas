@@ -118,6 +118,33 @@ func TestEvidenceDetail_ReturnsRedactedPayload(t *testing.T) {
 	}
 }
 
+// #3216: evidence stays on the version it was pushed against, so the detail
+// read names a superseded version by its own control ID.
+func TestEvidenceDetail_NamesSupersededControlByOwnID(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := detailTenant(t, admin)
+	old := seedControl(t, admin, tenant)
+	id := seedAttestation(t, admin, tenant, old)
+	next := seedControl(t, admin, tenant)
+	if _, err := admin.Exec(context.Background(), `UPDATE controls
+		SET superseded_by = $2,
+		    external_refs = '[{"system":"organisation","kind":"reference","id":"ACME-64"}]'::jsonb
+		WHERE id = $1`, old, next); err != nil {
+		t.Fatalf("supersede: %v", err)
+	}
+
+	resp, body := get(t, detailServer(t, app, admin, tenant), "/v1/evidence/"+id.String())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d; body %v", resp.StatusCode, body)
+	}
+	ev, _ := body["evidence"].(map[string]any)
+	control, _ := ev["control"].(map[string]any)
+	if control["org_control_id"] != "ACME-64" || control["id"] != old.String() {
+		t.Fatalf("control = %v", ev["control"])
+	}
+}
+
 func TestEvidenceDetail_CrossTenantIsNotFound(t *testing.T) {
 	admin := dbtest.NewMigratePool(t)
 	app := dbtest.NewAppPool(t)

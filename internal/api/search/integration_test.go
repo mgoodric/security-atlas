@@ -629,6 +629,35 @@ func TestIssue1737_ControlSearchMatchesExternalRefs(t *testing.T) {
 	}
 }
 
+// ===== #3216: the organisation's own control ID =====
+
+// TestIssue3216_ControlSearchByOwnID: a control with its own ID is titled
+// by it, and the exact ID is the first control hit even when a limit of
+// one would otherwise keep a title that sorts earlier.
+func TestIssue3216_ControlSearchByOwnID(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, admin)
+
+	seedControl(t, admin, tenant, "AAA mentions ACME-01", "see ACME-01")
+	own := seedControl(t, admin, tenant, "Zebra review", "")
+	if _, err := admin.Exec(context.Background(), `
+		UPDATE controls SET external_refs = $2::jsonb WHERE id = $1
+	`, own, `[{"system":"organisation","kind":"reference","id":"ACME-01"}]`); err != nil {
+		t.Fatalf("set external_refs: %v", err)
+	}
+
+	env := testServer(t, app, tenant)
+	resp, body := doGet(t, env, "/v1/search?q=ACME-01&types=controls&limit=1")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	hits := hitsAsSlice(body)
+	if len(hits) != 1 || hits[0]["id"] != own.String() || hits[0]["title"] != "ACME-01 — Zebra review" {
+		t.Fatalf("want the ACME-01 control titled by its ID, got %v", hits)
+	}
+}
+
 // ===== #2067: policies, grouping, counts =====
 
 // TestIssue2067_PolicyFoundByTitleWord: a word that appears only in a

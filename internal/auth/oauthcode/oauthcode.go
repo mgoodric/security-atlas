@@ -81,6 +81,7 @@ type AuthCode struct {
 	AvailableTenants    []uuid.UUID
 	Roles               []byte // raw JSONB bytes; caller unmarshals as map[uuid.UUID][]string
 	SuperAdmin          bool
+	SessionVersion      int64 // of the session that authorized the code (#3285)
 	CreatedAt           time.Time
 	ExpiresAt           time.Time
 	ConsumedAt          *time.Time
@@ -101,6 +102,7 @@ type InsertParams struct {
 	AvailableTenants    []uuid.UUID
 	RolesJSON           []byte // already-marshalled JSONB; pass `[]byte("{}")` when empty
 	SuperAdmin          bool
+	SessionVersion      int64
 	TTL                 time.Duration // zero falls back to DefaultTTL
 }
 
@@ -155,26 +157,26 @@ func (s *Store) Insert(ctx context.Context, p InsertParams) (AuthCode, error) {
 			code_challenge, code_challenge_method,
 			user_id, idp_issuer, idp_subject,
 			current_tenant_id, available_tenants, roles, super_admin,
-			created_at, expires_at
+			created_at, expires_at, session_version
 		) VALUES (
 			$1, $2, $3,
 			$4, $5,
 			$6, $7, $8,
 			$9, $10, $11, $12,
-			$13, $14
+			$13, $14, $15
 		)
 		RETURNING code, client_id, redirect_uri,
 		          code_challenge, code_challenge_method,
 		          user_id, idp_issuer, idp_subject,
 		          current_tenant_id, available_tenants, roles, super_admin,
-		          created_at, expires_at, consumed_at
+		          created_at, expires_at, consumed_at, session_version
 	`
 	row := s.pool.QueryRow(ctx, q,
 		p.Code, p.ClientID, p.RedirectURI,
 		p.CodeChallenge, p.CodeChallengeMethod,
 		p.UserID, p.IDPIssuer, p.IDPSubject,
 		p.CurrentTenantID, p.AvailableTenants, p.RolesJSON, p.SuperAdmin,
-		now, expiresAt,
+		now, expiresAt, p.SessionVersion,
 	)
 	var ac AuthCode
 	var consumed *time.Time
@@ -183,7 +185,7 @@ func (s *Store) Insert(ctx context.Context, p InsertParams) (AuthCode, error) {
 		&ac.CodeChallenge, &ac.CodeChallengeMethod,
 		&ac.UserID, &ac.IDPIssuer, &ac.IDPSubject,
 		&ac.CurrentTenantID, &ac.AvailableTenants, &ac.Roles, &ac.SuperAdmin,
-		&ac.CreatedAt, &ac.ExpiresAt, &consumed,
+		&ac.CreatedAt, &ac.ExpiresAt, &consumed, &ac.SessionVersion,
 	); err != nil {
 		return AuthCode{}, fmt.Errorf("oauthcode: insert: %w", err)
 	}
@@ -220,7 +222,7 @@ func (s *Store) ConsumeOnce(ctx context.Context, code string) (AuthCode, error) 
 		       code_challenge, code_challenge_method,
 		       user_id, idp_issuer, idp_subject,
 		       current_tenant_id, available_tenants, roles, super_admin,
-		       created_at, expires_at, consumed_at
+		       created_at, expires_at, consumed_at, session_version
 		FROM oauth_auth_codes
 		WHERE code = $1
 		FOR UPDATE
@@ -232,7 +234,7 @@ func (s *Store) ConsumeOnce(ctx context.Context, code string) (AuthCode, error) 
 		&ac.CodeChallenge, &ac.CodeChallengeMethod,
 		&ac.UserID, &ac.IDPIssuer, &ac.IDPSubject,
 		&ac.CurrentTenantID, &ac.AvailableTenants, &ac.Roles, &ac.SuperAdmin,
-		&ac.CreatedAt, &ac.ExpiresAt, &consumed,
+		&ac.CreatedAt, &ac.ExpiresAt, &consumed, &ac.SessionVersion,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

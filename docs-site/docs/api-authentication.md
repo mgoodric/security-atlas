@@ -68,7 +68,8 @@ exchange the key again.
   URL, approve a device sign-in, or be exchanged again.
 - It cannot change who can sign in, what they may do, or tenant policy:
   users, roles, invites, audit-period auditors, group role mappings, SSO
-  settings, AI provider routing or tenant settings such as self-approval.
+  settings, AI provider routing or tenant settings such as self-approval,
+  switching a module on or off and the control import local-LLM setting.
   Sign in for that.
 - It never carries super-admin.
 

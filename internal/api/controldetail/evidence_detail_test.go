@@ -32,6 +32,10 @@ func (s stubDetailReader) EvidenceByID(_ context.Context, _ uuid.UUID) (dbx.Evid
 	return s.rec, s.err
 }
 
+func (s stubDetailReader) ControlName(_ context.Context, _ uuid.UUID) (*namedControlWire, error) {
+	return nil, nil
+}
+
 func (s stubDetailReader) DemoEvidence(_ context.Context, _ []uuid.UUID) (demoprov.Set, error) {
 	return demoprov.Set{}, nil
 }

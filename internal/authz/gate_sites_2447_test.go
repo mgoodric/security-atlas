@@ -163,6 +163,8 @@ var gateSites2447 = func() map[string]gateSite2447 {
 			"unified audit-log read: IsTenantAdmin or a live auditor/grc_engineer row (callerAllowedUnified, #2503 D5)"),
 		"adminauditlog/export.go Handler.ExportUnified": notRoute(adm,
 			"unified audit-log export: IsTenantAdmin or a live auditor/grc_engineer row (callerAllowedUnified, #2503 D5)"),
+		"adminauditlog/unified.go Handler.callerAllowedUnified": notRoute(aud,
+			"#3268: a capped API key's answer in the unified audit-log probe; cap_3223_test.go and the 3223 integration test pin it"),
 		"adminauditlog/activity.go Handler.ActivityList": notRoute(adm,
 			"activity ledger (#2503 D5): picks the privileged view for an admin; never a refusal"),
 		"adminauditlog/activity_actors.go Handler.ActivityActors": notRoute(adm,

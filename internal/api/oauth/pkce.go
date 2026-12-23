@@ -76,6 +76,7 @@ func buildAtlasClaimsForUser(issuer string, ac oauthcode.AuthCode, roles map[uui
 		AvailableTenants: available,
 		Roles:            roles,
 		SuperAdmin:       ac.SuperAdmin,
+		SessionVersion:   ac.SessionVersion,
 		// #3230: a code is only issued to a browser session.
 		WebSignIn: true,
 	}

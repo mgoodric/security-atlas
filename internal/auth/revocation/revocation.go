@@ -39,6 +39,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -167,32 +168,75 @@ func (s *Store) IsRevoked(ctx context.Context, jti string) (bool, error) {
 	}
 }
 
-// IsCutOff reports whether a password change or reset has ended this token
-// (#3226): the subject is a user with a row in user_session_cutoffs, the token
-// was issued at or before it, and it is not the one token the change kept.
-// iat has one-second resolution, so a token from the cutoff's own second is
-// refused too. A subject that is not "user:<uuid>" is never cut off.
-func (s *Store) IsCutOff(ctx context.Context, subject, jti string, issuedAt int64) (bool, error) {
+// CheckSession reports whether a password change or reset has ended a token
+// (#3226, #3285): the subject is a user whose session version has moved past
+// the token's, and the token is not the one the change kept. A subject that is
+// not "user:<uuid>" is never cut off.
+//
+// current is the user's version in the same read that judged the token. A
+// caller that derives a credential from a live token must stamp it with
+// current, never with a later read: a reset that commits in between has to
+// leave the derived credential behind. It also carries the kept token, whose
+// own version is old, forward.
+func (s *Store) CheckSession(ctx context.Context, subject, jti string, version int64) (current int64, cut bool, err error) {
+	userID, isUser := subjectUser(subject)
 	if s.pool == nil {
-		return false, ErrNoPool
+		return 0, false, ErrNoPool
 	}
+	if !isUser {
+		return 0, false, nil
+	}
+	var kept *string
+	err = s.pool.QueryRow(ctx,
+		`SELECT version, keep_jti FROM user_session_cutoffs WHERE user_id = $1`,
+		userID).Scan(&current, &kept)
+	if errors.Is(err, pgxNoRows()) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("revocation: query cutoff: %w", err)
+	}
+	cut = version < current && (kept == nil || *kept != jti)
+	return current, cut, nil
+}
+
+// SessionVersion is the user's current session version, for a mint whose
+// authority a password change does not end (an API key).
+func (s *Store) SessionVersion(ctx context.Context, userID uuid.UUID) (int64, error) {
+	if s.pool == nil {
+		return 0, ErrNoPool
+	}
+	return SessionVersion(ctx, s.pool, userID)
+}
+
+// Querier is a pool or a transaction.
+type Querier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// SessionVersion reads the user's current session version through q; 0 when
+// they have never changed or reset a password. A sign-in reads it before, or
+// with, the check it is about to pass, so a reset that commits after the
+// check leaves the sign-in behind.
+func SessionVersion(ctx context.Context, q Querier, userID uuid.UUID) (int64, error) {
+	var v int64
+	err := q.QueryRow(ctx, `SELECT version FROM user_session_cutoffs WHERE user_id = $1`, userID).Scan(&v)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("revocation: read session version: %w", err)
+	}
+	return v, nil
+}
+
+func subjectUser(subject string) (uuid.UUID, bool) {
 	raw, isUser := strings.CutPrefix(subject, "user:")
 	if !isUser {
-		return false, nil
+		return uuid.Nil, false
 	}
-	userID, err := uuid.Parse(raw)
-	if err != nil {
-		return false, nil
-	}
-	var cut bool
-	if err := s.pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM user_session_cutoffs
-		  WHERE user_id = $1 AND $2 <= floor(extract(epoch FROM not_before))
-		    AND keep_jti IS DISTINCT FROM $3)`,
-		userID, issuedAt, jti).Scan(&cut); err != nil {
-		return false, fmt.Errorf("revocation: query cutoff: %w", err)
-	}
-	return cut, nil
+	id, err := uuid.Parse(raw)
+	return id, err == nil
 }
 
 // Sweep deletes oauth_revoked_tokens rows whose expires_at is in the

@@ -6,7 +6,9 @@
 // instant it is placed and formatted in the viewer's own time zone.
 //
 // The record is keyed on CalendarEventType so a new event type does not
-// compile until it is classified.
+// compile until it is classified. The ICS feed makes the same split in
+// internal/api/calendar/ics.go; event_day_sync_test.go there fails if the
+// two drift, and it parses the record below.
 
 import type { CalendarEvent, CalendarEventType } from "@/lib/api/calendar";
 
@@ -34,8 +36,10 @@ export function isoDay(d: Date): string {
 }
 
 /** The `timeZone` to format an event's date in; undefined is the viewer's. */
-export function eventTimeZone(ev: CalendarEvent): "UTC" | undefined {
-  return EVENT_DAY_KIND[ev.type] === "instant" ? undefined : "UTC";
+export function eventTimeZone(ev: { type: string }): "UTC" | undefined {
+  return EVENT_DAY_KIND[ev.type as CalendarEventType] === "instant"
+    ? undefined
+    : "UTC";
 }
 
 /** The "YYYY-MM-DD" day an event is listed and placed on. */

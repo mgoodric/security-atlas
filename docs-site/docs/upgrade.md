@@ -31,6 +31,15 @@ path.
 | **Backup checkpoint**   | Always — Postgres dump + artifact-store mirror, encrypted, offsite                                                                                                                                                                 |
 | **Breaking changes**    | Read the release's `CHANGELOG.md` entry; breaking changes carry a documented upgrade path. Coming from v1.x: [Upgrading from v1.x to v2](upgrade-v1-to-v2.md)                                                                      |
 
+!!! warning "Finish the rollout before resetting passwords"
+
+    Upgrading to the release that ends sessions by version (#3285): finish
+    rolling out every server and rebuild `atlas-cli` before changing or
+    resetting a password. An older build does not raise the version on a
+    second reset, so that person's access tokens stay valid until they expire
+    (up to an hour). People who changed or reset a password before the upgrade
+    sign in once more.
+
 ---
 
 ## 1. Pin a version

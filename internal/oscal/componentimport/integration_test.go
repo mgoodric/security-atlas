@@ -102,7 +102,6 @@ func currentSCFRelease(t *testing.T, admin *pgxpool.Pool) string {
 func seedCurrentSCFAnchor(t *testing.T, admin *pgxpool.Pool, scfID string) {
 	t.Helper()
 	ctx := context.Background()
-	fwID := uuid.NewString()
 	verID := uuid.NewString()
 	slug := "scf"
 	var existingVer string
@@ -113,16 +112,7 @@ func seedCurrentSCFAnchor(t *testing.T, admin *pgxpool.Pool, scfID string) {
 	if err == nil && existingVer != "" {
 		verID = existingVer
 	} else {
-		var realFwID string
-		qerr := admin.QueryRow(ctx, `SELECT id::text FROM frameworks WHERE slug = $1 AND tenant_id IS NULL LIMIT 1`, slug).Scan(&realFwID)
-		if qerr != nil {
-			realFwID = fwID
-			if _, err := admin.Exec(ctx,
-				`INSERT INTO frameworks (id, tenant_id, name, slug, issuer)
-				 VALUES ($1, NULL, 'Secure Controls Framework', $2, 'SCF Council')`, realFwID, slug); err != nil {
-				t.Fatalf("seed framework: %v", err)
-			}
-		}
+		realFwID := dbtest.SCFFrameworkID(t, admin)
 		if _, err := admin.Exec(ctx,
 			`INSERT INTO framework_versions (id, tenant_id, framework_id, version, status)
 			 VALUES ($1, NULL, $2, 'test-2026', 'current')`, verID, realFwID); err != nil {

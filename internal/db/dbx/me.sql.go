@@ -194,7 +194,13 @@ VALUES (
 ON CONFLICT (tenant_id, user_id, event, channel)
 DO UPDATE SET
     enabled = EXCLUDED.enabled,
-    updated_at = now()
+    -- updated_at moves only on a change: a digest channel counts hidden
+    -- rows again after one (#3315).
+    updated_at = CASE
+        WHEN user_notification_preferences.enabled = EXCLUDED.enabled
+        THEN user_notification_preferences.updated_at
+        ELSE now()
+    END
 `
 
 type UpsertUserNotificationPreferenceParams struct {

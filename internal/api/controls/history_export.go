@@ -157,6 +157,8 @@ type controlHistoryExportRow struct {
 	// Slice 175 additions:
 	SupersededBy uuid.UUID // uuid.Nil for active rows
 	SupersededAt time.Time // zero for active rows
+	// OrgControlID is this version's own control ID (#3216).
+	OrgControlID string
 }
 
 // NewHistoryExportHandler constructs the slice 175 history-export
@@ -386,6 +388,8 @@ func controlsHistoryExportHeader() []string {
 		// slice 175 supersession columns
 		"superseded_by",
 		"superseded_at",
+		// #3216: appended so every earlier column keeps its position.
+		"org_control_id",
 	}
 }
 
@@ -424,6 +428,7 @@ func controlsHistoryToRowIter(rows []controlHistoryExportRow) iter.Seq[[]string]
 				r.UpdatedAt.UTC().Format(time.RFC3339),
 				supersededBy,
 				supersededAt,
+				r.OrgControlID,
 			}
 			if !yield(row) {
 				return
@@ -510,6 +515,7 @@ func (h *HistoryExportHandler) listHistoryDirect(ctx context.Context, limit int)
 			ApplicabilityExpr:  r.ApplicabilityExpr,
 			FreshnessClass:     freshness,
 			BundleManifestHash: r.BundleManifestHash,
+			OrgControlID:       r.OrgControlID,
 		}
 		if r.CreatedAt.Valid {
 			row.CreatedAt = r.CreatedAt.Time
