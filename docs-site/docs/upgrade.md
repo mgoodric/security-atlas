@@ -377,7 +377,9 @@ the [BCP/DR plan §10](https://github.com/mgoodric/security-atlas/blob/main/docs
 
 This applies if you sign OSCAL exports with `cosign-kms` or `cosign-keyless`.
 security-atlas is now tested with cosign v3.1.7. `cosign-keyless` was not
-tried against a live Sigstore.
+tried against a live Sigstore. With a private one, check that your trusted root
+holds the Rekor public key: from the source code, v3.1.7 checks the finished
+bundle against that root after the Rekor upload, so signing fails without it.
 
 1. **Upgrade security-atlas first, then cosign.** An older security-atlas
    cannot sign with cosign v3.1.7 (`must specify --bundle`). The new release

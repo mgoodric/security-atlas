@@ -81,7 +81,12 @@ func (c *Client) SignBlob(ctx context.Context, kmsRef string, blob []byte) ([]by
 // the key service choose it (Vault: SHA-256; AWS and Azure: the key's own);
 // cosign v3.1.7 chooses it from the key (SHA-384 for P-384, SHA-512 for
 // P-521). So each is tried in turn, and the first that verifies wins. A
-// failure reports the SHA-256 answer (#3355).
+// failure reports every different answer, so a key service that drops out on a
+// later try does not read as a signature that does not match (#3355).
+//
+// Each try gets the Client's timeout, so a slow KMS is not charged for the
+// hashes before; three tries at most bound the total at three timeouts. A
+// timeout ends the run.
 //
 // The signature is written to a private temp file because cosign's
 // --signature flag takes a path (it does not read the signature from
@@ -101,9 +106,6 @@ func (c *Client) VerifyBlob(ctx context.Context, keyRef string, blob, signature 
 		return fmt.Errorf("%w: empty signature", ErrVerifyFailed)
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
-
 	sigFile, err := os.CreateTemp("", "atlas-oscal-sig-*.sig")
 	if err != nil {
 		return fmt.Errorf("%w: create temp signature file: %v", ErrVerifyFailed, err)
@@ -118,7 +120,8 @@ func (c *Client) VerifyBlob(ctx context.Context, keyRef string, blob, signature 
 		return fmt.Errorf("%w: close temp signature file: %v", ErrVerifyFailed, err)
 	}
 
-	var first error
+	var failed []error
+	answers := map[string]bool{}
 	for _, hash := range verifyHashes {
 		args := []string{
 			"verify-blob",
@@ -128,16 +131,27 @@ func (c *Client) VerifyBlob(ctx context.Context, keyRef string, blob, signature 
 			"--signature-digest-algorithm", hash,
 			"-",
 		}
-		_, stderr, runErr := c.run.run(ctx, c.bin, c.buildEnv(os.Getenv), blob, args...)
-		err := classifyRunErr(ctx, ErrVerifyFailed, runErr, stderr)
-		if err == nil || !errors.Is(err, ErrVerifyFailed) {
-			return err
+		err := c.verifyOnce(ctx, blob, args)
+		if err == nil {
+			return nil
 		}
-		if first == nil {
-			first = err
+		if !answers[err.Error()] {
+			answers[err.Error()] = true
+			failed = append(failed, fmt.Errorf("with %s: %w", hash, err))
+		}
+		if !errors.Is(err, ErrVerifyFailed) {
+			break
 		}
 	}
-	return first
+	return errors.Join(failed...)
+}
+
+// verifyOnce is one verify-blob run under its own timeout.
+func (c *Client) verifyOnce(ctx context.Context, blob []byte, args []string) error {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	_, stderr, runErr := c.run.run(ctx, c.bin, c.buildEnv(os.Getenv), blob, args...)
+	return classifyRunErr(ctx, ErrVerifyFailed, runErr, stderr)
 }
 
 // verifyHashes are the hashes a KMS signature may have been made with.

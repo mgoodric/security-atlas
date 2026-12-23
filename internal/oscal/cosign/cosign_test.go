@@ -346,9 +346,61 @@ func TestVerifyBlob_TriesEachHash(t *testing.T) {
 			if !slices.Equal(hr.tried, tc.tried) {
 				t.Errorf("tried %v, want %v", hr.tried, tc.tried)
 			}
-			if tc.want == ErrVerifyFailed && !strings.Contains(err.Error(), "sha256") {
-				t.Errorf("want the first answer, got %v", err)
+			if tc.want == ErrVerifyFailed {
+				for _, hash := range tc.tried {
+					if !strings.Contains(err.Error(), "refused with "+hash) {
+						t.Errorf("answer for %s not reported: %v", hash, err)
+					}
+				}
 			}
 		})
+	}
+}
+
+// A KMS that drops out after a refusal must show, or an outage reads as a
+// signature that does not match.
+func TestVerifyBlob_ReportsLaterError(t *testing.T) {
+	t.Parallel()
+	refused := errors.New("exit status 1")
+	for name, tc := range map[string]struct {
+		later error
+		want  error
+	}{
+		"unrecognised": {refused, ErrVerifyFailed},
+		"timeout":      {context.DeadlineExceeded, ErrTimeout},
+		"no binary":    {exec.ErrNotFound, ErrCosignNotFound},
+	} {
+		hr := &hashRunner{errs: map[string]error{"sha256": refused, "sha384": tc.later, "sha512": refused}}
+		err := New(withRunner(hr)).VerifyBlob(context.Background(), "awskms:///alias/k", []byte("b"), []byte("s"))
+		if !errors.Is(err, tc.want) || !errors.Is(err, ErrVerifyFailed) {
+			t.Errorf("%s: err = %v, want both the refusal and %v", name, err, tc.want)
+		}
+		if tc.want == ErrVerifyFailed && !strings.Contains(err.Error(), "refused with sha384") {
+			t.Errorf("%s: later answer not reported: %v", name, err)
+		}
+	}
+}
+
+// deadlineRunner refuses every try and records each one's deadline.
+type deadlineRunner struct{ deadlines []time.Time }
+
+func (d *deadlineRunner) run(ctx context.Context, _ string, _ []string, _ []byte, _ ...string) ([]byte, []byte, error) {
+	deadline, _ := ctx.Deadline()
+	d.deadlines = append(d.deadlines, deadline)
+	time.Sleep(5 * time.Millisecond)
+	return nil, []byte("refused"), errors.New("exit status 1")
+}
+
+func TestVerifyBlob_TimeoutPerTry(t *testing.T) {
+	t.Parallel()
+	dr := &deadlineRunner{}
+	_ = New(withRunner(dr), WithTimeout(time.Minute)).VerifyBlob(context.Background(), "awskms:///alias/k", []byte("b"), []byte("s"))
+	if len(dr.deadlines) != 3 {
+		t.Fatalf("tries = %d, want 3", len(dr.deadlines))
+	}
+	for i := 1; i < len(dr.deadlines); i++ {
+		if !dr.deadlines[i].After(dr.deadlines[i-1]) {
+			t.Errorf("try %d shares the deadline of the one before", i+1)
+		}
 	}
 }

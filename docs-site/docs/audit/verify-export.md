@@ -170,8 +170,10 @@ covered at all.
 !!! tip "Using the KMS reference directly"
 
     If the operator **gave you** their KMS key reference (e.g.
-    `awskms:///alias/<operator-key>`) and you can read that key, pass it as
-    the script's second argument instead of a `.pub` file. Never copy it
+    `awskms:///alias/<operator-key>`) and you can use that key, pass it as
+    the script's second argument instead of a `.pub` file. An `azurekms://`
+    reference needs the Key Vault key permissions `get` and `verify`; with read
+    access alone the script ends with status 2. Never copy it
     from `manifest.json`: whoever altered a bundle could have re-signed it
     with their own key and recorded that reference. Most external auditors
     will not have KMS access, so the published public-key file is the usual
@@ -226,8 +228,8 @@ covered at all.
       and an RSA-2048 key. The new signature verifies against the `.pub` file.
     - Keep the old bundle and run the script with cosign v3.0.6
       ([release](https://github.com/sigstore/cosign/releases/tag/v3.0.6)) and
-      the `azurekms://` reference, not a `.pub` file. This needs read access to
-      the key. v3.0.6 refuses a few good signatures for good
+      the `azurekms://` reference, not a `.pub` file. This needs the Key Vault
+      key permissions `get` and `verify`. v3.0.6 refuses a few good signatures for good
       ([cosign#3709](https://github.com/sigstore/cosign/issues/3709)); for those
       only a new export helps.
 
@@ -271,8 +273,8 @@ For an `embedded-ed25519` bundle this is fully in-process: the manifest
 carries the ed25519 public key and the signature over the digest, and
 verification needs no external tool. For a `cosign-kms` bundle, `atlas
 oscal verify` shells out to `cosign` and resolves the key from the
-manifest's `key_ref`, so it requires `cosign` on `PATH` and read access to
-that KMS key — if you lack KMS access, use the stock public-key path in §2
+manifest's `key_ref`, so it requires `cosign` on `PATH` and permission to use
+that KMS key (for Azure Key Vault, `get` and `verify`) — if you lack KMS access, use the stock public-key path in §2
 instead. Its `OK` line does not print that reference, so compare
 `signature.key_ref` with the one the operator gave you:
 `jq -r .signature.key_ref manifest.json`.

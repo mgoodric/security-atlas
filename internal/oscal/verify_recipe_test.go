@@ -505,7 +505,7 @@ func TestVerifyExportScript_CouldNotCheck(t *testing.T) {
 			r.env = append(r.env, "STUB_ERROR=failed vault verification",
 				"STUB_ERROR_sha384=dial tcp 127.0.0.1:1: connect: connection refused")
 		}},
-		"no hash can be used": {"cosign could not check the signature", cosignSays("verify: Error making API request.\n\n* " + vaultNoPrehash)},
+		"no hash can be used": {vaultNoPrehash, cosignSays("verify: Error making API request.\n\n* " + vaultNoPrehash)},
 		"unsupported cosign": {"unknown flag",
 			cosignSays("unknown flag: --insecure-ignore-tlog")},
 		"embedded mode":   {"not a cosign-kms bundle", func(r *scriptRun) { r.replace(`"cosign-kms"`, `"embedded-ed25519"`) }},

@@ -135,8 +135,9 @@ done >"$work/digest"
 # A signature does not record its hash, and cosign takes one per run. Older
 # cosign releases let the key service choose it (Vault: SHA-256; AWS and
 # Azure: the key's own); cosign v3.1.7 chooses it from the key (SHA-384 for
-# P-384, SHA-512 for P-521). So each is tried. One that verifies is enough. STOP needs every answer to be that the
-# signature does not match; any other answer leaves the bundle unchecked.
+# P-384, SHA-512 for P-521). So each is tried. One that verifies is enough.
+# STOP needs every answer to be that the signature does not match; any other
+# answer leaves the bundle unchecked.
 verified=false
 refused=false
 unanswered=false
@@ -186,6 +187,9 @@ for hash in sha256 sha384 sha512; do
       unanswered=true
       mv "$work/cosign.log" "$work/unanswered.log"
       ;;
+    nothing)
+      mv "$work/cosign.log" "$work/unused.log"
+      ;;
   esac
 done
 
@@ -194,7 +198,12 @@ if [ "$verified" != true ]; then
     cat "$work/refused.log" >&2 || true
     fail "cosign did not verify the signature with this key"
   fi
-  [ "$unanswered" = false ] || cat "$work/unanswered.log" >&2 || true
+  # With no unanswered try, no hash could be used: show what was said.
+  if [ "$unanswered" = true ]; then
+    cat "$work/unanswered.log" >&2 || true
+  else
+    cat "$work/unused.log" >&2 || true
+  fi
   cannot "cosign could not check the signature; its message is above"
 fi
 

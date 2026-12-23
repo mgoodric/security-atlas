@@ -124,9 +124,13 @@ stay verifiable but are not anchored to a long-lived identity.
 
 ### `cosign-kms` setup
 
-1. **Install cosign** (Apache-2.0; bundle-clean per ADR-0010). Pin v3.x
-   (the project tracks v3.1.7). On a host: `brew install cosign` or the
-   `sigstore/cosign-installer` action in CI. From the cosign v3.1.7 source
+1. **Install cosign** (Apache-2.0; bundle-clean per ADR-0010). Use v3.1.7.
+   On a host, download it from the
+   [v3.1.7 release](https://github.com/sigstore/cosign/releases/tag/v3.1.7) and
+   check its SHA-256, as
+   [the export guide](../../docs-site/docs/audit/verify-export.md) describes;
+   `brew install cosign` installs whatever is latest. In CI, use the
+   `sigstore/cosign-installer` action with `cosign-release: "v3.1.7"`. From the cosign v3.1.7 source
    code, signing fails with an Azure RSA-3072 or RSA-4096 key and a GCP
    RSA-4096 SHA-512 key: cosign sends a SHA-256 digest the key does not accept.
    This was not tried against either service. On Azure, move to an EC P-256 or

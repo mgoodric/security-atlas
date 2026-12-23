@@ -219,7 +219,7 @@ maintainer-operated SaaS instance's encrypted secrets surface):
   mode shells out to the upstream `cosign` binary. **Provenance:**
   sigstore/cosign, **version pinned `v3.1.7`** (same version + pin the
   release-signing job uses, `.github/workflows/release.yml` via
-  `sigstore/cosign-installer@v4.1.2`; the CI integration job installs the
+  `sigstore/cosign-installer@v4.1.3`; the CI integration job installs the
   same pin). **License: Apache-2.0** — bundle-clean per ADR-0010 cost
   ledger (permissive; permits binary redistribution with LICENSE/NOTICE
   preserved). Not a secret/key — listed here as the tracked third-party
