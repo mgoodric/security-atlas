@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -159,6 +161,7 @@ type downloadedBundle struct {
 	Members []struct {
 		Filename  string          `json:"filename"`
 		ModelType string          `json:"model_type"`
+		SHA256    string          `json:"sha256"` // recomputed from OSCAL
 		OSCAL     json.RawMessage `json:"oscal"`
 	} `json:"members"`
 }
@@ -171,7 +174,7 @@ func readDownloadedBundle(path string) (*Bundle, error) {
 		return nil, fmt.Errorf("oscal: read bundle file: %w", err)
 	}
 	var d downloadedBundle
-	if err := json.Unmarshal(raw, &d); err != nil {
+	if err := unmarshalStrict(raw, &d); err != nil {
 		return nil, fmt.Errorf("oscal: parse bundle file: %w", err)
 	}
 	members := make([]BundleMember, 0, len(d.Members))
@@ -181,9 +184,33 @@ func readDownloadedBundle(path string) (*Bundle, error) {
 	return bundleFromManifest(d.Manifest, members)
 }
 
+// memberFilenames are the documents every export holds.
+var memberFilenames = []string{"ssp.json", "assessment-plan.json", "assessment-results.json", "poam.json"}
+
+// checkMemberFilenames requires each export document exactly once. The
+// digest joins "filename:hash" lines, so a free-form filename holding a
+// newline could stand in for a dropped member.
+func checkMemberFilenames(members []BundleMember) error {
+	seen := map[string]bool{}
+	for _, m := range members {
+		if !slices.Contains(memberFilenames, m.Filename) || seen[m.Filename] {
+			return fmt.Errorf("oscal: unexpected or repeated member %q", m.Filename)
+		}
+		seen[m.Filename] = true
+	}
+	if len(seen) != len(memberFilenames) {
+		return fmt.Errorf("oscal: bundle holds %d of the %d documents %s",
+			len(seen), len(memberFilenames), strings.Join(memberFilenames, ", "))
+	}
+	return nil
+}
+
 // bundleFromManifest joins a parsed manifest with members read from
 // either on-disk form.
 func bundleFromManifest(man Manifest, members []BundleMember) (*Bundle, error) {
+	if err := checkMemberFilenames(members); err != nil {
+		return nil, err
+	}
 	periodID, err := uuid.Parse(man.AuditPeriodID)
 	if err != nil {
 		return nil, fmt.Errorf("oscal: manifest audit_period_id is not a UUID: %w", err)
@@ -223,7 +250,7 @@ func ReadBundle(dir string) (*Bundle, error) {
 		return nil, fmt.Errorf("oscal: read manifest: %w", err)
 	}
 	var man Manifest
-	if err := json.Unmarshal(manifestBytes, &man); err != nil {
+	if err := unmarshalStrict(manifestBytes, &man); err != nil {
 		return nil, fmt.Errorf("oscal: parse manifest: %w", err)
 	}
 	members := make([]BundleMember, 0, len(man.Members))

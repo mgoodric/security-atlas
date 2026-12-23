@@ -29,7 +29,9 @@ func TestNewSignerFromHex(t *testing.T) {
 		}
 	}
 
-	for _, bad := range []string{"", "not-hex", "abcd", seed + "ab"} {
+	// 64 bytes whose second half is not the seed's public key would sign
+	// bundles that never verify (`openssl rand -hex 64`).
+	for _, bad := range []string{"", "not-hex", "abcd", seed + "ab", seed + seed} {
 		if _, err := NewSignerFromHex(bad); err == nil {
 			t.Errorf("NewSignerFromHex(%q) succeeded, want error", bad)
 		}

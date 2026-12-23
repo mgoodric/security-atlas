@@ -27,8 +27,9 @@ assembles a bundle (`ssp.json`, `assessment-plan.json`,
   Each line is hashed with a trailing newline. The digest changes if
   **any** member's bytes change, or if the bundle is relabelled with
   another freeze revision, so a post-export tamper is detected on
-  verification. `amend_reason` and `amended_by_import` are informational
-  and not signed. The stock-tools recipe is in
+  verification. Envelope labels (`audit_period_id`, `frozen_at`,
+  `generated_at`, `requested_by`, `amend_reason` and others) are not
+  signed. The full list and the stock-tools recipe are in
   `docs-site/docs/audit/verify-export.md` (Step 1).
 - The signature is recorded in `manifest.json` under `signature`, which
   now carries a **`mode`** field (`embedded-ed25519` or `cosign-kms`) so

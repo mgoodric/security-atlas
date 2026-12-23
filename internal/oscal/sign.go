@@ -137,6 +137,9 @@ func NewSignerFromHex(raw string) (*Signer, error) {
 	if len(key) == ed25519.SeedSize {
 		key = ed25519.NewKeyFromSeed(key)
 	}
+	if len(key) == ed25519.PrivateKeySize && !ed25519.NewKeyFromSeed(key[:ed25519.SeedSize]).Equal(ed25519.PrivateKey(key)) {
+		return nil, fmt.Errorf("%s: the second half is not the public key of the first; use a 32-byte seed", EnvSigningKey)
+	}
 	return NewSigner(ed25519.PrivateKey(key))
 }
 
@@ -151,6 +154,17 @@ func NewEphemeralSigner() (*Signer, error) {
 		return nil, fmt.Errorf("oscal: generate ephemeral key: %w", err)
 	}
 	return &Signer{priv: priv, pub: pub}, nil
+}
+
+// digestMismatch is the error for a bundle whose members do not hash to
+// the signed digest. Downloads from releases before the freeze revision
+// was included in them fail this way without having been altered.
+func digestMismatch(b *Bundle) error {
+	const msg = "oscal: bundle digest mismatch — members changed since signing"
+	if b.FreezeRevision == 0 {
+		return errors.New(msg + ", or this file was downloaded from an older release: export it again")
+	}
+	return errors.New(msg)
 }
 
 // bundleDigest computes the deterministic sha256 digest of a bundle: the
@@ -274,7 +288,7 @@ func verifyEmbedded(b *Bundle) error {
 	// (over the OLD digest) would not verify against the NEW one.
 	for i := range wantDigest {
 		if wantDigest[i] != gotDigest[i] {
-			return errors.New("oscal: bundle digest mismatch — members changed since signing")
+			return digestMismatch(b)
 		}
 	}
 	if !ed25519.Verify(ed25519.PublicKey(pub), wantDigest[:], sigBytes) {

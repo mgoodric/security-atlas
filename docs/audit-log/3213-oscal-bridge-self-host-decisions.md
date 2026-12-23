@@ -36,6 +36,13 @@ only the export fails (502).
 
 This matches the other bundle Dockerfiles.
 
+## D5. The verifier's reader is strict
+
+It refuses duplicate, unknown and differently-capitalised keys, and any
+member set other than the four documents. What is signed is unchanged, so
+bundles signed before this still verify. A verifier will refuse a manifest
+key added by a newer release; adding one means updating the verifier with it.
+
 ## Not done
 
 The Helm chart does not ship the bridge; the ticket covers the compose bundles.

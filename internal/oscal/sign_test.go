@@ -17,6 +17,8 @@ func testBundle(t *testing.T) *Bundle {
 		RequestedBy:   "tester",
 		Members: []BundleMember{
 			newMember("ssp.json", "system-security-plan", []byte(`{"system-security-plan":{}}`)),
+			newMember("assessment-plan.json", "assessment-plan", []byte(`{"assessment-plan":{}}`)),
+			newMember("assessment-results.json", "assessment-results", []byte(`{"assessment-results":{}}`)),
 			newMember("poam.json", "plan-of-action-and-milestones", []byte(`{"plan-of-action-and-milestones":{}}`)),
 		},
 	}

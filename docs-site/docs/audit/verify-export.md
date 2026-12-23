@@ -85,10 +85,14 @@ echo "recomputed: $recomputed"
 echo "manifest:   $(jq -r .signature.digest manifest.json)"
 ```
 
-The two values **must** match. `amend_reason` and `amended_by_import` in
-the manifest are informational: they are not part of the signed digest.
-The revision number and its hash are what the signature binds. (You may
-also re-hash each member file and
+The two values **must** match. The signature binds each member's filename
+and hash, and the revision number and its hash. These envelope fields are
+**not signed**, so they can be edited without verification failing:
+`schema_version`, `audit_period_id`, `frozen_at`, `oscal_version`,
+`generated_at`, `requested_by`, `amended_by_import`, `amend_reason`, and
+each member's `model_type` and `size_bytes`. Treat them as labels and
+confirm any you rely on with the operator. (You may also re-hash each
+member file and
 confirm its sha256 equals the `sha256` recorded for it in the manifest —
 that is what makes the digest a tamper check: change any member's bytes
 and the recomputed digest diverges.)
@@ -166,11 +170,21 @@ manifest's `key_ref`, so it requires `cosign` on `PATH` and read access to
 that KMS key — if you lack KMS access, use the stock public-key path in §2
 instead.
 
+A download saved by an older release, one with no `freeze_revision`, does
+not verify: it left out signed values. It has not necessarily been altered.
+Ask the operator to export the period again.
+
+`atlas oscal verify` also refuses a file with a duplicate, unknown or
+differently-capitalised key, and a bundle that does not hold exactly
+`ssp.json`, `assessment-plan.json`, `assessment-results.json` and
+`poam.json`.
+
 ## What verification proves (and what it does not)
 
 | Property                                       | Covered?                                        |
 | ---------------------------------------------- | ----------------------------------------------- |
 | No member file altered since signing           | Yes — the digest is over every member's hash    |
+| Envelope labels (period id, dates, requester)  | No — see the unsigned fields in §2, Step 1      |
 | Signed by the holder of the operator's key     | Yes — the signature validates against that key  |
 | The key is genuinely the operator's            | Only if you obtained it out-of-band (see below) |
 | An independent timestamp / non-repudiation log | No — these modes do not use a transparency log  |

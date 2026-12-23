@@ -15,13 +15,15 @@ import (
 	"github.com/mgoodric/security-atlas/internal/oscal"
 )
 
-// signedBundle builds a really-signed bundle whose member carries the
+// signedBundle builds a really-signed bundle whose SSP carries the
 // characters encoding/json escapes by default, plus a freeze revision
 // (part of the signed digest since #1742).
 func signedBundle(t *testing.T) *oscal.Bundle {
 	t.Helper()
-	member := []byte(`{"title":"Access <Control> & Audit \u0026"}`)
-	sum := sha256.Sum256(member)
+	member := func(name, model, body string) oscal.BundleMember {
+		sum := sha256.Sum256([]byte(body))
+		return oscal.BundleMember{Filename: name, ModelType: model, JSON: []byte(body), SHA256: hex.EncodeToString(sum[:])}
+	}
 	b := &oscal.Bundle{
 		AuditPeriodID:  uuid.MustParse(fixedPeriodID),
 		FrozenAt:       "2026-01-01T00:00:00Z",
@@ -29,10 +31,12 @@ func signedBundle(t *testing.T) *oscal.Bundle {
 		RevisionHash:   "abcd",
 		AmendReason:    "historical import",
 		OSCALVersion:   oscal.OSCALVersion,
-		Members: []oscal.BundleMember{{
-			Filename: "ssp.json", ModelType: "system-security-plan",
-			JSON: member, SHA256: hex.EncodeToString(sum[:]),
-		}},
+		Members: []oscal.BundleMember{
+			member("ssp.json", "system-security-plan", `{"title":"Access <Control> & Audit \u0026"}`),
+			member("assessment-plan.json", "assessment-plan", `{}`),
+			member("assessment-results.json", "assessment-results", `{}`),
+			member("poam.json", "plan-of-action-and-milestones", `{}`),
+		},
 	}
 	signer, err := oscal.NewEphemeralSigner()
 	if err != nil {

@@ -298,6 +298,18 @@ docker compose \
   up -d
 ```
 
+**New image: `security-atlas-oscal-bridge`.** The compose file now runs the
+OSCAL bridge, so this upgrade is how an existing box gets it; Watchtower
+does not add services. Before you run `up -d`, confirm the image is
+published and pullable:
+
+```sh
+docker pull ghcr.io/mgoodric/security-atlas-oscal-bridge:edge
+```
+
+A newly published GHCR package can be private. If the pull is refused, make
+the package public (or `docker login ghcr.io` with read access) first.
+
 **Why.** Watchtower advances the `atlas-edge`, `web-edge`, and
 `atlas-migrate-edge` container **images**; it never re-pulls the compose
 **file**. Services, labels, and gating are operator-managed. Slice 473

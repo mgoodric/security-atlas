@@ -51,7 +51,8 @@
 #   Only services with the label
 #     com.centurylinklabs.watchtower.enable=true
 #   are auto-updated. THIS COMPOSE FILE SETS THAT LABEL ON THE
-#   `atlas-edge`, `web-edge` AND `atlas-migrate-edge` SERVICES —
+#   `atlas-edge`, `web-edge`, `atlas-migrate-edge` AND
+#   `oscal-bridge-edge` SERVICES —
 #   postgres/nats/minio are pinned to specific image tags and the
 #   operator updates those manually during a maintenance window.
 #   Watchtower itself runs as a separate container (slice 207 AC-6); see
@@ -398,8 +399,6 @@ services:
     restart: unless-stopped
 
   # --------------------------------------------------------------------
-  # web-edge — Next.js frontend, EDGE channel. Watchtower-managed.
-  # --------------------------------------------------------------------
   # oscal-bridge-edge — OSCAL serialization for audit exports, EDGE
   # channel. No host port: only this stack's containers reach it. atlas-edge
   # has no depends_on entry for it, so atlas serves with the bridge down.
@@ -420,6 +419,8 @@ services:
       start_period: 30s
     restart: unless-stopped
 
+  # --------------------------------------------------------------------
+  # web-edge — Next.js frontend, EDGE channel. Watchtower-managed.
   # --------------------------------------------------------------------
   web-edge:
     image: ghcr.io/mgoodric/security-atlas-web:edge
