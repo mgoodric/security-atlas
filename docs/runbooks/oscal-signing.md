@@ -77,12 +77,12 @@ whether your deployment can reach a KMS, stay on `embedded-ed25519`.
 The mode is selected by environment variables, resolved identically by
 the server, the CLI, and `config-check`:
 
-| Variable                   | Purpose                                                                 |
-| -------------------------- | ----------------------------------------------------------------------- |
-| `ATLAS_OSCAL_SIGNING_MODE` | Explicit mode: `embedded-ed25519` or `cosign-kms`. If unset, see below. |
-| `ATLAS_COSIGN_KMS_REF`     | The cosign KMS key reference. A set value **infers** `cosign-kms`.      |
-| `ATLAS_COSIGN_BINARY`      | Override the cosign binary path (default: resolve `cosign` on PATH).    |
-| `OSCAL_SIGNING_KEY`        | Hex ed25519 private key for `embedded-ed25519` (else an ephemeral key). |
+| Variable                   | Purpose                                                                  |
+| -------------------------- | ------------------------------------------------------------------------ |
+| `ATLAS_OSCAL_SIGNING_MODE` | Explicit mode: `embedded-ed25519` or `cosign-kms`. If unset, see below.  |
+| `ATLAS_COSIGN_KMS_REF`     | The cosign KMS key reference. A set value **infers** `cosign-kms`.       |
+| `ATLAS_COSIGN_BINARY`      | Override the cosign binary path (default: resolve `cosign` on PATH).     |
+| `OSCAL_SIGNING_KEY`        | Hex ed25519 seed or private key for `embedded-ed25519` (else ephemeral). |
 
 **Resolution rules:**
 
@@ -98,9 +98,9 @@ Nothing to install. For a stable identity across exports, set a
 persistent key:
 
 ```bash
-# Generate a 64-byte ed25519 private key, hex-encoded.
-export OSCAL_SIGNING_KEY="$(openssl genpkey -algorithm ed25519 -outform DER \
-  | tail -c 32 | xxd -p -c 64)"   # illustrative — keep this secret
+# A 32-byte ed25519 seed, hex-encoded. A 64-byte private key (seed then
+# public key, 128 hex characters) is accepted too.
+export OSCAL_SIGNING_KEY="$(openssl rand -hex 32)"   # keep this secret
 ```
 
 Without `OSCAL_SIGNING_KEY`, atlas generates a fresh ephemeral keypair

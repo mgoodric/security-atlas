@@ -142,6 +142,16 @@ digest, and validates the signature for you:
 atlas oscal verify <bundle-dir>
 ```
 
+It also takes the single `.json` file that the web app's **OSCAL export**
+download saves, which holds the manifest fields and every member:
+
+```bash
+atlas oscal verify oscal-bundle-<period-id>-<date>.json
+```
+
+Do not reformat that file first: the signature covers each member's exact
+bytes.
+
 A successful run prints, for example:
 
 ```

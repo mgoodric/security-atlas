@@ -9,8 +9,8 @@
 <!-- prettier-ignore-end -->
 
 The `deploy/docker/docker-compose.yml` bundle is the **whole platform on
-one host**: Postgres 16, NATS JetStream, MinIO, the `atlas` server, and
-the Next.js frontend. On first boot a one-shot `atlas-bootstrap`
+one host**: Postgres 16, NATS JetStream, MinIO, the `atlas` server, the
+OSCAL bridge for audit exports, and the Next.js frontend. On first boot a one-shot `atlas-bootstrap`
 container applies migrations, seeds the default tenant + scope cell +
 local user, imports the SCF catalog, and uploads the 65 stock control
 bundles.
@@ -55,6 +55,9 @@ At minimum, set strong values for every `CHANGE_ME` in `.env`:
 | `ATLAS_DEFAULT_USER_EMAIL`    | the email you will sign in with                              |
 | `ATLAS_DEFAULT_USER_PASSWORD` | the password you will sign in with                           |
 
+Also set `OSCAL_SIGNING_KEY` before you hand any audit export to an
+auditor; see [Set the export signing key](#set-the-export-signing-key).
+
 ## Step 2 — bring it up
 
 ```sh
@@ -62,7 +65,7 @@ just self-host-up      # builds images on first run, then `up -d`
 just self-host-logs    # follow boot logs; Ctrl-C after "bootstrap complete"
 ```
 
-First boot pulls Postgres / NATS / MinIO and builds three images — budget
+First boot pulls Postgres / NATS / MinIO and builds the security-atlas images — budget
 ~5 minutes on a mid-size VM, longer on a cold Docker cache. The
 `atlas-bootstrap` container exits 0 when seeding is done; the `atlas` and
 `web` services start once it has.
@@ -113,6 +116,51 @@ sign-in. OIDC is a later configuration step, not a prerequisite.
     sign-in. If you get stuck, see
     [Troubleshooting → First-time login](troubleshooting/first-login.md).
 <!-- prettier-ignore-end -->
+
+## Set the export signing key
+
+A frozen audit period exports as a signed OSCAL bundle, with nothing else
+to set up. The **OSCAL export** button on the audit periods page saves one
+`.json` file. The `oscal-bridge` service builds the documents; it is
+reachable only inside the compose network.
+
+`OSCAL_SIGNING_KEY` in `.env` is the ed25519 key that signs each bundle:
+64 hex characters (a 32-byte seed) or 128 (a full private key).
+
+```sh
+openssl rand -hex 32    # put the output in .env as OSCAL_SIGNING_KEY=...
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env up -d atlas
+```
+
+Keep a copy in your secret manager. A value in any other form disables
+export: atlas logs `oscal signer: ...` at boot and the export returns 404.
+
+**If you leave it unset**, atlas generates a new key every time it starts.
+This matters for bundles you hand to an auditor:
+
+- Each bundle still verifies on its own, because it carries the public key
+  it was signed with. That shows the file is internally consistent.
+- It does not show the file came from you. Anyone who edits a bundle can
+  sign it again with their own key, and you have no lasting key to tell
+  the two apart.
+- Bundles exported before and after a restart carry different keys.
+
+**With it set**, every export carries the same public key. Give that key to
+your auditor separately from the bundle (read it from any export with
+`jq -r .signature.public_key <file>`), and have them compare the two.
+Setting a key later does not re-sign earlier bundles; export them again.
+
+To check a saved file, run from the repo root, with the file in the
+current directory:
+
+```sh
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
+  run --rm --no-deps -v "$PWD:/bundle:ro" \
+  --entrypoint atlas-cli atlas-bootstrap oscal verify /bundle/<file>.json
+```
+
+The container runs as a non-root user, so the file must be world-readable
+(`chmod 644 <file>.json`). See [Verify a signed export](audit/verify-export.md).
 
 ## Bootstrap credentials — what gets created
 

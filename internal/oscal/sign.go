@@ -126,6 +126,20 @@ func NewSigner(priv ed25519.PrivateKey) (*Signer, error) {
 	return &Signer{priv: priv, pub: pub}, nil
 }
 
+// NewSignerFromHex builds a Signer from the OSCAL_SIGNING_KEY value: a
+// hex-encoded ed25519 key, either the 32-byte seed (what
+// `openssl rand -hex 32` prints) or the 64-byte private key.
+func NewSignerFromHex(raw string) (*Signer, error) {
+	key, err := hex.DecodeString(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s is not valid hex: %w", EnvSigningKey, err)
+	}
+	if len(key) == ed25519.SeedSize {
+		key = ed25519.NewKeyFromSeed(key)
+	}
+	return NewSigner(ed25519.PrivateKey(key))
+}
+
 // NewEphemeralSigner generates a fresh ed25519 keypair. Used by the CLI
 // when no persistent signing key is configured and by tests. The public
 // key travels in the bundle manifest, so the signature is verifiable by

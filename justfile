@@ -481,7 +481,7 @@ self-host-config:
     docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env.example config -q
     @echo "deploy/docker/docker-compose.yml is valid"
 
-# Build the three self-host images (atlas, atlas-cli/bootstrap, web).
+# Build the self-host images (atlas, bootstrap, web, oscal-bridge).
 self-host-build:
     {{_self_host_compose}} build
 

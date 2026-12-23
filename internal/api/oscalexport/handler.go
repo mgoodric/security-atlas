@@ -84,13 +84,19 @@ type bundleMemberJSON struct {
 // exportResponse is the JSON body returned on a successful export. It
 // mirrors the on-disk bundle: a manifest plus the four OSCAL members.
 type exportResponse struct {
-	AuditPeriodID string             `json:"audit_period_id"`
-	FrozenAt      string             `json:"frozen_at"`
-	OSCALVersion  string             `json:"oscal_version"`
-	GeneratedAt   string             `json:"generated_at"`
-	RequestedBy   string             `json:"requested_by"`
-	Signature     oscal.Signature    `json:"signature"`
-	Members       []bundleMemberJSON `json:"members"`
+	AuditPeriodID string `json:"audit_period_id"`
+	FrozenAt      string `json:"frozen_at"`
+	OSCALVersion  string `json:"oscal_version"`
+	GeneratedAt   string `json:"generated_at"`
+	RequestedBy   string `json:"requested_by"`
+	// The freeze revision and its hash are covered by the signature
+	// (#1742): without them a saved response cannot be verified.
+	FreezeRevision  int                `json:"freeze_revision,omitempty"`
+	RevisionHash    string             `json:"revision_hash,omitempty"`
+	AmendedByImport bool               `json:"amended_by_import,omitempty"`
+	AmendReason     string             `json:"amend_reason,omitempty"`
+	Signature       oscal.Signature    `json:"signature"`
+	Members         []bundleMemberJSON `json:"members"`
 }
 
 // Export handles POST /v1/audit-periods/{id}/oscal-export. The route is
@@ -104,7 +110,16 @@ func (h *Handler) Export(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(resp)
+	writeEnvelope(w, resp)
+}
+
+// writeEnvelope encodes the signed envelope. HTML escaping is off because
+// encoding/json would otherwise rewrite '<', '>' and '&' inside each
+// member, and the member bytes would no longer match their signed sha256.
+func writeEnvelope(w http.ResponseWriter, resp exportResponse) {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(resp)
 }
 
 // Download handles POST /v1/audit-periods/{id}/oscal-export:download
@@ -135,7 +150,7 @@ func (h *Handler) Download(w http.ResponseWriter, r *http.Request) {
 	// attachment disposition and not MIME-sniff the bundle bytes.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(resp)
+	writeEnvelope(w, resp)
 }
 
 // runExport parses the request, runs the tenant-scoped export, and maps
@@ -180,13 +195,17 @@ func (h *Handler) runExport(w http.ResponseWriter, r *http.Request) (exportRespo
 	}
 
 	resp := exportResponse{
-		AuditPeriodID: bundle.AuditPeriodID.String(),
-		FrozenAt:      bundle.FrozenAt,
-		OSCALVersion:  bundle.OSCALVersion,
-		GeneratedAt:   bundle.GeneratedAt,
-		RequestedBy:   bundle.RequestedBy,
-		Signature:     bundle.Signature,
-		Members:       make([]bundleMemberJSON, 0, len(bundle.Members)),
+		AuditPeriodID:   bundle.AuditPeriodID.String(),
+		FrozenAt:        bundle.FrozenAt,
+		OSCALVersion:    bundle.OSCALVersion,
+		GeneratedAt:     bundle.GeneratedAt,
+		RequestedBy:     bundle.RequestedBy,
+		FreezeRevision:  bundle.FreezeRevision,
+		RevisionHash:    bundle.RevisionHash,
+		AmendedByImport: bundle.FreezeRevision > 1,
+		AmendReason:     bundle.AmendReason,
+		Signature:       bundle.Signature,
+		Members:         make([]bundleMemberJSON, 0, len(bundle.Members)),
 	}
 	for _, m := range bundle.Members {
 		resp.Members = append(resp.Members, bundleMemberJSON{

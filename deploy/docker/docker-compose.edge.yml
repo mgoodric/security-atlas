@@ -316,6 +316,9 @@ services:
       ATLAS_HTTP_ADDR: ":8080"
       ATLAS_GRPC_ADDR: ":50051"
       ATLAS_ISSUER_URL: http://atlas-edge:8080
+      # #3213: the OSCAL bridge and the key that signs export bundles.
+      OSCAL_BRIDGE_ADDR: oscal-bridge-edge:50070
+      OSCAL_SIGNING_KEY: ${OSCAL_SIGNING_KEY:-}
       # #3232: the web app as a browser reaches it, for the
       # `atlas-cli login` approval link.
       ATLAS_PUBLIC_BASE_URL: ${ATLAS_PUBLIC_BASE_URL:-http://localhost:${EDGE_WEB_PORT:-3100}}
@@ -393,6 +396,27 @@ services:
 
   # --------------------------------------------------------------------
   # web-edge — Next.js frontend, EDGE channel. Watchtower-managed.
+  # --------------------------------------------------------------------
+  # oscal-bridge-edge — OSCAL serialization for audit exports, EDGE
+  # channel. No host port: only this stack's containers reach it. atlas-edge
+  # has no depends_on entry for it, so atlas serves with the bridge down.
+  # --------------------------------------------------------------------
+  oscal-bridge-edge:
+    image: ghcr.io/mgoodric/security-atlas-oscal-bridge:edge
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+    healthcheck:
+      test:
+        - CMD
+        - /usr/bin/python3
+        - -c
+        - "import grpc; grpc.channel_ready_future(grpc.insecure_channel('127.0.0.1:50070')).result(timeout=4)"
+      interval: 10s
+      timeout: 8s
+      retries: 6
+      start_period: 30s
+    restart: unless-stopped
+
   # --------------------------------------------------------------------
   web-edge:
     image: ghcr.io/mgoodric/security-atlas-web:edge

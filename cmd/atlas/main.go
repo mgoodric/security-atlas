@@ -8,8 +8,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -1508,8 +1506,8 @@ func positiveIntEnv(logger *slog.Logger, key string, fallback int) int {
 }
 
 // oscalSignerFromEnv builds the slice-030 export-bundle signer. When
-// OSCAL_SIGNING_KEY is set (hex-encoded 64-byte ed25519 private key) it
-// is loaded; otherwise a fresh per-process ephemeral keypair is
+// OSCAL_SIGNING_KEY is set (hex-encoded 32-byte ed25519 seed or 64-byte
+// private key) it is loaded; otherwise a fresh per-process ephemeral keypair is
 // generated. The ephemeral path is acceptable because the public key
 // travels in every bundle manifest — the signature stays verifiable;
 // it just is not anchored to a long-lived identity (the cosign-keyless
@@ -1519,11 +1517,7 @@ func oscalSignerFromEnv() (*oscal.Signer, error) {
 	if raw == "" {
 		return oscal.NewEphemeralSigner()
 	}
-	key, err := hex.DecodeString(raw)
-	if err != nil {
-		return nil, fmt.Errorf("OSCAL_SIGNING_KEY is not valid hex: %w", err)
-	}
-	return oscal.NewSigner(ed25519.PrivateKey(key))
+	return oscal.NewSignerFromHex(raw)
 }
 
 // oidcGroupDeriver adapts the slice-509 grouprole.Resolver to the

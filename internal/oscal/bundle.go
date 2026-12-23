@@ -152,6 +152,56 @@ func (b *Bundle) WriteBundle(dir string) (string, error) {
 	return manifestPath, nil
 }
 
+// downloadedBundle is the single-file form of a bundle: the JSON the
+// oscal-export:download route returns, with each member inline.
+type downloadedBundle struct {
+	Manifest
+	Members []struct {
+		Filename  string          `json:"filename"`
+		ModelType string          `json:"model_type"`
+		OSCAL     json.RawMessage `json:"oscal"`
+	} `json:"members"`
+}
+
+// readDownloadedBundle loads a saved download. Each member stays a
+// json.RawMessage so its bytes are hashed exactly as they were signed.
+func readDownloadedBundle(path string) (*Bundle, error) {
+	raw, err := os.ReadFile(path) //nolint:gosec // operator-supplied local path
+	if err != nil {
+		return nil, fmt.Errorf("oscal: read bundle file: %w", err)
+	}
+	var d downloadedBundle
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return nil, fmt.Errorf("oscal: parse bundle file: %w", err)
+	}
+	members := make([]BundleMember, 0, len(d.Members))
+	for _, m := range d.Members {
+		members = append(members, newMember(m.Filename, m.ModelType, m.OSCAL))
+	}
+	return bundleFromManifest(d.Manifest, members)
+}
+
+// bundleFromManifest joins a parsed manifest with members read from
+// either on-disk form.
+func bundleFromManifest(man Manifest, members []BundleMember) (*Bundle, error) {
+	periodID, err := uuid.Parse(man.AuditPeriodID)
+	if err != nil {
+		return nil, fmt.Errorf("oscal: manifest audit_period_id is not a UUID: %w", err)
+	}
+	return &Bundle{
+		AuditPeriodID:  periodID,
+		FrozenAt:       man.FrozenAt,
+		FreezeRevision: man.FreezeRevision,
+		RevisionHash:   man.RevisionHash,
+		AmendReason:    man.AmendReason,
+		OSCALVersion:   man.OSCALVersion,
+		GeneratedAt:    man.GeneratedAt,
+		RequestedBy:    man.RequestedBy,
+		Members:        members,
+		Signature:      man.Signature,
+	}, nil
+}
+
 // ReadBundle loads a written bundle back from dir: it parses manifest.json
 // and re-reads every member file so the verifier can recompute the digest
 // from the actual on-disk bytes. It is the inverse of WriteBundle and the
@@ -161,7 +211,13 @@ func (b *Bundle) WriteBundle(dir string) (string, error) {
 // Bundle (including its recorded Signature, with whatever Mode the
 // manifest carries, or none for a pre-413 manifest). The caller then runs
 // VerifyBundle / VerifyBundleWithCosign.
+//
+// dir may also name the single .json file saved from the
+// oscal-export:download route.
 func ReadBundle(dir string) (*Bundle, error) {
+	if info, err := os.Stat(dir); err == nil && info.Mode().IsRegular() {
+		return readDownloadedBundle(dir)
+	}
 	manifestBytes, err := os.ReadFile(filepath.Join(dir, ManifestFilename)) //nolint:gosec // dir is an operator-supplied local path
 	if err != nil {
 		return nil, fmt.Errorf("oscal: read manifest: %w", err)
@@ -169,10 +225,6 @@ func ReadBundle(dir string) (*Bundle, error) {
 	var man Manifest
 	if err := json.Unmarshal(manifestBytes, &man); err != nil {
 		return nil, fmt.Errorf("oscal: parse manifest: %w", err)
-	}
-	periodID, err := uuid.Parse(man.AuditPeriodID)
-	if err != nil {
-		return nil, fmt.Errorf("oscal: manifest audit_period_id is not a UUID: %w", err)
 	}
 	members := make([]BundleMember, 0, len(man.Members))
 	for _, mm := range man.Members {
@@ -192,16 +244,5 @@ func ReadBundle(dir string) (*Bundle, error) {
 		// member-file tamper changes the digest and verification fails.
 		members = append(members, newMember(mm.Filename, mm.ModelType, jsonBytes))
 	}
-	return &Bundle{
-		AuditPeriodID:  periodID,
-		FrozenAt:       man.FrozenAt,
-		FreezeRevision: man.FreezeRevision,
-		RevisionHash:   man.RevisionHash,
-		AmendReason:    man.AmendReason,
-		OSCALVersion:   man.OSCALVersion,
-		GeneratedAt:    man.GeneratedAt,
-		RequestedBy:    man.RequestedBy,
-		Members:        members,
-		Signature:      man.Signature,
-	}, nil
+	return bundleFromManifest(man, members)
 }
