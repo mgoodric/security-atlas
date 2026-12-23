@@ -12,13 +12,17 @@ import { apiBaseURL } from "@/lib/api/base";
 import { upstreamBody } from "@/lib/api/bff";
 import { ATLAS_JWT_COOKIE } from "@/lib/auth";
 
-export async function GET(): Promise<Response> {
+export async function GET(req?: Request): Promise<Response> {
   const jar = await cookies();
   const bearer = jar.get(ATLAS_JWT_COOKIE)?.value;
   if (!bearer) {
     return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
   }
-  const upstream = await fetch(`${apiBaseURL()}/v1/approvals`, {
+  // #3229: ?counts=true is the badge's read; nothing else is forwarded.
+  const counts =
+    !!req && new URL(req.url).searchParams.get("counts") === "true";
+  const path = counts ? "/v1/approvals?counts=true" : "/v1/approvals";
+  const upstream = await fetch(`${apiBaseURL()}${path}`, {
     headers: { Authorization: `Bearer ${bearer}` },
     cache: "no-store",
   });
