@@ -18,7 +18,8 @@ import (
 	"github.com/mgoodric/security-atlas/internal/metrics/eval"
 )
 
-// seedTraining adds two assignments, one of them completed.
+// seedTraining adds two assignments of active people, one of them completed,
+// and one unfinished assignment of a person who has left.
 func seedTraining(t *testing.T, admin *pgxpool.Pool, tenant uuid.UUID) {
 	t.Helper()
 	course, campaign := uuid.New(), uuid.New()
@@ -26,15 +27,15 @@ func seedTraining(t *testing.T, admin *pgxpool.Pool, tenant uuid.UUID) {
 		course, tenant)
 	exec(t, admin, `INSERT INTO security_training_campaigns (id, tenant_id, course_id, name, due_at) VALUES ($1, $2, $3, 'annual', now() + INTERVAL '30 days')`,
 		campaign, tenant, course)
-	for _, completed := range []bool{true, false} {
+	for _, p := range []struct{ active, completed bool }{{true, true}, {true, false}, {false, false}} {
 		person := uuid.New()
-		exec(t, admin, `INSERT INTO security_training_people (id, tenant_id, display_name) VALUES ($1, $2, 'A Person')`,
-			person, tenant)
+		exec(t, admin, `INSERT INTO security_training_people (id, tenant_id, display_name, active) VALUES ($1, $2, 'A Person', $3)`,
+			person, tenant, p.active)
 		exec(t, admin, `
 			INSERT INTO security_training_assignments (tenant_id, campaign_id, person_id, due_at, completed_at, completion_source)
 			VALUES ($1, $2, $3, now() + INTERVAL '30 days',
 			        CASE WHEN $4 THEN now() END, CASE WHEN $4 THEN 'manual' END)`,
-			tenant, campaign, person, completed)
+			tenant, campaign, person, p.completed)
 	}
 }
 
@@ -65,16 +66,17 @@ func TestEveryEvaluator_ReadsItsTenantOnTheAppRole(t *testing.T) {
 	want := map[string]struct {
 		value    float64
 		dim, val string
+		noData   bool // unmeasurable, but the dimension still shows rows were read
 	}{
-		"audit_readiness_score":        {0.5, "freshness_total", "2"},
-		"critical_findings_sla":        {0, "findings_in_window", "1"},
-		"evidence_freshness_pct":       {0.5, "total_controls", "2"},
-		"exception_expiration_runway":  {1, "window_days", "30"},
-		"open_risk_financial_exposure": {12, "open_risks_count", "1"},
-		"policy_attestation_rate":      {1, "expected_acks", "1"},
-		"program_effectiveness":        {1, "sample", "all_controls"},
-		"training_completion_rate":     {0.5, "assigned", "2"},
-		"vendor_risk_concentration":    {3, "top_n_count", "1"},
+		"audit_readiness_score":        {value: 0.5, dim: "freshness_total", val: "2"},
+		"critical_findings_sla":        {dim: "findings_in_window", val: "1", noData: true},
+		"evidence_freshness_pct":       {value: 0.5, dim: "total_controls", val: "2"},
+		"exception_expiration_runway":  {value: 1, dim: "window_days", val: "30"},
+		"open_risk_financial_exposure": {value: 12, dim: "open_risks_count", val: "1"},
+		"policy_attestation_rate":      {value: 1, dim: "expected_acks", val: "1"},
+		"program_effectiveness":        {value: 1, dim: "sample", val: "all_controls"},
+		"training_completion_rate":     {value: 0.5, dim: "assigned", val: "2"},
+		"vendor_risk_concentration":    {value: 3, dim: "top_n_count", val: "1"},
 	}
 
 	r := eval.NewRegistry(app)
@@ -89,7 +91,7 @@ func TestEveryEvaluator_ReadsItsTenantOnTheAppRole(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Compute: %v", err)
 			}
-			if res.IsNoData() || math.Abs(res.Value-w.value) > 1e-9 || res.Dimensions[w.dim] != w.val {
+			if res.IsNoData() != w.noData || math.Abs(res.Value-w.value) > 1e-9 || res.Dimensions[w.dim] != w.val {
 				t.Errorf("result = %+v, want value %v with %s=%s", res, w.value, w.dim, w.val)
 			}
 		})

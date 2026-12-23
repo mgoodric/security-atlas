@@ -15,13 +15,20 @@ import (
 // pool; tenant_guard_test.go enforces it.
 type tenantDB struct{ pool *pgxpool.Pool }
 
-// scanRow runs a one-row query in a transaction scoped to ctx's tenant and
-// scans it into dest. It errors when ctx carries no tenant.
-func (d tenantDB) scanRow(ctx context.Context, dest []any, query string, args ...any) error {
-	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+// read runs fn in a read-only transaction scoped to ctx's tenant. It errors
+// when ctx carries no tenant.
+func (d tenantDB) read(ctx context.Context, fn func(pgx.Tx) error) error {
+	return pgx.BeginTxFunc(ctx, d.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		if err := tenancy.ApplyTenant(ctx, tx); err != nil {
 			return err
 		}
+		return fn(tx)
+	})
+}
+
+// scanRow is read for a one-row query, scanned into dest.
+func (d tenantDB) scanRow(ctx context.Context, dest []any, query string, args ...any) error {
+	return d.read(ctx, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, query, args...).Scan(dest...)
 	})
 }

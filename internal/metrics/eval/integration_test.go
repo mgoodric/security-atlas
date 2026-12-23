@@ -43,6 +43,7 @@ import (
 	"context"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -83,6 +84,7 @@ func freshTenant(t *testing.T, admin *pgxpool.Pool) uuid.UUID {
 			`DELETE FROM security_training_people WHERE tenant_id = $1`,
 			`DELETE FROM policy_acknowledgments WHERE tenant_id = $1`,
 			`DELETE FROM policies           WHERE tenant_id = $1`,
+			`DELETE FROM user_roles         WHERE tenant_id = $1`,
 			`DELETE FROM users              WHERE tenant_id = $1`,
 		} {
 			if _, err := admin.Exec(ctx, stmt, tenant); err != nil {
@@ -267,51 +269,55 @@ func seedRisk(t *testing.T, admin *pgxpool.Pool, tenant uuid.UUID) {
 	}
 }
 
-// seedPolicyAck inserts one user, one published policy, and one
-// acknowledgment of that policy dated inside the evaluator's 365-day
-// window. policyAttestationRateEvaluator's denominator is
-// (distinct recent ackers) × (published policies) and its numerator is
-// the ack count against those policies, so a single (user, policy, ack)
-// triple lands the evaluator on its populated branch with rate 1.0.
+// seedMember inserts one user holding the viewer role. An empty status is
+// active.
+func seedMember(t *testing.T, admin *pgxpool.Pool, tenant uuid.UUID, status string) uuid.UUID {
+	t.Helper()
+	userID := uuid.New()
+	if status == "" {
+		status = "active"
+	}
+	exec(t, admin, `INSERT INTO users (id, tenant_id, email, display_name, status) VALUES ($1, $2, $3, 'metrics eval user', $4)`,
+		userID, tenant, "oe550-"+userID.String()+"@test.invalid", status)
+	exec(t, admin, `INSERT INTO user_roles (tenant_id, user_id, role) VALUES ($1, $2, 'viewer')`,
+		tenant, userID.String())
+	return userID
+}
+
+// seedAck records one acknowledgment of policyID by userID.
+func seedAck(t *testing.T, admin *pgxpool.Pool, tenant, policyID, userID uuid.UUID, at time.Time) {
+	t.Helper()
+	ackID := uuid.New()
+	exec(t, admin, `
+		INSERT INTO policy_acknowledgments (id, tenant_id, policy_id, policy_version_id, user_id, acknowledged_at, ack_token)
+		VALUES ($1, $2, $3, $3, $4, $5, $6)`,
+		ackID, tenant, policyID, userID, at, "oe550-"+ackID.String())
+}
+
+// seedPolicyAck inserts one published policy whose audience is the viewer
+// role, one member holding it, and that member's acknowledgment from
+// yesterday, so policy_attestation_rate reads 1 of 1.
 //
 // Schema note: there is no `policy_versions` table — each publish writes
 // its own `policies` row, and policy_acknowledgments.policy_version_id
 // FKs to policies(tenant_id, id) (slice 023). `policies` requires
 // effective_date to be non-NULL once status is 'published'
 // (policies_effective_date_set_when_published).
-func seedPolicyAck(t *testing.T, admin *pgxpool.Pool, tenant uuid.UUID) {
+func seedPolicyAck(t *testing.T, admin *pgxpool.Pool, tenant uuid.UUID) uuid.UUID {
 	t.Helper()
-	ctx := context.Background()
-	userID := uuid.New()
-	if _, err := admin.Exec(ctx, `
-		INSERT INTO users (id, tenant_id, email, display_name)
-		VALUES ($1, $2, $3, 'OE-550 metrics eval test user')
-	`, userID, tenant, "oe550-"+userID.String()+"@test.invalid"); err != nil {
-		t.Fatalf("seed user: %v", err)
-	}
+	userID := seedMember(t, admin, tenant, "")
 	policyID := uuid.New()
-	if _, err := admin.Exec(ctx, `
+	exec(t, admin, `
 		INSERT INTO policies (
 			id, tenant_id, title, version, status, effective_date,
 			body_md, owner_role, approver_role, created_by,
-			published_at, published_by
+			published_at, published_by, acknowledgment_required_roles
 		)
 		VALUES ($1, $2, 'OE-550 acceptable use', '1.0.0', 'published', now()::date,
 		        '# body', 'security_lead', 'ciso', 'tester',
-		        now(), 'tester')
-	`, policyID, tenant); err != nil {
-		t.Fatalf("seed policy: %v", err)
-	}
-	ackID := uuid.New()
-	if _, err := admin.Exec(ctx, `
-		INSERT INTO policy_acknowledgments (
-			id, tenant_id, policy_id, policy_version_id, user_id,
-			acknowledged_at, ack_token
-		)
-		VALUES ($1, $2, $3, $3, $4, now() - INTERVAL '1 day', $5)
-	`, ackID, tenant, policyID, userID, "oe550-"+ackID.String()); err != nil {
-		t.Fatalf("seed policy_acknowledgment: %v", err)
-	}
+		        now(), 'tester', '{viewer}')`, policyID, tenant)
+	seedAck(t, admin, tenant, policyID, userID, time.Now().Add(-24*time.Hour))
+	return policyID
 }
 
 // seedVendor inserts a vendor with criticality='high' so
@@ -363,6 +369,57 @@ func TestProgramEffectiveness_EmptyAndPopulated(t *testing.T) {
 	seedEvaluation(t, admin, tenant, seedControl(t, admin, tenant), "fail")
 	if res := computeFor(t, e, tenant); res.Value != 0.5 || res.Dimensions["sample"] != "all_controls" {
 		t.Errorf("Compute(populated) = %+v, want 0.5 over all controls", res)
+	}
+}
+
+// seedRunRow inserts one evaluation row of a run, for a scope cell, age ago.
+func seedRunRow(t *testing.T, admin *pgxpool.Pool, tenant, ctrlID, runID, cellID uuid.UUID, result string, age time.Duration) {
+	t.Helper()
+	exec(t, admin, `
+		INSERT INTO control_evaluations (
+			id, tenant_id, control_id, scope_cell_id, eval_run_id,
+			evaluated_at, result, freshness_status, evidence_count_in_window, trigger
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'fresh', 1, 'manual')`,
+		uuid.New(), tenant, ctrlID, cellID, runID, time.Now().Add(-age), result)
+}
+
+func seedCell(t *testing.T, admin *pgxpool.Pool, tenant uuid.UUID) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	exec(t, admin, `INSERT INTO scope_cells (id, tenant_id, label, dimensions, dimensions_hash) VALUES ($1, $2, $3, '{}'::jsonb, $3)`,
+		id, tenant, id.String())
+	return id
+}
+
+// A superseded version's last result stays in the ledger; it is not the
+// program's state.
+func TestProgramEffectiveness_LeavesOutSupersededVersions(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	tenant := freshTenant(t, admin)
+	v1, v2 := seedControl(t, admin, tenant), seedControl(t, admin, tenant)
+	seedEvaluation(t, admin, tenant, v1, "fail")
+	seedEvaluation(t, admin, tenant, v2, "pass")
+	exec(t, admin, `UPDATE controls SET superseded_by = $1 WHERE id = $2`, v2, v1)
+
+	if res := computeFor(t, appEvaluator(t, "program_effectiveness"), tenant); res.Value != 1 {
+		t.Errorf("result = %+v, want 1.0 over the active version", res)
+	}
+}
+
+// A cell that stopped applying has no row in the control's latest run.
+func TestProgramEffectiveness_LeavesOutCellsOfEarlierRuns(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	tenant := freshTenant(t, admin)
+	ctrl := seedControl(t, admin, tenant)
+	cellA, cellB := seedCell(t, admin, tenant), seedCell(t, admin, tenant)
+	older, latest := uuid.New(), uuid.New()
+	seedRunRow(t, admin, tenant, ctrl, older, cellA, "pass", 2*time.Hour)
+	seedRunRow(t, admin, tenant, ctrl, older, cellB, "fail", 2*time.Hour)
+	seedRunRow(t, admin, tenant, ctrl, latest, cellA, "pass", time.Hour)
+
+	if res := computeFor(t, appEvaluator(t, "program_effectiveness"), tenant); res.Value != 1 {
+		t.Errorf("result = %+v, want 1.0 over the latest run's one cell", res)
 	}
 }
 
@@ -444,7 +501,7 @@ func TestOpenRiskFinancialExposure_EmptyAndPopulated(t *testing.T) {
 	}
 	seedRisk(t, admin, tenant)
 	res := computeFor(t, e, tenant)
-	if res.Value != 12 || res.Dimensions["v1_proxy"] != "likelihood_times_impact" {
+	if res.Value != 12 || res.Dimensions["v1_proxy"] != "residual_severity" {
 		t.Errorf("Compute(populated) = %+v, want 3x4=12", res)
 	}
 }
@@ -475,6 +532,52 @@ func TestOpenRiskFinancialExposure_TreatmentStates(t *testing.T) {
 	}
 }
 
+// The residual is read in risk.ScoreValue's order; FAIR dollar amounts, closed
+// risks and a rolled-up parent stay out of the sum.
+func TestOpenRiskFinancialExposure_WhatIsSummed(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	tenant := freshTenant(t, admin)
+	add := func(methodology, status, inherent, residual string) uuid.UUID {
+		id := uuid.New()
+		exec(t, admin, `
+			INSERT INTO risks (id, tenant_id, title, category_id, methodology, inherent_score, residual_score)
+			VALUES ($1, $2, $3, risk_category_id($2, 'operational'), $4, $5::jsonb, $6::jsonb)`,
+			id, tenant, id.String(), methodology, inherent, residual)
+		if status == "closed" {
+			exec(t, admin, `UPDATE risks SET status = 'closed', closure_reason = (enum_range(NULL::risk_closure_reason))[1],
+				closed_at = now(), closed_by = 'tester' WHERE id = $1`, id)
+		}
+		return id
+	}
+	child := add("nist_800_30", "open", `{}`, `{"score": 6.5, "likelihood": 5, "impact": 5}`) // 6.5
+	add("nist_800_30", "open", `{}`, `{"severity": 4}`)                                       // 4
+	add("nist_800_30", "open", `{}`, `{"score": "20", "likelihood": 2, "impact": 1}`)         // 2
+	add("fair", "open", `{}`, `{"score": 250000}`)
+	add("nist_800_30", "closed", `{}`, `{"score": 9}`)
+	parent := add("qualitative_5x5", "open", `{"severity_function": "max"}`, `{"score": 8}`)
+	exec(t, admin, `INSERT INTO risk_aggregations (parent_risk_id, child_risk_id, tenant_id) VALUES ($1, $2, $3)`,
+		parent, child, tenant)
+
+	res := computeFor(t, appEvaluator(t, "open_risk_financial_exposure"), tenant)
+	if res.Value != 12.5 || res.Dimensions["open_risks_count"] != "5" || res.Dimensions["fair_risks_excluded"] != "1" {
+		t.Errorf("result = %+v, want 12.5 over 5 open risks, 1 FAIR", res)
+	}
+}
+
+// A tenant with only FAIR risks has no severity to sum.
+func TestOpenRiskFinancialExposure_OnlyFAIRIsNoData(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	tenant := freshTenant(t, admin)
+	exec(t, admin, `
+		INSERT INTO risks (id, tenant_id, title, category_id, methodology, residual_score)
+		VALUES ($1, $2, 'fair only', risk_category_id($2, 'operational'), 'fair', '{"score": 1000}'::jsonb)`,
+		uuid.New(), tenant)
+
+	if res := computeFor(t, appEvaluator(t, "open_risk_financial_exposure"), tenant); !res.IsNoData() {
+		t.Errorf("result = %+v, want no data", res)
+	}
+}
+
 // ===== policyAttestationRateEvaluator =====
 //
 // Covers BOTH branches: expected==0 (no acks in the 365-day window →
@@ -492,7 +595,7 @@ func TestPolicyAttestationRate_EmptyAndPopulated(t *testing.T) {
 	tenant := freshTenant(t, admin)
 	e := appEvaluator(t, "policy_attestation_rate")
 
-	// Branch 1: no acks in the window → expected==0 → empty sample.
+	// Branch 1: no published policy → nothing required → empty sample.
 	if res := computeFor(t, e, tenant); !res.IsNoData() {
 		t.Errorf("Compute(empty) = %+v, want no data", res)
 	}
@@ -502,6 +605,30 @@ func TestPolicyAttestationRate_EmptyAndPopulated(t *testing.T) {
 	res := computeFor(t, e, tenant)
 	if res.Value != 1.0 || res.Dimensions["expected_acks"] != "1" || res.Dimensions["got_acks"] != "1" {
 		t.Errorf("Compute(populated) = %+v, want 1.0 with expected_acks=1 and got_acks=1", res)
+	}
+}
+
+// The policies list's rule: distinct active users holding a required role,
+// and distinct acknowledgers among them.
+func TestPolicyAttestationRate_CountsRequiredPeopleOnce(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	tenant := freshTenant(t, admin)
+
+	policyID := seedPolicyAck(t, admin, tenant)
+	seedMember(t, admin, tenant, "") // required, never acknowledged
+	gone := seedMember(t, admin, tenant, "disabled")
+	seedAck(t, admin, tenant, policyID, gone, time.Now())
+	var first uuid.UUID
+	if err := admin.QueryRow(context.Background(),
+		`SELECT user_id FROM policy_acknowledgments WHERE tenant_id = $1 AND user_id <> $2`,
+		tenant, gone).Scan(&first); err != nil {
+		t.Fatalf("first acker: %v", err)
+	}
+	seedAck(t, admin, tenant, policyID, first, time.Now()) // a repeat
+
+	res := computeFor(t, appEvaluator(t, "policy_attestation_rate"), tenant)
+	if res.Value != 0.5 || res.Dimensions["expected_acks"] != "2" || res.Dimensions["got_acks"] != "1" {
+		t.Errorf("result = %+v, want 1 of 2", res)
 	}
 }
 
@@ -552,8 +679,8 @@ func TestCriticalFindingsSLA_EmptyAndPopulated(t *testing.T) {
 	}
 	seedAuditFinding(t, admin, tenant)
 	res = computeFor(t, e, tenant)
-	if res.IsNoData() || res.Value != 0 || res.Dimensions["findings_in_window"] != "1" {
-		t.Errorf("Compute(populated) = %+v, want the degraded 0.0 over 1 finding", res)
+	if !res.IsNoData() || res.Dimensions["findings_in_window"] != "1" {
+		t.Errorf("Compute(populated) = %+v, want no data with 1 finding in the window", res)
 	}
 }
 

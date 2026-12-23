@@ -121,17 +121,11 @@ func TestPolicyAttestationRate_WindowIgnoresSessionTimeZone(t *testing.T) {
 				}
 				return n
 			}
-			seedPolicyAck(t, admin, tenant) // a published policy, one ack dated yesterday
+			policyID := seedPolicyAck(t, admin, tenant) // one member, one ack dated yesterday
 			before := count()
 			cutoff := asOf.Add(-365 * 24 * time.Hour)
 			for _, acked := range []time.Time{cutoff.Add(half), cutoff.Add(-half)} {
-				user, ack := uuid.New(), uuid.New()
-				exec(t, admin, `INSERT INTO users (id, tenant_id, email, display_name) VALUES ($1, $2, $3, 'utc 3278')`,
-					user, tenant, "utc3278-"+user.String()+"@test.invalid")
-				exec(t, admin, `
-					INSERT INTO policy_acknowledgments (id, tenant_id, policy_id, policy_version_id, user_id, acknowledged_at, ack_token)
-					SELECT $1, $2, id, id, $3, $4, $5 FROM policies WHERE tenant_id = $2 LIMIT 1`,
-					ack, tenant, user, acked, "utc3278-"+ack.String())
+				seedAck(t, admin, tenant, policyID, seedMember(t, admin, tenant, ""), acked)
 			}
 			if got := count() - before; got != 1 {
 				t.Errorf("acknowledgments in the 365-day window = %d, want 1", got)

@@ -16,17 +16,28 @@ type programEffectivenessEvaluator struct{ db tenantDB }
 func (e *programEffectivenessEvaluator) Name() string { return "program_effectiveness" }
 
 func (e *programEffectivenessEvaluator) Compute(ctx context.Context) (Result, error) {
-	// DISTINCT ON (control_id, scope_cell_id) picks the LATEST evaluation
-	// per (control, scope_cell). Aggregation then counts pass rate over
-	// that set. RLS scopes the query to the caller's tenant (tenantDB). A replay
-	// of an earlier instant (evaluated_as_of set) is not live state (#3071).
+	// The latest evaluation per (control, scope_cell) of each active control
+	// version: a superseded version's results stay in the ledger but no longer
+	// describe the program. Only the cells of a control's latest run count,
+	// because a run writes one row per cell the control applies to then, so a
+	// cell that stopped applying has no row in it (#2688). A replay of an
+	// earlier instant (evaluated_as_of set) is not live state (#3071).
 	const query = `
-		WITH latest AS (
-			SELECT DISTINCT ON (control_id, scope_cell_id)
-				control_id, scope_cell_id, result
-			FROM control_evaluations
-			WHERE evaluated_as_of IS NULL
-			ORDER BY control_id, scope_cell_id, evaluated_at DESC
+		WITH latest_run AS (
+			SELECT DISTINCT ON (ce.control_id) ce.control_id, ce.eval_run_id
+			FROM control_evaluations ce
+			JOIN controls c ON c.tenant_id = ce.tenant_id AND c.id = ce.control_id
+			WHERE c.superseded_by IS NULL
+			  AND ce.evaluated_as_of IS NULL
+			ORDER BY ce.control_id, ce.evaluated_at DESC, ce.created_at DESC
+		),
+		latest AS (
+			SELECT DISTINCT ON (ce.control_id, ce.scope_cell_id) ce.result
+			FROM control_evaluations ce
+			JOIN latest_run lr
+			  ON lr.control_id = ce.control_id AND lr.eval_run_id = ce.eval_run_id
+			WHERE ce.evaluated_as_of IS NULL
+			ORDER BY ce.control_id, ce.scope_cell_id, ce.evaluated_at DESC, ce.created_at DESC
 		)
 		SELECT
 			COUNT(*)                                    AS total,

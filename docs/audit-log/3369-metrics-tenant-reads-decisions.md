@@ -9,11 +9,19 @@
   the app role and fails on a name with no expected value. The unit test alone
   cannot see a query made through another package; the integration test alone
   needs someone to seed the right rows.
-- **D3. A non-numeric score field is unscored.** `open_risk_financial_exposure`
-  now counts only JSON numbers, as `risk.ScoreValue` does. Scores stored as
-  strings before #2490 would otherwise fail the `::numeric` cast on every sweep
-  (`"high"`), now that the query sees rows. A numeric string such as `"4"` is
-  unscored too.
+- **D3. Exposure follows `risk.ScoreValue`.** The evaluator calls it on each
+  residual (`score`, then `severity`, then likelihood x impact), so a
+  platform-derived `{"score": ...}` residual counts and a non-number falls
+  through, never failing the sweep. FAIR risks are out of the sum because their
+  score is dollars. Closed risks are out: the metric is about open risks.
+  Aggregated parents with open children are out, so a child is not counted
+  twice. `open_risks_count` still includes FAIR risks and parents.
+- **D4. Program effectiveness counts what applies now:** active control
+  versions, and the scope cells of each control's latest live run (#2688).
+- **D5. Policy attestation reuses `ListPoliciesWithAckRate`**, so it cannot
+  disagree with the policies list. The value is summed over published versions.
+- **D6. Critical-findings SLA is "no data"** until findings store severity and
+  close time (#3385). It supersedes the constant 0.0 of slice 076 D8.
 
 detection_tier_actual: manual_review
 detection_tier_target: integration
