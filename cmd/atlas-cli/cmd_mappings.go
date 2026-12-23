@@ -89,7 +89,7 @@ func newMappingsOverlayAuditedUnderCmd() *cobra.Command {
 		Example: "  atlas-cli mappings overlay audited-under --framework soc2\n" +
 			"  atlas-cli mappings overlay audited-under --csv -o audited-under.csv",
 		Args:    cobra.NoArgs,
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			q := url.Values{}
 			if framework != "" {
@@ -223,7 +223,7 @@ func newMappingsOverlayAddCmd() *cobra.Command {
 			"    --rationale 'Auditor tested the confidentiality agreement control under CC1.1' \\\n" +
 			"    --source 'FY25 SOC 2 report, section 4, CC1.1'",
 		Args:    cobra.ExactArgs(3),
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if rationale == "" {
 				return fmt.Errorf("--rationale is required")
@@ -267,7 +267,7 @@ func newMappingsOverlayListCmd() *cobra.Command {
 		Use:     "list",
 		Short:   "list the organisation's overlay edges",
 		Args:    cobra.NoArgs,
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			q := url.Values{}
 			for k, v := range map[string]string{
@@ -319,7 +319,7 @@ func newMappingsOverlayRetireCmd() *cobra.Command {
 		Use:     "retire <id> --reason <text>",
 		Short:   "retire an overlay edge; it stops counting and keeps its history",
 		Args:    cobra.ExactArgs(1),
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if reason == "" {
 				return fmt.Errorf("--reason is required")
@@ -373,7 +373,7 @@ func newMappingsOverlayImportCmd() *cobra.Command {
 		Example: "  atlas-cli mappings overlay import overlays.csv\n" +
 			"  atlas-cli mappings overlay import overlays.yaml --partial",
 		Args:    cobra.ExactArgs(1),
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if format == "" {
 				switch strings.ToLower(filepath.Ext(args[0])) {
@@ -414,7 +414,7 @@ func newMappingsOverlayExportCmd() *cobra.Command {
 		Use:     "export",
 		Short:   "export the organisation's overlay edges as CSV",
 		Args:    cobra.NoArgs,
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			q := url.Values{}
 			for k, v := range map[string]string{

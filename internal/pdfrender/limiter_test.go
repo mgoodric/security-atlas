@@ -3,9 +3,10 @@ package pdfrender
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
-	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -149,40 +150,27 @@ func TestDo_ParentCancel_WhileWaiting(t *testing.T) {
 	close(release)
 }
 
-// TestDo_ConcurrencyCapHonored proves the cap is never exceeded under a burst:
-// the max observed in-flight renders equals the configured cap.
+// TestDo_ConcurrencyCapHonored proves the global cap holds when no share gets
+// in the way: every render is a different person in a different tenant.
 func TestDo_ConcurrencyCapHonored(t *testing.T) {
 	t.Parallel()
-	const cap = 3
-	l := New(cap, time.Second, time.Second)
+	synctest.Test(t, func(t *testing.T) {
+		const slots = 3
+		l := New(slots, time.Minute, time.Hour)
 
-	var inFlight, maxSeen int64
-	var wg sync.WaitGroup
-	for i := 0; i < 30; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_, _ = l.Do(context.Background(), func(ctx context.Context) ([]byte, error) {
-				cur := atomic.AddInt64(&inFlight, 1)
-				for {
-					old := atomic.LoadInt64(&maxSeen)
-					if cur <= old || atomic.CompareAndSwapInt64(&maxSeen, old, cur) {
-						break
-					}
-				}
-				time.Sleep(2 * time.Millisecond)
-				atomic.AddInt64(&inFlight, -1)
-				return []byte("%PDF-"), nil
-			})
-		}()
-	}
-	wg.Wait()
-	if maxSeen > cap {
-		t.Fatalf("max in-flight renders = %d, exceeds cap %d", maxSeen, cap)
-	}
-	if maxSeen == 0 {
-		t.Fatalf("no render ever ran")
-	}
+		var exports []*export
+		for i := range slots + 2 {
+			tenant := fmt.Sprintf("%08d-1111-4111-8111-111111111111", i)
+			exports = append(exports, start(as(t, tenant, fmt.Sprint("person", i)), l))
+		}
+		for _, e := range exports[:slots] {
+			running(t, "within the cap", e)
+		}
+		for _, e := range exports[slots:] {
+			queued(t, "over the cap", e)
+		}
+		drain(t, l, exports...)
+	})
 }
 
 // TestDo_StressNoNonGraceful is the AC-4 stress contract at the limiter level:

@@ -43,7 +43,8 @@ func newFeaturesCmd() *cobra.Command {
 		Long: `List and toggle per-tenant capability flags via the admin HTTP API.
 
 Authentication: set $ATLAS_ADMIN_TOKEN to an admin bearer token issued via
-'atlas-cli credentials issue --is-admin'.
+'atlas-cli credentials issue --is-admin'. With no $ATLAS_ADMIN_TOKEN,
+--token or $SECURITY_ATLAS_TOKEN, the sign-in saved by 'login' is used.
 
 Endpoint: set $ATLAS_HTTP_ENDPOINT or pass --http-endpoint (default
 http://localhost:8080).`,
@@ -60,7 +61,7 @@ func newFeaturesListCmd() *cobra.Command {
 		Short:   "list all feature flags for the calling tenant",
 		PreRunE: featuresPreRunE(&httpEndpoint),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			token, err := featuresAdminToken()
+			token, err := featuresAdminToken(httpEndpoint)
 			if err != nil {
 				return err
 			}
@@ -105,7 +106,7 @@ func newFeaturesSetCmd() *cobra.Command {
 			default:
 				return fmt.Errorf("invalid state %q -- expected on|off|true|false", args[1])
 			}
-			token, err := featuresAdminToken()
+			token, err := featuresAdminToken(httpEndpoint)
 			if err != nil {
 				return err
 			}
@@ -149,7 +150,8 @@ func featuresPreRunE(endpoint *string) func(*cobra.Command, []string) error {
 // featuresAdminToken resolves the admin bearer token from
 // $ATLAS_ADMIN_TOKEN. Falls back to the shared --token / $SECURITY_ATLAS_TOKEN
 // path so a single env var can power both the gRPC and HTTP CLI surfaces.
-func featuresAdminToken() (string, error) {
+// Last, it takes the saved sign-in for httpEndpoint (#3248).
+func featuresAdminToken(httpEndpoint string) (string, error) {
 	if tok := os.Getenv("ATLAS_ADMIN_TOKEN"); tok != "" {
 		return tok, nil
 	}
@@ -159,7 +161,14 @@ func featuresAdminToken() (string, error) {
 	if tok := os.Getenv("SECURITY_ATLAS_TOKEN"); tok != "" {
 		return tok, nil
 	}
-	return "", fmt.Errorf("admin bearer token required ($ATLAS_ADMIN_TOKEN or --token)")
+	tok, err := savedSignInToken(httpEndpoint)
+	if err != nil {
+		return "", err
+	}
+	if tok == "" {
+		return "", fmt.Errorf("admin bearer token required ($ATLAS_ADMIN_TOKEN or --token, or sign in with `security-atlas-cli login`)")
+	}
+	return tok, nil
 }
 
 // featuresDoRequest performs a single HTTP request with the bearer

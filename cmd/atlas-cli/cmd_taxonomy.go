@@ -72,7 +72,7 @@ func newTaxonomyCategoriesListCmd() *cobra.Command {
 		Use:     "list",
 		Short:   "list the organisation's risk categories with usage counts",
 		Args:    cobra.NoArgs,
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			path := "/v1/risks/categories"
 			if includeArchived {
@@ -126,7 +126,7 @@ func newTaxonomyCategoriesAddCmd() *cobra.Command {
 		Use:     "add <slug> --name <name>",
 		Short:   "add a risk category",
 		Args:    cobra.ExactArgs(1),
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if name == "" {
 				return fmt.Errorf("--name is required")
@@ -151,7 +151,7 @@ func newTaxonomyCategoriesRenameCmd() *cobra.Command {
 		Use:     "rename <slug|id> [--name <name>] [--description <text>]",
 		Short:   "change a category's name or description (the slug never changes)",
 		Args:    cobra.ExactArgs(1),
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			body := map[string]string{}
 			if cmd.Flags().Changed("name") {
@@ -183,7 +183,7 @@ func newTaxonomyCategoryActionCmd(action, short string) *cobra.Command {
 		Use:     action + " <slug|id>",
 		Short:   short,
 		Args:    cobra.ExactArgs(1),
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			raw, err := taxonomyRequest(http.MethodPost, categoryPath(args[0])+"/"+action, nil)
 			if err != nil {
@@ -199,7 +199,7 @@ func newTaxonomyCategoriesDeleteCmd() *cobra.Command {
 		Use:     "delete <slug|id>",
 		Short:   "delete a category no risk or aggregation rule uses",
 		Args:    cobra.ExactArgs(1),
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if _, err := taxonomyRequest(http.MethodDelete, categoryPath(args[0]), nil); err != nil {
 				return err

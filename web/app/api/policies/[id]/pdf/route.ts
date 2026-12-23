@@ -9,14 +9,15 @@
 //
 // Same relay rules as the board-pack PDF route: the bytes and
 // Content-Disposition pass through, and an error keeps its status and, on a
-// busy or timed-out render, its Retry-After.
+// busy or timed-out render, its Retry-After, with a line telling the user to
+// try again (#3271).
 
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
 import { apiBaseURL } from "@/lib/api/base";
 import { ATLAS_JWT_COOKIE } from "@/lib/auth";
-import { rejectNonUUID, upstreamBody } from "@/lib/api/bff";
+import { pdfBusyResponse, rejectNonUUID, upstreamBody } from "@/lib/api/bff";
 
 export async function GET(
   _req: Request,
@@ -37,6 +38,8 @@ export async function GET(
       cache: "no-store",
     },
   );
+  const busy = pdfBusyResponse(upstream);
+  if (busy) return busy;
   if (!upstream.ok) {
     const text = await upstream.text();
     const headers: Record<string, string> = {
