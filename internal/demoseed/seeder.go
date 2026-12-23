@@ -667,6 +667,9 @@ var teardownTables = []string{
 	// are already swept above; frameworks.latest_version_id is
 	// ON DELETE SET NULL so the version delete does not block on the
 	// parent (AC-3).
+	// #3218: requirements carry their version's tenant_id. Before the
+	// versions, so they are counted here and not removed by the cascade.
+	"framework_requirements",
 	"framework_versions",
 	"frameworks",
 	"vendor_scope_cells",

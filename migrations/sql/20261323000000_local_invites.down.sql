@@ -1,4 +1,4 @@
--- Reverses 20261322000000_local_invites.sql (#3225).
+-- Reverses 20261323000000_local_invites.sql (#3225).
 --
 -- Invite audit rows are audit evidence. They are not deleted here; archive
 -- and remove them deliberately first, or this refuses to apply.
@@ -13,7 +13,7 @@ BEGIN
         'local_invite_accept', 'tenant_local_invites_update');
     IF n > 0 THEN
         RAISE EXCEPTION 'me_audit_log holds % local invite audit row(s); refusing to delete audit evidence', n
-            USING HINT = 'Archive and remove those rows deliberately before reversing 20261322000000.';
+            USING HINT = 'Archive and remove those rows deliberately before reversing 20261323000000.';
     END IF;
 END
 $$;

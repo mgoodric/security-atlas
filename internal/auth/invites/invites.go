@@ -42,7 +42,7 @@ const TTL = 7 * 24 * time.Hour
 
 const pgUniqueViolation = "23505"
 
-// me_audit_log actions (migration 20261322000000).
+// me_audit_log actions (migration 20261323000000).
 const (
 	ActionCreate  = "local_invite_create"
 	ActionReissue = "local_invite_reissue"

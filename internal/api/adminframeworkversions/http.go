@@ -21,8 +21,8 @@
 // decision (P0-484-1 / the AI-assist "no auto-approve its own mappings"
 // boundary).
 //
-// frameworks / framework_versions are CATALOG tables (no tenant_id, no RLS):
-// the gate is this admin-role authz check plus the append-only
+// The frameworks / framework_versions rows reached here are bundled CATALOG rows
+// (NULL tenant_id): the gate is this admin-role authz check plus the append-only
 // framework_version_audit the store writes in the same transaction — NOT the
 // tenant-RLS pattern. Mirrors slice 483's admincrosswalktier shape.
 package adminframeworkversions

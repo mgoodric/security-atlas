@@ -366,6 +366,31 @@ func TestSeedInPlace_Teardown_LeavesExactlyPreSeedRows(t *testing.T) {
 	}
 }
 
+// An install seeded before #3218 has no demo_seed_rows entries for its
+// requirements: they had no tenant_id then. Teardown must still remove them.
+func TestSeedInPlace_Teardown_RequirementsSeededBeforeTheyHadATenant(t *testing.T) {
+	ctx := context.Background()
+	ref := freshInstallTenant(t)
+	seeder := soleTenantSeeder(t, ref)
+	before := withoutAuditTables(tenantRows(t, ref.ID))
+
+	if _, err := seeder.Seed(ctx, demoseed.SeedInput{}); err != nil {
+		t.Fatalf("Seed: %v", err)
+	}
+	tag, err := adminPool.Exec(ctx,
+		`DELETE FROM demo_seed_rows WHERE tenant_id = $1 AND table_name = 'framework_requirements'`, ref.ID)
+	if err != nil || tag.RowsAffected() == 0 {
+		t.Fatalf("forget the recorded requirements: %d rows, %v; want some", tag.RowsAffected(), err)
+	}
+
+	if _, err := seeder.TeardownImplicit(ctx, uuid.Nil, uuid.Nil); err != nil {
+		t.Fatalf("teardown: %v", err)
+	}
+	if d := diffRows(before, withoutAuditTables(tenantRows(t, ref.ID))); len(d) > 0 {
+		t.Errorf("after teardown the tenant differs from before the seed in %d rows; first: %s", len(d), d[0])
+	}
+}
+
 // AC-3: a non-stock control makes seed refuse with the explanation, and
 // nothing is written.
 func TestSeedInPlace_NonStockControl_RefusesAndWritesNothing(t *testing.T) {

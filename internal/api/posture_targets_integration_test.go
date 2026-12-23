@@ -55,8 +55,8 @@ func seedPostureVersion(t *testing.T, admin *pgxpool.Pool, owner, scopeFor strin
 		VALUES ($1, $2, $3, 'Posture 2136', 'tester')`, fwID, ownerArg, "posture-2136-"+fwID.String())
 	exec("framework version", `INSERT INTO framework_versions (id, tenant_id, framework_id, version, status)
 		VALUES ($1, $2, $3, '2136', 'current')`, fvID, ownerArg, fwID)
-	exec("requirement", `INSERT INTO framework_requirements (id, framework_version_id, code, title, body)
-		VALUES ($1, $2, 'PT-1', 'Requirement', '')`, uuid.New(), fvID)
+	exec("requirement", `INSERT INTO framework_requirements (id, tenant_id, framework_version_id, code, title, body)
+		VALUES ($1, $2, $3, 'PT-1', 'Requirement', '')`, uuid.New(), ownerArg, fvID)
 	scopeID := uuid.New()
 	if scopeFor != "" {
 		exec("framework scope", `INSERT INTO framework_scopes

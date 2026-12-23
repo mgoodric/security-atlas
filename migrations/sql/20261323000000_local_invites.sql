@@ -11,7 +11,7 @@
 --      (20261272000001_sso_config_delete_audit.sql): every existing value is
 --      kept and the new ones are appended.
 --
--- ADR-0029. Reversible via 20261322000000_local_invites.down.sql.
+-- ADR-0029. Reversible via 20261323000000_local_invites.down.sql.
 
 CREATE TABLE local_invites (
     id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
