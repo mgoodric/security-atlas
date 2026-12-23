@@ -21,6 +21,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,6 +31,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
+	"github.com/mgoodric/security-atlas/internal/notify"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
@@ -71,6 +74,9 @@ type OwnedControl struct {
 // ErrNotFound is returned for cross-recipient, cross-tenant, or absent
 // lookups (mark-read).
 var ErrNotFound = errors.New("notifications: not found")
+
+// ErrBadCursor is returned for a cursor ParseCursor cannot read.
+var ErrBadCursor = errors.New("notifications: malformed cursor")
 
 // Notification is the public wire shape.
 type Notification struct {
@@ -166,10 +172,50 @@ func (s *Store) DispatchAuditNoteReply(ctx context.Context, recipients []string,
 	return out, nil
 }
 
-// ListForRecipient returns the caller's notifications, unread first.
-// limit and offset implement basic paging; the caller passes them
-// directly from the request.
-func (s *Store) ListForRecipient(ctx context.Context, recipient string, limit, offset int32) ([]Notification, int64, error) {
+// Cursor is the position of the last notification a page returned. Read is
+// the row's read flag AS RETURNED: looking the row up again would move the
+// cursor if it has been marked read since.
+type Cursor struct {
+	Read      bool
+	CreatedAt time.Time
+	ID        uuid.UUID
+}
+
+// CursorAfter is the cursor for the page that follows n.
+func CursorAfter(n Notification) Cursor {
+	return Cursor{Read: n.ReadAt != nil, CreatedAt: n.CreatedAt, ID: n.ID}
+}
+
+// String encodes the cursor for the wire. Opaque to clients.
+func (c Cursor) String() string {
+	read := "0"
+	if c.Read {
+		read = "1"
+	}
+	return read + "_" + strconv.FormatInt(c.CreatedAt.UnixMicro(), 10) + "_" + c.ID.String()
+}
+
+// ParseCursor decodes a Cursor.String value.
+func ParseCursor(s string) (Cursor, error) {
+	parts := strings.Split(s, "_")
+	if len(parts) != 3 || (parts[0] != "0" && parts[0] != "1") {
+		return Cursor{}, ErrBadCursor
+	}
+	micros, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil {
+		return Cursor{}, ErrBadCursor
+	}
+	id, err := uuid.Parse(parts[2])
+	if err != nil {
+		return Cursor{}, ErrBadCursor
+	}
+	return Cursor{Read: parts[0] == "1", CreatedAt: time.UnixMicro(micros).UTC(), ID: id}, nil
+}
+
+// ListForRecipient returns the caller's notifications, unread first, then
+// newest first, with the unread count. Kinds the caller turned off in the
+// app are in neither (#3284). limit with offset or after pages the list.
+func (s *Store) ListForRecipient(ctx context.Context, recipient string, limit, offset int32, after *Cursor) ([]Notification, int64, error) {
 	if recipient == "" {
 		return nil, 0, fmt.Errorf("notifications: recipient must be non-empty")
 	}
@@ -183,12 +229,23 @@ func (s *Store) ListForRecipient(ctx context.Context, recipient string, limit, o
 	var out []Notification
 	var unread int64
 	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
-		rows, err := q.ListNotificationsForUser(ctx, dbx.ListNotificationsForUserParams{
+		hidden, err := hiddenInApp(ctx, q, tenantID, recipient)
+		if err != nil {
+			return err
+		}
+		params := dbx.ListNotificationsForUserParams{
 			TenantID:        pgUUID(tenantID),
 			RecipientUserID: recipient,
-			Limit:           limit,
-			Offset:          offset,
-		})
+			HiddenTypes:     hidden,
+			RowLimit:        limit,
+			RowOffset:       offset,
+		}
+		if after != nil {
+			params.AfterID = pgUUID(after.ID)
+			params.AfterRead = &after.Read
+			params.AfterCreatedAt = pgtype.Timestamptz{Time: after.CreatedAt, Valid: true}
+		}
+		rows, err := q.ListNotificationsForUser(ctx, params)
 		if err != nil {
 			return fmt.Errorf("notifications: list: %w", err)
 		}
@@ -203,6 +260,7 @@ func (s *Store) ListForRecipient(ctx context.Context, recipient string, limit, o
 		count, err := q.CountUnreadNotificationsForUser(ctx, dbx.CountUnreadNotificationsForUserParams{
 			TenantID:        pgUUID(tenantID),
 			RecipientUserID: recipient,
+			HiddenTypes:     hidden,
 		})
 		if err != nil {
 			return fmt.Errorf("notifications: count unread: %w", err)
@@ -211,6 +269,27 @@ func (s *Store) ListForRecipient(ctx context.Context, recipient string, limit, o
 		return nil
 	})
 	return out, unread, err
+}
+
+// hiddenInApp is the kinds recipient turned off in the app. Preferences are
+// kept per user row, so a recipient id that is not a user UUID has none.
+func hiddenInApp(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID, recipient string) ([]string, error) {
+	userID, err := uuid.Parse(recipient)
+	if err != nil {
+		return nil, nil
+	}
+	prefs, err := q.ListUserNotificationPreferences(ctx, dbx.ListUserNotificationPreferencesParams{
+		TenantID: pgUUID(tenantID),
+		UserID:   pgUUID(userID),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("notifications: read preferences: %w", err)
+	}
+	rows := make([]notify.ChannelPrefRow, 0, len(prefs))
+	for _, p := range prefs {
+		rows = append(rows, notify.ChannelPrefRow{Event: p.Event, Channel: p.Channel, Enabled: p.Enabled})
+	}
+	return notify.HiddenInApp(notify.ChannelPrefMap(rows, notify.InAppChannel)), nil
 }
 
 // MarkRead marks a notification as read for the given recipient.

@@ -147,11 +147,22 @@ func (c *Channel) DeliverDigest(ctx context.Context, userID uuid.UUID, recipient
 	var claimID pgtype.UUID
 	var claimed bool
 	err = c.inTx(ctx, func(ctx context.Context, q *dbx.Queries) error {
+		prefs, err := q.ListUserNotificationPreferences(ctx, dbx.ListUserNotificationPreferencesParams{
+			TenantID: pgUUID(tenantID),
+			UserID:   pgUUID(userID),
+		})
+		if err != nil {
+			return fmt.Errorf("email: list notification preferences: %w", err)
+		}
+		inApp := make([]notify.ChannelPrefRow, 0, len(prefs))
+		for _, p := range prefs {
+			inApp = append(inApp, notify.ChannelPrefRow{Event: p.Event, Channel: p.Channel, Enabled: p.Enabled})
+		}
 		rows, err := q.ListNotificationsForUser(ctx, dbx.ListNotificationsForUserParams{
 			TenantID:        pgUUID(tenantID),
 			RecipientUserID: recipientUserID,
-			Limit:           500,
-			Offset:          0,
+			HiddenTypes:     notify.HiddenInApp(notify.ChannelPrefMap(inApp, notify.InAppChannel)),
+			RowLimit:        500,
 		})
 		if err != nil {
 			return fmt.Errorf("email: list notifications: %w", err)
@@ -171,13 +182,6 @@ func (c *Channel) DeliverDigest(ctx context.Context, userID uuid.UUID, recipient
 		// backward-compatible). This operates purely on the in-memory,
 		// already-RLS-scoped count map — recipient + tenant path are
 		// untouched (P0-542-2, threat-model I).
-		prefs, err := q.ListUserNotificationPreferences(ctx, dbx.ListUserNotificationPreferencesParams{
-			TenantID: pgUUID(tenantID),
-			UserID:   pgUUID(userID),
-		})
-		if err != nil {
-			return fmt.Errorf("email: list notification preferences: %w", err)
-		}
 		emailChannelByEvent := emailChannelPrefMap(prefs)
 		var unread int
 		counts, _ = filterCountsByEmailPref(counts, emailChannelByEvent)
@@ -287,7 +291,8 @@ func pgUUID(u uuid.UUID) pgtype.UUID {
 // `email` channel only, as event -> enabled. Presence of an event key means an
 // explicit `email`-channel row exists for that event (so default-on-missing-row
 // can distinguish "no row" from "row says false"). Non-`email` channel rows
-// (e.g. `in_app`) are ignored — this filter governs the email digest only.
+// (e.g. `in_app`) are ignored here: kinds turned off in the app are already
+// left out by the list query (notify.HiddenInApp).
 func emailChannelPrefMap(prefs []dbx.UserNotificationPreference) map[string]bool {
 	out := make(map[string]bool, len(prefs))
 	for _, p := range prefs {

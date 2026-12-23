@@ -265,8 +265,15 @@ func (c *Channel) DeliverDigest(ctx context.Context, userID uuid.UUID, recipient
 	var claimID pgtype.UUID
 	var claimed bool
 	err = c.inTx(ctx, func(ctx context.Context, q *dbx.Queries) error {
+		prefs, err := q.ListUserNotificationPreferences(ctx, dbx.ListUserNotificationPreferencesParams{
+			TenantID: pgUUID(tenantID), UserID: pgUUID(userID),
+		})
+		if err != nil {
+			return fmt.Errorf("slack: list notification preferences: %w", err)
+		}
 		rows, err := q.ListNotificationsForUser(ctx, dbx.ListNotificationsForUserParams{
-			TenantID: pgUUID(tenantID), RecipientUserID: recipientUserID, Limit: 500, Offset: 0,
+			TenantID: pgUUID(tenantID), RecipientUserID: recipientUserID, RowLimit: 500,
+			HiddenTypes: notify.HiddenInApp(channelPrefMap(prefs, notify.InAppChannel)),
 		})
 		if err != nil {
 			return fmt.Errorf("slack: list notifications: %w", err)
@@ -287,12 +294,6 @@ func (c *Channel) DeliverDigest(ctx context.Context, userID uuid.UUID, recipient
 		// This operates purely on the in-memory, already-RLS-scoped count map;
 		// the recipient + tenant path are untouched (slice 542 P0-542-2,
 		// threat-model I).
-		prefs, err := q.ListUserNotificationPreferences(ctx, dbx.ListUserNotificationPreferencesParams{
-			TenantID: pgUUID(tenantID), UserID: pgUUID(userID),
-		})
-		if err != nil {
-			return fmt.Errorf("slack: list notification preferences: %w", err)
-		}
 		counts, _ = notify.FilterCountsByChannelPref(counts, channelPrefMap(prefs, channelName))
 		counts, total := notify.DropKinds(counts, hidden)
 		if total == 0 {

@@ -2,6 +2,7 @@ package notify
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -154,5 +155,16 @@ func TestKindToEvent(t *testing.T) {
 	}
 	if _, ok := KindToEvent("unmapped.kind"); ok {
 		t.Fatalf("KindToEvent(unmapped.kind) returned mapped=true; want false")
+	}
+}
+
+func TestHiddenInApp(t *testing.T) {
+	t.Parallel()
+	got := HiddenInApp(map[string]bool{"control_drift": false, "audit_note_reply": false, "policy_ack_due": true})
+	if want := []string{"audit_note.reply", "control.drift"}; !slices.Equal(got, want) {
+		t.Fatalf("HiddenInApp = %v; want %v", got, want)
+	}
+	if got := HiddenInApp(nil); got == nil || len(got) != 0 {
+		t.Fatalf("HiddenInApp(nil) = %#v; want an empty, non-nil slice", got)
 	}
 }

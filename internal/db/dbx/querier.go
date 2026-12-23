@@ -391,7 +391,7 @@ type Querier interface {
 	// soft-deleted; every other lifecycle state counts.
 	CountTenantControls(ctx context.Context, arg CountTenantControlsParams) (int64, error)
 	// Used by the /v1/me/notifications response to surface the unread count
-	// in the page header.
+	// in the page header. hidden_types: as ListNotificationsForUser.
 	CountUnreadNotificationsForUser(ctx context.Context, arg CountUnreadNotificationsForUserParams) (int64, error)
 	// AC-3 burndown: returns total + overdue counts per criticality band. The
 	// overdue rule is ListOverdueVendors' (vendor_review_due_date before the
@@ -2975,10 +2975,18 @@ type Querier interface {
 	// #2853 — the published synced policies whose page a sync run found
 	// absent, for GET /v1/needs-attention.
 	ListMissingSyncedPolicies(ctx context.Context, tenantID pgtype.UUID) ([]ListMissingSyncedPoliciesRow, error)
-	// Recipient-scoped list. Unread first (NULLS FIRST on read_at), then
-	// newest first within each read-status bucket. The index
-	// idx_notifications_recipient_unread_first directly serves this order.
-	// $3 is the limit and $4 the offset for paging.
+	// Recipient-scoped list: unread first, then newest first within each
+	// read-status bucket, id as the tie-break. The (tenant_id,
+	// recipient_user_id) prefix of idx_notifications_recipient_unread_first
+	// narrows the rows; the order is sorted per recipient.
+	//
+	// hidden_types leaves out the kinds the recipient turned off in the app
+	// (#3284). A nil slice arrives as NULL, hence the COALESCE: `<> ALL(NULL)`
+	// would return nothing.
+	//
+	// Paging is by row_limit with row_offset, or with the after_* cursor: the
+	// read flag, created_at and id of the last row already returned (all three
+	// together). A cursor does not shift when rows are marked read.
 	ListNotificationsForUser(ctx context.Context, arg ListNotificationsForUserParams) ([]Notification, error)
 	ListOidcIdpConfigsByTenant(ctx context.Context, tenantID pgtype.UUID) ([]OidcIdpConfig, error)
 	// #2145: the modules whose first-visit hint the caller has dismissed.

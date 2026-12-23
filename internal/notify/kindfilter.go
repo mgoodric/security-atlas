@@ -1,5 +1,7 @@
 package notify
 
+import "slices"
+
 // Per-notification-kind channel filtering (slice 583 — generalizes slice 542).
 //
 // Slice 542 added per-kind filtering for the EMAIL channel: on top of the
@@ -108,6 +110,26 @@ func FilterCountsByChannelPref(counts map[string]int, channelByEvent map[string]
 		total += n
 	}
 	return out, total
+}
+
+// InAppChannel is the preference channel behind the app's own list.
+const InAppChannel = "in_app"
+
+// HiddenInApp returns, sorted, the kinds the user turned off in the app
+// (#3284), from that channel's ChannelPrefMap. Those kinds are left out of
+// the in-app list, its unread count and every digest: a digest only counts
+// and links to the app, and a row the app hides can never be marked read,
+// so it would be counted again every day. A kind with no switch is never
+// hidden. The result is never nil.
+func HiddenInApp(inAppByEvent map[string]bool) []string {
+	out := []string{}
+	for kind := range kindToEvent {
+		if !EnabledForKind(kind, inAppByEvent) {
+			out = append(out, kind)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // ChannelPrefRow is the minimal shape FilterCountsByChannelPref's projector

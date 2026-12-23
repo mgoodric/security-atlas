@@ -49,19 +49,8 @@ function str(v: unknown): string {
   return typeof v === "string" ? v : "";
 }
 
-// nextNotificationsOffset is where the next page starts: undefined once a
-// page comes back short (#3256).
-export function nextNotificationsOffset(
-  pages: { notifications: unknown[] }[],
-  pageSize: number,
-): number | undefined {
-  const last = pages.at(-1);
-  if (!last || last.notifications.length < pageSize) return undefined;
-  return pages.length * pageSize;
-}
-
-// mergeNotificationPages flattens the pages. A notification arriving between
-// two fetches shifts the offsets, so a row can repeat: keep its first copy.
+// mergeNotificationPages flattens the pages. A row marked read between two
+// fetches moves down the list and can repeat: keep its first copy.
 export function mergeNotificationPages(
   pages: { notifications: Notification[] }[],
 ): Notification[] {
