@@ -191,7 +191,7 @@ revision_of_atlas() {
   kubectl -n "$ns" get deployment "$full-atlas" \
     -o jsonpath='{.metadata.annotations.deployment\.kubernetes\.io/revision}'
 }
-expect "atlas started once on the fresh install" "$(revision_of_atlas)" 1
+expect "atlas Deployment revision after a fresh install" "$(revision_of_atlas)" 1
 
 expect "migrations applied" "$(sql 'SELECT count(*) FROM schema_migrations')" "$(migrations)"
 expect "control bundles uploaded" \
@@ -207,12 +207,20 @@ expect "signing key files (mode uid)" \
 forward atlas "deployment/$full-atlas" 8080
 token="$(sign_in "$url")"
 expect "API with a sign-in token" "$(api_status "$url" "$token")" 200
-expect "sign-in with the old placeholder" "$(sign_in_status "$url" changeme)" 401
+expect "sign-in with a wrong password" "$(sign_in_status "$url" changeme)" 401
 expect "API with a bad token" "$(api_status "$url" "$token.x")" 401
 forward web "deployment/$full-web" 3000
 expect "web answers" "$(curl -sS -o /dev/null -w '%{http_code}' "$url/login")" 200
 expect "web redirects stay relative to the caller" \
   "$(curl -sS -o /dev/null -w '%{redirect_url}' "$url/dashboard" | cut -d/ -f1-3)" "$url"
+
+step "an upgrade of the fresh install with the same values restarts nothing"
+helm upgrade "$release" "$chart" -n "$ns" --wait --timeout 10m >/dev/null
+rollouts >/dev/null
+for d in atlas minio; do
+  expect "$d Deployment revision after that upgrade" \
+    "$(kubectl -n "$ns" get deployment "$full-$d" -o jsonpath='{.metadata.annotations.deployment\.kubernetes\.io/revision}')" 1
+done
 
 step "helm upgrade with a new migration"
 before="$(generated)"

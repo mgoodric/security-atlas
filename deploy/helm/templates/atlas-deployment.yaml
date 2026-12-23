@@ -52,7 +52,7 @@ spec:
         boot. Hashed from the values, not the rendered Secret: without a value
         the Secret is random until it exists in the cluster, so hashing it
         would restart atlas on the first upgrade. */}}
-        checksum/secret-values: {{ toJson (dict "secrets" .Values.secrets "postgres" .Values.postgres) | sha256sum }}
+        checksum/secret-values: {{ include "security-atlas.secretChecksum" (dict "context" . "values" (dict "secrets" .Values.secrets "postgres" .Values.postgres)) }}
         {{- end }}
     spec:
       serviceAccountName: {{ include "security-atlas.serviceAccountName" . }}

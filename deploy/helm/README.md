@@ -144,7 +144,8 @@ empty to turn that token off; the word `none` there would be the token. The
 pods read the Secret at boot, so after changing it run `kubectl rollout restart`
 on `deployment/security-atlas-atlas`, and on `deployment/security-atlas-minio`
 too if the MinIO credentials changed. With the inline Secret, changing a
-`secrets.*` value restarts them by itself.
+`secrets.*` value restarts them by itself. Editing that Secret with `kubectl`,
+or deleting it, restarts nothing: run `kubectl rollout restart` then too.
 
 ### Default credentials
 
@@ -159,6 +160,8 @@ kubectl -n security-atlas get secret security-atlas-secrets \
 ```
 
 (`ATLAS_BOOTSTRAP_TOKEN` and `BEARER_HASH_KEY` likewise.)
+
+Any value you set inline must be long and random (`openssl rand -hex 32`).
 
 - **Rendering without the cluster** (Argo CD, `helm template`) generates new
   values on every render: use `secrets.existingSecret` there.
@@ -432,6 +435,10 @@ upgrading to.
 
 - **`--reuse-values`** does not pick up this version's new values, and the
   render fails. Use `--reset-then-reuse-values` (Helm 3.14 or later), or pass your values with `-f`.
+- **Every pod restarts,** MinIO, NATS and web included.
+- **The `atlas_migrate` password** is not changed by the chart. Changing only
+  `secrets.postgresMigratePassword` stops the upgrade: the migration Job cannot
+  sign in. Change it in Postgres first.
 - **The old `changeme` value** for `bootstrapToken` or `defaultUserPassword`,
   in your values or in the release's Secret, is refused. Set both to values of
   your own. If the default account still has the old password, change it in the

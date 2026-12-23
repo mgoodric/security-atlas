@@ -34,7 +34,7 @@ spec:
       annotations:
         # atlas signs in with these, and restarts when they change, so MinIO
         # must too.
-        checksum/root-credentials: {{ toJson (list .Values.secrets.minioRootUser .Values.secrets.minioRootPassword) | sha256sum }}
+        checksum/root-credentials: {{ include "security-atlas.secretChecksum" (dict "context" . "values" (list .Values.secrets.minioRootUser .Values.secrets.minioRootPassword)) }}
       {{- end }}
     spec:
       serviceAccountName: {{ include "security-atlas.serviceAccountName" . }}

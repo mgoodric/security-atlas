@@ -116,16 +116,24 @@ for v in None ' NONE '; do
   check "bootstrapToken='$v' is none" \
     "$(count "$(only secret.yaml --set-string "secrets.bootstrapToken=$v")" 'ATLAS_BOOTSTRAP_TOKEN: ""$')" 1
 done
-sum() { only atlas-deployment.yaml "$@" | sed -n 's/^ *checksum\/secret-values: //p'; }
-check "secret checksum is stable while values are generated" "$(sum)" "$(sum)"
+# Without a cluster the generated BEARER_HASH_KEY, which keys the checksums,
+# differs per render, so comparisons set it. The kind test checks that an
+# upgrade of a fresh install restarts nothing.
+fixed=(--set secrets.bearerHashKey=0123456789abcdef0123456789abcdef)
+sum() { only atlas-deployment.yaml "${fixed[@]}" "$@" | sed -n 's/^ *checksum\/secret-values: //p'; }
+check "secret checksum is stable while other values are generated" "$(sum)" "$(sum)"
+check "secret checksum is keyed with the bearer key" \
+  "$([ "$(sum)" != "$(sum --set secrets.bearerHashKey=fedcba9876543210fedcba9876543210)" ] && echo yes)" yes
 check "secret checksum present" "$([ -n "$(sum)" ] && echo yes)" yes
 check "secret checksum changes with none" \
   "$([ "$(sum)" != "$(sum --set secrets.bootstrapToken=none)" ] && echo yes)" yes
 check "existingSecret: no secret checksum" "$(sum --set secrets.existingSecret=mine)" ""
-msum() { only minio-deployment.yaml "$@" | sed -n 's/^ *checksum\/root-credentials: //p'; }
+msum() { only minio-deployment.yaml "${fixed[@]}" "$@" | sed -n 's/^ *checksum\/root-credentials: //p'; }
 check "minio checksum present" "$([ -n "$(msum)" ] && echo yes)" yes
 check "minio checksum changes with its password" \
   "$([ "$(msum)" != "$(msum --set secrets.minioRootPassword=other-password)" ] && echo yes)" yes
+check "minio checksum is keyed with the bearer key" \
+  "$([ "$(msum)" != "$(msum --set secrets.bearerHashKey=fedcba9876543210fedcba9876543210)" ] && echo yes)" yes
 check "minio checksum ignores the bootstrap token" "$(msum --set secrets.bootstrapToken=none)" "$(msum)"
 check "existingSecret: no minio checksum" "$(msum --set secrets.existingSecret=mine)" ""
 refused() { # values...

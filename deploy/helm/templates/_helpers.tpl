@@ -224,6 +224,27 @@ new value each time.
 {{- end -}}
 {{- end -}}
 
+{{/*
+The BEARER_HASH_KEY of this render, generated at most once: secret.yaml stores
+it and the restart checksums are keyed with it, so both must see one value.
+.Values is shared by the chart's templates within a render.
+*/}}
+{{- define "security-atlas.bearerHashKey" -}}
+{{- if not (hasKey .Values "renderedBearerHashKey") -}}
+{{- $_ := set .Values "renderedBearerHashKey" (include "security-atlas.credential" (dict "context" . "name" "bearerHashKey" "key" "BEARER_HASH_KEY" "length" 64 "keepMin" 32)) -}}
+{{- end -}}
+{{- .Values.renderedBearerHashKey -}}
+{{- end -}}
+
+{{/*
+A restart checksum of chart Secret values, for a pod annotation. Keyed with
+BEARER_HASH_KEY, so that someone who reads pods but not Secrets cannot test
+guesses against it. Pass a dict with `context` and `values`.
+*/}}
+{{- define "security-atlas.secretChecksum" -}}
+{{- printf "%s\n%s" (include "security-atlas.bearerHashKey" .context) (toJson .values) | sha256sum -}}
+{{- end -}}
+
 {{/* DSNs of the chart-rendered Secrets (not used with secrets.existingSecret). */}}
 {{- define "security-atlas.appDsn" -}}
 {{- $pg := .Values.postgres -}}
