@@ -3155,7 +3155,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/controls/{id}/state:
     get:
-      summary: "GET /v1/controls/{id}/state — the control's latest state per scope cell; ?scope, ?as-of, and ?include=explanation (why: each query's outcome, missing evidence kinds and, for a role that reads evidence, the record ids; 429 past 4 concurrent per caller; #3227)"
+      summary: "GET /v1/controls/{id}/state — the control's latest state per scope cell; ?scope, ?as-of, and ?include=explanation (why: each query's outcome, missing evidence kinds and, for a role that reads evidence, the record ids; 429 past 2 concurrent per caller; #3227)"
       tags: [controls]
       operationId: get-v1-controls-id-state
       security:

@@ -27,7 +27,7 @@ type explainedRecordWire struct {
 // carries a payload or a query's text.
 type explanationWire struct {
 	Evaluated      bool   `json:"evaluated"`
-	AsOf           string `json:"as_of"`
+	AsOf           string `json:"as_of,omitempty"`
 	WindowStart    string `json:"window_start,omitempty"`
 	FreshnessClass string `json:"freshness_class"`
 	Freshness      string `json:"freshness_status"`
@@ -59,7 +59,6 @@ func explanationWireFrom(e eval.Explanation, evaluated, withRecords bool) explan
 	stamp := func(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 	w := explanationWire{
 		Evaluated:        evaluated,
-		AsOf:             stamp(e.EvaluatedAt),
 		FreshnessClass:   e.FreshnessClass,
 		Freshness:        e.Freshness,
 		RecomputedResult: e.Result,
@@ -69,6 +68,10 @@ func explanationWireFrom(e eval.Explanation, evaluated, withRecords bool) explan
 		RecordTotal:      e.RecordTotal,
 		RecordsWithheld:  !withRecords,
 		Records:          []explainedRecordWire{},
+	}
+	// Zero when the budget was spent before the database clock was read.
+	if !e.EvaluatedAt.IsZero() {
+		w.AsOf = stamp(e.EvaluatedAt)
 	}
 	if !e.WindowStart.IsZero() {
 		w.WindowStart = stamp(e.WindowStart)

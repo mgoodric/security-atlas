@@ -81,7 +81,7 @@ an exception is active (the state is `excepted`; `list_exceptions` shows which),
 the control bundle changed since it was evaluated, or a record dated before the
 evaluation was committed after it. A query that cannot be evaluated, or runs out
 of time, has the result `error`. Each query has 5 seconds and the whole
-explanation 10; one caller may run 4 explanations at once.
+explanation 10; one caller may run 2 explanations at once.
 
 The records are listed only for admins, GRC engineers, approvers and control
 owners. Viewers and auditors get the rest with `records_withheld: true`, as they

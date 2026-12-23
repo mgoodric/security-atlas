@@ -10,9 +10,9 @@ import (
 )
 
 // maxExplainInFlight is how many explanations one principal may run at once.
-// Each holds a pooled connection for up to Explain's budget. It leaves room
-// for an assistant's parallel tool calls.
-const maxExplainInFlight = 4
+// Each holds a pooled connection for up to Explain's budget, and the pool is
+// pgx's default, max(4, CPUs), so one principal may not take it all.
+const maxExplainInFlight = 2
 
 // inFlight counts running explanations by principal. The zero value is ready.
 type inFlight struct {

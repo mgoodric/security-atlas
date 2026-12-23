@@ -36,6 +36,6 @@ default result := "pass"
 const SlowRegoForTest = `package evidence.query
 
 result := "pass" if {
-	count([1 | some a in numbers.range(1, 300); some b in numbers.range(1, 300); a == b]) == 300
+	count([1 | some a in numbers.range(1, 500); some b in numbers.range(1, 500); a == b]) == 500
 }
 `
