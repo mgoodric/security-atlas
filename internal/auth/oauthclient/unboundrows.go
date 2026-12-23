@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -26,11 +27,13 @@ import (
 // the evidence ledger only by tombstone, and ADR-0020 rules out raw
 // BYPASSRLS deletes from it. A ledger table is one the application itself
 // cannot delete from: no permissive RLS policy grants DELETE, atlas_app
-// holds no DELETE privilege on it, or a BEFORE DELETE trigger refuses it.
+// holds no DELETE privilege on it, or a BEFORE DELETE trigger refuses it
+// (framework_requirements is the one named exception, see tenantpurge).
 // A table whose all-zeros rows a retained table still
 // references, by any foreign key, is retained too: deleting it would either
 // fail, or cascade into the ledger (ON DELETE CASCADE / SET NULL). Retained
 // tables are listed, with the reason, and are not counted toward a purge.
+// The requirements of a retained framework version are retained with it.
 //
 // Both run on a caller-supplied transaction over the BYPASSRLS
 // (atlas_migrate) connection: every tenant-scoped table is under FORCE ROW
@@ -71,6 +74,11 @@ type PurgeResult struct {
 var ErrPurgeNotConfirmed = errors.New("oauthclient: purge not confirmed")
 
 type tableRef = tenantpurge.TableRef
+
+var (
+	requirementsTable = tableRef{Schema: "public", Name: "framework_requirements"}
+	versionsTable     = tableRef{Schema: "public", Name: "framework_versions"}
+)
 
 type foreignKey struct {
 	child, parent         tableRef
@@ -200,6 +208,20 @@ func purgeUnboundRows(ctx context.Context, tx pgx.Tx, confirm string, osUser str
 			pending = append(pending, refs[i])
 		}
 	}
+	// Org mappings go first. Deleting a requirement or anchor fires a guard
+	// (#2240) that refuses while one is active and writes to their audit
+	// ledger while one is retired; neither is a foreign-key violation the
+	// loop below would retry.
+	overlay := tableRef{Schema: "public", Name: "fw_to_scf_overlay_edges"}
+	slices.SortStableFunc(pending, func(a, b tableRef) int {
+		switch {
+		case a == overlay:
+			return -1
+		case b == overlay:
+			return 1
+		}
+		return 0
+	})
 	for len(pending) > 0 {
 		var blocked []tableRef
 		for _, table := range pending {
@@ -341,6 +363,20 @@ func retainedTables(ctx context.Context, tx pgx.Tx, selfRetained map[tableRef]st
 	for changed := true; changed; {
 		changed = false
 		for _, fk := range fks {
+			// Retention passes from a referencing row to the row it
+			// references. Requirements are the one case it also passes down: a
+			// kept version (an audit period's) is never emptied.
+			if fk.child == requirementsTable && fk.parent == versionsTable &&
+				retained[fk.parent] != "" && retained[fk.child] == "" {
+				n, err := countReferencing(ctx, tx, fk)
+				if err != nil {
+					return nil, err
+				}
+				if n > 0 {
+					retained[fk.child] = fmt.Sprintf("%d row(s) belong to a retained framework version", n)
+					changed = true
+				}
+			}
 			if retained[fk.child] == "" || retained[fk.parent] != "" {
 				continue
 			}
