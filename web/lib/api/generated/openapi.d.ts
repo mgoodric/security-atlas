@@ -3536,6 +3536,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/frameworks/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /v1/frameworks/imports — add the organisation's own framework from a previewed CSV or XLSX; admin or GRC engineer (#3219) */
+        post: operations["post-v1-frameworks-imports"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/frameworks/imports/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /v1/frameworks/imports/preview — list every row of an upload as accepted or rejected; saves nothing (#3219) */
+        post: operations["post-v1-frameworks-imports-preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/frameworks/posture": {
         parameters: {
             query?: never;
@@ -3562,6 +3596,23 @@ export interface paths {
         };
         /** GET /v1/frameworks/scf/versions */
         get: operations["get-v1-frameworks-scf-versions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/frameworks/versions/{id}/requirements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /v1/frameworks/versions/{id}/requirements — one framework version's requirements, each marked mapped or not (#3219) */
+        get: operations["get-v1-frameworks-versions-id-requirements"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11632,6 +11683,46 @@ export interface operations {
             };
         };
     };
+    "post-v1-frameworks-imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "post-v1-frameworks-imports-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
     "get-v1-frameworks-posture": {
         parameters: {
             query?: never;
@@ -11657,6 +11748,28 @@ export interface operations {
             query?: never;
             header?: never;
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "get-v1-frameworks-versions-id-requirements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
