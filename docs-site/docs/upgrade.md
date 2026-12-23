@@ -99,7 +99,10 @@ a checkpoint.
 
 **Restore checks need `CREATEDB`.** An install created before this was added
 has an `atlas_migrate` role without it, and its restore checks fail. Grant it
-once, as a superuser:
+once, as a superuser or an admin role with `CREATEDB` that may alter it. A
+recent backup taken by a build of `main` from before this change is in the old
+format: a check of it fails with `restore+smoke` until the next backup replaces
+it.
 
 ```sh
 $COMPOSE exec postgres psql -U postgres -c 'ALTER ROLE atlas_migrate CREATEDB;'

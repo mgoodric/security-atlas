@@ -103,7 +103,7 @@
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'atlas_migrate') THEN
-        CREATE ROLE atlas_migrate LOGIN BYPASSRLS CREATEDB;
+        CREATE ROLE atlas_migrate LOGIN BYPASSRLS;
     END IF;
 
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'atlas_app') THEN
@@ -157,7 +157,7 @@ BEGIN
         BEGIN
             ALTER ROLE atlas_migrate CREATEDB;
         EXCEPTION WHEN insufficient_privilege THEN
-            RAISE WARNING 'atlas_migrate lacks CREATEDB, so backup restore checks will fail. As a superuser run: ALTER ROLE atlas_migrate CREATEDB;';
+            RAISE WARNING 'atlas_migrate lacks CREATEDB, so backup restore checks will fail. As a superuser, or an admin role with CREATEDB that may alter atlas_migrate, run: ALTER ROLE atlas_migrate CREATEDB;';
         END;
     END IF;
 

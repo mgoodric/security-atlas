@@ -21,9 +21,10 @@ import (
 // smoke check, then DROPs the ephemeral database — even on failure (P0-510-2 /
 // D6: no standing second copy). It records a backup_runs (kind=verify) row.
 //
-// migratorDSN MUST be the BYPASSRLS migrator DSN; the role needs CREATEDB. maintenanceDB is the cluster database the verifier
-// connects to in order to CREATE/DROP the ephemeral DB (it cannot do that from
-// within the DB being created).
+// migratorDSN MUST be the BYPASSRLS migrator DSN; the role needs CREATEDB.
+// maintenanceDB is the cluster database the verifier connects to in order to
+// CREATE/DROP the ephemeral DB (it cannot do that from within the DB being
+// created).
 type Verifier struct {
 	pool          *pgxpool.Pool
 	target        Target
@@ -301,8 +302,8 @@ type noCreateDBError struct {
 }
 
 func (e *noCreateDBError) Error() string {
-	return fmt.Sprintf("role %s may not create the scratch database; as a Postgres superuser run: ALTER ROLE %s CREATEDB;",
-		e.role, quoteIdent(e.role))
+	return fmt.Sprintf("role %s may not create the scratch database; as a superuser, or an admin role with CREATEDB that may alter %s, run: ALTER ROLE %s CREATEDB;",
+		e.role, e.role, quoteIdent(e.role))
 }
 
 func (e *noCreateDBError) Unwrap() error { return e.cause }

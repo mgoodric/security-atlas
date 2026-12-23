@@ -854,7 +854,8 @@ or volume encryption) exactly as the runbook describes.
 The restore check creates a scratch database, so the `DATABASE_URL` role
 (`atlas_migrate`) needs `CREATEDB`. A new bundle gets it. An install created
 before this change does not: its restore checks fail, and the failed run in
-`backup_runs.detail` names this statement. Run it once as a Postgres superuser:
+`backup_runs.detail` names this statement. Run it once as a superuser, or an
+admin role with `CREATEDB` that may alter `atlas_migrate`:
 
 ```sh
 docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
@@ -862,7 +863,9 @@ docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env
 ```
 
 On your own Postgres, run the `ALTER ROLE` statement there. Then restart atlas
-to run the check now rather than at the next interval.
+to run the check now rather than at the next interval. A recent backup taken by
+a build of `main` from before this change is in the old format: a check of it
+fails with `restore+smoke` until the next backup replaces it.
 
 Configuration (all optional; sensible defaults for the single-VM bundle):
 

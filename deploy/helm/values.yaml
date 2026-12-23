@@ -189,8 +189,9 @@ postgres:
   appUser: atlas_app
   # -- The migration role (BYPASSRLS CREATEROLE — slice 065). Both Jobs
   #    and the boot-time schema import connect as this. On a shared cluster the
-  #    operator must pre-create this role with BYPASSRLS CREATEROLE and own
-  #    schema public — see README "External Postgres". Password comes from
+  #    operator must pre-create this role with BYPASSRLS CREATEROLE CREATEDB
+  #    (CREATEDB for the backup restore check) and own schema public — see
+  #    README "External Postgres". Password comes from
   #    secrets.postgresMigratePassword (may be empty for trust auth).
   migrateUser: atlas_migrate
 

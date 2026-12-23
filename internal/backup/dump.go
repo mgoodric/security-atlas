@@ -356,8 +356,8 @@ func dumpTableData(ctx context.Context, q querier, w io.Writer, table string) er
 		lits := make([]string, len(vals))
 		for i, v := range vals {
 			// Pass the column's declared type so the literal is rendered +
-			// cast correctly (a text[] decodes to []any just like a jsonb,
-			// so the value alone is ambiguous — the column type disambiguates).
+			// cast correctly: a text[] decodes to []any, and only the column
+			// type says it is an array.
 			lits[i] = sqlLiteralForType(v, cols[i].dataType)
 		}
 		if _, err := fmt.Fprintf(w, "%s(%s);\n", insertPrefix, strings.Join(lits, ", ")); err != nil {

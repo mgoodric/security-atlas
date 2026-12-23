@@ -344,7 +344,7 @@ instead, set `ATLAS_BACKUP_TARGET=s3` and `ATLAS_BACKUP_S3_BUCKET` in
 The restore check creates a scratch database, so `atlas_migrate` needs
 `CREATEDB`. A role that `01-roles.sql` creates as a superuser has it. For a role
 you created yourself, or an install from before this change, run once as a
-superuser:
+superuser, or an admin role with `CREATEDB` that may alter `atlas_migrate`:
 
 ```sql
 ALTER ROLE atlas_migrate CREATEDB;

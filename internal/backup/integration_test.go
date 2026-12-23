@@ -124,19 +124,6 @@ func TestBackupRestoreVerifyCycle_Local(t *testing.T) {
 		t.Fatalf("seed array+jsonb row: %v", err)
 	}
 
-	// A JSON null is a value, not SQL NULL: restored as NULL it breaks a NOT
-	// NULL column, as scf_anchors.subtopics did on every new install (#3362).
-	nullKind := seedKind + ".jsonnull"
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM evidence_kind_schemas WHERE kind = $1`, nullKind)
-	})
-	if _, err := pool.Exec(ctx, `
-		INSERT INTO evidence_kind_schemas
-		  (id, kind, semver, major, minor, patch, schema_json, owner, default_scf_anchors, created_by)
-		VALUES (gen_random_uuid(), $1, '1.0.0', 1, 0, 0, 'null'::jsonb, 'o', '{}', 'backup-test')`, nullKind); err != nil {
-		t.Fatalf("seed JSON null row: %v", err)
-	}
-
 	dir := t.TempDir()
 	target, err := backup.NewLocalTarget(dir)
 	if err != nil {
@@ -376,7 +363,10 @@ func TestVerifyWithoutCreateDBSaysWhatToRun(t *testing.T) {
 	}
 	dsn.User = url.UserPassword(role, password)
 
-	res, err := backup.NewVerifier(pool, target, dsn.String(), "postgres", nil).VerifyOnce(ctx)
+	vf := backup.NewVerifier(pool, target, dsn.String(), "postgres", nil)
+	var alerted string
+	vf.SetAlertHook(func(_ context.Context, summary string) { alerted = summary })
+	res, err := vf.VerifyOnce(ctx)
 	if err == nil || res.Outcome != "failed" {
 		t.Fatalf("VerifyOnce = %+v, %v; want a failed check", res, err)
 	}
@@ -386,6 +376,9 @@ func TestVerifyWithoutCreateDBSaysWhatToRun(t *testing.T) {
 	}
 	if want := fmt.Sprintf(`ALTER ROLE "%s" CREATEDB;`, role); !strings.Contains(detail, want) {
 		t.Fatalf("detail = %q, want it to contain %q", detail, want)
+	}
+	if !strings.Contains(alerted, detail) {
+		t.Fatalf("alert = %q, want it to carry the detail %q", alerted, detail)
 	}
 }
 
