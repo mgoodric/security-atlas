@@ -35,8 +35,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -163,6 +165,34 @@ func (s *Store) IsRevoked(ctx context.Context, jti string) (bool, error) {
 	default:
 		return false, fmt.Errorf("revocation: query: %w", err)
 	}
+}
+
+// IsCutOff reports whether a password change or reset has ended this token
+// (#3226): the subject is a user with a row in user_session_cutoffs, the token
+// was issued at or before it, and it is not the one token the change kept.
+// iat has one-second resolution, so a token from the cutoff's own second is
+// refused too. A subject that is not "user:<uuid>" is never cut off.
+func (s *Store) IsCutOff(ctx context.Context, subject, jti string, issuedAt int64) (bool, error) {
+	if s.pool == nil {
+		return false, ErrNoPool
+	}
+	raw, isUser := strings.CutPrefix(subject, "user:")
+	if !isUser {
+		return false, nil
+	}
+	userID, err := uuid.Parse(raw)
+	if err != nil {
+		return false, nil
+	}
+	var cut bool
+	if err := s.pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM user_session_cutoffs
+		  WHERE user_id = $1 AND $2 <= floor(extract(epoch FROM not_before))
+		    AND keep_jti IS DISTINCT FROM $3)`,
+		userID, issuedAt, jti).Scan(&cut); err != nil {
+		return false, fmt.Errorf("revocation: query cutoff: %w", err)
+	}
+	return cut, nil
 }
 
 // Sweep deletes oauth_revoked_tokens rows whose expires_at is in the

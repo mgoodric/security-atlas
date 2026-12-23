@@ -53,6 +53,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
+	"github.com/mgoodric/security-atlas/internal/auth/localpassword"
 	"github.com/mgoodric/security-atlas/internal/auth/users"
 	"github.com/mgoodric/security-atlas/internal/authz"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
@@ -127,6 +128,8 @@ type UserResponse struct {
 	// modules, else the optional-module keys they may work in. It does not
 	// apply to admins or auditors.
 	ModuleAccess []string `json:"module_access"`
+	// HasLocalPassword says a password reset link can be issued (#3226).
+	HasLocalPassword bool `json:"has_local_password"`
 }
 
 // ListResponse is the GET /v1/admin/users shape.
@@ -210,6 +213,10 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		httperr.WriteInternal(w, r, "list module access", err)
 		return
 	}
+	if err := h.withLocalPassword(r.Context(), tenantID, items); err != nil {
+		httperr.WriteInternal(w, r, "list local passwords", err)
+		return
+	}
 
 	httpresp.WriteJSON(w, http.StatusOK, ListResponse{Items: items, NextCursor: nextCursor})
 }
@@ -252,6 +259,10 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	out := []UserResponse{userResponseFromGetRow(row)}
 	if err := h.withModuleAccess(r.Context(), tenantID, out); err != nil {
 		httperr.WriteInternal(w, r, "get module access", err)
+		return
+	}
+	if err := h.withLocalPassword(r.Context(), tenantID, out); err != nil {
+		httperr.WriteInternal(w, r, "get local password", err)
 		return
 	}
 	httpresp.WriteJSON(w, http.StatusOK, out[0])
@@ -391,6 +402,25 @@ func (h *Handler) PatchRoles(w http.ResponseWriter, r *http.Request) {
 }
 
 // --- helpers ---
+
+func (h *Handler) withLocalPassword(ctx context.Context, tenantID uuid.UUID, items []UserResponse) error {
+	ids := make([]uuid.UUID, 0, len(items))
+	for _, it := range items {
+		id, err := uuid.Parse(it.ID)
+		if err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	has, err := localpassword.NewStore(h.pool, nil, nil).Has(ctx, tenantID, ids)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		items[i].HasLocalPassword = has[ids[i]]
+	}
+	return nil
+}
 
 func (h *Handler) inTx(ctx context.Context, fn func(context.Context, *dbx.Queries) error) error {
 	tx, err := h.pool.Begin(ctx)

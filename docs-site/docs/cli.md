@@ -474,6 +474,15 @@ security-atlas-cli keys prune --confirm --overlap 48h
 
 `prune` will not remove anything without `--confirm`.
 
+## users
+
+`users reset-password --email <address>` sets the password of an existing
+local account and ends its sessions, for when nobody can sign in to issue a
+reset link. It reads the new password from the first line of stdin and
+connects to Postgres directly (`--dsn` or `DATABASE_URL`, `atlas_migrate`
+role). `--tenant-id` is needed only when the install has several tenants. See
+[Change, reset or recover a password](install.md#change-reset-or-recover-a-password).
+
 ## oscal
 
 ```sh

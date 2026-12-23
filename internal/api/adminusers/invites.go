@@ -80,8 +80,8 @@ type inviteList struct {
 	EmailAvailable bool             `json:"email_available"`
 }
 
-// scope gates the caller and returns their tenant and audit identity.
-func (h *InviteHandler) scope(w http.ResponseWriter, r *http.Request) (uuid.UUID, invites.Actor, bool) {
+// adminScope gates the caller and returns their tenant and audit identity.
+func adminScope(w http.ResponseWriter, r *http.Request) (uuid.UUID, invites.Actor, bool) {
 	if !requireAdmin(w, r) {
 		return uuid.Nil, invites.Actor{}, false
 	}
@@ -120,7 +120,7 @@ func writeInviteError(w http.ResponseWriter, r *http.Request, op string, err err
 
 // List handles GET /v1/admin/users/invites.
 func (h *InviteHandler) List(w http.ResponseWriter, r *http.Request) {
-	tenantID, _, ok := h.scope(w, r)
+	tenantID, _, ok := adminScope(w, r)
 	if !ok {
 		return
 	}
@@ -141,7 +141,7 @@ func (h *InviteHandler) List(w http.ResponseWriter, r *http.Request) {
 
 // Create handles POST /v1/admin/users/invites.
 func (h *InviteHandler) Create(w http.ResponseWriter, r *http.Request) {
-	tenantID, actor, ok := h.scope(w, r)
+	tenantID, actor, ok := adminScope(w, r)
 	if !ok {
 		return
 	}
@@ -160,7 +160,7 @@ func (h *InviteHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 // Reissue handles POST /v1/admin/users/invites/{id}/reissue.
 func (h *InviteHandler) Reissue(w http.ResponseWriter, r *http.Request) {
-	tenantID, actor, ok := h.scope(w, r)
+	tenantID, actor, ok := adminScope(w, r)
 	if !ok {
 		return
 	}
@@ -223,7 +223,7 @@ func (h *InviteHandler) sendInvite(ctx context.Context, to, token string) error 
 
 // Cancel handles POST /v1/admin/users/invites/{id}/cancel.
 func (h *InviteHandler) Cancel(w http.ResponseWriter, r *http.Request) {
-	tenantID, actor, ok := h.scope(w, r)
+	tenantID, actor, ok := adminScope(w, r)
 	if !ok {
 		return
 	}
@@ -241,7 +241,7 @@ func (h *InviteHandler) Cancel(w http.ResponseWriter, r *http.Request) {
 
 // PutSettings handles PUT /v1/admin/users/invites/settings.
 func (h *InviteHandler) PutSettings(w http.ResponseWriter, r *http.Request) {
-	tenantID, actor, ok := h.scope(w, r)
+	tenantID, actor, ok := adminScope(w, r)
 	if !ok {
 		return
 	}
