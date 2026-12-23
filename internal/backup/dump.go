@@ -77,14 +77,19 @@ func Dump(ctx context.Context, db database, w io.Writer) error {
 	return dumpSnapshot(ctx, tx, w)
 }
 
-// snapshotAttempts, lockWait and snapshotRetryPause bound how long Dump tries
-// to lock the tables. lockWait is short because a schema change that wants a
-// table already locked here waits, and the app's queries queue behind it.
-const snapshotAttempts = 3
-
+// lockWait is how long one attempt waits for all the table locks. It is half
+// of Postgres's default deadlock_timeout (1s). A migration that holds one table
+// and asks for another the backup already has is in a deadlock with it, and
+// Postgres aborts whichever side checks for one while it lasts. Giving up
+// before the migration has waited deadlock_timeout keeps the migration alive.
+// An install that sets deadlock_timeout to lockWait or less loses that.
+//
+// snapshotAttempts and snapshotRetryPause make up for the short wait: a table
+// held for up to about 45s delays a backup and does not fail it.
 var (
-	lockWait           = 5 * time.Second
-	snapshotRetryPause = 5 * time.Second
+	snapshotAttempts   = 20
+	lockWait           = 500 * time.Millisecond
+	snapshotRetryPause = 2 * time.Second
 )
 
 // rollback ends a snapshot. Nothing was written to the database. Not on ctx:

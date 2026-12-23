@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -52,6 +53,31 @@ func TestUniqueArtifactName(t *testing.T) {
 		if err := validateName(name); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+// Names from before and after #3303 rotate as one set, by their timestamps.
+func TestSelectForDeletionMixesOldAndNewNames(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 6, 7, 2, 0, 0, 0, time.UTC)
+	day := func(i int) time.Time { return base.AddDate(0, 0, -i) }
+	names := []string{
+		uniqueArtifactName(day(0)),
+		ArtifactName(day(1)),
+		uniqueArtifactName(day(2)),
+		ArtifactName(day(3)),
+		// Older than the day's newest, one of each kind.
+		ArtifactName(day(0).Add(-time.Hour)),
+		uniqueArtifactName(day(1).Add(-time.Hour)),
+	}
+	objs := make([]BackupObject, len(names))
+	for i, n := range names {
+		objs[i] = BackupObject{Name: n}
+	}
+	got := SelectForDeletion(objs, 2, 0)
+	want := slices.Sorted(slices.Values(names[2:]))
+	if !slices.Equal(got, want) {
+		t.Fatalf("deleted %v, want %v", got, want)
 	}
 }
 

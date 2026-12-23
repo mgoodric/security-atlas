@@ -869,7 +869,7 @@ waiting change, so **the app can stall until the backup ends: do not upgrade
 while a backup is running.** A backup starts when atlas starts and then every
 `ATLAS_BACKUP_INTERVAL`; the log says `backup succeeded` or `backup failed` when
 it ends. A backup that cannot lock the tables, because a schema change holds
-one, tries three times and then fails. `ATLAS_BACKUP_MAX_DURATION` bounds how
+one, gives way to it and keeps trying for about 45 seconds before it fails. `ATLAS_BACKUP_MAX_DURATION` bounds how
 long a backup runs. With the `s3` target:
 
 - uploads are multipart, so the identity also needs `s3:AbortMultipartUpload`

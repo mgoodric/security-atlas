@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/backup"
@@ -127,6 +128,8 @@ func TestBackupTruncateDuringTheDump(t *testing.T) {
 // taken, because the locks come first: the backup has the new row.
 func TestBackupSnapshotFollowsTheLocks(t *testing.T) {
 	f := newLockFixture(t)
+	// One long wait, so the commit lands in the attempt that asked first.
+	t.Cleanup(backup.SetLockWait(10*time.Second, time.Second))
 	ctx := context.Background()
 	tx, err := f.pool.Begin(ctx)
 	if err != nil {
@@ -137,20 +140,8 @@ func TestBackupSnapshotFollowsTheLocks(t *testing.T) {
 		t.Fatalf("truncate: %v", err)
 	}
 
-	type result struct {
-		res backup.RunResult
-		err error
-	}
-	done := make(chan result, 1)
-	go func() {
-		res, err := backup.NewBackuper(f.pool, f.target, f.cfg, nil).BackupOnce(ctx)
-		done <- result{res, err}
-	}()
-	for start := time.Now(); !f.waiting(t); time.Sleep(10 * time.Millisecond) {
-		if time.Since(start) > 4*time.Second {
-			t.Fatal("the backup never waited for the table's lock")
-		}
-	}
+	done := f.startBackup()
+	f.untilWaiting(t, true)
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatalf("commit: %v", err)
 	}
@@ -159,6 +150,133 @@ func TestBackupSnapshotFollowsTheLocks(t *testing.T) {
 		t.Fatalf("BackupOnce: %v", got.err)
 	}
 	f.assertDumped(t, got.res.Name, "after")
+}
+
+type backupResult struct {
+	res backup.RunResult
+	err error
+}
+
+func (f lockFixture) startBackup() <-chan backupResult {
+	done := make(chan backupResult, 1)
+	go func() {
+		res, err := backup.NewBackuper(f.pool, f.target, f.cfg, nil).BackupOnce(context.Background())
+		done <- backupResult{res, err}
+	}()
+	return done
+}
+
+// untilWaiting returns once the backup is, or is no longer, waiting for the
+// second table.
+func (f lockFixture) untilWaiting(t *testing.T, want bool) {
+	t.Helper()
+	for start := time.Now(); f.waiting(t) != want; time.Sleep(10 * time.Millisecond) {
+		if time.Since(start) > 10*time.Second {
+			t.Fatalf("the backup's wait for the lock never became %v", want)
+		}
+	}
+}
+
+// holdSecond locks the second table until the returned transaction ends.
+func (f lockFixture) holdSecond(t *testing.T) pgx.Tx {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(ctx) })
+	if _, err := tx.Exec(ctx, `LOCK TABLE `+f.second); err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+	return tx
+}
+
+// A migration that holds one table and asks for another the backup has is in a
+// deadlock with it. The backup gives up first, so the migration never fails.
+func TestBackupGivesWayToAMigration(t *testing.T) {
+	cases := map[string]time.Duration{
+		"asks while the backup waits": 0,
+		// Past deadlock_timeout: a backup still waiting would have made its
+		// one deadlock check already, leaving the migration to be aborted.
+		"asks later": 1200 * time.Millisecond,
+	}
+	for name, delay := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newLockFixture(t)
+			ctx := context.Background()
+			migration := f.holdSecond(t)
+			done := f.startBackup()
+			f.untilWaiting(t, true)
+			time.Sleep(delay)
+			if _, err := migration.Exec(ctx, `LOCK TABLE `+f.first); err != nil {
+				t.Fatalf("the migration failed: %v", err)
+			}
+			if err := migration.Commit(ctx); err != nil {
+				t.Fatalf("commit: %v", err)
+			}
+			if got := <-done; got.err != nil {
+				t.Fatalf("BackupOnce: %v", got.err)
+			}
+		})
+	}
+}
+
+// An attempt that runs out of time is followed by another that succeeds.
+func TestBackupRetriesAfterALockTimeout(t *testing.T) {
+	f := newLockFixture(t)
+	t.Cleanup(backup.SetLockWait(200*time.Millisecond, 200*time.Millisecond))
+	holder := f.holdSecond(t)
+	done := f.startBackup()
+	f.untilWaiting(t, true)
+	f.untilWaiting(t, false) // the first attempt has given up
+	if err := holder.Rollback(context.Background()); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	got := <-done
+	if got.err != nil {
+		t.Fatalf("BackupOnce: %v", got.err)
+	}
+	f.assertDumped(t, got.res.Name, "before")
+}
+
+// A table created after the listing is not locked, so that attempt is dropped
+// and the next one lists it.
+func TestBackupRejectsATableItDidNotLock(t *testing.T) {
+	for name, attempts := range map[string]int{"one attempt fails": 1, "the retry dumps it": 2} {
+		t.Run(name, func(t *testing.T) {
+			f := newLockFixture(t)
+			t.Cleanup(backup.SetLockWait(10*time.Second, 10*time.Millisecond))
+			t.Cleanup(backup.SetSnapshotAttempts(attempts))
+			ctx := context.Background()
+			holder := f.holdSecond(t)
+			done := f.startBackup()
+			f.untilWaiting(t, true) // listed, not yet locked
+			late := f.second + "_late"
+			if _, err := f.pool.Exec(ctx, fmt.Sprintf(
+				`CREATE TABLE %[1]s (v text); INSERT INTO %[1]s VALUES ('late')`, late)); err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			t.Cleanup(func() { _, _ = f.pool.Exec(context.Background(), `DROP TABLE `+late) })
+			if err := holder.Rollback(ctx); err != nil {
+				t.Fatalf("release: %v", err)
+			}
+			got := <-done
+			if attempts == 1 {
+				if got.err == nil || !strings.Contains(got.err.Error(), late+" was created") {
+					t.Fatalf("err = %v, want the unlocked table refused", got.err)
+				}
+				return
+			}
+			if got.err != nil {
+				t.Fatalf("BackupOnce: %v", got.err)
+			}
+			dump, err := os.ReadFile(filepath.Join(f.dir, got.res.Name))
+			if err != nil || !strings.Contains(string(dump), `INSERT INTO "`+late+`"`) {
+				t.Fatalf("the new table is not in the backup: %v", err)
+			}
+		})
+	}
 }
 
 // A table held throughout fails the backup instead of queueing it.
@@ -178,7 +296,7 @@ func TestBackupGivesUpOnALockedTable(t *testing.T) {
 	bctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	_, err = backup.NewBackuper(f.pool, f.target, f.cfg, nil).BackupOnce(bctx)
-	if err == nil || !strings.Contains(err.Error(), "3 attempts: lock tables") {
+	if err == nil || !strings.Contains(err.Error(), "20 attempts: lock tables") {
 		t.Fatalf("err = %v, want a bounded lock failure", err)
 	}
 	assertLatestRun(t, f.pool, "backup", "failed")

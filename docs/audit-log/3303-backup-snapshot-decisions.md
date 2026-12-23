@@ -62,13 +62,17 @@ REPEATABLE READ takes its snapshot
 ([LOCK](https://www.postgresql.org/docs/16/sql-lock.html)). A table in the
 snapshot that was not locked fails that attempt.
 
-The wait for the locks is 5 s, with three attempts 5 s apart. A longer wait
-would let a backup that holds some tables and waits for another stall the app
-behind a second schema change. A migration that runs longer than about 25 s
-therefore fails that backup and raises the alert.
+The wait for all the locks is 500 ms, with 20 attempts 2 s apart. A migration
+runs its file in one transaction, so it can hold one table and then ask for one
+the backup has: a deadlock, in which Postgres aborts the session whose check
+finds it. 500 ms is half the default `deadlock_timeout`, so the backup is gone
+before the migration has waited long enough to check. This assumes the default
+or higher; an install that sets `deadlock_timeout` to 500 ms or less can still
+see a migration aborted, and it can be rerun. A table held for more than about
+45 s fails that backup and raises the alert.
 
-`TestBackupTruncateDuringTheDump` and `TestBackupSnapshotFollowsTheLocks`
-cover it.
+`TestBackupTruncateDuringTheDump`, `TestBackupSnapshotFollowsTheLocks` and
+`TestBackupGivesWayToAMigration` cover it.
 
 **Confidence:** high.
 
