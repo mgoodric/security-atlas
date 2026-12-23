@@ -46,10 +46,10 @@ Every command below runs from the repo root unless it says otherwise.
 
 security-atlas connects as two roles, never as a superuser:
 
-| Role            | Used by                                 | Properties                                    |
-| --------------- | --------------------------------------- | --------------------------------------------- |
-| `atlas_migrate` | migrations and the first-boot bootstrap | `LOGIN BYPASSRLS CREATEROLE`, owns `public`   |
-| `atlas_app`     | the running server                      | `LOGIN NOSUPERUSER NOBYPASSRLS` — RLS applies |
+| Role            | Used by                                 | Properties                                           |
+| --------------- | --------------------------------------- | ---------------------------------------------------- |
+| `atlas_migrate` | migrations and the first-boot bootstrap | `LOGIN BYPASSRLS CREATEROLE CREATEDB`, owns `public` |
+| `atlas_app`     | the running server                      | `LOGIN NOSUPERUSER NOBYPASSRLS` — RLS applies        |
 
 `migrations/bootstrap/01-roles.sql` creates both (plus the `NOLOGIN`
 `atlas_service_account`) and makes `atlas_migrate` the owner of schema
@@ -94,7 +94,7 @@ psql -d security_atlas -tAc \
     superuser, before you run `01-roles.sql` as `atlas_migrate`:
 
     ```sql
-    ALTER ROLE atlas_migrate BYPASSRLS CREATEROLE;
+    ALTER ROLE atlas_migrate BYPASSRLS CREATEROLE CREATEDB;
     ALTER SCHEMA public OWNER TO atlas_migrate;
     ```
 
@@ -105,6 +105,8 @@ psql -d security_atlas -tAc \
     Without them, `01-roles.sql` stops with `permission denied to create
     role` or `must be owner of schema public`. The header of
     `migrations/bootstrap/01-roles.sql` explains why each is needed.
+    `CREATEDB` is for the backup restore check; without it the script warns
+    and continues, and each restore check fails.
 <!-- prettier-ignore-end -->
 
 ## Step 2 — build the binaries
