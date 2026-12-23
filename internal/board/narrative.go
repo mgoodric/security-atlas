@@ -22,14 +22,15 @@ import (
 // narrativeFuncs are the template helpers. Defined once, up front, so the
 // single template.Must parse below resolves every function reference.
 var narrativeFuncs = template.FuncMap{
-	"arrow":      arrowGlyph,
-	"signed":     signedInt,
-	"add1":       func(i int) int { return i + 1 },
-	"pct":        formatPct,
-	"pts":        signedPts,
-	"noBaseline": func() string { return noBaselineText },
-	"legacyInt":  legacyInt,
-	"pluralize":  packSectionFuncs["pluralize"],
+	"arrow":             arrowGlyph,
+	"signed":            signedInt,
+	"add1":              func(i int) int { return i + 1 },
+	"pct":               formatPct,
+	"pts":               signedPts,
+	"noBaseline":        func() string { return noBaselineText },
+	"legacyInt":         legacyInt,
+	"refreshFailedNote": func() string { return freshnessRefreshFailedNote },
+	"pluralize":         packSectionFuncs["pluralize"],
 }
 
 // legacyInt renders a figure from a brief stored before #2210, whose
@@ -58,7 +59,7 @@ Requirement coverage averages {{ pct .CoveragePct }}% across the {{ .ScopedFrame
 {{ range $.Frameworks -}}
 - **{{ .Name }}{{ if .Version }} {{ .Version }}{{ end }}** — {{ if .ScopeNotSet }}Scope not set: no framework scope is activated, so no coverage is reported.{{ else }}{{ .State }}, {{ pct .CoveragePct }}% requirement coverage ({{ if .NoTrendHistory }}{{ noBaseline }}{{ else }}{{ arrow .TrendArrow }} {{ pts .Delta }} pts over 90 days, from {{ pct .BaselinePct }}%{{ end }}).{{ end }}
 {{ end }}
-Evidence freshness rate (tenant-wide): {{ .EvidenceFreshnessRatePct }}% of controls have fresh evidence.
+Evidence freshness rate (tenant-wide): {{ .EvidenceFreshnessRatePct }}% of controls have fresh evidence.{{ if .FreshnessRefreshFailed }} {{ refreshFailedNote }}{{ end }}
 {{ else -}}
 {{ range .Frameworks -}}
 - **{{ .Name }}** — We are in {{ .State }} state for {{ .Name }} ({{ legacyInt .CoveragePct }}% evidence freshness rate (tenant-wide), {{ arrow .TrendArrow }} {{ signed (legacyInt .Delta) }} pts over 30 days). Controls with fresh evidence {{ legacyInt .FreshnessPct }}% (tenant-wide).
