@@ -25,20 +25,15 @@
 // error. A future evaluator whose SQL names a column or relation the schema
 // does not carry fails there rather than in the scheduler log.
 //
-// Strategy: most tests here pass the admin (BYPASSRLS) pool to NewRegistry so
-// Compute() sees the seeded fixtures. evidence_freshness_pct and
-// audit_readiness_score also need the tenant on the context (#3360), and their
-// population tests (freshness_population_integration_test.go) run on the app
-// pool. The
-// scheduler's per-tenant RLS path is integration-tested in
-// internal/metrics/scheduler/integration_test.go (slice 295); this slice
-// exercises the evaluator's *query shape* against real schema.
+// Strategy: the admin (BYPASSRLS) pool seeds fixtures and every evaluator
+// runs on the app pool with the tenant on the context, so an evaluator that
+// forgets the tenant cannot pass (#3369). The scheduler's per-tenant path is
+// integration-tested in internal/metrics/scheduler.
 //
 // Required env:
 //
 //   DATABASE_URL      — migration role DSN (BYPASSRLS). Used for seeding
-//                       AND for most tests' evaluator pool.
-//   DATABASE_URL_APP  — application role DSN, for the population tests.
+//   DATABASE_URL_APP  — application role DSN; every evaluator runs on it.
 //
 // Run via: go test -tags=integration -race ./internal/metrics/eval/...
 
@@ -47,8 +42,8 @@ package eval_test
 import (
 	"context"
 	"math"
-	"strconv"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -83,8 +78,13 @@ func freshTenant(t *testing.T, admin *pgxpool.Pool) uuid.UUID {
 			`DELETE FROM frameworks         WHERE tenant_id = $1`,
 			`DELETE FROM risks              WHERE tenant_id = $1`,
 			`DELETE FROM vendors            WHERE tenant_id = $1`,
+			`DELETE FROM security_training_assignments WHERE tenant_id = $1`,
+			`DELETE FROM security_training_campaigns WHERE tenant_id = $1`,
+			`DELETE FROM security_training_courses WHERE tenant_id = $1`,
+			`DELETE FROM security_training_people WHERE tenant_id = $1`,
 			`DELETE FROM policy_acknowledgments WHERE tenant_id = $1`,
 			`DELETE FROM policies           WHERE tenant_id = $1`,
+			`DELETE FROM user_roles         WHERE tenant_id = $1`,
 			`DELETE FROM users              WHERE tenant_id = $1`,
 		} {
 			if _, err := admin.Exec(ctx, stmt, tenant); err != nil {
@@ -269,51 +269,55 @@ func seedRisk(t *testing.T, admin *pgxpool.Pool, tenant uuid.UUID) {
 	}
 }
 
-// seedPolicyAck inserts one user, one published policy, and one
-// acknowledgment of that policy dated inside the evaluator's 365-day
-// window. policyAttestationRateEvaluator's denominator is
-// (distinct recent ackers) × (published policies) and its numerator is
-// the ack count against those policies, so a single (user, policy, ack)
-// triple lands the evaluator on its populated branch with rate 1.0.
+// seedMember inserts one user holding the viewer role. An empty status is
+// active.
+func seedMember(t *testing.T, admin *pgxpool.Pool, tenant uuid.UUID, status string) uuid.UUID {
+	t.Helper()
+	userID := uuid.New()
+	if status == "" {
+		status = "active"
+	}
+	exec(t, admin, `INSERT INTO users (id, tenant_id, email, display_name, status) VALUES ($1, $2, $3, 'metrics eval user', $4)`,
+		userID, tenant, "oe550-"+userID.String()+"@test.invalid", status)
+	exec(t, admin, `INSERT INTO user_roles (tenant_id, user_id, role) VALUES ($1, $2, 'viewer')`,
+		tenant, userID.String())
+	return userID
+}
+
+// seedAck records one acknowledgment of policyID by userID.
+func seedAck(t *testing.T, admin *pgxpool.Pool, tenant, policyID, userID uuid.UUID, at time.Time) {
+	t.Helper()
+	ackID := uuid.New()
+	exec(t, admin, `
+		INSERT INTO policy_acknowledgments (id, tenant_id, policy_id, policy_version_id, user_id, acknowledged_at, ack_token)
+		VALUES ($1, $2, $3, $3, $4, $5, $6)`,
+		ackID, tenant, policyID, userID, at, "oe550-"+ackID.String())
+}
+
+// seedPolicyAck inserts one published policy whose audience is the viewer
+// role, one member holding it, and that member's acknowledgment from
+// yesterday, so policy_attestation_rate reads 1 of 1.
 //
 // Schema note: there is no `policy_versions` table — each publish writes
 // its own `policies` row, and policy_acknowledgments.policy_version_id
 // FKs to policies(tenant_id, id) (slice 023). `policies` requires
 // effective_date to be non-NULL once status is 'published'
 // (policies_effective_date_set_when_published).
-func seedPolicyAck(t *testing.T, admin *pgxpool.Pool, tenant uuid.UUID) {
+func seedPolicyAck(t *testing.T, admin *pgxpool.Pool, tenant uuid.UUID) uuid.UUID {
 	t.Helper()
-	ctx := context.Background()
-	userID := uuid.New()
-	if _, err := admin.Exec(ctx, `
-		INSERT INTO users (id, tenant_id, email, display_name)
-		VALUES ($1, $2, $3, 'OE-550 metrics eval test user')
-	`, userID, tenant, "oe550-"+userID.String()+"@test.invalid"); err != nil {
-		t.Fatalf("seed user: %v", err)
-	}
+	userID := seedMember(t, admin, tenant, "")
 	policyID := uuid.New()
-	if _, err := admin.Exec(ctx, `
+	exec(t, admin, `
 		INSERT INTO policies (
 			id, tenant_id, title, version, status, effective_date,
 			body_md, owner_role, approver_role, created_by,
-			published_at, published_by
+			published_at, published_by, acknowledgment_required_roles
 		)
 		VALUES ($1, $2, 'OE-550 acceptable use', '1.0.0', 'published', now()::date,
 		        '# body', 'security_lead', 'ciso', 'tester',
-		        now(), 'tester')
-	`, policyID, tenant); err != nil {
-		t.Fatalf("seed policy: %v", err)
-	}
-	ackID := uuid.New()
-	if _, err := admin.Exec(ctx, `
-		INSERT INTO policy_acknowledgments (
-			id, tenant_id, policy_id, policy_version_id, user_id,
-			acknowledged_at, ack_token
-		)
-		VALUES ($1, $2, $3, $3, $4, now() - INTERVAL '1 day', $5)
-	`, ackID, tenant, policyID, userID, "oe550-"+ackID.String()); err != nil {
-		t.Fatalf("seed policy_acknowledgment: %v", err)
-	}
+		        now(), 'tester', '{viewer}')`, policyID, tenant)
+	seedAck(t, admin, tenant, policyID, userID, time.Now().Add(-24*time.Hour))
+	return policyID
 }
 
 // seedVendor inserts a vendor with criticality='high' so
@@ -331,48 +335,91 @@ func seedVendor(t *testing.T, admin *pgxpool.Pool, tenant uuid.UUID) {
 	}
 }
 
+// appEvaluator returns the named evaluator on the app pool, where RLS applies:
+// the admin pool seeds, it never evaluates (#3369).
+func appEvaluator(t *testing.T, name string) eval.Evaluator {
+	t.Helper()
+	e, ok := eval.NewRegistry(dbtest.NewAppPool(t)).Get(name)
+	if !ok {
+		t.Fatalf("%s not registered", name)
+	}
+	return e
+}
+
+func computeFor(t *testing.T, e eval.Evaluator, tenant uuid.UUID) eval.Result {
+	t.Helper()
+	res, err := e.Compute(tenantCtx(t, tenant))
+	if err != nil {
+		t.Fatalf("Compute: %v", err)
+	}
+	return res
+}
+
 // ===== programEffectivenessEvaluator =====
-//
-// Covers BOTH branches: total==0 (empty-sample → Value=0, dims=sample:empty)
-// and populated (at least one passing eval → Value > 0).
 
 func TestProgramEffectiveness_EmptyAndPopulated(t *testing.T) {
 	admin := dbtest.NewMigratePool(t)
 	tenant := freshTenant(t, admin)
+	e := appEvaluator(t, "program_effectiveness")
 
-	r := eval.NewRegistry(admin)
-	e, ok := r.Get("program_effectiveness")
-	if !ok {
-		t.Fatal("program_effectiveness not registered")
+	if res := computeFor(t, e, tenant); !res.IsNoData() {
+		t.Errorf("Compute(empty) = %+v, want no data", res)
 	}
+	seedEvaluation(t, admin, tenant, seedControl(t, admin, tenant), "pass")
+	seedEvaluation(t, admin, tenant, seedControl(t, admin, tenant), "fail")
+	if res := computeFor(t, e, tenant); res.Value != 0.5 || res.Dimensions["sample"] != "all_controls" {
+		t.Errorf("Compute(populated) = %+v, want 0.5 over all controls", res)
+	}
+}
 
-	// Branch 1: total==0. There are no control_evaluations across the
-	// fixture universe carved out by this tenant's cleanup; the latest
-	// CTE is empty and the evaluator hits the empty-sample branch. Note
-	// other tests in the suite may leave rows; we assert on shape not
-	// exact value when populated.
-	res, err := e.Compute(context.Background())
-	if err != nil {
-		t.Fatalf("Compute(empty): %v", err)
-	}
-	// shape check — either explicit sample:empty OR a 0 over a real
-	// denominator (pre-existing fixtures from sibling tests). Both
-	// land on a real code path. Recorded but not asserted; documents
-	// the branch reached.
-	_ = res.Dimensions["sample"] == "" && res.Value == 0
+// seedRunRow inserts one evaluation row of a run, for a scope cell, age ago.
+func seedRunRow(t *testing.T, admin *pgxpool.Pool, tenant, ctrlID, runID, cellID uuid.UUID, result string, age time.Duration) {
+	t.Helper()
+	exec(t, admin, `
+		INSERT INTO control_evaluations (
+			id, tenant_id, control_id, scope_cell_id, eval_run_id,
+			evaluated_at, result, freshness_status, evidence_count_in_window, trigger
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'fresh', 1, 'manual')`,
+		uuid.New(), tenant, ctrlID, cellID, runID, time.Now().Add(-age), result)
+}
 
-	// Branch 2: populated. Seed control + passing evaluation.
-	ctrlID := seedControl(t, admin, tenant)
-	seedEvaluation(t, admin, tenant, ctrlID, "pass")
-	res2, err := e.Compute(context.Background())
-	if err != nil {
-		t.Fatalf("Compute(populated): %v", err)
+func seedCell(t *testing.T, admin *pgxpool.Pool, tenant uuid.UUID) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	exec(t, admin, `INSERT INTO scope_cells (id, tenant_id, label, dimensions, dimensions_hash) VALUES ($1, $2, $3, '{}'::jsonb, $3)`,
+		id, tenant, id.String())
+	return id
+}
+
+// A superseded version's last result stays in the ledger; it is not the
+// program's state.
+func TestProgramEffectiveness_LeavesOutSupersededVersions(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	tenant := freshTenant(t, admin)
+	v1, v2 := seedControl(t, admin, tenant), seedControl(t, admin, tenant)
+	seedEvaluation(t, admin, tenant, v1, "fail")
+	seedEvaluation(t, admin, tenant, v2, "pass")
+	exec(t, admin, `UPDATE controls SET superseded_by = $1 WHERE id = $2`, v2, v1)
+
+	if res := computeFor(t, appEvaluator(t, "program_effectiveness"), tenant); res.Value != 1 {
+		t.Errorf("result = %+v, want 1.0 over the active version", res)
 	}
-	if res2.Dimensions["sample"] != "all_controls" && res2.Dimensions["sample"] != "empty" {
-		t.Errorf("Compute(populated) dims['sample'] = %q; want all_controls or empty", res2.Dimensions["sample"])
-	}
-	if res2.Value < 0 || res2.Value > 1 {
-		t.Errorf("Compute(populated) Value = %v; want in [0,1]", res2.Value)
+}
+
+// A cell that stopped applying has no row in the control's latest run.
+func TestProgramEffectiveness_LeavesOutCellsOfEarlierRuns(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	tenant := freshTenant(t, admin)
+	ctrl := seedControl(t, admin, tenant)
+	cellA, cellB := seedCell(t, admin, tenant), seedCell(t, admin, tenant)
+	older, latest := uuid.New(), uuid.New()
+	seedRunRow(t, admin, tenant, ctrl, older, cellA, "pass", 2*time.Hour)
+	seedRunRow(t, admin, tenant, ctrl, older, cellB, "fail", 2*time.Hour)
+	seedRunRow(t, admin, tenant, ctrl, latest, cellA, "pass", time.Hour)
+
+	if res := computeFor(t, appEvaluator(t, "program_effectiveness"), tenant); res.Value != 1 {
+		t.Errorf("result = %+v, want 1.0 over the latest run's one cell", res)
 	}
 }
 
@@ -381,36 +428,15 @@ func TestProgramEffectiveness_EmptyAndPopulated(t *testing.T) {
 func TestEvidenceFreshnessPct_EmptyAndPopulated(t *testing.T) {
 	admin := dbtest.NewMigratePool(t)
 	tenant := freshTenant(t, admin)
+	e := appEvaluator(t, "evidence_freshness_pct")
 
-	r := eval.NewRegistry(admin)
-	e, ok := r.Get("evidence_freshness_pct")
-	if !ok {
-		t.Fatal("evidence_freshness_pct not registered")
+	if res := computeFor(t, e, tenant); !res.IsNoData() {
+		t.Errorf("Compute(empty) = %+v, want no data", res)
 	}
-
-	// Empty / fixture-shared branch
-	res, err := e.Compute(tenantCtx(t, tenant))
-	if err != nil {
-		t.Fatalf("Compute(empty): %v", err)
-	}
-	if res.Value < 0 || res.Value > 1 {
-		t.Errorf("Compute(empty) Value = %v; want in [0,1]", res.Value)
-	}
-
-	// Populated branch: 2 controls, one fresh + one stale.
-	ctrlFresh := seedControl(t, admin, tenant)
-	ctrlStale := seedControl(t, admin, tenant)
-	seedFreshness(t, admin, tenant, ctrlFresh, false)
-	seedFreshness(t, admin, tenant, ctrlStale, true)
-	res2, err := e.Compute(tenantCtx(t, tenant))
-	if err != nil {
-		t.Fatalf("Compute(populated): %v", err)
-	}
-	if res2.Value < 0 || res2.Value > 1 {
-		t.Errorf("Compute(populated) Value = %v; want in [0,1]", res2.Value)
-	}
-	if res2.Dimensions["total_controls"] == "" && res2.Dimensions["sample"] == "" {
-		t.Errorf("Compute(populated) dims missing both total_controls and sample: %v", res2.Dimensions)
+	seedFreshness(t, admin, tenant, seedControl(t, admin, tenant), false)
+	seedFreshness(t, admin, tenant, seedControl(t, admin, tenant), true)
+	if res := computeFor(t, e, tenant); res.Value != 0.5 || res.Dimensions["total_controls"] != "2" {
+		t.Errorf("Compute(populated) = %+v, want 0.5 over 2 controls", res)
 	}
 }
 
@@ -431,13 +457,9 @@ func TestAuditReadinessScore_EmptyAndPopulated(t *testing.T) {
 	admin := dbtest.NewMigratePool(t)
 	tenant := freshTenant(t, admin)
 
-	r := eval.NewRegistry(admin)
-	e, ok := r.Get("audit_readiness_score")
-	if !ok {
-		t.Fatal("audit_readiness_score not registered")
-	}
+	e := appEvaluator(t, "audit_readiness_score")
 
-	// Branch 1: no activated framework scopes anywhere → empty sample.
+	// Branch 1: no activated framework scope for this tenant → empty sample.
 	res, err := e.Compute(tenantCtx(t, tenant))
 	if err != nil {
 		t.Fatalf("Compute(empty): %v", err)
@@ -472,50 +494,24 @@ func TestAuditReadinessScore_EmptyAndPopulated(t *testing.T) {
 func TestOpenRiskFinancialExposure_EmptyAndPopulated(t *testing.T) {
 	admin := dbtest.NewMigratePool(t)
 	tenant := freshTenant(t, admin)
+	e := appEvaluator(t, "open_risk_financial_exposure")
 
-	r := eval.NewRegistry(admin)
-	e, ok := r.Get("open_risk_financial_exposure")
-	if !ok {
-		t.Fatal("open_risk_financial_exposure not registered")
+	if res := computeFor(t, e, tenant); !res.IsNoData() {
+		t.Errorf("Compute(empty) = %+v, want no data", res)
 	}
-
-	res, err := e.Compute(context.Background())
-	if err != nil {
-		t.Fatalf("Compute(pre-seed): %v", err)
-	}
-	if res.Dimensions["v1_proxy"] != "likelihood_times_impact" {
-		t.Errorf("Compute(pre-seed) dims['v1_proxy'] = %q; want likelihood_times_impact", res.Dimensions["v1_proxy"])
-	}
-
 	seedRisk(t, admin, tenant)
-	res2, err := e.Compute(context.Background())
-	if err != nil {
-		t.Fatalf("Compute(populated): %v", err)
-	}
-	if res2.Value < 0 {
-		t.Errorf("Compute(populated) Value = %v; want >= 0", res2.Value)
-	}
-	if res2.Dimensions["v1_proxy"] != "likelihood_times_impact" {
-		t.Errorf("Compute(populated) dims['v1_proxy'] = %q; want likelihood_times_impact", res2.Dimensions["v1_proxy"])
+	res := computeFor(t, e, tenant)
+	if res.Value != 12 || res.Dimensions["v1_proxy"] != "residual_severity" {
+		t.Errorf("Compute(populated) = %+v, want 3x4=12", res)
 	}
 }
 
 // TestOpenRiskFinancialExposure_TreatmentStates pins #1746: untreated and
 // proposed-accept risks count as open exposure; an approved acceptance does
-// not. The evaluator reads every tenant, so the test asserts on deltas.
+// not.
 func TestOpenRiskFinancialExposure_TreatmentStates(t *testing.T) {
 	admin := dbtest.NewMigratePool(t)
 	tenant := freshTenant(t, admin)
-	ctx := context.Background()
-
-	e, ok := eval.NewRegistry(admin).Get("open_risk_financial_exposure")
-	if !ok {
-		t.Fatal("open_risk_financial_exposure not registered")
-	}
-	before, err := e.Compute(ctx)
-	if err != nil {
-		t.Fatalf("Compute(before): %v", err)
-	}
 
 	for _, ins := range []string{
 		`INSERT INTO risks (id, tenant_id, title, category_id, residual_score)
@@ -527,22 +523,58 @@ func TestOpenRiskFinancialExposure_TreatmentStates(t *testing.T) {
 		 VALUES ($1, $2, 'approved accept', risk_category_id($2, 'operational'), 'accept', 'approved',
 		         CURRENT_DATE + 30, 'ciso', '{"likelihood": 4, "impact": 4}'::jsonb)`,
 	} {
-		if _, err := admin.Exec(ctx, ins, uuid.New(), tenant); err != nil {
-			t.Fatalf("seed risk: %v", err)
-		}
+		exec(t, admin, ins, uuid.New(), tenant)
 	}
 
-	after, err := e.Compute(ctx)
-	if err != nil {
-		t.Fatalf("Compute(after): %v", err)
+	res := computeFor(t, appEvaluator(t, "open_risk_financial_exposure"), tenant)
+	if res.Value != 11 || res.Dimensions["open_risks_count"] != "2" {
+		t.Errorf("result = %+v, want 11 over 2 (untreated 6 + proposed 5, approved excluded)", res)
 	}
-	if got := after.Value - before.Value; got != 11 {
-		t.Errorf("magnitude delta = %v; want 11 (untreated 6 + proposed 5, approved excluded)", got)
+}
+
+// The residual is read in risk.ScoreValue's order; FAIR dollar amounts, closed
+// risks and a rolled-up parent stay out of the sum.
+func TestOpenRiskFinancialExposure_WhatIsSummed(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	tenant := freshTenant(t, admin)
+	add := func(methodology, status, inherent, residual string) uuid.UUID {
+		id := uuid.New()
+		exec(t, admin, `
+			INSERT INTO risks (id, tenant_id, title, category_id, methodology, inherent_score, residual_score)
+			VALUES ($1, $2, $3, risk_category_id($2, 'operational'), $4, $5::jsonb, $6::jsonb)`,
+			id, tenant, id.String(), methodology, inherent, residual)
+		if status == "closed" {
+			exec(t, admin, `UPDATE risks SET status = 'closed', closure_reason = (enum_range(NULL::risk_closure_reason))[1],
+				closed_at = now(), closed_by = 'tester' WHERE id = $1`, id)
+		}
+		return id
 	}
-	bc, _ := strconv.Atoi(before.Dimensions["open_risks_count"])
-	ac, _ := strconv.Atoi(after.Dimensions["open_risks_count"])
-	if ac-bc != 2 {
-		t.Errorf("open_risks_count delta = %d; want 2", ac-bc)
+	child := add("nist_800_30", "open", `{}`, `{"score": 6.5, "likelihood": 5, "impact": 5}`) // 6.5
+	add("nist_800_30", "open", `{}`, `{"severity": 4}`)                                       // 4
+	add("nist_800_30", "open", `{}`, `{"score": "20", "likelihood": 2, "impact": 1}`)         // 2
+	add("fair", "open", `{}`, `{"score": 250000}`)
+	add("nist_800_30", "closed", `{}`, `{"score": 9}`)
+	parent := add("qualitative_5x5", "open", `{"severity_function": "max"}`, `{"score": 8}`)
+	exec(t, admin, `INSERT INTO risk_aggregations (parent_risk_id, child_risk_id, tenant_id) VALUES ($1, $2, $3)`,
+		parent, child, tenant)
+
+	res := computeFor(t, appEvaluator(t, "open_risk_financial_exposure"), tenant)
+	if res.Value != 12.5 || res.Dimensions["open_risks_count"] != "5" || res.Dimensions["fair_risks_excluded"] != "1" {
+		t.Errorf("result = %+v, want 12.5 over 5 open risks, 1 FAIR", res)
+	}
+}
+
+// A tenant with only FAIR risks has no severity to sum.
+func TestOpenRiskFinancialExposure_OnlyFAIRIsNoData(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	tenant := freshTenant(t, admin)
+	exec(t, admin, `
+		INSERT INTO risks (id, tenant_id, title, category_id, methodology, residual_score)
+		VALUES ($1, $2, 'fair only', risk_category_id($2, 'operational'), 'fair', '{"score": 1000}'::jsonb)`,
+		uuid.New(), tenant)
+
+	if res := computeFor(t, appEvaluator(t, "open_risk_financial_exposure"), tenant); !res.IsNoData() {
+		t.Errorf("result = %+v, want no data", res)
 	}
 }
 
@@ -561,34 +593,42 @@ func TestOpenRiskFinancialExposure_TreatmentStates(t *testing.T) {
 func TestPolicyAttestationRate_EmptyAndPopulated(t *testing.T) {
 	admin := dbtest.NewMigratePool(t)
 	tenant := freshTenant(t, admin)
+	e := appEvaluator(t, "policy_attestation_rate")
 
-	r := eval.NewRegistry(admin)
-	e, ok := r.Get("policy_attestation_rate")
-	if !ok {
-		t.Fatal("policy_attestation_rate not registered")
-	}
-
-	// Branch 1: no acks in the window → expected==0 → empty sample.
-	res, err := e.Compute(context.Background())
-	if err != nil {
-		t.Fatalf("Compute(empty): %v", err)
-	}
-	if res.Value != 0 || res.Dimensions["sample"] != "empty" {
-		t.Errorf("Compute(empty) = %v / dims %v; want Value=0 and sample=empty", res.Value, res.Dimensions)
+	// Branch 1: no published policy → nothing required → empty sample.
+	if res := computeFor(t, e, tenant); !res.IsNoData() {
+		t.Errorf("Compute(empty) = %+v, want no data", res)
 	}
 
 	// Branch 2: populated. One user, one published policy, one ack.
 	seedPolicyAck(t, admin, tenant)
+	res := computeFor(t, e, tenant)
+	if res.Value != 1.0 || res.Dimensions["expected_acks"] != "1" || res.Dimensions["got_acks"] != "1" {
+		t.Errorf("Compute(populated) = %+v, want 1.0 with expected_acks=1 and got_acks=1", res)
+	}
+}
 
-	res2, err := e.Compute(context.Background())
-	if err != nil {
-		t.Fatalf("Compute(populated): %v", err)
+// The policies list's rule: distinct active users holding a required role,
+// and distinct acknowledgers among them.
+func TestPolicyAttestationRate_CountsRequiredPeopleOnce(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	tenant := freshTenant(t, admin)
+
+	policyID := seedPolicyAck(t, admin, tenant)
+	seedMember(t, admin, tenant, "") // required, never acknowledged
+	gone := seedMember(t, admin, tenant, "disabled")
+	seedAck(t, admin, tenant, policyID, gone, time.Now())
+	var first uuid.UUID
+	if err := admin.QueryRow(context.Background(),
+		`SELECT user_id FROM policy_acknowledgments WHERE tenant_id = $1 AND user_id <> $2`,
+		tenant, gone).Scan(&first); err != nil {
+		t.Fatalf("first acker: %v", err)
 	}
-	if res2.Value != 1.0 {
-		t.Errorf("Compute(populated) Value = %v; want 1.0 (one acker × one published policy, acknowledged)", res2.Value)
-	}
-	if res2.Dimensions["expected_acks"] != "1" || res2.Dimensions["got_acks"] != "1" {
-		t.Errorf("Compute(populated) dims = %v; want expected_acks=1 and got_acks=1", res2.Dimensions)
+	seedAck(t, admin, tenant, policyID, first, time.Now()) // a repeat
+
+	res := computeFor(t, appEvaluator(t, "policy_attestation_rate"), tenant)
+	if res.Value != 0.5 || res.Dimensions["expected_acks"] != "2" || res.Dimensions["got_acks"] != "1" {
+		t.Errorf("result = %+v, want 1 of 2", res)
 	}
 }
 
@@ -597,28 +637,14 @@ func TestPolicyAttestationRate_EmptyAndPopulated(t *testing.T) {
 func TestVendorRiskConcentration_EmptyAndPopulated(t *testing.T) {
 	admin := dbtest.NewMigratePool(t)
 	tenant := freshTenant(t, admin)
+	e := appEvaluator(t, "vendor_risk_concentration")
 
-	r := eval.NewRegistry(admin)
-	e, ok := r.Get("vendor_risk_concentration")
-	if !ok {
-		t.Fatal("vendor_risk_concentration not registered")
+	if res := computeFor(t, e, tenant); !res.IsNoData() {
+		t.Errorf("Compute(empty) = %+v, want no data", res)
 	}
-
-	res, err := e.Compute(context.Background())
-	if err != nil {
-		t.Fatalf("Compute(pre-seed): %v", err)
-	}
-	if res.Dimensions["v1_proxy"] != "criticality_weighted" {
-		t.Errorf("Compute(pre-seed) dims['v1_proxy'] = %q; want criticality_weighted", res.Dimensions["v1_proxy"])
-	}
-
 	seedVendor(t, admin, tenant)
-	res2, err := e.Compute(context.Background())
-	if err != nil {
-		t.Fatalf("Compute(populated): %v", err)
-	}
-	if res2.Value < 0 {
-		t.Errorf("Compute(populated) Value = %v; want >= 0", res2.Value)
+	if res := computeFor(t, e, tenant); res.Value != 3 || res.Dimensions["v1_proxy"] != "criticality_weighted" {
+		t.Errorf("Compute(populated) = %+v, want one high vendor = 3", res)
 	}
 }
 
@@ -627,28 +653,15 @@ func TestVendorRiskConcentration_EmptyAndPopulated(t *testing.T) {
 func TestExceptionExpirationRunway_EmptyAndPopulated(t *testing.T) {
 	admin := dbtest.NewMigratePool(t)
 	tenant := freshTenant(t, admin)
+	e := appEvaluator(t, "exception_expiration_runway")
 
-	r := eval.NewRegistry(admin)
-	e, ok := r.Get("exception_expiration_runway")
-	if !ok {
-		t.Fatal("exception_expiration_runway not registered")
+	// A count: nothing expiring is a measured 0, not "no data".
+	if res := computeFor(t, e, tenant); res.Value != 0 || res.IsNoData() || res.Dimensions["window_days"] != "30" {
+		t.Errorf("Compute(empty) = %+v, want a measured 0 over 30 days", res)
 	}
-
-	res, err := e.Compute(context.Background())
-	if err != nil {
-		t.Fatalf("Compute(pre-seed): %v", err)
-	}
-	if res.Dimensions["window_days"] != "30" {
-		t.Errorf("Compute(pre-seed) dims['window_days'] = %q; want 30", res.Dimensions["window_days"])
-	}
-
 	seedException(t, admin, tenant)
-	res2, err := e.Compute(context.Background())
-	if err != nil {
-		t.Fatalf("Compute(populated): %v", err)
-	}
-	if res2.Value < 0 {
-		t.Errorf("Compute(populated) Value = %v; want >= 0", res2.Value)
+	if res := computeFor(t, e, tenant); res.Value != 1 {
+		t.Errorf("Compute(populated) = %+v, want 1", res)
 	}
 }
 
@@ -657,41 +670,17 @@ func TestExceptionExpirationRunway_EmptyAndPopulated(t *testing.T) {
 func TestCriticalFindingsSLA_EmptyAndPopulated(t *testing.T) {
 	admin := dbtest.NewMigratePool(t)
 	tenant := freshTenant(t, admin)
+	e := appEvaluator(t, "critical_findings_sla")
 
-	r := eval.NewRegistry(admin)
-	e, ok := r.Get("critical_findings_sla")
-	if !ok {
-		t.Fatal("critical_findings_sla not registered")
+	// No findings: the empty marker (#2064; it used to be a 1.0 pass).
+	res := computeFor(t, e, tenant)
+	if !res.IsNoData() || res.Dimensions["v1_degraded"] != "no_severity_band_column" {
+		t.Errorf("Compute(empty) = %+v, want no data, v1 degraded", res)
 	}
-
-	// Pre-seed: if no findings in the universe, hits the empty-sample
-	// branch (Value=0 + the empty marker, #2064; it used to be 1.0). If
-	// sibling tests left findings, hits the count > 0 branch which returns
-	// 0.0. Both are valid code paths.
-	res, err := e.Compute(context.Background())
-	if err != nil {
-		t.Fatalf("Compute(pre-seed): %v", err)
-	}
-	if res.Value != 0.0 {
-		t.Errorf("Compute(pre-seed) Value = %v; want 0.0 (v1 degraded shape)", res.Value)
-	}
-	if res.Dimensions["v1_degraded"] != "no_severity_band_column" {
-		t.Errorf("Compute(pre-seed) dims['v1_degraded'] = %q; want no_severity_band_column", res.Dimensions["v1_degraded"])
-	}
-
-	// Populated branch: seed an audit_period + a finding-scope audit_note.
 	seedAuditFinding(t, admin, tenant)
-	res2, err := e.Compute(context.Background())
-	if err != nil {
-		t.Fatalf("Compute(populated): %v", err)
-	}
-	// With at least one finding in the window the evaluator emits Value=0.0
-	// and dims['findings_in_window'] is populated.
-	if res2.Value != 0.0 {
-		t.Errorf("Compute(populated) Value = %v; want 0.0 (v1 degraded conservative)", res2.Value)
-	}
-	if res2.Dimensions["findings_in_window"] == "" {
-		t.Errorf("Compute(populated) dims missing findings_in_window: %v", res2.Dimensions)
+	res = computeFor(t, e, tenant)
+	if !res.IsNoData() || res.Dimensions["findings_in_window"] != "1" {
+		t.Errorf("Compute(populated) = %+v, want no data with 1 finding in the window", res)
 	}
 }
 
@@ -734,7 +723,7 @@ func TestAllRegisteredEvaluators_NoSQLError(t *testing.T) {
 	seedVendor(t, admin, tenant)
 	seedPolicyAck(t, admin, tenant)
 
-	r := eval.NewRegistry(admin)
+	r := eval.NewRegistry(dbtest.NewAppPool(t))
 	names := r.Names()
 	if len(names) == 0 {
 		t.Fatal("Registry.Names() is empty; the smoke test would vacuously pass")

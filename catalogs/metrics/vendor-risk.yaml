@@ -1,6 +1,6 @@
 # Board metric: Vendor risk concentration
 #
-# Top-5 vendors ranked by data_sensitivity × access_scope (slice 024).
+# Top-5 vendors ranked by criticality (slice 024); a v1 proxy.
 # A concentration metric, not a count — surfaces where vendor exposure
 # is unhealthy.
 
@@ -10,9 +10,9 @@ metrics:
     category: vendor
     name: Vendor risk concentration
     description: |
-      For the top five vendors, the sum of data sensitivity times access
-      scope. A higher score means risk sits with fewer vendors, which is
-      harder to absorb if one of them fails.
+      For the five most critical vendors, the sum of their criticality (high
+      3, medium 2, low 1), from 0 to 15. A higher score means more critical
+      vendors, which is harder to absorb if one of them fails.
     unit: count
     cadence: monthly
     compute_strategy: computed

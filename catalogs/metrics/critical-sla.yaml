@@ -10,18 +10,17 @@ metrics:
     name: Critical-findings SLA
     description: |
       Fraction of P0/P1 audit findings closed within the
-      target time window (P0: 7 days, P1: 30 days by default).
+      target time window (P0: 7 days, P1: 30 days by default). Shows no
+      data: findings do not yet record severity or close time.
     unit: percent
     cadence: weekly
     compute_strategy: computed
     compute_evaluator: critical_findings_sla
     source_slices: ["027"]
     notes: |
-      Composes from audit_notes where severity='finding' AND
-      severity_band IN ('p0','p1'). Findings without a close-by
-      target inherit the default 7d/30d. The evaluator returns 1.0
-      (100% compliant) when zero P0/P1 findings exist in the window —
-      "no findings" is the desired board state.
+      Cannot be measured until audit_notes stores a finding's severity and
+      close time (#3385). The evaluator returns the empty marker, with the
+      number of findings in the window.
 
   - id: mttr_critical_findings
     level: program

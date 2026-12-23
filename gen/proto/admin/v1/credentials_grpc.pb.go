@@ -50,9 +50,18 @@ type AdminCredentialsServiceClient interface {
 	// rest and cannot retrieve the plaintext later.
 	Issue(ctx context.Context, in *IssueRequest, opts ...grpc.CallOption) (*IssueResponse, error)
 	// Rotate creates a successor token for an existing key. The old key
-	// remains valid until explicitly revoked (rotation window). The
-	// response includes a grace deadline so the rotating client knows when
-	// to stop using the predecessor.
+	// remains valid until the grace deadline in the response (rotation
+	// window), so the rotating client knows when to stop using it, or until
+	// it is revoked.
+	//
+	// Rotate refuses some keys; Revoke accepts them:
+	//   - A calendar feed token (FailedPrecondition). Revoke it and subscribe
+	//     to the calendar again.
+	//   - A key owned by another user (PermissionDenied). The successor's
+	//     bearer would let the caller act as that user. Revoke it and have a
+	//     new key issued.
+	//   - A personal API key, even for its owner (FailedPrecondition). Revoke
+	//     it and create another.
 	Rotate(ctx context.Context, in *RotateRequest, opts ...grpc.CallOption) (*RotateResponse, error)
 	// Revoke invalidates a key immediately. Subsequent push attempts using
 	// the revoked bearer return Unauthenticated.
@@ -143,9 +152,18 @@ type AdminCredentialsServiceServer interface {
 	// rest and cannot retrieve the plaintext later.
 	Issue(context.Context, *IssueRequest) (*IssueResponse, error)
 	// Rotate creates a successor token for an existing key. The old key
-	// remains valid until explicitly revoked (rotation window). The
-	// response includes a grace deadline so the rotating client knows when
-	// to stop using the predecessor.
+	// remains valid until the grace deadline in the response (rotation
+	// window), so the rotating client knows when to stop using it, or until
+	// it is revoked.
+	//
+	// Rotate refuses some keys; Revoke accepts them:
+	//   - A calendar feed token (FailedPrecondition). Revoke it and subscribe
+	//     to the calendar again.
+	//   - A key owned by another user (PermissionDenied). The successor's
+	//     bearer would let the caller act as that user. Revoke it and have a
+	//     new key issued.
+	//   - A personal API key, even for its owner (FailedPrecondition). Revoke
+	//     it and create another.
 	Rotate(context.Context, *RotateRequest) (*RotateResponse, error)
 	// Revoke invalidates a key immediately. Subsequent push attempts using
 	// the revoked bearer return Unauthenticated.

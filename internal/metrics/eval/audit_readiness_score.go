@@ -4,11 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/mgoodric/security-atlas/internal/freshness"
-	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
 // auditReadinessScoreEvaluator computes a composite "are we ready?" score.
@@ -37,7 +33,10 @@ import (
 // audit_readiness value alongside the frozen-period snapshot's own
 // dedicated read; mixing the two would conflate "ready now" with "was
 // ready at frozen_at". Documented in the slice's decisions log (D5).
-type auditReadinessScoreEvaluator struct{ pool *pgxpool.Pool }
+type auditReadinessScoreEvaluator struct {
+	db        tenantDB
+	freshness *freshness.Store
+}
 
 func (e *auditReadinessScoreEvaluator) Name() string { return "audit_readiness_score" }
 
@@ -59,18 +58,11 @@ func (e *auditReadinessScoreEvaluator) Compute(ctx context.Context) (Result, err
 			(SELECT COUNT(*) FROM frameworks)                                                    AS frameworks_total,
 			(SELECT COUNT(*) FROM frameworks f WHERE EXISTS (SELECT 1 FROM periods p WHERE p.framework_id = f.framework_id)) AS frameworks_with_period
 	`
-	// The tenant GUC is set per transaction; a bare pool query on the app role
-	// sees no rows.
 	var fwTotal, fwWithPeriod int
-	if err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
-		if err := tenancy.ApplyTenant(ctx, tx); err != nil {
-			return err
-		}
-		return tx.QueryRow(ctx, query).Scan(&fwTotal, &fwWithPeriod)
-	}); err != nil {
+	if err := e.db.scanRow(ctx, []any{&fwTotal, &fwWithPeriod}, query); err != nil {
 		return Result{}, fmt.Errorf("audit_readiness_score: query: %w", err)
 	}
-	rows, err := freshness.NewStore(e.pool).List(ctx)
+	rows, err := e.freshness.List(ctx)
 	if err != nil {
 		return Result{}, fmt.Errorf("audit_readiness_score: %w", err)
 	}
