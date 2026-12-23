@@ -173,13 +173,15 @@ export function OverviewPanel({
               >
                 <Badge variant="info">Covered by exception</Badge>
                 <span className="text-muted-foreground">
-                  An active exception covers part of this control&apos;s scope,
-                  so that part&apos;s credit stands on the exception, not on
-                  evidence.
+                  An active exception covers part of this control&apos;s scope
+                  {requirements.length > 0
+                    ? ", so that part's credit stands on the exception, not on evidence."
+                    : "."}
                 </span>
               </div>
             ) : null}
             <CoverageTable
+              controlId={id}
               anchored={anchor !== null}
               requirements={requirements}
               outOfScopeFvIds={outOfScopeFvIds}

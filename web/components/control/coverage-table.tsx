@@ -65,10 +65,12 @@ import {
 import { bandStyle, classifyBand } from "@/components/control/confidence-band";
 
 export function CoverageTable({
+  controlId,
   anchored,
   requirements,
   outOfScopeFvIds,
 }: {
+  controlId: string;
   // False when the control has no SCF anchor (#3217).
   anchored: boolean;
   requirements: CoverageRequirement[];
@@ -81,7 +83,14 @@ export function CoverageTable({
         data-testid="coverage-unanchored"
       >
         This control is not mapped to an SCF anchor, so it earns no framework
-        credit until it is mapped.
+        credit until it is mapped.{" "}
+        <Link
+          href={`/controls/unmapped?control=${encodeURIComponent(controlId)}`}
+          className="underline"
+          data-testid="coverage-map-link"
+        >
+          Choose an SCF anchor
+        </Link>
       </p>
     );
   }

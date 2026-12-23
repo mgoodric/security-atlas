@@ -1,8 +1,9 @@
 // #3217 — a control with no SCF anchor stops claiming to have one.
 //
 // The Coverage section has two different empty states: the control is not
-// mapped to an anchor, or its anchor has no framework mappings. HERMETIC:
-// route-mocks the coverage BFF, so both states are fixed by the payload.
+// mapped to an anchor, or its anchor has no framework mappings. The
+// coverage and state BFFs are route-mocked, so both states are fixed by the
+// payloads; the page's other reads go to the backend.
 
 import type { Page, Route } from "@playwright/test";
 
@@ -34,6 +35,27 @@ async function openControl(page: Page, anchor: object | null) {
       }),
     }),
   );
+  await page.route(`**/api/controls/${CONTROL_ID}/state`, (route: Route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        control_id: CONTROL_ID,
+        states: [
+          {
+            scope_cell_id: null,
+            result: "excepted",
+            freshness_status: "fresh",
+            evidence_count_in_window: 0,
+            last_observed_at: null,
+            evaluated_at: "2026-01-01T00:00:00Z",
+            freshness_class: "monthly",
+          },
+        ],
+        count: 1,
+      }),
+    }),
+  );
   await page.goto(`/controls/${CONTROL_ID}`);
   const section = page.getByTestId("coverage-section");
   await expect(section).toBeVisible({ timeout: 30_000 });
@@ -47,8 +69,16 @@ test.describe("control detail coverage empty states (#3217)", () => {
     const section = await openControl(page, null);
 
     await expect(section.getByTestId("coverage-unanchored")).toHaveText(
-      "This control is not mapped to an SCF anchor, so it earns no framework credit until it is mapped.",
+      "This control is not mapped to an SCF anchor, so it earns no framework credit until it is mapped. Choose an SCF anchor",
     );
+    await expect(section.getByTestId("coverage-map-link")).toHaveAttribute(
+      "href",
+      `/controls/unmapped?control=${CONTROL_ID}`,
+    );
+    await expect(section.getByTestId("coverage-excepted")).toContainText(
+      "An active exception covers part of this control's scope.",
+    );
+    await expect(section).not.toContainText("stands on the exception");
     await expect(section).not.toContainText("Routed through");
     await expect(section).not.toContainText("It is anchored");
   });
@@ -60,7 +90,7 @@ test.describe("control detail coverage empty states (#3217)", () => {
       id: ANCHOR_ID,
       scf_id: "IAC-17",
       family: "IAC",
-      title: "Periodic review",
+      name: "Periodic review",
     });
 
     await expect(section.getByTestId("coverage-empty")).toContainText(
