@@ -25,8 +25,11 @@
 // error. A future evaluator whose SQL names a column or relation the schema
 // does not carry fails there rather than in the scheduler log.
 //
-// Strategy: pass the admin (BYPASSRLS) pool to NewRegistry so each
-// Compute() can see the seeded fixtures without tenant-GUC plumbing. The
+// Strategy: most tests here pass the admin (BYPASSRLS) pool to NewRegistry so
+// Compute() sees the seeded fixtures. evidence_freshness_pct and
+// audit_readiness_score also need the tenant on the context (#3360), and their
+// population tests (freshness_population_integration_test.go) run on the app
+// pool. The
 // scheduler's per-tenant RLS path is integration-tested in
 // internal/metrics/scheduler/integration_test.go (slice 295); this slice
 // exercises the evaluator's *query shape* against real schema.
@@ -34,8 +37,8 @@
 // Required env:
 //
 //   DATABASE_URL      — migration role DSN (BYPASSRLS). Used for seeding
-//                       AND for the evaluator pool (so queries see rows
-//                       regardless of which tenant_id was used to seed).
+//                       AND for most tests' evaluator pool.
+//   DATABASE_URL_APP  — application role DSN, for the population tests.
 //
 // Run via: go test -tags=integration -race ./internal/metrics/eval/...
 

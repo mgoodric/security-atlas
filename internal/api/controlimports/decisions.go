@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -176,14 +177,20 @@ func (h *Handler) WithFreshness(f FreshnessRefresher) *Handler {
 	return h
 }
 
+// freshnessRefreshTimeout bounds the refresh after approve-clear: the response
+// waits for it, and a refresh stuck on a lock must not hold its connection.
+const freshnessRefreshTimeout = time.Minute
+
 // refreshFreshness is best-effort: the approvals it follows are committed, so
 // a failure is logged and the next scheduled refresh picks them up. A caller
-// that has gone away does not cancel it.
+// that has gone away does not cancel it; freshnessRefreshTimeout does.
 func (h *Handler) refreshFreshness(ctx context.Context) {
 	if h.freshness == nil {
 		return
 	}
-	if _, err := h.freshness.Refresh(context.WithoutCancel(ctx)); err != nil {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), freshnessRefreshTimeout)
+	defer cancel()
+	if _, err := h.freshness.Refresh(rctx); err != nil {
 		slog.ErrorContext(ctx, "controlimports: freshness refresh after approve-clear", "err", err.Error())
 	}
 }

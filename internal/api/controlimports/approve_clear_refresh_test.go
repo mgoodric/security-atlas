@@ -28,11 +28,14 @@ func (d clearDecisions) ApproveClear(context.Context, controlimport.ApproveClear
 }
 
 type countingRefresher struct {
-	calls int
-	err   error
+	calls   int
+	bounded bool // every call had a deadline
+	err     error
 }
 
-func (c *countingRefresher) Refresh(context.Context) (int, error) {
+func (c *countingRefresher) Refresh(ctx context.Context) (int, error) {
+	_, ok := ctx.Deadline()
+	c.bounded = ok && (c.calls == 0 || c.bounded)
 	c.calls++
 	return 0, c.err
 }
@@ -75,6 +78,9 @@ func TestApproveClearRefreshesFreshnessOnce(t *testing.T) {
 			}
 			if refresher.calls != tc.wantCalls {
 				t.Errorf("refresh calls = %d, want %d", refresher.calls, tc.wantCalls)
+			}
+			if refresher.calls > 0 && !refresher.bounded {
+				t.Error("refresh ran without a deadline")
 			}
 		})
 	}

@@ -58,6 +58,9 @@ ends it sooner.
 
 ## Not changed
 
+Superseded by #3360: both evaluators now count only active control versions.
+The paragraph below records the state after #3321.
+
 `internal/metrics/eval/evidence_freshness_pct.go` and
 `audit_readiness_score.go` read `evidence_freshness` with their own SQL and
 still count superseded versions. The dashboard's metric card takes its headline
