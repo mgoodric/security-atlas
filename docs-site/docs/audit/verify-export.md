@@ -114,11 +114,13 @@ covered at all.
 
 !!! tip "Using the KMS reference directly"
 
-    The manifest's `signature.key_ref` records the operator's KMS key
-    reference (e.g. `awskms:///alias/<operator-key>`). If you have your
-    own read access to that KMS key, you may pass `--key "<key_ref>"`
-    instead of the exported `.pub` file. Most external auditors will not
-    have KMS access, so the published public-key file is the usual path.
+    If the operator **gave you** their KMS key reference (e.g.
+    `awskms:///alias/<operator-key>`) and you can read that key, pass it as
+    the script's second argument instead of a `.pub` file. Never copy it
+    from `manifest.json`: whoever altered a bundle could have re-signed it
+    with their own key and recorded that reference. Most external auditors
+    will not have KMS access, so the published public-key file is the usual
+    path.
 
 ## 3. Verify with `atlas oscal verify` (either mode)
 
@@ -157,7 +159,9 @@ verification needs no external tool. For a `cosign-kms` bundle, `atlas
 oscal verify` shells out to `cosign` and resolves the key from the
 manifest's `key_ref`, so it requires `cosign` on `PATH` and read access to
 that KMS key — if you lack KMS access, use the stock public-key path in §2
-instead.
+instead. Its `OK` line does not print that reference, so compare
+`signature.key_ref` with the one the operator gave you:
+`jq -r .signature.key_ref manifest.json`.
 
 A download saved by an older release, one with no `freeze_revision`, does
 not verify: it left out signed values. It has not necessarily been altered,

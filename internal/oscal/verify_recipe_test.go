@@ -199,6 +199,11 @@ func TestVerifyExportScript_Refuses(t *testing.T) {
 			r.replace(`"signature": {`, `"Signature": {"digest": "`+real+`"},
   "signature": {`)
 		},
+		"members shadowed by Members": func(r *scriptRun) {
+			old, _ := r.editSSP()
+			r.replace(`"members": [`, `"Members": [{"filename": "ssp.json", "sha256": "`+old+`"}],
+  "members": [`)
+		},
 		"carriage return on a hash": func(r *scriptRun) {
 			old, _ := r.editSSP()
 			r.replace(newMember("ssp.json", "", []byte(editedSSP)).SHA256, old+`\r`)
