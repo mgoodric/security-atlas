@@ -53,10 +53,6 @@ export type FrameworkScopePatchResponse = {
   approval_invalidated: boolean;
 };
 
-// #2115: the platform's `{"error": "..."}` message, so a refusal (the
-// approval rule's "the submitter cannot approve their own scope", a frozen
-// revision) reaches the page as the platform words it, else the status line.
-// A 5xx always gets the status line (#2433).
 export async function listFrameworkScopes(
   bearer: string,
   filter: {

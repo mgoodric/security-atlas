@@ -6,7 +6,9 @@
 //   2. The admin follows the link, turns the setting on, and it is still on
 //      after a reload.
 //   3. The admin approves the scope; it shows "Self-approved".
-//   4. A grc_engineer sees no switch, and the platform refuses their write.
+//   4. A failed read shows the value as unknown; a save whose response is
+//      lost is read again.
+//   5. A grc_engineer sees no switch, and the platform refuses their write.
 //
 // The tenant, its two members, the control and the framework version are
 // the spec's own (fixtures/e2e/self-approval-setting.sql), reset each run.
@@ -210,6 +212,46 @@ test.describe("#3210 — the Allow self-approval switch", () => {
     await expect(row.getByTestId("framework-scope-self-approved")).toHaveText(
       "Self-approved",
     );
+  });
+
+  test("a failed read shows the value as unknown, not off", async ({
+    page,
+  }) => {
+    await signInAs(page, admin);
+    await page.route(`**/api/tenants/${TENANT}`, (route) =>
+      route.fulfill({ status: 500, json: { error: "boom" } }),
+    );
+    await page.goto("/settings");
+    const section = page.getByTestId("settings-tenant-self-approval");
+    await expect(
+      section.getByTestId("settings-tenant-self-approval-unknown"),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(section.getByRole("checkbox")).toHaveCount(0);
+  });
+
+  test("a save whose response is lost is re-read, so it never shows off while on", async ({
+    page,
+  }) => {
+    await platform(admin, "PATCH", `/v1/tenants/${TENANT}`, {
+      allow_self_approval: false,
+    });
+    await signInAs(page, admin);
+    // The platform stores the change; the browser gets a 500.
+    await page.route(`**/api/tenants/${TENANT}`, async (route) => {
+      if (route.request().method() !== "PATCH") return route.continue();
+      await route.fetch();
+      await route.fulfill({ status: 500, json: { error: "boom" } });
+    });
+    await page.goto("/settings");
+    const section = page.getByTestId("settings-tenant-self-approval");
+    const box = section.getByRole("checkbox", { name: "Allow self-approval" });
+    await expect(box).not.toBeChecked();
+    await box.click();
+    await section.getByTestId("settings-tenant-self-approval-save").click();
+    await expect(
+      section.getByTestId("settings-tenant-self-approval-error"),
+    ).toBeVisible();
+    await expect(box).toBeChecked();
   });
 
   test("a grc_engineer has no switch and the platform refuses the write", async ({

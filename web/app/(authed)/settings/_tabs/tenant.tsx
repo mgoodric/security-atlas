@@ -285,11 +285,9 @@ export function TenantSection() {
 // the upstream PATCH). Drives the existing `PATCH /v1/tenants/{id}` surface
 // (slice 608) — no new backend.
 //
-// READ-PATH NOTE (JUDGMENT — slice 613 decisions D1): `main` exposes no GET
-// that returns a single tenant's `bundle_gate_mode` to the web layer
-// (`/v1/me/tenants` is a JWT-claim directory of id/name/current only; the
-// admin tenants LIST omits the column). Adding one would be a backend change,
-// out of this web-only slice's scope. So the control pre-selects the
+// READ-PATH NOTE (JUDGMENT — slice 613 decisions D1): this control does not
+// read the stored `bundle_gate_mode`. It predates `GET /v1/tenants/{id}`
+// (#3210), which now returns it. So the control pre-selects the
 // documented default (`strict` — slice 608 D2, which is exactly what the gate
 // enforces for an unchanged tenant) and, after a successful PATCH, reflects
 // the authoritative value the PATCH response returns. The pending-vs-persisted
@@ -683,7 +681,7 @@ function VendorInitialReviewControl({
 }
 
 // #3210: Allow self-approval (ADR 0024). The value shown is always the
-// server's: an unread value disables the control rather than showing "off".
+// server's: an unread value is shown as unknown, never as "off".
 async function allowSelfApprovalRequest(
   id: string,
   init?: RequestInit,
@@ -719,6 +717,7 @@ function SelfApprovalControl({
   const current = useQuery({
     queryKey,
     queryFn: () => allowSelfApprovalRequest(tenantId),
+    staleTime: 0,
   });
   // null: the operator has not touched the box, so it shows the stored value.
   const [edited, setEdited] = useState<boolean | null>(null);
@@ -737,9 +736,17 @@ function SelfApprovalControl({
       // The approvals inbox lists own requests only while this is on.
       void invalidateApprovals(qc);
     },
+    // A failed save may still have been stored (a lost response), so drop
+    // the cached value and read it again.
+    onError: () => {
+      setEdited(null);
+      void invalidateApprovals(qc);
+      return qc.resetQueries({ queryKey });
+    },
   });
 
-  const known = current.data !== undefined;
+  // A failed refetch leaves the old value in the cache: that is not known.
+  const known = current.data !== undefined && !current.isError;
   const dirty = known && checked !== current.data;
 
   return (
@@ -758,12 +765,19 @@ function SelfApprovalControl({
       </div>
       {current.isLoading ? (
         <Skeleton className="h-8 w-48" />
+      ) : !known ? (
+        <p
+          className="text-sm text-muted-foreground"
+          data-testid="settings-tenant-self-approval-unknown"
+        >
+          Current value unknown. Reload the page to read it again.
+        </p>
       ) : (
         <div className="flex items-center gap-3">
           <label className="flex items-center gap-2 text-sm">
             <Checkbox
               checked={checked}
-              disabled={!known || mut.isPending}
+              disabled={mut.isPending}
               onCheckedChange={(v) => {
                 mut.reset();
                 setEdited(v === true);
