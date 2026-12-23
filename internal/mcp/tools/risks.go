@@ -120,17 +120,21 @@ func (t *ListRisksTool) Handle(ctx context.Context, args json.RawMessage) (any, 
 	if len(out) > limit {
 		out = out[:limit]
 	}
-	nameLinkedControls(ctx, t.client, out)
+	namesErr := nameLinkedControls(ctx, t.client, out)
 	capped := len(resp.Risks) > limit
 	if resp.Total != nil {
 		capped = *resp.Total > len(out)
 	}
-	return map[string]any{
+	result := map[string]any{
 		"risks":  out,
 		"count":  len(out),
 		"limit":  limit,
 		"capped": capped,
-	}, nil
+	}
+	if namesErr != nil {
+		result[ownIDsMissingKey] = ownIDsMissingNote
+	}
+	return result, nil
 }
 
 // riskRow mirrors the canonical /v1/risks wire shape (slices 019 + 067).
@@ -300,8 +304,11 @@ func (t *GetRiskTool) Handle(ctx context.Context, args json.RawMessage) (any, er
 		return nil, err
 	}
 	risks := []riskRow{resp.Risk}
-	nameLinkedControls(ctx, t.client, risks)
+	namesErr := nameLinkedControls(ctx, t.client, risks)
 	out := map[string]any{"risk": risks[0]}
+	if namesErr != nil {
+		out[ownIDsMissingKey] = ownIDsMissingNote
+	}
 	if len(resp.Residual) > 0 && string(resp.Residual) != "null" {
 		out["residual"] = resp.Residual
 	}

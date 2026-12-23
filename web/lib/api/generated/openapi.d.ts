@@ -2362,7 +2362,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/controls/names — id, title, SCF code, bundle id and the organisation's own control ID of every control version, superseded ones included (#3344) */
+        /** GET /v1/controls/names — id, title, SCF code, bundle id and the organisation's own control ID of every control version that has one, superseded ones included (#3344) */
         get: operations["get-v1-controls-names"];
         put?: never;
         post?: never;

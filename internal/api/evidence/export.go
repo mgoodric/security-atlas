@@ -88,7 +88,7 @@ type evidenceExportRow struct {
 	ID              uuid.UUID
 	EvidenceQueryID string // empty when null
 	ControlID       uuid.UUID
-	OrgControlID    string // the control\'s own ID, "" when it has none
+	OrgControlID    string // the control's own ID, "" when it has none
 	ScopeID         string // empty when null
 	ObservedAt      time.Time
 	IngestedAt      time.Time

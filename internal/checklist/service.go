@@ -270,11 +270,12 @@ func (s *Service) validateSection(ctx context.Context, draft string, controls []
 		}
 		in := inputByControl[owner]
 		items = append(items, Item{
-			ControlID:   owner.String(),
-			Task:        line,
-			Citations:   cites,
-			NoEvidence:  !in.HasEvidence,
-			ControlText: in.Title,
+			ControlID:    owner.String(),
+			Task:         line,
+			Citations:    cites,
+			NoEvidence:   !in.HasEvidence,
+			ControlText:  in.Title,
+			OrgControlID: in.OrgControlID,
 		})
 		perControlCount[owner]++
 	}

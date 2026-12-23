@@ -9,12 +9,14 @@ detection_tier_target: none
    Exports are read by other tools; appending keeps every existing column
    position, and `control_id` keeps its meaning.
 2. **`GET /v1/controls/names`** returns id, title, SCF id, bundle id and own
-   ID for every control version, superseded ones included. The screens that
+   ID for every control version that has an own ID, superseded ones included. The screens that
    hold only a control's record ID join against it. The existing controls
    list omits superseded versions, which exceptions, risks and audits still
    point at.
 3. **The add-by-ID box never picks for the user.** A UUID is used as is. Any
    other value is looked up; more than one match offers each as a choice.
+   An own ID written in UUID form is therefore read as a record ID, and cannot
+   be added by that ID. Accepted as an edge case.
 4. **Walkthroughs export as JSON and PDF only**, so there is no column to
    add. The own ID is read at export time and is not part of the content hash.
 5. **Stored text is not rewritten.** Board-pack findings stamp the own ID at

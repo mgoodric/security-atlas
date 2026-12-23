@@ -251,11 +251,11 @@ func writeOptIntRow(w *strings.Builder, label string, v *int) {
 	fmt.Fprintf(w, `<tr><td>%s</td><td>%s</td></tr>`, html.EscapeString(label), html.EscapeString(val))
 }
 
-// findingControl names a finding's control: its own ID, else the record
-// UUID (#3344).
+// findingControl names a finding's control: its own ID with the record UUID
+// beside it, since two controls can share an own ID; else the UUID (#3344).
 func findingControl(f Finding) string {
 	if f.OrgControlID != "" {
-		return f.OrgControlID
+		return f.OrgControlID + " (record " + f.ControlID + ")"
 	}
 	return f.ControlID
 }

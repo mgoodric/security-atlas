@@ -84,6 +84,9 @@ type Item struct {
 	Citations   []Citation `json:"citations"`
 	NoEvidence  bool       `json:"no_evidence"`
 	ControlText string     `json:"control_title,omitempty"`
+	// OrgControlID is the control's own ID, read when the item is rendered
+	// (#3344). It is not stored and is not part of the task text.
+	OrgControlID string `json:"org_control_id,omitempty"`
 }
 
 // Section is one role's slice of a generation: the role, its (persisted) id,

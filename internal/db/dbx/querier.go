@@ -2411,8 +2411,10 @@ type Querier interface {
 	// recorded in audit_period_frozen_controls and every replay reads that
 	// (#3066), never the live catalog.
 	ListControlIDsForPeriodHash(ctx context.Context, tenantID pgtype.UUID) ([]pgtype.UUID, error)
-	// #3344: GetControlName for every version the tenant holds, so a screen that
-	// has only a control id can name a superseded version too.
+	// #3344: GetControlName for every version the tenant holds that has an own ID,
+	// so a screen that has only a control id can name a superseded version too.
+	// Controls without one are left out: callers show those as before, and the
+	// response stays small for a tenant that uses no own IDs.
 	ListControlNames(ctx context.Context, tenantID pgtype.UUID) ([]ListControlNamesRow, error)
 	// Newest first. Includes superseded rows so callers see the supersession chain.
 	ListControlVersionsByBundle(ctx context.Context, arg ListControlVersionsByBundleParams) ([]ListControlVersionsByBundleRow, error)

@@ -54,7 +54,7 @@ type exceptionsExportSource interface {
 type exceptionExportRow struct {
 	ID                   uuid.UUID
 	ControlID            uuid.UUID
-	OrgControlID         string // the control\'s own ID, "" when it has none
+	OrgControlID         string // the control's own ID, "" when it has none
 	Status               string
 	Justification        string
 	CompensatingControls string // joined "|"

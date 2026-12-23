@@ -73,7 +73,7 @@ type sampleExportRow struct {
 	PopulationID       uuid.UUID
 	AuditPeriodID      string // empty when populations.audit_period_id is NULL
 	ControlID          uuid.UUID
-	OrgControlID       string // the control\'s own ID, "" when it has none
+	OrgControlID       string // the control's own ID, "" when it has none
 	N                  int32
 	Seed               string
 	CreatedBy          string

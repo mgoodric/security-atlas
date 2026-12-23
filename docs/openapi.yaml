@@ -2911,7 +2911,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/controls/names:
     get:
-      summary: GET /v1/controls/names — id, title, SCF code, bundle id and the organisation's own control ID of every control version, superseded ones included (#3344)
+      summary: GET /v1/controls/names — id, title, SCF code, bundle id and the organisation's own control ID of every control version that has one, superseded ones included (#3344)
       tags: [controls]
       operationId: get-v1-controls-names
       security:

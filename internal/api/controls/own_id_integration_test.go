@@ -169,7 +169,7 @@ func TestControlOwnID_ListSortSearchAndExports(t *testing.T) {
 }
 
 // #3344: the names read covers superseded versions, which the list leaves
-// out, and stays inside the tenant.
+// out, omits controls with no own ID, and stays inside the tenant.
 func TestControlNames_IncludesSupersededVersions(t *testing.T) {
 	t.Parallel()
 	admin := dbtest.NewMigratePool(t)
@@ -184,6 +184,10 @@ func TestControlNames_IncludesSupersededVersions(t *testing.T) {
 	if _, err := admin.Exec(ctx, `UPDATE controls SET superseded_by = $2, external_refs = $3::jsonb WHERE id = $1`,
 		old, current, `[{"system":"organisation","kind":"reference","id":"ACME-OLD"}]`); err != nil {
 		t.Fatalf("supersede: %v", err)
+	}
+	if _, err := admin.Exec(ctx, `UPDATE controls SET external_refs = $2::jsonb WHERE id = $1`,
+		foreign, `[{"system":"organisation","kind":"reference","id":"ACME-FOREIGN"}]`); err != nil {
+		t.Fatalf("foreign own id: %v", err)
 	}
 
 	rec := httptest.NewRecorder()
@@ -205,7 +209,7 @@ func TestControlNames_IncludesSupersededVersions(t *testing.T) {
 	for _, c := range body.Controls {
 		got[c.ID] = c.OrgControlID
 	}
-	if len(got) != 2 || got[old.String()] != "ACME-OLD" || got[current.String()] != "" {
+	if _, listed := got[current.String()]; listed || len(got) != 1 || got[old.String()] != "ACME-OLD" {
 		t.Errorf("names = %v", got)
 	}
 	if _, leaked := got[foreign.String()]; leaked {

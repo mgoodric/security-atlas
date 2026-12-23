@@ -36,5 +36,5 @@ export function useOwnControlNames() {
       (id && byId.get(id)?.org_control_id) || null,
     [byId],
   );
-  return { ownLabel, ownId, names: q.data?.controls };
+  return { ownLabel, ownId };
 }

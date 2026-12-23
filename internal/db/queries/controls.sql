@@ -77,11 +77,13 @@ FROM controls
 WHERE tenant_id = $1 AND id = $2;
 
 -- name: ListControlNames :many
--- #3344: GetControlName for every version the tenant holds, so a screen that
--- has only a control id can name a superseded version too.
+-- #3344: GetControlName for every version the tenant holds that has an own ID,
+-- so a screen that has only a control id can name a superseded version too.
+-- Controls without one are left out: callers show those as before, and the
+-- response stays small for a tenant that uses no own IDs.
 SELECT id, title, scf_id, bundle_id, control_own_id(external_refs) AS org_control_id
 FROM controls
-WHERE tenant_id = $1
+WHERE tenant_id = $1 AND control_own_id(external_refs) <> ''
 ORDER BY bundle_id, id;
 
 -- name: TenantHasOwnControlID :one
