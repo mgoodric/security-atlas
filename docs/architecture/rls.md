@@ -138,6 +138,18 @@ CREATE POLICY tenant_or_catalog ON frameworks
     USING (tenant_id IS NULL OR current_tenant_matches(tenant_id));
 ```
 
+`framework_requirements` follows the same visibility rule (#3218): a
+requirement carries its framework version's `tenant_id`, and a trigger
+refuses one that differs. It uses four policies rather than
+`tenant_or_catalog`, so that no write policy admits a catalog row:
+`tenant_read` is `tenant_id IS NULL OR current_tenant_matches(tenant_id)`,
+and the write policies are own-tenant only.
+
+A `tenant_or_catalog` USING clause also serves as WITH CHECK and as the
+DELETE filter. On `frameworks` and `framework_versions` a RESTRICTIVE
+`own_tenant_delete` policy limits `atlas_app` deletes to its own rows,
+and its UPDATE grant covers only `latest_version_id` and `status`.
+
 The audit script considers this a valid pattern — the table has a
 `tenant_id` column and at least one policy, which is all it requires.
 The catalog semantics are enforced by the policy shape itself.

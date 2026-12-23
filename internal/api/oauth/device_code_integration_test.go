@@ -54,7 +54,8 @@ func TestIntegrationDeviceFlow_EndToEnd(t *testing.T) {
 	tokenEP.AttachDeviceCodeStore(devCodes)
 
 	deviceAuthEP := oauth.NewDeviceAuthorizationEndpoint(clients, devCodes, oauth.DeviceAuthorizationConfig{
-		Issuer: testIssuer,
+		Issuer:    testIssuer,
+		PublicURL: "http://app.example.test/",
 	})
 
 	h := oauth.New(ks, oauth.Config{Issuer: testIssuer})
@@ -90,6 +91,12 @@ func TestIntegrationDeviceFlow_EndToEnd(t *testing.T) {
 	}
 	if auth.Interval != oauth.DevicePollInterval {
 		t.Errorf("interval = %d, want %d", auth.Interval, oauth.DevicePollInterval)
+	}
+
+	// #3232: the link is built from the public URL, not the issuer.
+	wantLink := "http://app.example.test/oauth/device?user_code=" + auth.UserCode
+	if auth.VerificationURIComplete != wantLink {
+		t.Errorf("verification_uri_complete = %q, want %q", auth.VerificationURIComplete, wantLink)
 	}
 
 	// Step 2: poll while pending.

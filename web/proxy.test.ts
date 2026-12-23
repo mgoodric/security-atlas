@@ -152,6 +152,38 @@ describe("proxy (Next.js 16 request interceptor)", () => {
     }
   });
 
+  // ---- #3232: device-login round trip ----
+  test("from= keeps the query, and only from= is on the login URL", () => {
+    const res = proxy(
+      makeRequest({
+        pathname: "/oauth/device",
+        search: "?user_code=ABCD-EFGH",
+      }),
+    );
+    expect(res.kind).toBe("redirect");
+    if (res.kind === "redirect") {
+      expect(res.url.searchParams.get("from")).toBe(
+        "/oauth/device?user_code=ABCD-EFGH",
+      );
+      expect([...res.url.searchParams.keys()]).toEqual(["from"]);
+    }
+  });
+
+  test.each(["approve", "deny"])(
+    "lets the device %s route answer for itself",
+    (action) => {
+      const res = proxy(
+        makeRequest({ pathname: `/api/oauth/device/${action}` }),
+      );
+      expect(res.kind).toBe("next");
+    },
+  );
+
+  test("does NOT exempt other /api/oauth paths", () => {
+    const res = proxy(makeRequest({ pathname: "/api/oauth/device/other" }));
+    expect(res.kind).toBe("redirect");
+  });
+
   // ---- Regression: the existing /login + /_next exemptions still work ----
   test("/login is exempt (existing exemption preserved)", () => {
     const res = proxy(makeRequest({ pathname: "/login" }));

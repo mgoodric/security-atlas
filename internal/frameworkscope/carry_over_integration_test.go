@@ -47,6 +47,14 @@ type carryFixture struct {
 
 func seedCarryFixture(t *testing.T, admin *pgxpool.Pool) carryFixture {
 	t.Helper()
+	return seedCarryFixtureOwnedFrom(t, admin, nil)
+}
+
+// seedCarryFixtureOwnedFrom is seedCarryFixture with version N owned by the
+// tenant fromOwner (nil = catalog). A version with requirements cannot be
+// re-tenanted afterwards (#3218).
+func seedCarryFixtureOwnedFrom(t *testing.T, admin *pgxpool.Pool, fromOwner any) carryFixture {
+	t.Helper()
 	ctx := context.Background()
 	exec := func(what, sql string, args ...any) {
 		t.Helper()
@@ -64,7 +72,7 @@ func seedCarryFixture(t *testing.T, admin *pgxpool.Pool) carryFixture {
 	exec("framework", `INSERT INTO frameworks (id, tenant_id, slug, name, issuer)
 		VALUES ($1, NULL, $2, 'Carry-over test framework (#1793)', 'tester')`, fwID, "carry-1793-"+uuid.NewString()[:8])
 	exec("version N", `INSERT INTO framework_versions (id, tenant_id, framework_id, version, status)
-		VALUES ($1, NULL, $2, '2017', 'legacy')`, f.FromVersionID, fwID)
+		VALUES ($1, $2, $3, '2017', 'legacy')`, f.FromVersionID, fromOwner, fwID)
 	exec("version N+1", `INSERT INTO framework_versions (id, tenant_id, framework_id, version, status)
 		VALUES ($1, NULL, $2, '2022', 'current')`, f.ToVersionID, fwID)
 	t.Cleanup(func() {
@@ -85,8 +93,8 @@ func seedCarryFixture(t *testing.T, admin *pgxpool.Pool) carryFixture {
 
 	addReq := func(version uuid.UUID, into map[string]uuid.UUID, code string) {
 		id := uuid.New()
-		exec("requirement", `INSERT INTO framework_requirements (id, framework_version_id, code, title, body)
-			VALUES ($1, $2, $3, $4, '')`, id, version, code, "requirement "+code)
+		exec("requirement", `INSERT INTO framework_requirements (id, tenant_id, framework_version_id, code, title, body)
+			SELECT $1, tenant_id, id, $3, $4, '' FROM framework_versions WHERE id = $2`, id, version, code, "requirement "+code)
 		into[code] = id
 	}
 	for _, code := range []string{"C-01", "C-02", "C-03", "C-04"} {

@@ -155,6 +155,13 @@ curl -fsS -X POST http://localhost:8080/auth/local/login \
 - The all-zeros tenant id is never accepted. Wrong passwords and unknown
   emails both answer `401 invalid credentials`.
 
+### Signing the CLI in
+
+`atlas-cli login` prints a link to the web app's approval page. The link is
+`http://localhost:3000/...` by default; set `ATLAS_PUBLIC_BASE_URL` in `.env`
+when you browse from another machine or through a TLS proxy. See the
+[CLI guide](../docs-site/docs/cli.md#login) for how to get the client ID.
+
 ### Bootstrap credential — rotate it
 
 `ATLAS_BOOTSTRAP_TOKEN` is a pre-shared admin token the one-shot
