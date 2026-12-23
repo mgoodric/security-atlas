@@ -76,6 +76,9 @@ type activeControlWire struct {
 	SCFID          string `json:"scf_id"`
 	LifecycleState string `json:"lifecycle_state"`
 	BundleID       string `json:"bundle_id"`
+	// OrgControlID is the organisation's own control ID (#3216), from the
+	// SQL function control_own_id. Omitted when the control has none.
+	OrgControlID string `json:"org_control_id,omitempty"`
 }
 
 type listResp struct {
@@ -117,6 +120,7 @@ func (h *ListHandler) List(w http.ResponseWriter, r *http.Request) {
 			SCFID:          c.SCFID,
 			LifecycleState: c.LifecycleState,
 			BundleID:       c.BundleID,
+			OrgControlID:   c.OrgControlID,
 		}
 	}
 	httpresp.WriteJSON(w, http.StatusOK, listResp{Controls: out, Count: len(out)})
@@ -310,6 +314,7 @@ func controlWithStateWireFrom(row dbx.ListActiveControlsWithStateRow) controlWit
 			SCFID:          scfCode,
 			LifecycleState: string(row.LifecycleState),
 			BundleID:       row.BundleID,
+			OrgControlID:   row.OrgControlID,
 		},
 		Frameworks:    []string{},
 		AnchorFit:     row.AnchorFit,

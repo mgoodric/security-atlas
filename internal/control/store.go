@@ -637,6 +637,8 @@ type ActiveControl struct {
 	SCFID          string
 	LifecycleState string
 	BundleID       string
+	// OrgControlID is the organisation's own control ID (#3216), or "".
+	OrgControlID string
 }
 
 // List returns every active (non-superseded) control for the active tenant.
@@ -662,6 +664,7 @@ func (s *Store) List(ctx context.Context) ([]ActiveControl, error) {
 				SCFID:          scfCode,
 				LifecycleState: string(r.LifecycleState),
 				BundleID:       r.BundleID,
+				OrgControlID:   r.OrgControlID,
 			})
 		}
 		return nil

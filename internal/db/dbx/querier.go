@@ -1976,6 +1976,10 @@ type Querier interface {
 	// RLS posture: `WHERE c.tenant_id = sqlc.arg(tenant_id)` is
 	// belt-and-suspenders alongside the GUC-driven RLS on `controls` and
 	// `control_evaluations` (invariant #6).
+	//
+	// #3216: sort_key 'scf_id' sorts by the ID the list shows, the
+	// organisation's own control ID when there is one and the SCF code
+	// otherwise. The key keeps its name so saved URLs and views still work.
 	// #2128: the person-owner "assign owner" writes (slice 468).
 	// #2131: the owner's name, read by the owner sort only.
 	ListActiveControlsWithState(ctx context.Context, arg ListActiveControlsWithStateParams) ([]ListActiveControlsWithStateRow, error)

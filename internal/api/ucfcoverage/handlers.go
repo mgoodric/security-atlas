@@ -378,6 +378,7 @@ type controlWire struct {
 	Version            int32  `json:"version"`
 	SCFID              string `json:"scf_id,omitempty"`
 	SCFAnchorID        string `json:"scf_anchor_id,omitempty"`
+	OrgControlID       string `json:"org_control_id,omitempty"`
 	Title              string `json:"title"`
 	ControlFamily      string `json:"control_family"`
 	ImplementationType string `json:"implementation_type"`

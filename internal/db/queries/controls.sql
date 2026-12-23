@@ -51,7 +51,8 @@ SELECT id, tenant_id, bundle_id, version, superseded_by, scf_id, scf_anchor_id,
        evidence_queries, manual_evidence_schema, linked_policy_ids,
        freshness_class, bundle_manifest_yaml, bundle_manifest_hash,
        bundle_uploaded_at, bundle_uploaded_by, created_at, updated_at,
-       external_refs, anchor_fit, anchor_fit_note
+       external_refs, anchor_fit, anchor_fit_note,
+       control_own_id(external_refs) AS org_control_id
 FROM controls
 WHERE tenant_id = $1 AND id = $2;
 
@@ -67,7 +68,8 @@ ORDER BY version DESC;
 -- Every active (non-superseded) control for the active tenant.
 SELECT id, tenant_id, bundle_id, version, scf_id, scf_anchor_id, title,
        control_family, implementation_type, owner_role, lifecycle_state,
-       applicability_expr, freshness_class, bundle_manifest_hash, created_at
+       applicability_expr, freshness_class, bundle_manifest_hash, created_at,
+       control_own_id(external_refs) AS org_control_id
 FROM controls
 WHERE tenant_id = $1 AND superseded_by IS NULL
 ORDER BY bundle_id ASC;
@@ -128,7 +130,8 @@ ORDER BY bundle_id ASC;
 SELECT id, bundle_id, version, scf_id, scf_anchor_id, title,
        control_family, implementation_type, owner_role, lifecycle_state,
        applicability_expr, freshness_class, bundle_manifest_hash,
-       created_at, updated_at, anchor_fit, anchor_fit_note
+       created_at, updated_at, anchor_fit, anchor_fit_note,
+       control_own_id(external_refs) AS org_control_id
 FROM controls
 WHERE tenant_id = $1 AND superseded_by IS NULL
 ORDER BY bundle_id ASC, version DESC
@@ -188,7 +191,8 @@ LIMIT $2;
 SELECT id, bundle_id, version, scf_id, scf_anchor_id, title,
        control_family, implementation_type, owner_role, lifecycle_state,
        applicability_expr, freshness_class, bundle_manifest_hash,
-       created_at, updated_at, superseded_by
+       created_at, updated_at, superseded_by,
+       control_own_id(external_refs) AS org_control_id
 FROM controls
 WHERE tenant_id = $1
 ORDER BY bundle_id ASC, version DESC
@@ -457,6 +461,10 @@ ORDER BY c.tenant_id, c.bundle_id, c.id;
 -- RLS posture: `WHERE c.tenant_id = sqlc.arg(tenant_id)` is
 -- belt-and-suspenders alongside the GUC-driven RLS on `controls` and
 -- `control_evaluations` (invariant #6).
+--
+-- #3216: sort_key 'scf_id' sorts by the ID the list shows, the
+-- organisation's own control ID when there is one and the SCF code
+-- otherwise. The key keeps its name so saved URLs and views still work.
 WITH RECURSIVE eval_cells AS (
     -- #2765: the distinct non-NULL scope cells each active control has
     -- evaluations for, found by a skip scan on
@@ -597,6 +605,7 @@ anchor_frameworks AS (
 SELECT
     c.id, c.bundle_id, c.scf_id, c.scf_anchor_id, c.title, c.control_family,
     c.lifecycle_state, c.anchor_fit, c.anchor_fit_note,
+    control_own_id(c.external_refs)   AS org_control_id,
     wpc.result                        AS state_result,
     wpc.freshness_status              AS state_freshness_status,
     wpc.last_observed_at::timestamptz AS state_last_observed_at,
@@ -644,8 +653,8 @@ ORDER BY
     -- default: failing first, then the stalest evidence.
     CASE WHEN sqlc.arg(sort_key)::text = 'default' THEN COALESCE(wpc.result_rank, 0) END DESC,
     CASE WHEN sqlc.arg(sort_key)::text = 'default' THEN wpc.last_observed_at END ASC NULLS FIRST,
-    CASE WHEN sqlc.arg(sort_key)::text = 'scf_id' AND NOT sqlc.arg(sort_desc)::bool THEN c.scf_id COLLATE "C" END ASC NULLS LAST,
-    CASE WHEN sqlc.arg(sort_key)::text = 'scf_id' AND sqlc.arg(sort_desc)::bool THEN c.scf_id COLLATE "C" END DESC NULLS LAST,
+    CASE WHEN sqlc.arg(sort_key)::text = 'scf_id' AND NOT sqlc.arg(sort_desc)::bool THEN lower(COALESCE(NULLIF(control_own_id(c.external_refs), ''), c.scf_id)) COLLATE "C" END ASC NULLS LAST,
+    CASE WHEN sqlc.arg(sort_key)::text = 'scf_id' AND sqlc.arg(sort_desc)::bool THEN lower(COALESCE(NULLIF(control_own_id(c.external_refs), ''), c.scf_id)) COLLATE "C" END DESC NULLS LAST,
     CASE WHEN sqlc.arg(sort_key)::text = 'name' AND NOT sqlc.arg(sort_desc)::bool THEN lower(c.title) COLLATE "C" END ASC,
     CASE WHEN sqlc.arg(sort_key)::text = 'name' AND sqlc.arg(sort_desc)::bool THEN lower(c.title) COLLATE "C" END DESC,
     CASE WHEN sqlc.arg(sort_key)::text = 'family' AND NOT sqlc.arg(sort_desc)::bool THEN lower(c.control_family) COLLATE "C" END ASC,

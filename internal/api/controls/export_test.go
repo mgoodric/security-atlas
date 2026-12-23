@@ -203,6 +203,7 @@ func TestSlice137_ControlsExportHeader_StableOrder(t *testing.T) {
 		"anchor_fit",
 		"anchor_fit_note",
 		"demo",
+		"org_control_id",
 	}
 	got := controlsExportHeader()
 	if len(got) != len(want) {

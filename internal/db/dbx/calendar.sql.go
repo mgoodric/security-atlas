@@ -65,8 +65,8 @@ FROM (
         e.id::text                                                    AS event_id,
         'exception'::text                                             AS event_type,
         ('Exception on ' || CASE
-            WHEN COALESCE(NULLIF(c.scf_id, ''), a.scf_id) IS NOT NULL
-                THEN COALESCE(NULLIF(c.scf_id, ''), a.scf_id) || ' — ' || c.title
+            WHEN COALESCE(NULLIF(control_own_id(c.external_refs), ''), NULLIF(c.scf_id, ''), a.scf_id) IS NOT NULL
+                THEN COALESCE(NULLIF(control_own_id(c.external_refs), ''), NULLIF(c.scf_id, ''), a.scf_id) || ' — ' || c.title
             ELSE c.title
         END)::text                                                    AS title,
         e.expires_at::timestamptz                                     AS starts_at,
