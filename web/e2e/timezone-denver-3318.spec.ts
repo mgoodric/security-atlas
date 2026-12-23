@@ -25,4 +25,11 @@ calendarDaySpec("America/Denver", [
     startsAt: "2027-04-01T03:00:00Z",
     day: "2027-03-31",
   },
+  // A type this version does not know is shown as a UTC calendar day.
+  {
+    id: "unknown-type",
+    type: "not_a_known_type",
+    startsAt: "2027-03-10T00:00:00Z",
+    day: "2027-03-10",
+  },
 ]);
