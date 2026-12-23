@@ -30,18 +30,21 @@ func savedSignInPath() (path string, ok bool) {
 	return filepath.Join(home, loginCredentialsDir, loginCredentialsFile), true
 }
 
-// signInAgain is the command that replaces a saved sign-in.
+// signInAgain is the command that replaces a saved sign-in. Only the
+// issuer's origin is printed: the URL as typed can hold a password.
 func signInAgain(issuer string) string {
-	if issuer == "" {
-		issuer = "<issuer URL>"
+	origin, ok := cmdhttp.Origin(issuer)
+	if !ok {
+		origin = "<issuer URL>"
 	}
-	return fmt.Sprintf("`security-atlas-cli login --issuer %s --client-id <client id>`", issuer)
+	return fmt.Sprintf("`security-atlas-cli login --issuer %s --client-id <client id>`", origin)
 }
 
 // savedSignInToken returns the saved access token for a request to
 // targetURL, or "" when nothing is saved. A saved sign-in that cannot be
 // used is an error. No error carries any of the file's token. When it returns
-// a token it says whose it is, and pins every later request to the issuer.
+// a token it pins every later request to the issuer, and the first one that
+// is really sent says whose it is.
 func savedSignInToken(targetURL string) (string, error) {
 	path, ok := savedSignInPath()
 	if !ok {
@@ -89,12 +92,17 @@ func savedSignInToken(targetURL string) (string, error) {
 		shown, elsewhere := target, ", or sign in there with "+signInAgain(target)
 		if !ok {
 			shown, elsewhere = fmt.Sprintf("%q", targetURL), ""
+			// Unparsed, so a password in it cannot be cut out.
+			if strings.Contains(targetURL, "@") {
+				shown = "that endpoint"
+			}
 		}
 		return "", fmt.Errorf("saved sign-in is for %s and is not sent to %s: point --endpoint or --http-endpoint at %s, pass --token%s",
 			issuer, shown, issuer, elsewhere)
 	}
 	cmdhttp.PinOrigin(issuer)
-	_, _ = fmt.Fprintf(noticeOut, "using the saved sign-in: %s\n", signInIdentity(saved.AccessToken, saved.Issuer))
+	notice := fmt.Sprintf("using the saved sign-in: %s\n", signInIdentity(saved.AccessToken, saved.Issuer))
+	cmdhttp.OnFirstSend(func() { _, _ = io.WriteString(noticeOut, notice) })
 	return saved.AccessToken, nil
 }
 
@@ -103,7 +111,8 @@ func savedSignInToken(targetURL string) (string, error) {
 var noticeOut io.Writer = os.Stderr
 
 // signInIdentity is who token signs in as. The claims are read unverified,
-// for display only; the server is what checks the token.
+// for display only; the server is what checks the token. Of the issuer only
+// the origin is shown.
 func signInIdentity(token, issuer string) string {
 	var claims struct {
 		Subject string `json:"sub"`
@@ -121,7 +130,11 @@ func signInIdentity(token, issuer string) string {
 		// %q keeps a claim from writing control characters to the terminal.
 		return fmt.Sprintf("%q", claim)
 	}
-	return fmt.Sprintf("user %s, tenant %s, issuer %s", quoted(claims.Subject), quoted(claims.Tenant), issuer)
+	origin, ok := cmdhttp.Origin(issuer)
+	if !ok {
+		origin = "unknown"
+	}
+	return fmt.Sprintf("user %s, tenant %s, issuer %s", quoted(claims.Subject), quoted(claims.Tenant), origin)
 }
 
 // writeSavedSignIn replaces path with body, readable by its owner only. It
