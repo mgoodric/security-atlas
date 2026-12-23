@@ -19,6 +19,8 @@ an account in their tenant. Before this they could only suspend it. The
 last-super-admin refusal means another active super admin exists to grant it
 again.
 
+Ending the grant makes this an ordinary account, so a tenant admin can then issue a reset link for it, as for any local member. Before granting super admin again, have the person change their password.
+
 ## D2: restore guard for disabled accounts that hold a grant
 
 `POST /v1/admin/users/assign` requires `super_admin` to re-enable an account
@@ -38,7 +40,8 @@ checkbox. A removal that ends a grant answers 200 with
 Re-adding reports `restored` (D2), `held_no_sign_in` when the account holds a
 grant but still cannot sign in, or `not_restored`. The latter is read from
 `super_admin_audit_log`: the account's latest grant event is a revoke caused by
-a membership removal.
+a membership removal. It is not reported while another of the person's accounts
+holds a grant.
 
 An admin API key has no user id for that log to name, so it gets 403 when
 removing a grant holder.

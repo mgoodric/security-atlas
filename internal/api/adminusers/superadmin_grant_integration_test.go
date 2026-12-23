@@ -237,6 +237,42 @@ func TestRemoveMembership_CrossTenantEndsGrant_3288(t *testing.T) {
 	}
 }
 
+// The person still holds a grant on another account, so a re-add must not say
+// their grant did not come back.
+func TestAssign_NoNoticeWhileAnotherAccountHoldsAGrant_3288(t *testing.T) {
+	skipIfNoAdminPool(t)
+	isolateSuperAdmins(t)
+	tenant := seedTenant478(t, "test-3288-sib")
+	other := seedTenant478(t, "test-3288-sib-other")
+	admin := member3288(t, tenant, "admin")
+	subject := uuid.NewString()
+	target := seedUser478(t, tenant, "t-"+subject+"@example.com", "T", "urn:test", subject)
+	sib := seedUser478(t, other, "s-"+subject+"@example.com", "S", "urn:test", subject)
+	seedSuperAdmin(t, target)
+	seedSuperAdmin(t, sib)
+	h := newTenantAdminRouter478(t, tenant, admin)
+	// The cross-tenant path reads the grant on its own transaction.
+	root := member3288(t, other, "admin")
+	seedSuperAdmin(t, root)
+
+	for name, readd := range map[string]http.Handler{
+		"within tenant": h,
+		"cross tenant":  newRouter478(t, other, root, true),
+	} {
+		rr := doJSON(t, h, http.MethodPost, "/v1/admin/users/revoke", revokeBody(target, tenant, true))
+		if rr.Code >= http.StatusMultipleChoices {
+			t.Fatalf("%s: remove = %d %s", name, rr.Code, rr.Body)
+		}
+		rr = doJSON(t, readd, http.MethodPost, "/v1/admin/users/assign", assignBody3288(target, tenant))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%s: restore = %d %s, want 200", name, rr.Code, rr.Body)
+		}
+		if got := grantOutcome3288(t, rr.Body.Bytes()); got != "" {
+			t.Errorf("%s: restore outcome = %q, want none", name, got)
+		}
+	}
+}
+
 // An admin API key has no user id for the platform audit log to name.
 func TestRemoveMembership_GrantHolderByAPIKeyRefused_3288(t *testing.T) {
 	skipIfNoAdminPool(t)

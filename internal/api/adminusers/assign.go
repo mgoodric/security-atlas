@@ -83,6 +83,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/audit/unifiedlog"
 	"github.com/mgoodric/security-atlas/internal/auth/jwtmw"
 	"github.com/mgoodric/security-atlas/internal/auth/localpassword"
+	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
 	"github.com/mgoodric/security-atlas/internal/auth/users"
 	"github.com/mgoodric/security-atlas/internal/authz"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
@@ -574,7 +575,25 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 					return AssignResponse{}, eerr
 				}
 				if ended {
-					grantOutcome = grantNotRestored
+					// A grant on another of the person's accounts means
+					// nothing is missing. Only a BYPASSRLS read sees it.
+					var q superadmin.RowQuerier = tx
+					if !useAuthPool {
+						q = nil
+						if h.authPool != nil {
+							q = h.authPool
+						}
+					}
+					elsewhere := false
+					if q != nil {
+						elsewhere, eerr = superadmin.HasGrantAnyStatusOn(ctx, q, destUserID)
+						if eerr != nil {
+							return AssignResponse{}, eerr
+						}
+					}
+					if !elsewhere {
+						grantOutcome = grantNotRestored
+					}
 				}
 			}
 		}

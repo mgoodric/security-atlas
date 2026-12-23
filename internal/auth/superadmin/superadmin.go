@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -110,8 +111,19 @@ func (c *DBChecker) HasGrantAnyStatus(ctx context.Context, userID uuid.UUID) (bo
 	if c == nil || c.pool == nil {
 		return false, ErrNoPool
 	}
+	return HasGrantAnyStatusOn(ctx, c.pool, userID)
+}
+
+// RowQuerier is a pool or a transaction.
+type RowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// HasGrantAnyStatusOn is HasGrantAnyStatus on a connection the caller already
+// holds. q must bypass RLS, or sibling rows in other tenants are not seen.
+func HasGrantAnyStatusOn(ctx context.Context, q RowQuerier, userID uuid.UUID) (bool, error) {
 	var ok bool
-	if err := c.pool.QueryRow(ctx, hasAnyGrantSQL, userID).Scan(&ok); err != nil {
+	if err := q.QueryRow(ctx, hasAnyGrantSQL, userID).Scan(&ok); err != nil {
 		return false, fmt.Errorf("superadmin: query: %w", err)
 	}
 	return ok, nil
