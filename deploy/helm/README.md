@@ -106,7 +106,7 @@ The Secret must carry these keys:
 | Key                                           | Used by            | Notes                                                                      |
 | --------------------------------------------- | ------------------ | -------------------------------------------------------------------------- |
 | `DATABASE_URL_APP`                            | atlas              | RLS-enforced app-role DSN.                                                 |
-| `DATABASE_URL_MIGRATE`                        | atlas, migrate Job | BYPASSRLS atlas_migrate DSN.                                               |
+| `DATABASE_URL_MIGRATE`                        | atlas, migrate Job | BYPASSRLS atlas_migrate DSN. atlas gets it as `DATABASE_URL`.              |
 | `ATLAS_APP_PASSWORD`                          | migrate Job        | Sets the atlas_app role password.                                          |
 | `BEARER_HASH_KEY`                             | atlas              | HMAC key for `api_keys.token_hash`. `openssl rand -hex 32`.                |
 | `ATLAS_BOOTSTRAP_TOKEN`                       | atlas, migrate Job | Pre-shared admin token for control-bundle upload. Rotate after first boot. |
@@ -225,6 +225,47 @@ helm install security-atlas ./deploy/helm \
   -f my-private-overrides.yaml
 ```
 
+## Database connections and replicas
+
+The atlas server gets two DSNs: `DATABASE_URL_APP` (RLS-enforced) and
+`DATABASE_URL` (the `atlas_migrate` role, from the Secret's
+`DATABASE_URL_MIGRATE`). An `atlas.extraEnv` entry named `DATABASE_URL`
+replaces the chart's.
+
+### Replicas
+
+Any number of atlas replicas may run. Every replica runs every scheduled job,
+and the jobs are safe to run at once: notices and digests are sent once. Two
+things are repeated per replica: each metrics sweep (every 15 minutes) writes
+one observation per metric per replica, and each hourly control re-evaluation
+writes its evaluation rows once per replica.
+
+The in-process backup is off (`ATLAS_BACKUP_ENABLED: "false"`). If you turn it
+on, every replica takes its own backup and runs its own restore check.
+
+### Connections
+
+Each replica opens a separate pool per user of a DSN. A pool opens connections
+only as it needs them, up to `max(4, CPUs on the node)` each.
+
+| Pools per replica          | Role            | When                               |
+| -------------------------- | --------------- | ---------------------------------- |
+| 1                          | `atlas_app`     | always                             |
+| 11                         | `atlas_migrate` | always                             |
+| 1                          | `atlas_migrate` | an email, Slack or webhook channel |
+| 1                          | `atlas_migrate` | `ATLAS_ISSUER_URL` is set          |
+| 1 (+ 2 direct per restore) | `atlas_migrate` | backups turned on                  |
+
+So the ceiling per replica is 12 to 15 pools times `max(4, node CPUs)`: 48
+connections for the default 12 pools on a node with 4 CPUs or fewer, 192 on a
+16-CPU node. Actual use is far lower when idle. A rolling update runs extra
+pods for a while, so leave room for one more replica than you set.
+
+To cap a pool, add `pool_max_conns=N` to the DSN. Do it with `atlas.extraEnv`
+entries for `DATABASE_URL` and `DATABASE_URL_APP` (from your own Secret keys),
+not in the chart Secret: the migration Job passes `DATABASE_URL_MIGRATE` to
+`psql`, which rejects that parameter.
+
 ## Upgrades
 
 `helm upgrade` re-runs the migration Job as a `pre-upgrade` hook. The
@@ -232,6 +273,20 @@ helm install security-atlas ./deploy/helm \
 basename and skips it on re-run, so the Job applies **only** new
 migrations — idempotently. Pin `image.tag` to the platform release you are
 upgrading to.
+
+### The server now gets `DATABASE_URL`
+
+Earlier chart versions did not set it, so everything on the `atlas_migrate`
+pool was off. The [install guide](../../docs-site/docs/install.md#upgrading-a-helm-install)
+lists what turns on. Before you upgrade:
+
+- **Use an atlas image newer than 2.1.0.** Images 1.18.0 to 2.1.0 ignore
+  `ATLAS_BACKUP_ENABLED`, so with `DATABASE_URL` set they start backing up
+  into the pod.
+- **If you already set `DATABASE_URL` yourself** (in `atlas.extraEnv`, or as a
+  key in your own Secret), backups are running today and this turns them off.
+  To keep them, add `ATLAS_BACKUP_ENABLED=true` to `atlas.extraEnv`, and give
+  them a mounted volume or the `s3` target.
 
 ## Testing the chart
 

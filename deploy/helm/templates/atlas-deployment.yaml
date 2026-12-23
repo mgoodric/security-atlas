@@ -57,8 +57,24 @@ spec:
                 name: {{ include "security-atlas.configMapName" . }}
             - secretRef:
                 name: {{ include "security-atlas.secretName" . }}
-          {{- if or .Values.oidc.secretKey.existingSecret .Values.atlas.extraEnv }}
+          {{- /*
+          #3289: the atlas_migrate (BYPASSRLS) pool. A name may appear only
+          once in env (the API refuses the upgrade otherwise), so an
+          extraEnv DATABASE_URL replaces this entry.
+          */}}
+          {{- $setDatabaseURL := true }}
+          {{- range .Values.atlas.extraEnv }}
+          {{- if eq .name "DATABASE_URL" }}{{- $setDatabaseURL = false }}{{- end }}
+          {{- end }}
+          {{- if or $setDatabaseURL .Values.oidc.secretKey.existingSecret .Values.atlas.extraEnv }}
           env:
+            {{- if $setDatabaseURL }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "security-atlas.secretName" . }}
+                  key: DATABASE_URL_MIGRATE
+            {{- end }}
             {{- if .Values.oidc.secretKey.existingSecret }}
             # #2609: the OIDC client-secret key is read from a file, never
             # from an environment variable.

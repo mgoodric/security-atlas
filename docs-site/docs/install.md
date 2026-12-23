@@ -238,12 +238,70 @@ Docker, run `atlas-cli users reset-password` with `DATABASE_URL` set to the
 command.
 
 Reset links need the server to have `DATABASE_URL` (the `atlas_migrate`
-connection) as well as `DATABASE_URL_APP`. The shipped compose file sets it.
-**The Helm chart does not**, so on a Helm install issuing or using a link
-answers 503. Reset a password there with `atlas-cli users reset-password`,
-run from a machine that can reach the database, with `DATABASE_URL` set to the
-`atlas_migrate` connection. It reads the new password from stdin with no prompt,
-so pipe it in with `read -rs` as above.
+connection) as well as `DATABASE_URL_APP`. The shipped compose file and the
+Helm chart both set it.
+
+On a Helm install, run the locked-out-admin command from a machine that can
+reach the database. The release archive names it `security-atlas-cli`; inside
+the `security-atlas-cli` and `security-atlas-bootstrap` images it is
+`atlas-cli`. Set `DATABASE_URL` to the `atlas_migrate` connection, which the
+chart's Secret holds under `DATABASE_URL_MIGRATE`. The command reads the new
+password from stdin with no prompt, so pipe it in with `read -rs`:
+
+```sh
+read -rs NEW_PASSWORD
+printf '%s\n' "$NEW_PASSWORD" |
+  security-atlas-cli users reset-password --email admin@example.com
+unset NEW_PASSWORD
+```
+
+## Upgrading a Helm install
+
+The chart now gives the server `DATABASE_URL`. Earlier chart versions did not,
+so these were off and turn on with the upgrade:
+
+- Password reset links.
+- Stored API keys, push credentials and SCIM credentials keep working after a
+  restart.
+- Sign-in without a tenant ID on a single-tenant install.
+- Super-admin features: creating and renaming tenants, the cross-tenant user
+  list and assignment, names in the super-admin list, demo seeding, tenant
+  names in the tenant switcher, and (with `ATLAS_ISSUER_URL`) the super-admin
+  claim and the list of your tenants in the sign-in token.
+- First-run status updates, and creating the first tenant from an OIDC sign-in
+  on an empty install.
+- Import of the bundled evidence-kind schemas at start.
+- Scheduled jobs:
+
+| Job                                             | How often        |
+| ----------------------------------------------- | ---------------- |
+| Exceptions past their end date expire           | daily            |
+| Overdue decision notices                        | daily            |
+| Overdue offboarding notices                     | daily            |
+| Security-awareness roster sync (HRIS and SCIM)  | daily            |
+| Control re-evaluation                           | hourly           |
+| Evidence freshness and control drift            | daily            |
+| Metrics catalog seed and observations           | every 15 minutes |
+| Evidence staleness alerts and the weekly digest | every 6 hours    |
+| Failing stuck control-import suggestion runs    | every 10 minutes |
+| Deleting old exception idempotency keys         | hourly           |
+| Email, Slack and webhook digests, if configured | daily            |
+
+Most jobs also run once as soon as the server starts. Expect the first start
+after the upgrade to expire every exception already past its end date, raise
+notices for everything already overdue, and send digests.
+
+The in-process database backup stays **off**: keep backing up Postgres yourself
+(see [Backup and restore](backup-restore.md)).
+
+Use an atlas image newer than 2.1.0 (`image.tag`). Images 1.18.0 to 2.1.0
+ignore the backup switch and start backing up into the pod. If you already set
+`DATABASE_URL` on this chart yourself, backups are running today and the
+upgrade turns them off; set `ATLAS_BACKUP_ENABLED=true` in `atlas.extraEnv` to
+keep them.
+
+The chart's [README](https://github.com/mgoodric/security-atlas/blob/main/deploy/helm/README.md#database-connections-and-replicas)
+gives the number of database connections per replica.
 
 ## Bootstrap credentials — what gets created
 

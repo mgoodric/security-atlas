@@ -1410,15 +1410,22 @@ func main() {
 	// cross-tenant dump (the deliberate, deployment-privileged RLS-boundary
 	// crossing the slice doc names) and backup_runs is granted to
 	// atlas_migrate ONLY (P0-510-1). Only mounts when the migrator URL is
-	// available (the same guard the other sweeps use).
-	if migratorURL := os.Getenv("DATABASE_URL"); migratorURL != "" {
+	// available (the same guard the other sweeps use) and
+	// ATLAS_BACKUP_ENABLED does not turn them off.
+	bcfg := backup.ConfigFromEnv()
+	if bcfg.InvalidEnabled != "" {
+		fmt.Fprintf(os.Stderr, "atlas: ATLAS_BACKUP_ENABLED=%q is not a boolean; backups stay on\n", bcfg.InvalidEnabled)
+	}
+	if !bcfg.Enabled {
+		fmt.Fprintln(os.Stderr, "atlas: in-process backup and restore-verification are off (ATLAS_BACKUP_ENABLED=false)")
+	}
+	if migratorURL := os.Getenv("DATABASE_URL"); migratorURL != "" && bcfg.Enabled {
 		bkCtx, bkCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		bkPool, err := atlasotel.NewTracedPool(bkCtx, migratorURL)
 		bkCancel()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "atlas: backup pool: %v\n", err)
 		} else {
-			bcfg := backup.ConfigFromEnv()
 			target, terr := backup.BuildTarget(context.Background(), bcfg, os.Getenv("ATLAS_BACKUP_S3_ENDPOINT"))
 			if terr != nil {
 				fmt.Fprintf(os.Stderr, "atlas: backup target: %v\n", terr)

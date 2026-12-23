@@ -13,6 +13,7 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/audit/sink"
 	"github.com/mgoodric/security-atlas/internal/audit/unifiedlog"
+	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/featureflag"
 	"github.com/mgoodric/security-atlas/internal/notify"
@@ -181,6 +182,11 @@ func (n *Notifier) sweepTenant(ctx context.Context, tenantID uuid.UUID, today ti
 	defer func() { _ = tx.Rollback(tenantCtx) }()
 
 	if err := tenancy.ApplyTenant(tenantCtx, tx); err != nil {
+		return 0, err
+	}
+	// Every replica sweeps. The dedup below is a read then an insert, so
+	// hold a lock across both until commit.
+	if err := advisorylock.LockText(tenantCtx, tx, advisorylock.DecisionOverdue, tenantID.String()); err != nil {
 		return 0, err
 	}
 	q := dbx.New(tx)
