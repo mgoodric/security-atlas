@@ -18,6 +18,7 @@ type workflowStep struct {
 
 type workflowJob struct {
 	If    string         `yaml:"if"`
+	Env   map[string]any `yaml:"env"`
 	Steps []workflowStep `yaml:"steps"`
 }
 
@@ -60,8 +61,8 @@ func TestContainerPublishTagsOnlyAfterSigning(t *testing.T) {
 		if s.ContinueOnError {
 			t.Errorf("%q continues on error, so a failure would still reach the tags", s.Name)
 		}
-		if i < tag && strings.Contains(s.Run, ".tags") {
-			t.Errorf("%q reads the channel tags before signing is done", s.Name)
+		if i < tag && strings.Contains(s.Run, ".tags") && strings.Contains(s.Run, "docker ") {
+			t.Errorf("%q gives docker the channel tags before signing is done", s.Name)
 		}
 	}
 	// The default `if: success()` is what stops the tags after a failure.
@@ -138,5 +139,26 @@ func TestScratchRunsTheReleaseCosignCommands(t *testing.T) {
 		if got := flags(scratch, cmd); !slices.Equal(got, want) {
 			t.Errorf("scratch `cosign %s` flags %v, release uses %v", cmd, got, want)
 		}
+	}
+}
+
+// Every CI job that installs cosign also requires it, so its tests cannot
+// start skipping if the install stops working.
+func TestCIJobsWithCosignRequireIt(t *testing.T) {
+	jobs := 0
+	for name, job := range readWorkflow(t, "ci.yml").Jobs {
+		installs := slices.ContainsFunc(job.Steps, func(s workflowStep) bool {
+			return strings.HasPrefix(s.Uses, "sigstore/cosign-installer@")
+		})
+		if !installs {
+			continue
+		}
+		jobs++
+		if job.Env["ATLAS_REQUIRE_COSIGN"] != "1" {
+			t.Errorf("ci.yml job %s installs cosign without ATLAS_REQUIRE_COSIGN=1", name)
+		}
+	}
+	if jobs == 0 {
+		t.Error("no ci.yml job installs cosign, so its real-binary tests run nowhere")
 	}
 }

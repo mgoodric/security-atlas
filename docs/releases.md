@@ -67,10 +67,10 @@ loudly rather than shipping silently-broken artifacts.
 
 ### Verify a published image
 
-Stable release images are also signed with Sigstore keyless OIDC after
-the multi-arch manifest list is published. Edge images (`:edge` and
-`:main-<sha7>`) remain deliberately unsigned; verify their provenance
-instead.
+Stable release images are also signed with Sigstore keyless OIDC, by
+digest, before the version tags and `latest` are moved to them. Edge images
+(`:edge` and `:main-<sha7>`) remain deliberately unsigned; verify their
+provenance instead.
 
 ```sh
 REPO=mgoodric/security-atlas

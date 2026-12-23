@@ -367,6 +367,16 @@ jobs:
             type=raw,value=edge,enable=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=sha,prefix=main-,format=short,enable=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
+      # A hand-started run on a ref that is neither `main` nor a `v*` tag has
+      # no channel tag. Stop before anything is pushed or attested.
+      - name: Stop when there is no tag to apply
+        run: |
+          set -euo pipefail
+          if [ -z "$(jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON")" ]; then
+            echo "::error::no tag to apply on ${GITHUB_REF}: run this on a v* tag"
+            exit 1
+          fi
+
       # #3371: push the index by digest, with no tag. The channel tags move
       # in the last step of this job, so a failed signature or attestation
       # leaves `latest` and the version tags where they were.

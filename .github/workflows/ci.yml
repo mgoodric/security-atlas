@@ -175,6 +175,9 @@ jobs:
               - 'deploy/**'
               - '.github/workflows/**'
               - '.github/actions/**'
+              # #3371 — release signing's cosign arguments, read by the
+              # internal/oscal/cosign unit tests.
+              - '.goreleaser.yaml'
               - 'justfile'
               - '.golangci.yml'
               - 'pyproject.toml'
@@ -659,6 +662,8 @@ jobs:
       # 200 %PDF- body here; a 503 fails them instead of passing as
       # graceful degradation. See pdfrender.RequireRealPDF.
       ATLAS_REQUIRE_PDF: "1"
+      # #3371: a missing cosign fails its tests here instead of skipping them.
+      ATLAS_REQUIRE_COSIGN: "1"
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -4735,6 +4740,8 @@ jobs:
       MINIO_ACCESS_KEY: minioadmin
       MINIO_SECRET_KEY: minioadmin
       NATS_URL: nats://localhost:4222
+      # #3371: a missing cosign fails its tests here instead of skipping them.
+      ATLAS_REQUIRE_COSIGN: "1"
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0

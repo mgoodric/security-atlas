@@ -394,16 +394,28 @@ git diff "$LAST" FETCH_HEAD -- .github/workflows/release.yml .github/workflows/c
 No output: the pin is unchanged, skip to 11.1 after merging. Any output: run the
 scratch workflow first. It signs a throwaway file and a throwaway image with the
 pinned cosign, and **writes permanent entries to the public Rekor log**, so the
-maintainer starts it.
+maintainer starts it. Signing in `release.yml` and `container-publish.yml` runs
+only after a green full CI run on the tagged commit, so this run adds to that one
+and does not replace it.
+
+Start it and take the run that is new: on the current `main` commit, created
+after you started it. An older green run, on an older pin, must not count.
 
 ```sh
+SHA=$(gh api "repos/${REPO}/commits/main" --jq .sha)
+SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 gh workflow run cosign-scratch.yml --repo "$REPO" --ref main
-sleep 10
-gh run watch --repo "$REPO" --exit-status "$(gh run list --repo "$REPO" \
-  --workflow=cosign-scratch.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
-gh run view --repo "$REPO" --log "$(gh run list --repo "$REPO" \
-  --workflow=cosign-scratch.yml --limit 1 --json databaseId --jq '.[0].databaseId')" |
-  grep -E 'Verified OK|SCRATCH OK|checks were performed'
+RUN=
+for _ in $(seq 24); do
+  sleep 5
+  RUN=$(gh run list --repo "$REPO" --workflow=cosign-scratch.yml --commit "$SHA" \
+    --json databaseId,createdAt \
+    --jq "map(select(.createdAt >= \"${SINCE}\")) | .[0].databaseId // empty")
+  [ -n "$RUN" ] && break
+done
+echo "scratch run: ${RUN:?no new run found, check the Actions page}"
+gh run watch "$RUN" --repo "$REPO" --exit-status
+gh run view "$RUN" --repo "$REPO" --log | grep -E 'Verified OK|SCRATCH OK|checks were performed'
 ```
 
 Good result: both jobs (`sign-blob + verify-blob` and `sign + verify a throwaway
@@ -420,6 +432,13 @@ so delete the whole package (its signatures go with it). The token needs
 ```sh
 gh auth refresh -h github.com -s read:packages,delete:packages
 gh api --method DELETE /user/packages/container/security-atlas-cosign-scratch
+```
+
+Last, take the delete right away from your token again. It covers every package
+you own, release images included:
+
+```sh
+gh auth refresh -h github.com -r delete:packages
 ```
 
 The Rekor entries stay. They name the `cosign-scratch.yml` identity, which the

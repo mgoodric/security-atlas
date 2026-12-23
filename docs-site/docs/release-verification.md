@@ -33,8 +33,8 @@ each release archive.
 
 ## Verify a Container Image
 
-Stable release images are signed after the multi-arch manifest list is
-published. Verify the tag you intend to run:
+Stable release images are signed by digest, before the version tags and
+`latest` are moved to them. Verify the tag you intend to run:
 
 ```sh
 REPO=mgoodric/security-atlas
