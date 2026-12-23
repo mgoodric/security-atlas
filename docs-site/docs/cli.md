@@ -293,11 +293,11 @@ credential's tenant: a `--tenant` naming another tenant is refused, and
 `credentials rotate` refuses some keys, all of which `credentials revoke`
 still accepts:
 
-| Key                            | What to do instead                            |
-| ------------------------------ | --------------------------------------------- |
-| A calendar feed token          | Revoke it and subscribe to the calendar again |
-| A key owned by another user    | Revoke it and have a new key issued           |
-| A personal API key, even yours | Revoke it and create another                  |
+| Key                            | What to do instead                                                               |
+| ------------------------------ | -------------------------------------------------------------------------------- |
+| A calendar feed token          | Revoke it; its owner then chooses **Subscribe in calendar** on the Calendar page |
+| A key owned by another user    | Revoke it and have a new key issued                                              |
+| A personal API key, even yours | Revoke it and create another                                                     |
 
 A rotate returns the new bearer, so rotating another user's key would let you
 act as that user.

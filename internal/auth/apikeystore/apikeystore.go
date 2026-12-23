@@ -213,8 +213,7 @@ func (s *Store) RotateWithGrace(ctx context.Context, tenantID string, predecesso
 			return credstore.Credential{}, "", time.Time{}, err
 		}
 	}
-	// #3336: after allow, so gRPC still answers PermissionDenied for another
-	// user's feed token.
+	// #3336: after allow, so the caller's own refusal wins.
 	if slices.Contains(pred.AllowedKinds, credstore.KindCalendarRead) {
 		return credstore.Credential{}, "", time.Time{}, ErrCalendarTokenNotRotatable
 	}
