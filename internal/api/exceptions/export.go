@@ -406,8 +406,8 @@ func (h *ExportHandler) listExceptionsDirect(ctx context.Context, limit int) ([]
 			UpdatedAt:            updatedAt,
 		}
 		// Duration in days (truncated to whole days). Always >= 0
-		// because the DB CHECK constraint enforces
-		// expires_at <= requested_at + 365d AND expires_at NOT NULL.
+		// because the application only accepts an expires_at after
+		// the request.
 		row.DurationDays = int64(expiresAt.Sub(requestedAt) / (24 * time.Hour))
 		if approvedBy.Valid {
 			row.ApprovedBy = approvedBy.String

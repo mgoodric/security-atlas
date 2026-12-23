@@ -12,8 +12,15 @@ re-read); unit (the MCP refusal)
 TIMESTAMPTZ that keeps the session zone's wall clock. A stock Postgres runs in
 UTC and is unaffected; a server with a daylight saving `TimeZone` stored a date
 an hour off, sometimes on the neighbouring UTC day. The trigger now adds days in
-UTC. Existing rows are not backfilled: a defaulted date cannot be told from one
-a user chose.
+UTC. Existing rows are not backfilled.
+
+Why (corrected by #3278): many defaulted dates can be told apart, because a
+defaulted date normally carries `created_at`'s minutes and sub-seconds, while
+the new-risk form sends midnight UTC. That is not proof. A date set through the
+API can carry any time of day, including one that matches, so a rewrite would
+still be guesswork about some rows, to correct an error of one hour. The comment
+in `20261328000000_risk_review_due_utc.sql` says a defaulted date cannot be told
+from a chosen one; that overstates it, and a merged migration is not edited.
 
 ## D2: AC-3 cause
 
