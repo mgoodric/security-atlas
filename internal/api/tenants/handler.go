@@ -1,6 +1,7 @@
 // Package tenants serves the slice-144 HTTP API for the tenants
 // primitive. v1 ships exactly one mutator:
 //
+//	GET   /v1/tenants/{id}   read the caller's own tenant (#3210)
 //	PATCH /v1/tenants/{id}   rename a tenant
 //
 // The endpoint is gated on authz.IsTenantAdmin: the caller's live
@@ -164,6 +165,81 @@ const (
 	maxVendorInitialReviewDays = 365
 )
 
+// GetTenant handles GET /v1/tenants/{id} (#3210): the caller's own tenant
+// row, behind the same gates as PatchTenant, so whoever may change a setting
+// can read its stored value.
+func (h *Handler) GetTenant(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id, ok := h.authorizeTenant(w, r)
+	if !ok {
+		return
+	}
+	var out tenantWire
+	err := h.inTx(ctx, func(ctx context.Context, q *dbx.Queries) error {
+		row, gerr := q.GetTenantByID(ctx, pgtypeUUID(id))
+		if gerr != nil {
+			if errors.Is(gerr, pgx.ErrNoRows) {
+				return errTenantNotFound
+			}
+			return fmt.Errorf("read tenant: %w", gerr)
+		}
+		out = tenantFromGetRow(row)
+		return nil
+	})
+	switch {
+	case errors.Is(err, errTenantNotFound):
+		httpresp.WriteError(w, http.StatusNotFound, "tenant not found")
+	case err != nil:
+		httperr.WriteInternal(w, r, "read tenant", err)
+	default:
+		httpresp.WriteJSON(w, http.StatusOK, map[string]any{"tenant": out})
+	}
+}
+
+// authorizeTenant resolves the {id} path tenant and admits only an admin of
+// it. On refusal it has written the response and returns false.
+func (h *Handler) authorizeTenant(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	ctx := r.Context()
+
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpresp.WriteError(w, http.StatusBadRequest, "id must be a UUID")
+		return uuid.Nil, false
+	}
+
+	// Caller's tenant scope. The slice-033 tenancymw lifts the
+	// credential's TenantID onto the request context; we resolve
+	// here and require an exact match with the URL id. This is
+	// the "no cross-tenant rename" leg (P0 anti-criterion); RLS
+	// is the load-bearing second leg.
+	callerTenantStr, terr := tenancy.TenantFromContext(ctx)
+	if terr != nil {
+		httpresp.WriteError(w, http.StatusUnauthorized, "tenant context missing")
+		return uuid.Nil, false
+	}
+	callerTenantID, perr := uuid.Parse(callerTenantStr)
+	if perr != nil {
+		httpresp.WriteError(w, http.StatusInternalServerError, "invalid tenant in context")
+		return uuid.Nil, false
+	}
+	if callerTenantID != id {
+		// Same 403 body shape for "doesn't exist" and "no access"
+		// to avoid the membership-enumeration timing leak.
+		httpresp.WriteError(w, http.StatusForbidden, "tenant not accessible")
+		return uuid.Nil, false
+	}
+
+	// Authority gate. Per-tenant admin (cred.IsAdmin on the slice-034
+	// path) OR super_admin (claims.SuperAdmin on the slice-190 JWT
+	// path). Either grants rename authority on the caller's CURRENT
+	// tenant.
+	if !h.callerCanRename(ctx) {
+		httpresp.WriteError(w, http.StatusForbidden, "admin or super_admin required")
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
 // PatchTenant handles PATCH /v1/tenants/{id}.
 //
 //  1. Parse + validate the URL id.
@@ -179,40 +255,8 @@ const (
 func (h *Handler) PatchTenant(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		httpresp.WriteError(w, http.StatusBadRequest, "id must be a UUID")
-		return
-	}
-
-	// Caller's tenant scope. The slice-033 tenancymw lifts the
-	// credential's TenantID onto the request context; we resolve
-	// here and require an exact match with the URL id. This is
-	// the "no cross-tenant rename" leg (P0 anti-criterion); RLS
-	// is the load-bearing second leg.
-	callerTenantStr, terr := tenancy.TenantFromContext(ctx)
-	if terr != nil {
-		httpresp.WriteError(w, http.StatusUnauthorized, "tenant context missing")
-		return
-	}
-	callerTenantID, perr := uuid.Parse(callerTenantStr)
-	if perr != nil {
-		httpresp.WriteError(w, http.StatusInternalServerError, "invalid tenant in context")
-		return
-	}
-	if callerTenantID != id {
-		// Same 403 body shape for "doesn't exist" and "no access"
-		// to avoid the membership-enumeration timing leak.
-		httpresp.WriteError(w, http.StatusForbidden, "tenant not accessible")
-		return
-	}
-
-	// Authority gate. Per-tenant admin (cred.IsAdmin on the slice-034
-	// path) OR super_admin (claims.SuperAdmin on the slice-190 JWT
-	// path). Either grants rename authority on the caller's CURRENT
-	// tenant.
-	if !h.callerCanRename(ctx) {
-		httpresp.WriteError(w, http.StatusForbidden, "admin or super_admin required")
+	id, ok := h.authorizeTenant(w, r)
+	if !ok {
 		return
 	}
 
@@ -274,8 +318,7 @@ func (h *Handler) PatchTenant(w http.ResponseWriter, r *http.Request) {
 		before tenantWire
 		after  tenantWire
 	)
-	_ = callerTenantID // already validated; tenancy.ApplyTenant reads from ctx
-	err = h.inTx(ctx, func(ctx context.Context, q *dbx.Queries) error {
+	err := h.inTx(ctx, func(ctx context.Context, q *dbx.Queries) error {
 		current, gerr := q.GetTenantByID(ctx, pgtypeUUID(id))
 		if gerr != nil {
 			if errors.Is(gerr, pgx.ErrNoRows) {

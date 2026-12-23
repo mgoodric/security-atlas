@@ -33,6 +33,10 @@ import { useParams } from "next/navigation";
 
 import { DetailHeader } from "@/components/detail/detail-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  isSelfApprovalRefusal,
+  SelfApprovalRefusal,
+} from "@/components/self-approval-refusal";
 import { SelfApprovedBadge } from "@/components/self-approved-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -55,6 +59,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { invalidateApprovals } from "@/lib/api/approvals";
+import { upstreamAPIError } from "@/lib/api/_shared";
 import { APIError } from "@/lib/api/base";
 import {
   FrameworkScope,
@@ -126,7 +131,7 @@ async function transition(
     },
   );
   if (!res.ok) {
-    throw new APIError(res.status, await errorMessage(res));
+    throw await upstreamAPIError(res);
   }
   return (await res.json()) as { framework_scope: FrameworkScope };
 }
@@ -246,7 +251,11 @@ export default function FrameworkScopesPage() {
         </p>
       }
     >
-      {banner && (
+      {isSelfApprovalRefusal(approveMut.error) && (
+        <SelfApprovalRefusal message={approveMut.error.message} />
+      )}
+
+      {banner && !isSelfApprovalRefusal(approveMut.error) && (
         <Alert variant="destructive">
           <AlertTitle>Heads up</AlertTitle>
           <AlertDescription>{banner}</AlertDescription>

@@ -2,7 +2,7 @@
 // `web/lib/api.ts` god-file.
 
 import { apiBaseURL, APIError } from "./base";
-import { apiFetch, upstreamErrorMessage } from "./_shared";
+import { apiFetch, upstreamAPIError } from "./_shared";
 
 export type FrameworkScopeState =
   | "draft"
@@ -57,10 +57,6 @@ export type FrameworkScopePatchResponse = {
 // approval rule's "the submitter cannot approve their own scope", a frozen
 // revision) reaches the page as the platform words it, else the status line.
 // A 5xx always gets the status line (#2433).
-async function upstreamError(res: Response): Promise<APIError> {
-  return new APIError(res.status, await upstreamErrorMessage(res));
-}
-
 export async function listFrameworkScopes(
   bearer: string,
   filter: {
@@ -92,7 +88,7 @@ export async function createFrameworkScope(
     },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw await upstreamError(res);
+  if (!res.ok) throw await upstreamAPIError(res);
   const decoded = (await res.json()) as { framework_scope: FrameworkScope };
   return decoded.framework_scope;
 }
@@ -113,7 +109,7 @@ export async function patchFrameworkScopePredicate(
       body: JSON.stringify({ predicate }),
     },
   );
-  if (!res.ok) throw await upstreamError(res);
+  if (!res.ok) throw await upstreamAPIError(res);
   return (await res.json()) as FrameworkScopePatchResponse;
 }
 
@@ -136,7 +132,7 @@ export async function transitionFrameworkScope(
       body: body ? JSON.stringify(body) : undefined,
     },
   );
-  if (!res.ok) throw await upstreamError(res);
+  if (!res.ok) throw await upstreamAPIError(res);
   const decoded = (await res.json()) as { framework_scope: FrameworkScope };
   return decoded.framework_scope;
 }
