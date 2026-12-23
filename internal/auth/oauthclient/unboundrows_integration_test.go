@@ -670,8 +670,36 @@ func TestPurgeUnboundRows_RemovesPrivateFramework(t *testing.T) {
 					t.Errorf("%s: rows=%d retained=%q, want purgeable", table, got.Rows, got.Retained)
 				}
 			}
-			if _, err := oauthclient.PurgeUnboundRows(ctx, tx, oauthclient.PurgeDigest(counts), "test"); err != nil {
+			// #3264: the catalog edge that goes by cascade is named; only
+			// the all-zeros tenant's, not the other organisation's.
+			if got := find(counts, "fw_to_scf_edges"); got.Rows != 1 || got.Retained != "" {
+				t.Errorf("fw_to_scf_edges: rows=%d retained=%q, want 1 purgeable", got.Rows, got.Retained)
+			}
+			// A second edge changes the digest.
+			third := uuid.New()
+			exec(`INSERT INTO scf_anchors (id, framework_version_id, scf_id, family, title)
+			      VALUES ($1, $2, 'PUR-03', 'PUR', 'purge anchor 3')`, third, anchorVersion)
+			exec(`INSERT INTO fw_to_scf_edges
+			        (id, framework_requirement_id, scf_anchor_id, relationship_type, strength, source_attribution)
+			      VALUES (gen_random_uuid(), $1, $2, 'equal', 1, 'org_internal')`, reqs[uuid.Nil], third)
+			if _, err := oauthclient.PurgeUnboundRows(ctx, tx, oauthclient.PurgeDigest(counts), "test"); !errors.Is(err, oauthclient.ErrPurgeNotConfirmed) {
+				t.Fatalf("purge with the digest from before the new edge: err=%v, want ErrPurgeNotConfirmed", err)
+			}
+			if counts, err = oauthclient.ListUnboundRows(ctx, tx); err != nil {
+				t.Fatalf("ListUnboundRows: %v", err)
+			}
+			res, err := oauthclient.PurgeUnboundRows(ctx, tx, oauthclient.PurgeDigest(counts), "test")
+			if err != nil {
 				t.Fatalf("PurgeUnboundRows: %v", err)
+			}
+			if got := find(res.Purged, "fw_to_scf_edges"); got.Rows != 2 {
+				t.Errorf("result names %d purged catalog edges, want 2", got.Rows)
+			}
+			var recorded int
+			if err := tx.QueryRow(ctx, `
+				SELECT count(*) FROM tenant_data_purges, jsonb_array_elements(purged) c
+				WHERE id = $1 AND c->>'table' = 'fw_to_scf_edges' AND (c->>'rows')::int = 2`, res.AuditID).Scan(&recorded); err != nil || recorded != 1 {
+				t.Errorf("purge record names the catalog edges %d times (err %v), want once", recorded, err)
 			}
 			for _, table := range tables {
 				if n := countTenantRows(t, tx, table, uuid.Nil); n != 0 {
@@ -725,6 +753,9 @@ func TestPurgeUnboundRows_KeepsRequirementsOfAKeptVersion(t *testing.T) {
 	}
 	if got := find(counts, "framework_requirements"); got.Rows != 1 || !strings.Contains(got.Retained, "framework version") {
 		t.Errorf("framework_requirements: rows=%d retained=%q, want kept with its version", got.Rows, got.Retained)
+	}
+	if got := find(counts, "fw_to_scf_edges"); got.Rows != 1 || got.Retained == "" {
+		t.Errorf("fw_to_scf_edges: rows=%d retained=%q, want kept with its requirement", got.Rows, got.Retained)
 	}
 	if _, err := oauthclient.PurgeUnboundRows(ctx, tx, oauthclient.PurgeDigest(counts), "tester"); err != nil {
 		t.Fatalf("PurgeUnboundRows: %v", err)
