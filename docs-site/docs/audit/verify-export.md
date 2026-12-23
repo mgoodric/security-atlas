@@ -165,6 +165,42 @@ covered at all.
     will not have KMS access, so the published public-key file is the usual
     path.
 
+!!! warning "Vault and Azure keys: a good bundle can get STOP"
+
+    Two limits in the KMS code that cosign uses can refuse a good signature
+    when the key is a `hashivault://` or `azurekms://` reference. A refused
+    bundle is still not verified: rely on it only after a run ends in `OK:`.
+
+    **HashiCorp Vault, after a key rotation**
+    ([cosign#1351](https://github.com/sigstore/cosign/issues/1351)). cosign
+    checks against key version 1 unless told otherwise, so a bundle signed by
+    a later version gets STOP. Ask the operator which version signed the
+    bundle; the bundle does not record it. Then do one of these:
+
+    - Use the `.pub` file the operator published **for that version**.
+    - Name the version when you run the script, keeping the last colon. For
+      version 2:
+
+        ```bash
+        VAULT_KEY_PREFIX=vault:v2: bash verify-export.sh ./bundle-directory hashivault://<transit-key>
+        ```
+
+    `VAULT_KEY_PREFIX` does not work with
+    [`atlas oscal verify`](#3-verify-with-atlas-oscal-verify-any-mode), which
+    does not pass it to `cosign`. Use the script.
+
+    **Azure Key Vault, some signatures**
+    ([sigstore#2409](https://github.com/sigstore/sigstore/issues/2409)). With
+    the tested cosign v3.0.6, about 1 in 128 good signatures from a P-256 or
+    P-384 key is refused, and most from a P-521 key. The same bundle is
+    refused on every run.
+
+    - P-256 key: use the `.pub` file, which avoids this.
+    - P-384 or P-521 key: the `.pub` file does not help, because the script
+      rejects every good signature from these keys when checked against it.
+      Use the KMS reference. If a bundle is still refused, ask the operator to
+      export the period again, which signs it afresh.
+
 ## 3. Verify with `atlas oscal verify` (any mode)
 
 If the operator gives you the `atlas` CLI, a single command verifies a
