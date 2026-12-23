@@ -582,7 +582,10 @@ function AuditsPageInner() {
       }
     >
       {unknownFramework ? (
-        <UnknownFrameworkNotice value={rawFramework} />
+        <UnknownFrameworkNotice
+          value={rawFramework}
+          onClear={() => updateFilter("framework", ALL)}
+        />
       ) : null}
       <ListTable<AuditPeriod>
         columns={columns}

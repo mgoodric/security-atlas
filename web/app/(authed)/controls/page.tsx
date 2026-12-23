@@ -349,8 +349,10 @@ function ControlsPageInner() {
     [frameworksQ.data],
   );
   const rawFramework = search.get("framework") ?? ALL;
+  // SCF is loaded though not offered here, so naming it gets no notice.
   const unknownFramework =
-    !!loadedFrameworks && namesNoFramework(rawFramework, loadedFrameworks);
+    !!frameworksQ.data &&
+    namesNoFramework(rawFramework, frameworkFilterOptions(frameworksQ.data));
   const filters: ControlFilters = useMemo(() => {
     const out = { ...DEFAULT_FILTERS };
     for (const k of FILTER_KEYS) {
@@ -1536,7 +1538,10 @@ function ControlsPageInner() {
           is enabled only when at least one filter is active (saving the
           all-default filter set is meaningless). */}
       {view === "mine" && unknownFramework ? (
-        <UnknownFrameworkNotice value={rawFramework} />
+        <UnknownFrameworkNotice
+          value={rawFramework}
+          onClear={() => updateFilter("framework", ALL)}
+        />
       ) : null}
       <SavedViewsBar
         views={savedViews}

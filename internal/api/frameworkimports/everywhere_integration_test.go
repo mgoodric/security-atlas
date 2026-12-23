@@ -387,3 +387,17 @@ func TestOwnFramework_WinsASharedSlug(t *testing.T) {
 		t.Fatalf("audited under: %d %s", report.status, report.raw)
 	}
 }
+
+// A version is pinned by URL, so one holding a control character is refused.
+func TestOwnFramework_VersionRefusesControlCharacters(t *testing.T) {
+	e := newEnv(t)
+	a := e.tenant(t)
+	for _, version := range []string{"1\t2", "1\n2", "1\u00852"} {
+		if res := e.add(t, a.admin, "House Rules", version); res.status != http.StatusBadRequest && res.status != http.StatusUnprocessableEntity {
+			t.Fatalf("version %q: %d %s", version, res.status, res.raw)
+		}
+	}
+	if n := e.count(t, a.id, "framework_versions"); n != 0 {
+		t.Fatalf("stored %d version(s)", n)
+	}
+}
