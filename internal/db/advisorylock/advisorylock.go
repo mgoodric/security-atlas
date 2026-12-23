@@ -111,15 +111,15 @@ const (
 	// Backup lets one replica at a time make, rotate or restore-check a
 	// backup (#3323, internal/backup). Singleton: key 0.
 	Backup Namespace = 20
+	// AuditFinding serialises the events of one audit finding, so a rating
+	// that lowers the severity always sees the one it lowers and records its
+	// reason (#3385). Key: hashtext(audit note uuid text).
+	AuditFinding Namespace = 22
 	// ControlEvaluationFailure serialises recording one control's failed
 	// evaluation against the success that clears it, so a slow failure never
 	// reads "no newer run" while that run commits (#3263, eval.lockFailure).
 	// Key: hashtext(tenant uuid || '|' || control uuid).
 	ControlEvaluationFailure Namespace = 21
-	// AuditFinding serialises the events of one audit finding, so a rating
-	// that lowers the severity always sees the one it lowers and records its
-	// reason (#3385). Key: hashtext(audit note uuid text).
-	AuditFinding Namespace = 22
 )
 
 // Keys within IntegrationTestSeed. Distinct values; never reuse one.
@@ -161,8 +161,8 @@ func All() []Entry {
 		{UserEmail, "user_email"},
 		{StalenessRollup, "staleness_rollup"},
 		{Backup, "backup"},
-		{ControlEvaluationFailure, "control_evaluation_failure"},
 		{AuditFinding, "audit_finding"},
+		{ControlEvaluationFailure, "control_evaluation_failure"},
 	}
 }
 
