@@ -456,8 +456,7 @@ test.describe("OSCAL signed-export from the /audits list (slice 457, #3212)", ()
     await button.focus({ timeout: 30_000 });
     await page.keyboard.press("Enter");
 
-    // A disabled button takes no pointer events, so this click lands on
-    // what is behind it. It still must not open the row.
+    // A click while pending does nothing, and must not open the row.
     await expect(button).toBeDisabled();
     await expect(button).toBeFocused();
     await button.click({ force: true });

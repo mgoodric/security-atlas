@@ -8,6 +8,7 @@
 // fails (#3212).
 
 import { APIError } from "@/lib/api/base";
+import { isFeatureDisabledError } from "@/lib/feature-nav";
 
 /**
  * Test-id token surfaced on the per-frozen-period export button on
@@ -103,18 +104,12 @@ const MESSAGE_BY_STATUS: Record<number, string> = {
   503: "The platform is temporarily unavailable, so nothing was exported. Try again in a few minutes.",
 };
 
-/** The module gate's 404 for `audit.oscal_export` switched off. It carries
- *  no `code`, so this matches its body text (internal/featureflag). */
-function isSwitchedOff(err: APIError): boolean {
-  return err.status === 404 && err.message === "feature disabled";
-}
-
 /** True when an export failure means the OSCAL bridge is absent rather
  *  than the export being refused for this period. */
 export function isOscalBridgeUnavailable(err: unknown): boolean {
   if (!(err instanceof APIError)) return false;
   if (err.status === 404) {
-    return err.code !== PERIOD_NOT_FOUND_CODE && !isSwitchedOff(err);
+    return err.code !== PERIOD_NOT_FOUND_CODE && !isFeatureDisabledError(err);
   }
   return err.status === 502;
 }
@@ -122,7 +117,7 @@ export function isOscalBridgeUnavailable(err: unknown): boolean {
 export function oscalExportErrorMessage(err: unknown): string {
   if (isOscalBridgeUnavailable(err)) return OSCAL_UNAVAILABLE_MESSAGE;
   if (!(err instanceof APIError)) return RETRY_MESSAGE;
-  if (isSwitchedOff(err)) return OSCAL_SWITCHED_OFF_MESSAGE;
+  if (isFeatureDisabledError(err)) return OSCAL_SWITCHED_OFF_MESSAGE;
   if (err.status === 404) return "This audit period no longer exists.";
   return MESSAGE_BY_STATUS[err.status] ?? RETRY_MESSAGE;
 }
