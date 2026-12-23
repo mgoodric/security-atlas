@@ -35,6 +35,15 @@ const wait = 30 * time.Second
 func AssertCancelStopsRender(t *testing.T, h http.Handler, req *http.Request) {
 	t.Helper()
 
+	errorLog := captureErrors(t)
+	answered := make(chan int, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := &statusRecorder{ResponseWriter: w}
+		h.ServeHTTP(rec, r)
+		answered <- rec.status
+	}))
+	t.Cleanup(srv.Close)
+
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -58,22 +67,13 @@ func AssertCancelStopsRender(t *testing.T, h http.Handler, req *http.Request) {
 			}
 		}
 	}()
-	// Closing the browser ends a render that ignored the cancellation, so the
-	// server under test can still shut down.
+	// Cleanups run last first, so the browser closes before the server. That
+	// ends a render that ignored the cancellation and lets the server close.
 	t.Cleanup(func() { close(stop); _ = l.Close() })
 	t.Setenv("CHROME_DEBUG_URL", "ws://"+l.Addr().String()+"/devtools/browser/hung")
 
 	lim := pdfrender.New(1, 10*wait, wait)
 	t.Cleanup(pdfrender.SetDefaultForTest(lim))
-
-	errorLog := captureErrors(t)
-	answered := make(chan int, 1)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rec := &statusRecorder{ResponseWriter: w}
-		h.ServeHTTP(rec, r)
-		answered <- rec.status
-	}))
-	t.Cleanup(srv.Close)
 
 	ctx, cancel := context.WithCancel(req.Context())
 	defer cancel()
