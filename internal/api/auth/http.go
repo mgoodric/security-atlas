@@ -4,6 +4,7 @@
 //	GET   /auth/oidc/callback — exchange code, upsert user, set session cookie
 //	POST  /auth/local/login   — local user/password login (solo deployments)
 //	POST  /auth/local/invite  — accept a local invite (invite.go, #3225)
+//	POST  /auth/local/reset   — use a password reset link (reset.go, #3226)
 //	POST  /auth/logout        — revoke session + clear cookie
 //
 // The handlers compose the slice-034 packages: oidc.Authenticator drives
@@ -26,6 +27,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/ratelimit"
 	"github.com/mgoodric/security-atlas/internal/auth/invites"
 	"github.com/mgoodric/security-atlas/internal/auth/jwt"
+	"github.com/mgoodric/security-atlas/internal/auth/localpassword"
 	"github.com/mgoodric/security-atlas/internal/auth/oidc"
 	"github.com/mgoodric/security-atlas/internal/auth/sessions"
 	"github.com/mgoodric/security-atlas/internal/auth/tokensign"
@@ -88,6 +90,10 @@ type Handler struct {
 	// invites and inviteLimit serve AcceptInvite; nil until AttachInvites.
 	invites     *invites.Store
 	inviteLimit *ratelimit.Limiter
+
+	// resets and resetLimit serve ResetPassword; nil until AttachPasswordReset.
+	resets     *localpassword.Store
+	resetLimit *ratelimit.Limiter
 }
 
 // New constructs a Handler. secureCookies=false is for local-dev HTTP

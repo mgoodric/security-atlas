@@ -4,9 +4,10 @@
 // is in the URL fragment, which the browser never sends to a server, so no
 // access log records it. It is posted in the request body on submit.
 
-import { useActionState, useSyncExternalStore } from "react";
+import { useActionState } from "react";
 
 import { ForgetPreviousSession } from "@/components/auth/forget-previous-session";
+import { useFragmentToken } from "@/components/auth/use-fragment-token";
 import { ThemeAwareLogo } from "@/components/shell/theme-aware-logo";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -22,29 +23,8 @@ import { PASSWORD_MAX, PASSWORD_MIN, PASSWORD_RULES } from "@/lib/invites";
 
 import { acceptInvite } from "../actions";
 
-// The token read from the address bar. It is taken out of the URL at once, so
-// a link left unfinished does not sit in the bar or the browser history.
-let takenToken = "";
-
-function subscribe(onChange: () => void): () => void {
-  const take = () => {
-    const hash = window.location.hash.slice(1);
-    if (!hash) return;
-    takenToken = hash;
-    window.history.replaceState(null, "", window.location.pathname);
-    onChange();
-  };
-  take();
-  window.addEventListener("hashchange", take);
-  return () => window.removeEventListener("hashchange", take);
-}
-
 export default function AcceptInvitePage() {
-  const token = useSyncExternalStore(
-    subscribe,
-    () => takenToken,
-    () => "",
-  );
+  const token = useFragmentToken();
   const [state, action, pending] = useActionState(acceptInvite, {
     error: "",
   });

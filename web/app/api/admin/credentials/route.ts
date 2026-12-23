@@ -25,7 +25,9 @@ import {
 import { ATLAS_JWT_COOKIE } from "@/lib/auth";
 
 // GET forwards ?minted_by (#1953) so the user revoke screen can list the
-// live keys that user minted. Nothing else on the query string flows.
+// live keys that user minted, and ?owned_by (#3226) so the password screens can
+// list every live key that acts as a user. Nothing else on the query string
+// flows.
 export async function GET(req: NextRequest) {
   const jar = await cookies();
   const bearer = jar.get(ATLAS_JWT_COOKIE)?.value;
@@ -33,8 +35,9 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
   }
   const mintedBy = req.nextUrl.searchParams.get("minted_by") ?? undefined;
+  const ownedBy = req.nextUrl.searchParams.get("owned_by") ?? undefined;
   try {
-    const items = await listAdminCredentials(bearer, mintedBy);
+    const items = await listAdminCredentials(bearer, mintedBy, ownedBy);
     return NextResponse.json({ items });
   } catch (err) {
     const e = err as { status?: number; message?: string };

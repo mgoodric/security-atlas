@@ -62,6 +62,22 @@ describe("GET /api/admin/credentials", () => {
     expect(body.items).toEqual([item]);
   });
 
+  test("forwards owned_by to the upstream list", async () => {
+    mockCookieGet.mockReturnValue({ value: "test-bearer-3226" });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    await GET(
+      makeGetReq(`http://test/api/admin/credentials?owned_by=${MINTER}`),
+    );
+    expect(String(fetchSpy.mock.calls[0][0])).toBe(
+      `http://atlas:8080/v1/admin/credentials?owned_by=${MINTER}`,
+    );
+  });
+
   test("without minted_by hits the bare list", async () => {
     mockCookieGet.mockReturnValue({ value: "test-bearer-1953" });
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(

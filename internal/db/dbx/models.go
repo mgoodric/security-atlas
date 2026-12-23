@@ -2894,6 +2894,18 @@ type LocalInvite struct {
 	CancelledAt    pgtype.Timestamptz `json:"cancelled_at"`
 }
 
+type LocalPasswordReset struct {
+	ID          pgtype.UUID        `json:"id"`
+	TenantID    pgtype.UUID        `json:"tenant_id"`
+	UserID      pgtype.UUID        `json:"user_id"`
+	TokenHash   []byte             `json:"token_hash"`
+	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
+	CreatedBy   pgtype.UUID        `json:"created_by"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UsedAt      pgtype.Timestamptz `json:"used_at"`
+	CancelledAt pgtype.Timestamptz `json:"cancelled_at"`
+}
+
 type MeAuditLog struct {
 	ID             pgtype.UUID        `json:"id"`
 	TenantID       pgtype.UUID        `json:"tenant_id"`
@@ -3704,6 +3716,12 @@ type UserRoleGroupSource struct {
 	Role        string             `json:"role"`
 	IdpConfigID pgtype.UUID        `json:"idp_config_id"`
 	GrantedAt   pgtype.Timestamptz `json:"granted_at"`
+}
+
+type UserSessionCutoff struct {
+	UserID    pgtype.UUID        `json:"user_id"`
+	NotBefore pgtype.Timestamptz `json:"not_before"`
+	KeepJti   *string            `json:"keep_jti"`
 }
 
 type Vendor struct {

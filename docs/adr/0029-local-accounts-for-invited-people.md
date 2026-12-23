@@ -38,7 +38,7 @@ Atlas is still not an identity provider. It issues no identity to any other appl
 
 ## Consequences
 
-- Atlas now stores passwords for more than the first admin. There is no password change or reset for them yet ([#3226](https://github.com/mgoodric/security-atlas/issues/3226)), and no multi-factor authentication. An organisation that needs either should use SSO and turn invites off.
+- Atlas now stores passwords for more than the first admin. Changing and resetting them is [ADR 0030](0030-local-password-change-and-reset.md). There is no multi-factor authentication; an organisation that needs it should use SSO and turn invites off.
 - An SSO sign-in is not linked to an existing account that has a local password (`users.ErrIdentityConflict`, #1944). A person invited this way does not move to SSO later with the same email just by signing in. This ADR does not change that rule.
-- A lost, unused link is reissued. A forgotten password has no path in the product yet.
+- A lost, unused link is reissued. A forgotten password is reset by an admin ([ADR 0030](0030-local-password-change-and-reset.md)).
 - On an install with more than one tenant, password sign-in needs the tenant ID, as before.

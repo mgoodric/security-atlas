@@ -51,6 +51,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/auth/jwt"
 	"github.com/mgoodric/security-atlas/internal/auth/oauthclient"
 	"github.com/mgoodric/security-atlas/internal/auth/oauthcode"
+	"github.com/mgoodric/security-atlas/internal/auth/revocation"
 	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
 	"github.com/mgoodric/security-atlas/internal/auth/tokensign"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
@@ -109,10 +110,20 @@ type TokenEndpoint struct {
 	// superAdmins re-reads super_admins on token exchange (#1850).
 	// Nil fails closed: no exchanged token carries super_admin.
 	superAdmins superadmin.Checker
+	// revoked refuses a revoked or cut-off subject_token on exchange
+	// (#3226). cmd/atlas always attaches it.
+	revoked *revocation.Store
 	// apiKeys, keyLimiter and clientIP serve the API key exchange (#3223).
 	apiKeys    APIKeyExchanger
 	keyLimiter *perMinuteLimiter
 	clientIP   func(*http.Request) string
+}
+
+// AttachRevocationStore makes the token-exchange grant refuse a subject_token
+// that has been revoked, or ended by a password change or reset (#3226).
+// Without the check an ended token could be exchanged for a fresh one.
+func (t *TokenEndpoint) AttachRevocationStore(s *revocation.Store) {
+	t.revoked = s
 }
 
 // AttachSuperAdminChecker wires the live super_admins re-check used by
@@ -382,6 +393,18 @@ func (t *TokenEndpoint) handleTokenExchange(w http.ResponseWriter, r *http.Reque
 		writeOAuthError(w, http.StatusUnauthorized, "invalid_token",
 			"a token exchanged from an API key cannot be exchanged again")
 		return
+	}
+
+	if t.revoked != nil {
+		ended, rerr := t.revoked.IsRevoked(r.Context(), claims.ID)
+		if rerr == nil && !ended {
+			ended, rerr = t.revoked.IsCutOff(r.Context(), claims.Subject, claims.ID, claims.IssuedAt)
+		}
+		if rerr != nil || ended {
+			writeOAuthError(w, http.StatusUnauthorized, "invalid_token",
+				"subject_token is no longer valid")
+			return
+		}
 	}
 
 	// #1850: the subject_token's super_admin claim is a snapshot from

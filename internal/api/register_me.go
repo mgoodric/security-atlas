@@ -86,6 +86,10 @@ func (s *Server) registerMe(root *chi.Mux) {
 	meSessionsH := meapi.NewSessions(sessionsStore, s.dbPool)
 	root.Get("/v1/me", meProfileH.GetMe)
 	root.Patch("/v1/me", meProfileH.PatchMe)
+	// #3226: change your own local password.
+	if s.passwordStore != nil {
+		root.Post("/v1/me/password", meapi.NewPassword(s.passwordStore).Change)
+	}
 	// #3223: the caller's own API keys. The key can only be exchanged at
 	// /oauth/token.
 	meAPIKeysH := meapi.NewAPIKeyHandler(s.apikeyStore, authz.NewDBRolesResolver(s.dbPool))

@@ -67,7 +67,9 @@ func NewDBChecker(pool *pgxpool.Pool) *DBChecker {
 	return &DBChecker{pool: pool}
 }
 
-const isSuperAdminSQL = `
+// grantSQL is true when $1, or a users row sharing its identity, holds a
+// grant. The one %s slot narrows which sibling rows count.
+const grantSQL = `
 	SELECT EXISTS (
 		SELECT 1 FROM super_admins WHERE user_id = $1
 		UNION ALL
@@ -80,8 +82,13 @@ const isSuperAdminSQL = `
 		 WHERE me.id = $1
 		   AND me.idp_issuer <> '' AND me.idp_subject <> ''
 		   AND u.idp_issuer <> '' AND u.idp_subject <> ''
-		   AND u.status = 'active'
+		   %s
 	)`
+
+var (
+	isSuperAdminSQL = fmt.Sprintf(grantSQL, `AND u.status = 'active'`)
+	hasAnyGrantSQL  = fmt.Sprintf(grantSQL, ``)
+)
 
 // IsSuperAdmin implements Checker.
 func (c *DBChecker) IsSuperAdmin(ctx context.Context, userID uuid.UUID) (bool, error) {
@@ -90,6 +97,21 @@ func (c *DBChecker) IsSuperAdmin(ctx context.Context, userID uuid.UUID) (bool, e
 	}
 	var ok bool
 	if err := c.pool.QueryRow(ctx, isSuperAdminSQL, userID).Scan(&ok); err != nil {
+		return false, fmt.Errorf("superadmin: query: %w", err)
+	}
+	return ok, nil
+}
+
+// HasGrantAnyStatus reports whether userID's person holds a grant on any of
+// their rows, a disabled one included. It is not "may act as super_admin":
+// use it only to protect an account from being taken over, because a disabled
+// row can be enabled again.
+func (c *DBChecker) HasGrantAnyStatus(ctx context.Context, userID uuid.UUID) (bool, error) {
+	if c == nil || c.pool == nil {
+		return false, ErrNoPool
+	}
+	var ok bool
+	if err := c.pool.QueryRow(ctx, hasAnyGrantSQL, userID).Scan(&ok); err != nil {
 		return false, fmt.Errorf("superadmin: query: %w", err)
 	}
 	return ok, nil
