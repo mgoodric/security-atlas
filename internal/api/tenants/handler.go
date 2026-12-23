@@ -93,8 +93,13 @@ type patchTenantRequest struct {
 	VendorInitialReviewDays *int    `json:"vendor_initial_review_days"`
 }
 
-// tenantWire is the JSON shape of a tenant row on the wire.
-type tenantWire struct {
+// TenantResponse is the 200 body of GET and PATCH /v1/tenants/{id}.
+type TenantResponse struct {
+	Tenant TenantSettings `json:"tenant"`
+}
+
+// TenantSettings is the JSON shape of a tenant row on the wire.
+type TenantSettings struct {
 	ID                string `json:"id"`
 	Name              string `json:"name"`
 	IsBootstrapTenant bool   `json:"is_bootstrap_tenant"`
@@ -174,7 +179,7 @@ func (h *Handler) GetTenant(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var out tenantWire
+	var out TenantSettings
 	err := h.inTx(ctx, func(ctx context.Context, q *dbx.Queries) error {
 		row, gerr := q.GetTenantByID(ctx, pgtypeUUID(id))
 		if gerr != nil {
@@ -192,7 +197,7 @@ func (h *Handler) GetTenant(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		httperr.WriteInternal(w, r, "read tenant", err)
 	default:
-		httpresp.WriteJSON(w, http.StatusOK, map[string]any{"tenant": out})
+		httpresp.WriteJSON(w, http.StatusOK, TenantResponse{Tenant: out})
 	}
 }
 
@@ -315,8 +320,8 @@ func (h *Handler) PatchTenant(w http.ResponseWriter, r *http.Request) {
 	// the requested field(s); INSERT one me_audit_log row per mutator. All run
 	// under the caller's tenant GUC.
 	var (
-		before tenantWire
-		after  tenantWire
+		before TenantSettings
+		after  TenantSettings
 	)
 	err := h.inTx(ctx, func(ctx context.Context, q *dbx.Queries) error {
 		current, gerr := q.GetTenantByID(ctx, pgtypeUUID(id))
@@ -566,7 +571,7 @@ func (h *Handler) PatchTenant(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	httpresp.WriteJSON(w, http.StatusOK, map[string]any{"tenant": after})
+	httpresp.WriteJSON(w, http.StatusOK, TenantResponse{Tenant: after})
 }
 
 // callerCanRename returns true when the caller is an admin of its
@@ -683,8 +688,8 @@ func principalFromContext(ctx context.Context) *string {
 // tenantFromUpdateRiskReviewCadenceRow adapt the sqlc row shapes (identical
 // fields, distinct generated types) to the wire shape. Slice 608 added
 // bundle_gate_mode and #2059 risk_review_cadence_days to all of them.
-func tenantFromGetRow(r dbx.GetTenantByIDRow) tenantWire {
-	return tenantWire{
+func tenantFromGetRow(r dbx.GetTenantByIDRow) TenantSettings {
+	return TenantSettings{
 		ID:                      uuid.UUID(r.ID.Bytes).String(),
 		Name:                    r.Name,
 		IsBootstrapTenant:       r.IsBootstrapTenant,
@@ -697,8 +702,8 @@ func tenantFromGetRow(r dbx.GetTenantByIDRow) tenantWire {
 	}
 }
 
-func tenantFromUpdateNameRow(r dbx.UpdateTenantNameRow) tenantWire {
-	return tenantWire{
+func tenantFromUpdateNameRow(r dbx.UpdateTenantNameRow) TenantSettings {
+	return TenantSettings{
 		ID:                      uuid.UUID(r.ID.Bytes).String(),
 		Name:                    r.Name,
 		IsBootstrapTenant:       r.IsBootstrapTenant,
@@ -711,8 +716,8 @@ func tenantFromUpdateNameRow(r dbx.UpdateTenantNameRow) tenantWire {
 	}
 }
 
-func tenantFromUpdateGateModeRow(r dbx.UpdateTenantBundleGateModeRow) tenantWire {
-	return tenantWire{
+func tenantFromUpdateGateModeRow(r dbx.UpdateTenantBundleGateModeRow) TenantSettings {
+	return TenantSettings{
 		ID:                      uuid.UUID(r.ID.Bytes).String(),
 		Name:                    r.Name,
 		IsBootstrapTenant:       r.IsBootstrapTenant,
@@ -725,8 +730,8 @@ func tenantFromUpdateGateModeRow(r dbx.UpdateTenantBundleGateModeRow) tenantWire
 	}
 }
 
-func tenantFromUpdateRiskReviewCadenceRow(r dbx.UpdateTenantRiskReviewCadenceRow) tenantWire {
-	return tenantWire{
+func tenantFromUpdateRiskReviewCadenceRow(r dbx.UpdateTenantRiskReviewCadenceRow) TenantSettings {
+	return TenantSettings{
 		ID:                      uuid.UUID(r.ID.Bytes).String(),
 		Name:                    r.Name,
 		IsBootstrapTenant:       r.IsBootstrapTenant,
@@ -739,8 +744,8 @@ func tenantFromUpdateRiskReviewCadenceRow(r dbx.UpdateTenantRiskReviewCadenceRow
 	}
 }
 
-func tenantFromUpdateAllowSelfApprovalRow(r dbx.UpdateTenantAllowSelfApprovalRow) tenantWire {
-	return tenantWire{
+func tenantFromUpdateAllowSelfApprovalRow(r dbx.UpdateTenantAllowSelfApprovalRow) TenantSettings {
+	return TenantSettings{
 		ID:                      uuid.UUID(r.ID.Bytes).String(),
 		Name:                    r.Name,
 		IsBootstrapTenant:       r.IsBootstrapTenant,
@@ -753,8 +758,8 @@ func tenantFromUpdateAllowSelfApprovalRow(r dbx.UpdateTenantAllowSelfApprovalRow
 	}
 }
 
-func tenantFromUpdateVendorInitialReviewRow(r dbx.UpdateTenantVendorInitialReviewDaysRow) tenantWire {
-	return tenantWire{
+func tenantFromUpdateVendorInitialReviewRow(r dbx.UpdateTenantVendorInitialReviewDaysRow) TenantSettings {
+	return TenantSettings{
 		ID:                      uuid.UUID(r.ID.Bytes).String(),
 		Name:                    r.Name,
 		IsBootstrapTenant:       r.IsBootstrapTenant,

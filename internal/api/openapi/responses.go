@@ -7,6 +7,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/admincrosswalkremap"
 	"github.com/mgoodric/security-atlas/internal/api/controls"
 	"github.com/mgoodric/security-atlas/internal/api/scfimport"
+	"github.com/mgoodric/security-atlas/internal/api/tenants"
 	"github.com/mgoodric/security-atlas/internal/control"
 	"github.com/mgoodric/security-atlas/internal/crosswalkremap"
 )
@@ -28,6 +29,8 @@ var ResponseSchemas = []ResponseSchema{
 	{Method: "POST", Path: "/v1/controls/remap-proposals/{id}/keep-legacy", Type: reflect.TypeOf(control.RemapDecision{})},
 	{Method: "GET", Path: "/v1/admin/crosswalk-edge-remap-proposals", Type: reflect.TypeOf(admincrosswalkremap.ListResponse{})},
 	{Method: "GET", Path: "/v1/activity/actors", Type: reflect.TypeOf(adminauditlog.ActivityActorsResponse{})},
+	{Method: "GET", Path: "/v1/tenants/{id}", Type: reflect.TypeOf(tenants.TenantResponse{})},
+	{Method: "PATCH", Path: "/v1/tenants/{id}", Type: reflect.TypeOf(tenants.TenantResponse{})},
 }
 
 // schemaNames renames a Go type whose own name is too generic for the

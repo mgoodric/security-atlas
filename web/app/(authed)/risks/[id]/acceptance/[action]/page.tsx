@@ -16,6 +16,10 @@ import Link from "next/link";
 import { notFound, useRouter } from "next/navigation";
 import { use, useState } from "react";
 
+import {
+  isSelfApprovalRefusal,
+  SelfApprovalRefusal,
+} from "@/components/self-approval-refusal";
 import { PageShell } from "@/components/shell/page-shell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -64,7 +68,7 @@ function AcceptanceForm({
   );
   const [reason, setReason] = useState("");
   const [fieldErr, setFieldErr] = useState<string | null>(null);
-  const [submitErr, setSubmitErr] = useState<string | null>(null);
+  const [submitErr, setSubmitErr] = useState<Error | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const riskQ = useQuery({
@@ -110,7 +114,7 @@ function AcceptanceForm({
       toast(copy.done);
       router.push(back);
     } catch (err) {
-      setSubmitErr((err as Error).message);
+      setSubmitErr(err as Error);
       setSubmitting(false);
     }
   }
@@ -209,13 +213,15 @@ function AcceptanceForm({
             {fieldErr}
           </p>
         ) : null}
-        {submitErr ? (
+        {isSelfApprovalRefusal(submitErr) ? (
+          <SelfApprovalRefusal message={submitErr.message} />
+        ) : submitErr ? (
           <Alert
             variant="destructive"
             data-testid="risk-acceptance-submit-error"
           >
             <AlertTitle>Could not {action} the acceptance</AlertTitle>
-            <AlertDescription>{submitErr}</AlertDescription>
+            <AlertDescription>{submitErr.message}</AlertDescription>
           </Alert>
         ) : null}
         <Button

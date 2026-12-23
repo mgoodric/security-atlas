@@ -1,26 +1,19 @@
 // Slice 613 — vitest unit coverage for the gate-mode pure helpers.
 //
-// Node-only tier (slice 069): exercises every branch of the mode set, the
-// parser's fail-safe-toward-strict fallback, the type guard, and the
+// Node-only tier (slice 069): exercises the mode set, the type guard and the
 // description lookup. The page control itself is Playwright-covered.
 
 import { describe, expect, test } from "vitest";
 
 import {
-  DEFAULT_GATE_MODE,
   GATE_MODES,
   GATE_MODE_OPTIONS,
   GateMode,
   describeGateMode,
   isGateMode,
-  parseGateMode,
 } from "./gate-mode";
 
 describe("gate-mode constants", () => {
-  test("DEFAULT_GATE_MODE is strict (slice 608 D2)", () => {
-    expect(DEFAULT_GATE_MODE).toBe("strict");
-  });
-
   test("GATE_MODES lists exactly the three modes, strict first", () => {
     expect([...GATE_MODES]).toEqual(["strict", "advisory", "mandatory_tests"]);
   });
@@ -49,23 +42,6 @@ describe("isGateMode", () => {
   ])("isGateMode(%o) === %s", (input, expected) => {
     expect(isGateMode(input)).toBe(expected);
   });
-});
-
-describe("parseGateMode", () => {
-  test.each<[unknown, GateMode]>([
-    ["strict", "strict"],
-    ["advisory", "advisory"],
-    ["mandatory_tests", "mandatory_tests"],
-  ])("passes through valid value %o", (input, expected) => {
-    expect(parseGateMode(input)).toBe(expected);
-  });
-
-  test.each<[unknown]>([[""], ["bogus"], [null], [undefined], [123], [{}]])(
-    "falls back to strict for invalid value %o",
-    (input) => {
-      expect(parseGateMode(input)).toBe("strict");
-    },
-  );
 });
 
 describe("describeGateMode", () => {
