@@ -3,7 +3,7 @@ package jsonpath_test
 import (
 	"testing"
 
-	"github.com/PaesslerAG/jsonpath"
+	"github.com/mgoodric/security-atlas/internal/jsonpath"
 )
 
 func TestWildcardsExtension(t *testing.T) {

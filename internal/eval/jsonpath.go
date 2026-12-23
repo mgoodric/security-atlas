@@ -10,7 +10,7 @@
 //
 // SEMANTICS (the result→state mapping; see decisions log 495 D-JP-1):
 //
-//   - The expression is a Goessner-dialect JSON-path (PaesslerAG/jsonpath),
+//   - The expression is a Goessner-dialect JSON-path (PaesslerAG/jsonpath, copied to internal/jsonpath),
 //     evaluated against ONE record payload at a time.
 //   - A record "passes" the query when the path resolves to a non-empty,
 //     truthy match against that payload; it "fails" when the path resolves to
@@ -36,7 +36,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/PaesslerAG/jsonpath"
+	"github.com/mgoodric/security-atlas/internal/jsonpath"
 )
 
 // ErrJSONPathQuery wraps any failure evaluating a JSON-path evidence query: a

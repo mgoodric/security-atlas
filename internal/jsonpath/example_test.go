@@ -8,7 +8,7 @@ import (
 
 	"github.com/PaesslerAG/gval"
 
-	"github.com/PaesslerAG/jsonpath"
+	"github.com/mgoodric/security-atlas/internal/jsonpath"
 )
 
 func ExampleGet() {

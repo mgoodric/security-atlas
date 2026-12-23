@@ -43,13 +43,13 @@ func (p *parser) parsePath(c context.Context) error {
 	case '.':
 		return p.parseSelect(c)
 	case '[':
-		keys, seperator, err := p.parseBracket(c)
+		keys, separator, err := p.parseBracket(c)
 
 		if err != nil {
 			return err
 		}
 
-		switch seperator {
+		switch separator {
 		case ':':
 			if len(keys) > 3 {
 				return fmt.Errorf("range query has at least the parameter [min:max:step]")
@@ -95,7 +95,7 @@ func (p *parser) parseSelect(c context.Context) error {
 	}
 }
 
-func (p *parser) parseBracket(c context.Context) (keys []gval.Evaluable, seperator rune, err error) {
+func (p *parser) parseBracket(c context.Context) (keys []gval.Evaluable, separator rune, err error) {
 	for {
 		scan := p.Scan()
 		skipScan := false
@@ -115,7 +115,7 @@ func (p *parser) parseBracket(c context.Context) (keys []gval.Evaluable, seperat
 			}
 			return []gval.Evaluable{}, 0, nil
 		case ']':
-			if seperator == ':' {
+			if separator == ':' {
 				skipScan = true
 				break
 			}
@@ -131,8 +131,8 @@ func (p *parser) parseBracket(c context.Context) (keys []gval.Evaluable, seperat
 		if !skipScan {
 			scan = p.Scan()
 		}
-		if seperator == 0 {
-			seperator = scan
+		if separator == 0 {
+			separator = scan
 		}
 		switch scan {
 		case ':', ',':
@@ -145,8 +145,8 @@ func (p *parser) parseBracket(c context.Context) (keys []gval.Evaluable, seperat
 		default:
 			return nil, 0, p.Expected("JSON bracket separator", ':', ',')
 		}
-		if seperator != scan {
-			return nil, 0, fmt.Errorf("mixed %v and %v in JSON bracket", seperator, scan)
+		if separator != scan {
+			return nil, 0, fmt.Errorf("mixed %v and %v in JSON bracket", separator, scan)
 		}
 	}
 }
@@ -157,12 +157,12 @@ func (p *parser) parseMapper(c context.Context) error {
 	case scanner.Ident:
 		p.appendPlainSelector(directSelector(p.Const(p.TokenText())))
 	case '[':
-		keys, seperator, err := p.parseBracket(c)
+		keys, separator, err := p.parseBracket(c)
 
 		if err != nil {
 			return err
 		}
-		switch seperator {
+		switch separator {
 		case ':':
 			return fmt.Errorf("mapper can not be combined with range query")
 		case '?':

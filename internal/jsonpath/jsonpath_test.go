@@ -9,7 +9,8 @@ import (
 	"testing"
 
 	"github.com/PaesslerAG/gval"
-	"github.com/PaesslerAG/jsonpath"
+
+	"github.com/mgoodric/security-atlas/internal/jsonpath"
 )
 
 type jsonpathTest struct {

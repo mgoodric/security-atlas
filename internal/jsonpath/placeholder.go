@@ -174,8 +174,8 @@ func quoteWildcardValues(sb *bytes.Buffer, wildcards []interface{}) {
 			quoteWildcardValues(sb, wildcards)
 			continue
 		}
-		sb.WriteString(fmt.Sprintf("[%v]",
+		fmt.Fprintf(sb, "[%v]",
 			strconv.Quote(fmt.Sprint(w)),
-		))
+		)
 	}
 }
