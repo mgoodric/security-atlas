@@ -229,7 +229,22 @@ environment, the SOC 2 system boundary. It moves from draft through
 review and approval to active, and approval records the document that
 justifies the boundary. The **Framework scopes** page in the UI walks
 through it; from a shell, for SOC 2 over the seeded `environment = prod`
-cell:
+cell.
+
+Approval needs a second person, so on your own the `approve` call below
+(and the page's Approve button) is refused with 403. If you are the only
+person, turn on **Allow self-approval** first: in the UI under
+**Settings → Organisation**, or from the shell:
+
+```sh
+TENANT_ID=$(curl -fsS -H "Authorization: Bearer $TOKEN" "$ATLAS/v1/me/tenants" \
+  | jq -r '.tenants[] | select(.current) | .id')
+curl -fsS -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  "$ATLAS/v1/tenants/$TENANT_ID" -d '{"allow_self_approval": true}'
+```
+
+Records you approve yourself are marked **Self-approved**. With a second
+approver, leave the setting off.
 
 ```sh
 FV=$(curl -fsS -H "Authorization: Bearer $TOKEN" "$ATLAS/v1/frameworks" \

@@ -48,6 +48,7 @@ func newRoleRouter(t *testing.T, tenantID uuid.UUID, liveRoles, claimRoles []str
 		})
 	})
 	r.Use(tenancymw.Middleware)
+	r.Get("/v1/tenants/{id}", h.GetTenant)
 	r.Patch("/v1/tenants/{id}", h.PatchTenant)
 	return r
 }
