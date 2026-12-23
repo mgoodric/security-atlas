@@ -233,7 +233,7 @@ func (m *Manifest) ValidateStructural() error {
 		return fmt.Errorf("control bundle: scf_anchor_id must be omitted when anchor_fit is not_mapped_yet (set anchor_fit to exact or partial to map the control)")
 	}
 	if m.SCFAnchorID == "" && m.AnchorFit != AnchorFitNone && !notMapped {
-		return fmt.Errorf("control bundle: scf_anchor_id is required (canvas invariant 7: every control must be anchored; if no SCF control fits, set anchor_fit: none with an anchor_fit_note)")
+		return fmt.Errorf("control bundle: scf_anchor_id is required (canvas invariant 7: every control must be anchored; if no SCF control fits, set anchor_fit: none with an anchor_fit_note; if nobody has decided yet, set anchor_fit: not_mapped_yet)")
 	}
 
 	if m.ImplementationType == "" {

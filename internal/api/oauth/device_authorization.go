@@ -98,17 +98,21 @@ const (
 // TokenEndpoint because the device-authorization endpoint is the
 // initiate-flow path, not a grant-redemption path.
 type DeviceAuthorizationEndpoint struct {
-	clients *oauthclient.Store
-	codes   *DeviceCodeStore
-	issuer  string
-	now     func() time.Time
-	rand    func(int) ([]byte, error)
+	clients   *oauthclient.Store
+	codes     *DeviceCodeStore
+	publicURL string
+	now       func() time.Time
+	rand      func(int) ([]byte, error)
 }
 
 // DeviceAuthorizationConfig is the constructor bag.
 type DeviceAuthorizationConfig struct {
 	Issuer string
-	Now    func() time.Time
+	// PublicURL is the web app's base URL as a browser reaches it, used
+	// for verification_uri (#3232). The issuer can be a name that only
+	// services resolve. Empty falls back to Issuer.
+	PublicURL string
+	Now       func() time.Time
 	// RandomBytes is the source of entropy; nil falls back to
 	// crypto/rand.Read. Tests can inject deterministic bytes.
 	RandomBytes func(int) ([]byte, error)
@@ -137,12 +141,16 @@ func NewDeviceAuthorizationEndpoint(clients *oauthclient.Store, codes *DeviceCod
 	if randFn == nil {
 		randFn = readRandom
 	}
+	publicURL := strings.TrimRight(cfg.PublicURL, "/")
+	if publicURL == "" {
+		publicURL = cfg.Issuer
+	}
 	return &DeviceAuthorizationEndpoint{
-		clients: clients,
-		codes:   codes,
-		issuer:  cfg.Issuer,
-		now:     nowFn,
-		rand:    randFn,
+		clients:   clients,
+		codes:     codes,
+		publicURL: publicURL,
+		now:       nowFn,
+		rand:      randFn,
 	}
 }
 
@@ -230,7 +238,7 @@ func (e *DeviceAuthorizationEndpoint) ServeHTTP(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	verificationURI := e.issuer + "/oauth/device"
+	verificationURI := e.publicURL + "/oauth/device"
 	verificationURIComplete := fmt.Sprintf("%s?user_code=%s", verificationURI, userCode)
 
 	resp := deviceAuthorizationResponse{
@@ -341,6 +349,10 @@ var ErrDeviceCodeExpired = errors.New("oauth: device code expired")
 // ErrDeviceCodeConsumed indicates the row's `consumed_at` is set.
 // Maps to `invalid_grant` per RFC 6749 §5.2.
 var ErrDeviceCodeConsumed = errors.New("oauth: device code consumed")
+
+// ErrDeviceCodeDenied indicates the user denied the code. Only Consume
+// returns it. Maps to `access_denied` per RFC 8628 §3.5.
+var ErrDeviceCodeDenied = errors.New("oauth: device code denied")
 
 // ErrDeviceCodePending indicates the row exists and is unexpired
 // but the user hasn't approved yet. The redemption handler maps
@@ -557,6 +569,11 @@ func (s *DeviceCodeStore) Consume(ctx context.Context, deviceCode string, now ti
 		return nil, lookupErr
 	}
 	if lookup.ConsumedAt != nil {
+		// Redemption requires approved_at, so a consumed row without one
+		// was denied (#3232).
+		if lookup.ApprovedAt == nil {
+			return nil, ErrDeviceCodeDenied
+		}
 		return nil, ErrDeviceCodeConsumed
 	}
 	if lookup.ExpiresAt.Before(now) {

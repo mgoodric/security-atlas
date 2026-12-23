@@ -339,7 +339,7 @@ func controlWithStateWireFrom(row dbx.ListActiveControlsWithStateRow) controlWit
 }
 
 // validAnchorFitFilter reports whether `?anchor_fit=` is absent (no
-// filter) or one of the three fit values.
+// filter) or one of the fit values.
 func validAnchorFitFilter(v string) bool {
 	switch v {
 	case "", control.AnchorFitExact, control.AnchorFitPartial, control.AnchorFitNone, control.AnchorFitNotMapped:

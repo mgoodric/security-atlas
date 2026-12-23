@@ -720,7 +720,7 @@ func ParseListSort(raw string) (ListSortKey, bool, error) {
 type ListFilter struct {
 	// ScopeCell narrows the state rollup to one scope cell (slice 224).
 	ScopeCell pgtype.UUID
-	// AnchorFit is exact|partial|none (issue #1736).
+	// AnchorFit is exact|partial|none|not_mapped_yet (#1736, #3214).
 	AnchorFit string
 	// Owner is the assigned person (#2128); Unowned keeps only controls
 	// with nobody assigned. The handler never sets both.

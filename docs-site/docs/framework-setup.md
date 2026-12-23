@@ -148,8 +148,12 @@ To list what is left to map, filter the Controls page by **Anchor fit:
 Not mapped yet**. To map one, re-upload its bundle with `scf_anchor_id`,
 `scf_release` and `anchor_fit: exact` or `partial`. That creates a new
 version of the control, as any change of fit does.
-Owner, risk and exception links stay on the old version until you move
-them with `POST /v1/controls/{id}/carry-forward`.
+
+Owner, risk and exception links stay on the old version until a tenant
+admin moves them with `POST /v1/controls/{id}/carry-forward`, where `{id}`
+is the **old** control's ID. Existing evidence and evaluations stay on the
+old version. See
+[Carry a superseded control's links to its successor](cli.md#carry-a-superseded-controls-links-to-its-successor).
 
 A bundle declares the state like this:
 
@@ -223,11 +227,12 @@ implementation_type: manual_periodic
 ```
 
 `atlas-cli controls validate` and the upload reject an unknown
-`anchor_fit` value and a non-exact fit with no note. A missing
-`scf_anchor_id` is still rejected unless `anchor_fit` is `none`.
+`anchor_fit` value and a `partial` or `none` fit with no note. A missing
+`scf_anchor_id` is still rejected unless `anchor_fit` is `none` or
+`not_mapped_yet`, and `not_mapped_yet` with an `scf_anchor_id` is rejected.
 
-The fit shows on the control detail page, controls with a `partial` or
-`none` fit carry a marker in the controls list, and the list's
+The fit shows on the control detail page, controls with a fit other than
+`exact` carry a marker in the controls list, and the list's
 **Anchor fit** filter narrows to them. The controls export
 (`GET /v1/controls/export`) carries `anchor_fit` and `anchor_fit_note`
 columns, and `GET /v1/controls?include=state&anchor_fit=none` filters

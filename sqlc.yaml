@@ -205,8 +205,10 @@ sql:
       # #3161: read by the unified audit log (#3179).
       - "migrations/sql/20261319000000_control_carry_forward_audit_log.sql"
       - "migrations/sql/20261321000000_exception_audit_control_carried_forward.sql"
+      # security-atlas#3218: framework_requirements.tenant_id.
+      - "migrations/sql/20261322000000_framework_requirements_tenant_rls.sql"
       # #3214: anchor_fit not_mapped_yet; import approvals without an anchor.
-      - "migrations/sql/20261322000000_control_not_mapped_yet.sql"
+      - "migrations/sql/20261325000000_control_not_mapped_yet.sql"
     queries: "internal/db/queries"
     gen:
       go:

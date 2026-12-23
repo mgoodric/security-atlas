@@ -1,7 +1,9 @@
--- Reverses 20261322000000. control_import_audit_log is append-only, and a
+-- Reverses 20261325000000. control_import_audit_log is append-only, and a
 -- control or import row in the new state has no value the old CHECKs accept,
--- so this reversal refuses to run while any exists: the operator maps those
--- controls and archives those rows deliberately first.
+-- so this reversal refuses to run while any exists. The count includes
+-- superseded control versions and the audit log, so mapping the controls
+-- does not clear it: after one not-mapped approval the reversal refuses for
+-- good unless the operator deliberately archives and removes those rows.
 
 DO $$
 DECLARE
@@ -13,7 +15,7 @@ BEGIN
       INTO n;
     IF n > 0 THEN
         RAISE EXCEPTION '% row(s) are in the not-mapped-yet state; refusing to reverse', n
-            USING HINT = 'Map those controls and archive those rows deliberately before reversing 20261322000000.';
+            USING HINT = 'Mapping the controls does not clear this: superseded versions and the append-only audit log count too. Archive and remove those rows deliberately before reversing 20261325000000.';
     END IF;
 END
 $$;

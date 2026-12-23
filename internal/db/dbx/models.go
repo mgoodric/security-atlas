@@ -2550,6 +2550,7 @@ type FrameworkRequirement struct {
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
 	PointsOfFocus      []byte             `json:"points_of_focus"`
+	TenantID           pgtype.UUID        `json:"tenant_id"`
 }
 
 type FrameworkScope struct {

@@ -159,8 +159,8 @@ func TestOverlay_RequirementMustBeCatalogOrOwnTenant(t *testing.T) {
 			[]any{fwID, f.tenantB.tenant, slug}},
 		{`INSERT INTO framework_versions (id, tenant_id, framework_id, version, status) VALUES ($1, $2, $3, '1', 'current')`,
 			[]any{verID, f.tenantB.tenant, fwID}},
-		{`INSERT INTO framework_requirements (id, framework_version_id, code, title) VALUES ($1, $2, 'P1', 'P1')`,
-			[]any{privReq, verID}},
+		{`INSERT INTO framework_requirements (id, tenant_id, framework_version_id, code, title) VALUES ($1, $2, $3, 'P1', 'P1')`,
+			[]any{privReq, f.tenantB.tenant, verID}},
 	} {
 		if _, err := f.admin.Exec(ctx, stmt.sql, stmt.args...); err != nil {
 			t.Fatalf("seed tenant B private framework: %v", err)

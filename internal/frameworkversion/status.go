@@ -18,11 +18,12 @@
 //
 // # Catalog-level, NOT tenant-scoped
 //
-// frameworks / framework_versions / framework_requirements are bundled catalog
-// tables (no tenant_id, no RLS). The trust gate is admin-role authz (enforced
+// The frameworks / framework_versions / framework_requirements rows this package
+// acts on are bundled catalog rows (NULL tenant_id), which RLS lets every
+// tenant read. The trust gate for changing them is admin-role authz (enforced
 // at the HTTP layer, internal/api/adminframeworkversions) plus the append-only
 // framework_version_audit trail this package writes in the same transaction —
-// never the four-policy tenant-RLS pattern.
+// not tenant RLS, which only separates organisation-owned rows.
 package frameworkversion
 
 import (
