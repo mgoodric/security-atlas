@@ -32,7 +32,7 @@ const (
 
 var (
 	ErrName          = fmt.Errorf("a name of 1 to %d characters with at least one letter or digit is required", maxNameRunes)
-	ErrVersion       = fmt.Errorf("a version of 1 to %d characters without %q is required", maxVersionRunes, ":")
+	ErrVersion       = fmt.Errorf("a version of 1 to %d characters without %q or control characters is required", maxVersionRunes, ":")
 	ErrBundledName   = errors.New("a bundled framework already has this name; choose another")
 	ErrVersionExists = errors.New("this framework already has that version; a version is never edited, upload the correction as a new one")
 	ErrNothingToAdd  = errors.New("no row was accepted, so there is nothing to add")
@@ -160,6 +160,7 @@ func resolveTarget(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, name, ver
 		return t, ErrName
 	}
 	if t.Version == "" || !storable(t.Version) || strings.Contains(t.Version, ":") ||
+		strings.ContainsFunc(t.Version, unicode.IsControl) ||
 		utf8.RuneCountInString(t.Version) > maxVersionRunes {
 		return t, ErrVersion
 	}

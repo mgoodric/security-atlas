@@ -93,12 +93,14 @@ async function mockImport(page: Page) {
     rejected: [],
   };
 
-  await page.route("**/api/frameworks", (route) =>
-    json(route, 200, {
-      frameworks: [
-        { id: "f2836", name: "SOC 2", slug: "soc2", issuer: "AICPA" },
-      ],
-    }),
+  await page.route(
+    (url) => url.pathname === "/api/frameworks",
+    (route) =>
+      json(route, 200, {
+        frameworks: [
+          { id: "f2836", name: "SOC 2", slug: "soc2", issuer: "AICPA" },
+        ],
+      }),
   );
   await page.route("**/api/controls/imports**", async (route) => {
     const req = route.request();
