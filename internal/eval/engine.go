@@ -113,8 +113,9 @@ var ErrActorNotManual = errors.New("eval: an actor is recorded only on a manual 
 // compile or pass the SQL guard, or a query whose result is not a valid
 // result value. Evaluating again reads the same rows and fails the same way,
 // so the ingest subscriber terms the message instead of redelivering it
-// (#3005). Connection errors, statement timeouts and query runtime errors are
-// never wrapped with it: they may pass on a retry.
+// (#3005). Connection errors, timeouts and query runtime errors are never
+// wrapped with it: they may pass on a retry. A timeout is ErrTimeout, which
+// ingest leaves to the scheduled sweep to retry (#3263).
 var ErrUnevaluable = errors.New("eval: control cannot be evaluated as stored")
 
 // unevaluableError marks err as ErrUnevaluable without changing its message.
