@@ -520,7 +520,9 @@ func (t *WithdrawProposalTool) Definition() mcp.ToolDefinition {
 		Name: "withdraw_proposal",
 		Description: "Withdraw a pending write proposal you filed, which frees a place " +
 			"under the pending-proposal limit. Nothing in the program changes. A " +
-			"proposal already applied, rejected or withdrawn cannot be withdrawn.",
+			"proposal already applied, rejected or withdrawn cannot be withdrawn. " +
+			"Nor can one when the evidence this proposal wrote is already recorded " +
+			"(evidence_already_recorded); a tenant admin confirms it instead.",
 		InputSchema: json.RawMessage(withdrawProposalInputSchema),
 	}
 }

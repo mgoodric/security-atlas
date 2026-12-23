@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"time"
 
@@ -23,6 +24,10 @@ import (
 // happened when the ledger already holds the evidence p wrote, as an earlier
 // build could leave it. Confirming p adopts that record
 // (ingestProposalRecord), so p can still be closed.
+//
+// An earlier build also took input no record can be built from today. Such a
+// p cannot be confirmed, so it is not held, though it may have written
+// evidence: that is logged for an operator.
 func refuseRecorded(ctx context.Context, tx pgx.Tx, p Proposal) error {
 	var build func(Proposal) (*evidencev1.EvidenceRecord, error)
 	switch p.ToolName {
@@ -33,12 +38,7 @@ func refuseRecorded(ctx context.Context, tx pgx.Tx, p Proposal) error {
 	default:
 		return nil
 	}
-	want, err := build(p)
-	if err != nil {
-		// Input no record can be built from has written none.
-		return nil
-	}
-	key := want.GetIdempotencyKey()
+	key := idempotencyKey(p.ID)
 	row, err := dbx.New(tx).GetEvidenceRecordByIdempotency(ctx, dbx.GetEvidenceRecordByIdempotencyParams{
 		TenantID:       pgtype.UUID{Bytes: p.TenantID, Valid: true},
 		IdempotencyKey: &key,
@@ -48,6 +48,12 @@ func refuseRecorded(ctx context.Context, tx pgx.Tx, p Proposal) error {
 	}
 	if err != nil {
 		return fmt.Errorf("look up recorded evidence: %w", err)
+	}
+	want, err := build(p)
+	if err != nil {
+		slog.WarnContext(ctx, "mcp proposal: cannot check for the evidence this proposal wrote",
+			"proposal_id", p.ID, "record_id", ingest.RowID(row))
+		return nil
 	}
 	got, err := ingest.RecordFromLedgerRow(row)
 	if err != nil {

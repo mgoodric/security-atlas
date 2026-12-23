@@ -7,10 +7,12 @@
 package mcpwriteproposals_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -472,41 +474,47 @@ func TestFiling3287_WithdrawRacingConfirmEndsOneWay(t *testing.T) {
 	}
 }
 
+// written records the evidence proposal id wrote, as its applier builds it.
+func (f filing) written(id, tool, kind, fields string) string {
+	f.t.Helper()
+	payload := &structpb.Struct{}
+	if err := payload.UnmarshalJSON([]byte(fields)); err != nil {
+		f.t.Fatalf("payload: %v", err)
+	}
+	receipt, _, err := ingest.New(dbtest.NewAppPool(f.t), f.reg).Process(context.Background(), &evidencev1.EvidenceRecord{
+		IdempotencyKey: "mcp-proposal:" + id,
+		EvidenceKind:   kind,
+		SchemaVersion:  "1.0.0",
+		ControlId:      f.controlID.String(),
+		Scope:          []*evidencev1.ScopeDimension{{Key: "mcp_tool", Values: []string{tool}}},
+		ObservedAt:     timestamppb.Now(),
+		Result:         evidencev1.Result_RESULT_PASS,
+		Payload:        payload,
+		SourceAttribution: &evidencev1.SourceAttribution{
+			ActorType: "system", ActorId: "mcp." + tool, SessionId: id,
+		},
+	}, credstore.Credential{ID: "key_earlier", TenantID: f.tenant})
+	if err != nil {
+		f.t.Fatalf("write the earlier record: %v", err)
+	}
+	return receipt.RecordID
+}
+
 // The evidence a proposal wrote, as an earlier build could leave it, keeps
 // the proposal from being ended as if nothing happened.
 func TestFiling3287_RecordedEvidenceBlocksWithdrawAndReject(t *testing.T) {
 	f := newFiling(t)
-	ctx := context.Background()
 	for tool, input := range map[string]string{
 		"push_evidence": fmt.Sprintf(
 			`{"control_id":%q,"kind":"manual.attestation.v1","result":"pass","payload":{"attestor":"a","statement":"s"}}`, f.controlID),
 		"update_control_state": fmt.Sprintf(`{"control_id":%q,"state":"pass"}`, f.controlID),
 	} {
 		id := f.filedID(f.userJWT, tool, input)
-		kind, fields := "manual.attestation.v1", map[string]any{"attestor": "a", "statement": "s"}
+		kind, fields := "manual.attestation.v1", `{"attestor":"a","statement":"s"}`
 		if tool == "update_control_state" {
-			kind, fields = "manual.control_state_override.v1", map[string]any{"override_state": "pass", "ai_proposed": true}
+			kind, fields = "manual.control_state_override.v1", `{"override_state":"pass","ai_proposed":true}`
 		}
-		payload, err := structpb.NewStruct(fields)
-		if err != nil {
-			t.Fatalf("payload: %v", err)
-		}
-		receipt, _, err := ingest.New(dbtest.NewAppPool(t), f.reg).Process(ctx, &evidencev1.EvidenceRecord{
-			IdempotencyKey: "mcp-proposal:" + id,
-			EvidenceKind:   kind,
-			SchemaVersion:  "1.0.0",
-			ControlId:      f.controlID.String(),
-			Scope:          []*evidencev1.ScopeDimension{{Key: "mcp_tool", Values: []string{tool}}},
-			ObservedAt:     timestamppb.Now(),
-			Result:         evidencev1.Result_RESULT_PASS,
-			Payload:        payload,
-			SourceAttribution: &evidencev1.SourceAttribution{
-				ActorType: "system", ActorId: "mcp." + tool, SessionId: id,
-			},
-		}, credstore.Credential{ID: "key_earlier", TenantID: f.tenant})
-		if err != nil {
-			t.Fatalf("write the earlier record: %v", err)
-		}
+		record := f.written(id, tool, kind, fields)
 
 		for verb, bearer := range map[string]string{"withdraw": f.userJWT, "reject": f.adminJWT} {
 			status, body := f.post(bearer, id, verb, "")
@@ -521,8 +529,8 @@ func TestFiling3287_RecordedEvidenceBlocksWithdrawAndReject(t *testing.T) {
 			t.Fatalf("%s: %d audit rows for a refused ending", tool, n)
 		}
 		status, body := f.post(f.adminJWT, id, "confirm", "")
-		if status != http.StatusOK || !strings.Contains(body, `"applied_subject":"`+receipt.RecordID+`"`) {
-			t.Fatalf("confirm %s: %d %s; want 200 adopting record %s", tool, status, body, receipt.RecordID)
+		if status != http.StatusOK || !strings.Contains(body, `"applied_subject":"`+record+`"`) {
+			t.Fatalf("confirm %s: %d %s; want 200 adopting record %s", tool, status, body, record)
 		}
 	}
 }
@@ -582,5 +590,55 @@ func TestFiling3287_RowsFromBeforeTheChange(t *testing.T) {
 	}
 	if status, body := f.post(filer, ids[0], "withdraw", ""); status != http.StatusOK {
 		t.Fatalf("filing credential withdraws: %d %s", status, body)
+	}
+}
+
+// The same, for a kind with redaction rules: the record read back from the
+// ledger, redacted, with numbers, nested objects and lists, is recognised.
+func TestFiling3287_RedactedEvidenceIsRecognised(t *testing.T) {
+	f := newFiling(t)
+	ctx := context.Background()
+	if _, err := f.reg.Register(ctx, schemaregistry.RegisterRequest{
+		TenantID: f.tenant, Kind: "acme.secret.v1", Semver: "1.0.0", Owner: "acme",
+		IsAdmin: true, HasCredential: true,
+		SchemaJSON: []byte(`{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object",
+			"x-redaction-rules":["$.api_key","$.items[*].token"],"additionalProperties":true}`),
+	}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	fields := `{"api_key":"hunter2","count":3,"ratio":0.5,"none":null,"items":[{"token":"t","n":1.25}],"nested":{"ok":true,"list":[1,"two"]}}`
+	id := f.filedID(f.userJWT, "push_evidence", fmt.Sprintf(
+		`{"control_id":%q,"kind":"acme.secret.v1","result":"pass","payload":%s}`, f.controlID, fields))
+	f.written(id, "push_evidence", "acme.secret.v1", fields)
+	var stored string
+	if err := f.admin.QueryRow(ctx, `SELECT payload::text FROM evidence_records WHERE tenant_id = $1`,
+		f.tenant).Scan(&stored); err != nil || strings.Contains(stored, "hunter2") {
+		t.Fatalf("stored payload %s: %v; want it redacted", stored, err)
+	}
+	if status, body := f.post(f.userJWT, id, "withdraw", ""); status != http.StatusConflict {
+		t.Fatalf("withdraw: %d %s; want 409", status, body)
+	}
+}
+
+// An earlier build ignored a field this tool does not take. Such a proposal
+// cannot be confirmed, so it can still be rejected, and the record is logged
+// by id.
+func TestFiling3287_InputNoRecordCanBeBuiltFromIsLogged(t *testing.T) {
+	f := newFiling(t)
+	id := seedProposal(t, f.admin, f.tenant, "push_evidence", fmt.Sprintf(
+		`{"control_id":%q,"kind":"manual.attestation.v1","result":"pass","extra":"x","payload":{"attestor":"a","statement":"secret-statement"}}`, f.controlID))
+	record := f.written(id, "push_evidence", "manual.attestation.v1", `{"attestor":"a","statement":"secret-statement"}`)
+
+	var log bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	if status, body := f.post(f.adminJWT, id, "reject", ""); status != http.StatusOK {
+		t.Fatalf("reject: %d %s", status, body)
+	}
+	line := log.String()
+	if !strings.Contains(line, "proposal_id="+id) || !strings.Contains(line, "record_id="+record) ||
+		strings.Contains(line, "secret-statement") {
+		t.Fatalf("log %q; want both ids and no payload", line)
 	}
 }
