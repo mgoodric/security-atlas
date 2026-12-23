@@ -92,6 +92,13 @@ func hasher(t *testing.T) *bearer.Hasher {
 // newStack builds a server. Each call has its own rate limiters.
 func newStack(t *testing.T) stack {
 	t.Helper()
+	return newStackWith(t, nil)
+}
+
+// newStackWith is newStack with the store's super-admin guard replaced; nil
+// keeps the real one.
+func newStackWith(t *testing.T, guard localpassword.SuperAdmins) stack {
+	t.Helper()
 	ks, err := fsstore.Open(t.TempDir())
 	if err != nil {
 		t.Fatalf("fsstore: %v", err)
@@ -118,11 +125,19 @@ func newStack(t *testing.T) stack {
 	as.AttachIntrospectionEndpoint(oauth.NewIntrospectionEndpoint(signer, revoked, clients,
 		oauth.IntrospectionEndpointConfig{Issuer: issuer}))
 
-	store := localpassword.NewStore(app, hasher(t), superadmin.NewDBChecker(admin))
+	if guard == nil {
+		guard = superadmin.NewDBChecker(admin)
+	}
+	store := localpassword.NewStore(app, hasher(t), guard)
 	srv := api.New(api.Config{})
 	srv.AttachDB(app)
 	srv.AttachAuthPool(admin)
-	srv.AttachAPIKeyStore(apikeystore.NewStore(app, admin, hasher(t), 0))
+	keyHasher := hasher(t)
+	srv.AttachAPIKeyStore(apikeystore.NewStore(app, admin, keyHasher, 0))
+	// As cmd/atlas wires it, so a calendar feed token reaches api_keys.
+	if _, err := srv.AttachCredstorePersistence(apikeystore.NewPersister(app, admin, keyHasher)); err != nil {
+		t.Fatalf("credstore persistence: %v", err)
+	}
 	srv.AttachAuthz(engine, nil)
 	srv.AttachJWTValidator(signer, revoked, issuer, issuer)
 	srv.AttachOAuthHandler(as)
@@ -703,17 +718,10 @@ func TestKeyDerivedTokenCannotTouchPasswords(t *testing.T) {
 	if !strings.Contains(rr.Body.String(), `"it-3226"`) {
 		t.Errorf("the personal key is not listed: %s", rr.Body.String())
 	}
-	// A calendar feed token has an owner and no minter.
-	feed := uuid.New()
-	exec(t, `INSERT INTO api_keys (id, tenant_id, token_hash, issued_by, last4, issued_at, ttl_seconds, label)
-		VALUES ($1, $2, $3, $4, 'feed', now(), 3600, 'feed-3226')`,
-		feed, tenant, []byte(uuid.NewString())[:32], boss.id)
 	rr = s.do(s.token(t, boss), http.MethodGet, "/v1/admin/credentials?owned_by="+boss.id.String(), nil)
 	expect(t, "list the user's own keys", rr, http.StatusOK)
-	for _, label := range []string{`"it-3226"`, `"feed-3226"`} {
-		if !strings.Contains(rr.Body.String(), label) {
-			t.Errorf("%s is not listed: %s", label, rr.Body.String())
-		}
+	if !strings.Contains(rr.Body.String(), `"it-3226"`) {
+		t.Errorf("the personal key is not listed: %s", rr.Body.String())
 	}
 }
 
@@ -967,5 +975,59 @@ func TestTenantAdminCannotChangeWhoASuperAdminGrantCovers(t *testing.T) {
 			t.Errorf("%s: pair %q became %q", name, before, after)
 		}
 		expect(t, name+": issue", s.issue(bossTok, p.id), http.StatusForbidden)
+	}
+}
+
+// A calendar feed token has an owner and no minter. The password screens have
+// to list it, and revoking it there has to stop the feed at once.
+func TestCalendarFeedTokenIsListedAndRevocable(t *testing.T) {
+	s, tenant := newStack(t), seedTenant(t)
+	boss := member(t, tenant, authz.RoleAdmin)
+	tok := s.token(t, boss)
+	t.Cleanup(func() { exec(t, `DELETE FROM api_keys WHERE tenant_id = $1`, tenant) })
+
+	rr := s.do(tok, http.MethodPost, "/v1/calendar/subscription", nil)
+	expect(t, "subscribe", rr, http.StatusCreated)
+	var sub struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &sub); err != nil {
+		t.Fatalf("decode subscription: %v", err)
+	}
+	feed, err := url.Parse(sub.URL)
+	if err != nil {
+		t.Fatalf("feed url: %v", err)
+	}
+	expect(t, "feed", s.do("", http.MethodGet, feed.RequestURI(), nil), http.StatusOK)
+
+	rr = s.do(tok, http.MethodGet, "/v1/admin/credentials?owned_by="+boss.id.String(), nil)
+	expect(t, "list the user's keys", rr, http.StatusOK)
+	var list struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &list); err != nil || len(list.Items) != 1 {
+		t.Fatalf("listed keys = %s (%v), want the feed token", rr.Body.String(), err)
+	}
+	expect(t, "revoke", s.do(tok, http.MethodPost, "/v1/admin/credentials/"+list.Items[0].ID+"/revoke", nil), http.StatusNoContent)
+	expect(t, "feed after revoke", s.do("", http.MethodGet, feed.RequestURI(), nil), http.StatusUnauthorized)
+}
+
+// Started without DATABASE_URL, both routes say so instead of "internal error".
+func TestResetRoutesSayWhyTheyAreUnavailable(t *testing.T) {
+	s, tenant := newStack(t), seedTenant(t)
+	boss := member(t, tenant, authz.RoleAdmin)
+	p := member(t, tenant, authz.RoleViewer)
+	link := s.link(t, s.token(t, boss), p.id)
+	broken := newStackWith(t, superadmin.NewDBChecker(nil))
+	for name, rr := range map[string]*httptest.ResponseRecorder{
+		"issue":  broken.issue(broken.token(t, boss), p.id),
+		"redeem": broken.reset(link, newPass),
+	} {
+		expect(t, name, rr, http.StatusServiceUnavailable)
+		if !strings.Contains(rr.Body.String(), "without DATABASE_URL") {
+			t.Errorf("%s: %s", name, rr.Body.String())
+		}
 	}
 }
