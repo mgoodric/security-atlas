@@ -165,8 +165,10 @@ type fakeS3 struct {
 	uploaded    bytes.Buffer
 	failPart    bool
 	failSidecar bool
-	partCount   int
-	completed   []types.CompletedPart
+	// loseAnswer stores the object and then fails, as a dropped response does.
+	loseAnswer bool
+	partCount  int
+	completed  []types.CompletedPart
 }
 
 func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
@@ -176,6 +178,9 @@ func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*
 	}
 	if !strings.HasSuffix(*in.Key, sha256Suffix) {
 		_, _ = io.Copy(&f.uploaded, in.Body)
+		if f.loseAnswer {
+			return nil, errors.New("answer lost")
+		}
 	}
 	return &s3.PutObjectOutput{}, nil
 }
@@ -199,6 +204,9 @@ func (f *fakeS3) UploadPart(_ context.Context, in *s3.UploadPartInput, _ ...func
 func (f *fakeS3) CompleteMultipartUpload(_ context.Context, in *s3.CompleteMultipartUploadInput, _ ...func(*s3.Options)) (*s3.CompleteMultipartUploadOutput, error) {
 	f.completed = in.MultipartUpload.Parts
 	f.calls = append(f.calls, "complete")
+	if f.loseAnswer {
+		return nil, errors.New("answer lost")
+	}
 	return &s3.CompleteMultipartUploadOutput{}, nil
 }
 
@@ -269,5 +277,53 @@ func TestS3PutRemovesArtifactWhenSidecarFails(t *testing.T) {
 	want := "put a.sql,put a.sql.sha256,delete a.sql,delete a.sql.sha256"
 	if got := strings.Join(fake.calls, ","); got != want {
 		t.Fatalf("calls = %s, want %s", got, want)
+	}
+}
+
+func TestS3PutRemovesArtifactWhenTheAnswerIsLost(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		body []byte
+		want string
+	}{
+		"single put": {[]byte("abc"), "put a.sql,delete a.sql,delete a.sql.sha256"},
+		"multipart": {
+			bytes.Repeat([]byte("x"), s3PartSize+1),
+			"create,part,part,complete,abort,delete a.sql,delete a.sql.sha256",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeS3{loseAnswer: true}
+			target, err := NewS3Target(fake, "b", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := target.Put(context.Background(), "a.sql", bytesOf(tc.body)); err == nil {
+				t.Fatal("want an error")
+			}
+			if got := strings.Join(fake.calls, ","); got != tc.want {
+				t.Fatalf("calls = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// A directory at the sidecar path makes the sidecar write fail.
+func TestLocalPutLeavesNoSidecarWhenItsWriteFails(t *testing.T) {
+	t.Parallel()
+	target, err := NewLocalTarget(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(target.dir, "a.sql"+sha256Suffix), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := target.Put(context.Background(), "a.sql", bytesOf([]byte("a"))); err == nil {
+		t.Fatal("want an error")
+	}
+	if left, _ := os.ReadDir(target.dir); len(left) != 0 {
+		t.Fatalf("failed Put left files behind: %v", left)
 	}
 }

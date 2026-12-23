@@ -23,10 +23,13 @@
 package oscalexport
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -38,6 +41,7 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
+	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/oscal"
 )
 
@@ -136,7 +140,7 @@ func TestExport_ErrorMapping(t *testing.T) {
 			name:       "Unrecognized->500_default",
 			exporter:   &fakeExporter{err: errors.New("some unknown failure mode")},
 			wantStatus: http.StatusInternalServerError,
-			wantSub:    "oscal export failed",
+			wantSub:    "internal error",
 		},
 	}
 
@@ -358,5 +362,52 @@ func TestExport_HappyPath_CredentialWithEmptyIDFallsBackToAPI(t *testing.T) {
 	if fake.lastInput.RequestedBy != "api" {
 		t.Errorf("RequestedBy = %q, want fallback %q when credential id is empty",
 			fake.lastInput.RequestedBy, "api")
+	}
+}
+
+// #3304: the catch-all 500 is logged. Not parallel: the default logger is
+// process-wide.
+func TestWriteExportError_DefaultIsLogged(t *testing.T) {
+	var logged bytes.Buffer
+	prev, out, flags := slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() {
+		slog.SetDefault(prev)
+		log.SetOutput(out)
+		log.SetFlags(flags)
+	})
+
+	w := httptest.NewRecorder()
+	writeExportError(w, httptest.NewRequest(http.MethodPost, "/v1/x", nil), errors.New("db fell over"))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", w.Code)
+	}
+	if got := logged.String(); !strings.Contains(got, "level=ERROR") || !strings.Contains(got, "db fell over") {
+		t.Errorf("the failure was not logged:\n%s", got)
+	}
+}
+
+// #3304: a client that leaves during an export is answered 499, with nothing
+// logged. Not parallel: the default logger is process-wide.
+func TestWriteExportError_ClientGoneIs499AndNotLogged(t *testing.T) {
+	var logged bytes.Buffer
+	prev, out, flags := slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() {
+		slog.SetDefault(prev)
+		log.SetOutput(out)
+		log.SetFlags(flags)
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	w := httptest.NewRecorder()
+	writeExportError(w, httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/x", nil),
+		fmt.Errorf("oscal: aggregate: %w", context.Canceled))
+	if w.Code != httperr.StatusClientClosedRequest {
+		t.Fatalf("status = %d, want %d", w.Code, httperr.StatusClientClosedRequest)
+	}
+	if got := logged.String(); got != "" {
+		t.Errorf("a cancelled export was logged:\n%s", got)
 	}
 }

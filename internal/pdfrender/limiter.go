@@ -216,7 +216,8 @@ type renderFunc func(ctx context.Context) ([]byte, error)
 //   - ErrRenderDeadline if fn did not finish within renderTimeout because the
 //     render context's deadline elapsed;
 //   - the parent ctx's error if the CALLER's context was cancelled while
-//     waiting or rendering (client disconnect / upstream deadline);
+//     waiting or rendering (client disconnect / upstream deadline); a render
+//     that failed then has its own error logged here;
 //   - whatever non-deadline error fn returned otherwise (e.g. the renderer's
 //     ErrChromeUnavailable, which the handler also maps to 503).
 //
@@ -239,6 +240,7 @@ func (l *Limiter) Do(ctx context.Context, fn renderFunc) ([]byte, error) {
 	renderCtx, cancel := context.WithTimeout(ctx, l.renderTimeout)
 	defer cancel()
 
+	start := time.Now()
 	buf, err := fn(renderCtx)
 	if err == nil {
 		return buf, nil
@@ -249,6 +251,7 @@ func (l *Limiter) Do(ctx context.Context, fn renderFunc) ([]byte, error) {
 	// bounded render context elapsed, this is the graceful render-deadline
 	// path → ErrRenderDeadline (503), NOT a 500.
 	if ctx.Err() != nil {
+		logAbandoned(ctx, err, time.Since(start))
 		return nil, ctx.Err()
 	}
 	if renderCtx.Err() != nil {
