@@ -639,3 +639,38 @@ func TestDeleteFramework_PlanCountsEachReferencerExactly(t *testing.T) {
 		}
 	}
 }
+
+// An organisation's version and requirement under a bundled framework are
+// tenant data, not a ledger (#3251): refused without consent, deleted with it,
+// with a retired org mapping on the requirement going too.
+func TestDeleteFramework_TenantRequirementNeedsConsent(t *testing.T) {
+	pool := safetySetup(t)
+	ctx := context.Background()
+	ids := seedStray(t, pool)
+	versionID, requirementID := uuid.NewString(), uuid.NewString()
+	mustExec(t, pool, `INSERT INTO framework_versions (id, tenant_id, framework_id, version, status)
+		SELECT $1, $2, framework_id, 'org', 'legacy' FROM framework_versions WHERE id = $3`, versionID, ids.tenant, ids.versionID)
+	mustExec(t, pool, `INSERT INTO framework_requirements (id, tenant_id, framework_version_id, code, title)
+		VALUES ($1, $2, $3, 'ORG-1', 'org requirement')`, requirementID, ids.tenant, versionID)
+	mustExec(t, pool, `INSERT INTO fw_to_scf_overlay_edges (id, tenant_id, framework_requirement_id, scf_anchor_id, relationship_type, strength, rationale, source_ref, status, created_by, retirement_reason, retired_by, retired_at)
+		VALUES ($1, $2, $3, $4, 'intersects_with', 0.5, 'fixture', 'fixture', 'retired', 'test', 'fixture', 'test', now())`, uuid.NewString(), ids.tenant, requirementID, ids.sampleAnchorID)
+
+	_, err := frameworkversion.DeleteFramework(ctx, pool, safetySlug, frameworkversion.DeleteOptions{})
+	if err == nil || !strings.Contains(err.Error(), "--delete-tenant-data") || !strings.Contains(err.Error(), "framework_requirements: 1") {
+		t.Fatalf("without consent: err = %v, want a refusal naming the tenant requirement and --delete-tenant-data", err)
+	}
+	if strings.Contains(err.Error(), "never deleted from") {
+		t.Fatalf("the requirement is still a blocker: %v", err)
+	}
+	plan, err := frameworkversion.DeleteFramework(ctx, pool, safetySlug, frameworkversion.DeleteOptions{DeleteTenantData: true})
+	if err != nil {
+		t.Fatalf("dry run with consent: %v", err)
+	}
+	done, err := deleteAll(ctx, pool, plan.Digest)
+	if err != nil || !done.Deleted {
+		t.Fatalf("delete: plan %+v, err %v", done, err)
+	}
+	if frameworkCount(t, pool) != 0 {
+		t.Fatal("the framework is still there")
+	}
+}
