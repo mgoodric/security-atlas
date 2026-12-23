@@ -35,15 +35,22 @@ review of #3296).
 `atlas-mcp` knows only the API address, so the filing response carries
 `approval_url`, built from `ATLAS_PUBLIC_BASE_URL` (a bare path without it).
 
-## D5: `/oauth/authorize` could not read a real session
+## D5: `/oauth/authorize` is left as it is
 
-Found by the new integration test. The path skips the JWT step, so the request
-had no tenant context and the RLS-bound session read failed on every request,
-which was treated as "no session". The older authorize tests stub the session
-store. Fixed here, because an SSO sign-in gets its web token through this
-route. The web app itself still has no SSO sign-in path (nothing in `web/`
-starts one or turns the session cookie into a token); that is outside this
-ticket.
+Found by the new integration test: the path skips the JWT step, so the request
+has no tenant context, the RLS-bound session read fails and every request is
+sent back to sign in. A first draft of this change repaired it. That opened a
+way round this ticket: `GET /v1/me/sessions` returns each session id, which is
+the cookie value, to any token of that user (and the session audit rows record
+the current one), so a key or command-line token could replay it at
+`/oauth/authorize` and get a web-sign-in token. The repair was taken out.
+`TestConfirmNeedsWebSignIn3230_SessionIDGetsNoWebToken` fails if authorize is
+repaired while the id is still readable.
+
+So code redemption is marked and tested, but no browser can reach it today.
+The web app also has no SSO sign-in path (nothing in `web/` starts one or turns
+the session cookie into a token). Local password sign-in is what confirms in the
+web app.
 
 ## Accepted limits
 

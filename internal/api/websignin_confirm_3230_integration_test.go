@@ -196,61 +196,33 @@ func (e *env3230) switchTenant(t *testing.T, token string) string {
 	})
 }
 
-// authCode redeems a code for the browser session, as SSO sign-in does.
-func (e *env3230) authCode(t *testing.T) string {
+// authCode redeems an authorization code for the web admin, carrying the
+// identity an SSO session would when iss is set. The code is written
+// straight to the store: /oauth/authorize cannot read a session today (see
+// TestConfirmNeedsWebSignIn3230_SessionIDGetsNoWebToken).
+func (e *env3230) authCode(t *testing.T, iss string) string {
 	t.Helper()
 	const verifier = "it-3230-verifier-0123456789-0123456789-0123456789"
-	q := url.Values{
-		"response_type": {"code"}, "client_id": {e.clientID}, "redirect_uri": {redirect3230},
-		"code_challenge": {challenge3230(verifier)}, "code_challenge_method": {"S256"},
-		"tenant_id": {e.tenant},
-	}
-	req, err := http.NewRequest(http.MethodGet, e.url+"/oauth/authorize?"+q.Encode(), nil)
-	if err != nil {
-		t.Fatalf("request: %v", err)
-	}
-	req.AddCookie(e.session)
-	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := noFollow.Do(req)
-	if err != nil {
-		t.Fatalf("authorize: %v", err)
-	}
-	_ = resp.Body.Close()
-	loc, err := url.Parse(resp.Header.Get("Location"))
-	if err != nil || loc.Query().Get("code") == "" {
-		t.Fatalf("authorize = %d %q; want a code", resp.StatusCode, resp.Header.Get("Location"))
-	}
-	return e.grant(t, url.Values{
-		"grant_type": {"authorization_code"}, "code": {loc.Query().Get("code")},
-		"code_verifier": {verifier}, "redirect_uri": {redirect3230}, "client_id": {e.clientID},
-	})
-}
-
-// ssoCode is authCode for a session an OIDC sign-in opened, which is what
-// OIDCCallback creates for a user with an IdP identity.
-func (e *env3230) ssoCode(t *testing.T) string {
-	t.Helper()
-	const iss, sub = "https://idp.example", "subject-3230"
 	var userID uuid.UUID
 	if err := e.admin.QueryRow(context.Background(),
-		`UPDATE users SET idp_issuer = $1, idp_subject = $2 WHERE tenant_id = $3 AND email = $4 RETURNING id`,
-		iss, sub, e.tenant, email3230).Scan(&userID); err != nil {
-		t.Fatalf("link identity: %v", err)
+		`SELECT id FROM users WHERE tenant_id = $1 AND email = $2`, e.tenant, email3230).Scan(&userID); err != nil {
+		t.Fatalf("user: %v", err)
 	}
-	ctx, err := tenancy.WithTenant(context.Background(), e.tenant)
-	if err != nil {
-		t.Fatalf("tenant ctx: %v", err)
+	tenant := uuid.MustParse(e.tenant)
+	code := "it-3230-code-" + uuid.NewString()
+	if _, err := oauthcode.New(e.app).Insert(context.Background(), oauthcode.InsertParams{
+		Code: code, ClientID: e.clientID, RedirectURI: redirect3230,
+		CodeChallenge: challenge3230(verifier), CodeChallengeMethod: oauthcode.PKCEMethodS256,
+		UserID: userID, IDPIssuer: iss, IDPSubject: iss,
+		CurrentTenantID: tenant, AvailableTenants: []uuid.UUID{tenant},
+		RolesJSON: []byte(`{"` + e.tenant + `":["admin"]}`), TTL: time.Minute,
+	}); err != nil {
+		t.Fatalf("insert code: %v", err)
 	}
-	s, err := sessions.NewStore(e.app, time.Hour).Create(ctx, sessions.CreateInput{
-		TenantID: uuid.MustParse(e.tenant), UserID: userID, IdpIssuer: iss, IdpSubject: sub,
+	return e.grant(t, url.Values{
+		"grant_type": {"authorization_code"}, "code": {code},
+		"code_verifier": {verifier}, "redirect_uri": {redirect3230}, "client_id": {e.clientID},
 	})
-	if err != nil {
-		t.Fatalf("sso session: %v", err)
-	}
-	password := e.session
-	e.session = &http.Cookie{Name: sessions.CookieName, Value: s.ID}
-	defer func() { e.session = password }()
-	return e.authCode(t)
 }
 
 // device is a command-line login the web user approved.
@@ -330,13 +302,13 @@ func TestConfirmNeedsWebSignIn3230_WebTokensConfirm(t *testing.T) {
 	// The person's own assistant files; they confirm in the web app.
 	assistant := e.keyToken(t, "grc_engineer")
 
-	codeToken := e.authCode(t)
+	codeToken := e.authCode(t, "")
 	for name, token := range map[string]string{
 		"local password":                  e.web,
 		"local password, tenant switched": e.switchTenant(t, e.web),
 		"browser session code":            codeToken,
 		"browser session code, switched":  e.switchTenant(t, codeToken),
-		"SSO session code":                e.ssoCode(t),
+		"SSO session code":                e.authCode(t, "https://idp.example"),
 	} {
 		id := e.file(t, assistant)
 		status, out := e.confirm(t, token, id, e.version(t, id))
@@ -422,6 +394,49 @@ func TestConfirmNeedsWebSignIn3230_AssistantsStillWithdraw(t *testing.T) {
 		status, out := e.call(t, http.MethodPost, "/v1/mcp/write-proposals/"+id+"/withdraw", token, "application/json", "")
 		if status != http.StatusOK || e.state(t, id) != "withdrawn" {
 			t.Errorf("%s: withdraw = %d %v; want 200", name, status, out)
+		}
+	}
+}
+
+// GET /v1/me/sessions returns each session's id, which is the cookie value,
+// to any token of that user. Replayed at /oauth/authorize it must not turn
+// that token into a web sign-in. Today it cannot, because authorize reads the
+// session without a tenant. Whoever repairs that has to stop handing out the
+// id first.
+func TestConfirmNeedsWebSignIn3230_SessionIDGetsNoWebToken(t *testing.T) {
+	e := newEnv3230(t)
+	for name, token := range map[string]string{
+		"API key exchange":   e.keyToken(t, "admin"),
+		"command-line login": e.device(t),
+	} {
+		status, out := e.call(t, http.MethodGet, "/v1/me/sessions", token, "", "")
+		list, _ := out["sessions"].([]any)
+		if status != http.StatusOK || len(list) == 0 {
+			t.Fatalf("%s: sessions = %d %v", name, status, out)
+		}
+		id, _ := list[0].(map[string]any)["id"].(string)
+		q := url.Values{
+			"response_type": {"code"}, "client_id": {e.clientID}, "redirect_uri": {redirect3230},
+			"code_challenge": {challenge3230(name)}, "code_challenge_method": {"S256"},
+			"tenant_id": {e.tenant},
+		}
+		req, err := http.NewRequest(http.MethodGet, e.url+"/oauth/authorize?"+q.Encode(), nil)
+		if err != nil {
+			t.Fatalf("request: %v", err)
+		}
+		req.AddCookie(&http.Cookie{Name: sessions.CookieName, Value: id})
+		noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		resp, err := noFollow.Do(req)
+		if err != nil {
+			t.Fatalf("authorize: %v", err)
+		}
+		_ = resp.Body.Close()
+		loc, err := url.Parse(resp.Header.Get("Location"))
+		if err != nil {
+			t.Fatalf("location: %v", err)
+		}
+		if loc.Query().Get("code") != "" {
+			t.Errorf("%s: a session id read with this token got an authorization code", name)
 		}
 	}
 }
