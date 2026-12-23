@@ -1,5 +1,13 @@
--- Reverses 20261354000000. SET NOT NULL fails once a rename or removal has
--- been recorded: the audit log is append-only and is not rewritten here.
+-- Reverses 20261354000000. It stops once a rename or removal has been
+-- recorded: the audit log is append-only and is not rewritten here.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM framework_import_audit_log
+                WHERE action NOT IN ('add_framework', 'add_version')) THEN
+        RAISE EXCEPTION 'framework_import_audit_log records renames or removals; export them before reverting';
+    END IF;
+END $$;
+
 ALTER TABLE framework_import_audit_log
     DROP CONSTRAINT IF EXISTS framework_import_audit_log_action_check;
 ALTER TABLE framework_import_audit_log

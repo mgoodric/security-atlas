@@ -169,11 +169,13 @@ export function RemoveFramework({
     gcTime: 0,
   });
   const remove = useMutation({
-    mutationFn: (confirm: string) => removeFramework(target, confirm),
+    mutationFn: (shown: FrameworkRemoval) => removeFramework(target, shown),
     onSuccess: async () => {
       setOpen(false);
       await queryClient.invalidateQueries({ queryKey: ["frameworks"] });
     },
+    // A refusal means the list on screen is out of date.
+    onError: () => void preview.refetch(),
   });
   const what = preview.data;
   const inUse = (what?.uses.length ?? 0) > 0;
@@ -230,8 +232,8 @@ export function RemoveFramework({
             {what && !inUse ? (
               <Button
                 variant="destructive"
-                disabled={remove.isPending}
-                onClick={() => remove.mutate(what.confirm)}
+                disabled={remove.isPending || preview.isFetching}
+                onClick={() => remove.mutate(what)}
               >
                 {remove.isPending
                   ? "Removing…"

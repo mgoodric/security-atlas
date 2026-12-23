@@ -5,8 +5,8 @@ package frameworkimports
 //	POST   /v1/frameworks/{id}/removal           what removing it would do; writes nothing
 //	POST   /v1/frameworks/versions/{id}/removal  the same for one version
 //	PATCH  /v1/frameworks/{id}                   {"name": "..."}
-//	DELETE /v1/frameworks/{id}?confirm=...
-//	DELETE /v1/frameworks/versions/{id}?confirm=...
+//	DELETE /v1/frameworks/{id}?confirm=...&digest=...
+//	DELETE /v1/frameworks/versions/{id}?confirm=...&digest=...
 //
 // Admin or GRC engineer only, who both read every record an answer names. A
 // bundled framework, another organisation's and
@@ -139,7 +139,7 @@ func (h *Handler) RemoveFramework(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.store.Remove(r.Context(), c.id, uuid.Nil, r.URL.Query().Get("confirm"), c.actor); err != nil {
+	if err := h.store.Remove(r.Context(), c.id, uuid.Nil, r.URL.Query().Get("confirm"), r.URL.Query().Get("digest"), c.actor); err != nil {
 		refuseChange(w, r, err)
 		return
 	}
@@ -153,7 +153,7 @@ func (h *Handler) RemoveVersion(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.store.Remove(r.Context(), uuid.Nil, c.id, r.URL.Query().Get("confirm"), c.actor); err != nil {
+	if err := h.store.Remove(r.Context(), uuid.Nil, c.id, r.URL.Query().Get("confirm"), r.URL.Query().Get("digest"), c.actor); err != nil {
 		refuseChange(w, r, err)
 		return
 	}

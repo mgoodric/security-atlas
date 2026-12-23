@@ -4605,7 +4605,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/frameworks/versions/{id}:
     delete:
-      summary: DELETE /v1/frameworks/versions/{id} — remove one version of your own framework while nothing uses it; ?confirm= (#3327)
+      summary: DELETE /v1/frameworks/versions/{id} — remove one version of your own framework while nothing uses it; ?confirm= and ?digest= (#3327)
       tags: [frameworks]
       operationId: delete-v1-frameworks-versions-id
       security:
@@ -4665,7 +4665,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/frameworks/{id}:
     delete:
-      summary: DELETE /v1/frameworks/{id} — remove your organisation's own framework while nothing uses it; ?confirm= restates its name (#3327)
+      summary: DELETE /v1/frameworks/{id} — remove your organisation's own framework while nothing uses it; ?confirm= restates its name and ?digest= what the preview listed (#3327)
       tags: [frameworks]
       operationId: delete-v1-frameworks-id
       security:

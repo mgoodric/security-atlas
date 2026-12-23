@@ -56,6 +56,20 @@ describe("describeEvent", () => {
     );
   });
 
+  it("reads a renamed and a removed framework (#3327)", () => {
+    for (const [action, phrase] of [
+      ["rename_framework", "renamed"],
+      ["remove_version", "removed a version of"],
+      ["remove_framework", "removed"],
+    ]) {
+      expect(describeEvent(row("framework_import", action))).toMatchObject({
+        phrase,
+        noun: "framework",
+        href: null,
+      });
+    }
+  });
+
   it("reads an added framework and a new version of one (#3219)", () => {
     expect(
       describeEvent(row("framework_import", "add_framework")),

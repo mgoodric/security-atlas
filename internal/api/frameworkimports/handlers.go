@@ -51,7 +51,7 @@ type Store interface {
 	Add(ctx context.Context, name, version string, parsed *frameworkimport.Parsed, up frameworkimport.Upload) (frameworkimport.Added, error)
 	Removal(ctx context.Context, frameworkID, versionID uuid.UUID) (frameworkimport.Removal, error)
 	Rename(ctx context.Context, frameworkID uuid.UUID, name, actor string) error
-	Remove(ctx context.Context, frameworkID, versionID uuid.UUID, confirm, actor string) error
+	Remove(ctx context.Context, frameworkID, versionID uuid.UUID, confirm, digest, actor string) error
 }
 
 // Handler serves the framework import routes.
@@ -217,7 +217,7 @@ func refuse(w http.ResponseWriter, r *http.Request, err error) {
 		status = http.StatusBadRequest
 	case errors.Is(err, frameworkimport.ErrBundledName), errors.Is(err, frameworkimport.ErrVersionExists),
 		errors.Is(err, frameworkimport.ErrStalePreview), errors.Is(err, frameworkimport.ErrNameTaken),
-		errors.Is(err, frameworkimport.ErrBusy):
+		errors.Is(err, frameworkimport.ErrBusy), errors.Is(err, frameworkimport.ErrChanged):
 		status = http.StatusConflict
 	default:
 		httperr.WriteInternal(w, r, "framework import", err)

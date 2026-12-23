@@ -46,9 +46,9 @@ describe("framework rename and remove BFF routes", () => {
     ],
     [
       "remove",
-      () => DELETE(request("?confirm=A%26B"), params),
+      () => DELETE(request("?confirm=A%26B&digest=d1"), params),
       "DELETE",
-      `/v1/frameworks/${ID}?confirm=A%26B`,
+      `/v1/frameworks/${ID}?confirm=A%26B&digest=d1`,
     ],
     [
       "preview",
@@ -58,9 +58,9 @@ describe("framework rename and remove BFF routes", () => {
     ],
     [
       "version remove",
-      () => removeVersion(request("?confirm=2"), params),
+      () => removeVersion(request("?confirm=2&digest=d2"), params),
       "DELETE",
-      `/v1/frameworks/versions/${ID}?confirm=2`,
+      `/v1/frameworks/versions/${ID}?confirm=2&digest=d2`,
     ],
     [
       "version preview",

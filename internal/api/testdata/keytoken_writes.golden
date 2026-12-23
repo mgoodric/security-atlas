@@ -11,6 +11,8 @@ refuse DELETE /v1/admin/super-admins/{user_id}
 refuse DELETE /v1/audit-periods/{id}/auditors/{userID}
 allow  DELETE /v1/csf/profiles/{kind}/selections/{requirement_id}
 allow  DELETE /v1/decisions/{id}/links/{kind}/{targetID}
+allow  DELETE /v1/frameworks/versions/{id}
+allow  DELETE /v1/frameworks/{id}
 refuse DELETE /v1/me/api-keys/{id}
 allow  DELETE /v1/me/sessions
 allow  DELETE /v1/me/sessions/{id}
@@ -41,6 +43,7 @@ allow  PATCH /v1/framework-scopes/{id}
 allow  PATCH /v1/framework-scopes/{id}/activate
 allow  PATCH /v1/framework-scopes/{id}/approve
 allow  PATCH /v1/framework-scopes/{id}/submit
+allow  PATCH /v1/frameworks/{id}
 allow  PATCH /v1/incidents/{id}/transition
 allow  PATCH /v1/me
 allow  PATCH /v1/me/notifications/{id}/read
@@ -158,6 +161,8 @@ allow  POST /v1/framework-scopes
 allow  POST /v1/framework-scopes/{id}/applicability/bulk
 allow  POST /v1/framework-scopes/{id}/applicability/import
 allow  POST /v1/framework-scopes/{id}/applicability:carry-over
+allow  POST /v1/frameworks/versions/{id}/removal
+allow  POST /v1/frameworks/{id}/removal
 allow  POST /v1/incidents
 allow  POST /v1/incidents/{id}/close
 allow  POST /v1/install/mark-first-signin

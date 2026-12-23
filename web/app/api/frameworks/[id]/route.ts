@@ -28,9 +28,9 @@ export async function DELETE(req: NextRequest, { params }: Params) {
   const { id } = await params;
   const bad = rejectNonUUID({ id });
   if (bad) return bad;
-  const confirm = req.nextUrl.searchParams.get("confirm") ?? "";
-  return forwardJSON(
-    `/v1/frameworks/${id}?confirm=${encodeURIComponent(confirm)}`,
-    { method: "DELETE" },
-  );
+  const query = new URLSearchParams({
+    confirm: req.nextUrl.searchParams.get("confirm") ?? "",
+    digest: req.nextUrl.searchParams.get("digest") ?? "",
+  });
+  return forwardJSON(`/v1/frameworks/${id}?${query}`, { method: "DELETE" });
 }

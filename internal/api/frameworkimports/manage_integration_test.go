@@ -6,6 +6,7 @@ package frameworkimports_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/mgoodric/security-atlas/internal/control"
 )
 
 func (e env) rename(t *testing.T, bearer, id, name string) response {
@@ -27,9 +30,18 @@ func (e env) preview(t *testing.T, bearer, path string) response {
 	return e.do(t, http.MethodPost, path+"/removal", bearer, "", nil)
 }
 
+// remove previews and then removes, restating confirm. A preview that is
+// refused leaves no digest, and the removal answers for itself.
 func (e env) remove(t *testing.T, bearer, path, confirm string) response {
 	t.Helper()
-	return e.do(t, http.MethodDelete, path+"?confirm="+url.QueryEscape(confirm), bearer, "", nil)
+	digest, _ := e.preview(t, bearer, path).body["digest"].(string)
+	return e.removeShown(t, bearer, path, confirm, digest)
+}
+
+func (e env) removeShown(t *testing.T, bearer, path, confirm, digest string) response {
+	t.Helper()
+	q := url.Values{"confirm": {confirm}, "digest": {digest}}
+	return e.do(t, http.MethodDelete, path+"?"+q.Encode(), bearer, "", nil)
 }
 
 // own uploads name at version and returns the framework and version ids.
@@ -113,7 +125,7 @@ func TestFrameworkManage_RenameThenRemove(t *testing.T) {
 	got := e.scalar(t, `SELECT string_agg(action || ':' || framework_name || ':' || coalesce(previous_name, version, ''), ',' ORDER BY occurred_at)
 		FROM framework_import_audit_log WHERE tenant_id = $1`, a.id)
 	want := "add_framework:Huose Rules:1,rename_framework:House Rules:Huose Rules,add_version:House Rules:2," +
-		"remove_version:House Rules:2,remove_framework:House Rules:"
+		"remove_version:House Rules:2,remove_framework:House Rules:1"
 	if got != want {
 		t.Fatalf("audit = %s\nwant    %s", got, want)
 	}
@@ -388,8 +400,10 @@ func TestFrameworkManage_ControlSavedAtTheSameMoment(t *testing.T) {
 		if err := removal.Commit(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if err := <-done; err == nil || !strings.Contains(err.Error(), "40001") {
-			t.Fatalf("control write after the removal: %v", err)
+		// The control upload and import answer 409 with this message.
+		refusal := <-done
+		if msg, ok := control.FrameworkChanged(fmt.Errorf("persist: %w", refusal)); !ok || !strings.Contains(msg, "try again") {
+			t.Fatalf("control write after the removal: %v", refusal)
 		}
 	})
 }
@@ -417,6 +431,40 @@ func TestFrameworkManage_AuditFailureUndoesTheChange(t *testing.T) {
 	}
 	if n := e.count(t, a.id, "framework_requirements"); n != 2 {
 		t.Fatalf("requirements = %d, want 2", n)
+	}
+}
+
+// A removal is refused once what the preview listed has changed.
+func TestFrameworkManage_RemovalRefusedWhenTheListChanged(t *testing.T) {
+	e := newEnv(t)
+	a := e.tenant(t)
+	id, ver := e.own(t, a.grc, "Moving", "1")
+	whole := e.preview(t, a.grc, "/v1/frameworks/"+id)
+	if r := e.removeShown(t, a.grc, "/v1/frameworks/"+id, "Moving", ""); r.status != http.StatusConflict {
+		t.Fatalf("remove with no digest: %d %s", r.status, r.raw)
+	}
+	e.own(t, a.admin, "Moving", "2")
+	r := e.removeShown(t, a.grc, "/v1/frameworks/"+id, "Moving", whole.body["digest"].(string))
+	if r.status != http.StatusConflict || !strings.Contains(r.raw, "changed since you looked") {
+		t.Fatalf("remove after a new version: %d %s", r.status, r.raw)
+	}
+
+	// One version: a later upload changes what becomes current.
+	path := "/v1/frameworks/versions/" + ver
+	one := e.preview(t, a.grc, path)
+	e.own(t, a.admin, "Moving", "3")
+	if r := e.removeShown(t, a.grc, path, "1", one.body["digest"].(string)); r.status != http.StatusNoContent {
+		t.Fatalf("an older version's removal is unaffected by a newer one: %d %s", r.status, r.raw)
+	}
+	current := e.scalar(t, `SELECT id::text FROM framework_versions WHERE framework_id = $1 AND version = '3'`, id)
+	path = "/v1/frameworks/versions/" + current
+	one = e.preview(t, a.grc, path)
+	e.own(t, a.admin, "Moving", "4")
+	if r := e.removeShown(t, a.grc, path, "3", one.body["digest"].(string)); r.status != http.StatusConflict {
+		t.Fatalf("remove a version that is no longer current: %d %s", r.status, r.raw)
+	}
+	if n := e.count(t, a.id, "framework_versions"); n != 3 {
+		t.Fatalf("versions = %d, want 3", n)
 	}
 }
 

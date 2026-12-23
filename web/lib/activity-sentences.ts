@@ -93,6 +93,14 @@ export function genericSentence(row: SentenceRow): Sentence {
   );
 }
 
+const FRAMEWORK_PHRASES: Record<string, string> = {
+  add_framework: "added",
+  add_version: "added a new version of",
+  rename_framework: "renamed",
+  remove_version: "removed a version of",
+  remove_framework: "removed",
+};
+
 // Past tenses the suffix rule below would get wrong.
 const PAST: Record<string, string> = {
   submit: "submitted",
@@ -205,12 +213,9 @@ export const KIND_TEMPLATES: Record<AuditLogKind, Template | typeof GENERIC> = {
   mapping_overlay: lifecycle("mapping overlay edge"),
   control_import: lifecycle("imported control row"),
   // The target is the framework version.
+  // #3327: a rename or whole removal targets the framework.
   framework_import: (row) =>
-    sentence(
-      row,
-      row.action === "add_version" ? "added a new version of" : "added",
-      "framework",
-    ),
+    sentence(row, FRAMEWORK_PHRASES[row.action] ?? "changed", "framework"),
   risk: (row) => sentence(row, RISK_PHRASES[row.action] ?? "changed", "risk"),
   // #2136: `set`; #2406: `carry_over`, the prior version's target brought
   // forward on activation. The target is the framework version.

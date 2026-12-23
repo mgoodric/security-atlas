@@ -7,6 +7,7 @@ import { goesWith, describeUse } from "./framework-removal";
 const base = {
   framework: "House Rules",
   confirm: "House Rules",
+  digest: "d",
   whole_framework: true,
   versions: ["1", "2"],
   requirements: 3,

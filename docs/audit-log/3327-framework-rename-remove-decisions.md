@@ -1,7 +1,10 @@
 # #3327: rename or remove an uploaded framework
 
-detection_tier_actual: none
-detection_tier_target: none
+detection_tier_actual: manual_review
+detection_tier_target: unit
+
+The bug: the five new routes were missing from the route golden files. The unit
+tests in `internal/api` catch that; they were not run before the first push.
 
 ## Refuse, don't hide
 
@@ -51,6 +54,14 @@ A remap proposal matters only while its mapping is active, and an active
 mapping already blocks. Once the mapping is retired the proposal can't be
 approved. Proposals and their decisions are removed with a retired mapping;
 the mapping audit log keeps the mapping's own history.
+
+## The confirmation covers what was listed
+
+The removal preview returns a digest of the framework's name, the version ids,
+the version that would become current, the retired mappings and the posture
+targets. The removal restates it and is refused (409) if it differs, so a
+version uploaded after the dialog opened is never removed unseen. Versions are
+locked in id order, the order the board triggers use, so the two can't deadlock.
 
 ## Names in an in-use answer
 

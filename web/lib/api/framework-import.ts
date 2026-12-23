@@ -156,6 +156,8 @@ export type FrameworkRemoval = {
   framework: string;
   // What the delete request restates.
   confirm: string;
+  // What this answer listed; the delete request restates it too.
+  digest: string;
   whole_framework: boolean;
   versions: string[];
   requirements: number;
@@ -223,12 +225,13 @@ export async function renameFramework(
 
 export async function removeFramework(
   target: FrameworkTarget,
-  confirm: string,
+  shown: Pick<FrameworkRemoval, "confirm" | "digest">,
 ): Promise<void> {
+  const query = new URLSearchParams({
+    confirm: shown.confirm,
+    digest: shown.digest,
+  });
   await changed(
-    await fetch(
-      `${targetPath(target)}?confirm=${encodeURIComponent(confirm)}`,
-      { method: "DELETE" },
-    ),
+    await fetch(`${targetPath(target)}?${query}`, { method: "DELETE" }),
   );
 }

@@ -54,7 +54,8 @@ BEGIN
         PERFORM 1 FROM frameworks f WHERE f.id = used.id AND f.slug = used.slug FOR KEY SHARE;
         IF NOT FOUND THEN
             RAISE EXCEPTION 'framework % was renamed or removed while this control was being saved; try again', used.slug
-                USING ERRCODE = 'serialization_failure';
+                USING ERRCODE = 'serialization_failure',
+                      CONSTRAINT = 'controls_tested_under_framework';
         END IF;
     END LOOP;
     RETURN NEW;

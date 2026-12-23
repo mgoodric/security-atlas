@@ -3699,7 +3699,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** DELETE /v1/frameworks/versions/{id} — remove one version of your own framework while nothing uses it; ?confirm= (#3327) */
+        /** DELETE /v1/frameworks/versions/{id} — remove one version of your own framework while nothing uses it; ?confirm= and ?digest= (#3327) */
         delete: operations["delete-v1-frameworks-versions-id"];
         options?: never;
         head?: never;
@@ -3750,7 +3750,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** DELETE /v1/frameworks/{id} — remove your organisation's own framework while nothing uses it; ?confirm= restates its name (#3327) */
+        /** DELETE /v1/frameworks/{id} — remove your organisation's own framework while nothing uses it; ?confirm= restates its name and ?digest= what the preview listed (#3327) */
         delete: operations["delete-v1-frameworks-id"];
         options?: never;
         head?: never;

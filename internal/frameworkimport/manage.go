@@ -10,9 +10,12 @@ package frameworkimport
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -29,6 +32,7 @@ var (
 	ErrNameTaken = errors.New("you already have a framework with this name; choose another")
 	ErrConfirm   = errors.New("confirm the removal by restating what is being removed")
 	ErrBusy      = errors.New("this framework came into use while you were changing it; reload and try again")
+	ErrChanged   = errors.New("this framework changed since you looked; check what goes with it and confirm again")
 )
 
 // Use is one kind of record that uses a framework.
@@ -43,7 +47,9 @@ type Use struct {
 type Removal struct {
 	Framework string `json:"framework"`
 	// Confirm is what the caller restates to remove.
-	Confirm         string   `json:"confirm"`
+	Confirm string `json:"confirm"`
+	// Digest identifies what this answer listed; the removal restates it.
+	Digest          string   `json:"digest"`
 	WholeFramework  bool     `json:"whole_framework"`
 	Versions        []string `json:"versions"`
 	Requirements    int      `json:"requirements"`
@@ -115,6 +121,7 @@ type ownVersion struct {
 	Version      string
 	Current      bool
 	Requirements int
+	CreatedAt    time.Time
 }
 
 type ownFramework struct {
@@ -142,10 +149,11 @@ func readOwn(ctx context.Context, tx pgx.Tx, tenantID, frameworkID uuid.UUID, lo
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT v.id, v.version, v.status = 'current',
-		       (SELECT count(*) FROM framework_requirements r WHERE r.framework_version_id = v.id)
+		       (SELECT count(*) FROM framework_requirements r WHERE r.framework_version_id = v.id),
+		       v.created_at
 		  FROM framework_versions v
 		 WHERE v.tenant_id = $1 AND v.framework_id = $2
-		 ORDER BY v.created_at DESC, v.id`+strings.Replace(forUpdate, "UPDATE", "UPDATE OF v", 1),
+		 ORDER BY v.id`+strings.Replace(forUpdate, "UPDATE", "UPDATE OF v", 1),
 		tenantID, frameworkID)
 	if err != nil {
 		return f, fmt.Errorf("frameworkimport: read versions: %w", err)
@@ -153,6 +161,8 @@ func readOwn(ctx context.Context, tx pgx.Tx, tenantID, frameworkID uuid.UUID, lo
 	if f.versions, err = pgx.CollectRows(rows, pgx.RowToStructByPos[ownVersion]); err != nil {
 		return f, fmt.Errorf("frameworkimport: read versions: %w", err)
 	}
+	// Locked in id order, so two writers can't deadlock; listed newest first.
+	slices.SortStableFunc(f.versions, func(a, b ownVersion) int { return b.CreatedAt.Compare(a.CreatedAt) })
 	return f, nil
 }
 
@@ -191,15 +201,23 @@ func removal(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, f ownFramework,
 		out.Versions = append(out.Versions, v.Version)
 		out.Requirements += v.Requirements
 	}
+	var retired, targets []uuid.UUID
 	if err := tx.QueryRow(ctx, `
-		SELECT (SELECT count(*) FROM fw_to_scf_overlay_edges e
-		          JOIN framework_requirements r ON r.id = e.framework_requirement_id
-		         WHERE e.tenant_id = $1 AND e.status <> 'active' AND r.framework_version_id = ANY($2)),
-		       (SELECT count(*) FROM framework_posture_targets
-		         WHERE tenant_id = $1 AND framework_version_id = ANY($2))`,
-		tenantID, ids).Scan(&out.RetiredMappings, &out.Targets); err != nil {
-		return out, fmt.Errorf("frameworkimport: count what goes with it: %w", err)
+		SELECT ARRAY(SELECT e.id FROM fw_to_scf_overlay_edges e
+		               JOIN framework_requirements r ON r.id = e.framework_requirement_id
+		              WHERE e.tenant_id = $1 AND e.status <> 'active' AND r.framework_version_id = ANY($2)
+		              ORDER BY e.id),
+		       ARRAY(SELECT framework_version_id FROM framework_posture_targets
+		              WHERE tenant_id = $1 AND framework_version_id = ANY($2)
+		              ORDER BY framework_version_id)`,
+		tenantID, ids).Scan(&retired, &targets); err != nil {
+		return out, fmt.Errorf("frameworkimport: read what goes with it: %w", err)
 	}
+	out.RetiredMappings, out.Targets = len(retired), len(targets)
+	listed, _ := json.Marshal([]any{ // strings, ids and a bool: cannot fail
+		out.Framework, out.WholeFramework, ids, out.NewCurrent, retired, targets,
+	})
+	out.Digest = Digest(listed)
 
 	for _, k := range useKinds {
 		var arg any = ids
@@ -337,8 +355,9 @@ func (s *Store) Rename(ctx context.Context, frameworkID uuid.UUID, name, actor s
 
 // Remove deletes versionID, or the whole framework when it is uuid.Nil or
 // names the only version, while nothing uses it. frameworkID may be uuid.Nil
-// when versionID names it. confirm must restate Removal.Confirm.
-func (s *Store) Remove(ctx context.Context, frameworkID, versionID uuid.UUID, confirm, actor string) error {
+// when versionID names it. confirm must restate Removal.Confirm, and digest
+// the Removal the caller was shown.
+func (s *Store) Remove(ctx context.Context, frameworkID, versionID uuid.UUID, confirm, digest, actor string) error {
 	err := s.inTx(ctx, func(tx pgx.Tx, tenantID uuid.UUID) error {
 		if frameworkID == uuid.Nil {
 			var err error
@@ -357,19 +376,23 @@ func (s *Store) Remove(ctx context.Context, frameworkID, versionID uuid.UUID, co
 		if len(what.Uses) > 0 {
 			return &InUseError{Removal: what}
 		}
+		if digest != what.Digest {
+			return ErrChanged
+		}
 		if confirm != what.Confirm {
 			return ErrConfirm
 		}
 		action := "remove_framework"
 		var auditVersionID *uuid.UUID
-		var auditVersion *string
+		// The versions that went.
+		auditVersion := strings.Join(what.Versions, ", ")
 		if what.WholeFramework {
 			if _, err := tx.Exec(ctx, `DELETE FROM frameworks WHERE tenant_id = $1 AND id = $2`,
 				tenantID, f.id); err != nil {
 				return fmt.Errorf("frameworkimport: remove framework: %w", err)
 			}
 		} else {
-			action, auditVersionID, auditVersion = "remove_version", &versionID, &what.Confirm
+			action, auditVersionID = "remove_version", &versionID
 			if err := removeVersion(ctx, tx, tenantID, f, versionID, what.NewCurrent); err != nil {
 				return err
 			}
