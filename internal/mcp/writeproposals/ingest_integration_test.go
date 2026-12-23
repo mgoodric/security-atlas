@@ -136,9 +136,21 @@ func TestConfirmPushEvidence_BackdatedIsRefusedAndAuditedLikeAPI(t *testing.T) {
 	create := validCreate()
 	create.ToolName = writeproposals.ToolPushEvidence
 	create.ToolInput = in
-	p, err := store.Create(ctx, create)
+	// #3228: refused when filed, leaving no row anywhere.
+	if _, err := store.Create(ctx, create); !errors.Is(err, ingest.ErrObservedAtSkew) {
+		t.Fatalf("Create err = %v, want ingest.ErrObservedAtSkew", err)
+	}
+	// A proposal filed before that check is still refused at confirm.
+	var id uuid.UUID
+	if err := admin.QueryRow(context.Background(), `
+		INSERT INTO mcp_write_proposals (tenant_id, tool_name, tool_input, ai_model_name, ai_model_version, created_by)
+		VALUES ($1, $2, $3::jsonb, 'm', 'v', 'key_test') RETURNING id`,
+		tenant, create.ToolName, string(in)).Scan(&id); err != nil {
+		t.Fatalf("seed proposal: %v", err)
+	}
+	p, err := store.Get(ctx, id)
 	if err != nil {
-		t.Fatalf("Create: %v", err)
+		t.Fatalf("Get: %v", err)
 	}
 
 	_, err = store.Confirm(ctx, p.ID, cred.ID)

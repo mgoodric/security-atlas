@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -40,7 +41,52 @@ func applyAllowInsecureHTTP(w io.Writer) {
 	}
 }
 
+// resolveCommon is for the gRPC commands, which take an API key and never the
+// saved sign-in: gRPC does not accept the JWT that `login` saves.
 func resolveCommon() error {
+	if err := resolveEndpointAndToken(); err != nil {
+		return err
+	}
+	if common.token == "" {
+		if path, ok := savedSignInPath(); ok {
+			if _, err := os.Stat(path); err == nil {
+				return fmt.Errorf("--token or SECURITY_ATLAS_TOKEN is required: this command needs an API key from `security-atlas-cli credentials issue`; personal API keys and the sign-in saved by `login` are not accepted over gRPC")
+			}
+		}
+		return errTokenRequired
+	}
+	return nil
+}
+
+// resolveHTTP is for the commands that call the HTTP API at --endpoint. The
+// bearer is --token, else SECURITY_ATLAS_TOKEN, else the saved sign-in.
+func resolveHTTP() error {
+	if err := resolveEndpointAndToken(); err != nil {
+		return err
+	}
+	return useSavedSignIn(common.endpoint)
+}
+
+// useSavedSignIn fills an unset common.token from the saved sign-in, for
+// requests to targetURL.
+func useSavedSignIn(targetURL string) error {
+	if common.token != "" {
+		return nil
+	}
+	token, err := savedSignInToken(targetURL)
+	if err != nil {
+		return err
+	}
+	if token == "" {
+		return errTokenRequired
+	}
+	common.token = token
+	return nil
+}
+
+var errTokenRequired = errors.New("--token or SECURITY_ATLAS_TOKEN is required (or, for commands that call the HTTP API, sign in with `security-atlas-cli login`)")
+
+func resolveEndpointAndToken() error {
 	if common.endpoint == "" {
 		common.endpoint = os.Getenv("SECURITY_ATLAS_ENDPOINT")
 	}
@@ -49,9 +95,6 @@ func resolveCommon() error {
 	}
 	if common.token == "" {
 		common.token = os.Getenv("SECURITY_ATLAS_TOKEN")
-	}
-	if common.token == "" {
-		return fmt.Errorf("--token or SECURITY_ATLAS_TOKEN is required")
 	}
 	return nil
 }
@@ -133,12 +176,14 @@ func newRootCmd() *cobra.Command {
 	root.SetVersionTemplate("{{.Version}}\n")
 
 	root.PersistentFlags().StringVar(&common.endpoint, "endpoint", "", "gRPC endpoint (env: SECURITY_ATLAS_ENDPOINT)")
-	root.PersistentFlags().StringVar(&common.token, "token", "", "bearer token (env: SECURITY_ATLAS_TOKEN)")
+	root.PersistentFlags().StringVar(&common.token, "token", "", "bearer token (env: SECURITY_ATLAS_TOKEN; unset, HTTP commands use the sign-in saved by login)")
 	root.PersistentFlags().BoolVar(&common.insecure, "insecure", false, "disable TLS (loopback endpoints only)")
 	root.PersistentFlags().BoolVar(&common.allowInsecureHTTP, "allow-insecure-http", false,
 		"send REST requests, and the bearer they carry, over plain http:// to a non-loopback host (unsafe)")
 	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
 		applyAllowInsecureHTTP(cmd.ErrOrStderr())
+		noticeOut = cmd.ErrOrStderr()
+		cmdhttp.PinOrigin("")
 	}
 
 	root.AddCommand(newEvidenceCmd())

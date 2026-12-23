@@ -34,6 +34,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 
 	"github.com/google/uuid"
 
@@ -240,11 +241,11 @@ const pushEvidenceInputSchema = `{
     "observed_at": {
       "type": "string",
       "format": "date-time",
-      "description": "ISO-8601 timestamp; defaults to now if omitted. Must be within 24h of the time the proposal is confirmed, or the confirm is rejected."
+      "description": "ISO-8601 timestamp; defaults to now if omitted. Must be within 24h of the time the proposal is filed and of the time it is confirmed, or it is refused."
     },
     "payload": {
       "type": "object",
-      "description": "Evidence payload. Validated against the evidence_kind schema at confirm; a non-conforming payload is refused. Bounded."
+      "description": "Evidence payload. Validated against the evidence_kind schema when filed and again at confirm; a non-conforming payload is refused. Bounded."
     }
   }
 }`
@@ -490,6 +491,112 @@ func (t *ConfirmWriteTool) Handle(ctx context.Context, args json.RawMessage) (an
 	return resp.Proposal, nil
 }
 
+// ===== list_my_proposals / withdraw_proposal (#3228) =====
+
+const listMyProposalsInputSchema = `{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": ["ai_proposed", "applied", "rejected", "withdrawn"],
+      "description": "Optional; only proposals in this state. ai_proposed = still pending."
+    }
+  }
+}`
+
+// ListMyProposalsTool lists the proposals the caller filed.
+type ListMyProposalsTool struct {
+	client *mcp.Client
+}
+
+// NewListMyProposals constructs the tool.
+func NewListMyProposals(c *mcp.Client) *ListMyProposalsTool {
+	return &ListMyProposalsTool{client: c}
+}
+
+// Definition implements mcp.Tool.
+func (t *ListMyProposalsTool) Definition() mcp.ToolDefinition {
+	return mcp.ToolDefinition{
+		Name: "list_my_proposals",
+		Description: "List the write proposals you filed, newest first, with each one's " +
+			"state (ai_proposed = pending, applied, rejected, withdrawn) and, when " +
+			"rejected, the reason. Other people's proposals are not listed.",
+		InputSchema: json.RawMessage(listMyProposalsInputSchema),
+	}
+}
+
+// Handle implements mcp.Tool.
+func (t *ListMyProposalsTool) Handle(ctx context.Context, args json.RawMessage) (any, error) {
+	var in struct {
+		State string `json:"state"`
+	}
+	if err := strictDecode(args, &in); err != nil {
+		return nil, err
+	}
+	params := url.Values{"mine": {"true"}}
+	if in.State != "" {
+		params.Set("state", in.State)
+	}
+	var resp map[string]any
+	if err := t.client.Get(ctx, "/v1/mcp/write-proposals", params, &resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+const withdrawProposalInputSchema = `{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["proposal_id"],
+  "properties": {
+    "proposal_id": {
+      "type": "string",
+      "description": "UUID of a pending proposal you filed."
+    }
+  }
+}`
+
+// WithdrawProposalTool dispatches to
+// POST /v1/mcp/write-proposals/{id}/withdraw.
+type WithdrawProposalTool struct {
+	client *mcp.Client
+}
+
+// NewWithdrawProposal constructs the tool.
+func NewWithdrawProposal(c *mcp.Client) *WithdrawProposalTool {
+	return &WithdrawProposalTool{client: c}
+}
+
+// Definition implements mcp.Tool.
+func (t *WithdrawProposalTool) Definition() mcp.ToolDefinition {
+	return mcp.ToolDefinition{
+		Name: "withdraw_proposal",
+		Description: "Withdraw a pending write proposal you filed, which frees a place " +
+			"under the pending-proposal limit. Nothing in the program changes. A " +
+			"proposal already applied, rejected or withdrawn cannot be withdrawn.",
+		InputSchema: json.RawMessage(withdrawProposalInputSchema),
+	}
+}
+
+// Handle implements mcp.Tool.
+func (t *WithdrawProposalTool) Handle(ctx context.Context, args json.RawMessage) (any, error) {
+	var in confirmWriteArgs
+	if err := strictDecode(args, &in); err != nil {
+		return nil, err
+	}
+	id, err := parseUUIDArg("proposal_id", in.ProposalID)
+	if err != nil {
+		return nil, err
+	}
+	var resp proposalEnvelope
+	if err := t.client.PostJSON(ctx,
+		"/v1/mcp/write-proposals/"+id.String()+"/withdraw", nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Proposal, nil
+}
+
 // ===== shared file-proposal helper =====
 
 // fileProposal POSTs a draft proposal and returns the proposal envelope.
@@ -526,7 +633,7 @@ func fileProposal(ctx context.Context, c *mcp.Client, toolName string, rawArgs j
 	return resp.Proposal, nil
 }
 
-// AllWrites returns the five slice-173 write tools wired against the
+// AllWrites returns the write-proposal tools wired against the
 // given mcp.Client. The order matches mcp.CanonicalWriteToolOrder; the
 // reads-vs-writes split lives in tools.AllWithWrites for the top-level
 // tools.All caller.
@@ -539,6 +646,8 @@ func AllWrites(client *mcp.Client) []mcp.Tool {
 		NewLinkChildRisks(client),
 		NewUnlinkChildRisk(client),
 		NewConfirmWrite(client),
+		NewListMyProposals(client),
+		NewWithdrawProposal(client),
 	}
 }
 

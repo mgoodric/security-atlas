@@ -2484,6 +2484,8 @@ type Querier interface {
 	// tenant GUC (RLS). enabled = false / no-row are excluded (default
 	// opted-OUT, P0-445-7). No PII is returned — only the (tenant, user) keys
 	// the driver needs to call DeliverDigest.
+	// #3256: a deactivated user (disabled, or deprovisioned by SCIM) gets
+	// no digest; their opt-in row stays for reactivation.
 	ListEmailOptInUsers(ctx context.Context) ([]ListEmailOptInUsersRow, error)
 	// AC-2: paginated read model over the evidence-ingest event archive. Reads
 	// the slice-062 admin_audit_log_v view filtered to the evidence_audit_log
@@ -3497,6 +3499,8 @@ type Querier interface {
 	// pool (all tenants in one pass); per-user delivery re-reads under the
 	// user's own tenant GUC (RLS). enabled = false / no-row excluded (default
 	// opted-OUT, P0-543-3). Returns only the (tenant, user) keys — no PII.
+	// #3256: a deactivated user (disabled, or deprovisioned by SCIM) gets
+	// no digest; their opt-in row stays for reactivation.
 	ListSlackOptInUsers(ctx context.Context) ([]ListSlackOptInUsersRow, error)
 	// Issue #2358: the tenant's stock controls whose shipped update the boot
 	// seed holds back. Each row names the active revision, the approved
@@ -3776,6 +3780,8 @@ type Querier interface {
 	// (tenant, user) pair that has OPTED IN. Same shape + guarantees as
 	// ListSlackOptInUsers. enabled = false / no-row excluded (default
 	// opted-OUT). Returns only the (tenant, user) keys — no PII.
+	// #3256: a deactivated user (disabled, or deprovisioned by SCIM) gets
+	// no digest; their opt-in row stays for reactivation.
 	ListWebhookOptInUsers(ctx context.Context) ([]ListWebhookOptInUsersRow, error)
 	// Issue #1958: GetActiveControlByBundleID plus a row lock, for the upload
 	// path. Two concurrent uploads of one bundle serialise on the active row,

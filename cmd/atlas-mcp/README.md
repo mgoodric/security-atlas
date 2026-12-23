@@ -2,7 +2,7 @@
 
 Model Context Protocol (MCP) server for security-atlas — stdio transport,
 thirteen read-only tools (slice 172, widened since) plus
-seven write tools (slice 173, widened since) that wrap the platform's existing HTTP API.
+nine write-proposal tools (slice 173, widened since) that wrap the platform's existing HTTP API.
 
 **Status: EXPERIMENTAL (slices 172 + 173).** The tool surface, input
 schemas, and response shapes are subject to change while the surface is
@@ -59,15 +59,17 @@ Defaults: list tools return up to 100 results; pass `limit=N`
 
 ### Write tools (slice 173 — HITL approval, Pattern A draft-then-confirm)
 
-| Tool                    | Wraps endpoint                              | Effect                                                                    |
-| ----------------------- | ------------------------------------------- | ------------------------------------------------------------------------- |
-| `create_risk`           | `POST /v1/mcp/write-proposals`              | Files a draft risk; state=`ai_proposed`                                   |
-| `update_control_state`  | `POST /v1/mcp/write-proposals`              | Files a draft control-state override (synthesised as evidence)            |
-| `push_evidence`         | `POST /v1/mcp/write-proposals`              | Files a draft evidence record append                                      |
-| `update_risk_treatment` | `POST /v1/mcp/write-proposals`              | Files a draft treatment + owner change                                    |
-| `link_child_risks`      | `POST /v1/mcp/write-proposals`              | Files a draft attach of existing risks under an existing parent risk      |
-| `unlink_child_risk`     | `POST /v1/mcp/write-proposals`              | Files a draft detach of one child risk from its parent                    |
-| `confirm_write`         | `POST /v1/mcp/write-proposals/{id}/confirm` | Tenant-admin-only: flips state to `applied`; the Applier writes canonical |
+| Tool                    | Wraps endpoint                               | Effect                                                                    |
+| ----------------------- | -------------------------------------------- | ------------------------------------------------------------------------- |
+| `create_risk`           | `POST /v1/mcp/write-proposals`               | Files a draft risk; state=`ai_proposed`                                   |
+| `update_control_state`  | `POST /v1/mcp/write-proposals`               | Files a draft control-state override (synthesised as evidence)            |
+| `push_evidence`         | `POST /v1/mcp/write-proposals`               | Files a draft evidence record append                                      |
+| `update_risk_treatment` | `POST /v1/mcp/write-proposals`               | Files a draft treatment + owner change                                    |
+| `link_child_risks`      | `POST /v1/mcp/write-proposals`               | Files a draft attach of existing risks under an existing parent risk      |
+| `unlink_child_risk`     | `POST /v1/mcp/write-proposals`               | Files a draft detach of one child risk from its parent                    |
+| `confirm_write`         | `POST /v1/mcp/write-proposals/{id}/confirm`  | Tenant-admin-only: flips state to `applied`; the Applier writes canonical |
+| `list_my_proposals`     | `GET /v1/mcp/write-proposals?mine=true`      | The proposals you filed, with their state                                 |
+| `withdraw_proposal`     | `POST /v1/mcp/write-proposals/{id}/withdraw` | Withdraws your own pending proposal; audit-logged                         |
 
 **HITL flow.** Write tools NEVER commit to the canonical tables directly.
 Each write inserts a row into `mcp_write_proposals` with `state=
@@ -88,10 +90,14 @@ ai_assisted=write)` — distinct from the read tools'
 `atlas-mcp/<version> (mcp; ai_assisted=read-only)`. Platform-side audit
 aggregators distinguish the two.
 
-**Pending-cap.** Each (tenant, operator) credential may have at most 5
-proposals at `state=ai_proposed` at once. A sixth proposal returns a
-`429 Too Many Requests` tool error; the operator must confirm or reject
-existing proposals before filing more.
+**Checked when filed.** Input the applier would refuse returns a `400`
+naming the field, and nothing is stored.
+
+**Pending-cap.** Each person may have at most 5 proposals at
+`state=ai_proposed` at once, across all their tokens (a credential that
+belongs to no user is counted by itself). A sixth returns a `429` tool
+error; free a place with `withdraw_proposal`, or ask a tenant admin to
+confirm or reject one.
 
 ## Install
 

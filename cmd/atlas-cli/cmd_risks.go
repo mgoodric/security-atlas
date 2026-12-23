@@ -56,7 +56,7 @@ func newRisksImportCmd() *cobra.Command {
 			if riskimport.FormatOf(args[0]) == "" {
 				return fmt.Errorf("risk register must be .csv or .xlsx: %s", args[0])
 			}
-			return resolveCommon()
+			return resolveHTTP()
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			batch, raw, err := uploadRiskImport(args[0], methodology, columnMap)

@@ -283,3 +283,76 @@ func TestSweepOnce_StalenessNotificationFlowsToDigest(t *testing.T) {
 		t.Fatalf("delivered digest body must summarize the staleness notification; body=%q", body)
 	}
 }
+
+// #3256: a deactivated user gets no digest on any channel, whether disabled
+// or deprovisioned by SCIM, though the opt-in rows stay.
+func TestSweepOnce_SkipsDeactivatedUsers(t *testing.T) {
+	ctx := context.Background()
+	admin := dbtest.NewMigratePool(t)
+
+	users := map[string]uuid.UUID{} // state -> user id
+	for _, state := range []string{"live", "disabled", "deprovisioned"} {
+		tenantID, userID := seedUser(t, admin, state+"-3256@example.test", true, true)
+		users[state] = userID
+		for _, table := range []string{"slack_channel_optin", "webhook_channel_optin"} {
+			if _, err := admin.Exec(ctx, "INSERT INTO "+table+" (tenant_id, user_id, enabled) VALUES ($1, $2, true)", tenantID, userID); err != nil {
+				t.Fatalf("opt in %s: %v", table, err)
+			}
+			t.Cleanup(func() {
+				_, _ = admin.Exec(context.Background(), "DELETE FROM "+table+" WHERE tenant_id = $1", tenantID)
+			})
+		}
+	}
+	if _, err := admin.Exec(ctx, `UPDATE users SET status = 'disabled' WHERE id = $1`, users["disabled"]); err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+	if _, err := admin.Exec(ctx, `UPDATE users SET active = false WHERE id = $1`, users["deprovisioned"]); err != nil {
+		t.Fatalf("deprovision: %v", err)
+	}
+
+	rec := &recordingDeliverer{}
+	var channels []scheduler.Channel
+	for _, c := range []scheduler.Channel{
+		scheduler.EmailChannel(nil), scheduler.SlackChannel(nil), scheduler.WebhookChannel(nil),
+	} {
+		c.Deliverer = rec.channel(c.Name)
+		channels = append(channels, c)
+	}
+	if _, err := scheduler.New(admin, channels, nil).SweepOnce(ctx); err != nil {
+		t.Fatalf("SweepOnce: %v", err)
+	}
+	for _, name := range []string{"email", "slack", "webhook"} {
+		if !rec.got[name+"/"+users["live"].String()] {
+			t.Errorf("%s: the active user was not swept", name)
+		}
+		for _, state := range []string{"disabled", "deprovisioned"} {
+			if rec.got[name+"/"+users[state].String()] {
+				t.Errorf("%s: swept a %s user", name, state)
+			}
+		}
+	}
+}
+
+// recordingDeliverer records which (channel, user) pairs the sweep drove.
+type recordingDeliverer struct {
+	mu  sync.Mutex
+	got map[string]bool
+}
+
+func (r *recordingDeliverer) channel(name string) scheduler.DigestDeliverer {
+	return delivererFunc(func(_ context.Context, userID uuid.UUID, _ string) (scheduler.Delivery, error) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.got == nil {
+			r.got = map[string]bool{}
+		}
+		r.got[name+"/"+userID.String()] = true
+		return scheduler.Delivery{Skipped: true}, nil
+	})
+}
+
+type delivererFunc func(context.Context, uuid.UUID, string) (scheduler.Delivery, error)
+
+func (f delivererFunc) DeliverDigest(ctx context.Context, userID uuid.UUID, recipientUserID string) (scheduler.Delivery, error) {
+	return f(ctx, userID, recipientUserID)
+}

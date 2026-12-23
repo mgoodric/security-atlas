@@ -438,12 +438,12 @@
             "type": "string"
           },
           "observed_at": {
-            "description": "ISO-8601 timestamp; defaults to now if omitted. Must be within 24h of the time the proposal is confirmed, or the confirm is rejected.",
+            "description": "ISO-8601 timestamp; defaults to now if omitted. Must be within 24h of the time the proposal is filed and of the time it is confirmed, or it is refused.",
             "format": "date-time",
             "type": "string"
           },
           "payload": {
-            "description": "Evidence payload. Validated against the evidence_kind schema at confirm; a non-conforming payload is refused. Bounded.",
+            "description": "Evidence payload. Validated against the evidence_kind schema when filed and again at confirm; a non-conforming payload is refused. Bounded.",
             "type": "object"
           },
           "result": {
@@ -578,6 +578,43 @@
         "properties": {
           "proposal_id": {
             "description": "Proposal UUID to confirm. The caller's credential MUST be a tenant admin.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "list_my_proposals",
+      "description": "List the write proposals you filed, newest first, with each one's state (ai_proposed = pending, applied, rejected, withdrawn) and, when rejected, the reason. Other people's proposals are not listed.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "description": "Optional; only proposals in this state. ai_proposed = still pending.",
+            "enum": [
+              "ai_proposed",
+              "applied",
+              "rejected",
+              "withdrawn"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "withdraw_proposal",
+      "description": "Withdraw a pending write proposal you filed, which frees a place under the pending-proposal limit. Nothing in the program changes. A proposal already applied, rejected or withdrawn cannot be withdrawn.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "proposal_id": {
+            "description": "UUID of a pending proposal you filed.",
             "type": "string"
           }
         },

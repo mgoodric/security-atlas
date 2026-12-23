@@ -161,7 +161,7 @@ func bootRegistry(t *testing.T, admin *pgxpool.Pool) *schemaregistry.Service {
 	if err := reg.LoadFromDB(ctx); err != nil {
 		t.Fatalf("LoadFromDB: %v", err)
 	}
-	for _, v := range []string{"1.1.0", "1.2.0"} {
+	for _, v := range []string{"1.1.0", "1.2.0", "1.4.0"} {
 		if !reg.IsRegistered("manual.attestation.v1", v) {
 			t.Fatalf("boot: manual.attestation.v1/%s missing from cache", v)
 		}
@@ -944,8 +944,8 @@ func TestAttest_Payload110_AcceptedAsPass(t *testing.T) {
 	if column != "pass" || payloadResult == nil || *payloadResult != "pass" {
 		t.Fatalf("ledger: result=%q payload.result=%v; want pass", column, payloadResult)
 	}
-	if version != "1.2.0" {
-		t.Fatalf("schema_version: got %q want 1.2.0", version)
+	if version != "1.4.0" {
+		t.Fatalf("schema_version: got %q want 1.4.0", version)
 	}
 }
 

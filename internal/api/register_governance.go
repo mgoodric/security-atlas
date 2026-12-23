@@ -73,6 +73,7 @@ func (s *Server) registerGovernance(root *chi.Mux) {
 	root.Get("/v1/mcp/write-proposals/{id}", mcpWriteH.GetProposal)
 	root.Post("/v1/mcp/write-proposals/{id}/confirm", mcpWriteH.ConfirmProposal)
 	root.Post("/v1/mcp/write-proposals/{id}/reject", mcpWriteH.RejectProposal)
+	root.Post("/v1/mcp/write-proposals/{id}/withdraw", mcpWriteH.WithdrawProposal)
 	// Slice 055: Decision Log CRUD + linkage (canvas Â§6.7). Routes appended
 	// per the parallel-batch convention -- chi.Mux rejects two Mounts at
 	// "/", so individual routes register onto the root. The literal-segment

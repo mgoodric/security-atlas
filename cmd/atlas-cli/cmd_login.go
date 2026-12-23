@@ -70,9 +70,14 @@ in via the configured IdP, and approve the code. The CLI's polling loop
 detects the approval and stores the resulting JWT in
 ~/.config/atlas/credentials.json (mode 0600 — never world-readable).
 
-Subsequent CLI commands present that JWT as the bearer for /v1/*
-requests. Token lifetime is 1 hour (slice 188 default); re-run
-'atlas login' on expiry.
+Commands that call the HTTP API present that JWT as their bearer when no
+token is given. The order is --token, then SECURITY_ATLAS_TOKEN, then this
+saved sign-in (features and policy import read ATLAS_ADMIN_TOKEN first).
+It is sent only to the issuer's own scheme, host and port, redirects
+included, and a line on stderr says whose it is. evidence push and
+the credentials commands use gRPC, which takes an API key only
+(credentials issue --reset-bootstrap is the exception). Token lifetime is
+1 hour (slice 188 default); re-run 'atlas login' on expiry.
 
 Flags:
   --issuer URL   atlas issuer URL (env: ATLAS_ISSUER)
@@ -171,11 +176,15 @@ func runDeviceCodeLogin(ctx context.Context, w io.Writer, issuerURL, clientID st
 		switch tok.Error {
 		case "":
 			// Step 4: success — persist credentials.
-			return persistLoginCredentials(loginCredentials{
+			if err := persistLoginCredentials(loginCredentials{
 				AccessToken: tok.AccessToken,
 				ExpiresAt:   time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second).Format(time.RFC3339),
 				Issuer:      issuerURL,
-			})
+			}); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(noticeOut, "signed in: %s\n", signInIdentity(tok.AccessToken, issuerURL))
+			return nil
 		case "authorization_pending":
 			// Keep polling at the current interval.
 			continue
@@ -279,9 +288,8 @@ func persistLoginCredentials(c loginCredentials) error {
 	if err != nil {
 		return fmt.Errorf("marshal credentials: %w", err)
 	}
-	// O_TRUNC ensures rotation overwrites; 0600 is the
-	// world-unreadable mode P0-191-5 mandates.
-	if err := os.WriteFile(path, append(body, '\n'), 0o600); err != nil {
+	// 0600 is the world-unreadable mode P0-191-5 mandates.
+	if err := writeSavedSignIn(path, append(body, '\n')); err != nil {
 		return fmt.Errorf("write credentials: %w", err)
 	}
 	return nil

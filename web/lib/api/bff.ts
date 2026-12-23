@@ -16,6 +16,7 @@ import { NextResponse } from "next/server";
 
 import { apiBaseURL } from "@/lib/api/base";
 import { ATLAS_JWT_COOKIE } from "@/lib/auth";
+import { PDF_BUSY_MESSAGE, isPdfBusy } from "@/lib/api/_shared";
 
 type ForwardInit = {
   method?: string;
@@ -93,6 +94,20 @@ export const UPSTREAM_5XX_BODY = JSON.stringify({ error: "platform error" });
 // relaying raw 5xx bodies.
 export function upstreamBody(status: number, text: string): string {
   return status >= 500 ? UPSTREAM_5XX_BODY : text;
+}
+
+// pdfBusyResponse answers a PDF export that opens in its own tab, where the
+// response body is the page the user reads. It returns null unless the
+// platform's answer is a busy render, which the caller relays as usual.
+export function pdfBusyResponse(upstream: Response): NextResponse | null {
+  if (!isPdfBusy(upstream)) return null;
+  return new NextResponse(PDF_BUSY_MESSAGE, {
+    status: 503,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Retry-After": upstream.headers.get("Retry-After") ?? "",
+    },
+  });
 }
 
 // noStore returns a copy of `res` with `Cache-Control: no-store` (and a

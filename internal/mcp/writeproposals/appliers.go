@@ -47,6 +47,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/evidence/ingest"
+	"github.com/mgoodric/security-atlas/internal/evidence/routed"
 	"github.com/mgoodric/security-atlas/internal/risk"
 )
 
@@ -108,13 +109,13 @@ func checkOwnerUser(ctx context.Context, q *dbx.Queries, tool string, tenantID u
 func ApplyCreateRisk(ctx context.Context, tx pgx.Tx, p Proposal) (string, error) {
 	var in CreateRiskInput
 	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
-		return "", fmt.Errorf("apply create_risk: parse input: %w", err)
+		return "", fmt.Errorf("%w: apply create_risk: parse input: %w", ErrInvalidInput, err)
 	}
 	if in.Title == "" {
-		return "", fmt.Errorf("apply create_risk: title is required")
+		return "", fmt.Errorf("%w: apply create_risk: title is required", ErrInvalidInput)
 	}
 	if in.Category == "" {
-		return "", fmt.Errorf("apply create_risk: category is required")
+		return "", fmt.Errorf("%w: apply create_risk: category is required", ErrInvalidInput)
 	}
 	inherent, residual, err := createRiskScores(in)
 	if err != nil {
@@ -265,8 +266,8 @@ func validateToolInput(tool string, input json.RawMessage) error {
 	if _, _, err := createRiskScores(in); err != nil {
 		return err
 	}
-	// Whether the owner is an active user is checked when the proposal is
-	// confirmed, inside its transaction; only the shape is checked here.
+	// Only the owner's shape is checked here: whether it is an active user
+	// needs the database, which the tool's filing Check reads.
 	if _, err := parseOwnerUserID("create_risk tool_input", in.OwnerUserID); err != nil {
 		return err
 	}
@@ -320,40 +321,106 @@ type UpdateControlStateInput struct {
 // it ingests a manual override evidence record through ing and returns
 // the record id for applied_subject.
 func NewUpdateControlStateApplier(ing EvidenceProcessor) Applier {
+	return evidenceApplier(ing, ToolUpdateControlState, controlStateRecord)
+}
+
+// controlStateRecord is the override record an update_control_state
+// proposal ingests.
+func controlStateRecord(p Proposal) (*evidencev1.EvidenceRecord, error) {
+	var in UpdateControlStateInput
+	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
+		return nil, fmt.Errorf("%w: apply update_control_state: parse input: %w", ErrInvalidInput, err)
+	}
+	if in.ControlID == "" {
+		return nil, fmt.Errorf("%w: apply update_control_state: control_id is required", ErrInvalidInput)
+	}
+	if in.State == "" {
+		return nil, fmt.Errorf("%w: apply update_control_state: state is required", ErrInvalidInput)
+	}
+	controlID, err := uuid.Parse(in.ControlID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: apply update_control_state: control_id must be UUID: %w", ErrInvalidInput, err)
+	}
+	result, err := stateToProtoResult(in.State)
+	if err != nil {
+		return nil, fmt.Errorf("%w: apply update_control_state: state: %w", ErrInvalidInput, err)
+	}
+	payload := map[string]any{
+		"override_state": in.State,
+		"ai_proposed":    true,
+	}
+	if in.Rationale != "" {
+		payload["rationale"] = in.Rationale
+	}
+	rec, err := proposalRecord(p, ToolUpdateControlState, ControlStateOverrideKind,
+		ControlStateOverrideVersion, controlID, time.Now().UTC(), result, payload)
+	if err != nil {
+		return nil, fmt.Errorf("%w: apply update_control_state: %w", ErrInvalidInput, err)
+	}
+	return rec, nil
+}
+
+// evidenceApplier ingests the record build makes from the proposal.
+func evidenceApplier(ing EvidenceProcessor, tool string, build func(Proposal) (*evidencev1.EvidenceRecord, error)) Applier {
 	return func(ctx context.Context, tx pgx.Tx, p Proposal) (string, error) {
-		var in UpdateControlStateInput
-		if err := json.Unmarshal(p.ToolInput, &in); err != nil {
-			return "", fmt.Errorf("apply update_control_state: parse input: %w", err)
-		}
-		if in.ControlID == "" || in.State == "" {
-			return "", fmt.Errorf("apply update_control_state: control_id and state are required")
-		}
-		controlID, err := uuid.Parse(in.ControlID)
-		if err != nil {
-			return "", fmt.Errorf("apply update_control_state: control_id must be UUID: %w", err)
-		}
-		result, err := stateToProtoResult(in.State)
+		rec, err := build(p)
 		if err != nil {
 			return "", err
 		}
-		payload := map[string]any{
-			"override_state": in.State,
-			"ai_proposed":    true,
-		}
-		if in.Rationale != "" {
-			payload["rationale"] = in.Rationale
-		}
-		rec, err := proposalRecord(p, ToolUpdateControlState, ControlStateOverrideKind,
-			ControlStateOverrideVersion, controlID, time.Now().UTC(), result, payload)
-		if err != nil {
-			return "", fmt.Errorf("apply update_control_state: %w", err)
-		}
 		id, err := ingestProposalRecord(ctx, ing, tx, p, rec)
 		if err != nil {
-			return "", fmt.Errorf("apply update_control_state: %w", err)
+			return "", fmt.Errorf("apply %s: %w", tool, err)
 		}
 		return id, nil
 	}
+}
+
+// recordChecker is the write-nothing half of ingestion. *ingest.Service
+// satisfies it.
+type recordChecker interface {
+	Check(ctx context.Context, tenantID string, rec *evidencev1.EvidenceRecord) error
+}
+
+// evidenceCheck is the filing check of an evidence tool: the record its
+// applier would build, the control it names, and ingest's content checks.
+// Ingest commits on its own, so these tools cannot be dry-run.
+func evidenceCheck(ing EvidenceProcessor, tool string, build func(Proposal) (*evidencev1.EvidenceRecord, error)) Check {
+	return func(ctx context.Context, tx pgx.Tx, p Proposal) error {
+		rec, err := build(p)
+		if err != nil {
+			return err
+		}
+		if err := checkControl(ctx, tx, p.TenantID, rec); err != nil {
+			return fmt.Errorf("apply %s: %w", tool, err)
+		}
+		c, ok := ing.(recordChecker)
+		if !ok {
+			return nil
+		}
+		if err := c.Check(ctx, p.TenantID.String(), rec); err != nil {
+			return fmt.Errorf("apply %s: %w", tool, err)
+		}
+		return nil
+	}
+}
+
+// checkControl refuses a record naming no control of the tenant, which the
+// ledger's foreign key would otherwise refuse as a server fault. A routed
+// kind binds no control (#2924).
+func checkControl(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, rec *evidencev1.EvidenceRecord) error {
+	if routed.Kind(rec.GetEvidenceKind()) {
+		return nil
+	}
+	var found bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM controls WHERE tenant_id = $1 AND id = $2)
+	`, tenantID, rec.GetControlId()).Scan(&found); err != nil {
+		return fmt.Errorf("look up control: %w", err)
+	}
+	if !found {
+		return fmt.Errorf("%w: control_id: no control with this id", ErrInvalidInput)
+	}
+	return nil
 }
 
 // PushEvidenceInput is the bounded shape the push_evidence MCP tool
@@ -365,7 +432,7 @@ type PushEvidenceInput struct {
 	Kind          string          `json:"kind"`
 	SchemaVersion string          `json:"schema_version,omitempty"`
 	Result        string          `json:"result"`
-	ObservedAt    time.Time       `json:"observed_at,omitempty"`
+	ObservedAt    string          `json:"observed_at,omitempty"` // RFC 3339; "" is the apply time
 	Payload       json.RawMessage `json:"payload,omitempty"`
 }
 
@@ -374,46 +441,53 @@ type PushEvidenceInput struct {
 // with ingest.ErrObservedAtSkew and leaves a rejected_observed_at_skew
 // row in evidence_audit_log, exactly as the same record pushed over REST.
 func NewPushEvidenceApplier(ing EvidenceProcessor) Applier {
-	return func(ctx context.Context, tx pgx.Tx, p Proposal) (string, error) {
-		var in PushEvidenceInput
-		if err := json.Unmarshal(p.ToolInput, &in); err != nil {
-			return "", fmt.Errorf("apply push_evidence: parse input: %w", err)
-		}
-		if in.ControlID == "" || in.Kind == "" || in.Result == "" {
-			return "", fmt.Errorf("apply push_evidence: control_id, kind, result are required")
-		}
-		controlID, err := uuid.Parse(in.ControlID)
-		if err != nil {
-			return "", fmt.Errorf("apply push_evidence: control_id must be UUID: %w", err)
-		}
-		result, err := stateToProtoResult(in.Result)
-		if err != nil {
-			return "", err
-		}
-		observed := in.ObservedAt
-		if observed.IsZero() {
-			observed = time.Now().UTC()
-		}
-		version := in.SchemaVersion
-		if version == "" {
-			version = DefaultPushSchemaVersion
-		}
-		payload := map[string]any{}
-		if len(in.Payload) > 0 {
-			if err := json.Unmarshal(in.Payload, &payload); err != nil {
-				return "", fmt.Errorf("apply push_evidence: payload must be a JSON object: %w", err)
-			}
-		}
-		rec, err := proposalRecord(p, ToolPushEvidence, in.Kind, version, controlID, observed, result, payload)
-		if err != nil {
-			return "", fmt.Errorf("apply push_evidence: %w", err)
-		}
-		id, err := ingestProposalRecord(ctx, ing, tx, p, rec)
-		if err != nil {
-			return "", fmt.Errorf("apply push_evidence: %w", err)
-		}
-		return id, nil
+	return evidenceApplier(ing, ToolPushEvidence, pushEvidenceRecord)
+}
+
+// pushEvidenceRecord is the record a push_evidence proposal ingests.
+func pushEvidenceRecord(p Proposal) (*evidencev1.EvidenceRecord, error) {
+	var in PushEvidenceInput
+	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
+		return nil, fmt.Errorf("%w: apply push_evidence: parse input: %w", ErrInvalidInput, err)
 	}
+	if in.ControlID == "" {
+		return nil, fmt.Errorf("%w: apply push_evidence: control_id is required", ErrInvalidInput)
+	}
+	if in.Kind == "" {
+		return nil, fmt.Errorf("%w: apply push_evidence: kind is required", ErrInvalidInput)
+	}
+	if in.Result == "" {
+		return nil, fmt.Errorf("%w: apply push_evidence: result is required", ErrInvalidInput)
+	}
+	controlID, err := uuid.Parse(in.ControlID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: apply push_evidence: control_id must be UUID: %w", ErrInvalidInput, err)
+	}
+	result, err := stateToProtoResult(in.Result)
+	if err != nil {
+		return nil, fmt.Errorf("%w: apply push_evidence: result: %w", ErrInvalidInput, err)
+	}
+	observed := time.Now().UTC()
+	if in.ObservedAt != "" {
+		if observed, err = time.Parse(time.RFC3339Nano, in.ObservedAt); err != nil {
+			return nil, fmt.Errorf("%w: apply push_evidence: observed_at must be an RFC 3339 date-time", ErrInvalidInput)
+		}
+	}
+	version := in.SchemaVersion
+	if version == "" {
+		version = DefaultPushSchemaVersion
+	}
+	payload := map[string]any{}
+	if len(in.Payload) > 0 {
+		if err := json.Unmarshal(in.Payload, &payload); err != nil {
+			return nil, fmt.Errorf("%w: apply push_evidence: payload must be a JSON object: %w", ErrInvalidInput, err)
+		}
+	}
+	rec, err := proposalRecord(p, ToolPushEvidence, in.Kind, version, controlID, observed, result, payload)
+	if err != nil {
+		return nil, fmt.Errorf("%w: apply push_evidence: %w", ErrInvalidInput, err)
+	}
+	return rec, nil
 }
 
 // proposalRecord builds the wire record for an approved proposal.
@@ -483,6 +557,9 @@ func ingestProposalRecord(ctx context.Context, ing EvidenceProcessor, tx pgx.Tx,
 	case !errors.Is(err, pgx.ErrNoRows):
 		return "", fmt.Errorf("look up prior ingest: %w", err)
 	}
+	if err := checkControl(ctx, tx, p.TenantID, rec); err != nil {
+		return "", err
+	}
 	receipt, _, err := ing.Process(ctx, rec, cred)
 	if err != nil {
 		return "", err
@@ -525,14 +602,17 @@ type UpdateRiskTreatmentInput struct {
 func ApplyUpdateRiskTreatment(ctx context.Context, tx pgx.Tx, p Proposal) (string, error) {
 	var in UpdateRiskTreatmentInput
 	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
-		return "", fmt.Errorf("apply update_risk_treatment: parse input: %w", err)
+		return "", fmt.Errorf("%w: apply update_risk_treatment: parse input: %w", ErrInvalidInput, err)
 	}
-	if in.RiskID == "" || in.Treatment == "" {
-		return "", fmt.Errorf("apply update_risk_treatment: risk_id and treatment are required")
+	if in.RiskID == "" {
+		return "", fmt.Errorf("%w: apply update_risk_treatment: risk_id is required", ErrInvalidInput)
+	}
+	if in.Treatment == "" {
+		return "", fmt.Errorf("%w: apply update_risk_treatment: treatment is required", ErrInvalidInput)
 	}
 	riskID, err := uuid.Parse(in.RiskID)
 	if err != nil {
-		return "", fmt.Errorf("apply update_risk_treatment: risk_id must be UUID: %w", err)
+		return "", fmt.Errorf("%w: apply update_risk_treatment: risk_id must be UUID: %w", ErrInvalidInput, err)
 	}
 	if in.Accepter != nil {
 		return "", fmt.Errorf("apply update_risk_treatment: %w: accepter is not proposed; the approving person is the accepter", risk.ErrTransitionInput)
@@ -555,6 +635,12 @@ func ApplyUpdateRiskTreatment(ctx context.Context, tx pgx.Tx, p Proposal) (strin
 	now := time.Now().UTC()
 	treatment := dbx.RiskTreatment(in.Treatment)
 	status := dbx.RiskAcceptanceStatus(in.AcceptanceStatus)
+	// The risk transition calls a proposed expiry proposed_until; this
+	// tool's field is accepted_until, so name that.
+	if treatment == dbx.RiskTreatmentAccept && status == dbx.RiskAcceptanceStatusProposed &&
+		p.Confirmer.UserID != "" && !until.After(now) {
+		return "", fmt.Errorf("apply update_risk_treatment: %w: accepted_until must be a date after today", risk.ErrTransitionInput)
+	}
 	switch {
 	case treatment != dbx.RiskTreatmentAccept && status != "":
 		err = fmt.Errorf("%w: acceptance_status applies only to treatment=accept", risk.ErrTransitionInput)
@@ -579,7 +665,7 @@ func ApplyUpdateRiskTreatment(ctx context.Context, tx pgx.Tx, p Proposal) (strin
 		err = fmt.Errorf("%w: treatment=accept requires acceptance_status (proposed or approved)", risk.ErrTransitionInput)
 	}
 	if err != nil {
-		return "", fmt.Errorf("apply update_risk_treatment: %w", err)
+		return "", namedRiskErr("apply update_risk_treatment", "risk_id", err)
 	}
 	switch {
 	case owner != nil:
@@ -611,7 +697,7 @@ type LinkChildRisksInput struct {
 func ApplyLinkChildRisks(ctx context.Context, tx pgx.Tx, p Proposal) (string, error) {
 	var in LinkChildRisksInput
 	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
-		return "", fmt.Errorf("apply link_child_risks: parse input: %w", err)
+		return "", fmt.Errorf("%w: apply link_child_risks: parse input: %w", ErrInvalidInput, err)
 	}
 	parentID, err := uuid.Parse(in.ParentRiskID)
 	if err != nil {
@@ -630,7 +716,7 @@ func ApplyLinkChildRisks(ctx context.Context, tx pgx.Tx, p Proposal) (string, er
 	}
 	if _, err := risk.LinkChildrenTx(ctx, dbx.New(tx), p.TenantID, parentID, childIDs,
 		risk.HierarchyAudit{Actor: p.Confirmer.Actor()}); err != nil {
-		return "", fmt.Errorf("apply link_child_risks: %w", err)
+		return "", namedRiskErr("apply link_child_risks", "parent_risk_id", err)
 	}
 	return parentID.String(), nil
 }
@@ -649,7 +735,7 @@ type UnlinkChildRiskInput struct {
 func ApplyUnlinkChildRisk(ctx context.Context, tx pgx.Tx, p Proposal) (string, error) {
 	var in UnlinkChildRiskInput
 	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
-		return "", fmt.Errorf("apply unlink_child_risk: parse input: %w", err)
+		return "", fmt.Errorf("%w: apply unlink_child_risk: parse input: %w", ErrInvalidInput, err)
 	}
 	parentID, err := uuid.Parse(in.ParentRiskID)
 	if err != nil {
@@ -661,13 +747,30 @@ func ApplyUnlinkChildRisk(ctx context.Context, tx pgx.Tx, p Proposal) (string, e
 	}
 	if err := risk.UnlinkChildTx(ctx, dbx.New(tx), p.TenantID, parentID, childID,
 		risk.HierarchyAudit{Actor: p.Confirmer.Actor()}); err != nil {
-		return "", fmt.Errorf("apply unlink_child_risk: %w", err)
+		return "", namedRiskErr("apply unlink_child_risk", "parent_risk_id", err)
 	}
 	return parentID.String(), nil
 }
 
+// namedRiskErr names the input field behind a missing risk or link, so a
+// filing refusal says which one to fix. errors.Is still matches the risk
+// sentinel, which gives confirm its 404.
+func namedRiskErr(prefix, field string, err error) error {
+	switch {
+	case errors.Is(err, risk.ErrChildrenNotFound):
+		field = "child_risk_ids"
+	case errors.Is(err, risk.ErrLinkNotFound):
+		field = "child_risk_id"
+	case !errors.Is(err, risk.ErrNotFound):
+		return fmt.Errorf("%s: %w", prefix, err)
+	}
+	return fmt.Errorf("%w: %s: %s: %w", ErrInvalidInput, prefix, field, err)
+}
+
 // RegisterDefaultAppliers wires all six canonical appliers onto the
-// store. The evidence appliers ingest through ing — push_evidence under
+// store, each with its filing check: a rolled-back run of the applier for
+// the risk tools, ingest's content checks for the evidence tools. The
+// evidence appliers ingest through ing — push_evidence under
 // ingestion_path=push, update_control_state under manual_upload — and a
 // nil ing makes them fail closed with ErrIngestUnavailable. Callers may
 // register custom appliers (e.g., tests) BEFORE or AFTER this — later
@@ -678,13 +781,19 @@ func RegisterDefaultAppliers(s *Store, ing *ingest.Service) *Store {
 		push = ing.WithPath("push")
 		manual = ing.WithPath("manual_upload")
 	}
+	for tool, apply := range map[string]Applier{
+		ToolCreateRisk:          ApplyCreateRisk,
+		ToolUpdateRiskTreatment: ApplyUpdateRiskTreatment,
+		ToolLinkChildRisks:      ApplyLinkChildRisks,
+		ToolUnlinkChildRisk:     ApplyUnlinkChildRisk,
+	} {
+		s.WithApplier(tool, apply).WithCheck(tool, dryRun(apply))
+	}
 	return s.
-		WithApplier(ToolCreateRisk, ApplyCreateRisk).
 		WithApplier(ToolUpdateControlState, NewUpdateControlStateApplier(manual)).
+		WithCheck(ToolUpdateControlState, evidenceCheck(manual, ToolUpdateControlState, controlStateRecord)).
 		WithApplier(ToolPushEvidence, NewPushEvidenceApplier(push)).
-		WithApplier(ToolUpdateRiskTreatment, ApplyUpdateRiskTreatment).
-		WithApplier(ToolLinkChildRisks, ApplyLinkChildRisks).
-		WithApplier(ToolUnlinkChildRisk, ApplyUnlinkChildRisk)
+		WithCheck(ToolPushEvidence, evidenceCheck(push, ToolPushEvidence, pushEvidenceRecord))
 }
 
 // stateToProtoResult validates that a string is one of the four

@@ -107,6 +107,11 @@ default, so a parent and the children it summarises are not counted twice. Pass
 | `link_child_risks`      | Attaching existing risks under an existing parent risk           |
 | `unlink_child_risk`     | Detaching a child risk from its parent                           |
 | `confirm_write`         | **Tenant-admin-only** — approves a pending proposal, applying it |
+| `list_my_proposals`     | Nothing: lists the proposals you filed, with their state         |
+| `withdraw_proposal`     | Nothing: withdraws your own pending proposal (audit-logged)      |
+
+A proposal is checked when it is filed. Input that could not be applied is
+refused with an error naming the field, and nothing is stored.
 
 ## The write-approval flow
 
@@ -123,8 +128,9 @@ default, so a parent and the children it summarises are not counted twice. Pass
    to mark a proposal approved without recording who approved it. This is the
    database-level peer to the platform's [AI-assist boundary](https://github.com/mgoodric/security-atlas/blob/main/CLAUDE.md).
 
-Each credential may hold at most **5 pending proposals** at once; a sixth is
-rejected until a tenant admin approves or rejects the existing ones.
+Each person may hold at most **5 pending proposals** at once, across all their
+tokens (a credential that belongs to no user is counted by itself). A sixth is
+refused until you withdraw one or a tenant admin approves or rejects one.
 
 ## Setup
 

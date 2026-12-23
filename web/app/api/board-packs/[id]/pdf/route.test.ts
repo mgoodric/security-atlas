@@ -64,7 +64,10 @@ describe("GET /api/board-packs/[id]/pdf", () => {
     const res = await GET({} as Request, paramsFor(PACK_ID));
     expect(res.status).toBe(503);
     expect(res.headers.get("Retry-After")).toBe("15");
-    // #2757: the 5xx body is masked on the wire.
-    expect(await res.json()).toEqual({ error: "platform error" });
+    // The platform's 5xx body stays off the wire (#2757); the tab this link
+    // opens says to try again (#3271).
+    expect(await res.text()).toBe(
+      "PDF export is busy. Wait a few seconds, then try again.",
+    );
   });
 });
