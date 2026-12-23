@@ -53,6 +53,8 @@ flowchart TB
 | `mttr_critical_findings` | program | weekly  | manual_input                       | days    | Manual until the audit_notes close-time aggregation query lands.              |
 | `open_findings_severity` | program | daily   | manual_input                       | count   | Manual roll-up; the v1 persona reads this off the audit hub                   |
 
+`critical_findings_sla`: The metric's API details include `closed_by_author`, the number of findings closed by their own author.
+
 ## Evidence Freshness
 
 _Source: `catalogs/metrics/evidence-freshness.yaml`_

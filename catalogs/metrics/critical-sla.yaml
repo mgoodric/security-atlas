@@ -17,6 +17,9 @@ metrics:
     compute_strategy: computed
     compute_evaluator: critical_findings_sla
     source_slices: ["027"]
+    reference_note: >-
+      The metric's API details include `closed_by_author`, the number of
+      findings closed by their own author.
     notes: |
       P0 in 7 days, P1 in 30, from raising; an open P0 rated after day 7 is missed.
       The deadline runs from when the finding was created, also when it is
