@@ -168,8 +168,9 @@ type AssignResponse struct {
 	IDPSubject        string   `json:"idp_subject"`
 	MembershipCreated bool     `json:"membership_created"`
 	// SuperAdminGrant is set when re-adding an account (#3288): "restored"
-	// when a grant on it is usable again, "not_restored" when removing the
-	// membership had ended one.
+	// when a grant on it is usable again, "held_no_sign_in" when it holds one
+	// but still cannot sign in, "not_restored" when removing the membership
+	// had ended one.
 	SuperAdminGrant string `json:"super_admin_grant,omitempty"`
 }
 
@@ -559,7 +560,14 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 				if !p.isSuper {
 					return AssignResponse{}, errRestoreNeedsSuperAdmin
 				}
-				grantOutcome = grantRestored
+				canSignIn, serr := accountCanSignIn(ctx, tx, destUserID)
+				if serr != nil {
+					return AssignResponse{}, serr
+				}
+				grantOutcome = grantHeldNoSignIn
+				if canSignIn {
+					grantOutcome = grantRestored
+				}
 			} else {
 				ended, eerr := grantEndedByRemoval(ctx, tx, destUserID)
 				if eerr != nil {
@@ -718,15 +726,7 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 
 	grantOutcome := ""
 	if req.RemoveMembership {
-		// A cross-tenant tx is already on the BYPASSRLS pool, so it can
-		// count super_admins itself without a second connection.
-		var everyTenant rowQuerier
-		if useAuthPool {
-			everyTenant = tx
-		} else if h.authPool != nil {
-			everyTenant = h.authPool
-		}
-		ended, gerr := endGrant(r.Context(), tx, everyTenant, actorID, destTenant, targetUserID)
+		ended, gerr := endGrant(r.Context(), tx, useAuthPool, h.authPool, actorID, destTenant, targetUserID)
 		if gerr != nil {
 			if errors.Is(gerr, errLastSuperAdmin) {
 				httpresp.WriteError(w, http.StatusConflict, lastSuperAdminReason)
@@ -858,8 +858,8 @@ func (h *Handler) writeAssignAudit(ctx context.Context, tx pgx.Tx, p auditAssign
 		return fmt.Errorf("insert me_audit_log: %w", err)
 	}
 
-	// A restored grant is platform-wide news even within one tenant.
-	if p.isSuper && (p.crossTenant || p.grantOutcome == grantRestored) {
+	// Re-enabling a grant holder is platform-wide news even within one tenant.
+	if p.isSuper && (p.crossTenant || p.grantOutcome == grantRestored || p.grantOutcome == grantHeldNoSignIn) {
 		fields := map[string]any{
 			"dest_tenant_id": p.destTenant.String(),
 			"roles":          p.roles,

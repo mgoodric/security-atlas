@@ -12,9 +12,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/audit/sink"
 	"github.com/mgoodric/security-atlas/internal/audit/unifiedlog"
+	"github.com/mgoodric/security-atlas/internal/auth/users"
 	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
 )
 
@@ -23,12 +25,14 @@ const (
 	grantEnded       = "ended"
 	grantRestored    = "restored"
 	grantNotRestored = "not_restored"
+	// The account holds a grant and still cannot sign in.
+	grantHeldNoSignIn = "held_no_sign_in"
 
 	causeMembershipRemoved = "membership_removed"
 
 	auditActionSuperAdminRevoke = "super_admin_revoke"
 
-	lastSuperAdminReason         = "Cannot remove the last active super_admin; grant super_admin to another active user first"
+	lastSuperAdminReason         = "Cannot remove the last active super_admin; ask a super admin to grant super_admin to another active user first"
 	restoreNeedsSuperAdminReason = "This account holds a super_admin grant; only a super_admin can re-add it"
 	grantNeedsUserReason         = "This account holds a super_admin grant; sign in as a person to remove it"
 )
@@ -39,9 +43,16 @@ var (
 	errGrantNeedsUser         = errors.New("ending a grant needs a user actor")
 )
 
-// rowQuerier is the part of a pool or tx that endGrant counts with.
-type rowQuerier interface {
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+// accountCanSignIn reads the two columns users.SignInAllowed checks.
+func accountCanSignIn(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (bool, error) {
+	var status string
+	var active bool
+	if err := tx.QueryRow(ctx,
+		`SELECT status, active FROM users WHERE id = $1`, userID,
+	).Scan(&status, &active); err != nil {
+		return false, fmt.Errorf("read account: %w", err)
+	}
+	return users.SignInAllowed(status, active), nil
 }
 
 // holdsGrant reports whether this tenant's account userID has a super_admins
@@ -63,8 +74,9 @@ func holdsGrant(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID) (boo
 // whether there was one. It returns errLastSuperAdmin, deleting nothing, when
 // no other grant sits on an active account, and errGrantNeedsUser for a
 // caller with no user id, which the platform audit log cannot record.
-// everyTenant must see users rows in all tenants.
-func endGrant(ctx context.Context, tx pgx.Tx, everyTenant rowQuerier, actorID, tenantID, userID uuid.UUID) (bool, error) {
+// The count must see users rows in all tenants: it runs on tx when txSeesAll
+// (tx is on the BYPASSRLS pool), and otherwise on authPool.
+func endGrant(ctx context.Context, tx pgx.Tx, txSeesAll bool, authPool *pgxpool.Pool, actorID, tenantID, userID uuid.UUID) (bool, error) {
 	held, err := holdsGrant(ctx, tx, tenantID, userID)
 	if err != nil || !held {
 		return false, err
@@ -72,21 +84,30 @@ func endGrant(ctx context.Context, tx pgx.Tx, everyTenant rowQuerier, actorID, t
 	if actorID == uuid.Nil {
 		return false, errGrantNeedsUser
 	}
+	// Taken before the lock: a holder of the install-wide lock must not wait
+	// for a connection that the lock's waiters may be holding.
+	count := tx.QueryRow
+	if !txSeesAll {
+		if authPool == nil {
+			return false, errors.New("no auth pool to count super_admins")
+		}
+		conn, err := authPool.Acquire(ctx)
+		if err != nil {
+			return false, fmt.Errorf("acquire auth connection: %w", err)
+		}
+		defer conn.Release()
+		count = conn.QueryRow
+	}
 	// The demote lock: two removals, or a removal and a demote, cannot each
 	// count the other's grant.
 	if err := advisorylock.Lock(ctx, tx, advisorylock.SuperAdminDemote, 0); err != nil {
 		return false, fmt.Errorf("acquire super_admin lock: %w", err)
 	}
-	// The other accounts may be in any tenant, which the RLS-bound pool
-	// cannot see.
-	if everyTenant == nil {
-		return false, errors.New("no auth pool to count super_admins")
-	}
 	var another bool
-	if err := everyTenant.QueryRow(ctx,
+	if err := count(ctx,
 		`SELECT EXISTS (
 		     SELECT 1 FROM super_admins sa JOIN users u ON u.id = sa.user_id
-		      WHERE u.status = 'active' AND sa.user_id <> $1)`,
+		      WHERE u.status = 'active' AND u.active AND sa.user_id <> $1)`,
 		userID,
 	).Scan(&another); err != nil {
 		return false, fmt.Errorf("count super_admins: %w", err)

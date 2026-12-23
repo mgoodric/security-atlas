@@ -26,6 +26,10 @@ The last remaining super admin can't be demoted, so an install is never
 left with nobody able to administer it. Grant a second super admin
 before the first one steps down.
 
+Removing a super admin's membership on the Users page also ends their
+grant, when the grant is on that account. A tenant admin can do this.
+Grant it again from this page if it is still needed.
+
 ## Who can do this
 
 Only super admins.

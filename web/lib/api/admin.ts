@@ -387,7 +387,7 @@ export type AssignUserResponse = {
   idp_subject: string;
   membership_created: boolean;
   // #3288: what re-adding this account did about a super admin grant.
-  super_admin_grant?: "restored" | "not_restored";
+  super_admin_grant?: "restored" | "held_no_sign_in" | "not_restored";
 };
 
 export type RevokeUserRequest = {

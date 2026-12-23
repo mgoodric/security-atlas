@@ -244,9 +244,11 @@ export default function UsersPage() {
       setGrantNotice(
         out.super_admin_grant === "restored"
           ? "This account holds a super admin grant. Re-adding it made the grant active again."
-          : out.super_admin_grant === "not_restored"
-            ? "Removing this account\u2019s membership had ended its super admin grant. Re-adding it did not bring the grant back."
-            : null,
+          : out.super_admin_grant === "held_no_sign_in"
+            ? "This account holds a super admin grant. It was re-added, but it still can\u2019t sign in."
+            : out.super_admin_grant === "not_restored"
+              ? "Removing this account\u2019s membership had ended its super admin grant. Re-adding it did not bring the grant back."
+              : null,
       );
     },
     onError: (err: Error) => {

@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/mgoodric/security-atlas/internal/api/adminusers"
+	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
 )
 
 // isolateSuperAdmins empties the platform-global super_admins table, so a
@@ -132,7 +134,18 @@ func TestRemoveMembership_EndsGrant_RestoreDoesNotReviveIt_3288(t *testing.T) {
 	}
 }
 
-// A second grant on a disabled account is not a super_admin anyone can use.
+// deactivate3288 leaves status 'active' and clears active: the account cannot
+// sign in.
+func deactivate3288(t *testing.T, userID uuid.UUID) {
+	t.Helper()
+	if _, err := adminPool.Exec(context.Background(),
+		`UPDATE users SET active = false WHERE id = $1`, userID); err != nil {
+		t.Fatalf("deactivate: %v", err)
+	}
+}
+
+// A second grant on an account that cannot sign in, by either column, is not a
+// super_admin anyone can use.
 func TestRemoveMembership_LastUsableSuperAdminRefused_3288(t *testing.T) {
 	skipIfNoAdminPool(t)
 	isolateSuperAdmins(t)
@@ -141,6 +154,9 @@ func TestRemoveMembership_LastUsableSuperAdminRefused_3288(t *testing.T) {
 	target := member3288(t, tenant, "admin")
 	seedSuperAdmin(t, target)
 	seedSuperAdmin(t, seedMember2261(t, tenant, "disabled", "viewer"))
+	inactive := member3288(t, tenant, "viewer")
+	deactivate3288(t, inactive)
+	seedSuperAdmin(t, inactive)
 	h := newTenantAdminRouter478(t, tenant, admin)
 
 	rr := doJSON(t, h, http.MethodPost, "/v1/admin/users/revoke", revokeBody(target, tenant, true))
@@ -270,31 +286,103 @@ func TestAssign_DisabledGrantHolder_NeedsSuperAdmin_3288(t *testing.T) {
 	}
 }
 
+// Re-adding sets status only, so an account with active = false still cannot
+// sign in: the response must not say its grant is back in use.
+func TestAssign_GrantHolderStillCannotSignIn_3288(t *testing.T) {
+	skipIfNoAdminPool(t)
+	isolateSuperAdmins(t)
+	tenant := seedTenant478(t, "test-3288-inactive")
+	admin := member3288(t, tenant, "admin")
+	target := seedMember2261(t, tenant, "disabled", "viewer")
+	deactivate3288(t, target)
+	seedSuperAdmin(t, target)
+
+	rr := doJSON(t, newRouter478(t, tenant, admin, true), http.MethodPost,
+		"/v1/admin/users/assign", assignBody3288(target, tenant))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("super_admin restore = %d %s, want 200", rr.Code, rr.Body)
+	}
+	if got := grantOutcome3288(t, rr.Body.Bytes()); got != "held_no_sign_in" {
+		t.Errorf("restore outcome = %q, want held_no_sign_in", got)
+	}
+	if me, platform := auditOutcome3288(t, tenant, target, "user_tenant_assign", "held_no_sign_in"); me != 1 || platform != 1 {
+		t.Errorf("restore audit rows me=%d platform=%d, want 1/1", me, platform)
+	}
+}
+
+// waitDemoteLockWaiterOr waits until a backend is blocked on the super_admin
+// advisory lock, or until done fires. It reports whether it saw the waiter.
+func waitDemoteLockWaiterOr(t *testing.T, done <-chan int) bool {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(done) > 0 {
+			return false
+		}
+		var n int
+		if err := appPool.QueryRow(context.Background(),
+			`SELECT count(*) FROM pg_locks
+			  WHERE locktype = 'advisory' AND NOT granted
+			    AND classid = $1::int::oid AND objid = 0 AND objsubid = 2`,
+			int32(advisorylock.SuperAdminDemote)).Scan(&n); err != nil {
+			t.Fatalf("poll pg_locks: %v", err)
+		}
+		if n > 0 {
+			return true
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no backend waiting on the super_admin lock within 15s")
+	return false
+}
+
+// Two removals of the last two super_admins. The first has counted the other
+// and not committed; the second must wait for it, then find no other and
+// refuse. Without the lock both count two and both commit, leaving none.
 func TestRemoveMembership_ConcurrentLastTwoSuperAdminsLeaveOne_3288(t *testing.T) {
 	skipIfNoAdminPool(t)
 	isolateSuperAdmins(t)
 	// Separate tenants, so the per-tenant admin roster lock cannot be what
 	// serialises the two removals.
-	var targets, tenants, admins [2]uuid.UUID
+	pausing, paused, release := pausedRevoker(t)
+	// The second has no hook: a shared one would block it outside the database.
+	handlers := [2]*adminusers.Handler{
+		pausing.SetAuthPool(adminPool),
+		adminusers.New(appPool).SetAuthPool(adminPool),
+	}
+	// Released before the seed cleanups, which would block on the open tx.
+	defer release()
+	var targets [2]uuid.UUID
+	var removals [2]func() int
 	for i := range targets {
-		tenants[i] = seedTenant478(t, fmt.Sprintf("test-3288-race-%d", i))
-		admins[i] = member3288(t, tenants[i], "admin")
-		targets[i] = member3288(t, tenants[i], "viewer")
+		tenant := seedTenant478(t, fmt.Sprintf("test-3288-race-%d", i))
+		admin := member3288(t, tenant, "admin")
+		targets[i] = member3288(t, tenant, "viewer")
 		seedSuperAdmin(t, targets[i])
+		router, body := lastAdminRouter(handlers[i], tenant, admin), revokeBody(targets[i], tenant, true)
+		removals[i] = func() int {
+			return doJSON(t, router, http.MethodPost, "/v1/admin/users/revoke", body).Code
+		}
 	}
-	codes := make(chan int, 2)
-	for i := range targets {
-		h := newTenantAdminRouter478(t, tenants[i], admins[i])
-		body := revokeBody(targets[i], tenants[i], true)
-		go func() {
-			codes <- doJSON(t, h, http.MethodPost, "/v1/admin/users/revoke", body).Code
-		}()
+
+	first, second := make(chan int, 1), make(chan int, 1)
+	go func() { first <- removals[0]() }()
+	select {
+	case <-paused:
+	case code := <-first:
+		t.Fatalf("first removal = %d before reaching its commit", code)
 	}
-	a, b := <-codes, <-codes
-	if a+b != http.StatusOK+http.StatusConflict {
-		t.Fatalf("codes = %d, %d; want one 200 and one 409", a, b)
+	go func() { second <- removals[1]() }()
+	waited := waitDemoteLockWaiterOr(t, second)
+	release()
+
+	if a, b := <-first, <-second; a != http.StatusOK || b != http.StatusConflict {
+		t.Errorf("codes = %d, %d; want 200 then 409", a, b)
 	}
-	if hasGrant3288(t, targets[0]) == hasGrant3288(t, targets[1]) {
-		t.Error("want exactly one grant left")
+	if !waited {
+		t.Error("the second removal did not wait for the super_admin lock")
+	}
+	if hasGrant3288(t, targets[0]) || !hasGrant3288(t, targets[1]) {
+		t.Error("want only the second account's grant left")
 	}
 }

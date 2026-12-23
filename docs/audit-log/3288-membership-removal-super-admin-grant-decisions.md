@@ -26,8 +26,8 @@ that is disabled and still holds a grant.
 
 ## D3: what "another super admin" means for a removal
 
-A grant whose own `users` row is active. The check takes the demote advisory
-lock.
+A grant whose own `users` row can sign in: `status = 'active'` and `active`.
+The check takes the demote advisory lock.
 
 ## D4: scope of the outcome shown in the app
 
@@ -35,7 +35,8 @@ The revoke dialog had no way to remove a membership, so it gains an opt-in
 checkbox. A removal that ends a grant answers 200 with
 `super_admin_grant: "ended"`; every other revoke still answers 204.
 
-Re-adding reports `restored` (D2) or `not_restored`. The latter is read from
+Re-adding reports `restored` (D2), `held_no_sign_in` when the account holds a
+grant but still cannot sign in, or `not_restored`. The latter is read from
 `super_admin_audit_log`: the account's latest grant event is a revoke caused by
 a membership removal.
 
