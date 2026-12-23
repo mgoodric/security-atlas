@@ -75,9 +75,12 @@ stateDiagram-v2
 ## Who can do what
 
 - **Attest** to a manual control: someone holding the control's owner
-  role, the control's assigned owner (with the control owner, GRC engineer
-  or admin role), or an admin. Choose pass or fail (a fail needs a reason). The
-  latest attestation wins, and one dated in the future is refused.
+  role, or the control's assigned owner (with the control owner, GRC
+  engineer or tenant admin role). A tenant admin who is neither is refused;
+  only a super admin, or an API key with the admin flag, can attest any
+  control. Choose pass or fail (a fail needs a reason). The latest
+  attestation wins, and one dated in the future is refused. The record says
+  which of these let you in, and whether you assigned yourself as owner.
 - **Evaluate now**: the control's assigned owner, or an admin. Each
   person can run it a few times a minute.
 - **Download** a control's definition as a bundle: anyone who can see

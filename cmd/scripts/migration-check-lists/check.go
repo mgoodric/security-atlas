@@ -95,11 +95,14 @@ func run(migrations []migration, exceptions map[allow]bool) ([]string, error) {
 		before := maps.Clone(newest)
 
 		file := m.base + ".sql"
-		defs, comments, err := live.apply(m.up)
+		up, comments, err := live.apply(m.up)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", file, err)
 		}
-		last := lastDefs(defs)
+		if err := carry(newest, up.renames); err != nil {
+			return nil, fmt.Errorf("%s: %w", file, err)
+		}
+		last := lastDefs(up.defs)
 		if err := c.compare(file, comments, last, newest); err != nil {
 			return nil, err
 		}
@@ -112,11 +115,12 @@ func run(migrations []migration, exceptions map[allow]bool) ([]string, error) {
 		}
 		// A down file returns to the state before its up.
 		file = m.base + ".down.sql"
-		defs, comments, err = live.clone().apply(m.down)
+		down, comments, err := live.clone().apply(m.down)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", file, err)
 		}
-		if err := c.compare(file, comments, lastDefs(defs), before); err != nil {
+		// Not carried: before already uses the names from before the up.
+		if err := c.compare(file, comments, lastDefs(down.defs), before); err != nil {
 			return nil, err
 		}
 	}
@@ -127,6 +131,25 @@ func run(migrations []migration, exceptions map[allow]bool) ([]string, error) {
 	}
 	slices.Sort(c.problems)
 	return c.problems, nil
+}
+
+// carry copies a renamed table's history to its new name. The old name keeps
+// its own, so a new table under it is still compared. A new name that already
+// has history is refused: the two cannot be merged safely.
+func carry(newest map[key]remembered, renames []rename) error {
+	for _, r := range renames {
+		for k := range newest {
+			if k.table == r.to {
+				return fmt.Errorf("table %s: RENAME TO %s is not supported by this check; an earlier migration has a CHECK under that name. Use a name no migration has used", r.from, r.to)
+			}
+		}
+		for k, v := range maps.Clone(newest) {
+			if k.table == r.from {
+				newest[key{r.to, k.name}] = v
+			}
+		}
+	}
+	return nil
 }
 
 func lastDefs(defs []defined) map[key]checkDef {
@@ -168,8 +191,9 @@ func (c *checker) compare(file string, comments []string, now map[key]checkDef, 
 		c.problems = append(c.problems, fmt.Sprintf(
 			"%s: constraint %s is re-created without %s (newest earlier definition: %s).\n"+
 				"    Start from that list. If the removal is intended, add this line to %s:\n"+
-				"    -- %s %s: %s",
-			file, k, strings.Join(missing, ", "), prev.file, file, markerPrefix, k.name, strings.Join(missing, ", ")))
+				"    -- %s %s: %s\n"+
+				"    If %s is already on main, do not edit it: see \"Changing a CHECK list\" in migrations/README.md.",
+			file, k, strings.Join(missing, ", "), prev.file, file, markerPrefix, k.name, strings.Join(missing, ", "), file))
 	}
 	for a, used := range marked {
 		if !used {

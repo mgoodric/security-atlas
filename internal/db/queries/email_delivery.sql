@@ -64,7 +64,10 @@ WHERE tenant_id = $1 AND id = $2;
 -- tenant GUC (RLS). enabled = false / no-row are excluded (default
 -- opted-OUT, P0-445-7). No PII is returned — only the (tenant, user) keys
 -- the driver needs to call DeliverDigest.
-SELECT tenant_id, user_id
-FROM email_channel_optin
-WHERE enabled = true
-ORDER BY tenant_id, user_id;
+-- #3256: a deactivated user (disabled, or deprovisioned by SCIM) gets
+-- no digest; their opt-in row stays for reactivation.
+SELECT o.tenant_id, o.user_id
+FROM email_channel_optin o
+JOIN users u ON u.tenant_id = o.tenant_id AND u.id = o.user_id
+WHERE o.enabled = true AND u.status = 'active' AND u.active
+ORDER BY o.tenant_id, o.user_id;

@@ -699,7 +699,8 @@ func neverEvidenced(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, rows []d
 		           AND (EXISTS (SELECT 1 FROM evidence_records e
 		                         WHERE e.tenant_id = v.tenant_id AND e.control_id = v.id)
 		             OR EXISTS (SELECT 1 FROM evidence_records e
-		                         WHERE e.tenant_id = v.tenant_id AND e.control_ref = v.id::text)
+		                         WHERE e.tenant_id = v.tenant_id AND e.control_ref = v.id::text
+		                           AND length(e.control_ref) <= 36) -- the partial index's predicate
 		             OR EXISTS (SELECT 1 FROM control_evaluations ev
 		                         WHERE ev.tenant_id = v.tenant_id AND ev.control_id = v.id AND ev.evaluated_as_of IS NULL
 		                           AND (ev.last_observed_at IS NOT NULL OR ev.result IN ('pass', 'fail')))))`, tenantID, ids)

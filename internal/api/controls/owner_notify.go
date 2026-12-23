@@ -75,7 +75,10 @@ func notifyNewOwner(
 	if len(payload.Controls) == 0 {
 		return nil
 	}
-	payload.Link = "/needs-attention?for=me&type=control"
+	// The controls list shows every control they own, whatever its
+	// lifecycle. Needs attention lists active controls with work only, so
+	// for imported (draft) controls it could be empty (#3256).
+	payload.Link = "/controls?owner=" + ownerID.String()
 	if len(payload.Controls) == 1 {
 		payload.Link = payload.Controls[0].Link
 	}

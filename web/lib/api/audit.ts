@@ -343,11 +343,15 @@ export type Notification = {
   read_at?: string | null;
 };
 
-export async function listNotifications(): Promise<{
+export const NOTIFICATIONS_PAGE_SIZE = 50;
+
+export async function listNotifications(offset = 0): Promise<{
   notifications: Notification[];
   unread_count: number;
 }> {
-  const res = (await bffFetch(`/api/audit/notifications`)) as {
+  const res = (await bffFetch(
+    `/api/audit/notifications?limit=${NOTIFICATIONS_PAGE_SIZE}&offset=${offset}`,
+  )) as {
     notifications: Notification[];
     unread_count: number;
   };
