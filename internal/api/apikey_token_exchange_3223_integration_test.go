@@ -475,6 +475,19 @@ func TestAPIKeyExchange3223_RevocationEndsIssuedTokens(t *testing.T) {
 	e.want(t, http.StatusUnauthorized, "deactivated owner", http.MethodGet, "/v1/me", tok)
 }
 
+// #3268: a key capped to both audit-log roles reads the unified log for an
+// owner who holds neither as a user_roles row, only admin.
+func TestAPIKeyExchange3223_TwoRoleCapReadsUnifiedLog(t *testing.T) {
+	e := newEnv3223(t)
+	_, session := e.person(t, e.tenant, "admin")
+	_, key := e.issue(t, session, `{"ttl_seconds":3600,"roles":["auditor","grc_engineer"]}`)
+	tok := e.token(t, key)
+
+	const window = "from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z"
+	e.want(t, http.StatusOK, "unified log", http.MethodGet, "/v1/admin/audit-log/unified?"+window, tok)
+	e.want(t, http.StatusOK, "unified export", http.MethodGet, "/v1/admin/audit-log/export?format=csv&"+window, tok)
+}
+
 func TestAPIKeyExchange3223_TokenCannotOutgrowItsKey(t *testing.T) {
 	e := newEnv3223(t)
 	_, session := e.person(t, e.tenant, "admin")
@@ -505,6 +518,8 @@ func TestAPIKeyExchange3223_TokenCannotOutgrowItsKey(t *testing.T) {
 		{http.MethodPost, "/v1/admin/group-role-mappings"},
 		{http.MethodPatch, "/v1/admin/sso"},
 		{http.MethodPut, "/v1/admin/llm-routing"},
+		{http.MethodPatch, "/v1/admin/features/policy.enabled"},
+		{http.MethodPut, "/v1/controls/imports/settings"},
 		{http.MethodPatch, "/v1/tenants/00000000-0000-0000-0000-000000000001"},
 		{http.MethodPost, "/v1/audit-periods/00000000-0000-0000-0000-000000000001/auditors"},
 		{http.MethodDelete, "/v1/audit-periods/00000000-0000-0000-0000-000000000001/auditors/00000000-0000-0000-0000-000000000002"},

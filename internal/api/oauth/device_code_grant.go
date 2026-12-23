@@ -208,6 +208,7 @@ func buildDeviceCodeClaims(issuer string, row *DeviceCodeRow, now time.Time) (jw
 		AvailableTenants: available,
 		Roles:            roles,
 		SuperAdmin:       superAdmin,
+		SessionVersion:   row.ApprovedSessionVersion,
 	}, nil
 }
 

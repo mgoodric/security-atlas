@@ -75,6 +75,7 @@ GET /v1/anchors/export
 GET /v1/anchors/{id}
 GET /v1/anchors/{id}/requirements
 GET /v1/approvals
+GET /v1/artifacts/{id}
 GET /v1/audit-notes
 GET /v1/audit-notes/thread
 GET /v1/audit-periods
@@ -215,6 +216,8 @@ GET /v1/risks/{id}/parents
 GET /v1/samples/{id}
 GET /v1/samples/{id}/annotations
 GET /v1/saved-views
+GET /v1/schemas
+GET /v1/schemas/{kind}/{semver}
 GET /v1/scopes/cells
 GET /v1/scopes/dimensions
 GET /v1/search
@@ -317,6 +320,7 @@ POST /v1/admin/users/revoke
 POST /v1/admin/users/{id}/password-reset
 POST /v1/aggregation-rules
 POST /v1/aggregation-rules/evaluate
+POST /v1/artifacts:upload
 POST /v1/audit-notes
 POST /v1/audit-periods
 POST /v1/audit-periods/{id}/auditors
@@ -419,6 +423,7 @@ POST /v1/risks/{id}/themes
 POST /v1/samples
 POST /v1/samples/{id}/annotations
 POST /v1/saved-views
+POST /v1/schemas
 POST /v1/scopes/cells
 POST /v1/test/issue-jwt
 POST /v1/themes

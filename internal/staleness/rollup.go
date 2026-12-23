@@ -63,6 +63,8 @@ type classified struct {
 	// is stale but never "went" stale, so it counts in the digest and does not
 	// alert.
 	hadEvidence bool
+	// hasRow is false until a refresh has seen this version.
+	hasRow bool
 }
 
 // RollupTenant runs the staleness rollup for the tenant currently in ctx. The
@@ -127,10 +129,6 @@ func (s *Store) RollupTenant(ctx context.Context) (TenantReport, error) {
 		if r.ValidUntil.Valid {
 			validUntil = &r.ValidUntil.Time
 		}
-		var class string
-		if r.FreshnessClass != nil {
-			class = *r.FreshnessClass
-		}
 		band := Classify(Cell{ValidUntil: validUntil, IsStale: r.IsStale}, now, s.approachingWindow)
 		if band != BandStale {
 			notStale = append(notStale, alertKey(r.BundleID))
@@ -146,10 +144,11 @@ func (s *Store) RollupTenant(ctx context.Context) (TenantReport, error) {
 		classifiedRows = append(classifiedRows, classified{
 			band:        band,
 			bundleID:    r.BundleID,
+			hasRow:      r.HasRow,
 			hadEvidence: validUntil != nil || r.EarlierHadEvidence,
 			item: DigestItem{
 				ControlID:      controlID,
-				FreshnessClass: class,
+				FreshnessClass: r.FreshnessClass,
 				Band:           band.String(),
 			},
 		})
@@ -186,6 +185,12 @@ func (s *Store) RollupTenant(ctx context.Context) (TenantReport, error) {
 		// digest-only, to keep alert volume honest).
 		for _, c := range classifiedRows {
 			if c.band != BandStale || !c.hadEvidence {
+				continue
+			}
+			// No row: nobody has looked for this version's evidence, so the
+			// next sweep decides. A first run claims it all the same, since
+			// its digest already lists it.
+			if !c.hasRow && !firstRun {
 				continue
 			}
 			claimed, err := s.claim(ctx, q, tenantID, recipient, kindAlert, alertKey(c.bundleID))

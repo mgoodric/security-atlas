@@ -234,6 +234,12 @@ func boundKeyCeiling(cred credstore.Credential) []Role {
 	return out
 }
 
+// IsCappedKey reports whether cred is a labelled API key bound to a user,
+// whose TenantRoles are therefore already inside its ceiling (#3268).
+func IsCappedKey(cred credstore.Credential) bool {
+	return boundKeyCeiling(cred) != nil
+}
+
 // CapRoles narrows live, a user's user_roles, to what cred may hold: for a
 // labelled API key bound to a user, the part inside its ceiling. Any other
 // credential gets live back. A reader of user_roles outside Decide applies

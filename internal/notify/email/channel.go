@@ -147,14 +147,6 @@ func (c *Channel) DeliverDigest(ctx context.Context, userID uuid.UUID, recipient
 	var claimID pgtype.UUID
 	var claimed bool
 	err = c.inTx(ctx, func(ctx context.Context, q *dbx.Queries) error {
-		rows, err := q.ListNotificationsForUser(ctx, dbx.ListNotificationsForUserParams{
-			TenantID:        pgUUID(tenantID),
-			RecipientUserID: recipientUserID,
-			RowLimit:        500,
-		})
-		if err != nil {
-			return fmt.Errorf("email: list notifications: %w", err)
-		}
 		prefs, err := q.ListUserNotificationPreferences(ctx, dbx.ListUserNotificationPreferencesParams{
 			TenantID: pgUUID(tenantID),
 			UserID:   pgUUID(userID),
@@ -162,26 +154,23 @@ func (c *Channel) DeliverDigest(ctx context.Context, userID uuid.UUID, recipient
 		if err != nil {
 			return fmt.Errorf("email: list notification preferences: %w", err)
 		}
-		rowsPref := make([]notify.ChannelPrefRow, 0, len(prefs))
-		for _, p := range prefs {
-			rowsPref = append(rowsPref, notify.ChannelPrefRow{Event: p.Event, Channel: p.Channel, Enabled: p.Enabled})
-		}
-		hiddenInApp := notify.HiddenInApp(notify.ChannelPrefMap(rowsPref, notify.InAppChannel))
 		lastSent, err := q.LastSentEmailDigestAt(ctx, dbx.LastSentEmailDigestAtParams{
 			TenantID: pgUUID(tenantID), RecipientUserID: recipientUserID,
 		})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("email: last sent digest: %w", err)
 		}
+		sentTypes, sentBefore := notify.SentHidden(prefRows(prefs), "email", lastSent.Time)
+		rows, err := q.CountDigestNotificationsForUser(ctx, dbx.CountDigestNotificationsForUserParams{
+			TenantID: pgUUID(tenantID), RecipientUserID: recipientUserID,
+			SentTypes: sentTypes, SentBefore: pgtype.Timestamptz{Time: sentBefore, Valid: !sentBefore.IsZero()},
+		})
+		if err != nil {
+			return fmt.Errorf("email: count notifications: %w", err)
+		}
 		counts := map[string]int{}
 		for _, r := range rows {
-			if r.ReadAt.Valid {
-				continue // digest is unread-only
-			}
-			if notify.RepeatsHidden(r.Type, r.CreatedAt.Time, hiddenInApp, lastSent.Time) {
-				continue
-			}
-			counts[r.Type]++
+			counts[r.Type] = int(r.UnreadCount)
 		}
 
 		// Per-notification-kind filter (slice 542). The master opt-in is
@@ -310,6 +299,15 @@ func emailChannelPrefMap(prefs []dbx.UserNotificationPreference) map[string]bool
 		out[p.Event] = p.Enabled
 	}
 	return out
+}
+
+// prefRows adapts the slice-108 dbx preference rows to notify's shape.
+func prefRows(prefs []dbx.UserNotificationPreference) []notify.ChannelPrefRow {
+	rows := make([]notify.ChannelPrefRow, 0, len(prefs))
+	for _, p := range prefs {
+		rows = append(rows, notify.ChannelPrefRow{Event: p.Event, Channel: p.Channel, Enabled: p.Enabled, UpdatedAt: p.UpdatedAt.Time})
+	}
+	return rows
 }
 
 // truncErr bounds the last_error string written to the delivery log and

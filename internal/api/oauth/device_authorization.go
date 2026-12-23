@@ -330,6 +330,7 @@ type DeviceCodeRow struct {
 	ApprovedByAvailableTenants []string // UUID-as-string list
 	ApprovedByRoles            []byte   // raw JSONB
 	ApprovedBySuperAdmin       *bool
+	ApprovedSessionVersion     int64 // the approver's (#3285)
 
 	// ConsumedAt is set by either the redemption path (success) or
 	// the deny path (rejection). Either case kills the row's
@@ -381,7 +382,7 @@ func (s *DeviceCodeStore) LookupByUserCode(ctx context.Context, userCode string)
 		       approved_at, approved_by_user_id, approved_by_idp_issuer,
 		       approved_by_idp_subject, approved_by_current_tenant_id,
 		       approved_by_available_tenants, approved_by_roles,
-		       approved_by_super_admin, consumed_at
+		       approved_by_super_admin, consumed_at, approved_session_version
 		FROM oauth_device_codes WHERE user_code = $1
 	`
 	row := s.pool.QueryRow(ctx, q, userCode)
@@ -396,7 +397,7 @@ func (s *DeviceCodeStore) LookupByDeviceCode(ctx context.Context, deviceCode str
 		       approved_at, approved_by_user_id, approved_by_idp_issuer,
 		       approved_by_idp_subject, approved_by_current_tenant_id,
 		       approved_by_available_tenants, approved_by_roles,
-		       approved_by_super_admin, consumed_at
+		       approved_by_super_admin, consumed_at, approved_session_version
 		FROM oauth_device_codes WHERE device_code = $1
 	`
 	row := s.pool.QueryRow(ctx, q, deviceCode)
@@ -423,7 +424,7 @@ func scanDeviceCodeRow(qr pgx.Row) (*DeviceCodeRow, error) {
 		&approvedAt, &approvedByUserID, &approvedByIDPIssuer,
 		&approvedByIDPSubject, &approvedByCurrentTenant,
 		&approvedByAvailable, &approvedByRoles, &approvedBySuperAdmin,
-		&consumedAt,
+		&consumedAt, &r.ApprovedSessionVersion,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -456,6 +457,7 @@ type ApproveInput struct {
 	AvailableTenants []string
 	RolesJSON        []byte // pre-marshaled JSONB
 	SuperAdmin       bool
+	SessionVersion   int64
 }
 
 // Approve writes the approval snapshot. The UPDATE is gated on the
@@ -472,7 +474,8 @@ func (s *DeviceCodeStore) Approve(ctx context.Context, in ApproveInput, now time
 		    approved_by_current_tenant_id = $5,
 		    approved_by_available_tenants = $6,
 		    approved_by_roles = $7,
-		    approved_by_super_admin = $8
+		    approved_by_super_admin = $8,
+		    approved_session_version = $10
 		WHERE user_code = $9
 		  AND consumed_at IS NULL
 		  AND approved_at IS NULL
@@ -485,7 +488,7 @@ func (s *DeviceCodeStore) Approve(ctx context.Context, in ApproveInput, now time
 	tag, err := s.pool.Exec(ctx, q,
 		now, in.UserID, in.IDPIssuer, in.IDPSubject,
 		currentTenant, in.AvailableTenants, in.RolesJSON, in.SuperAdmin,
-		in.UserCode,
+		in.UserCode, in.SessionVersion,
 	)
 	if err != nil {
 		return err
@@ -556,7 +559,7 @@ func (s *DeviceCodeStore) Consume(ctx context.Context, deviceCode string, now ti
 		          approved_at, approved_by_user_id, approved_by_idp_issuer,
 		          approved_by_idp_subject, approved_by_current_tenant_id,
 		          approved_by_available_tenants, approved_by_roles,
-		          approved_by_super_admin, consumed_at
+		          approved_by_super_admin, consumed_at, approved_session_version
 	`
 	row := s.pool.QueryRow(ctx, q, now, deviceCode)
 	consumed, err := scanDeviceCodeRow(row)

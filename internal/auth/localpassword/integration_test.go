@@ -38,6 +38,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/auth/keystore/fsstore"
 	"github.com/mgoodric/security-atlas/internal/auth/localpassword"
 	"github.com/mgoodric/security-atlas/internal/auth/oauthclient"
+	"github.com/mgoodric/security-atlas/internal/auth/oauthcode"
 	"github.com/mgoodric/security-atlas/internal/auth/revocation"
 	"github.com/mgoodric/security-atlas/internal/auth/sessions"
 	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
@@ -78,6 +79,26 @@ type stack struct {
 	// inspector authenticates introspection calls.
 	clientID, clientSecret string
 	nextIP                 *atomic.Int32
+	// between runs once, inside the next sign-in or token mint, after its
+	// checks and before its token is signed (#3285).
+	between *atomic.Pointer[func()]
+}
+
+// fire runs the armed between hook, if any.
+func fire(between *atomic.Pointer[func()]) {
+	if f := between.Swap(nil); f != nil {
+		(*f)()
+	}
+}
+
+type hookedResolver struct {
+	oauth.UserResolver
+	between *atomic.Pointer[func()]
+}
+
+func (h hookedResolver) ResolveForOAuth(ctx context.Context, userID, tenantID uuid.UUID) (oauth.UserIdentity, error) {
+	fire(h.between)
+	return h.UserResolver.ResolveForOAuth(ctx, userID, tenantID)
 }
 
 func hasher(t *testing.T) *bearer.Hasher {
@@ -122,6 +143,26 @@ func newStackWith(t *testing.T, guard localpassword.SuperAdmins) stack {
 	tokens.AttachRevocationStore(revoked)
 	as := oauth.New(ks, oauth.Config{Issuer: issuer})
 	as.AttachTokenEndpoint(tokens)
+	between := &atomic.Pointer[func()]{}
+	// Token exchange and device approval ask this between their checks and
+	// the mint. Nobody in these tests is a super admin through it.
+	confirm := superadmin.CheckerFunc(func(context.Context, uuid.UUID) (bool, error) {
+		fire(between)
+		return false, nil
+	})
+	tokens.AttachSuperAdminChecker(confirm)
+	resolver := hookedResolver{oauth.NewDBUserResolverWithAuthPool(app, admin), between}
+	codes := oauthcode.New(app)
+	tokens.AttachAuthCodeStore(codes)
+	as.AttachAuthorizeEndpoint(oauth.NewAuthorizeEndpoint(oauth.AuthorizeEndpointConfig{
+		Codes: codes, Clients: clients, Sessions: sessions.NewStore(app, time.Hour), Users: resolver, Issuer: issuer,
+	}))
+	devices := oauth.NewDeviceCodeStore(app)
+	tokens.AttachDeviceCodeStore(devices)
+	as.AttachDeviceAuthorizationEndpoint(oauth.NewDeviceAuthorizationEndpoint(clients, devices,
+		oauth.DeviceAuthorizationConfig{Issuer: issuer, PublicURL: issuer}))
+	as.AttachDeviceApprovalEndpoint(oauth.NewDeviceApprovalEndpoint(devices,
+		oauth.DeviceApprovalConfig{SuperAdmins: confirm, Roles: authz.NewDBRolesResolver(app)}))
 	as.AttachIntrospectionEndpoint(oauth.NewIntrospectionEndpoint(signer, revoked, clients,
 		oauth.IntrospectionEndpointConfig{Issuer: issuer}))
 
@@ -142,11 +183,11 @@ func newStackWith(t *testing.T, guard localpassword.SuperAdmins) stack {
 	srv.AttachJWTValidator(signer, revoked, issuer, issuer)
 	srv.AttachOAuthHandler(as)
 	srv.AttachAuthHandler(authapi.New(nil, users.NewStore(app), sessions.NewStore(app, time.Hour), false,
-		&authapi.LocalASConfig{Signer: signer, Resolver: oauth.NewDBUserResolverWithAuthPool(app, admin), Issuer: issuer}))
+		&authapi.LocalASConfig{Signer: signer, Resolver: resolver, Issuer: issuer}))
 	srv.AttachLocalPasswords(store)
 	return stack{
 		signer: signer, handler: srv.HTTPHandlerForTests(), store: store,
-		clientID: client.ClientID, clientSecret: secret, nextIP: &atomic.Int32{},
+		clientID: client.ClientID, clientSecret: secret, nextIP: &atomic.Int32{}, between: between,
 	}
 }
 
@@ -220,6 +261,12 @@ func (s stack) token(t *testing.T, p person, mutate ...func(*jwt.AtlasClaims)) s
 		AvailableTenants: []uuid.UUID{p.tenant},
 		Roles:            map[uuid.UUID][]string{p.tenant: {string(p.role)}},
 	}
+	// As a real sign-in does.
+	version, err := revocation.New(app).SessionVersion(context.Background(), p.id)
+	if err != nil {
+		t.Fatalf("SessionVersion: %v", err)
+	}
+	claims.SessionVersion = version
 	for _, m := range mutate {
 		m(&claims)
 	}
@@ -706,7 +753,6 @@ func TestKeyDerivedTokenCannotTouchPasswords(t *testing.T) {
 	if got := s.me(derived); got != http.StatusUnauthorized {
 		t.Errorf("earlier key token = %d, want 401", got)
 	}
-	time.Sleep(1100 * time.Millisecond)
 	if got := s.me(exchangeKey()); got != http.StatusOK {
 		t.Errorf("key exchanged again = %d, want 200", got)
 	}
@@ -714,7 +760,6 @@ func TestKeyDerivedTokenCannotTouchPasswords(t *testing.T) {
 	// a personal key has to be in it, and another person's must not.
 	expect(t, "issue another user's key", s.do(s.token(t, p), http.MethodPost, "/v1/me/api-keys",
 		map[string]any{"label": "other-3226", "ttl_seconds": 3600}), http.StatusCreated)
-	time.Sleep(1100 * time.Millisecond)
 	rr = s.do(s.token(t, boss), http.MethodGet, "/v1/admin/credentials?minted_by="+boss.id.String(), nil)
 	expect(t, "list the user's keys", rr, http.StatusOK)
 	if !strings.Contains(rr.Body.String(), `"it-3226"`) {
@@ -813,7 +858,6 @@ func TestResetInOneTenantGivesNoRoleInAnother(t *testing.T) {
 	inB := sibling(t, p, b, authz.RoleAdmin)
 
 	expect(t, "reset", s.reset(s.link(t, s.token(t, boss), p.id), newPass), http.StatusNoContent)
-	time.Sleep(1100 * time.Millisecond) // the cutoff's own second is refused
 	rr := s.do("", http.MethodPost, "/auth/local/login",
 		map[string]string{"tenant_id": a.String(), "email": p.email, "password": newPass})
 	expect(t, "login", rr, http.StatusOK)
@@ -839,17 +883,16 @@ func TestResetInOneTenantGivesNoRoleInAnother(t *testing.T) {
 		map[string]any{"is_admin": true, "ttl_seconds": 3600}), http.StatusForbidden)
 }
 
-// A later change never moves the cutoff back, whatever the writer's clock says.
-func TestCutoffIsNeverLowered(t *testing.T) {
+// Every change raises the version by one, so no later write can bring an
+// ended token back.
+func TestEveryResetRaisesTheSessionVersion(t *testing.T) {
 	s, tenant := newStack(t), seedTenant(t)
 	p := member(t, tenant, authz.RoleViewer)
-	exec(t, `INSERT INTO user_session_cutoffs (user_id, not_before) VALUES ($1, now() + interval '1 hour')`, p.id)
-	before := str(t, `SELECT not_before::text FROM user_session_cutoffs WHERE user_id = $1`, p.id)
-	if err := s.store.OperatorSet(context.Background(), tenant, p.email, newPass); err != nil {
-		t.Fatalf("OperatorSet: %v", err)
-	}
-	if after := str(t, `SELECT not_before::text FROM user_session_cutoffs WHERE user_id = $1`, p.id); after != before {
-		t.Errorf("not_before = %s, was %s", after, before)
+	for _, want := range []string{"1", "2"} {
+		s.resetPassword(t, p, newPass)
+		if got := str(t, `SELECT version::text FROM user_session_cutoffs WHERE user_id = $1`, p.id); got != want {
+			t.Errorf("version = %s, want %s", got, want)
+		}
 	}
 }
 

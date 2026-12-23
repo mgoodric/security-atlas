@@ -70,7 +70,7 @@ export function relativeTimeOrNever(
 //
 // `formatTimestamp` picks the visible text; `<Timestamp>`
 // (`components/ui/timestamp.tsx`) renders it inside a `<time>` whose
-// tooltip is the exact instant in UTC. Three styles:
+// tooltip is the exact instant in UTC. Four styles:
 //
 //   - "recency" — activity- and recency-style stamps (last observed,
 //     activity rows). Within RECENT_WINDOW_MS of `now` it reads as
@@ -80,8 +80,10 @@ export function relativeTimeOrNever(
 //   - "date" — the calendar day ("14 Nov 2026"). Due dates, review
 //     dates and period bounds use this: they never go relative.
 //   - "datetime" — the absolute day plus the time of day.
+//   - "local-date" — the day a real instant falls on for the viewer, with
+//     no time (#3342). A due date that is an instant, not a calendar day.
 //
-// Instants ("recency", "datetime") render in the viewer's locale and
+// Instants ("recency", "datetime", "local-date") render in the viewer's locale and
 // timezone (the Intl defaults) unless `locale` / `timeZone` override
 // them. A calendar day — a date-only value ("2026-11-14"), or any value
 // in "date" style — is not an instant: the backend carries it as
@@ -89,7 +91,7 @@ export function relativeTimeOrNever(
 // to the neighbouring day. A date-only value is always a calendar day,
 // whatever the style.
 
-export type TimestampStyle = "recency" | "date" | "datetime";
+export type TimestampStyle = "recency" | "date" | "datetime" | "local-date";
 
 export const RECENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -170,7 +172,7 @@ export function formatTimestamp(
     }
   }
   return {
-    text: absolute(p.t, true, locale, opts.timeZone),
+    text: absolute(p.t, style !== "local-date", locale, opts.timeZone),
     title,
     dateTime: value,
   };

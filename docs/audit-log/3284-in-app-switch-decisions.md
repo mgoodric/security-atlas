@@ -14,20 +14,36 @@ reversed the first version's coupling: that silenced audit-note replies on
 channels the user had left on.
 
 A hidden row can never be marked read, so a channel counts it once: only if it
-is newer than that channel's last `sent` claim in `email_delivery_log` or
-`channel_delivery_log` (`notify.RepeatsHidden`). No new table.
+is newer than a mark set from that channel's last `sent` claim in
+`email_delivery_log` or `channel_delivery_log` (`notify.SentHidden`). No new
+table.
 
-- The mark is the claim's `created_at`, not `sent_at`. The claim is inserted
-  after the rows are read, but `created_at` defaults to `now()`, the digest
-  transaction's start, so a row written during the send counts next time.
-- A row committed between that start and the read is counted now and is also
-  newer than the mark, so it counts again the next day: a rare repeat, never a
-  loss.
+The rule is that missing a row is worse than sending it twice. #3315 replaced
+the first version of the mark, which could lose rows.
+
+- The mark is the claim's `created_at` (the digest transaction's start, not
+  `sent_at`) less `notify.DigestOverlap`, one hour. A row is stamped with the
+  start of its writer's transaction and can commit after a digest has read.
+  The staleness rollup writes all of a tenant's users in one transaction, and
+  its `created_at` also precedes its wait for the tenant's advisory lock.
+- A row created within the hour before a sent digest is counted again in the
+  next one.
+- A row whose transaction runs longer than the overlap past the digest's start
+  can still be missed by that channel.
+- A kind whose preference for the channel changed since the mark counts again:
+  all unread ones of that kind, after each change, however old and whether or
+  not the channel already sent them. So a row the channel left out while the
+  kind was off is sent once it is on. A change within the hour before a digest
+  counts them in the digest after it too. `updated_at` on a preference moves
+  only when its value changes.
 - Pending and failed claims do not count, so a failed send is tried again.
 - With no sent claim, every unread hidden row counts.
-- A producer whose transaction began before the digest's and committed after
-  the digest read its rows would be missed by that channel. The hidden kinds
-  with a producer are written in short transactions.
+- The digest counts by type in one query with no row limit, so old, read or
+  muted rows cannot crowd out others (it was the 500 first rows of the list).
+- Still open: a kind hidden by a switched-off module or by module access is
+  left out after the count, so a digest sent for other kinds moves the mark
+  past its hidden rows. Of the kinds with a switch this covers
+  `policy_ack_due` and `risk_review_overdue`, which have no producer.
 
 A digest links to `/notifications`, which does not list a hidden kind until
 in-app is turned on. The help page says so.

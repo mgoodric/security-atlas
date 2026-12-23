@@ -266,8 +266,9 @@ A BYO `SCF_CATALOG` does not change this default: the bundled crosswalk
 is still imported, so the choice stays explicit (decision:
 `docs/audit-log/3125-soc2-crosswalk-switch-decisions.md`). A missing file
 named by `SOC2_CROSSWALK` stops the bootstrap with an error. So does a file
-whose framework slug is `scf`, which is reserved (#3333), including one that
-imported before the upgrade: the later bootstrap steps (crosswalk converge,
+whose framework slug is `scf`, which is reserved (#3333; the check ignores
+case and surrounding spaces, so `SCF` counts), including one that imported
+before the upgrade: the later bootstrap steps (crosswalk converge,
 control upload) are skipped until you give the file its own `framework_slug`
 (`soc2` if it is your SOC 2 crosswalk) or unset the variable, and run the
 bootstrap again. If it imported before, see
@@ -910,7 +911,20 @@ in-app notifications store and both delivered through any configured channel
 
 A control alerts again only after it has been fresh again; uploading a new
 version of it does not count. A new version that has no evidence yet still alerts
-if an earlier one had some. A control that never had evidence does not alert: it never went from fresh to stale, and a newly
+if an earlier one had some. Each staleness run refreshes freshness first, so a
+new version that already has its evidence is not alerted; a version uploaded
+while the run is under way is alerted, if it needs it, by the next one. If that
+refresh fails, the run sends nothing for that tenant and tries again next time.
+The server log names it `staleness scheduler: freshness refresh`; a refresh
+that keeps failing means no staleness notifications, so watch for that line.
+
+Between an upload or import and the next refresh (the next evidence push,
+staleness run or daily sweep, so at most about 6 hours while refreshes succeed)
+the dashboard counts the new version as stale even when its evidence is already
+there. A board brief generated in that window stores the lower freshness rate
+and keeps it. One known limit: if a version is
+replaced before any refresh saw its evidence, the new version leads to a digest
+line, not an alert. A control that never had evidence does not alert: it never went from fresh to stale, and a newly
 imported catalog would otherwise raise one alert per control. It is counted in
 the digest. A person's first run (a new install or user, or the upgrade to this
 behaviour) sends no per-control alerts: the digest is the one summary of what is
