@@ -328,10 +328,16 @@ atlas-cli controls import controls.csv --framework soc2 --endpoint "$ATLAS" --to
 atlas-cli controls import show <batch id> --endpoint "$ATLAS" --token "$TOKEN"
 ```
 
-Approving a staged row into a real control has not shipped yet
-([#1734](https://github.com/mgoodric/security-atlas/issues/1734)).
-Until it does, use the candidates to pick each control's
-`scf_anchor_id`, and write the bundle as above.
+Then approve each staged row into a real control, on the import review
+page or from the CLI. Choose one of a candidate, any other SCF anchor, or
+[not mapped yet](framework-setup.md#controls-not-mapped-yet):
+
+```sh
+atlas-cli controls import approve <batch id> <row> --candidate 1 --endpoint "$ATLAS" --token "$TOKEN"
+# or: --scf-id <SCF code>, or: --not-mapped
+```
+
+The credential must belong to a person.
 
 **Check** that the control reaches the criteria it was audited under.
 Take its `control_id` from the upload output:
