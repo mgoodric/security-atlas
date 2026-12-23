@@ -133,8 +133,8 @@ stay verifiable but are not anchored to a long-lived identity.
    `sigstore/cosign-installer` action with `cosign-release: "v3.1.7"`. From the cosign v3.1.7 source
    code, signing fails with an Azure RSA-3072 or RSA-4096 key and a GCP
    RSA-4096 SHA-512 key: cosign sends a SHA-256 digest the key does not accept.
-   This was not tried against either service. On Azure, move to an EC P-256 or
-   RSA-2048 key. Staying on v3.0.6 is only a stopgap there: bundles it signs
+   This was not tried against either service. On Azure, move to an EC P-256
+   key (an RSA-2048 key is safe only once cosign is v3.1.7). Staying on v3.0.6 is only a stopgap there: bundles it signs
    with an Azure RSA key verify only with v3.0.6 and the KMS reference. On
    GCP, move to such a key or stay on v3.0.6. Check any key with
    `atlas oscal config-check --probe`.

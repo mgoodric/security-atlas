@@ -388,6 +388,8 @@ upload, so signing fails without that key.
    tried live), v3.1.7 cannot sign with an Azure RSA-3072 or RSA-4096 key or a
    GCP RSA-4096 SHA-512 key. Switch signing to an EC P-256 or RSA-2048 key
    first, and keep the old key so that earlier bundles can still be checked.
+   On Azure, switch to EC P-256: what cosign v3.0.6 signs with any Azure RSA
+   key does not verify with v3.1.7.
 3. **Run `atlas oscal config-check --probe`** after the upgrade.
 4. **Give auditors the new
    [`verify-export.sh`](audit/verify-export.md).** With cosign v3.1.7, a P-384 or
