@@ -78,13 +78,11 @@ import {
   type AuditFilters,
 } from "./filters";
 import {
-  OSCAL_EXPORT_DOWNLOAD_LABEL,
   OSCAL_EXPORT_DOWNLOAD_TESTID,
   OSCAL_EXPORT_TOOLBAR_NOTE,
   OSCAL_EXPORT_TOOLBAR_TESTID,
-  oscalExportDownloadFilename,
-  oscalExportDownloadURL,
 } from "./oscal-export";
+import { OscalExportButton } from "./oscal-export-button";
 import {
   daysUntilEnd,
   daysUntilEndLabel,
@@ -368,43 +366,26 @@ function AuditsPageInner() {
       header: "Frozen",
       cell: (p) =>
         isFrozen(p) ? (
-          <span className="inline-flex flex-col gap-1">
+          <div className="flex flex-col items-start gap-1">
             <span
               className="font-mono text-xs text-muted-foreground"
               data-testid="audits-row-frozen-meta"
             >
               {frozenMetaLabel(p)}
             </span>
-            {/* Slice 457 — per-frozen-period OSCAL signed-bundle download.
-                Only frozen periods are exportable (invariant #10), so the
-                link renders only on frozen rows. A native `<a download>`
-                GET so the browser's file-save dialog handles the save and
-                a Playwright `waitForEvent("download")` fires (AC-3). The
-                BFF forwards the bearer to the platform :download verb,
-                which serves the bundle tenant-scoped via RLS (invariant
-                #6).
-
-                The `download` attribute carries the deterministic
-                filename VALUE (not a bare attribute): for a same-origin
-                download the anchor's `download` value takes precedence
-                over the server `Content-Disposition` filename, and a BARE
-                `download` would make the browser derive the name from the
-                URL last segment (`oscal-export` → `oscal-export.txt`).
-                Pinning the value keeps the suggested filename
-                deterministic and in lock-step with the BFF header
-                (AC-2/AC-3). */}
-            <a
-              href={oscalExportDownloadURL(p.id)}
-              download={oscalExportDownloadFilename(p.id, p.frozen_at)}
-              // The row opens the detail page (#2117); the download
-              // must not also navigate.
-              onClick={(e) => e.stopPropagation()}
-              className={buttonVariants({ variant: "outline", size: "sm" })}
-              data-testid={OSCAL_EXPORT_DOWNLOAD_TESTID}
-            >
-              {OSCAL_EXPORT_DOWNLOAD_LABEL}
-            </a>
-          </span>
+            {/* Slice 457 — per-frozen-period OSCAL signed-bundle export
+                (only frozen periods are exportable, invariant #10). The
+                row opens the detail page (#2117), so clicks here stop at
+                this wrapper: it also catches clicks on the failure text
+                and on the button while it is disabled. */}
+            <div onClick={(e) => e.stopPropagation()}>
+              <OscalExportButton
+                period={p}
+                size="sm"
+                testId={OSCAL_EXPORT_DOWNLOAD_TESTID}
+              />
+            </div>
+          </div>
         ) : (
           <span
             className="text-xs text-muted-foreground italic"
@@ -434,10 +415,9 @@ function AuditsPageInner() {
           The disclosure `<span>` ("OSCAL bundle export ships with the
           per-period detail view") signposted a capability that did not
           exist as a download surface. Slice 457 ships it: every FROZEN
-          period row carries a working "Export OSCAL bundle" download link
-          (see the Frozen column below) pointing at the BFF download route
-          (`/api/audits/{id}/oscal-export`), which streams the signed
-          bundle as a `Content-Disposition: attachment` artifact. This
+          period row carries an "Export OSCAL bundle" button (see the Frozen
+          column below) that saves the signed bundle from the BFF download
+          route (`/api/audits/{id}/oscal-export`). This
           toolbar note tells the operator where the now-working action
           lives — the honesty property migrates from the disclosure to the
           live affordance (AC-5). */}
