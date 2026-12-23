@@ -76,6 +76,13 @@ under the prefix rotation uses. A store that silently ignores the header and als
 refuses the read would have its marker overwritten; that needs an identity that
 cannot read its own backups, which could not restore them either.
 
+A marker written after a refused read is read back, and what is stored there is
+the identifier. That covers a write whose answer was lost and whose retry gets
+`PreconditionFailed` from the first one. It also means an identity without
+`s3:GetObject` fails, with a failed run and an alert, where it would otherwise
+write a new marker each run on such a store and skip the restore check without a
+word.
+
 ## Left alone
 
 - An ephemeral `atlas_restore_verify_*` database left by a killed replica is not
