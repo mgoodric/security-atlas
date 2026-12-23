@@ -31,3 +31,11 @@ PDF. Refusing the brief would turn a freshness problem into no board report.
 
 A folder upload run by hand over HTTP does not refresh; the operator can run the
 command.
+
+## D4 - Both metrics read inside a tenant transaction
+
+The metrics scheduler runs evaluators on the app pool, and row-level security
+shows a query without the tenant setting no rows. `freshness.Store.List` sets
+it; `audit_readiness_score` now sets it for its frameworks and periods query
+too. Without that the score was always "no data" on the app role. Its tests run
+on the app pool for that reason.

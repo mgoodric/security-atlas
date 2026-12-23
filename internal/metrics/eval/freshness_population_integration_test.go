@@ -59,34 +59,37 @@ func TestEvidenceFreshnessPct_CountsActiveControls(t *testing.T) {
 
 func TestAuditReadinessScore_CountsActiveControls(t *testing.T) {
 	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
 	tenant := seedFreshnessPopulation(t, admin)
 	seedFrameworkAndPeriod(t, admin, tenant, true)
 
-	e, _ := eval.NewRegistry(admin).Get("audit_readiness_score")
+	e, _ := eval.NewRegistry(app).Get("audit_readiness_score")
 	res, err := e.Compute(tenantCtx(t, tenant))
 	if err != nil {
 		t.Fatalf("Compute: %v", err)
 	}
-	if res.Dimensions["freshness_total"] != "2" || res.Dimensions["freshness_fresh"] != "1" {
-		t.Errorf("result = %+v, want 1 fresh of 2", res)
+	if res.IsNoData() || res.Value != 0.5 || res.Dimensions["frameworks_total"] != "1" ||
+		res.Dimensions["freshness_total"] != "2" || res.Dimensions["freshness_fresh"] != "1" {
+		t.Errorf("result = %+v, want 0.5: 1 framework with a period, 1 fresh of 2", res)
 	}
 }
 
 // #3360: a read model with no rows yet is "no data", not 0%.
 func TestFreshnessMetrics_EmptyReadModelIsNoData(t *testing.T) {
 	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
 	tenant := freshTenant(t, admin)
 	seedControl(t, admin, tenant)
 	seedFrameworkAndPeriod(t, admin, tenant, true)
 
 	for _, name := range []string{"evidence_freshness_pct", "audit_readiness_score"} {
-		e, _ := eval.NewRegistry(admin).Get(name)
+		e, _ := eval.NewRegistry(app).Get(name)
 		res, err := e.Compute(tenantCtx(t, tenant))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if !res.IsNoData() {
-			t.Errorf("%s = %+v, want no data", name, res)
+		if !res.IsNoData() || res.Dimensions[eval.NoDataReasonKey] != "No evidence freshness recorded for any control" {
+			t.Errorf("%s = %+v, want no data for want of freshness rows", name, res)
 		}
 	}
 }

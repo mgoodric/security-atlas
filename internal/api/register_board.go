@@ -25,10 +25,10 @@ func (s *Server) registerBoard(root *chi.Mux, freshnessStore *freshness.Store, d
 	// Slice 031: monthly board brief. Generates a single-page, board-ready
 	// posture snapshot (per-framework posture + 30-day drift + top-3 risks
 	// aging) and persists it as a PINNED, IMMUTABLE snapshot (canvas §7.5).
-	// The Generator is a pure reader of the slice-016 freshness + drift read
-	// models (reused via the freshnessStore + driftStore constructed above)
-	// plus the frameworks + risks tables; its only write target is the
-	// append-only board_briefs table. The narrative is TEMPLATED — no LLM
+	// The Generator reads the slice-016 freshness + drift read models (reused
+	// via the freshnessStore + driftStore constructed above) plus the
+	// frameworks + risks tables; it writes the append-only board_briefs table,
+	// and Generate refreshes the freshness read model first (#3360). The narrative is TEMPLATED — no LLM
 	// (AC-6, P0 anti-criterion). Routes appended per the parallel-batch
 	// convention (chi rejects two Mounts at "/"); the literal-suffix routes
 	// (/{id}.md, /{id}/pdf) are declared before the bare /{id} so chi's
