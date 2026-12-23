@@ -515,29 +515,40 @@ func (q *Queries) ListTenantsWithActiveControls(ctx context.Context) ([]pgtype.U
 const recordControlEvaluationFailure = `-- name: RecordControlEvaluationFailure :exec
 INSERT INTO control_evaluation_failures AS f (
     tenant_id, control_id, reason, trigger, failed_at, first_failed_at
-) VALUES (
+) SELECT
     $1, $2, $3, $4,
     clock_timestamp(), clock_timestamp()
+WHERE NOT EXISTS (
+    SELECT 1 FROM control_evaluations ce
+    WHERE ce.tenant_id = $1
+      AND ce.control_id = $2
+      AND ce.evaluated_as_of IS NULL
+      AND ce.evaluated_at >= clock_timestamp() - $5::double precision * INTERVAL '1 second'
 )
 ON CONFLICT (tenant_id, control_id) DO UPDATE
 SET reason = EXCLUDED.reason, trigger = EXCLUDED.trigger, failed_at = EXCLUDED.failed_at
 `
 
 type RecordControlEvaluationFailureParams struct {
-	TenantID  pgtype.UUID `json:"tenant_id"`
-	ControlID pgtype.UUID `json:"control_id"`
-	Reason    string      `json:"reason"`
-	Trigger   string      `json:"trigger"`
+	TenantID   pgtype.UUID `json:"tenant_id"`
+	ControlID  pgtype.UUID `json:"control_id"`
+	Reason     string      `json:"reason"`
+	Trigger    string      `json:"trigger"`
+	RunSeconds float64     `json:"run_seconds"`
 }
 
 // #3263: the control's latest live evaluation failed. first_failed_at keeps
-// the start of the run of failures; a success deletes the row.
+// the start of the run of failures; a success deletes the row. Nothing is
+// written when a live evaluation is newer than the failed run's start
+// (database clock less the run's duration): a slow failure does not overwrite
+// a success that landed meanwhile.
 func (q *Queries) RecordControlEvaluationFailure(ctx context.Context, arg RecordControlEvaluationFailureParams) error {
 	_, err := q.db.Exec(ctx, recordControlEvaluationFailure,
 		arg.TenantID,
 		arg.ControlID,
 		arg.Reason,
 		arg.Trigger,
+		arg.RunSeconds,
 	)
 	return err
 }

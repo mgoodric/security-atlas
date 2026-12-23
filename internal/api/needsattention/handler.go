@@ -32,11 +32,11 @@ import (
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
-// DueSoonDays is band 6's window, the calendar's and "Coming up"'s.
+// DueSoonDays is the due-soon band's window, the calendar's and "Coming up"'s.
 const DueSoonDays = calendar.DueSoonDays
 
 // InconclusiveDays is how long a control's rolled-up state must have been
-// inconclusive before band 4 lists it (#2915). A shorter run is a
+// inconclusive before the inconclusive band lists it (#2915). A shorter run is a
 // connector between pulls or a freshness window rolling over; a week of
 // inconclusive is a control with no signal. See
 // docs/audit-log/2915-okta-pagination-inconclusive-decisions.md.
@@ -86,7 +86,7 @@ type warnKey struct {
 	source string
 }
 
-// New builds a Handler on the app pool. approvals lists band 2, cal the
+// New builds a Handler on the app pool. approvals lists the approval band, cal the
 // due-based bands.
 func New(pool *pgxpool.Pool, cal *calendar.Store, approvalsH *approvals.Handler) *Handler {
 	return &Handler{
@@ -383,7 +383,7 @@ func (h *Handler) collect(r *http.Request, cred credstore.Credential, tenantID u
 	}
 
 	var items []Item
-	// Band 2, approvals.
+	// The approval band.
 	pending, err := h.approvals.Pending(r, cred, tenantID)
 	if err != nil {
 		return nil, err
@@ -393,7 +393,7 @@ func (h *Handler) collect(r *http.Request, cred credstore.Credential, tenantID u
 		items = append(items, approvalItem(p, caller))
 	}
 
-	// Bands 3 and 4, from the calendar.
+	// Overdue and due soon, from the calendar.
 	if filter := typesCSV(visible); filter != "" {
 		end := duedate.UTCDay(now).AddDate(0, 0, DueSoonDays+1)
 		rows, err := h.calendar.ListEvents(ctx, time.Unix(0, 0).UTC(), end, now, filter, math.MaxInt32)
@@ -404,7 +404,7 @@ func (h *Handler) collect(r *http.Request, cred credstore.Credential, tenantID u
 		items = append(items, DueItems(rows, now)...)
 	}
 
-	// Bands 3 and 4, the caller's own policy acknowledgements: the Policies
+	// Overdue and due soon, the caller's own policy acknowledgements: the Policies
 	// module and its acknowledgements feature both on (#2175).
 	if visible["policy"] {
 		on, err := h.views.SwitchedOnStrict(ctx, tenantID, "policy_acknowledgments")
@@ -532,7 +532,7 @@ func (h *Handler) inTx(ctx context.Context, tenantID uuid.UUID, fn func(pgx.Tx) 
 	return tx.Commit(ctx)
 }
 
-// approvalItem is one approvals row as a band-2 item, linked where
+// approvalItem is one approvals row as an approval-band item, linked where
 // GET /v1/approvals' page links it. The caller is the one who must act.
 func approvalItem(p approvals.Item, caller string) Item {
 	it := Item{

@@ -133,10 +133,10 @@ func evalRegoQuery(ctx context.Context, policy string, records []inWindowRecord,
 
 	q, err := defaultRegoCache.GetOrPrepare(ctx, policy, evalSandboxCapabilities(), regoQuery, evidenceQueryModuleName)
 	if err != nil {
-		err = fmt.Errorf("%w: compile: %v", ErrRegoQuery, err)
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return "", timedOut(err)
+			return "", timedOut(fmt.Errorf("%w: compile: timed out after %s", ErrRegoQuery, regoEvalTimeout))
 		}
+		err = fmt.Errorf("%w: compile: %v", ErrRegoQuery, err)
 		if ctx.Err() != nil {
 			// Preparing was cut short, not refused: a retry may compile.
 			return "", err

@@ -66,6 +66,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState, type ReactNode } from "react";
 
+import { ControlEvaluationFailureNote } from "@/components/control/evaluation-failure";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -473,18 +474,10 @@ export function ControlStateStrip({
           {children}
         </dl>
         {state?.evaluation_failure ? (
-          <p
-            role="alert"
-            className="text-xs text-destructive"
-            data-testid="control-evaluation-failure"
-          >
-            The latest evaluation failed{" "}
-            <Timestamp value={state.evaluation_failure.failed_at} />.{" "}
-            {state.evaluation_failure.message}
-            {state.states.length > 0
-              ? " The state shown is the last one that could be evaluated."
-              : null}
-          </p>
+          <ControlEvaluationFailureNote
+            failure={state.evaluation_failure}
+            hasStates={state.states.length > 0}
+          />
         ) : null}
         {attestation.timedOut && (
           <p

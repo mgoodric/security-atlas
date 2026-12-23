@@ -136,9 +136,10 @@ func (e *Engine) EvaluateControlBy(ctx context.Context, controlID uuid.UUID, tri
 	if actor != "" && trigger != TriggerManual {
 		return 0, ErrActorNotManual
 	}
+	started := time.Now()
 	written, err := e.evaluate(ctx, controlID, trigger, actor, asOf)
 	if err != nil {
-		e.recordFailure(ctx, controlID, trigger, asOf, err)
+		e.recordFailure(ctx, controlID, trigger, asOf, started, err)
 	}
 	return written, err
 }

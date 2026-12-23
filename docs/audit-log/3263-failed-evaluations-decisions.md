@@ -27,8 +27,11 @@ rest" is a second change; the ticket stays open for it.
 - **D4. Freshness is corrected at read time on every live read**, not only
   while a failure is recorded: a stopped scheduler or a failure that could not
   be written leaves the same stale `fresh`. The current-state reads (controls
-  list and count, anchor rollups, `/state`) apply it. Point-in-time reads
-  (history, board packs, OSCAL export, `?as-of=`) do not.
+  list and count, anchor rollups, `/state`, the drift snapshot capture) apply
+  it; snapshots already stored are not rewritten. Point-in-time reads
+  (history, board packs, OSCAL export, `?as-of=`) do not. The freshness panel
+  can differ from the controls list: it reads the newest evidence in the
+  ledger, the list reads the evidence behind the last successful evaluation.
 - **D5. A failing control is listed at once** in needs-attention, as its own
   band after `failing`, and not also for a long inconclusive state. An owned
   control that never had evidence keeps that item too.

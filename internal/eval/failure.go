@@ -70,9 +70,9 @@ func failureReason(err error) string {
 
 // recordFailure marks the control as failing to evaluate. It records nothing
 // for a control that does not exist, for a caller that gave up, or for a
-// replay of a past instant, which says nothing about the control now. A
-// failure to write is logged: the caller still gets the evaluation's error.
-func (e *Engine) recordFailure(ctx context.Context, controlID uuid.UUID, trigger string, asOf time.Time, cause error) {
+// replay of a past instant, which says nothing about the control now, or for a
+// run that a newer evaluation has overtaken. A failure to write is logged: the caller still gets the evaluation's error.
+func (e *Engine) recordFailure(ctx context.Context, controlID uuid.UUID, trigger string, asOf, started time.Time, cause error) {
 	if errors.Is(cause, ErrControlNotFound) || errors.Is(ctx.Err(), context.Canceled) || asOf.Before(time.Now()) {
 		return
 	}
@@ -84,6 +84,8 @@ func (e *Engine) recordFailure(ctx context.Context, controlID uuid.UUID, trigger
 			ControlID: pgUUID(controlID),
 			Reason:    failureReason(cause),
 			Trigger:   trigger,
+			// Read here, so the wait for the transaction counts.
+			RunSeconds: time.Since(started).Seconds(),
 		})
 	})
 	if err != nil {

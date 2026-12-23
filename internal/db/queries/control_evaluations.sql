@@ -203,12 +203,21 @@ CROSS JOIN LATERAL (
 
 -- name: RecordControlEvaluationFailure :exec
 -- #3263: the control's latest live evaluation failed. first_failed_at keeps
--- the start of the run of failures; a success deletes the row.
+-- the start of the run of failures; a success deletes the row. Nothing is
+-- written when a live evaluation is newer than the failed run's start
+-- (database clock less the run's duration): a slow failure does not overwrite
+-- a success that landed meanwhile.
 INSERT INTO control_evaluation_failures AS f (
     tenant_id, control_id, reason, trigger, failed_at, first_failed_at
-) VALUES (
+) SELECT
     sqlc.arg(tenant_id), sqlc.arg(control_id), sqlc.arg(reason), sqlc.arg(trigger),
     clock_timestamp(), clock_timestamp()
+WHERE NOT EXISTS (
+    SELECT 1 FROM control_evaluations ce
+    WHERE ce.tenant_id = sqlc.arg(tenant_id)
+      AND ce.control_id = sqlc.arg(control_id)
+      AND ce.evaluated_as_of IS NULL
+      AND ce.evaluated_at >= clock_timestamp() - sqlc.arg(run_seconds)::double precision * INTERVAL '1 second'
 )
 ON CONFLICT (tenant_id, control_id) DO UPDATE
 SET reason = EXCLUDED.reason, trigger = EXCLUDED.trigger, failed_at = EXCLUDED.failed_at;

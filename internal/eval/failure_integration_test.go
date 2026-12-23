@@ -235,3 +235,30 @@ func TestEvaluationFailure_JSONPath(t *testing.T) {
 		t.Fatalf("failure survived a success: %+v", f)
 	}
 }
+
+// A run that fails after a newer evaluation landed records nothing: the
+// control's latest run did complete.
+func TestEvaluationFailure_SlowFailureDoesNotOverwriteNewerSuccess(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, admin)
+	ctx := ctxFor(t, tenant)
+	eng := newEngine(app)
+	ctrl := seedControl(t, admin, tenant, "automated", "monthly", queryJSON("jsonpath", "$.ok"))
+	seedEvidenceWithPayload(t, admin, tenant, ctrl, "pass", time.Now().UTC().Add(-time.Hour), `{"ok":true}`)
+	if _, err := eng.EvaluateControl(ctx, ctrl, eval.TriggerManual, eval.FarFuture); err != nil {
+		t.Fatalf("first evaluation: %v", err)
+	}
+	// Stand in for a success that started after the run below did.
+	if _, err := admin.Exec(context.Background(),
+		`UPDATE control_evaluations SET evaluated_at = now() + interval '1 minute' WHERE control_id = $1`, ctrl); err != nil {
+		t.Fatal(err)
+	}
+	setQueries(t, admin, ctrl, queryJSON("jsonpath", "$.["))
+	if _, err := eng.EvaluateControl(ctx, ctrl, eval.TriggerManual, eval.FarFuture); err == nil {
+		t.Fatal("want the evaluation to fail")
+	}
+	if f := failureOf(ctx, t, eng, ctrl); f != nil {
+		t.Fatalf("recorded over a newer success: %+v", f)
+	}
+}

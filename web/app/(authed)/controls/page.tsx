@@ -57,6 +57,7 @@ import {
   useState,
 } from "react";
 
+import { RowEvaluationFailureNote } from "@/components/control/evaluation-failure";
 import {
   EmptyState,
   FilterPills,
@@ -1239,14 +1240,7 @@ function ControlsPageInner() {
             <span className="text-muted-foreground">—</span>
           )}
           {row.evaluationFailure ? (
-            <p
-              className="mt-1 text-xs text-destructive"
-              data-testid="controls-row-evaluation-failure"
-              title={row.evaluationFailure.message}
-            >
-              Evaluation failed{" "}
-              <Timestamp value={row.evaluationFailure.failed_at} />
-            </p>
+            <RowEvaluationFailureNote failure={row.evaluationFailure} />
           ) : null}
         </>
       ),
