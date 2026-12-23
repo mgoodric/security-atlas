@@ -93,6 +93,8 @@ func (s *Server) registerControls(root *chi.Mux) {
 	// #1784: download the approved rows' controls as control.yaml bundles.
 	controlimportsapi.New(stager).WithSettings(importStore).WithDecisions(importStore).
 		WithExport(importStore).RegisterRoutes(root)
+	// #3215: the controls not mapped yet, and the two ways to settle one.
+	controlimportsapi.NewUnmappedHandler(importStore, controlsStore).RegisterRoutes(root)
 	// #3219: add the organisation's own framework from a CSV or XLSX.
 	frameworkimportsapi.New(frameworkimport.NewStore(s.dbPool)).RegisterRoutes(root)
 	// Slice 175: controls history export (lineage incl. superseded

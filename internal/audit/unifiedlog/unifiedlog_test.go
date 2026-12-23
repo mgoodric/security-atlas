@@ -31,7 +31,7 @@ func TestIsCanonical_RejectsUnknown(t *testing.T) {
 	}
 }
 
-func TestAllKinds_NineteenExactly(t *testing.T) {
+func TestAllKinds_TwentyExactly(t *testing.T) {
 	t.Parallel()
 	// Slice 124 wired nine per-domain audit-log tables; issue #1786 added
 	// framework_scope_workflow_log as the tenth, #1810
@@ -42,10 +42,11 @@ func TestAllKinds_NineteenExactly(t *testing.T) {
 	// framework_posture_target_audit_log as the fifteenth, and #2172
 	// member_module_access_audit_log as the sixteenth, and #2450
 	// vendor_audit_log as the seventeenth, and #3179
-	// control_carry_forward_audit_log as the eighteenth, and #3219
-	// framework_import_audit_log as the nineteenth. A change
+	// control_carry_forward_audit_log as the eighteenth, and #3215
+	// control_anchor_choice_audit_log as the nineteenth, and #3219
+	// framework_import_audit_log as the twentieth. A change
 	// to this count must come with a slice (extension or retirement).
-	if got, want := len(unifiedlog.AllKinds), 19; got != want {
+	if got, want := len(unifiedlog.AllKinds), 20; got != want {
 		t.Errorf("AllKinds len = %d; want %d", got, want)
 	}
 }

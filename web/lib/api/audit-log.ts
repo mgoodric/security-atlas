@@ -38,6 +38,7 @@ export const AUDIT_LOG_KINDS = [
   "module_access",
   "vendor",
   "control_carry_forward",
+  "control_anchor_choice",
   "framework_import",
 ] as const;
 

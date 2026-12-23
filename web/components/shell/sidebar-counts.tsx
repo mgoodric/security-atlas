@@ -47,8 +47,8 @@
 import { useQuery } from "@tanstack/react-query";
 
 import {
-  approvalsQuery,
-  fetchApprovals,
+  approvalCountsQuery,
+  fetchApprovalCounts,
   type ApprovalsResponse,
 } from "@/lib/api/approvals";
 import { useSessionTenant } from "@/components/session-tenant-context";
@@ -183,15 +183,15 @@ export function approvalsBadgeLabel(count: number): string {
 }
 
 // #2119 — the Approvals row's badge: how many records the caller can
-// approve now. It reads the platform's server-side `total` through the
-// same query as the /approvals page (approvalsQuery, keyed by tenant), so the badge
-// and the page cannot disagree, and every approval flow invalidates it.
+// approve now. It reads the platform's server-side `total`, the number the
+// /approvals page lists, in a counts-only read (approvalCountsQuery, keyed
+// by tenant) that every approval flow invalidates with the page's (#3229).
 // Renders nothing on loading, error or zero, like the other badges.
 export function ApprovalsCountBadge() {
   const tenantId = useSessionTenant();
   const q = useQuery<ApprovalsResponse>({
-    ...approvalsQuery(tenantId),
-    queryFn: fetchApprovals,
+    ...approvalCountsQuery(tenantId),
+    queryFn: fetchApprovalCounts,
     staleTime: 60_000,
     refetchInterval: 60_000,
     retry: false,

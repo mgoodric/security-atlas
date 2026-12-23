@@ -50,6 +50,7 @@ var kindSourceResource = map[unifiedlog.Kind]string{
 	// Carry-forward rows (#3179) are written by a tenant admin through
 	// /v1/controls/{id}/carry-forward and read with the controls.
 	unifiedlog.KindControlCarryForward: "controls",
+	unifiedlog.KindControlAnchorChoice: "controls",
 	// Framework imports (#3219) are read with the framework.
 	unifiedlog.KindFrameworkImport: "frameworks",
 }

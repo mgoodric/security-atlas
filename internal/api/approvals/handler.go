@@ -1,7 +1,14 @@
 // Package approvals serves GET /v1/approvals (#2119): what is waiting for
 // the caller's approval across the four records that need a second person
 // — requested exceptions, proposed risk acceptances, policies under review
-// and framework scopes in review.
+// and framework scopes in review — and the pending AI write proposals the
+// caller may decide (#3229).
+//
+// A proposal is not a second-person approval: the proposer is the AI, and
+// the person it acted for may confirm (#3031). It is listed for tenant
+// admins who are people, the gate of its confirm and reject handlers, with
+// no module check: a proposal into a switched-off module stays listed, so
+// it can still be rejected. The four record types are listed as follows.
 //
 // The list is exactly what each type's approve handler would accept from
 // the caller. It applies the same gates in the same order:
@@ -30,6 +37,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sort"
 	"time"
@@ -47,6 +55,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/exception"
 	"github.com/mgoodric/security-atlas/internal/featureflag"
 	"github.com/mgoodric/security-atlas/internal/frameworkscope"
+	"github.com/mgoodric/security-atlas/internal/mcp/writeproposals"
 	"github.com/mgoodric/security-atlas/internal/moduleaccess"
 	"github.com/mgoodric/security-atlas/internal/policy"
 	"github.com/mgoodric/security-atlas/internal/risk"
@@ -59,10 +68,14 @@ const (
 	TypeRiskAcceptance = "risk_acceptance"
 	TypePolicy         = "policy"
 	TypeFrameworkScope = "framework_scope"
+	TypeAIProposal     = "ai_proposal"
 )
 
-// Types lists the four types in page order.
-var Types = []string{TypeException, TypeRiskAcceptance, TypePolicy, TypeFrameworkScope}
+// Types lists the types in page order.
+var Types = []string{TypeException, TypeRiskAcceptance, TypePolicy, TypeFrameworkScope, TypeAIProposal}
+
+// recordTypes are the types an approve route serves.
+var recordTypes = []string{TypeException, TypeRiskAcceptance, TypePolicy, TypeFrameworkScope}
 
 // approveRoutes is each type's approve route, as ModuleGate sees it. The
 // id segment is a placeholder: the module registry matches by prefix.
@@ -96,6 +109,9 @@ type Item struct {
 	// FrameworkVersionID is set on a framework scope: its page is keyed
 	// by framework version.
 	FrameworkVersionID string `json:"framework_version_id,omitempty"`
+	// AIModelName and AIModelVersion are set on an AI proposal (#3229).
+	AIModelName    string `json:"ai_model_name,omitempty"`
+	AIModelVersion string `json:"ai_model_version,omitempty"`
 }
 
 // Response is the GET /v1/approvals shape.
@@ -119,6 +135,14 @@ type Handler struct {
 	pool  *pgxpool.Pool
 	flags featureflag.Looker
 	views *moduleaccess.Views
+	// proposals is the AI write-proposal store; nil lists none.
+	proposals *writeproposals.Store
+}
+
+// WithProposals lists the pending AI proposals of s (#3229).
+func (h *Handler) WithProposals(s *writeproposals.Store) *Handler {
+	h.proposals = s
+	return h
 }
 
 // New builds a Handler on the app pool. flags is the module switch store
@@ -147,7 +171,10 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		httpresp.WriteError(w, http.StatusInternalServerError, "invalid tenant in credential")
 		return
 	}
-	items, err := h.Pending(r, cred, tenantID)
+	// #3229: ?counts=true is the sidebar badge. It needs no titles, so no
+	// proposal is described.
+	countsOnly := r.URL.Query().Get("counts") == "true"
+	items, err := h.pendingItems(r, cred, tenantID, !countsOnly)
 	if errors.Is(err, ErrNoDatabase) {
 		httpresp.WriteError(w, http.StatusServiceUnavailable, "approvals unavailable: no database")
 		return
@@ -156,7 +183,11 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		moduleaccess.WriteError(w, r, "list approvals", err)
 		return
 	}
-	httpresp.WriteJSON(w, http.StatusOK, Build(items))
+	out := Build(items)
+	if countsOnly {
+		out.Items, out.Truncated = []Item{}, false
+	}
+	httpresp.WriteJSON(w, http.StatusOK, out)
 }
 
 // ErrNoDatabase is Pending's answer to an approver on a server with no
@@ -168,6 +199,11 @@ var ErrNoDatabase = errors.New("approvals: no database")
 // an approver, or has no person behind it, gets none. GET
 // /v1/needs-attention (#2134) lists the same rows as its approvals band.
 func (h *Handler) Pending(r *http.Request, cred credstore.Credential, tenantID uuid.UUID) ([]Item, error) {
+	return h.pendingItems(r, cred, tenantID, true)
+}
+
+// pendingItems is Pending; titles is false when only counts are wanted.
+func (h *Handler) pendingItems(r *http.Request, cred credstore.Credential, tenantID uuid.UUID, titles bool) ([]Item, error) {
 	approver := approval.Approver{UserID: credstore.MinterUserID(cred), CredentialID: cred.ID}
 	// Gates 2 and "only people approve": nothing to read.
 	if !authz.IsTenantApprover(cred) || approver.UserID == "" {
@@ -181,7 +217,7 @@ func (h *Handler) Pending(r *http.Request, cred credstore.Credential, tenantID u
 		return nil, fmt.Errorf("approvals module access: %w", err)
 	}
 	on := map[string]bool{}
-	for _, t := range Types {
+	for _, t := range recordTypes {
 		if on[t], err = featureflag.RouteOn(r, h.flags, approveRoutes[t]); err != nil {
 			return nil, fmt.Errorf("approvals module check: %w", err)
 		}
@@ -192,7 +228,52 @@ func (h *Handler) Pending(r *http.Request, cred credstore.Credential, tenantID u
 			return nil, fmt.Errorf("approvals module access: %w", err)
 		}
 	}
-	return h.pending(r.Context(), tenantID, approver, on)
+	items, err := h.pending(r.Context(), tenantID, approver, on)
+	if err != nil {
+		return nil, err
+	}
+	proposals, err := h.pendingProposals(r.Context(), cred, titles)
+	if err != nil {
+		return nil, err
+	}
+	return append(items, proposals...), nil
+}
+
+// pendingProposals lists the AI proposals cred may confirm or reject.
+func (h *Handler) pendingProposals(ctx context.Context, cred credstore.Credential, titles bool) ([]Item, error) {
+	if h.proposals == nil || !authz.IsTenantAdmin(cred) {
+		return nil, nil
+	}
+	rows, err := h.proposals.List(ctx, writeproposals.ListFilter{State: writeproposals.StateAIProposed})
+	if err != nil {
+		return nil, fmt.Errorf("list proposals: %w", err)
+	}
+	out := make([]Item, 0, len(rows))
+	for _, p := range rows {
+		var title string
+		if titles {
+			// One proposal that cannot be described keeps its row, so it
+			// can be opened and rejected, and leaves the list standing.
+			summary, err := h.proposals.Summary(ctx, p)
+			if err != nil {
+				slog.WarnContext(ctx, "describe proposal", "proposal_id", p.ID, "error", err.Error())
+				title = "AI proposal (details unavailable)"
+			} else {
+				title = summary
+			}
+		}
+		by := p.CreatedBy
+		if p.CreatedByPrincipal != nil {
+			by = *p.CreatedByPrincipal
+		}
+		at := p.CreatedAt.UTC()
+		out = append(out, Item{
+			Type: TypeAIProposal, ID: p.ID.String(), Title: title,
+			RequestedBy: by, RequestedAt: &at,
+			AIModelName: p.AIModelName, AIModelVersion: p.AIModelVersion,
+		})
+	}
+	return out, nil
 }
 
 // Build turns the full pending list into the response: counts per type

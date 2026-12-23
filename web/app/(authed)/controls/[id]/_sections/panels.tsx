@@ -51,6 +51,7 @@ import {
 } from "@/lib/api/control-detail";
 import { type EvidenceListResponse } from "@/lib/api/evidence";
 import { type ExceptionsListResponse } from "@/lib/api/exceptions";
+import { type ControlVersionsResponse } from "@/lib/api/unmapped";
 
 import {
   AnchorHistoryBody,
@@ -61,6 +62,7 @@ import {
   HistoryBody,
   PoliciesBody,
   RisksBody,
+  VersionHistoryBody,
 } from "./bodies";
 
 type ScopeQueries = ReadonlyArray<{
@@ -280,10 +282,12 @@ export function MapPanel({
 export function HistoryPanel({
   historyQ,
   anchorHistoryQ,
+  versionsQ,
   stateQ,
 }: {
   historyQ: ReturnType<typeof useQuery<ControlHistoryResponse>>;
   anchorHistoryQ: AnchorHistoryQuery;
+  versionsQ: ReturnType<typeof useQuery<ControlVersionsResponse>>;
   stateQ: ReturnType<typeof useQuery<ControlStateResponse>>;
 }) {
   return (
@@ -299,6 +303,19 @@ export function HistoryPanel({
           <div data-testid="audit-log-section">
             <HistoryBody historyQ={historyQ} />
           </div>
+        </CardContent>
+      </Card>
+
+      <Card data-testid="version-history-section" className="lg:col-span-2">
+        <CardHeader className="border-b">
+          <CardTitle>Version history</CardTitle>
+          <CardDescription>
+            Every version of this control. Evidence recorded against an earlier
+            version stays on that version.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <VersionHistoryBody versionsQ={versionsQ} />
         </CardContent>
       </Card>
 

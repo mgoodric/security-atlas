@@ -41,6 +41,7 @@ export const PAGE_TITLES = {
   "/catalog/frameworks": "Frameworks",
   "/catalog/scf": "SCF catalog",
   "/catalog/audited-under": "Audited under",
+  "/controls/unmapped": "Controls not mapped yet",
   "/settings": "Settings",
   "/admin": "Admin",
 } as const;

@@ -56,6 +56,9 @@ const id2428 = "6f1c2a52-3b0e-4b8e-9a51-1d6a3f0c2428"
 // and install-wide gates stay on cred.IsAdmin (#2216 D2) and are not here.
 var routes2428 = []route2428{
 	// Approve gates, admin or grc_engineer.
+	// #3215: settling an unmapped control.
+	{http.MethodPost, "/v1/controls/" + id2428 + "/anchor", tenantApproverGate},
+	{http.MethodPost, "/v1/controls/" + id2428 + "/no-fit", tenantApproverGate},
 	{http.MethodPatch, "/v1/framework-scopes/" + id2428 + "/approve", tenantApproverGate},
 	{http.MethodPatch, "/v1/exceptions/" + id2428 + "/approve", tenantApproverGate},
 	{http.MethodPatch, "/v1/exceptions/" + id2428 + "/deny", tenantApproverGate},
@@ -251,6 +254,7 @@ var routes2428 = []route2428{
 	{http.MethodGet, "/v1/controls/" + id2428 + "/risks", anyRoleGate},
 	{http.MethodGet, "/v1/controls/" + id2428 + "/history", anyRoleGate},
 	{http.MethodGet, "/v1/controls/" + id2428 + "/anchor-history", anyRoleGate},
+	{http.MethodGet, "/v1/controls/" + id2428 + "/versions", anyRoleGate},
 	{http.MethodGet, "/v1/controls/export", anyRoleGate},
 	{http.MethodGet, "/v1/controls/history/export", anyRoleGate},
 	{http.MethodGet, "/v1/controls/" + id2428 + "/evidence-summary", anyRoleGate},

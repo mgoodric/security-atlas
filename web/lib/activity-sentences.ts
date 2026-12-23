@@ -136,6 +136,8 @@ const ME_PHRASES: Record<string, string> = {
   "preferences.update": "updated their preferences",
   "session.revoke": "revoked one of their sessions",
   mcp_proposal_withdraw: "withdrew one of their AI proposals",
+  mcp_proposal_approve: "approved an AI proposal and applied its change",
+  mcp_proposal_reject: "rejected an AI proposal",
 };
 
 // risk_audit_log.action_type (CHECK in migrations/sql). An action added
@@ -237,6 +239,12 @@ export const KIND_TEMPLATES: Record<AuditLogKind, Template | typeof GENERIC> = {
   // control, whose links moved to its successor.
   control_carry_forward: (row) =>
     sentence(row, "carried the links forward from", "control"),
+  control_anchor_choice: (row) =>
+    sentence(
+      row,
+      row.action === "no_fit" ? "confirmed no SCF fit for" : "mapped",
+      "control",
+    ),
 };
 
 function isKnownKind(kind: string): kind is AuditLogKind {

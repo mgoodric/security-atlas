@@ -1358,6 +1358,14 @@ function ControlsPageInner() {
       <ExportMenu links={exportLinks} />
       {/* #1785 — upload a control sheet; the upload opens the batch's
           review page. */}
+      {/* #3215 — the controls with no SCF anchor yet. */}
+      <Link
+        href="/controls/unmapped"
+        className={buttonVariants({ variant: "outline", size: "sm" })}
+        data-testid="controls-unmapped"
+      >
+        Not mapped yet
+      </Link>
       <Link
         href="/controls/imports"
         className={buttonVariants({ variant: "outline", size: "sm" })}
