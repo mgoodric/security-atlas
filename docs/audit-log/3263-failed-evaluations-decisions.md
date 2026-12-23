@@ -45,7 +45,9 @@ rest" is a second change; the ticket stays open for it.
   while a person waits, so it keeps evaluating. The skip lasts until a
   scheduled or manual run succeeds; it has no timer of its own.
 - **D8. A one-off timeout is treated the same.** A database stall that ends an
-  evaluation as a timeout also leaves that control to the next sweep.
+  evaluation as a timeout also leaves that control to the next sweep. A sweep
+  that then succeeds does not recalculate stored residual scores: that happens
+  on the control's next evidence or a link change, as before.
 - **D9. The overall explanation limit is half the pool**, at least one. pgx's
   default pool is at least four, so it stays below the pool size.
 - **D10. JSONPath: the library is copied to `internal/jsonpath`.** It never
@@ -55,4 +57,6 @@ rest" is a second change; the ticket stays open for it.
   not a time limit, and paths that work today could break. Abandoning a
   goroutine at the deadline would leave it using CPU and memory. The copy can
   go when an upstream release checks the context. `gval`, which it builds on,
-  loops only over the parsed expression.
+  has no loop of its own over the document; its `==` and `!=` use
+  `reflect.DeepEqual`, which does not check the context, but one comparison is
+  bounded by the document's size and the checks here run between elements.
