@@ -22,6 +22,9 @@
 - The policy page links to a Next route handler, not the `/v1` rewrite, which
   Next cuts off after 30s. API clients that call `/v1` through the web
   origin still get that cut-off; the changelog names it.
+- The web app's download routes use Node `fetch`, which gives up after about
+  300s without response headers (measured: 500 at 302s,
+  `UND_ERR_HEADERS_TIMEOUT`). Only a render timeout set that high reaches it.
 - The error mapping stays local to the policies handler. Sharing it means a
   new package and edits to the board, questionnaire and walkthrough handlers
   and their tests.
