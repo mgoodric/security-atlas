@@ -266,6 +266,14 @@ type Querier interface {
 	// DL-YYYY-MM-DD-NNNN identifier. $2 is the start-of-day (inclusive), $3 the
 	// start of the next day (exclusive).
 	CountDecisionsByDecidedDate(ctx context.Context, arg CountDecisionsByDecidedDateParams) (int64, error)
+	// What an email, Slack or webhook digest counts (#3315): the recipient's
+	// unread rows per type. It has no row limit, so no set of rows can crowd
+	// out another.
+	//
+	// sent_types are the kinds hidden in the app whose rows up to sent_before
+	// the channel has already sent (notify.SentHidden). With no sent_types,
+	// every unread row counts.
+	CountDigestNotificationsForUser(ctx context.Context, arg CountDigestNotificationsForUserParams) ([]CountDigestNotificationsForUserRow, error)
 	// #2470: the `total` of GET /v1/evidence?control_id=. Counts the rows
 	// ListEvidenceForControlPaged pages through, before the cursor: the same
 	// control resolution (id_only included) and [since, until] window. The
@@ -1755,7 +1763,7 @@ type Querier interface {
 	// claim's, which defaults to now(), the start of the transaction that also
 	// reads the rows, not sent_at: a row written while the digest was being sent
 	// is newer than it. Pending and failed claims do not count, so their rows are
-	// tried again.
+	// tried again. notify.SentHidden moves the mark back from here (#3315).
 	LastSentEmailDigestAt(ctx context.Context, arg LastSentEmailDigestAtParams) (pgtype.Timestamptz, error)
 	// The most recent successful backup run — what restore-verification restores.
 	LatestSucceededBackup(ctx context.Context) (BackupRun, error)

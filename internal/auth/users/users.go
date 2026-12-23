@@ -29,6 +29,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/auth/password"
+	"github.com/mgoodric/security-atlas/internal/auth/revocation"
 	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
@@ -81,6 +82,9 @@ type User struct {
 	Theme     string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// SessionVersion is set only by VerifyLocalLogin: the version the
+	// password was verified at (#3285). Elsewhere it is 0.
+	SessionVersion int64
 }
 
 // Store wraps pgx + sqlc with tenancy plumbing.
@@ -632,6 +636,13 @@ func (s *Store) VerifyLocalLogin(ctx context.Context, tenantID uuid.UUID, email,
 		}
 		return User{}, err
 	}
+	// Before the hash is read: READ COMMITTED would otherwise let a reset
+	// committing in between pair the old password with the new version
+	// (#3285).
+	version, err := revocation.SessionVersion(ctx, tx, uuid.UUID(row.ID.Bytes))
+	if err != nil {
+		return User{}, err
+	}
 	cred, err := q.GetLocalCredentialByUserID(ctx, dbx.GetLocalCredentialByUserIDParams{TenantID: tIDU, UserID: row.ID})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -650,7 +661,14 @@ func (s *Store) VerifyLocalLogin(ctx context.Context, tenantID uuid.UUID, email,
 	if !ok || !usr.CanSignIn() {
 		return User{}, ErrInvalidCredentials
 	}
+	usr.SessionVersion = version
 	return usr, nil
+}
+
+// SessionVersion is the user's current session version, for a sign-in that is
+// not a password check (SSO).
+func (s *Store) SessionVersion(ctx context.Context, userID uuid.UUID) (int64, error) {
+	return revocation.SessionVersion(ctx, s.pool, userID)
 }
 
 // CanSignIn reports whether the user may start a session. Admin

@@ -19,6 +19,12 @@ import (
 // counted: audit_note.reply, control.drift, evidence.staleness,
 // audit_period_assignment, access_review_due, security_training.overdue
 // and backup.failure.
+//
+// Before adding a producer for policy_ack_due or risk_review_overdue: a
+// digest drops their rows here, after the count, but if sent for other kinds
+// it still moves the channel's mark. A row also hidden in the app is then
+// behind the mark (SentHidden) and is not counted when the module is switched
+// back on.
 var kindModule = map[string]string{
 	"policy_ack_due":                         "policy_acknowledgments",
 	"risk_review_overdue":                    "risk",

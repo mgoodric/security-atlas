@@ -267,6 +267,7 @@ func TestOIDCDiscoveryDocument(t *testing.T) {
 		"iss", "sub", "aud", "exp", "iat", "jti",
 		"atlas:idp_issuer", "atlas:current_tenant_id",
 		"atlas:available_tenants", "atlas:roles", "atlas:super_admin",
+		"atlas:session_version",
 	}
 	for _, k := range required {
 		if !have[k] {

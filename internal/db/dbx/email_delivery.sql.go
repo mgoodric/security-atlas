@@ -110,7 +110,7 @@ type LastSentEmailDigestAtParams struct {
 // claim's, which defaults to now(), the start of the transaction that also
 // reads the rows, not sent_at: a row written while the digest was being sent
 // is newer than it. Pending and failed claims do not count, so their rows are
-// tried again.
+// tried again. notify.SentHidden moves the mark back from here (#3315).
 func (q *Queries) LastSentEmailDigestAt(ctx context.Context, arg LastSentEmailDigestAtParams) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, lastSentEmailDigestAt, arg.TenantID, arg.RecipientUserID)
 	var created_at pgtype.Timestamptz

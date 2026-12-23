@@ -147,6 +147,10 @@ func (e *DeviceApprovalEndpoint) ServeApprove(w http.ResponseWriter, r *http.Req
 		// copying it would mint a platform-global token.
 		SuperAdmin: superadmin.Confirm(r.Context(), e.superAdmins, cred.UserID),
 	}
+	// #3285: jwtmw set this to the version it accepted the approver at.
+	if claims := jwtmw.FromContext(r.Context()); claims != nil {
+		in.SessionVersion = claims.SessionVersion
+	}
 	// AvailableTenants + Roles for v1: the slice-034 credential is
 	// single-tenant, so we mirror that into the snapshot as a
 	// single-element list. v2+ multi-tenant credentials will fan

@@ -15,6 +15,8 @@ import (
 
 	authapi "github.com/mgoodric/security-atlas/internal/api/auth"
 	"github.com/mgoodric/security-atlas/internal/api/oauth"
+	"github.com/mgoodric/security-atlas/internal/api/schemaregistry"
+	"github.com/mgoodric/security-atlas/internal/artifact"
 	"github.com/mgoodric/security-atlas/internal/auth/apikeystore"
 	"github.com/mgoodric/security-atlas/internal/auth/bearer"
 	"github.com/mgoodric/security-atlas/internal/auth/invites"
@@ -77,6 +79,11 @@ func routeWalkServer(t testing.TB) *Server {
 		},
 	})
 	srv.AttachDB(pool)
+
+	// #3268: POST /v1/schemas mounts only with a database-backed registry,
+	// the artifact routes only with an artifact store.
+	srv.registry = schemaregistry.NewService(pool)
+	srv.AttachArtifactStore(&artifact.Store{})
 
 	// Force every dep-gated block ON. Constructors below tolerate a
 	// non-dialing pool because none of them open a connection at

@@ -48,6 +48,25 @@ WHERE tenant_id         = sqlc.arg(tenant_id)
 ORDER BY (read_at IS NOT NULL), created_at DESC, id ASC
 LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
 
+-- name: CountDigestNotificationsForUser :many
+-- What an email, Slack or webhook digest counts (#3315): the recipient's
+-- unread rows per type. It has no row limit, so no set of rows can crowd
+-- out another.
+--
+-- sent_types are the kinds hidden in the app whose rows up to sent_before
+-- the channel has already sent (notify.SentHidden). With no sent_types,
+-- every unread row counts.
+SELECT type, COUNT(*) AS unread_count
+FROM notifications
+WHERE tenant_id         = sqlc.arg(tenant_id)
+  AND recipient_user_id = sqlc.arg(recipient_user_id)
+  AND read_at IS NULL
+  AND (
+    type <> ALL(COALESCE(sqlc.narg(sent_types)::text[], '{}'))
+    OR created_at > sqlc.narg(sent_before)::timestamptz
+  )
+GROUP BY type;
+
 -- name: CountUnreadNotificationsForUser :one
 -- Used by the /v1/me/notifications response to surface the unread count
 -- in the page header. hidden_types: as ListNotificationsForUser.

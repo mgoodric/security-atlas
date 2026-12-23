@@ -3618,7 +3618,8 @@ type Session struct {
 	// Slice 162: ISO 3166-1 alpha-2 country code. Populated by a future enrichment slice; ships NULL.
 	GeoCountry *string `json:"geo_country"`
 	// Slice 162: city name. Populated by a future enrichment slice; ships NULL.
-	GeoCity *string `json:"geo_city"`
+	GeoCity        *string `json:"geo_city"`
+	SessionVersion int64   `json:"session_version"`
 }
 
 type SlackChannelOptin struct {
@@ -3765,6 +3766,7 @@ type UserSessionCutoff struct {
 	UserID    pgtype.UUID        `json:"user_id"`
 	NotBefore pgtype.Timestamptz `json:"not_before"`
 	KeepJti   *string            `json:"keep_jti"`
+	Version   int64              `json:"version"`
 }
 
 type Vendor struct {

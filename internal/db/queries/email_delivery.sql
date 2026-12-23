@@ -40,7 +40,7 @@ RETURNING id;
 -- claim's, which defaults to now(), the start of the transaction that also
 -- reads the rows, not sent_at: a row written while the digest was being sent
 -- is newer than it. Pending and failed claims do not count, so their rows are
--- tried again.
+-- tried again. notify.SentHidden moves the mark back from here (#3315).
 SELECT created_at FROM email_delivery_log
 WHERE tenant_id = $1 AND recipient_user_id = $2 AND outcome = 'sent'
 ORDER BY created_at DESC

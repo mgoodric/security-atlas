@@ -75,6 +75,7 @@ GET /v1/anchors/export frameworks
 GET /v1/anchors/{id} frameworks
 GET /v1/anchors/{id}/requirements frameworks
 GET /v1/approvals dashboard
+GET /v1/artifacts/{id} evidence
 GET /v1/audit-notes audit_periods
 GET /v1/audit-notes/thread audit_periods
 GET /v1/audit-periods audit_periods
@@ -215,6 +216,8 @@ GET /v1/risks/{id}/parents risk
 GET /v1/samples/{id} audit_periods
 GET /v1/samples/{id}/annotations audit_periods
 GET /v1/saved-views dashboard
+GET /v1/schemas evidence
+GET /v1/schemas/{kind}/{semver} evidence
 GET /v1/scopes/cells scopes
 GET /v1/scopes/dimensions scopes
 GET /v1/search dashboard
@@ -317,6 +320,7 @@ POST /v1/admin/users/revoke settings_admin
 POST /v1/admin/users/{id}/password-reset settings_admin
 POST /v1/aggregation-rules risk
 POST /v1/aggregation-rules/evaluate risk
+POST /v1/artifacts:upload evidence
 POST /v1/audit-notes audit_periods
 POST /v1/audit-periods audit_periods
 POST /v1/audit-periods/{id}/auditors audit_periods
@@ -419,6 +423,7 @@ POST /v1/risks/{id}/themes risk
 POST /v1/samples audit_periods
 POST /v1/samples/{id}/annotations audit_periods
 POST /v1/saved-views dashboard
+POST /v1/schemas evidence
 POST /v1/scopes/cells scopes
 POST /v1/test/issue-jwt settings_admin
 POST /v1/themes risk
