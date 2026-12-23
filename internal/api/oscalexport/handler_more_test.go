@@ -41,6 +41,7 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
+	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/oscal"
 )
 
@@ -383,5 +384,30 @@ func TestWriteExportError_DefaultIsLogged(t *testing.T) {
 	}
 	if got := logged.String(); !strings.Contains(got, "level=ERROR") || !strings.Contains(got, "db fell over") {
 		t.Errorf("the failure was not logged:\n%s", got)
+	}
+}
+
+// #3304: a client that leaves during an export is answered 499, with nothing
+// logged. Not parallel: the default logger is process-wide.
+func TestWriteExportError_ClientGoneIs499AndNotLogged(t *testing.T) {
+	var logged bytes.Buffer
+	prev, out, flags := slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() {
+		slog.SetDefault(prev)
+		log.SetOutput(out)
+		log.SetFlags(flags)
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	w := httptest.NewRecorder()
+	writeExportError(w, httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/x", nil),
+		fmt.Errorf("oscal: aggregate: %w", context.Canceled))
+	if w.Code != httperr.StatusClientClosedRequest {
+		t.Fatalf("status = %d, want %d", w.Code, httperr.StatusClientClosedRequest)
+	}
+	if got := logged.String(); got != "" {
+		t.Errorf("a cancelled export was logged:\n%s", got)
 	}
 }
