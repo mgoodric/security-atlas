@@ -128,48 +128,143 @@ func TestGetControl_RequiresID(t *testing.T) {
 	}
 }
 
-func TestGetControl_UUIDPath(t *testing.T) {
+// #3227: get_control names one of the tenant's own controls, by any of
+// its identifiers, and reads its state with the explanation.
+func TestGetControl_ResolvesRefThenExplains(t *testing.T) {
 	t.Parallel()
 
 	wantID := "00000000-0000-0000-0000-000000000001"
 	client, srv := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/controls" {
-			t.Errorf("path = %q, want /v1/controls", r.URL.Path)
+		switch r.URL.Path {
+		case "/v1/controls":
+			if got := r.URL.Query().Get("ref"); got != "IAC-37" {
+				t.Errorf("ref = %q, want IAC-37", got)
+			}
+			_, _ = fmt.Fprintf(w, `{"controls":[{"id":%q,"title":"T","state":{"result":"fail"}}],"total":1}`, wantID)
+		case "/v1/controls/" + wantID + "/state":
+			if got := r.URL.Query().Get("include"); got != "explanation" {
+				t.Errorf("include = %q, want explanation", got)
+			}
+			_, _ = fmt.Fprint(w, `{"states":[{"result":"fail"}],"explanation":{"recomputed_result":"fail"}}`)
+		default:
+			t.Errorf("unexpected path %q", r.URL.Path)
 		}
-		_, _ = fmt.Fprintf(w, `{"controls":[{"id":%q,"title":"T","control_family":"IAC","scf_id":"IAC-37","lifecycle_state":"active","bundle_id":"b1"}],"count":1}`, wantID)
 	})
 	defer srv.Close()
 
-	tool := tools.NewGetControl(client)
-	out, err := tool.Handle(context.Background(), json.RawMessage(`{"anchor_id":"`+wantID+`"}`))
+	out, err := tools.NewGetControl(client).Handle(context.Background(), json.RawMessage(`{"anchor_id":" IAC-37 "}`))
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
 	m := out.(map[string]any)
-	if _, ok := m["control"]; !ok {
-		t.Errorf("expected control field, got %+v", m)
+	for _, key := range []string{"control", "states", "explanation"} {
+		if _, ok := m[key]; !ok {
+			t.Errorf("missing %s in %+v", key, m)
+		}
 	}
 }
 
-func TestGetControl_ShortCodePath(t *testing.T) {
+func TestGetControl_UnknownAndAmbiguous(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ name, body, want string }{
+		{"unknown", `{"controls":[],"total":0}`, "control not found"},
+		{"ambiguous", `{"controls":[{"id":"a","bundle_id":"b-a","title":"A"},{"id":"b","bundle_id":"b-b","title":"B"}],"total":2}`, "ambiguous control"},
+	} {
+		client, srv := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, tc.body) })
+		_, err := tools.NewGetControl(client).Handle(context.Background(), json.RawMessage(`{"anchor_id":"IAC-37"}`))
+		srv.Close()
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+func TestListControls_ForwardsFiltersAndReportsCapped(t *testing.T) {
 	t.Parallel()
 
 	client, srv := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/v1/anchors/") {
-			t.Errorf("path = %q, want /v1/anchors/ prefix", r.URL.Path)
+		q := r.URL.Query()
+		for k, want := range map[string]string{"include": "state", "result": "fail", "freshness": "stale", "limit": "1", "offset": "2"} {
+			if got := q.Get(k); got != want {
+				t.Errorf("%s = %q, want %q", k, got, want)
+			}
 		}
-		_, _ = fmt.Fprint(w, `{"anchor":{"id":"a-uuid","short_code":"IAC-37","title":"T","family":"IAC"}}`)
+		_, _ = fmt.Fprint(w, `{"controls":[{"id":"a"}],"total":5}`)
 	})
 	defer srv.Close()
 
-	tool := tools.NewGetControl(client)
-	out, err := tool.Handle(context.Background(), json.RawMessage(`{"anchor_id":"IAC-37"}`))
+	out, err := tools.NewListControls(client).Handle(context.Background(), json.RawMessage(`{"state":"fail","freshness":"stale","limit":1,"offset":2}`))
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
 	m := out.(map[string]any)
-	if _, ok := m["anchor"]; !ok {
-		t.Errorf("expected anchor field, got %+v", m)
+	if m["total"].(int) != 5 || m["capped"] != true {
+		t.Errorf("total/capped = %v/%v, want 5/true", m["total"], m["capped"])
+	}
+}
+
+// ===== list_needs_attention =====
+
+func TestListNeedsAttention_ForwardsAndReportsCapped(t *testing.T) {
+	t.Parallel()
+
+	client, srv := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/needs-attention" {
+			t.Errorf("path = %q", r.URL.Path)
+		}
+		q := r.URL.Query()
+		if q.Get("for") != "all" || q.Get("type") != "control" || q.Get("limit") != "100" {
+			t.Errorf("query = %v", q)
+		}
+		_, _ = fmt.Fprint(w, `{"for":"all","items":[{"band":"failing"}],"total":3}`)
+	})
+	defer srv.Close()
+
+	tool := tools.NewListNeedsAttention(client)
+	out, err := tool.Handle(context.Background(), json.RawMessage(`{"for":"all","type":"control"}`))
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if m := out.(map[string]any); m["capped"] != true || m["count"].(int) != 1 {
+		t.Errorf("out = %+v", m)
+	}
+	if _, err := tool.Handle(context.Background(), json.RawMessage(`{"limit":101}`)); err == nil || !strings.Contains(err.Error(), "exceeds max 100") {
+		t.Errorf("err = %v, want exceeds max 100", err)
+	}
+}
+
+// ===== list_evidence naming (#3227) =====
+
+func TestListEvidence_NamesControlsAndReportsCapped(t *testing.T) {
+	t.Parallel()
+
+	client, srv := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("limit"); got != "200" {
+			t.Errorf("limit = %q, want the API maximum 200", got)
+		}
+		if got := r.URL.Query().Get("since"); got != "2025-01-01T00:00:00Z" {
+			t.Errorf("since = %q", got)
+		}
+		_, _ = fmt.Fprint(w, `{"evidence":[{"evidence_id":"e1","control_id":"c1","control":{"id":"c1","title":"One"},"payload":{"secret":"SENTINEL"}},{"evidence_id":"e2","control_ref":"b2","control":null}],"next_cursor":"more"}`)
+	})
+	defer srv.Close()
+
+	out, err := tools.NewListEvidence(client).Handle(context.Background(), json.RawMessage(`{"limit":500,"since":"2025-01-01T00:00:00Z"}`))
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"title":"One"`, `"control":null`, `"capped":true`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("output lacks %s: %s", want, raw)
+		}
+	}
+	if strings.Contains(string(raw), "SENTINEL") {
+		t.Errorf("payload leaked: %s", raw)
 	}
 }
 
@@ -439,26 +534,26 @@ func TestAll_WiresReadTools(t *testing.T) {
 
 	client, _ := mcp.NewClient("http://localhost:8080", "test-bearer", "v0.0.0-test")
 	all := tools.All(client)
-	if len(all) != 12 {
-		t.Fatalf("All() = %d tools, want 12 read tools (slice 172 P0-A10 + widened surface + #1815)", len(all))
+	if len(all) != 13 {
+		t.Fatalf("All() = %d tools, want 13 read tools (slice 172 P0-A10 + widened surface + #1815 + #3227)", len(all))
 	}
-	// Read tools are the first twelve entries of CanonicalToolOrder.
-	for i, want := range mcp.CanonicalToolOrder[:12] {
+	// Read tools are the first thirteen entries of CanonicalToolOrder.
+	for i, want := range mcp.CanonicalToolOrder[:13] {
 		if got := all[i].Definition().Name; got != want {
 			t.Errorf("all[%d] = %q, want %q (CanonicalToolOrder)", i, got, want)
 		}
 	}
 }
 
-// TestAllWithWrites_WiresAllTools — the full surface is 19 tools
-// (12 reads + 7 writes). Order is fixed by mcp.CanonicalToolOrder.
+// TestAllWithWrites_WiresAllTools — the full surface is 20 tools
+// (13 reads + 7 writes). Order is fixed by mcp.CanonicalToolOrder.
 func TestAllWithWrites_WiresAllTools(t *testing.T) {
 	t.Parallel()
 
 	client, _ := mcp.NewClient("http://localhost:8080", "test-bearer", "v0.0.0-test")
 	all := tools.AllWithWrites(client)
-	if len(all) != 19 {
-		t.Fatalf("AllWithWrites() = %d tools, want 19 (12 reads + 7 writes)", len(all))
+	if len(all) != 20 {
+		t.Fatalf("AllWithWrites() = %d tools, want 20 (13 reads + 7 writes)", len(all))
 	}
 	for i, want := range mcp.CanonicalToolOrder {
 		if got := all[i].Definition().Name; got != want {

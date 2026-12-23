@@ -39,8 +39,9 @@ Once connected, the assistant can answer questions from your **live data**:
 
 | Tool                     | Answers questions like…                                                                                            |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `list_controls`          | "List my active controls and their framework mappings."                                                            |
-| `get_control`            | "Show me control IAC-37 and where its evidence stands."                                                            |
+| `list_controls`          | "What's failing?" "Which controls have stale evidence?" (filter by `state` or `freshness`)                         |
+| `get_control`            | "Why is IAC-06 failing?" (by SCF code, your own control ID, bundle ID or UUID)                                     |
+| `list_needs_attention`   | "What needs my attention?"                                                                                         |
 | `list_risks`             | "What risks are in the mitigate treatment?" (filter by treatment)                                                  |
 | `get_risk`               | "Show risk R-14 with its linked controls and residual score."                                                      |
 | `list_risk_categories`   | "Which risk categories does my organisation use?" (the valid values for `create_risk` and the `list_risks` filter) |
@@ -52,8 +53,43 @@ Once connected, the assistant can answer questions from your **live data**:
 | `list_action_plans`      | "What remediation (OSCAL POA&M) is still open?"                                                                    |
 | `list_framework_posture` | "How does my program score against each framework?"                                                                |
 
-Every list tool returns up to 100 rows by default; pass `limit=N` (max 500) to
+List tools return up to 100 rows by default; pass `limit=N` (max 500) to
 widen. There is no "return everything" option — a request over 500 is rejected.
+`list_needs_attention` allows at most 100 and `list_evidence` returns at most 200
+per call. A result that was cut short has `capped: true`; page on with `offset`
+or `cursor`.
+
+### Controls: state, freshness and why
+
+`list_controls` returns each control's current state (the worst across its scope
+cells), evidence freshness, when it was last evaluated, its owner and mapped
+frameworks, failing first. A control that has never been evaluated has no state,
+so it matches neither the `state` nor the `freshness` filter.
+
+`get_control` adds, for one control:
+
+- each scope cell's state;
+- each evidence query's outcome. A query can fail although every record it read
+  says `pass`;
+- the evidence kinds with nothing inside the freshness window, or the date of the
+  newest record when all of it is too old;
+- the records the evaluation used, failures first, at most 50.
+
+The stored state wins. `recomputed_result` is the result before any exception,
+recomputed from the records as of the last evaluation, so the two can differ:
+an exception is active (the state is `excepted`; `list_exceptions` shows which),
+the control bundle changed since it was evaluated, or a record dated before the
+evaluation was committed after it. A query that cannot be evaluated, or runs out
+of time, has the result `error`. Each query has 5 seconds and the whole
+explanation 10; one caller may run 2 explanations at once.
+
+The records are listed only for admins, GRC engineers, approvers and control
+owners. Viewers and auditors get the rest with `records_withheld: true`, as they
+do not read a control's evidence outside an assigned audit period. A value that
+matches no control, or more than one, is an error that says so.
+
+`list_evidence` covers the last 30 days unless you pass `since`, so set it to see
+the evidence behind a stale control.
 
 `list_risks` leaves out roll-ups (risks with at least one child risk linked) by
 default, so a parent and the children it summarises are not counted twice. Pass
