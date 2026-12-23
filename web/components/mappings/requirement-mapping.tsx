@@ -123,6 +123,19 @@ function MappingRow({
 }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
+  // "Retire" and "Cancel" each remove the focused control, so move focus.
+  const retireRef = useRef<HTMLButtonElement>(null);
+  const reasonRef = useRef<HTMLInputElement>(null);
+  const moveFocus = useRef(false);
+  const toggle = (next: boolean) => {
+    moveFocus.current = true;
+    setOpen(next);
+  };
+  useEffect(() => {
+    if (!moveFocus.current) return;
+    moveFocus.current = false;
+    (open ? reasonRef : retireRef).current?.focus();
+  }, [open]);
   const retire = useMutation({
     mutationFn: async () => {
       // The older-release originals of a carried mapping go with it, or the
@@ -146,10 +159,11 @@ function MappingRow({
         <span className="text-muted-foreground">{edge.rationale}</span>
         {!open ? (
           <Button
+            ref={retireRef}
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => setOpen(true)}
+            onClick={() => toggle(true)}
           >
             Retire
           </Button>
@@ -164,6 +178,7 @@ function MappingRow({
           }}
         >
           <Input
+            ref={reasonRef}
             aria-label="Reason for retiring"
             placeholder="Why retire this mapping?"
             value={reason}
@@ -182,7 +197,7 @@ function MappingRow({
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => setOpen(false)}
+            onClick={() => toggle(false)}
           >
             Cancel
           </Button>

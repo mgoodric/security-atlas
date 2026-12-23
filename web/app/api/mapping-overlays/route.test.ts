@@ -239,6 +239,19 @@ describe("mapping overlay BFF routes for a framework page", () => {
     expect(new URL(call(spy).url).searchParams.get("framework")).toBe(slug);
   });
 
+  test.each([`org-${"a".repeat(200)}`, "org-exigences-de-sécurité"])(
+    "the report and its export accept the uploaded slug %s",
+    async (slug) => {
+      const qs = new URLSearchParams({ framework: slug });
+      for (const route of [getReport, exportReport]) {
+        const spy = upstream(200, "{}");
+        expect((await route(new Request(`http://t/?${qs}`))).status).toBe(200);
+        expect(new URL(call(spy).url).searchParams.get("framework")).toBe(slug);
+        vi.restoreAllMocks();
+      }
+    },
+  );
+
   test("the list refuses a slug longer than any framework has", async () => {
     const res = await listEdges(
       new Request(`http://t/?framework=${"a".repeat(205)}&requirement=A.1`),
