@@ -114,6 +114,31 @@ sign-in. OIDC is a later configuration step, not a prerequisite.
     [Troubleshooting → First-time login](troubleshooting/first-login.md).
 <!-- prettier-ignore-end -->
 
+## Invite a second person
+
+You do not need an identity provider to add a colleague or an auditor.
+
+1. Sign in as an admin and open **Admin → Users**.
+2. Under **Invite a person**, enter their name, email and role, then
+   choose **Create invite**.
+3. Copy the link and send it to them yourself. It is shown once. If SMTP
+   and `ATLAS_PUBLIC_BASE_URL` are [configured](configuration.md#email-smtp-notification-channel),
+   you can also have it emailed.
+4. They open the link, choose a password of 12 to 128 characters that is
+   not their email address, and are signed in with that role.
+
+A link works once and expires after seven days. Pending invites are listed
+on the same page, where you can cancel one or reissue it; reissuing stops
+the old link. Inviting an email that already has an account is refused and
+changes nothing on that account.
+
+The link is built from the address in your browser, so open the web app at
+the address your colleague can reach before you create it. If your
+organisation requires SSO, clear **Allow local invites**. That also stops
+links already sent. There is no self-service password reset for local
+accounts yet; for that and multi-factor sign-in, use
+[SSO](oidc-setup.md), which stays the recommended route for larger teams.
+
 ## Bootstrap credentials — what gets created
 
 First boot creates **two distinct credentials** the operator should know
