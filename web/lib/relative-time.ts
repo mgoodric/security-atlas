@@ -70,7 +70,7 @@ export function relativeTimeOrNever(
 //
 // `formatTimestamp` picks the visible text; `<Timestamp>`
 // (`components/ui/timestamp.tsx`) renders it inside a `<time>` whose
-// tooltip is the exact instant in UTC. Three styles:
+// tooltip is the exact instant in UTC. Four styles:
 //
 //   - "recency" — activity- and recency-style stamps (last observed,
 //     activity rows). Within RECENT_WINDOW_MS of `now` it reads as

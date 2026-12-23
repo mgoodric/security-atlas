@@ -69,6 +69,10 @@ export function NeedsAttentionList({
           >
             {it.title}
           </Link>
+          {/* The server orders a band by due instant, and a control review
+              shows the viewer's day, so two rows of one band can show their
+              days out of order. No re-sort here: the list is paged on the
+              server (#3342). */}
           <span className="text-xs text-muted-foreground">
             {it.due_at ? (
               <>
