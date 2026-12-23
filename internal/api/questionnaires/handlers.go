@@ -273,6 +273,9 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	qs, err := h.store.ListQuestionsWithAnswers(ctx, id)
 	if err != nil {
+		if httperr.ClientGone(w, r, err) {
+			return
+		}
 		httperr.WriteInternal(w, r, "questionnaires", err)
 		return
 	}

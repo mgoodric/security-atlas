@@ -342,7 +342,7 @@ The AI-assist boundary is preserved structurally: `internal/oscal/` and `oscal-b
 
 ## 10. Handing the Bundle to an Auditor
 
-Once the signed bundle is on disk, you hand it to the auditor. They verify it independently — confirming it is authentic and untampered — using stock `cosign` (for `cosign-kms` bundles) or the `atlas oscal verify` convenience command (either mode). That verifier-side flow is documented in [Verify a signed OSCAL export](../audit/verify-export.md).
+Once the signed bundle is on disk, you hand it to the auditor. They verify it independently — confirming it is authentic and untampered — using stock `cosign` (for `cosign-kms` bundles) or the `atlas oscal verify` convenience command (any of the three signing modes: `embedded-ed25519`, `cosign-kms` or `cosign-keyless`). That verifier-side flow is documented in [Verify a signed OSCAL export](../audit/verify-export.md).
 
 ### Where to read more
 

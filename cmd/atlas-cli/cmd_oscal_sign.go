@@ -2,18 +2,18 @@
 //
 // These operate on an on-disk OSCAL export bundle directory (manifest.json
 // + member files) plus the deployment's signing-mode configuration. They
-// are the operator/auditor-facing surface for the ADR-0010 Phase-1 signing
-// modes:
+// are the operator/auditor-facing surface for the three ADR-0010 signing
+// modes (embedded-ed25519, cosign-kms, and the opt-in cosign-keyless):
 //
 //   - sign         (re)signs a bundle with the configured mode.
 //   - verify       verifies a bundle, dispatching on the manifest's mode
-//     (embedded-ed25519 in-process; cosign-kms via cosign
-//     verify-blob). Backward-compatible: a pre-413 manifest
-//     with no mode field verifies as embedded.
+//     (embedded-ed25519 in-process; cosign-kms and
+//     cosign-keyless via cosign verify-blob).
+//     Backward-compatible: a pre-413 manifest with no mode
+//     field verifies as embedded.
 //   - config-check reports the resolved signing mode and whether its
-//     prerequisites are met (cosign present; KMS key usable).
-//
-// Phase 1 is kms + embedded only — keyless is slice 414.
+//     prerequisites are met (cosign present; KMS key usable;
+//     keyless identity token set).
 package main
 
 import (
@@ -21,7 +21,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -34,19 +37,44 @@ func newOscalSignCmd() *cobra.Command {
 		Use:   "oscal",
 		Short: "sign, verify, and check signing config for OSCAL export bundles",
 		Long: `Sign and verify OSCAL audit-export bundles, and check the signing
-configuration. Two Phase-1 signing modes (ADR-0010):
+configuration. Three signing modes (ADR-0010):
 
   embedded-ed25519  in-process ed25519 detached signature (air-gap default)
   cosign-kms        cosign sign-blob with a cloud-KMS key (stock-verifiable)
+  cosign-keyless    cosign keyless against an operator-run private Fulcio and
+                    Rekor (opt-in; ADR-0016)
 
 The mode is selected by ATLAS_OSCAL_SIGNING_MODE (or inferred: a set
-ATLAS_COSIGN_KMS_REF implies cosign-kms; otherwise embedded-ed25519).`,
+ATLAS_COSIGN_KMS_REF implies cosign-kms; otherwise embedded-ed25519).
+cosign-keyless is never inferred: it also needs ATLAS_COSIGN_FULCIO_URL,
+ATLAS_COSIGN_REKOR_URL and, to sign, ATLAS_COSIGN_IDENTITY_TOKEN.`,
 	}
 	cmd.AddCommand(newOscalSignSubCmd())
 	cmd.AddCommand(newOscalVerifyCmd())
 	cmd.AddCommand(newOscalConfigCheckCmd())
 	return cmd
 }
+
+// escapeText escapes control and other non-printing characters, so that text
+// from a bundle cannot redraw the terminal or forge a line of output.
+func escapeText(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsPrint(r) {
+			b.WriteRune(r)
+			continue
+		}
+		q := strconv.QuoteRune(r)
+		b.WriteString(q[1 : len(q)-1])
+	}
+	return b.String()
+}
+
+// escapedError is err with its message escaped.
+type escapedError struct{ err error }
+
+func (e escapedError) Error() string { return escapeText(e.err.Error()) }
+func (e escapedError) Unwrap() error { return e.err }
 
 // lineWriter is a tiny io.Writer-ish helper that records the first write
 // error so a sequence of output lines can be emitted and the error
@@ -77,8 +105,7 @@ func cosignClientFromConfig(cfg oscal.SigningConfig) *cosign.Client {
 // EnvKeylessIdentityToken is the OIDC token the CLI uses for cosign-keyless
 // signing. The server mints atlas's scoped `client:oscal-signer` token via
 // slice 188's client_credentials grant and plumbs it programmatically; the
-// operator-run CLI instead supplies the token out of band via this env var
-// (e.g. obtained from `atlas-cli auth token --client oscal-signer`).
+// operator-run CLI instead supplies the token out of band via this env var.
 const EnvKeylessIdentityToken = "ATLAS_COSIGN_IDENTITY_TOKEN"
 
 // envIdentityTokenSource satisfies oscal.IdentityTokenSource by reading the
@@ -234,7 +261,7 @@ func newOscalVerifyCmd() *cobra.Command {
 			dir := args[0]
 			b, err := oscal.ReadBundle(dir)
 			if err != nil {
-				return err
+				return escapedError{err} // it can quote a member name
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
 			defer cancel()
@@ -248,7 +275,7 @@ func newOscalVerifyCmd() *cobra.Command {
 			cfg, _ := oscal.ResolveSigningConfig(os.LookupEnv)
 			verifier := newCombinedVerifier(cfg)
 			if err := oscal.VerifyBundleWithCosign(ctx, b, verifier); err != nil {
-				return fmt.Errorf("verification FAILED: %w", err)
+				return fmt.Errorf("verification FAILED: %w", escapedError{err})
 			}
 			mode := oscal.ResolveMode(b.Signature.Mode)
 			lw := &lineWriter{w: cmd.OutOrStdout()}
@@ -256,14 +283,14 @@ func newOscalVerifyCmd() *cobra.Command {
 			// The key travels in the bundle, so OK alone does not say who
 			// signed it: the reader compares this with the operator's.
 			if mode == oscal.ModeEmbeddedEd25519 {
-				lw.printf("  public_key: %s\n  Compare it with the key the operator published.\n", b.Signature.PublicKey)
+				lw.printf("  public_key: %s\n  Compare it with the key the operator published.\n", escapeText(b.Signature.PublicKey))
 			}
 			// Keyless verification checks the certificate against these two, but
 			// takes them from the bundle. Non-nil: verification required it.
 			if mode == oscal.ModeCosignKeyless {
 				att := b.Signature.Keyless
 				lw.printf("  certificate_identity: %s\n  certificate_oidc_issuer: %s\n  Compare both with the values the operator published.\n",
-					att.CertificateIdentity, att.CertificateOIDCIssuer)
+					escapeText(att.CertificateIdentity), escapeText(att.CertificateOIDCIssuer))
 			}
 			return lw.err
 		},

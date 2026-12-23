@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -149,5 +150,53 @@ func TestIntegration_CosignKMSMode_BundleRoundTrip(t *testing.T) {
 	b.Members[0] = newMember("ssp.json", "system-security-plan", []byte(`{"tampered":true}`))
 	if err := VerifyBundleWithCosign(ctx, b, adapter); err == nil {
 		t.Fatal("cosign-kms verify must fail on a tampered member")
+	}
+}
+
+// #3317: verify-export.sh tells a bad signature from a check it could not make
+// by cosign's own messages, so it runs here against the real binary.
+func TestIntegration_VerifyExportScript_RealCosign(t *testing.T) {
+	requireCosignBinary(t)
+	requireRecipeTools(t, os.Getenv("CI") != "")
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	operator, other := newLocalKeyCosign(t), newLocalKeyCosign(t)
+	signer, err := NewKMSSigner(operator, "awskms:///alias/atlas-oscal-integration-test")
+	if err != nil {
+		t.Fatalf("NewKMSSigner: %v", err)
+	}
+	b := &Bundle{Members: fourDocuments(), FreezeRevision: 1, RevisionHash: strings.Repeat("ab", 32)}
+	if b.Signature, err = signer.SignBundle(ctx, b); err != nil {
+		t.Fatalf("SignBundle: %v", err)
+	}
+	dir := t.TempDir()
+	if _, err := b.WriteBundle(dir); err != nil {
+		t.Fatalf("write bundle: %v", err)
+	}
+
+	for name, tc := range map[string]struct {
+		key  string
+		code int
+		last string
+	}{
+		"the operator's key": {operator.pubPath, 0, "OK: "},
+		"another key":        {other.pubPath, 1, "STOP, do not trust this bundle"},
+		"mistyped key path":  {operator.pubPath + ".typo", 2, uncheckedLine},
+		"unreachable KMS":    {"hashivault://atlas-oscal", 2, uncheckedLine},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd := exec.CommandContext(ctx, "bash", verifyExportScript, dir, tc.key) //nolint:gosec // test-controlled arguments
+			// Nothing listens on port 1.
+			cmd.Env = append(os.Environ(), "VAULT_ADDR=http://127.0.0.1:1", "VAULT_TOKEN=unused")
+			out, err := cmd.CombinedOutput()
+			if code := exitCode(err); code != tc.code {
+				t.Errorf("exit status %d, want %d:\n%s", code, tc.code, out)
+			}
+			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+			if !strings.HasPrefix(lines[len(lines)-1], tc.last) {
+				t.Errorf("last line does not start with %q:\n%s", tc.last, out)
+			}
+		})
 	}
 }

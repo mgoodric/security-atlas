@@ -3,9 +3,11 @@ package oscal
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -21,11 +23,20 @@ const (
 )
 
 // stubCosign stands in for cosign with one real signature: it succeeds only
-// for the key, signature and digest bytes named in its environment.
+// for the key, signature and digest bytes named in its environment, and
+// otherwise answers as cosign does for a signature that does not match.
+// STUB_ERROR makes it fail with that message instead.
 const stubCosign = `#!/usr/bin/env bash
+if [ -n "${STUB_ERROR:-}" ]; then
+  echo "Error: $STUB_ERROR" >&2
+  exit 1
+fi
 [ "$1" = verify-blob ] && [ "$2" = --key ] && [ "$3" = "$STUB_KEY" ] &&
   [ "$4" = --signature ] && [ "$(cat "$5")" = "$STUB_SIGNATURE" ] &&
-  [ "$6" = --insecure-ignore-tlog=true ] && cmp -s "$7" "$STUB_BLOB" || exit 1
+  [ "$6" = --insecure-ignore-tlog=true ] && cmp -s "$7" "$STUB_BLOB" || {
+  echo "Error: invalid signature when validating ASN.1 encoded signature" >&2
+  exit 1
+}
 echo "Verified OK" >&2
 `
 
@@ -237,10 +248,10 @@ func TestVerifyExportScript_MissingTool(t *testing.T) {
 			cmd := exec.Command(bash, r.args...) //nolint:gosec // test-controlled arguments
 			cmd.Env = append(os.Environ(), "PATH="+bin)
 			out, err := cmd.CombinedOutput()
-			if err == nil {
-				t.Errorf("exit status 0:\n%s", out)
+			if code := exitCode(err); code != 2 {
+				t.Errorf("exit status %d, want 2", code)
 			}
-			if want := tool + " is not installed; the bundle was not checked\n"; string(out) != want {
+			if want := tool + " is not installed\n" + uncheckedLine + "\n"; string(out) != want {
 				t.Errorf("got %q, want %q", out, want)
 			}
 		})
@@ -349,12 +360,8 @@ func TestVerifyExportScript_Refuses(t *testing.T) {
 				t.Fatalf("symlink: %v", err)
 			}
 		}},
-		"embedded mode":   {"not a cosign-kms bundle", func(r *scriptRun) { r.replace(`"cosign-kms"`, `"embedded-ed25519"`) }},
 		"cosign refuses":  {"cosign did not verify the signature", func(r *scriptRun) { r.env = append(r.env, "STUB_SIGNATURE=other") }},
 		"a different key": {"cosign did not verify the signature", func(r *scriptRun) { r.args[2] = "other.pub" }},
-		"empty key":       {"no public key given", func(r *scriptRun) { r.args[2] = "" }},
-		"no key argument": {"usage: bash verify-export.sh", func(r *scriptRun) { r.args = r.args[:2] }},
-		"no bundle there": {"no manifest.json in the bundle directory", func(r *scriptRun) { r.args[1] = filepath.Join(r.dir, "nowhere") }},
 		"a fifth document": {notFour, func(r *scriptRun) {
 			r.write("extra.json", "{}")
 			r.replace(`"members": [`, `"members": [{"filename": "extra.json", "sha256": "`+
@@ -383,8 +390,11 @@ func TestVerifyExportScript_Refuses(t *testing.T) {
 			r.t = t
 			tc.attack(r)
 			out, err := r.run()
-			if err == nil {
-				t.Errorf("exit status 0:\n%s", out)
+			if code := exitCode(err); code != 1 {
+				t.Errorf("exit status %d, want 1:\n%s", code, out)
+			}
+			if strings.Contains(out, uncheckedLine) {
+				t.Errorf("said it could not check:\n%s", out)
 			}
 			if strings.HasPrefix(out, "OK") || strings.Contains(out, "\nOK") {
 				t.Errorf("printed OK:\n%s", out)
@@ -396,6 +406,98 @@ func TestVerifyExportScript_Refuses(t *testing.T) {
 				t.Errorf("did not say STOP:\n%s", out)
 			}
 		})
+	}
+}
+
+const uncheckedLine = "could not check this bundle; do not rely on it until a run ends in OK"
+
+// exitCode is the status a run of the script ended with, or -1.
+func exitCode(err error) int {
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &exit):
+		return exit.ExitCode()
+	}
+	return -1
+}
+
+// #3317: when the check itself cannot be made, the script says so with its own
+// exit status, and never that the bundle is bad or good.
+func TestVerifyExportScript_CouldNotCheck(t *testing.T) {
+	requireRecipeTools(t, os.Getenv("CI") != "")
+	// cosign's own words for each, abbreviated.
+	cosignSays := func(msg string) func(*scriptRun) {
+		return func(r *scriptRun) { r.env = append(r.env, "STUB_ERROR="+msg) }
+	}
+	cases := map[string]struct {
+		reason  string
+		arrange func(r *scriptRun)
+	}{
+		"mistyped key path": {"no such file or directory",
+			cosignSays("loading public key: open opertor.pub: no such file or directory")},
+		// A path that quotes a mismatch message is not one.
+		"mismatch words in the key path": {"no such file or directory",
+			cosignSays("loading public key: open crypto/rsa: verification error: no such file or directory")},
+		"unreachable KMS": {"connection refused",
+			cosignSays("getting public key: dial tcp 127.0.0.1:1: connect: connection refused")},
+		"unsupported cosign": {"unknown flag",
+			cosignSays("unknown flag: --insecure-ignore-tlog")},
+		"embedded mode":   {"not a cosign-kms bundle", func(r *scriptRun) { r.replace(`"cosign-kms"`, `"embedded-ed25519"`) }},
+		"empty key":       {"no public key given", func(r *scriptRun) { r.args[2] = "" }},
+		"no key argument": {"usage: bash verify-export.sh", func(r *scriptRun) { r.args = r.args[:2] }},
+		"mistyped bundle path": {"does not exist or is not a directory",
+			func(r *scriptRun) { r.args[1] = filepath.Join(r.dir, "nowhere") }},
+		"not the bundle directory": {"no manifest.json in the bundle directory",
+			func(r *scriptRun) { r.args[1] = r.t.TempDir() }},
+		"unreadable document": {"", func(r *scriptRun) {
+			if os.Getuid() == 0 {
+				r.t.Skip("root reads any file")
+			}
+			if err := os.Chmod(filepath.Join(r.dir, "ssp.json"), 0); err != nil {
+				r.t.Fatalf("chmod: %v", err)
+			}
+		}},
+	}
+	signed := signedKMSBundle(1)
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newScriptRun(t, signed)
+			r.t = t
+			tc.arrange(r)
+			out, err := r.run()
+			if code := exitCode(err); code != 2 {
+				t.Errorf("exit status %d, want 2:\n%s", code, out)
+			}
+			if !strings.Contains(out, tc.reason) || !strings.HasSuffix(out, uncheckedLine+"\n") {
+				t.Errorf("want reason %q and the could-not-check line:\n%s", tc.reason, out)
+			}
+			if strings.HasPrefix(out, "OK") || strings.Contains(out, "\nOK:") || strings.Contains(out, "do not trust") {
+				t.Errorf("gave a verdict:\n%s", out)
+			}
+		})
+	}
+}
+
+// The page names the cosign version CI checks the script and signing with.
+func TestVerifyExportPageNamesCIsCosign(t *testing.T) {
+	ci, err := os.ReadFile("../../.github/workflows/ci.yml")
+	if err != nil {
+		t.Fatalf("read ci.yml: %v", err)
+	}
+	pins := regexp.MustCompile(`cosign-release: "(v[0-9.]+)"`).FindAllStringSubmatch(string(ci), -1)
+	if len(pins) == 0 {
+		t.Fatal("ci.yml pins no cosign-release")
+	}
+	doc, err := os.ReadFile(verifyExportDoc)
+	if err != nil {
+		t.Fatalf("read %s: %v", verifyExportDoc, err)
+	}
+	for _, pin := range pins {
+		if !strings.Contains(string(doc), "cosign "+pin[1]) {
+			t.Errorf("%s does not name cosign %s", verifyExportDoc, pin[1])
+		}
 	}
 }
 

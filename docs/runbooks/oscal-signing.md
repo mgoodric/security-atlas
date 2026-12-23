@@ -2,15 +2,21 @@
 
 This runbook covers how security-atlas signs the OSCAL audit-export
 bundle, how to choose a signing mode, how to configure each, and how an
-auditor verifies a bundle. It documents **Phase 1** of the ADR-0010
-cosign migration (slice 413 / 368a): the `embedded-ed25519` and
-`cosign-kms` modes. The `cosign-keyless` mode (Fulcio + Rekor) is **not
-yet available** — it is slice 414 (368b), gated on a separate
-OIDC-identity decision.
+auditor verifies a bundle. There are three modes: `embedded-ed25519`,
+`cosign-kms` and the opt-in `cosign-keyless` (an operator-run private Fulcio
+and Rekor).
 
-> Design authority: [ADR-0010](../adr/0010-oscal-cosign-signing.md).
-> Code: `internal/oscal/sign.go` (embedded); `internal/oscal/sign_cosign.go` +
-> `internal/oscal/cosign/` (cosign-kms); `cmd/atlas-cli/cmd_oscal_sign.go` (CLI).
+> Design authority: [ADR-0010](../adr/0010-oscal-cosign-signing.md) and, for
+> keyless, [ADR-0016](../adr/0016-oidc-identity-for-keyless-signing.md).
+> Code: `internal/oscal/sign.go` (embedded); `internal/oscal/sign_cosign.go`
+> (cosign-kms); `internal/oscal/sign_keyless.go` (cosign-keyless);
+> `internal/oscal/cosign/` (the cosign subprocess);
+> `cmd/atlas-cli/cmd_oscal_sign.go` (CLI).
+
+> **Which signs what.** The server's export and `oscal-export` sign with
+> `embedded-ed25519` only: the server with `OSCAL_SIGNING_KEY`, `oscal-export`
+> with a new key on each run. The two cosign modes are applied to a bundle on
+> disk with `atlas oscal sign`.
 
 ---
 
@@ -32,24 +38,25 @@ assembles a bundle (`ssp.json`, `assessment-plan.json`,
   signed. The full list and the stock-tools script are in
   `docs-site/docs/audit/verify-export.md`.
 - The signature is recorded in `manifest.json` under `signature`, which
-  now carries a **`mode`** field (`embedded-ed25519` or `cosign-kms`) so
-  a verifier knows which validation path to run.
+  now carries a **`mode`** field (`embedded-ed25519`, `cosign-kms` or
+  `cosign-keyless`) so a verifier knows which validation path to run.
 
 The digest derivation is identical across modes — only **how the digest
 is signed** differs.
 
 ---
 
-## The two Phase-1 modes
+## The three modes
 
-| Mode               | Runtime dependency      | Network           | Identity anchor              | Air-gap | Auditor verifies with          |
-| ------------------ | ----------------------- | ----------------- | ---------------------------- | ------- | ------------------------------ |
-| `embedded-ed25519` | none (Go binary only)   | none              | raw public key in manifest   | YES     | `atlas oscal verify` (bespoke) |
-| `cosign-kms`       | `cosign` binary + a KMS | KMS endpoint only | the KMS key + its IAM policy | no      | stock `cosign verify-blob`     |
+| Mode               | Runtime dependency                 | Network                   | Identity anchor                  | Air-gap | Auditor verifies with                |
+| ------------------ | ---------------------------------- | ------------------------- | -------------------------------- | ------- | ------------------------------------ |
+| `embedded-ed25519` | none (Go binary only)              | none                      | raw public key in manifest       | YES     | `atlas oscal verify` (bespoke)       |
+| `cosign-kms`       | `cosign` binary + a KMS            | KMS endpoint only         | the KMS key + its IAM policy     | no      | stock `cosign verify-blob`           |
+| `cosign-keyless`   | `cosign` + your own Fulcio + Rekor | your Sigstore (and Rekor) | an OIDC identity in a short cert | no      | `atlas oscal verify` (runs `cosign`) |
 
-Neither Phase-1 mode uses Fulcio, Rekor, or an OIDC identity. `cosign-kms`
-signs **offline of the Sigstore public infrastructure** — it never
-uploads to a transparency log.
+`embedded-ed25519` and `cosign-kms` use no Fulcio, Rekor or OIDC identity, and
+never upload to a transparency log. `cosign-keyless` uses all three, and only
+ever against a Sigstore that you run, never the public one.
 
 ---
 
@@ -57,12 +64,14 @@ uploads to a transparency log.
 
 Per the ADR-0010 default table:
 
+`cosign-keyless` is no deployment's default: it must be selected explicitly.
+
 | Deployment shape                         | Default            | Notes                                             |
 | ---------------------------------------- | ------------------ | ------------------------------------------------- |
 | Self-host, air-gapped (`docker-compose`) | `embedded-ed25519` | The only mode reachable with no network. Default. |
 | Self-host, connected, with a cloud KMS   | `cosign-kms`       | Opt in by setting `ATLAS_COSIGN_KMS_REF`.         |
 | Self-host, connected, no KMS             | `embedded-ed25519` | No cloud coupling is forced on you.               |
-| SaaS / Helm                              | `cosign-kms` at GA | `cosign-keyless` only after slice 414.            |
+| SaaS / Helm                              | `cosign-kms` at GA | `cosign-keyless` is opt-in.                       |
 
 **Air-gap guidance (read this):** `embedded-ed25519` is the default and
 the only mode an air-gapped deployment can use. It is fully hermetic —
@@ -75,15 +84,18 @@ whether your deployment can reach a KMS, stay on `embedded-ed25519`.
 
 ## Configuration
 
-The mode is selected by environment variables, resolved identically by
-the server, the CLI, and `config-check`:
+`atlas oscal sign` and `config-check` select the mode from environment
+variables (the server reads only `OSCAL_SIGNING_KEY`):
 
-| Variable                   | Purpose                                                                  |
-| -------------------------- | ------------------------------------------------------------------------ |
-| `ATLAS_OSCAL_SIGNING_MODE` | Explicit mode: `embedded-ed25519` or `cosign-kms`. If unset, see below.  |
-| `ATLAS_COSIGN_KMS_REF`     | The cosign KMS key reference. A set value **infers** `cosign-kms`.       |
-| `ATLAS_COSIGN_BINARY`      | Override the cosign binary path (default: resolve `cosign` on PATH).     |
-| `OSCAL_SIGNING_KEY`        | Hex ed25519 seed or private key for `embedded-ed25519` (else ephemeral). |
+| Variable                      | Purpose                                                                  |
+| ----------------------------- | ------------------------------------------------------------------------ |
+| `ATLAS_OSCAL_SIGNING_MODE`    | Explicit mode: `embedded-ed25519`, `cosign-kms` or `cosign-keyless`.     |
+| `ATLAS_COSIGN_KMS_REF`        | The cosign KMS key reference. A set value **infers** `cosign-kms`.       |
+| `ATLAS_COSIGN_FULCIO_URL`     | `cosign-keyless`: your Fulcio. Required.                                 |
+| `ATLAS_COSIGN_REKOR_URL`      | `cosign-keyless`: your Rekor. Required.                                  |
+| `ATLAS_COSIGN_IDENTITY_TOKEN` | `cosign-keyless`: the OIDC token `atlas oscal sign` signs with.          |
+| `ATLAS_COSIGN_BINARY`         | Override the cosign binary path (default: resolve `cosign` on PATH).     |
+| `OSCAL_SIGNING_KEY`           | Hex ed25519 seed or private key for `embedded-ed25519` (else ephemeral). |
 
 **Resolution rules:**
 
@@ -92,6 +104,8 @@ the server, the CLI, and `config-check`:
 2. Else if `ATLAS_COSIGN_KMS_REF` is set, the mode is inferred as
    `cosign-kms`.
 3. Else the mode is `embedded-ed25519` (the air-gap-safe default).
+4. `cosign-keyless` is never inferred. It needs
+   `ATLAS_OSCAL_SIGNING_MODE=cosign-keyless` and both URLs.
 
 ### `embedded-ed25519` setup
 
@@ -146,6 +160,24 @@ stay verifiable but are not anchored to a long-lived identity.
 > variable, it can be added to the allowlist in code
 > (`internal/oscal/cosign/cosign.go`, `WithExtraEnvKeys`).
 
+### `cosign-keyless` setup
+
+Read [ADR-0016](../adr/0016-oidc-identity-for-keyless-signing.md) first.
+
+1. **Run a private Fulcio and Rekor** whose trust root accepts your atlas
+   issuer, and set up `cosign` to trust that Sigstore root.
+2. **Get an OIDC token** for atlas's `client:oscal-signer` client.
+3. **Configure and sign:**
+
+   ```bash
+   export ATLAS_OSCAL_SIGNING_MODE=cosign-keyless
+   export ATLAS_COSIGN_FULCIO_URL="https://fulcio.internal.example"
+   export ATLAS_COSIGN_REKOR_URL="https://rekor.internal.example"
+   export ATLAS_COSIGN_IDENTITY_TOKEN="<token>"
+   atlas oscal config-check            # reports whether the token is set
+   atlas oscal sign <bundle-dir>
+   ```
+
 ---
 
 ## CLI surface
@@ -170,7 +202,7 @@ atlas oscal verify <bundle-dir>
 
 ### `cosign-kms` bundles — stock cosign
 
-This is the value Phase 1 delivers: an auditor verifies with **stock
+An auditor verifies these with **stock
 cosign**, no atlas-specific tooling. Point them at
 `docs-site/docs/audit/verify-export.md`, which carries the script
 (`verify-export.sh`), or use `atlas oscal verify`. Give them your public key
@@ -178,6 +210,16 @@ cosign**, no atlas-specific tooling. Point them at
 
 The operator can also publish the KMS public key (`cosign public-key
 --key <kms-ref> > atlas-oscal.pub`) so verifiers use a plain key file.
+
+### `cosign-keyless` bundles
+
+```bash
+atlas oscal verify <bundle-dir>
+```
+
+It prints the certificate identity and issuer, which come from the bundle.
+Publish both values to your auditor separately so they can compare them. See
+`docs-site/docs/audit/verify-export.md`.
 
 ### `embedded-ed25519` bundles
 
@@ -260,4 +302,5 @@ exactly as before. No re-signing is required. (Tested:
 | `config-check --probe` → `KMS key … not usable`        | Cloud credentials / IAM: the runtime identity lacks `kms:Sign` on the key.  |
 | `KMS reference … does not use a known provider scheme` | Use an `awskms://` / `gcpkms://` / `azurekms://` / `hashivault://` URI.     |
 | `bundle digest mismatch — members changed`             | A member file was altered after signing. The bundle is not authentic.       |
-| `cosign-keyless is not available`                      | Phase 1 ships kms + embedded only. Keyless is slice 414.                    |
+| `cosign-keyless requires ATLAS_COSIGN_FULCIO_URL …`    | Set both `ATLAS_COSIGN_FULCIO_URL` and `ATLAS_COSIGN_REKOR_URL`.            |
+| `cosign-keyless requires an OIDC identity token …`     | Set `ATLAS_COSIGN_IDENTITY_TOKEN`.                                          |

@@ -411,3 +411,44 @@ func TestWriteExportError_ClientGoneIs499AndNotLogged(t *testing.T) {
 		t.Errorf("a cancelled export was logged:\n%s", got)
 	}
 }
+
+// #3317: these two answers keep their own message, and their cause reaches the
+// log and not the body. Not parallel: the default logger is process-wide.
+func TestExport_BridgeAndSigningFailuresAreLogged(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sentinel error
+		status   int
+		message  string
+	}{
+		"bridge":  {oscal.ErrBridgeUnavailable, http.StatusBadGateway, "oscal-bridge service unavailable"},
+		"signing": {oscal.ErrSigningFailed, http.StatusInternalServerError, "bundle signing failed; no bundle was produced"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logged bytes.Buffer
+			prev, out, flags := slog.Default(), log.Writer(), log.Flags()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+			t.Cleanup(func() {
+				slog.SetDefault(prev)
+				log.SetOutput(out)
+				log.SetFlags(flags)
+			})
+
+			router, _ := newRouterWith(&fakeExporter{err: fmt.Errorf("%w: the-cause", tc.sentinel)})
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, newRequest(t, ""))
+
+			if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.message) {
+				t.Errorf("answered %d %q, want %d %q", w.Code, w.Body.String(), tc.status, tc.message)
+			}
+			if strings.Contains(w.Body.String(), "the-cause") {
+				t.Errorf("the cause reached the client: %s", w.Body.String())
+			}
+			got := logged.String()
+			for _, want := range []string{"level=ERROR", "the-cause", fmt.Sprintf("status=%d", tc.status)} {
+				if !strings.Contains(got, want) {
+					t.Errorf("log lacks %q:\n%s", want, got)
+				}
+			}
+		})
+	}
+}
