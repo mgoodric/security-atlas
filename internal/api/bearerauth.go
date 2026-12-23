@@ -8,8 +8,9 @@ import (
 	"github.com/mgoodric/security-atlas/internal/auth/apikeystore"
 )
 
-// authenticateBearer resolves an API-key bearer for both the HTTP middleware
-// and the gRPC interceptor. The in-memory credstore answers first; a token it
+// authenticateBearer resolves an API-key bearer for the gRPC interceptor and
+// for httpAuthMiddlewareWithExemptions, which only tests mount: the HTTP
+// server takes JWTs (ADR 0003). The in-memory credstore answers first; a token it
 // does not know falls back to the DB-backed apikeystore, which holds the keys
 // issued or rotated through /v1/admin/credentials since boot (#3211). apikeys
 // may be nil.

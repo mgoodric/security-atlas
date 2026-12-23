@@ -319,7 +319,7 @@
     },
     {
       "name": "create_risk",
-      "description": "Propose a new risk register entry. The proposal is staged at state='ai_proposed' until a tenant admin confirms or rejects it. Use confirm_write(proposal_id) to commit. No audit-binding artifact is published until a human approves.",
+      "description": "Propose a new risk register entry. The proposal is staged at state='ai_proposed' until a tenant admin confirms or rejects it in the web app; give the person the reply's approval_url. No audit-binding artifact is published until a human approves.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -391,7 +391,7 @@
     },
     {
       "name": "update_control_state",
-      "description": "Propose a control-state override (manual.control_state_override.v1 evidence record). Constitutional invariant #2 forbids direct writes to control_evaluations; this tool routes through evidence so the eval engine observes the override on the same pipeline as connector-pushed evidence. Approval records the override; it does not set the control's state, which is recalculated from all evidence and may not change. Proposal sits at state='ai_proposed' until confirmed.",
+      "description": "Propose a control-state override (manual.control_state_override.v1 evidence record). Constitutional invariant #2 forbids direct writes to control_evaluations; this tool routes through evidence so the eval engine observes the override on the same pipeline as connector-pushed evidence. Approval records the override; it does not set the control's state, which is recalculated from all evidence and may not change. Proposal sits at state='ai_proposed' until a tenant admin confirms it in the web app; give the person the reply's approval_url.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -424,7 +424,7 @@
     },
     {
       "name": "push_evidence",
-      "description": "Propose an evidence record append. Same wire shape as the push SDK (slice 003) but mediated by HITL approval because the LLM is the origin. Proposal sits at state='ai_proposed' until a tenant admin confirms. On confirm the record goes through the same ingest checks as a push: observed_at within 24h, payload valid for the kind's schema.",
+      "description": "Propose an evidence record append. Same wire shape as the push SDK (slice 003) but mediated by HITL approval because the LLM is the origin. Proposal sits at state='ai_proposed' until a tenant admin confirms it in the web app (give the person the reply's approval_url). On confirm the record goes through the same ingest checks as a push: observed_at within 24h, payload valid for the kind's schema.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -470,7 +470,7 @@
     },
     {
       "name": "update_risk_treatment",
-      "description": "Propose a risk treatment change (and optionally an owner reassignment). Proposal sits at state='ai_proposed' until a tenant admin confirms.",
+      "description": "Propose a risk treatment change (and optionally an owner reassignment). Proposal sits at state='ai_proposed' until a tenant admin confirms it in the web app; give the person the reply's approval_url.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -523,7 +523,7 @@
     },
     {
       "name": "link_child_risks",
-      "description": "Propose attaching existing risks as children of an existing parent risk, so they roll up to it. The parent's own score and treatment are not changed. Proposal sits at state='ai_proposed' until a tenant admin confirms.",
+      "description": "Propose attaching existing risks as children of an existing parent risk, so they roll up to it. The parent's own score and treatment are not changed. Proposal sits at state='ai_proposed' until a tenant admin confirms it in the web app; give the person the reply's approval_url.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -550,7 +550,7 @@
     },
     {
       "name": "unlink_child_risk",
-      "description": "Propose detaching a child risk from its parent risk. Neither risk is deleted. Proposal sits at state='ai_proposed' until a tenant admin confirms.",
+      "description": "Propose detaching a child risk from its parent risk. Neither risk is deleted. Proposal sits at state='ai_proposed' until a tenant admin confirms it in the web app; give the person the reply's approval_url.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -566,23 +566,6 @@
         "required": [
           "parent_risk_id",
           "child_risk_id"
-        ],
-        "type": "object"
-      }
-    },
-    {
-      "name": "confirm_write",
-      "description": "Confirm an ai_proposed write proposal. Requires the caller's credential to be a tenant admin; the platform runs the canonical Applier inside the same transaction as the state flip. Idempotent: a second call on an applied proposal returns a 409 conflict.",
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "proposal_id": {
-            "description": "Proposal UUID to confirm. The caller's credential MUST be a tenant admin.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "proposal_id"
         ],
         "type": "object"
       }

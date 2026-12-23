@@ -125,10 +125,9 @@ func run(args []string, stdin *os.File, stdout, stderr *os.File) (int, error) {
 
 	// Slice 173: tools.AllWithWrites returns the slice-172 read tools
 	// plus the slice-173 write tools (create_risk, update_control_state,
-	// push_evidence, update_risk_treatment, confirm_write). The write
-	// tools never commit directly — they file a proposal at state=
-	// ai_proposed and an operator confirms via confirm_write or the
-	// web UI.
+	// push_evidence, update_risk_treatment). The write tools never commit
+	// directly — they file a proposal at state=ai_proposed and a person
+	// confirms it in the web app (#3230).
 	toolset := tools.AllWithWrites(client)
 	logEnv := newStderrLogger(stderr)
 

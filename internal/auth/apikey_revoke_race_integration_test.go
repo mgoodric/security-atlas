@@ -9,6 +9,7 @@ package auth_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -190,4 +191,38 @@ func TestGRPCAdminKeyAudit_ConcurrentRevokesWriteOneRow(t *testing.T) {
 		t.Errorf("api_key_revoke rows = %d, want 1", n)
 	}
 	assertRevokedAtIsRevokeRow(t, tenant, keyID)
+}
+
+// #3245: gRPC Rotate goes through apikeystore.Store, which must serialize two
+// rotates of one key as the credstore mutex did: one successor, not two.
+func TestAPIKeyAudit_ConcurrentRotatesMintOneSuccessor(t *testing.T) {
+	tenant := uuid.New()
+	cleanupKeys(t, tenant)
+	ctx := withTenant(t, tenant)
+	store := newAuditKeyStore()
+	by := apikeystore.Actor{UserID: uuid.New(), Principal: "race"}
+
+	cred, _, err := store.Issue(ctx, tenant.String(), apikeystore.IssueInput{}, by)
+	if err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+	keyID := uuid.MustParse(strings.TrimPrefix(cred.ID, "key_"))
+	rotate := func() error {
+		_, _, _, err := store.Rotate(ctx, tenant.String(), keyID, by)
+		return err
+	}
+
+	errs := raceRevokes(t, keyID, [2]func() error{rotate, rotate})
+	won, refused := 0, 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			won++
+		case errors.Is(err, apikeystore.ErrUnknownKey):
+			refused++
+		}
+	}
+	if won != 1 || refused != 1 {
+		t.Fatalf("rotate errors = %v; want one success and one ErrUnknownKey", errs)
+	}
 }

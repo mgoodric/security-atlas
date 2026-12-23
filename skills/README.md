@@ -19,8 +19,9 @@ just save your team from re-explaining the same workflow each time.
 
 All three are **read-only** — they only query your program. If a briefing suggests
 a change (say, re-treating a risk), the assistant uses the MCP **write tools**,
-which file a _proposal_ you approve before anything is committed. Nothing is
-mutated unattended. See the [MCP server guide](../docs-site/docs/mcp.md) for the
+which file a _proposal_ you approve in the web app before anything is committed.
+Nothing is mutated unattended. The assistant cannot approve; never give it your
+browser session or password, which the server can't tell apart from you. See the [MCP server guide](../docs-site/docs/mcp.md) for the
 approval flow.
 
 ## Install

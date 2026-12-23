@@ -58,6 +58,12 @@ type AtlasClaims struct {
 	// this token was checked. A password change or reset raises the user's
 	// version, and an older token is refused (#3285). Absent means 0.
 	SessionVersion int64 `json:"atlas:session_version,omitempty"`
+	// WebSignIn is set only on a token minted for a person signing in to
+	// the web app: a local password login, or the authorization_code
+	// redemption of a browser session (#3230). A tenant switch copies it.
+	// Every other token, and every token minted before the claim existed,
+	// lacks it.
+	WebSignIn bool `json:"atlas:web_sign_in,omitempty"`
 }
 
 // APIKeyClaim names the key a token was exchanged from and the role cap the

@@ -487,6 +487,8 @@ func (t *TokenEndpoint) handleTokenExchange(w http.ResponseWriter, r *http.Reque
 		Roles:            claims.Roles,
 		SuperAdmin:       superAdmin,
 		SessionVersion:   sessionVersion,
+		// #3230: copied, never set.
+		WebSignIn: claims.WebSignIn,
 	}
 
 	tok, err := t.signer.Sign(r.Context(), newClaims)
