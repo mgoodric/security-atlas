@@ -1768,8 +1768,15 @@ type Querier interface {
 	// is newer than it. Pending and failed claims do not count, so their rows are
 	// tried again. notify.SentHidden moves the mark back from here (#3315).
 	LastSentEmailDigestAt(ctx context.Context, arg LastSentEmailDigestAtParams) (pgtype.Timestamptz, error)
-	// The most recent successful backup run — what restore-verification restores.
+	// When a run of this kind last succeeded at this location, and the database's
+	// clock, which every replica shares. A success dated after now, left by a clock
+	// that was since set back, does not count (#3323).
+	LastSucceededRun(ctx context.Context, arg LastSucceededRunParams) (LastSucceededRunRow, error)
+	// The most recent successful backup run at any location.
 	LatestSucceededBackup(ctx context.Context) (BackupRun, error)
+	// The most recent successful backup at one location — what restore-verification
+	// restores (#3323).
+	LatestSucceededBackupAt(ctx context.Context, location string) (BackupRun, error)
 	// The most-recent reviewed_at for a vendor, used to keep vendors.last_review_date
 	// consistent with the ledger (AC-2, decisions log D2). Returns no row when the
 	// vendor has no reviews; the store treats pgx.ErrNoRows as "leave the scalar".
@@ -3394,6 +3401,9 @@ type Querier interface {
 	// /v1/approvals and its sidebar badge. A closed risk's acceptance cannot
 	// be approved until it is reopened, so it is not read.
 	ListRisksWithProposedAcceptance(ctx context.Context, tenantID pgtype.UUID) ([]Risk, error)
+	// Backups at this location still marked running. Read only while holding the
+	// backup lock, when no replica can be making one (#3323).
+	ListRunningBackupsAt(ctx context.Context, location string) ([]BackupRun, error)
 	// Paginated anchor list for a specific framework_version. Caller supplies
 	// limit + offset; default at the call site.
 	ListSCFAnchorsForVersion(ctx context.Context, arg ListSCFAnchorsForVersionParams) ([]ScfAnchor, error)
