@@ -72,12 +72,11 @@ type classified struct {
 //
 //  1. reads the freshness read model and classifies each control into a band,
 //  2. releases the alert claims of every control that is fresh again,
+//  3. for each active user, writes one alert per control that newly went
+//     stale and, once per digest week, one digest.
 //
 // Claims are per bundle, so uploading a new version of a stale control does not
 // start a new episode.
-//
-//  3. for each active user, writes one alert per control that newly went
-//     stale and, once per digest week, one digest.
 //
 // A user's first pass writes no alerts: it claims the current stale controls
 // and leaves the digest as the one summary. A user who opted out of in_app is
