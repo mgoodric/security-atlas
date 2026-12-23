@@ -51,6 +51,8 @@ var kindSourceResource = map[unifiedlog.Kind]string{
 	// /v1/controls/{id}/carry-forward and read with the controls.
 	unifiedlog.KindControlCarryForward: "controls",
 	unifiedlog.KindControlAnchorChoice: "controls",
+	// Framework imports (#3219) are read with the framework.
+	unifiedlog.KindFrameworkImport: "frameworks",
 }
 
 // kindSourceAdminSegment names, for a kind whose source resource is

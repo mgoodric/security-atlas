@@ -43,7 +43,7 @@ const ROUTES = [
   {
     route: `/requirements/${ZERO}`,
     id: "requirements",
-    title: "Requirement detail",
+    title: "Frameworks and requirements",
     body: "This page shows that chain for one requirement.",
     terms: ["requirement"],
   },

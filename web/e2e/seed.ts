@@ -169,6 +169,9 @@ export type FixtureName =
   // #3210 — a tenant with one admin, a grc_engineer, a control and
   // self-approval off, for self-approval-setting.spec.ts.
   | "self-approval-setting"
+  // #3219 — a tenant with one admin, who adds a framework, for
+  // framework-import-3219.spec.ts.
+  | "framework-import-3219"
   // #2116 — an admin approver user, for policy-lifecycle.spec.ts.
   | "policy-lifecycle"
   // #2172 — a tenant with one grc_engineer member whose module access

@@ -56,6 +56,15 @@ describe("describeEvent", () => {
     );
   });
 
+  it("reads an added framework and a new version of one (#3219)", () => {
+    expect(
+      describeEvent(row("framework_import", "add_framework")),
+    ).toMatchObject({ phrase: "added", noun: "framework" });
+    expect(describeEvent(row("framework_import", "add_version"))).toMatchObject(
+      { phrase: "added a new version of", noun: "framework" },
+    );
+  });
+
   it("tells a carried posture target from one set by hand (#2406)", () => {
     expect(
       describeEvent(row("posture_target", "set", "framework_version")),

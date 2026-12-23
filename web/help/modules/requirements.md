@@ -1,7 +1,7 @@
 ---
 id: requirements
-title: Requirement detail
-routes: [/requirements]
+title: Frameworks and requirements
+routes: [/requirements, /catalog/frameworks]
 terms:
   [requirement, anchor, strm, org-mapping, coverage-strength, confidence-band]
 diagrams: []
@@ -35,9 +35,24 @@ can see how much of the coverage rests on your own claims.
 The controls listed are yours on those anchors. Open one to see its
 evidence.
 
+## Frameworks
+
+The **Frameworks** page lists the bundled frameworks and any your
+organisation added. Open a version to read its requirements; one that no
+mapping ties to an SCF control reads "Not mapped".
+
+**Add framework** takes a CSV or XLSX file with a code and a title for
+each requirement, and an optional description. Preview it: every row is
+listed as accepted or rejected with the reason, a column that isn't
+recognised can be chosen by hand, and nothing is saved until you confirm.
+Only your organisation sees the framework, and it can't take a bundled
+framework's name. A version is never edited: to correct one, upload the
+whole list again under the same name with a new version.
+
 ## Who can do what
 
 - **Read this page**: everyone in your organisation.
+- **Add a framework**: admins and GRC engineers.
 - **Add or retire an org mapping**: admins and GRC engineers, from the
   Audited under report.
 - **Change a catalog mapping**: no one here. The crosswalk comes from

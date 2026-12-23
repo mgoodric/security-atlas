@@ -160,6 +160,19 @@ allow if {
     parts[5] == "withdraw"
 }
 
+# #3219: grc_engineer adds the organisation's own framework from a file, as
+# a tenant admin does. Bound to the two upload paths: "frameworks" is not in
+# grc_writable_resources.
+allow if {
+    has_role("grc_engineer")
+    input.action == "write"
+    input.resource.type == "frameworks"
+    input.request.method == "POST"
+    framework_import_paths[input.request.path]
+}
+
+framework_import_paths := {"/v1/frameworks/imports", "/v1/frameworks/imports/preview"}
+
 # #2572: grc_engineer sets a metric's target (PUT /v1/metrics/{id}/target),
 # as it sets a framework posture target (#2136); the handler gate is the
 # same IsTenantApprover. Bound to that one path: "metrics" is not in
