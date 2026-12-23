@@ -2296,7 +2296,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/controls/imports/{id}/rows/{row}/approve — approve a staged row with a candidate or any anchor of the batch's SCF release, creating a control; a person must approve (#1782) */
+        /** POST /v1/controls/imports/{id}/rows/{row}/approve — approve a staged row with a candidate (candidate_rank), any anchor of the batch's SCF release (scf_id) or as not mapped yet with no anchor (not_mapped), exactly one of the three, creating a control; a person must approve (#1782, #3214) */
         post: operations["post-v1-controls-imports-id-rows-row-approve"];
         delete?: never;
         options?: never;
@@ -6297,6 +6297,22 @@ export interface components {
             count: number;
             total: number;
             next_cursor?: string;
+        };
+        TenantResponse: {
+            tenant: components["schemas"]["TenantSettings"];
+        };
+        TenantSettings: {
+            id: string;
+            name: string;
+            is_bootstrap_tenant: boolean;
+            bundle_gate_mode: string;
+            risk_review_cadence_days: number;
+            allow_self_approval: boolean;
+            vendor_initial_review_days: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
         };
     };
     responses: never;
@@ -15022,13 +15038,22 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Default response envelope. */
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantResponse"];
+                };
+            };
+            /** @description Error. */
             default: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Ack"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
@@ -15044,13 +15069,22 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Default response envelope. */
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantResponse"];
+                };
+            };
+            /** @description Error. */
             default: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Ack"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };

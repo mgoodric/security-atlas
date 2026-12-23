@@ -55,6 +55,7 @@ func (t *TokenEndpoint) AttachDeviceCodeStore(codes *DeviceCodeStore) {
 // RFC 8628 §3.5 error mapping:
 //
 //   - device_code unknown / consumed / client_id mismatch -> invalid_grant
+//   - denied -> access_denied
 //   - approved_at IS NULL -> authorization_pending
 //   - expires_at <= now -> expired_token
 //   - poll interval violation -> slow_down (429 + Retry-After header)

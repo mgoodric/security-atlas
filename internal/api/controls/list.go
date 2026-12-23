@@ -149,7 +149,7 @@ type controlWithStateWire struct {
 	SCFAnchorID *string           `json:"scf_anchor_id"`
 	State       *controlStateWire `json:"state"`
 	Frameworks  []string          `json:"frameworks"`
-	// AnchorFit is exact|partial|none; AnchorFitNote explains a non-exact
+	// AnchorFit is exact|partial|none|not_mapped_yet; AnchorFitNote explains a non-exact
 	// fit and is null for an exact one (issue #1736).
 	AnchorFit     string  `json:"anchor_fit"`
 	AnchorFitNote *string `json:"anchor_fit_note"`
@@ -207,7 +207,7 @@ func parseListFilter(r *http.Request) (control.ListFilter, string) {
 	}
 	f.AnchorFit = q.Get("anchor_fit")
 	if !validAnchorFitFilter(f.AnchorFit) {
-		return f, "anchor_fit must be one of exact|partial|none"
+		return f, "anchor_fit must be one of exact|partial|none|not_mapped_yet"
 	}
 	// #2128: ?owner=<user id> narrows the page and total to that person's
 	// controls. RLS keeps another tenant's assignments invisible, so a
@@ -339,10 +339,10 @@ func controlWithStateWireFrom(row dbx.ListActiveControlsWithStateRow) controlWit
 }
 
 // validAnchorFitFilter reports whether `?anchor_fit=` is absent (no
-// filter) or one of the three fit values.
+// filter) or one of the fit values.
 func validAnchorFitFilter(v string) bool {
 	switch v {
-	case "", control.AnchorFitExact, control.AnchorFitPartial, control.AnchorFitNone:
+	case "", control.AnchorFitExact, control.AnchorFitPartial, control.AnchorFitNone, control.AnchorFitNotMapped:
 		return true
 	}
 	return false

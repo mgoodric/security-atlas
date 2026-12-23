@@ -11,6 +11,7 @@ import { describe, expect, test } from "vitest";
 
 import {
   ALL,
+  ANCHOR_FIT_OPTIONS,
   anchorFitLabel,
   anchorFitMarker,
   clearFilters,
@@ -196,5 +197,18 @@ describe("anchor fit", () => {
     expect(anchorFitLabel("exact")).toBe("Exact");
     expect(anchorFitLabel("partial")).toBe("Partial");
     expect(anchorFitLabel("none")).toBe("No SCF fit");
+  });
+});
+
+describe("anchor fit: not mapped yet (#3214)", () => {
+  test("is its own label, marker and filter option, never exact or no-fit", () => {
+    expect(anchorFitLabel("not_mapped_yet")).toBe("Not mapped yet");
+    expect(
+      anchorFitMarker({ anchorFit: "not_mapped_yet", anchorFitNote: null }),
+    ).toEqual({ label: "Not mapped yet", title: "" });
+    expect(ANCHOR_FIT_OPTIONS).toContainEqual({
+      value: "not_mapped_yet",
+      label: "Not mapped yet",
+    });
   });
 });

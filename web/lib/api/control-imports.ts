@@ -59,6 +59,8 @@ export type BatchRow = {
   decided_by?: string;
   control_id?: string;
   approved_scf_id?: string;
+  /** #3214 — approved as not mapped yet: no SCF code. */
+  not_mapped?: boolean;
   rejection_reason?: string;
 };
 

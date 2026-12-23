@@ -19,14 +19,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { showTenantChrome, useTenancy } from "@/lib/tenancy";
 
 import {
-  DEFAULT_GATE_MODE,
   GATE_MODE_OPTIONS,
   GateMode,
   describeGateMode,
-  parseGateMode,
+  isGateMode,
 } from "../gate-mode";
 import { upstreamErrorMessage } from "@/lib/api/_shared";
 import { invalidateApprovals } from "@/lib/api/approvals";
+import { currentTenantEpoch } from "@/lib/tenant-cache";
 
 // --- Section 1.5: Tenant (admin/super_admin only) -------------------------
 //
@@ -80,35 +80,6 @@ async function patchTenantName(
     throw err;
   }
   return (await res.json()) as { tenant: { name: string } };
-}
-
-// Slice 613: PATCH the per-tenant control-bundle gate policy via the same
-// slice-144 BFF route `patchTenantName` uses. No backend change — slice 608
-// taught `PATCH /v1/tenants/{id}` to accept `bundle_gate_mode`. The response
-// carries the persisted tenant row including the authoritative
-// `bundle_gate_mode`; we parse it fail-safe-toward-strict.
-async function patchTenantGateMode(
-  id: string,
-  bundle_gate_mode: GateMode,
-): Promise<{ tenant: { bundle_gate_mode: GateMode } }> {
-  const res = await fetch(`/api/tenants/${encodeURIComponent(id)}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ bundle_gate_mode }),
-  });
-  if (!res.ok) {
-    const err = new Error(
-      await upstreamErrorMessage(res, `set gate policy: ${res.status}`),
-    ) as Error & { status?: number };
-    err.status = res.status;
-    throw err;
-  }
-  const json = (await res.json()) as {
-    tenant?: { bundle_gate_mode?: unknown };
-  };
-  return {
-    tenant: { bundle_gate_mode: parseGateMode(json.tenant?.bundle_gate_mode) },
-  };
 }
 
 export function TenantSection() {
@@ -280,18 +251,101 @@ export function TenantSection() {
   );
 }
 
+// A tenant setting whose value shown is always the server's: it is read on
+// every mount from `GET /api/tenants/[id]` and written with PATCH on the same
+// route (admin or super_admin upstream). An unread value is unknown, never a
+// default.
+function useStoredTenantSetting<T extends string | boolean>({
+  tenantId,
+  field,
+  label,
+  isValue,
+  onWrite,
+}: {
+  tenantId: string;
+  field: "bundle_gate_mode" | "allow_self_approval";
+  label: string;
+  isValue: (v: unknown) => v is T;
+  onWrite?: () => void;
+}) {
+  const qc = useQueryClient();
+  const queryKey = ["tenant", tenantId, field];
+
+  async function request(init: RequestInit): Promise<T> {
+    const res = await fetch(`/api/tenants/${encodeURIComponent(tenantId)}`, {
+      cache: "no-store",
+      ...init,
+    });
+    if (!res.ok) {
+      throw new Error(
+        await upstreamErrorMessage(res, `${label}: ${res.status}`),
+      );
+    }
+    const json = (await res.json()) as { tenant?: Record<string, unknown> };
+    const value = json.tenant?.[field];
+    if (!isValue(value)) throw new Error(`${label}: malformed response`);
+    return value;
+  }
+
+  const current = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => request({ signal }),
+    staleTime: 0,
+    // A read hides the control, so don't start one under an open edit.
+    refetchOnWindowFocus: false,
+  });
+  // null: the operator has not touched the control.
+  const [edited, setEdited] = useState<T | null>(null);
+
+  const mut = useMutation({
+    mutationFn: (next: T) =>
+      request({
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ [field]: next }),
+      }),
+    onSuccess: async (value) => {
+      // A read that started before the save must not put the old value back.
+      const epoch = currentTenantEpoch(qc);
+      await qc.cancelQueries({ queryKey });
+      // #2768: the tenant switched while that waited.
+      if (currentTenantEpoch(qc) !== epoch) return;
+      qc.setQueryData(queryKey, value);
+      setEdited(null);
+      onWrite?.();
+    },
+    // A failed save may still have been stored (a lost response), so drop
+    // the cached value and read it again.
+    onError: () => {
+      setEdited(null);
+      onWrite?.();
+      return qc.resetQueries({ queryKey });
+    },
+  });
+
+  // A cached value is not known until the read on this mount finishes, and a
+  // failed refetch leaves the old one in the cache.
+  const reading = current.fetchStatus !== "idle";
+  const known = !reading && !current.isError && current.data !== undefined;
+
+  return {
+    reading,
+    known,
+    stored: current.data,
+    value: edited ?? current.data,
+    dirty: known && edited !== null && edited !== current.data,
+    error: mut.error ?? current.error,
+    mut,
+    edit: (next: T) => {
+      mut.reset();
+      setEdited(next);
+    },
+  };
+}
+
 // Slice 613: per-tenant control-bundle gate-policy control. Lives inside the
 // admin-gated TenantSection (the same admin/super_admin authority that gates
-// the upstream PATCH). Drives the existing `PATCH /v1/tenants/{id}` surface
-// (slice 608) — no new backend.
-//
-// READ-PATH NOTE (JUDGMENT — slice 613 decisions D1): this control does not
-// read the stored `bundle_gate_mode`. It predates `GET /v1/tenants/{id}`
-// (#3210), which now returns it. So the control pre-selects the
-// documented default (`strict` — slice 608 D2, which is exactly what the gate
-// enforces for an unchanged tenant) and, after a successful PATCH, reflects
-// the authoritative value the PATCH response returns. The pending-vs-persisted
-// distinction is surfaced honestly to the operator.
+// the upstream PATCH).
 function GatePolicyControl({
   tenantId,
   noun,
@@ -299,24 +353,13 @@ function GatePolicyControl({
   tenantId: string;
   noun: string;
 }) {
-  // The committed value is what the server last confirmed (PATCH response) or
-  // the documented default before any change this session. `selected` is the
-  // operator's in-flight choice; it can diverge from `committed` until Save.
-  const [committed, setCommitted] = useState<GateMode>(DEFAULT_GATE_MODE);
-  const [selected, setSelected] = useState<GateMode>(DEFAULT_GATE_MODE);
-  const [saved, setSaved] = useState(false);
-
-  const mut = useMutation({
-    mutationFn: (next: GateMode) => patchTenantGateMode(tenantId, next),
-    onSuccess: (resp) => {
-      const mode = resp.tenant.bundle_gate_mode;
-      setCommitted(mode);
-      setSelected(mode);
-      setSaved(true);
-    },
+  const setting = useStoredTenantSetting<GateMode>({
+    tenantId,
+    field: "bundle_gate_mode",
+    label: "gate policy",
+    isValue: isGateMode,
   });
-
-  const dirty = selected !== committed;
+  const { mut, value, dirty } = setting;
 
   return (
     <div
@@ -330,59 +373,70 @@ function GatePolicyControl({
         <p className="text-xs text-muted-foreground">
           Decides how the platform handles a control bundle whose tests fail or
           that ships no tests. Applies to every control-bundle upload in this{" "}
-          {noun}. Until you change it, this {noun} uses the default (
-          <code>strict</code>).
+          {noun}. The default is <code>strict</code>.
         </p>
       </div>
-      <select
-        className="rounded-md border border-border bg-background px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
-        value={selected}
-        disabled={mut.isPending}
-        onChange={(e) => {
-          setSelected(parseGateMode(e.target.value));
-          setSaved(false);
-        }}
-        data-testid="settings-tenant-gate-policy-select"
-        aria-label="Control-bundle upload gate policy"
-      >
-        {GATE_MODE_OPTIONS.map((opt) => (
-          <option key={opt.value} value={opt.value}>
-            {opt.label}
-          </option>
-        ))}
-      </select>
-      <p
-        className="text-xs text-muted-foreground"
-        data-testid="settings-tenant-gate-policy-description"
-      >
-        {describeGateMode(selected)}
-      </p>
-      <div className="flex items-center gap-3">
-        <Button
-          type="button"
-          size="sm"
-          onClick={() => {
-            setSaved(false);
-            mut.mutate(selected);
-          }}
-          disabled={!dirty || mut.isPending}
-          data-testid="settings-tenant-gate-policy-save"
+      {setting.reading ? (
+        <Skeleton
+          className="h-8 w-48"
+          data-testid="settings-tenant-gate-policy-loading"
+        />
+      ) : !setting.known || value === undefined ? (
+        <p
+          className="text-sm text-muted-foreground"
+          data-testid="settings-tenant-gate-policy-unknown"
         >
-          {mut.isPending ? "Saving…" : "Save gate policy"}
-        </Button>
-        {saved && !dirty ? (
-          <span
-            className="text-xs text-muted-foreground"
-            data-testid="settings-tenant-gate-policy-saved"
+          Current value unknown. Reload the page to read it again.
+        </p>
+      ) : (
+        <>
+          <select
+            className="rounded-md border border-border bg-background px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
+            value={value}
+            disabled={mut.isPending}
+            onChange={(e) => {
+              if (isGateMode(e.target.value)) setting.edit(e.target.value);
+            }}
+            data-testid="settings-tenant-gate-policy-select"
+            aria-label="Control-bundle upload gate policy"
           >
-            Gate policy set to <code>{committed}</code>.
-          </span>
-        ) : null}
-      </div>
-      {mut.error ? (
+            {GATE_MODE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <p
+            className="text-xs text-muted-foreground"
+            data-testid="settings-tenant-gate-policy-description"
+          >
+            {describeGateMode(value)}
+          </p>
+          <div className="flex items-center gap-3">
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => mut.mutate(value)}
+              disabled={!dirty || mut.isPending}
+              data-testid="settings-tenant-gate-policy-save"
+            >
+              {mut.isPending ? "Saving…" : "Save gate policy"}
+            </Button>
+            {mut.isSuccess && !dirty ? (
+              <span
+                className="text-xs text-muted-foreground"
+                data-testid="settings-tenant-gate-policy-saved"
+              >
+                Gate policy set to <code>{setting.stored}</code>.
+              </span>
+            ) : null}
+          </div>
+        </>
+      )}
+      {setting.error ? (
         <Alert variant="destructive">
           <AlertDescription data-testid="settings-tenant-gate-policy-error">
-            {(mut.error as Error).message}
+            {setting.error.message}
           </AlertDescription>
         </Alert>
       ) : null}
@@ -680,29 +734,9 @@ function VendorInitialReviewControl({
   );
 }
 
-// #3210: Allow self-approval (ADR 0024). The value shown is always the
-// server's: an unread value is shown as unknown, never as "off".
-async function allowSelfApprovalRequest(
-  id: string,
-  init?: RequestInit,
-): Promise<boolean> {
-  const res = await fetch(`/api/tenants/${encodeURIComponent(id)}`, {
-    cache: "no-store",
-    ...init,
-  });
-  if (!res.ok) {
-    throw new Error(
-      await upstreamErrorMessage(res, `self-approval setting: ${res.status}`),
-    );
-  }
-  const json = (await res.json()) as {
-    tenant?: { allow_self_approval?: unknown };
-  };
-  const allow = json.tenant?.allow_self_approval;
-  if (typeof allow !== "boolean") {
-    throw new Error("self-approval setting: malformed response");
-  }
-  return allow;
+// #3210: Allow self-approval (ADR 0024).
+function isBoolean(v: unknown): v is boolean {
+  return typeof v === "boolean";
 }
 
 function SelfApprovalControl({
@@ -713,41 +747,15 @@ function SelfApprovalControl({
   noun: string;
 }) {
   const qc = useQueryClient();
-  const queryKey = ["tenant", tenantId, "allow-self-approval"];
-  const current = useQuery({
-    queryKey,
-    queryFn: () => allowSelfApprovalRequest(tenantId),
-    staleTime: 0,
+  const setting = useStoredTenantSetting<boolean>({
+    tenantId,
+    field: "allow_self_approval",
+    label: "self-approval setting",
+    isValue: isBoolean,
+    // The approvals inbox lists own requests only while this is on.
+    onWrite: () => void invalidateApprovals(qc),
   });
-  // null: the operator has not touched the box, so it shows the stored value.
-  const [edited, setEdited] = useState<boolean | null>(null);
-  const checked = edited ?? current.data ?? false;
-
-  const mut = useMutation({
-    mutationFn: (allow: boolean) =>
-      allowSelfApprovalRequest(tenantId, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ allow_self_approval: allow }),
-      }),
-    onSuccess: (allow) => {
-      qc.setQueryData(queryKey, allow);
-      setEdited(null);
-      // The approvals inbox lists own requests only while this is on.
-      void invalidateApprovals(qc);
-    },
-    // A failed save may still have been stored (a lost response), so drop
-    // the cached value and read it again.
-    onError: () => {
-      setEdited(null);
-      void invalidateApprovals(qc);
-      return qc.resetQueries({ queryKey });
-    },
-  });
-
-  // A failed refetch leaves the old value in the cache: that is not known.
-  const known = current.data !== undefined && !current.isError;
-  const dirty = known && checked !== current.data;
+  const { mut, value, dirty } = setting;
 
   return (
     <div
@@ -763,9 +771,12 @@ function SelfApprovalControl({
           <strong>Self-approved</strong>, and stays marked if you turn this off.
         </p>
       </div>
-      {current.isLoading ? (
-        <Skeleton className="h-8 w-48" />
-      ) : !known ? (
+      {setting.reading ? (
+        <Skeleton
+          className="h-8 w-48"
+          data-testid="settings-tenant-self-approval-loading"
+        />
+      ) : !setting.known || value === undefined ? (
         <p
           className="text-sm text-muted-foreground"
           data-testid="settings-tenant-self-approval-unknown"
@@ -776,12 +787,9 @@ function SelfApprovalControl({
         <div className="flex items-center gap-3">
           <label className="flex items-center gap-2 text-sm">
             <Checkbox
-              checked={checked}
+              checked={value}
               disabled={mut.isPending}
-              onCheckedChange={(v) => {
-                mut.reset();
-                setEdited(v === true);
-              }}
+              onCheckedChange={(v) => setting.edit(v === true)}
               data-testid="settings-tenant-self-approval-checkbox"
             />
             Allow self-approval
@@ -789,7 +797,7 @@ function SelfApprovalControl({
           <Button
             type="button"
             size="sm"
-            onClick={() => mut.mutate(checked)}
+            onClick={() => mut.mutate(value)}
             disabled={!dirty || mut.isPending}
             data-testid="settings-tenant-self-approval-save"
           >
@@ -800,15 +808,15 @@ function SelfApprovalControl({
               className="text-xs text-muted-foreground"
               data-testid="settings-tenant-self-approval-saved"
             >
-              Self-approval is {current.data ? "on" : "off"}.
+              Self-approval is {setting.stored ? "on" : "off"}.
             </span>
           ) : null}
         </div>
       )}
-      {current.error || mut.error ? (
+      {setting.error ? (
         <Alert variant="destructive">
           <AlertDescription data-testid="settings-tenant-self-approval-error">
-            {((mut.error ?? current.error) as Error).message}
+            {setting.error.message}
           </AlertDescription>
         </Alert>
       ) : null}
