@@ -243,7 +243,10 @@ evaluation rows, and each daily drift sweep writes a snapshot row (reports read
 the latest one for a day).
 
 The in-process backup is off (`ATLAS_BACKUP_ENABLED: "false"`). If you turn it
-on, every replica takes its own backup and runs its own restore check.
+on, every replica takes its own backup and runs its own restore check, so turn
+it on only with `replicaCount: 1`. With more replicas, leave it off and back up
+Postgres separately: on a shared target they can delete each other's backups,
+and with separate targets the restore check looks for another replica's file.
 
 Each active user gets one in-app alert for each stale control every 6
 hours for as long as it stays stale, and a control with no evidence counts as

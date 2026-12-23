@@ -204,9 +204,10 @@ none of its own.
 
 ## Backups
 
-| Variable               | Default | Required? | Scope  | Description                                                                                                                                                                                                                                                                                                 |
-| ---------------------- | ------- | --------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ATLAS_BACKUP_ENABLED` | `true`  | no        | server | `false` turns off the in-process backup and restore check; the Helm chart sets it. They need `DATABASE_URL`. A value that is not a boolean is logged and leaves them on. A local backup written to storage that goes away with the container is logged and recorded with a warning in `backup_runs.detail`. |
+| Variable                    | Default | Required? | Scope  | Description                                                                                                                                                                                                                                                                                                 |
+| --------------------------- | ------- | --------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ATLAS_BACKUP_ENABLED`      | `true`  | no        | server | `false` turns off the in-process backup and restore check; the Helm chart sets it. They need `DATABASE_URL`. A value that is not a boolean is logged and leaves them on. A local backup written to storage that goes away with the container is logged and recorded with a warning in `backup_runs.detail`. |
+| `ATLAS_BACKUP_MAX_DURATION` | `1h`    | no        | server | How long one backup may run, such as `2h` or `90m`. A longer one fails and raises the backup alert. A value that is not a positive duration is logged and ignored.                                                                                                                                          |
 
 ## Web
 
