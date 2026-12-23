@@ -278,6 +278,10 @@ classify_integration_transition() {
   fi
 }
 
+# Full runs (#3380) are left out: attempts are compared per commit, and a
+# green nightly beside a cancelled push run of the same commit is no flake.
+RUNS_FILTER='.workflow_runs[] | select(.event != "schedule" and .event != "workflow_dispatch") | {id, head_sha, head_branch, conclusion, run_attempt, run_started_at, html_url, event}'
+
 # ---------- fetch runs ----------
 
 # Use the REST API directly via `gh api` with paging so we can pull
@@ -335,7 +339,7 @@ while [[ "$remaining" -gt 0 ]]; do
   if ! gh api --paginate \
     -H "Accept: application/vnd.github+json" \
     "repos/$FLAKE_REPO/actions/workflows/$FLAKE_WORKFLOW/runs?created=${chunk_lo}..${chunk_hi}&per_page=100" \
-    --jq '.workflow_runs[] | {id, head_sha, head_branch, conclusion, run_attempt, run_started_at, html_url, event}' \
+    --jq "$RUNS_FILTER" \
     >> "$RUNS_JSON.raw" 2>/dev/null; then
       echo "flake-counter: gh api failed for chunk $chunk_lo..$chunk_hi" >&2
       exit 2
