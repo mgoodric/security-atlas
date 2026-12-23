@@ -102,7 +102,7 @@ default, so a parent and the children it summarises are not counted twice. Pass
 | Tool                    | Proposes…                                                        |
 | ----------------------- | ---------------------------------------------------------------- |
 | `create_risk`           | A new risk (draft)                                               |
-| `update_control_state`  | A control-state override (recorded as evidence)                  |
+| `update_control_state`  | A control-state override record; the state may not change        |
 | `push_evidence`         | A new evidence record                                            |
 | `update_risk_treatment` | A change to a risk's treatment and owner                         |
 | `link_child_risks`      | Attaching existing risks under an existing parent risk           |
@@ -111,7 +111,12 @@ default, so a parent and the children it summarises are not counted twice. Pass
 | `list_my_proposals`     | Nothing: lists the proposals you filed, with their state         |
 | `withdraw_proposal`     | Nothing: withdraws your own pending proposal (audit-logged)      |
 
-A proposal is checked when it is filed. Input that could not be applied is
+To show a proposal, the platform runs it and rolls it back: the page lists what
+would be stored, and approving refuses if the records have changed since.
+
+A proposal takes only the fields its tool lists, spelled exactly, once each,
+and none that would not be stored. A proposal is checked when it is filed.
+Input that could not be applied is
 refused with an error naming the field, and nothing is stored.
 
 ## The write-approval flow
@@ -119,12 +124,16 @@ refused with an error naming the field, and nothing is stored.
 1. The assistant calls a write tool (say `create_risk`). Instead of writing to
    your risk register, it files a **proposal** in the `mcp_write_proposals`
    table with `state = ai_proposed`, `ai_assisted = true`, `human_approved = false`.
-2. Nothing is in your canonical data yet. The proposal is visible in the web UI
-   and via the assistant; only a tenant admin can confirm or reject it.
-3. A tenant admin confirms —
-   either by the **Approve** button in the web UI, or by the assistant calling
-   `confirm_write` with the proposal ID. Only then does the platform apply the
-   change, inside a single transaction.
+2. Nothing is in your canonical data yet. A tenant admin finds the pending
+   proposal in the web app under **Approvals**, where it counts in the sidebar
+   badge. Its page says what would be created or changed (current beside
+   proposed for an existing record), who the assistant was acting for, the
+   model name and version, and when it was filed.
+3. A tenant admin decides: **Approve** or **Reject** (with a reason) on that
+   page, or the assistant calling `confirm_write` with the proposal ID. Only on
+   approval does the platform apply the change, inside a single transaction. If
+   applying fails, the reason is shown and the proposal stays pending. The
+   decision is recorded in Activity.
 4. A database CHECK constraint (`mcp_wp_ai_assist_invariant`) blocks any attempt
    to mark a proposal approved without recording who approved it. This is the
    database-level peer to the platform's [AI-assist boundary](https://github.com/mgoodric/security-atlas/blob/main/CLAUDE.md).

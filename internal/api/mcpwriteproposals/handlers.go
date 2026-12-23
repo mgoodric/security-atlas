@@ -37,6 +37,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -74,6 +76,10 @@ type createReq struct {
 	AIModelVersion string          `json:"ai_model_version"`
 }
 
+type confirmReq struct {
+	ReviewVersion string `json:"review_version"`
+}
+
 type rejectReq struct {
 	Reason string `json:"reason"`
 }
@@ -95,8 +101,11 @@ type proposalWire struct {
 	RejectReason   *string         `json:"reject_reason,omitempty"`
 	WithdrawnAt    *time.Time      `json:"withdrawn_at,omitempty"`
 	CreatedBy      string          `json:"created_by"`
-	CreatedAt      time.Time       `json:"created_at"`
-	UpdatedAt      time.Time       `json:"updated_at"`
+	// CreatedByPrincipal is who the assistant acted for (#3229); absent on
+	// rows filed before #3228.
+	CreatedByPrincipal *string   `json:"created_by_principal,omitempty"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
 }
 
 func proposalWireFrom(p writeproposals.Proposal) proposalWire {
@@ -118,7 +127,9 @@ func proposalWireFrom(p writeproposals.Proposal) proposalWire {
 		WithdrawnAt:    p.WithdrawnAt,
 		CreatedBy:      p.CreatedBy,
 		CreatedAt:      p.CreatedAt,
-		UpdatedAt:      p.UpdatedAt,
+
+		CreatedByPrincipal: p.CreatedByPrincipal,
+		UpdatedAt:          p.UpdatedAt,
 	}
 	if len(out.ToolInput) == 0 {
 		out.ToolInput = json.RawMessage("{}")
@@ -192,9 +203,12 @@ func (h *Handler) ListProposals(w http.ResponseWriter, r *http.Request) {
 	httpresp.WriteJSON(w, http.StatusOK, map[string]any{"proposals": out, "count": len(out)})
 }
 
-// GetProposal handles GET /v1/mcp/write-proposals/{id}.
+// GetProposal handles GET /v1/mcp/write-proposals/{id}. can_decide says
+// whether the caller may confirm or reject (#3229). review, the pending
+// proposal in plain words with the values it would replace, is for those
+// callers only: other roles may read a proposal but not the records it names.
 func (h *Handler) GetProposal(w http.ResponseWriter, r *http.Request) {
-	ctx, _, ok := h.tenantCredContext(r)
+	ctx, cred, ok := h.tenantCredContext(r)
 	if !ok {
 		httpresp.WriteError(w, http.StatusUnauthorized, "tenant context missing")
 		return
@@ -213,7 +227,32 @@ func (h *Handler) GetProposal(w http.ResponseWriter, r *http.Request) {
 		httperr.WriteInternal(w, r, "get proposal", err)
 		return
 	}
-	httpresp.WriteJSON(w, http.StatusOK, map[string]any{"proposal": proposalWireFrom(p)})
+	canDecide := authz.IsTenantAdmin(cred)
+	body := map[string]any{"proposal": proposalWireFrom(p), "can_decide": canDecide}
+	if canDecide && p.State == writeproposals.StateAIProposed {
+		// A review that fails is left out, not fatal: the page then offers
+		// rejection only.
+		review, err := h.store.Review(ctx, p, confirmerOf(cred, ""))
+		if err != nil {
+			slog.WarnContext(ctx, "describe proposal", "proposal_id", p.ID, "error", err.Error())
+		} else {
+			// A refusal from the records reads as confirm's does; one about
+			// the input keeps the reason naming the field.
+			// One confirm would answer with a server error is only logged.
+			if review.Refusal != nil {
+				_, code, ok := applyErrStatus(review.Refusal)
+				switch {
+				case !ok:
+					slog.WarnContext(ctx, "describe proposal: apply failed", "proposal_id", p.ID, "error", review.Refusal.Error())
+					review.Blocked = "This proposal cannot be applied right now."
+				case code != "invalid_input" && applyMessages[code] != "":
+					review.Blocked = applyMessages[code]
+				}
+			}
+			body["review"] = review
+		}
+	}
+	httpresp.WriteJSON(w, http.StatusOK, body)
 }
 
 // ConfirmProposal handles POST /v1/mcp/write-proposals/{id}/confirm.
@@ -236,13 +275,14 @@ func (h *Handler) ConfirmProposal(w http.ResponseWriter, r *http.Request) {
 	// acceptance approval runs the approval rule against them (#2105). The
 	// principal is the actor the applier records, as REST records it
 	// (#2371).
-	confirmed, err := h.store.ConfirmAs(ctx, id, cred.ID, writeproposals.Confirmer{
-		Approver: approval.Approver{
-			UserID:       credstore.MinterUserID(cred),
-			CredentialID: cred.ID,
-		},
-		Principal: credstore.PrincipalOf(cred),
-	})
+	// #3229: the web app sends the version of the review it showed. An MCP
+	// confirm_write sends no body.
+	var req confirmReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		httpresp.WriteError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	confirmed, err := h.store.ConfirmAs(ctx, id, cred.ID, confirmerOf(cred, req.ReviewVersion))
 	if err != nil {
 		h.writeTransitionErr(w, r, err)
 		return
@@ -270,7 +310,7 @@ func (h *Handler) RejectProposal(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength > 0 {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 	}
-	rejected, err := h.store.Reject(ctx, id, req.Reason)
+	rejected, err := h.store.RejectAs(ctx, id, req.Reason, ownerOf(cred))
 	if err != nil {
 		h.writeTransitionErr(w, r, err)
 		return
@@ -347,7 +387,19 @@ func (h *Handler) writeTransitionErr(w http.ResponseWriter, r *http.Request, err
 	case errors.Is(err, writeproposals.ErrNotFound):
 		httpresp.WriteError(w, http.StatusNotFound, "proposal not found")
 	case errors.Is(err, writeproposals.ErrWrongState):
-		httpresp.WriteError(w, http.StatusConflict, "proposal not in ai_proposed state")
+		// #3229: the state it is in, so the second of two deciders is told
+		// what the first did. Other 409s here carry other codes.
+		body := transitionErrBody{Error: "proposal not in ai_proposed state", Code: CodeAlreadyDecided}
+		var ws *writeproposals.WrongStateError
+		if errors.As(err, &ws) {
+			body.State = ws.State
+		}
+		httpresp.WriteJSON(w, http.StatusConflict, body)
+	case errors.Is(err, writeproposals.ErrReviewChanged):
+		httpresp.WriteJSON(w, http.StatusConflict, transitionErrBody{
+			Error: "This changed since you opened it. Check the values and decide again.",
+			Code:  "review_changed",
+		})
 	case errors.Is(err, writeproposals.ErrUnknownTool):
 		httpresp.WriteError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, writeproposals.ErrModuleOff):
@@ -362,14 +414,21 @@ func (h *Handler) writeTransitionErr(w http.ResponseWriter, r *http.Request, err
 		httperr.WriteCodedStatus(w, r, http.StatusServiceUnavailable, "module switch", err, "module_state_unavailable")
 	default:
 		if status, code, ok := applyErrStatus(err); ok {
+			// #3229: the chain goes to the log; a person reads Message.
+			slog.WarnContext(r.Context(), "mcp proposal confirm refused",
+				"proposal_id", chi.URLParam(r, "id"), "code", code, "error", err.Error())
 			if status >= http.StatusInternalServerError {
 				// CWE-209: a 5xx body never carries the wrapped error.
 				httpresp.WriteJSON(w, status, transitionErrBody{Error: "evidence ingest unavailable", Code: code})
 				return
 			}
-			body := transitionErrBody{Error: err.Error(), Code: code}
+			body := transitionErrBody{Error: err.Error(), Code: code, Message: applyMessages[code]}
+			if body.Message == "" {
+				body.Message = "The change could not be applied."
+			}
 			if errors.Is(err, risk.ErrAcceptanceSelfApproval) {
 				body.Reason = httpresp.CodeSelfApproval
+				body.Message = "You cannot approve your own request."
 			}
 			httpresp.WriteJSON(w, status, body)
 			return
@@ -386,7 +445,36 @@ type transitionErrBody struct {
 	Error  string `json:"error"`
 	Code   string `json:"code"`
 	Reason string `json:"reason,omitempty"`
+	State  string `json:"state,omitempty"`
+	// Message is the refusal in plain words, for a person (#3229).
+	Message string `json:"message,omitempty"`
 }
+
+// applyMessages is the plain sentence of each applyErrStatus code.
+var applyMessages = map[string]string{
+	"score_validation_failed":     "The score is not valid for this methodology.",
+	"treatment_validation_failed": "The risk does not meet what this treatment needs. Mitigate needs a linked control or action plan.",
+	"invalid_input":               "Part of this proposal is not valid, or names a record that does not exist.",
+	"transition_not_allowed":      "The risk is no longer in a state that allows this change.",
+	"approval_refused":            "You are not allowed to approve this change.",
+	"hierarchy_cycle":             "This link would put a risk beneath itself.",
+	"hierarchy_validation_failed": "These risks cannot be linked. Check their levels.",
+	"risk_not_found":              "A risk this proposal names no longer exists.",
+	"link_not_found":              "These two risks are not linked.",
+	"observed_at_skew":            "The evidence was observed too long ago, or in the future, to be accepted now.",
+	"schema_validation_failed":    "The evidence does not have the content its kind requires.",
+	"unknown_evidence_kind":       "This kind of evidence is not registered.",
+	"missing_field":               "The evidence is missing a required value.",
+	"oversized_payload":           "The evidence is too large.",
+	"scope_violation":             "Your credential is not allowed to add this evidence.",
+	"idempotency_mismatch":        "Different evidence was already recorded for this proposal.",
+	"ingest_unavailable":          "Evidence cannot be added right now. Try again.",
+	httpresp.CodeConcurrentFreeze: "An audit period was being frozen. Try again.",
+}
+
+// CodeAlreadyDecided is the code of a confirm, reject or withdraw of a
+// proposal that is no longer pending.
+const CodeAlreadyDecided = "already_decided"
 
 // applyErrStatus maps an applier refusal on confirm to a status and a
 // stable code. The evidence appliers return ingest's sentinels (#1751), so
@@ -434,7 +522,7 @@ func applyErrStatus(err error) (int, string, bool) {
 	case errors.Is(err, ingest.ErrIdempotencyMismatch):
 		return http.StatusConflict, "idempotency_mismatch", true
 	case errors.Is(err, ingest.ErrConcurrentFreeze):
-		// #3060: Process retried and a freeze refused every attempt;
+		// #3060: an audit period froze while the confirm was open;
 		// nothing was written, and a retry succeeds.
 		return http.StatusConflict, httpresp.CodeConcurrentFreeze, true
 	case errors.Is(err, writeproposals.ErrInvalidInput):
@@ -469,4 +557,17 @@ func (h *Handler) tenantCredContext(r *http.Request) (context.Context, credstore
 		return nil, credstore.Credential{}, false
 	}
 	return r.Context(), cred, true
+}
+
+// confirmerOf is the person behind cred, as a confirm and its review see
+// them.
+func confirmerOf(cred credstore.Credential, reviewVersion string) writeproposals.Confirmer {
+	return writeproposals.Confirmer{
+		ReviewVersion: reviewVersion,
+		Approver: approval.Approver{
+			UserID:       credstore.MinterUserID(cred),
+			CredentialID: cred.ID,
+		},
+		Principal: credstore.PrincipalOf(cred),
+	}
 }

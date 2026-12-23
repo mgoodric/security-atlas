@@ -745,6 +745,15 @@ func (s *Service) Check(ctx context.Context, tenantID string, rec *evidencev1.Ev
 	return err
 }
 
+// Trial returns a copy of s that writes no audit row of its own, for a
+// ProcessInTx whose transaction is always rolled back: the MCP proposal
+// page shows what an ingest would store (#3229).
+func (s *Service) Trial() *Service {
+	quiet := *s
+	quiet.noAudit = true
+	return &quiet
+}
+
 // prepared is a record that passed every pre-write check, with the
 // derived ledger columns computed once.
 type prepared struct {
