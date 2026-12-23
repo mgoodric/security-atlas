@@ -103,7 +103,10 @@ a particular one:
 | OAuth client | `atlas-cli oauth issue-client`, then `client_credentials`  | REST, for long-running machine callers       | optional      |
 
 The REST API rejects API keys, and the gRPC push endpoint accepts only
-API keys. [OAuth grants](oauth-grants.md) covers the OAuth flows.
+API keys. To call REST as yourself from a script, keep a personal API key
+and exchange it for a token: see
+[API authentication](api-authentication.md). [OAuth grants](oauth-grants.md)
+covers the OAuth flows.
 
 To get a user token in a shell, sign in from a script. The password is
 read at a prompt, so it stays out of your shell history and out of every
