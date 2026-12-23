@@ -21,7 +21,8 @@ func resolvePublicURL(set, composeDefault string) (url, warning string, err erro
 	}
 	if oauthapi.ValidatePublicURL(composeDefault) != nil {
 		return "", "the default public URL built from WEB_PORT (or EDGE_WEB_PORT) is not a URL " +
-			"and is ignored; set ATLAS_PUBLIC_BASE_URL so login and notification links work", nil
+			"and is ignored; set ATLAS_PUBLIC_BASE_URL so login and notification links work. " +
+			"Until then `atlas-cli login` links use ATLAS_ISSUER_URL, which a browser usually can't reach", nil
 	}
 	return composeDefault, "", nil
 }
