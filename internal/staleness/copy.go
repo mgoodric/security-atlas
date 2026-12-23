@@ -22,8 +22,8 @@ const (
 	RecomputeIntervalText = "every 6 hours"
 
 	// DigestCadenceText is the human phrasing of the weekly digest cadence.
-	// MUST match the scheduler's weekly Monday 09:00 UTC trigger.
-	DigestCadenceText = "every Monday at 09:00 UTC"
+	// The digest goes out on the first recompute after Monday 09:00 UTC.
+	DigestCadenceText = "weekly, after Monday 09:00 UTC"
 
 	// DigestTopN is the cap on how many individual stale controls the digest
 	// body enumerates (threat-model D / P0-439-6). Beyond this the digest

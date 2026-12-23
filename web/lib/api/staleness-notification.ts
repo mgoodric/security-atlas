@@ -32,7 +32,7 @@ export const FRESHNESS_VIEW_PATH = "/dashboard#evidence-freshness";
 
 /** Honest cadence copy — kept consistent with the Go side. */
 export const RECOMPUTE_INTERVAL_TEXT = "every 6 hours";
-export const DIGEST_CADENCE_TEXT = "every Monday at 09:00 UTC";
+export const DIGEST_CADENCE_TEXT = "weekly, after Monday 09:00 UTC";
 
 export type StalenessSubtype = "alert" | "digest";
 
