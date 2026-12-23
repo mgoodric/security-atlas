@@ -84,18 +84,45 @@ export const PERIOD_NOT_FOUND_CODE = "audit_period_not_found";
 export const OSCAL_UNAVAILABLE_MESSAGE =
   "OSCAL export isn't available on this deployment: the OSCAL bridge isn't running.";
 
+export const OSCAL_SWITCHED_OFF_MESSAGE =
+  "OSCAL export is switched off. Ask an administrator to turn it on.";
+
+export const OSCAL_SIGNED_OUT_MESSAGE =
+  "Your session has expired. Sign in again.";
+
+const RETRY_MESSAGE =
+  "Could not export the OSCAL bundle. Try again; if it keeps failing, ask your administrator to check the platform logs.";
+
+/** What the operator is told per status, in place of the platform's own
+ *  wording. Any other status gets the retry message. */
+const MESSAGE_BY_STATUS: Record<number, string> = {
+  401: OSCAL_SIGNED_OUT_MESSAGE,
+  403: "You don't have permission to export this audit period. Ask an administrator for access.",
+  409: "This audit period isn't frozen. Freeze it, then export.",
+  422: "The bundle failed OSCAL validation, so nothing was exported. Ask your administrator to check the platform logs.",
+  503: "The platform is temporarily unavailable, so nothing was exported. Try again in a few minutes.",
+};
+
+/** The module gate's 404 for `audit.oscal_export` switched off. It carries
+ *  no `code`, so this matches its body text (internal/featureflag). */
+function isSwitchedOff(err: APIError): boolean {
+  return err.status === 404 && err.message === "feature disabled";
+}
+
 /** True when an export failure means the OSCAL bridge is absent rather
  *  than the export being refused for this period. */
 export function isOscalBridgeUnavailable(err: unknown): boolean {
   if (!(err instanceof APIError)) return false;
-  if (err.status === 404) return err.code !== PERIOD_NOT_FOUND_CODE;
-  return err.status === 502 || err.status === 503;
+  if (err.status === 404) {
+    return err.code !== PERIOD_NOT_FOUND_CODE && !isSwitchedOff(err);
+  }
+  return err.status === 502;
 }
 
 export function oscalExportErrorMessage(err: unknown): string {
   if (isOscalBridgeUnavailable(err)) return OSCAL_UNAVAILABLE_MESSAGE;
-  if (err instanceof APIError) {
-    return `Could not export the OSCAL bundle: ${err.message}`;
-  }
-  return "Could not export the OSCAL bundle.";
+  if (!(err instanceof APIError)) return RETRY_MESSAGE;
+  if (isSwitchedOff(err)) return OSCAL_SWITCHED_OFF_MESSAGE;
+  if (err.status === 404) return "This audit period no longer exists.";
+  return MESSAGE_BY_STATUS[err.status] ?? RETRY_MESSAGE;
 }

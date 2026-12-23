@@ -402,6 +402,8 @@ test.describe("OSCAL signed-export from the /audits list (slice 457, #3212)", ()
 
     const dl = page.getByTestId("audits-oscal-export-download");
     await expect(dl).toBeVisible({ timeout: 30_000 });
+    // Every row's button has the same name; the description tells them apart.
+    await expect(dl).toHaveAccessibleDescription("SOC 2 2026 Q1");
 
     // Arm the download listener BEFORE the click (a Playwright invariant).
     // The download event is the AC-3 signal. Listen on the browser CONTEXT
@@ -451,11 +453,13 @@ test.describe("OSCAL signed-export from the /audits list (slice 457, #3212)", ()
 
     await page.goto("/audits");
     const button = page.getByTestId("audits-oscal-export-download");
-    await button.click({ timeout: 30_000 });
+    await button.focus({ timeout: 30_000 });
+    await page.keyboard.press("Enter");
 
     // A disabled button takes no pointer events, so this click lands on
     // what is behind it. It still must not open the row.
     await expect(button).toBeDisabled();
+    await expect(button).toBeFocused();
     await button.click({ force: true });
     await expect(page).toHaveURL(/\/audits$/);
     release();
@@ -473,6 +477,27 @@ test.describe("OSCAL signed-export from the /audits list (slice 457, #3212)", ()
     await again;
     expect(periodPage).toEqual([]);
     await expect(page).toHaveURL(/\/audits$/);
+    expect(downloads).toBe(0);
+  });
+
+  test("#3212: after the session expires, the row says so and saves nothing", async ({
+    authedPage: page,
+  }) => {
+    const context = page.context();
+    await mockFrozenPeriodList(context);
+    // No export mock: the web proxy itself answers, redirecting to /login.
+    let downloads = 0;
+    page.on("download", () => downloads++);
+
+    await page.goto("/audits");
+    const button = page.getByTestId("audits-oscal-export-download");
+    await expect(button).toBeVisible({ timeout: 30_000 });
+    await context.clearCookies();
+    await button.click();
+
+    await expect(
+      page.getByTestId("audits-oscal-export-download-unavailable"),
+    ).toHaveText("Your session has expired. Sign in again.");
     expect(downloads).toBe(0);
   });
 });

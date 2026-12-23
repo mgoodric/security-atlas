@@ -18,6 +18,7 @@ import {
   OSCAL_EXPORT_DOWNLOAD_TESTID,
   OSCAL_EXPORT_TOOLBAR_NOTE,
   OSCAL_EXPORT_TOOLBAR_TESTID,
+  OSCAL_SWITCHED_OFF_MESSAGE,
   OSCAL_UNAVAILABLE_MESSAGE,
   oscalExportDownloadFilename,
   oscalExportErrorMessage,
@@ -130,24 +131,50 @@ describe("isOscalBridgeUnavailable", () => {
       isOscalBridgeUnavailable(new APIError(404, "audit period not found")),
     ).toBe(true);
   });
-  test("502 and 503 read as the bridge being down", () => {
+  test("502 reads as the bridge being down", () => {
     expect(isOscalBridgeUnavailable(new APIError(502, "x"))).toBe(true);
-    expect(isOscalBridgeUnavailable(new APIError(503, "x"))).toBe(true);
   });
-  test("a 409 (not frozen) is a refusal, not the bridge", () => {
-    expect(isOscalBridgeUnavailable(new APIError(409, "x"))).toBe(false);
-    expect(oscalExportErrorMessage(new APIError(409, "not frozen"))).toMatch(
-      /not frozen/,
-    );
+  test("a switched-off export is not the bridge", () => {
+    const err = new APIError(404, "feature disabled");
+    expect(isOscalBridgeUnavailable(err)).toBe(false);
+    expect(oscalExportErrorMessage(err)).toBe(OSCAL_SWITCHED_OFF_MESSAGE);
+  });
+  test("an unreachable database is not the bridge", () => {
+    const err = new APIError(503, "503 Service Unavailable");
+    expect(isOscalBridgeUnavailable(err)).toBe(false);
+    expect(oscalExportErrorMessage(err)).toMatch(/temporarily unavailable/);
   });
   test("the unavailable message names the bridge", () => {
     expect(oscalExportErrorMessage(new APIError(404, "404 Not Found"))).toBe(
       OSCAL_UNAVAILABLE_MESSAGE,
     );
   });
-  test("a non-API failure has no detail to repeat", () => {
-    expect(oscalExportErrorMessage(new Error("network"))).toBe(
-      "Could not export the OSCAL bundle.",
-    );
+});
+
+describe("oscalExportErrorMessage", () => {
+  test.each([
+    [401, "invalid_token", /session has expired\. Sign in again/],
+    [403, "forbidden", /don't have permission.*Ask an administrator/],
+    [409, "audit period is not frozen (invariant 10)", /Freeze it, then/],
+    [
+      422,
+      "compliance-trestle round-trip validation failed",
+      /OSCAL validation/,
+    ],
+    [500, "500 Internal Server Error", /Try again/],
+  ])("%i says what to do, not the platform's wording", (status, wire, says) => {
+    const msg = oscalExportErrorMessage(new APIError(status, wire));
+    expect(msg).toMatch(says);
+    expect(msg).not.toContain(wire);
+  });
+  test("a period that is gone says so", () => {
+    expect(
+      oscalExportErrorMessage(
+        new APIError(404, "audit period not found", PERIOD_NOT_FOUND_CODE),
+      ),
+    ).toBe("This audit period no longer exists.");
+  });
+  test("a non-API failure asks for a retry", () => {
+    expect(oscalExportErrorMessage(new Error("network"))).toMatch(/Try again/);
   });
 });

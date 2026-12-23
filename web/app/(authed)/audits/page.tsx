@@ -156,6 +156,9 @@ function LockIcon({ className }: { className?: string }) {
   );
 }
 
+// The name cell's id, which each row's export button is described by.
+const periodNameID = (id: string) => `audit-period-name-${id}`;
+
 function AuditsPageInner() {
   const router = useRouter();
   const search = useSearchParams();
@@ -269,6 +272,7 @@ function AuditsPageInner() {
       cell: (p) => (
         <span
           className="text-foreground font-medium"
+          id={periodNameID(p.id)}
           data-testid="audits-row-name"
         >
           {p.name}
@@ -383,6 +387,7 @@ function AuditsPageInner() {
                 period={p}
                 size="sm"
                 testId={OSCAL_EXPORT_DOWNLOAD_TESTID}
+                describedBy={periodNameID(p.id)}
               />
             </div>
           </div>

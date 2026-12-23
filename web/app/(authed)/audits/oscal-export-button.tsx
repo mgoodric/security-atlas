@@ -21,11 +21,14 @@ export function OscalExportButton({
   period,
   size,
   testId,
+  describedBy,
 }: {
   period: AuditPeriod;
   size?: "sm";
   /** The button's test id; the failure text is `<testId>-unavailable`. */
   testId: string;
+  /** Id of the text that says which period, where the page has many. */
+  describedBy?: string;
 }) {
   const { toast } = useToast();
   const [failure, setFailure] = useState<string | null>(null);
@@ -57,6 +60,10 @@ export function OscalExportButton({
         size={size}
         onClick={() => exportQ.mutate()}
         disabled={exportQ.isPending}
+        // Stays focusable while exporting, so keyboard focus isn't lost.
+        focusableWhenDisabled
+        className="aria-disabled:opacity-50"
+        aria-describedby={describedBy}
         data-testid={testId}
       >
         {exportQ.isPending ? "Exporting…" : OSCAL_EXPORT_DOWNLOAD_LABEL}
