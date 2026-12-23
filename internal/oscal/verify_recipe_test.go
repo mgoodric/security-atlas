@@ -224,3 +224,51 @@ func TestVerifyExportRecipeChecksMembers(t *testing.T) {
 		t.Errorf("a dropped member was not flagged:\n%s", out)
 	}
 }
+
+// Step 2 checks a signature over a digest, so a digest that differs from the
+// recorded one must fail Step 1, and Step 2 must use the recomputed one.
+func TestVerifyExportRecipeChecksDigest(t *testing.T) {
+	requireRecipeTools(t, os.Getenv("CI") != "")
+	b := &Bundle{Members: fourDocuments()}
+	digest := bundleDigest(b)
+	real := hex.EncodeToString(digest[:])
+	other := strings.Repeat("0", len(real))
+	for name, recorded := range map[string]string{
+		"plain mismatch": other,
+		// A terminal shows only what follows the carriage return.
+		"original hidden before a carriage return": other + "\rmanifest:   " + real,
+	} {
+		b.Signature = Signature{Digest: recorded}
+		man, err := json.Marshal(b.Manifest())
+		if err != nil {
+			t.Fatalf("marshal manifest: %v", err)
+		}
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ManifestFilename), man, 0o600); err != nil {
+			t.Fatalf("write manifest: %v", err)
+		}
+		cmd := exec.Command("bash", "-c", recipeBlock(t))
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err == nil || strings.Contains(string(out), "digest: OK") {
+			t.Errorf("%s: passed:\n%s", name, out)
+		}
+	}
+
+	raw, err := os.ReadFile(verifyExportDoc)
+	if err != nil {
+		t.Fatalf("read %s: %v", verifyExportDoc, err)
+	}
+	var cosign int
+	for _, m := range regexp.MustCompile("(?s)```bash\n(.*?)```").FindAllStringSubmatch(string(raw), -1) {
+		if !strings.Contains(m[1], "cosign verify-blob") || !strings.Contains(m[1], "bundle.digest") {
+			continue
+		}
+		cosign++
+		if strings.Contains(m[1], ".signature.digest") {
+			t.Errorf("the cosign block verifies the recorded digest:\n%s", m[1])
+		}
+	}
+	if cosign == 0 {
+		t.Fatal("no cosign verify-blob block found")
+	}
+}

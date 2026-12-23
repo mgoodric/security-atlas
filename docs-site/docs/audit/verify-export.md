@@ -100,9 +100,12 @@ recomputed=$(sha256sum lines.txt | cut -d' ' -f1)
 
 echo "recomputed: $recomputed"
 echo "manifest:   $(jq -r .signature.digest manifest.json)"
+[ "$recomputed" = "$(jq -r .signature.digest manifest.json | tr -d '\r')" ] \
+  && echo "digest: OK" \
+  || { echo "digest: STOP, do not trust this bundle"; false; }
 ```
 
-The two values **must** match. The signature binds each member's filename
+Stop unless it prints `digest: OK`: the two values **must** match. The signature binds each member's filename
 and hash, and the revision number and its hash. These envelope fields are
 **not signed**, so they can be edited without verification failing:
 `schema_version`, `audit_period_id`, `frozen_at`, `oscal_version`,
@@ -123,8 +126,9 @@ a file, and run `cosign verify-blob`:
 ```bash
 # The signature, written to a file (cosign --signature takes a path).
 jq -r .signature.signature manifest.json > bundle.sig
-# The blob cosign verifies is the RAW digest bytes (hex-decoded).
-jq -r .signature.digest manifest.json | xxd -r -p > bundle.digest
+# The blob cosign verifies is the RAW bytes of the digest you recomputed in
+# Step 1 (from lines.txt), not the one the manifest states.
+sha256sum lines.txt | cut -d' ' -f1 | xxd -r -p > bundle.digest
 
 cosign verify-blob \
   --key atlas-oscal.pub \
