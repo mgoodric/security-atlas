@@ -337,8 +337,30 @@ page or from the CLI. Choose one of a candidate, any other SCF anchor, or
 [not mapped yet](framework-setup.md#controls-not-mapped-yet):
 
 ```sh
-atlas-cli controls import approve <batch id> <row> --candidate 1 --endpoint "$ATLAS" --token "$TOKEN"
-# or: --scf-id <SCF code>, or: --not-mapped
+atlas-cli controls import approve <batch id> <row> --candidate 1 --expect-scf-id <SCF code> --fit exact --endpoint "$ATLAS" --token "$TOKEN"
+# or: --scf-id <SCF code> --fit partial --fit-note "what the anchor misses", or: --not-mapped
+```
+
+With `--candidate`, `--expect-scf-id` names the code that candidate showed, so
+a candidate that has changed since is refused. From the release that includes
+[#3329](https://github.com/mgoodric/security-atlas/issues/3329) (3.0.0),
+approving an import row needs a web sign-in: an approval with an API key or CLI
+token is refused, so approve on the review page.
+
+With an anchor, say how well it fits: **exact**, or **partial** with a note
+saying what the anchor misses. There is no default, on the page, in the CLI
+or in the API (`anchor_fit`, `anchor_fit_note`).
+
+To answer several rows at once, use **Approve clear rows** on the review page,
+or `approve-clear` with one answer per row. It takes rows whose top candidate
+comes from the SCF crosswalk and reaches every tested criterion; a row you do
+not answer stays pending:
+
+```sh
+atlas-cli controls import approve-clear <batch id> \
+  --exact <row>:<SCF code> \
+  --partial "<row>:<SCF code>=what the anchor misses" \
+  --endpoint "$ATLAS" --token "$TOKEN"
 ```
 
 The credential must belong to a person.

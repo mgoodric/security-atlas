@@ -180,6 +180,28 @@ export function topCandidates(row: BatchRow, n = 3): Candidate[] {
     .slice(0, n);
 }
 
+/** isClearRow mirrors the platform's approve-clear rule: a pending row with
+ *  tested criteria whose top candidate comes from the crosswalk and reaches
+ *  every one of them. The platform checks it again on each answer. */
+export function isClearRow(row: BatchRow): boolean {
+  const top = topCandidates(row, 1)[0];
+  const tested = row.tested_under ?? [];
+  if (row.status !== "pending" || !top || top.source !== "crosswalk") {
+    return false;
+  }
+  const reached = new Set((top.reaches ?? []).map((r) => r.requirement_id));
+  return (
+    tested.length > 0 && tested.every((t) => reached.has(t.requirement_id))
+  );
+}
+
+export type ClearAnswer = {
+  row_id: string;
+  scf_id: string;
+  anchor_fit: "exact" | "partial";
+  anchor_fit_note?: string;
+};
+
 export type RowFilter = { status: RowStatus | ""; noCandidateReaches: boolean };
 
 /** rowsQuery builds the ?status=&no_candidate_reaches= query string. */
@@ -191,13 +213,23 @@ export function rowsQuery(f: RowFilter): string {
   return s ? `?${s}` : "";
 }
 
-/** approveClearMessage summarises a bulk approve-clear for a toast. */
-export function approveClearMessage(r: ApproveClearResult): string {
+// Suggestions are computed after staging; poll while they are pending.
+export const SUGGESTIONS_POLL_MS = 3000;
+
+/** The most answers the platform takes in one approve-clear. */
+export const MAX_CLEAR_ANSWERS = 1000;
+
+/** approveClearMessage summarises a bulk approve-clear for a toast. It counts
+ *  against the rows the person answered, not every clear row. */
+export function approveClearMessage(
+  r: ApproveClearResult,
+  answered: number,
+): string {
   const dup = r.duplicates?.length ?? 0;
   const skipped = r.skipped?.length ?? 0;
   const parts = [
-    `Approved ${r.approved_count} of ${r.qualifying} clear ${
-      r.qualifying === 1 ? "row" : "rows"
+    `Approved ${r.approved_count} of ${answered} answered ${
+      answered === 1 ? "row" : "rows"
     }`,
   ];
   if (dup > 0) parts.push(`${dup} marked duplicate`);

@@ -106,7 +106,7 @@ func TestApproveRow_BindsInTheStagedReleaseAfterTheCurrentReleaseChanges(t *test
 		}
 	}
 
-	d, err := store.ApproveRow(ctx, ApproveRowInput{BatchID: b.ID, RowID: b.Staged[0].ID, Approver: uuid.NewString(), SCFID: "IAC-06"})
+	d, err := store.ApproveRow(ctx, ApproveRowInput{BatchID: b.ID, RowID: b.Staged[0].ID, Approver: uuid.NewString(), SCFID: "IAC-06", AnchorFit: "exact"})
 	if err != nil {
 		t.Fatalf("ApproveRow: %v", err)
 	}
@@ -162,7 +162,7 @@ func TestApproveRow_ConcurrentBundleIDCollisionRollsBack(t *testing.T) {
 	}
 	t.Cleanup(func() { beforeControlUpload = nil })
 
-	_, err = store.ApproveRow(ctx, ApproveRowInput{BatchID: b.ID, RowID: rowID, Approver: uuid.NewString(), SCFID: code})
+	_, err = store.ApproveRow(ctx, ApproveRowInput{BatchID: b.ID, RowID: rowID, Approver: uuid.NewString(), SCFID: code, AnchorFit: "exact"})
 	if !errors.Is(err, ErrBundleIDTaken) {
 		t.Fatalf("ApproveRow = %v, want ErrBundleIDTaken", err)
 	}

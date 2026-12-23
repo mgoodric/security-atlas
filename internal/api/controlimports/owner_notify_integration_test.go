@@ -55,7 +55,7 @@ func TestNewOwnerOfImportedDraftsIsLinkedToAListThatShowsThem(t *testing.T) {
 	b := stageFixture(t, env, cat.framework)
 	var ids []string
 	for _, orgID := range []string{"ORG-AC-01", "ORG-AC-02"} {
-		status, raw := doPost(t, env, lead, decisionPath(b.ID, rowByOrgID(t, b, orgID).ID, "approve"), map[string]any{"candidate_rank": 1})
+		status, raw := doPost(t, env, lead, decisionPath(b.ID, rowByOrgID(t, b, orgID).ID, "approve"), byRank1(rowByOrgID(t, b, orgID)))
 		if status != http.StatusOK {
 			t.Fatalf("approve %s = %d; body=%s", orgID, status, raw)
 		}

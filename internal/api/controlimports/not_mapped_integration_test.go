@@ -239,7 +239,9 @@ func TestApproveClearNeverChoosesNotMapped(t *testing.T) {
 		`DELETE FROM control_import_candidates WHERE row_id = $1`, row.ID); err != nil {
 		t.Fatalf("drop candidates: %v", err)
 	}
-	status, raw := doPost(t, env.testEnv, env.bearer, "/v1/controls/imports/"+b.ID+"/approve-clear", map[string]any{})
+	// Even an answer for the candidate-less row approves nothing.
+	status, raw := doPost(t, env.testEnv, env.bearer, "/v1/controls/imports/"+b.ID+"/approve-clear",
+		map[string]any{"answers": []controlimport.ClearAnswer{{RowID: row.ID, SCFID: cat.anchors["mfa"], AnchorFit: "exact"}}})
 	if status != http.StatusOK {
 		t.Fatalf("approve-clear = %d %s", status, raw)
 	}
