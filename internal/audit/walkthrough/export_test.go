@@ -430,3 +430,19 @@ func TestBuildPDFHTML_EscapesHTMLInIDsAndCreatedBy(t *testing.T) {
 		t.Errorf("buildPDFHTML did not escape user-controlled fields; got: %s", html)
 	}
 }
+
+// #3344: the PDF leads with the own ID and keeps the record's UUID.
+func TestBuildPDFHTML_NamesControlByOwnID(t *testing.T) {
+	t.Parallel()
+	w := Walkthrough{ControlID: uuid.New(), Narrative: "n"}
+	plain := buildPDFHTML(w)
+	if !strings.Contains(plain, "<th>Control ID</th><td>"+w.ControlID.String()) || strings.Contains(plain, "Control record") {
+		t.Error("without an own ID the Control ID row is the UUID, as before")
+	}
+	w.OrgControlID = "ACME-<21>"
+	named := buildPDFHTML(w)
+	if !strings.Contains(named, "<th>Control ID</th><td>ACME-&lt;21&gt;</td>") ||
+		!strings.Contains(named, "<th>Control record</th><td>"+w.ControlID.String()) {
+		t.Errorf("own ID rows missing: %s", named)
+	}
+}
