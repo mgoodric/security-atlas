@@ -11,6 +11,63 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countDigestNotificationsForUser = `-- name: CountDigestNotificationsForUser :many
+SELECT type, COUNT(*) AS unread_count
+FROM notifications
+WHERE tenant_id         = $1
+  AND recipient_user_id = $2
+  AND read_at IS NULL
+  AND (
+    type <> ALL(COALESCE($3::text[], '{}'))
+    OR created_at > $4::timestamptz
+  )
+GROUP BY type
+`
+
+type CountDigestNotificationsForUserParams struct {
+	TenantID        pgtype.UUID        `json:"tenant_id"`
+	RecipientUserID string             `json:"recipient_user_id"`
+	SentTypes       []string           `json:"sent_types"`
+	SentBefore      pgtype.Timestamptz `json:"sent_before"`
+}
+
+type CountDigestNotificationsForUserRow struct {
+	Type        string `json:"type"`
+	UnreadCount int64  `json:"unread_count"`
+}
+
+// What an email, Slack or webhook digest counts (#3315): the recipient's
+// unread rows per type. It has no row limit, so no set of rows can crowd
+// out another.
+//
+// sent_types are the kinds hidden in the app whose rows up to sent_before
+// the channel has already sent (notify.SentHidden). With no sent_types,
+// every unread row counts.
+func (q *Queries) CountDigestNotificationsForUser(ctx context.Context, arg CountDigestNotificationsForUserParams) ([]CountDigestNotificationsForUserRow, error) {
+	rows, err := q.db.Query(ctx, countDigestNotificationsForUser,
+		arg.TenantID,
+		arg.RecipientUserID,
+		arg.SentTypes,
+		arg.SentBefore,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountDigestNotificationsForUserRow
+	for rows.Next() {
+		var i CountDigestNotificationsForUserRow
+		if err := rows.Scan(&i.Type, &i.UnreadCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countUnreadNotificationsForUser = `-- name: CountUnreadNotificationsForUser :one
 SELECT COUNT(*) AS unread_count
 FROM notifications
