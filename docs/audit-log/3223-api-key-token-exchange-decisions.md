@@ -23,9 +23,10 @@ viewer could write to the ledger.
 
 `jwtmw` gives it the credential shape of a user-bound key (`key_<id>`, the
 owner's user id, the cap as the label), so the existing #2431 ceiling applies
-with no second rule. Three readers of `user_roles` outside `Decide` now apply
-the cap too (`authz.CapRoles`): module access, `GET /v1/me` and the unified
-audit log's role probe.
+with no second rule. Two readers of `user_roles` outside `Decide` now apply
+the cap too (`authz.CapRoles`): module access and `GET /v1/me`. The unified
+audit log's role probe answers a capped key from its capped live roles
+(`authz.IsTenantAuditReader`, #3268).
 
 ## D4. Refused at exchange
 
