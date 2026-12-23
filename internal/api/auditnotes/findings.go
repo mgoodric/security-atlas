@@ -99,6 +99,12 @@ func (h *Handler) findingActor(ctx context.Context, cred credstore.Credential) (
 	return notes.FindingActor{UserID: cred.UserID, IsAdmin: authz.IsTenantAdmin(cred), AssignedPeriods: periods}, nil
 }
 
+// seesFindingState reports whether the thread shows cred the rating and close
+// of finding n. actor is h.findingActor(cred).
+func seesFindingState(cred credstore.Credential, actor notes.FindingActor, n notes.Note) bool {
+	return authz.IsTenantApprover(cred) || actor.AssignedPeriods[n.AuditPeriodID]
+}
+
 // attachFindings sets the Finding field of each finding note the caller may
 // see it on. out[i] is the wire form of rows[i].
 func (h *Handler) attachFindings(ctx context.Context, cred credstore.Credential, rows []notes.Note, out []noteWire) error {
@@ -109,11 +115,10 @@ func (h *Handler) attachFindings(ctx context.Context, cred credstore.Credential,
 	if err != nil {
 		return err
 	}
-	seesAll := authz.IsTenantApprover(cred)
 	var visible []int
 	var ids []uuid.UUID
 	for i, n := range rows {
-		if notes.IsFinding(n) && (seesAll || actor.AssignedPeriods[n.AuditPeriodID]) {
+		if notes.IsFinding(n) && seesFindingState(cred, actor, n) {
 			visible = append(visible, i)
 			ids = append(ids, n.ID)
 		}
@@ -169,6 +174,8 @@ func (h *Handler) RecordFindingEvent(w http.ResponseWriter, r *http.Request) {
 			httpresp.WriteError(w, http.StatusForbidden, forbiddenFindingMessage)
 		case errors.Is(err, notes.ErrAlreadyClosed):
 			httpresp.WriteError(w, http.StatusConflict, "this finding is already closed")
+		case errors.Is(err, notes.ErrSeverityFixed):
+			httpresp.WriteError(w, http.StatusConflict, "this finding is closed, so its severity can no longer change")
 		case errors.Is(err, notes.ErrNotFinding):
 			httpresp.WriteError(w, http.StatusBadRequest, "only a shared top-level finding note can be rated or closed")
 		case errors.Is(err, notes.ErrInvalidKind):

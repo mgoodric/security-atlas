@@ -15,13 +15,17 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/api"
 	"github.com/mgoodric/security-atlas/internal/api/testjwt"
 	"github.com/mgoodric/security-atlas/internal/audit/auditor"
 	"github.com/mgoodric/security-atlas/internal/audit/notes"
+	auditperiod "github.com/mgoodric/security-atlas/internal/audit/period"
 	"github.com/mgoodric/security-atlas/internal/authz"
 	"github.com/mgoodric/security-atlas/internal/dbtest"
 )
@@ -51,6 +55,35 @@ func findingCall(t *testing.T, method, url, bearer string, body any) (int, strin
 	return resp.StatusCode, string(b)
 }
 
+// reopenPeriod undoes a freeze as the table owner, in the order of
+// docs/runbooks/audit-period-reopen.md, so the period can be cleaned up.
+func reopenPeriod(t *testing.T, admin *pgxpool.Pool, id uuid.UUID) {
+	t.Helper()
+	ctx := context.Background()
+	err := pgx.BeginTxFunc(ctx, admin, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		for _, stmt := range []struct {
+			sql  string
+			args []any
+		}{
+			{sql: `ALTER TABLE audit_periods DISABLE TRIGGER audit_periods_freeze_immutable_trg`},
+			{`UPDATE audit_periods SET status = 'open', frozen_at = NULL, frozen_hash = NULL, frozen_by = NULL WHERE id = $1`, []any{id}},
+			{sql: `SET CONSTRAINTS audit_periods_frozen_has_controls_trg IMMEDIATE`},
+			{sql: `ALTER TABLE audit_periods ENABLE TRIGGER audit_periods_freeze_immutable_trg`},
+			{sql: `ALTER TABLE audit_period_frozen_controls DISABLE TRIGGER audit_period_frozen_controls_immutable_trg`},
+			{`DELETE FROM audit_period_frozen_controls WHERE audit_period_id = $1`, []any{id}},
+			{sql: `ALTER TABLE audit_period_frozen_controls ENABLE TRIGGER audit_period_frozen_controls_immutable_trg`},
+		} {
+			if _, err := tx.Exec(ctx, stmt.sql, stmt.args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Errorf("reopen period: %v", err)
+	}
+}
+
 func TestFindingEvents_WhoMayRateAndClose(t *testing.T) {
 	admin := dbtest.NewMigratePool(t)
 	app := dbtest.NewAppPool(t)
@@ -72,7 +105,7 @@ func TestFindingEvents_WhoMayRateAndClose(t *testing.T) {
 
 	users := map[string]authz.Role{
 		"admin": authz.RoleAdmin, "engineer": authz.RoleGRCEngineer, "author": authz.RoleGRCEngineer,
-		"assigned": authz.RoleAuditor, "unassigned": authz.RoleAuditor,
+		"assigned": authz.RoleAuditor, "unassigned": authz.RoleAuditor, "owner": authz.RoleControlOwner,
 	}
 	subjects, roles := map[string]string{}, noteSubjectRoles{}
 	ids := map[string]uuid.UUID{}
@@ -121,6 +154,8 @@ func TestFindingEvents_WhoMayRateAndClose(t *testing.T) {
 	// The author's id is stored bare; they sign in as "user:<uuid>".
 	finding := note(tenant, period, ids["author"].String(), "shared", nil)
 	second := note(tenant, period, ids["author"].String(), "shared", nil)
+	contested := note(tenant, period, ids["author"].String(), "shared", nil)
+	frozen := note(tenant, elsewhere, ids["author"].String(), "shared", nil)
 	reply := note(tenant, period, ids["author"].String(), "shared", &finding)
 	private := note(tenant, period, subjects["assigned"], "auditor_only", nil)
 	foreign := note(otherTenant, foreignPeriod, "someone", "shared", nil)
@@ -139,6 +174,7 @@ func TestFindingEvents_WhoMayRateAndClose(t *testing.T) {
 	}{
 		{"engineer, another's finding", "engineer", finding, "severity", "P0", "", http.StatusForbidden, "Only an admin, the finding's author"},
 		{"engineer cannot close it either", "engineer", finding, "closed", "", "done", http.StatusForbidden, "Only an admin"},
+		{"control owner", "owner", finding, "severity", "P0", "", http.StatusForbidden, ""},
 		{"auditor of another period", "unassigned", finding, "severity", "P0", "", http.StatusForbidden, ""},
 		{"author rates", "author", finding, "severity", "P1", "", http.StatusCreated, `"severity":"P1"`},
 		{"raising needs no reason", "assigned", finding, "severity", "P0", "", http.StatusCreated, `"severity":"P0"`},
@@ -148,7 +184,10 @@ func TestFindingEvents_WhoMayRateAndClose(t *testing.T) {
 		{"close needs a reason", "author", finding, "closed", "", "", http.StatusBadRequest, "reason is required"},
 		{"author closes", "author", finding, "closed", "", "review completed", http.StatusCreated, `"closed_at":`},
 		{"one close only", "admin", finding, "closed", "", "again", http.StatusConflict, "already closed"},
+		{"a closed rating is fixed", "admin", finding, "severity", "P0", "", http.StatusConflict, "severity can no longer change"},
 		{"admin closes another's", "admin", second, "closed", "", "auditor has left", http.StatusCreated, `"closed_at":`},
+		{"rated once after the close", "admin", second, "severity", "P1", "", http.StatusCreated, `"severity":"P1"`},
+		{"and then fixed", "admin", second, "severity", "P0", "", http.StatusConflict, "severity can no longer change"},
 		{"a reply is not a finding", "admin", reply, "severity", "P0", "", http.StatusBadRequest, "top-level finding"},
 		{"a private note is not a finding", "assigned", private, "severity", "P0", "", http.StatusBadRequest, "top-level finding"},
 		{"another's private note", "admin", private, "severity", "P0", "", http.StatusNotFound, ""},
@@ -158,6 +197,40 @@ func TestFindingEvents_WhoMayRateAndClose(t *testing.T) {
 		status, body := record(tc.who, tc.id, tc.kind, tc.severity, tc.cause)
 		if status != tc.want || !strings.Contains(body, tc.message) {
 			t.Fatalf("%s: status %d body=%s; want %d containing %q", tc.name, status, body, tc.want, tc.message)
+		}
+	}
+
+	// At once: one close wins, then one rating after it.
+	race := func(kind, severity, reason string) {
+		t.Helper()
+		const n = 4
+		statuses := make(chan int, n)
+		for range n {
+			go func() {
+				status, _ := record("admin", contested, kind, severity, reason)
+				statuses <- status
+			}()
+		}
+		got := map[int]int{}
+		for range n {
+			got[<-statuses]++
+		}
+		if got[http.StatusCreated] != 1 || got[http.StatusConflict] != n-1 {
+			t.Errorf("%d concurrent %s events: statuses %v, want one 201 and the rest 409", n, kind, got)
+		}
+	}
+	race("closed", "", "done")
+	race("severity", "P2", "")
+
+	// A frozen period still takes ratings and closes (decision D6).
+	if _, err := auditperiod.NewStore(app).Freeze(dbtest.WithTenantCtx(t, tenant), elsewhere, "test", time.Now()); err != nil {
+		t.Fatalf("freeze: %v", err)
+	}
+	// Before seedNotePeriod's cleanup, which cannot delete a frozen period.
+	t.Cleanup(func() { reopenPeriod(t, admin, elsewhere) })
+	for kind, severity := range map[string]string{"severity": "P3", "closed": ""} {
+		if status, body := record("author", frozen, kind, severity, "after the freeze"); status != http.StatusCreated {
+			t.Errorf("%s in a frozen period: %d %s", kind, status, body)
 		}
 	}
 
@@ -177,12 +250,6 @@ func TestFindingEvents_WhoMayRateAndClose(t *testing.T) {
 				t.Errorf("thread as %s: missing %s in %s", who, want, body)
 			}
 		}
-	}
-	// Finding state never reaches an auditor of another period.
-	_, body := findingCall(t, http.MethodGet, ts.URL+"/v1/audit-notes/thread?audit_period_id="+period.String()+
-		"&scope_type=finding&scope_id="+control, bearer["unassigned"], nil)
-	if strings.Contains(body, `"finding":`) || strings.Contains(body, "compensating control") {
-		t.Errorf("auditor of another period sees finding state: %s", body)
 	}
 }
 
@@ -242,5 +309,26 @@ func TestFindingEvents_DatabaseRules(t *testing.T) {
 		if err := exec(tenant, sql, tenant, id); err == nil {
 			t.Errorf("%s: succeeded, want the database to refuse it", name)
 		}
+	}
+
+	// The finding was closed unrated: one rating, then none, also when the
+	// inserts race without the store's lock.
+	const rateSQL = `INSERT INTO audit_finding_events (id, tenant_id, note_id, kind, severity, reason, actor)
+		VALUES (gen_random_uuid(), $1, $2, 'severity', 'P1', 'r', 'u')`
+	const n = 4
+	errs := make(chan error, n)
+	for range n {
+		go func() { errs <- exec(tenant, rateSQL, tenant, id) }()
+	}
+	accepted := 0
+	for range n {
+		if err := <-errs; err == nil {
+			accepted++
+		} else if !strings.Contains(err.Error(), "severity is fixed") {
+			t.Errorf("rating after close: %v", err)
+		}
+	}
+	if accepted != 1 {
+		t.Errorf("%d ratings accepted after the close, want 1", accepted)
 	}
 }

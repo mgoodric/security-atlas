@@ -78,8 +78,8 @@ var gateSites2447 = func() map[string]gateSite2447 {
 		// #3385: not route gates. Both sit behind the audit-notes OPA rules:
 		// one filters which finding notes carry their rating, the other is
 		// the per-record "admin, author or assigned auditor" rule.
-		"auditnotes/findings.go Handler.attachFindings": notRoute(apr, "filters the rating out of a thread response"),
-		"auditnotes/findings.go Handler.findingActor":   notRoute(adm, "one arm of the per-finding rate/close rule"),
+		"auditnotes/findings.go seesFindingState":     notRoute(apr, "filters the rating out of a thread response"),
+		"auditnotes/findings.go Handler.findingActor": notRoute(adm, "one arm of the per-finding rate/close rule"),
 		// #2507: the last `len(OwnerRoles) > 0` read gates.
 		"actionplans/authz.go requireProgramRead": site(apr,
 			r2447(get, "/v1/action-plans"),

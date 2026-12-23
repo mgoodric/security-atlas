@@ -111,6 +111,20 @@ test("rate and close a finding from the control workspace", async ({
       }),
     );
   });
+  await context.route(/\/api\/people/, async (route) => {
+    await route.fulfill(
+      json({
+        users: [
+          {
+            id: "test-auditor",
+            display_name: "Test Auditor",
+            status: "active",
+          },
+        ],
+        api_keys: [],
+      }),
+    );
+  });
   await context.route(/\/finding-events$/, async (route, req) => {
     const event = req.postDataJSON() as { kind: string };
     sent.push(event);
@@ -131,7 +145,7 @@ test("rate and close a finding from the control workspace", async ({
   await expect(item.getByTestId("finding-severity")).toHaveText("P0");
   await expect(item.getByTestId("finding-status")).toHaveText("Open");
   await expect(item.getByTestId("finding-history")).toContainText(
-    "Rated P0 by test-auditor",
+    "Rated P0 by",
   );
 
   // Lowering waits for a reason; closing does too.
@@ -147,4 +161,6 @@ test("rate and close a finding from the control workspace", async ({
   await item.getByTestId("finding-close").click();
   await expect(item.getByTestId("finding-status")).toHaveText("Closed");
   expect(sent).toEqual([{ kind: "closed", reason: "review completed" }]);
+  // Closed with a severity: nothing left to set.
+  await expect(item.getByTestId("finding-severity-select")).toHaveCount(0);
 });

@@ -35,6 +35,7 @@ var (
 	ErrNotFinding      = errors.New("auditnotes: note is not a finding")
 	ErrFindingDenied   = errors.New("auditnotes: not allowed to rate or close this finding")
 	ErrAlreadyClosed   = errors.New("auditnotes: finding is already closed")
+	ErrSeverityFixed   = errors.New("auditnotes: a closed finding's severity is fixed")
 	ErrInvalidKind     = errors.New("auditnotes: invalid finding event kind")
 	ErrInvalidSeverity = errors.New("auditnotes: invalid severity")
 	ErrReasonRequired  = errors.New("auditnotes: a reason is required")
@@ -121,11 +122,15 @@ func (in FindingEventInput) validate() error {
 }
 
 // checkAgainst applies the rules that depend on what is already recorded: one
-// close, and a reason for lowering a severity (it can take the finding out of
+// close, one rating after it for a finding closed unrated, and a reason for
+// lowering a severity (it can take the finding out of
 // the SLA metric).
 func (in FindingEventInput) checkAgainst(state FindingState) error {
 	if in.Kind == KindClosed && state.ClosedAt != nil {
 		return ErrAlreadyClosed
+	}
+	if in.Kind == KindSeverity && state.ClosedAt != nil && state.Severity != "" {
+		return ErrSeverityFixed
 	}
 	if in.Kind == KindSeverity && state.Severity != "" &&
 		severityRank[in.Severity] > severityRank[state.Severity] && in.Reason == "" {

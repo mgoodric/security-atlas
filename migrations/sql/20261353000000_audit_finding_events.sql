@@ -44,8 +44,10 @@ CREATE UNIQUE INDEX audit_finding_events_one_close
 CREATE INDEX idx_audit_finding_events_note
     ON audit_finding_events (tenant_id, note_id, seq);
 
--- Only a shared root finding note can carry events. Runs as the inserting
--- role, so the lookup is under its RLS policies.
+-- Only a shared root finding note can carry events, and a closed finding
+-- takes a rating only while it has none: one rating after the close, after
+-- which the severity is fixed. Runs as the inserting role, so the lookups are
+-- under its RLS policies.
 CREATE OR REPLACE FUNCTION audit_finding_events_target()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -60,6 +62,20 @@ BEGIN
            AND n.visibility = 'shared'
     ) THEN
         RAISE EXCEPTION 'audit note % is not a finding', NEW.note_id
+            USING ERRCODE = 'check_violation';
+    END IF;
+    -- Namespace 22 is advisorylock.AuditFinding. Without it two inserts at
+    -- once would each see no rating.
+    PERFORM pg_advisory_xact_lock(22, hashtext(NEW.note_id::text));
+    IF NEW.kind = 'severity'
+       AND EXISTS (SELECT 1 FROM audit_finding_events e
+                    WHERE e.tenant_id = NEW.tenant_id AND e.note_id = NEW.note_id
+                      AND e.kind = 'closed')
+       AND EXISTS (SELECT 1 FROM audit_finding_events e
+                    WHERE e.tenant_id = NEW.tenant_id AND e.note_id = NEW.note_id
+                      AND e.kind = 'severity')
+    THEN
+        RAISE EXCEPTION 'finding % is closed, its severity is fixed', NEW.note_id
             USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;

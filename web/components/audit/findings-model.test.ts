@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import type { AuditNote } from "@/lib/api/audit";
-import { isFinding, isLowering } from "./findings-model";
+import { canRate, isFinding, isLowering } from "./findings-model";
 
 const note: AuditNote = {
   id: "n",
@@ -19,6 +19,15 @@ describe("findings model (#3385)", () => {
     expect(isFinding(note)).toBe(true);
     expect(isFinding({ ...note, parent_note_id: "root" })).toBe(false);
     expect(isFinding({ ...note, visibility: "auditor_only" })).toBe(false);
+  });
+
+  test("a closed finding is rated only while unrated", () => {
+    expect(canRate({})).toBe(true);
+    expect(canRate({ severity: "P1" })).toBe(true);
+    expect(canRate({ closed_at: "2026-02-05T00:00:00Z" })).toBe(true);
+    expect(canRate({ severity: "P1", closed_at: "2026-02-05T00:00:00Z" })).toBe(
+      false,
+    );
   });
 
   test("lowering is a move away from P0 from an existing rating", () => {

@@ -109,7 +109,7 @@ export function ControlWorkspace({
       </div>
 
       {/*
-        All three panels stay MOUNTED — visibility is toggled with the
+        All four panels stay MOUNTED — visibility is toggled with the
         `hidden` class. This is the in-control half of the AC-7
         guarantee: flipping tabs never unmounts the SampleAnnotation
         inputs, so an in-progress annotation is never discarded.

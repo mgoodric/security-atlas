@@ -11,7 +11,9 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Person } from "@/components/ui/person";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Timestamp } from "@/components/ui/timestamp";
 import {
   createNote,
   getNoteThread,
@@ -19,7 +21,7 @@ import {
   type AuditNote,
   type FindingSeverity,
 } from "@/lib/api/audit";
-import { isFinding, isLowering, SEVERITIES } from "./findings-model";
+import { canRate, isFinding, isLowering, SEVERITIES } from "./findings-model";
 
 const SELECT_CLASS =
   "h-8 rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
@@ -80,7 +82,7 @@ export function FindingsPanel({
       {findings.length > 0 ? (
         <ul className="grid gap-2">
           {findings.map((note) => (
-            <FindingItem key={note.id} note={note} onRecorded={refresh} />
+            <FindingItem key={note.id} note={note} onSettled={refresh} />
           ))}
         </ul>
       ) : null}
@@ -122,10 +124,10 @@ export function FindingsPanel({
 
 function FindingItem({
   note,
-  onRecorded,
+  onSettled,
 }: {
   note: AuditNote;
-  onRecorded: () => void;
+  onSettled: () => void;
 }) {
   const state = note.finding;
   const [severity, setSeverity] = useState<FindingSeverity | "">("");
@@ -137,8 +139,11 @@ function FindingItem({
     onSuccess: () => {
       setSeverity("");
       setReason("");
+    },
+    // A refusal may mean someone else got there first, so reload either way.
+    onSettled: () => {
       setConfirming(false);
-      onRecorded();
+      onSettled();
     },
   });
   const why = reason.trim();
@@ -159,7 +164,7 @@ function FindingItem({
             {state.closed_at ? "Closed" : "Open"}
           </Badge>
           <span className="text-xs text-muted-foreground tabular-nums">
-            raised {note.created_at}
+            raised <Timestamp value={note.created_at} style="datetime" />
           </span>
         </div>
       ) : null}
@@ -173,14 +178,15 @@ function FindingItem({
           {state.history.map((e, i) => (
             <li key={i}>
               {e.kind === "closed" ? "Closed" : `Rated ${e.severity}`} by{" "}
-              {e.actor} at {e.created_at}
+              <Person id={e.actor} />{" "}
+              <Timestamp value={e.created_at} style="datetime" />
               {e.reason ? `: ${e.reason}` : ""}
             </li>
           ))}
         </ul>
       ) : null}
 
-      {state?.can_record ? (
+      {state?.can_record && canRate(state) ? (
         <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label="Severity"
@@ -206,7 +212,11 @@ function FindingItem({
             }}
             maxLength={500}
             aria-label="Reason"
-            placeholder="Reason (to lower or close)"
+            placeholder={
+              state.closed_at
+                ? "Reason (optional)"
+                : "Reason (to lower or close)"
+            }
             data-testid="finding-reason"
             className="min-w-48 flex-1"
           />

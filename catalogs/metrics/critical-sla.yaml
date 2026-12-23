@@ -18,13 +18,14 @@ metrics:
     compute_evaluator: critical_findings_sla
     source_slices: ["027"]
     notes: |
-      P0 in 7 days, P1 in 30, from when raised; a P0 rated after day 8 is missed.
+      P0 in 7 days, P1 in 30, from raising; an open P0 rated after day 7 is missed.
       The deadline runs from when the finding was created, also when it is
       rated later. A finding
       is a shared top-level audit note of type finding; it uses its current
       severity. Missed means closed late, or open past the deadline. Unrated
       findings and replies are not counted. With nothing closed or past due
-      the metric shows no data and the reason.
+      the metric shows no data and the reason. The closed_by_author detail
+      counts the findings that their own author closed.
 
   - id: mttr_critical_findings
     level: program

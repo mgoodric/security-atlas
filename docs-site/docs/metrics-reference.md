@@ -47,11 +47,11 @@ flowchart TB
   open_findings_severity["Open findings by severity"]
 ```
 
-| ID                       | Level   | Cadence | Compute                            | Unit    | Notes                                                                       |
-| ------------------------ | ------- | ------- | ---------------------------------- | ------- | --------------------------------------------------------------------------- |
-| `critical_findings_sla`  | board   | weekly  | computed (`critical_findings_sla`) | percent | P0 in 7 days, P1 in 30, from when raised; a P0 rated after day 8 is missed. |
-| `mttr_critical_findings` | program | weekly  | manual_input                       | days    | Manual until the audit_notes close-time aggregation query lands.            |
-| `open_findings_severity` | program | daily   | manual_input                       | count   | Manual roll-up; the v1 persona reads this off the audit hub                 |
+| ID                       | Level   | Cadence | Compute                            | Unit    | Notes                                                                         |
+| ------------------------ | ------- | ------- | ---------------------------------- | ------- | ----------------------------------------------------------------------------- |
+| `critical_findings_sla`  | board   | weekly  | computed (`critical_findings_sla`) | percent | P0 in 7 days, P1 in 30, from raising; an open P0 rated after day 7 is missed. |
+| `mttr_critical_findings` | program | weekly  | manual_input                       | days    | Manual until the audit_notes close-time aggregation query lands.              |
+| `open_findings_severity` | program | daily   | manual_input                       | count   | Manual roll-up; the v1 persona reads this off the audit hub                   |
 
 ## Evidence Freshness
 

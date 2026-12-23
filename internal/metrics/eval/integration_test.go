@@ -709,7 +709,7 @@ func seedFindingEvent(t *testing.T, admin *pgxpool.Pool, tenant, note uuid.UUID,
 	t.Helper()
 	exec(t, admin, `
 		INSERT INTO audit_finding_events (id, tenant_id, note_id, kind, severity, reason, actor, created_at)
-		VALUES ($1, $2, $3, $4, $5, 'test', 'auditor@test', $6)`,
+		VALUES ($1, $2, $3, $4, $5, 'test', 'closer@test', $6)`,
 		uuid.New(), tenant, note, kind, severity, time.Now().Add(-age))
 }
 
@@ -742,6 +742,15 @@ func TestCriticalFindingsSLA_FractionClosedInTime(t *testing.T) {
 	// Rated P0 then lowered: the current rating counts.
 	lowered := add("P0", 60*day, 0)
 	seedFindingEvent(t, admin, tenant, lowered, "severity", &p3, time.Minute)
+	// Closed by its own author, stored bare and signed in as "user:<id>".
+	author := uuid.NewString()
+	own := uuid.New()
+	exec(t, admin, `
+		INSERT INTO audit_notes (id, tenant_id, audit_period_id, author_user_id, scope_type, body, visibility)
+		VALUES ($1, $2, $3, $4, 'finding', 'own', 'shared')`, own, tenant, period, author)
+	exec(t, admin, `
+		INSERT INTO audit_finding_events (id, tenant_id, note_id, kind, reason, actor)
+		VALUES ($1, $2, $3, 'closed', 'test', $4)`, uuid.New(), tenant, own, "user:"+author)
 	// A reply and a private note are not findings.
 	exec(t, admin, `
 		INSERT INTO audit_notes (id, tenant_id, audit_period_id, author_user_id, scope_type, body, visibility, parent_note_id)
@@ -750,7 +759,8 @@ func TestCriticalFindingsSLA_FractionClosedInTime(t *testing.T) {
 		uuid.New(), tenant, period, late, uuid.New())
 
 	res := computeFor(t, appEvaluator(t, "critical_findings_sla"), tenant)
-	want := map[string]string{"findings_in_window": "9", "unrated": "1", "met": "2", "missed": "3", "pending": "1"}
+	want := map[string]string{"findings_in_window": "10", "unrated": "2", "met": "2", "missed": "3", "pending": "1",
+		"closed_by_author": "1"}
 	for k, v := range want {
 		if res.Dimensions[k] != v {
 			t.Errorf("dims[%s] = %q, want %q (%v)", k, res.Dimensions[k], v, res.Dimensions)

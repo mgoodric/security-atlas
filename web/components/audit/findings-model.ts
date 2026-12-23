@@ -18,3 +18,11 @@ export function isLowering(
     from !== undefined && SEVERITIES.indexOf(to) > SEVERITIES.indexOf(from)
   );
 }
+
+/** A closed finding takes a rating only while it has none. */
+export function canRate(state: {
+  severity?: FindingSeverity;
+  closed_at?: string;
+}): boolean {
+  return !state.closed_at || !state.severity;
+}

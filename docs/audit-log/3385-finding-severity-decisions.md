@@ -18,6 +18,12 @@
 - **D7. The SLA deadline runs from when the finding was raised,** also when it
   is rated later. Population: findings open, or closed in the last 90 days, so
   an old overdue finding does not drop out.
+- **D8. An author may close their own finding, and it counts.** Accepted: an
+  engineer can raise a P0, close it the same day and add a "met". The
+  `closed_by_author` detail on the metric makes that visible.
+- **D9. After the close, an unrated finding is rated once;** then the severity
+  is fixed, so a late P0 cannot be lowered out of the metric. The database
+  refuses the rest, under the same advisory lock as the store.
 
 detection_tier_actual: none
 detection_tier_target: none

@@ -15,7 +15,8 @@ import (
 // open, or closed in the last 90 days. Of those, a P0/P1 finding is met
 // (closed in time), missed (closed late, or open past the deadline) or pending
 // (open, not yet due, and in neither count). Unrated findings are never met or
-// missed.
+// missed. The closed_by_author detail counts the findings in the population
+// that their own author closed.
 type criticalFindingsSLAEvaluator struct {
 	db tenantDB
 	// asOf fixes the window's reference time for tests; nil is the database
@@ -32,20 +33,24 @@ type slaCounts struct {
 	critical int // P0 or P1
 	met      int
 	missed   int
+	byAuthor int // closed by the finding's own author
 }
 
 func (e *criticalFindingsSLAEvaluator) Compute(ctx context.Context) (Result, error) {
 	const query = `
 		WITH t AS (SELECT COALESCE($1::timestamptz, now()) AS now),
 		findings AS (
-			SELECT n.created_at,
+			SELECT n.created_at, n.author_user_id,
 				(SELECT ev.severity FROM audit_finding_events ev
 				  WHERE ev.tenant_id = n.tenant_id AND ev.note_id = n.id
 				    AND ev.kind = 'severity' AND ev.created_at <= t.now
 				  ORDER BY ev.seq DESC LIMIT 1) AS severity,
 				(SELECT ev.created_at FROM audit_finding_events ev
 				  WHERE ev.tenant_id = n.tenant_id AND ev.note_id = n.id
-				    AND ev.kind = 'closed' AND ev.created_at <= t.now) AS closed_at
+				    AND ev.kind = 'closed' AND ev.created_at <= t.now) AS closed_at,
+				(SELECT ev.actor FROM audit_finding_events ev
+				  WHERE ev.tenant_id = n.tenant_id AND ev.note_id = n.id
+				    AND ev.kind = 'closed' AND ev.created_at <= t.now) AS closed_by
 			FROM audit_notes n, t
 			WHERE n.scope_type = 'finding'
 			  AND n.parent_note_id IS NULL
@@ -54,6 +59,7 @@ func (e *criticalFindingsSLAEvaluator) Compute(ctx context.Context) (Result, err
 		),
 		judged AS (
 			SELECT f.severity, f.closed_at, t.now,
+				regexp_replace(f.closed_by, '^user:', '') = regexp_replace(f.author_user_id, '^user:', '') AS by_author,
 				f.created_at + CASE f.severity
 					WHEN 'P0' THEN INTERVAL '168 hours'
 					WHEN 'P1' THEN INTERVAL '720 hours'
@@ -66,11 +72,12 @@ func (e *criticalFindingsSLAEvaluator) Compute(ctx context.Context) (Result, err
 			COUNT(*) FILTER (WHERE severity IS NULL),
 			COUNT(*) FILTER (WHERE due IS NOT NULL),
 			COUNT(*) FILTER (WHERE closed_at <= due),
-			COUNT(*) FILTER (WHERE closed_at > due OR (closed_at IS NULL AND now > due))
+			COUNT(*) FILTER (WHERE closed_at > due OR (closed_at IS NULL AND now > due)),
+			COUNT(*) FILTER (WHERE by_author)
 		FROM judged
 	`
 	var c slaCounts
-	if err := e.db.scanRow(ctx, []any{&c.findings, &c.unrated, &c.critical, &c.met, &c.missed}, query, e.asOf); err != nil {
+	if err := e.db.scanRow(ctx, []any{&c.findings, &c.unrated, &c.critical, &c.met, &c.missed, &c.byAuthor}, query, e.asOf); err != nil {
 		return Result{}, fmt.Errorf("critical_findings_sla: query: %w", err)
 	}
 	return criticalFindingsSLAResult(c), nil
@@ -84,6 +91,7 @@ func criticalFindingsSLAResult(c slaCounts) Result {
 		"pending":            fmt.Sprintf("%d", c.critical-c.met-c.missed),
 		"met":                fmt.Sprintf("%d", c.met),
 		"missed":             fmt.Sprintf("%d", c.missed),
+		"closed_by_author":   fmt.Sprintf("%d", c.byAuthor),
 	}
 	measured := c.met + c.missed
 	switch {

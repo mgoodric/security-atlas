@@ -111,6 +111,12 @@ P3) and can be closed.
   changed what, and when.
 - There is no reopen. If a finding was closed by mistake, raise a new finding
   that refers to the old one.
+- A finding closed without a severity can still be rated, once. A closed
+  finding that has a severity keeps it.
+- You can rate and close findings after the period is frozen, which is when
+  most of them are closed.
+- The tab lists findings raised against a control. A finding with no control,
+  or with another `scope_id`, has to be rated and closed through the API.
 - The `critical_findings_sla` metric expects a P0 finding closed within 7 days
   and a P1 within 30, counted from when it was raised, even if you rate it
   later.
