@@ -276,6 +276,11 @@ Run `migrate.sh` before the new server starts. A newer binary against an
 older schema fails at runtime, not at boot. See the
 [upgrade guide](upgrade.md) for release notes and rollback.
 
+**Breaking change:** `DATABASE_URL_APP` is now required. With `DATABASE_URL`
+set and `DATABASE_URL_APP` missing or empty, the server refuses to start. Set
+`DATABASE_URL_APP` to the `atlas_app` connection string before you upgrade, as
+in Step 3.
+
 ## What you give up
 
 Without NATS, evidence push writes straight to the ledger in-process,

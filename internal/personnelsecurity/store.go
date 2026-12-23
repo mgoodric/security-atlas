@@ -17,6 +17,7 @@ import (
 
 	"github.com/mgoodric/security-atlas/connectors/hris/worker"
 	evidencev1 "github.com/mgoodric/security-atlas/gen/proto/evidence/v1"
+	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/evidence/ingest"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
@@ -230,7 +231,14 @@ func (s *Store) SurfaceOverdueOffboarding(ctx context.Context, now time.Time, re
 	}
 	recipientUserID = strings.TrimSpace(recipientUserID)
 	var out []Checklist
-	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+	err := s.withTx(ctx, func(ctx context.Context, tx pgx.Tx, q *dbx.Queries, tenantID uuid.UUID) error {
+		// Every replica sweeps. The dedup below is a read then an insert,
+		// so hold a lock across both until commit.
+		if recipientUserID != "" {
+			if err := advisorylock.LockText(ctx, tx, advisorylock.PersonnelOverdue, tenantID.String()+":"+recipientUserID); err != nil {
+				return err
+			}
+		}
 		rows, err := q.ListOverdueOffboardingChecklists(ctx, dbx.ListOverdueOffboardingChecklistsParams{
 			TenantID: pgUUID(tenantID),
 			DueAt:    pgTime(now),

@@ -1689,6 +1689,8 @@ jobs:
         run: bash scripts/test-helm-oidc-key.sh
       - name: helm template test (bootstrap path variables, #3163)
         run: bash scripts/test-helm-bootstrap-paths.sh
+      - name: helm template test (server DATABASE_URL, #3289)
+        run: bash scripts/test-helm-database-url.sh
 
   helm-lint-stub:
     name: Helm chart · lint + template

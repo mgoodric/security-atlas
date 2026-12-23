@@ -157,6 +157,15 @@ inserting a NULL-tenant row; the catalog importers run as `atlas_migrate`.
 a private framework's edges are its organisation's alone. There is no
 INSERT or DELETE policy.
 
+`scf_edge_remap_proposals` and `scf_edge_remap_decisions` (#3264) have no
+`tenant_id` either, and `just audit-rls` does not check them. Each has one
+SELECT policy and no write policy. A proposal is visible when its edge is a
+catalog edge (`scf_edge_remap_catalog_edge_ids()`: requirement, version and
+framework all bundled), so a private requirement's rows are hidden from every
+tenant, its owner included. A decision follows its proposal. The
+`SECURITY DEFINER` functions that write them bypass RLS and apply the same
+catalog test themselves.
+
 The audit script considers this a valid pattern — the table has a
 `tenant_id` column and at least one policy, which is all it requires.
 The catalog semantics are enforced by the policy shape itself.
