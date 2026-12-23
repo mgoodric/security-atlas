@@ -42,7 +42,7 @@ func TestHTTP_ConfirmCreateRisk_ResolvesCategory(t *testing.T) {
 		body := fmt.Sprintf(`{"tool_name": "create_risk", "tool_input": {"title": "t", "category": %q}, "ai_model_name": "m", "ai_model_version": "v"}`, category)
 		resp, raw := doJSON(t, http.MethodPost, h.ts.URL+"/v1/mcp/write-proposals", h.bearer, body)
 		if resp.StatusCode != http.StatusCreated {
-			t.Fatalf("create proposal: %d %s", resp.StatusCode, raw)
+			return resp, raw // #3228: refused when filed
 		}
 		var env struct {
 			Proposal struct {
@@ -51,6 +51,20 @@ func TestHTTP_ConfirmCreateRisk_ResolvesCategory(t *testing.T) {
 		}
 		_ = json.Unmarshal(raw, &env)
 		return doJSON(t, http.MethodPost, h.ts.URL+"/v1/mcp/write-proposals/"+env.Proposal.ID+"/confirm", h.approverBearer, "")
+	}
+
+	// #3228: valid when filed, not any more at confirm. The reason is
+	// named and the proposal can still be rejected.
+	for _, category := range []string{"financial", "privacy"} {
+		id := seedProposal(t, admin, tenant, "create_risk", fmt.Sprintf(`{"title":"stale","category":%q}`, category))
+		resp, raw := doJSON(t, http.MethodPost, h.ts.URL+"/v1/mcp/write-proposals/"+id+"/confirm", h.approverBearer, "")
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("stale confirm in %s: %d %s; want 400", category, resp.StatusCode, raw)
+		}
+		resp, raw = doJSON(t, http.MethodPost, h.ts.URL+"/v1/mcp/write-proposals/"+id+"/reject", h.approverBearer, `{"reason":"stale"}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("reject stale %s: %d %s", category, resp.StatusCode, raw)
+		}
 	}
 
 	for category, want := range map[string]string{"financial": "unknown category", "privacy": "archived"} {
@@ -114,7 +128,7 @@ func TestHTTP_ConfirmCreateRisk_CategoryByNameOrSlug(t *testing.T) {
 		body := fmt.Sprintf(`{"tool_name": "create_risk", "tool_input": {"title": %q, "category": %q}, "ai_model_name": "m", "ai_model_version": "v"}`, title, category)
 		resp, raw := doJSON(t, http.MethodPost, h.ts.URL+"/v1/mcp/write-proposals", h.bearer, body)
 		if resp.StatusCode != http.StatusCreated {
-			t.Fatalf("create proposal: %d %s", resp.StatusCode, raw)
+			return resp, raw // #3228: refused when filed
 		}
 		var env struct {
 			Proposal struct {

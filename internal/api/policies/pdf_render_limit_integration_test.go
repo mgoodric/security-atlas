@@ -5,8 +5,8 @@
 // do. No Chrome is needed: the slow browser start is a CHROME_DEBUG_URL that
 // accepts the connection and never answers. Real Postgres under RLS.
 //
-// Neither test is parallel: CHROME_DEBUG_URL and the default limiter are
-// process-wide.
+// None of these tests is parallel: CHROME_DEBUG_URL and the default limiter
+// are process-wide.
 
 package policies_test
 
@@ -102,5 +102,55 @@ func TestPolicyPDF_HandlerSetsNoDeadline(t *testing.T) {
 	}
 	if hadDeadline {
 		t.Error("handler passed the renderer a context with its own deadline")
+	}
+}
+
+// TestPolicyPDF_SharesFollowTheSignedInPerson proves the limiter sees who the
+// HTTP request is from (#3271): with the admin's one slot held, the admin's
+// export is refused and a second person's is not. The limiter does not queue,
+// so nothing here waits on a clock. The second person's render may answer 409
+// on a machine with no Chrome.
+func TestPolicyPDF_SharesFollowTheSignedInPerson(t *testing.T) {
+	s := setup(t)
+	id := createDraftPolicy(t, s, "Shares", "1", []string{"everyone"})
+	lim := pdfrender.NewWithShares(2, pdfrender.DefaultRenderTimeout, 0,
+		pdfrender.Shares{SlotsPerPerson: 1, SlotsPerTenant: 2})
+	restore := pdfrender.SetDefaultForTest(lim)
+	defer restore()
+
+	held, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	ctx, err := tenancy.WithTenant(context.Background(), s.tenant)
+	if err != nil {
+		t.Fatalf("WithTenant: %v", err)
+	}
+	ctx = authctx.WithCredential(ctx, credstore.Credential{UserID: s.adminUser.String()})
+	go func() {
+		defer close(done)
+		_, _ = lim.Do(ctx, func(context.Context) ([]byte, error) {
+			close(held)
+			<-release
+			return nil, nil
+		})
+	}()
+	<-held
+	defer func() { close(release); <-done }()
+
+	get := func(bearer string) *http.Response {
+		req, _ := http.NewRequest(http.MethodGet, s.server.URL+"/v1/policies/"+id+"/pdf", nil)
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET pdf: %v", err)
+		}
+		t.Cleanup(func() { _ = resp.Body.Close() })
+		return resp
+	}
+	mine := get(s.adminBear)
+	if mine.StatusCode != http.StatusServiceUnavailable || mine.Header.Get("Retry-After") == "" {
+		t.Errorf("the person holding a slot: status = %d, Retry-After = %q, want 503 with a hint",
+			mine.StatusCode, mine.Header.Get("Retry-After"))
+	}
+	if other := get(s.approverBear); other.StatusCode == http.StatusServiceUnavailable {
+		t.Errorf("a second person: status = 503, want their own share")
 	}
 }

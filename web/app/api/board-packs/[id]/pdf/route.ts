@@ -12,14 +12,15 @@
 // A non-2xx from upstream is forwarded as a JSON error so the UI can surface
 // the reason — the existing detail page pattern. No Chrome on the server is a
 // 409 feature_not_enabled whose message passes through; a busy or timed-out
-// render is a 503 whose Retry-After is passed through (#2786).
+// render is a 503 whose Retry-After is passed through (#2786), with a line
+// telling the user to try again (#3271).
 
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
 import { apiBaseURL } from "@/lib/api/base";
 import { ATLAS_JWT_COOKIE } from "@/lib/auth";
-import { rejectNonUUID, upstreamBody } from "@/lib/api/bff";
+import { pdfBusyResponse, rejectNonUUID, upstreamBody } from "@/lib/api/bff";
 
 export async function GET(
   _req: Request,
@@ -40,6 +41,8 @@ export async function GET(
       cache: "no-store",
     },
   );
+  const busy = pdfBusyResponse(upstream);
+  if (busy) return busy;
   if (!upstream.ok) {
     const text = await upstream.text();
     const headers: Record<string, string> = {

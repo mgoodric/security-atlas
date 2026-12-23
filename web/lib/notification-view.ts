@@ -49,6 +49,31 @@ function str(v: unknown): string {
   return typeof v === "string" ? v : "";
 }
 
+// nextNotificationsOffset is where the next page starts: undefined once a
+// page comes back short (#3256).
+export function nextNotificationsOffset(
+  pages: { notifications: unknown[] }[],
+  pageSize: number,
+): number | undefined {
+  const last = pages.at(-1);
+  if (!last || last.notifications.length < pageSize) return undefined;
+  return pages.length * pageSize;
+}
+
+// mergeNotificationPages flattens the pages. A notification arriving between
+// two fetches shifts the offsets, so a row can repeat: keep its first copy.
+export function mergeNotificationPages(
+  pages: { notifications: Notification[] }[],
+): Notification[] {
+  const byID = new Map<string, Notification>();
+  for (const page of pages) {
+    for (const n of page.notifications) {
+      if (!byID.has(n.id)) byID.set(n.id, n);
+    }
+  }
+  return [...byID.values()];
+}
+
 export function notificationView(n: Notification): NotificationView {
   const p = n.payload ?? {};
   if (n.type === CONTROL_OWNER_ASSIGNED_TYPE) {

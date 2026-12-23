@@ -5,6 +5,7 @@ import {
   SIGNED_OUT_MESSAGE,
   fetchDownload,
 } from "./download";
+import { PDF_BUSY_MESSAGE } from "./_shared";
 
 function answer(res: Response, redirectedTo?: string) {
   Object.defineProperty(res, "redirected", { value: !!redirectedTo });
@@ -49,7 +50,17 @@ describe("fetchDownload", () => {
     await expect(download()).rejects.toMatchObject(signedOut);
   });
 
-  test("another refusal keeps its status, message and code", async () => {
+  test("a busy PDF render says to try again", async () => {
+    answer(
+      new Response("{}", { status: 503, headers: { "Retry-After": "5" } }),
+    );
+    await expect(download()).rejects.toMatchObject({
+      status: 503,
+      message: PDF_BUSY_MESSAGE,
+    });
+  });
+
+  test("another refusal keeps its status and message", async () => {
     answer(
       new Response('{"error":"not yours","code":"nope"}', {
         status: 403,
@@ -59,8 +70,19 @@ describe("fetchDownload", () => {
     await expect(download()).rejects.toMatchObject({
       status: 403,
       message: "not yours",
-      code: "nope",
     });
+  });
+
+  test("a refused non-PDF download keeps the platform's code", async () => {
+    answer(
+      new Response('{"error":"gone","code":"nope"}', {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    await expect(
+      fetchDownload("/api/x", "application/json"),
+    ).rejects.toMatchObject({ status: 404, code: "nope" });
   });
 
   test.each<[string, Response, string?]>([

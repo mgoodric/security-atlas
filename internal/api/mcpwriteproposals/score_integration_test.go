@@ -53,8 +53,9 @@ func TestHTTP_CreateRisk_ScoreRuleMatchesREST(t *testing.T) {
 
 		body := fmt.Sprintf(`{"tool_name":"create_risk","tool_input":%s,"ai_model_name":"m","ai_model_version":"v"}`, input)
 		resp, raw := doJSON(t, http.MethodPost, h.ts.URL+"/v1/mcp/write-proposals", h.bearer, body)
-		if resp.StatusCode != tc.status || errorOf(raw) != errorOf(restRaw) {
-			t.Fatalf("%s: file proposal %d %q, want REST's %d %q", tc.name, resp.StatusCode, errorOf(raw), tc.status, errorOf(restRaw))
+		// #3228: a bad field at filing is a 400 with REST's message.
+		if resp.StatusCode != http.StatusBadRequest || errorOf(raw) != errorOf(restRaw) {
+			t.Fatalf("%s: file proposal %d %q, want 400 %q", tc.name, resp.StatusCode, errorOf(raw), errorOf(restRaw))
 		}
 
 		// A proposal already in the table (filed before #2502) is refused

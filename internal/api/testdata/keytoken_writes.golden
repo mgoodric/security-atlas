@@ -163,6 +163,7 @@ allow  POST /v1/mapping-overlays/{id}/retire
 allow  POST /v1/mcp/write-proposals
 allow  POST /v1/mcp/write-proposals/{id}/confirm
 allow  POST /v1/mcp/write-proposals/{id}/reject
+allow  POST /v1/mcp/write-proposals/{id}/withdraw
 refuse POST /v1/me/api-keys
 allow  POST /v1/metrics/{id}/inputs
 allow  POST /v1/org_units

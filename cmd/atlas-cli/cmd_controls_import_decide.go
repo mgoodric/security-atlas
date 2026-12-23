@@ -50,7 +50,7 @@ func newControlsImportApproveCmd() *cobra.Command {
 			if choices != 1 {
 				return fmt.Errorf("give exactly one of --candidate, --scf-id or --not-mapped")
 			}
-			return resolveCommon()
+			return resolveHTTP()
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			body := map[string]any{}
@@ -102,7 +102,7 @@ func newControlsImportRejectCmd() *cobra.Command {
 			if strings.TrimSpace(reason) == "" {
 				return fmt.Errorf("--reason is required")
 			}
-			return resolveCommon()
+			return resolveHTTP()
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return decideImportRow(cmd.OutOrStdout(), args[0], args[1], "reject",
