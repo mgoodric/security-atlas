@@ -7,8 +7,10 @@
 -- 2. Two uses name a framework with no foreign key: a control's tested_under
 --    slug, and a version id inside a board pack's or brief's content. Writing
 --    one now locks the organisation's framework row, so it can't commit
---    beside a rename or removal that holds that row FOR UPDATE. Every other
---    use has a foreign key, which takes the same kind of lock.
+--    beside a rename or removal that holds that row FOR UPDATE. Scopes,
+--    audit periods and control imports have a foreign key to the version,
+--    which takes the same kind of lock. Custom mappings reference a
+--    requirement; the overlay delete guard (20261237000000) covers those.
 -- 3. framework_import_audit_log also records rename and removal. Those come
 --    from no file, so the file columns become nullable.
 --

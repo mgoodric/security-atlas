@@ -20,7 +20,7 @@ describe("framework removal wording", () => {
     expect(goesWith({ ...base, retired_mappings: 1, targets: 2 })).toEqual([
       "House Rules, with its versions 1, 2",
       "3 requirements",
-      "1 retired mapping",
+      "1 retired mapping, with any remap history",
       "2 posture targets",
     ]);
   });

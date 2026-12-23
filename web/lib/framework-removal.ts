@@ -29,7 +29,12 @@ export function goesWith(r: FrameworkRemoval): string[] {
     counted(r.requirements, "requirement"),
   ];
   if (r.retired_mappings > 0) {
-    lines.push(counted(r.retired_mappings, "retired mapping"));
+    lines.push(
+      `${counted(
+        r.retired_mappings,
+        "retired mapping",
+      )}, with any remap history`,
+    );
   }
   if (r.targets > 0) lines.push(counted(r.targets, "posture target"));
   return lines;

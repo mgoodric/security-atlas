@@ -3,8 +3,10 @@ package frameworkimport
 // #3327: rename or remove a framework the organisation uploaded, while
 // nothing uses it. Every write holds the framework and its versions FOR
 // UPDATE before it looks for uses, so a writer that would start using one
-// waits: through a foreign key, or through the triggers in migration
-// 20261354000000 for the two uses that have none.
+// waits: on its foreign key to a version, or in the triggers of migration
+// 20261354000000 for the two uses that have no foreign key. A custom mapping
+// references a requirement, not a version: the overlay delete guard
+// (20261237000000) refuses the removal if one appears after the check.
 
 import (
 	"context"
@@ -64,8 +66,8 @@ func (e *InUseError) Error() string {
 
 type useKind struct {
 	kind string
-	// movable uses can be pointed somewhere else by the organisation.
-	movable bool
+	// undo says how the organisation ends this use; "" when it can't.
+	undo string
 	// bySlug uses follow the framework's current version by slug, so they
 	// hold the whole framework and its current version.
 	bySlug bool
@@ -75,7 +77,7 @@ type useKind struct {
 }
 
 var useKinds = []useKind{
-	{kind: "controls", movable: true, bySlug: true, query: `
+	{kind: "controls", undo: "have an admin upload each listed control's bundle again without the reference", bySlug: true, query: `
 		SELECT c.title FROM controls c
 		 WHERE c.tenant_id = $1 AND c.superseded_by IS NULL
 		   AND EXISTS (SELECT 1 FROM jsonb_array_elements(c.external_refs) ref
@@ -91,7 +93,7 @@ var useKinds = []useKind{
 		SELECT source_filename FROM control_import_batches
 		 WHERE tenant_id = $1 AND (framework_version_id = ANY($2) OR scf_framework_version_id = ANY($2))
 		 ORDER BY created_at`},
-	{kind: "custom_mappings", movable: true, query: `
+	{kind: "custom_mappings", undo: "retire the custom mappings", query: `
 		SELECT r.code FROM fw_to_scf_overlay_edges e
 		  JOIN framework_requirements r ON r.id = e.framework_requirement_id
 		 WHERE e.tenant_id = $1 AND e.status = 'active' AND r.framework_version_id = ANY($2)
@@ -199,7 +201,6 @@ func removal(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, f ownFramework,
 		return out, fmt.Errorf("frameworkimport: count what goes with it: %w", err)
 	}
 
-	stays := false
 	for _, k := range useKinds {
 		var arg any = ids
 		if k.bySlug {
@@ -220,17 +221,41 @@ func removal(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, f ownFramework,
 			continue
 		}
 		out.Uses = append(out.Uses, Use{Kind: k.kind, Count: len(names), Names: names[:min(len(names), maxUseNames)]})
-		stays = stays || !k.movable
 	}
-	switch {
-	case stays:
-		out.WayOut = "You can upload it under the right name and use that from now on. " +
-			"This one stays, because the audits, scopes, imports or reports that used it keep pointing at it and can't be moved."
-	case len(out.Uses) > 0:
-		out.WayOut = "Move the controls listed to another framework and retire the custom mappings, then try again. " +
-			"To do that, upload the framework under the right name first."
-	}
+	out.WayOut = wayOut(out.Uses, false)
 	return out, nil
+}
+
+// wayOut says what the caller can do about uses, for a rename or a removal.
+// It is "" when there are none.
+func wayOut(uses []Use, renaming bool) string {
+	if len(uses) == 0 {
+		return ""
+	}
+	held := map[string]bool{}
+	for _, u := range uses {
+		held[u.Kind] = true
+	}
+	var todo []string
+	for _, k := range useKinds {
+		switch {
+		case !held[k.kind]:
+		case k.undo == "":
+			return "You can upload it under the right name and use that from now on. " +
+				"This one stays, because the audit periods, scopes, imports or reports that used it keep pointing at it and can't be moved."
+		default:
+			todo = append(todo, k.undo)
+		}
+	}
+	verb := "remove"
+	if renaming {
+		verb = "rename"
+	}
+	out := "To " + verb + " it, " + strings.Join(todo, " and ") + ", then try again."
+	if renaming && held["controls"] {
+		out += " Or upload it under the right name, point the controls at that one, and remove this one."
+	}
+	return out
 }
 
 // Removal reports what removing would do. It writes nothing.
@@ -288,6 +313,7 @@ func (s *Store) Rename(ctx context.Context, frameworkID uuid.UUID, name, actor s
 			return err
 		}
 		if len(uses.Uses) > 0 {
+			uses.WayOut = wayOut(uses.Uses, true)
 			return &InUseError{Removal: uses}
 		}
 		if err := refuseBundledName(ctx, tx, name); err != nil {

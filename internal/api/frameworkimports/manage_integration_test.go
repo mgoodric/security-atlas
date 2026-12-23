@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 func (e env) rename(t *testing.T, bearer, id, name string) response {
@@ -163,6 +164,21 @@ func TestFrameworkManage_RefusedWhileInUse(t *testing.T) {
 				VALUES ($1, $2, '2026-04-30', jsonb_build_object('framework_version_id', $3::text), 'n')`, uuid.New(), a.id, ver)
 		}},
 	}
+	// What the refusal tells the caller to do, per kind and operation.
+	advice := func(kind, op string) string {
+		verb := map[string]string{"rename": "rename", "remove": "remove"}[op]
+		switch {
+		case kind == "controls" && op == "rename":
+			return "To rename it, have an admin upload each listed control's bundle again without the reference, then try again. " +
+				"Or upload it under the right name, point the controls at that one, and remove this one."
+		case kind == "controls":
+			return "To remove it, have an admin upload each listed control's bundle again without the reference, then try again."
+		case kind == "custom_mappings":
+			return "To " + verb + " it, retire the custom mappings, then try again."
+		}
+		return "You can upload it under the right name and use that from now on. " +
+			"This one stays, because the audit periods, scopes, imports or reports that used it keep pointing at it and can't be moved."
+	}
 	for _, s := range seeds {
 		t.Run(s.kind, func(t *testing.T) {
 			name := "In Use " + strings.ReplaceAll(s.kind, "_", " ")
@@ -181,7 +197,7 @@ func TestFrameworkManage_RefusedWhileInUse(t *testing.T) {
 				"remove": e.remove(t, a.grc, "/v1/frameworks/"+id, name),
 			} {
 				if r.status != http.StatusConflict || !strings.Contains(r.raw, `"kind":"`+s.kind+`"`) ||
-					!strings.Contains(r.raw, `"`+s.name+`"`) || r.body["way_out"] == "" {
+					!strings.Contains(r.raw, `"`+s.name+`"`) || r.body["way_out"] != advice(s.kind, label) {
 					t.Fatalf("%s: %d %s", label, r.status, r.raw)
 				}
 			}
@@ -265,6 +281,58 @@ func TestFrameworkManage_OtherTenantsAndBundledAreNotFound(t *testing.T) {
 	}
 }
 
+// appTx opens a transaction as atlas_app in tenant, as the platform writes.
+func (e env) appTx(t *testing.T, tenant string) pgx.Tx {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := e.app.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.current_tenant', $1, true)`, tenant); err != nil {
+		t.Fatal(err)
+	}
+	return tx
+}
+
+// Retired mappings, their remap history and posture targets go with the
+// framework, and are named first.
+func TestFrameworkManage_RemovalTakesRetiredMappingsAndTargets(t *testing.T) {
+	e := newEnv(t)
+	a := e.tenant(t)
+	_, _, bundledVer := e.bundled(t)
+	anchor, edge, proposal := uuid.New(), uuid.New(), uuid.New()
+	e.exec(t, `INSERT INTO scf_anchors (id, framework_version_id, scf_id, family, title) VALUES ($1, $2, 'X-2', 'x', 'x')`, anchor, bundledVer)
+	id, ver := e.own(t, a.grc, "Retired Uses", "1")
+	e.exec(t, `INSERT INTO fw_to_scf_overlay_edges (id, tenant_id, framework_requirement_id, scf_anchor_id, relationship_type, strength, rationale, source_ref, created_by, status, retirement_reason, retired_by, retired_at)
+		SELECT $4, $1, id, $3, 'equal', 1, 'r', 's', 'test', 'retired', 'wrong', 'test', now()
+		  FROM framework_requirements WHERE framework_version_id = $2 AND code = 'A.1'`, a.id, ver, anchor, edge)
+	e.exec(t, `INSERT INTO scf_overlay_remap_proposals (id, tenant_id, overlay_edge_id, legacy_anchor_id, legacy_scf_id, legacy_release, target_framework_version_id, target_release, class, successor_scf_ids, status)
+		VALUES ($1, $2, $3, $4, 'X-2', '1', $5, '2', 'unchanged', '{X-2}', 'rejected')`, proposal, a.id, edge, anchor, bundledVer)
+	e.exec(t, `INSERT INTO scf_overlay_remap_decisions (tenant_id, proposal_id, decision, legacy_overlay_edge_id, legacy_anchor_id, legacy_scf_id, legacy_release, decided_by)
+		VALUES ($1, $2, 'rejected', $3, $4, 'X-2', '1', 'test')`, a.id, proposal, edge, anchor)
+	e.exec(t, `INSERT INTO framework_posture_targets (tenant_id, framework_version_id, target_value, warning_threshold, critical_threshold, direction, updated_by)
+		VALUES ($1, $2, 90, 80, 70, 'higher_is_better', 'test')`, a.id, ver)
+
+	p := e.preview(t, a.grc, "/v1/frameworks/"+id)
+	if p.status != http.StatusOK || p.body["retired_mappings"] != float64(1) || p.body["targets"] != float64(1) ||
+		len(p.body["uses"].([]any)) != 0 {
+		t.Fatalf("preview: %d %s", p.status, p.raw)
+	}
+	if r := e.remove(t, a.grc, "/v1/frameworks/"+id, "Retired Uses"); r.status != http.StatusNoContent {
+		t.Fatalf("remove: %d %s", r.status, r.raw)
+	}
+	for _, table := range []string{"fw_to_scf_overlay_edges", "scf_overlay_remap_proposals", "scf_overlay_remap_decisions", "framework_posture_targets"} {
+		if n := e.count(t, a.id, table); n != 0 {
+			t.Errorf("%s keeps %d row(s)", table, n)
+		}
+	}
+	if got := e.scalar(t, `SELECT string_agg(action, ',') FROM fw_to_scf_overlay_edge_audit_log WHERE tenant_id = $1 AND overlay_edge_id = $2`,
+		a.id, edge); got != "cascade_removed" {
+		t.Fatalf("mapping audit = %q", got)
+	}
+}
+
 // A control saved while the framework is being removed: whichever holds the
 // framework's row first wins, and the other is refused.
 func TestFrameworkManage_ControlSavedAtTheSameMoment(t *testing.T) {
@@ -274,10 +342,7 @@ func TestFrameworkManage_ControlSavedAtTheSameMoment(t *testing.T) {
 
 	t.Run("the control first", func(t *testing.T) {
 		id, _ := e.own(t, a.grc, "Race One", "1")
-		tx, err := e.migrate.Begin(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
+		tx := e.appTx(t, a.id)
 		defer func() { _ = tx.Rollback(ctx) }()
 		if _, err := tx.Exec(ctx, insertControl, uuid.New(), a.id, "Racer", uuid.NewString(), "org-race-one"); err != nil {
 			t.Fatal(err)
@@ -308,9 +373,11 @@ func TestFrameworkManage_ControlSavedAtTheSameMoment(t *testing.T) {
 		if _, err := removal.Exec(ctx, `DELETE FROM frameworks WHERE id = $1`, id); err != nil {
 			t.Fatal(err)
 		}
+		write := e.appTx(t, a.id)
+		defer func() { _ = write.Rollback(ctx) }()
 		done := make(chan error, 1)
 		go func() {
-			_, err := e.migrate.Exec(ctx, insertControl, uuid.New(), a.id, "Late", uuid.NewString(), "org-race-two")
+			_, err := write.Exec(ctx, insertControl, uuid.New(), a.id, "Late", uuid.NewString(), "org-race-two")
 			done <- err
 		}()
 		select {

@@ -37,12 +37,23 @@ the same name" finding the framework.
 ## Concurrency
 
 One transaction holds the framework and its versions `FOR UPDATE`, then looks
-for uses. Writers that use a foreign key wait on it. A control's `tested_under`
-slug and a board report's version ids have none, so triggers take
+for uses. Scopes, audit periods and control imports have a foreign key to the
+version, so writing one waits on that lock. A control's `tested_under` slug and
+a board report's version ids have no foreign key, so triggers take
 `FOR KEY SHARE` on the same rows (migration 20261354000000). A control written
 during a removal or rename is refused; a board report keeps its snapshot.
+Custom mappings reference a requirement, not a version: the overlay delete
+guard (20261237000000) refuses a removal that one slips into.
+
+## Remap proposals
+
+A remap proposal matters only while its mapping is active, and an active
+mapping already blocks. Once the mapping is retired the proposal can't be
+approved. Proposals and their decisions are removed with a retired mapping;
+the mapping audit log keeps the mapping's own history.
 
 ## Names in an in-use answer
 
-Only admins and GRC engineers reach these routes, and both read every record
-the answer names, so names are not reduced to counts for anyone.
+Only admins and GRC engineers reach these routes (OPA gives a bare approver
+flag the grc_engineer role), and both read every record the answer names, so
+names are not reduced to counts for anyone.
