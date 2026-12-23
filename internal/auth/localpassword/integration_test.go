@@ -711,7 +711,9 @@ func TestKeyDerivedTokenCannotTouchPasswords(t *testing.T) {
 		t.Errorf("key exchanged again = %d, want 200", got)
 	}
 	// The dialog and Settings list the surviving keys from this endpoint, so
-	// a personal key has to be in it.
+	// a personal key has to be in it, and another person's must not.
+	expect(t, "issue another user's key", s.do(s.token(t, p), http.MethodPost, "/v1/me/api-keys",
+		map[string]any{"label": "other-3226", "ttl_seconds": 3600}), http.StatusCreated)
 	time.Sleep(1100 * time.Millisecond)
 	rr = s.do(s.token(t, boss), http.MethodGet, "/v1/admin/credentials?minted_by="+boss.id.String(), nil)
 	expect(t, "list the user's keys", rr, http.StatusOK)
@@ -722,6 +724,9 @@ func TestKeyDerivedTokenCannotTouchPasswords(t *testing.T) {
 	expect(t, "list the user's own keys", rr, http.StatusOK)
 	if !strings.Contains(rr.Body.String(), `"it-3226"`) {
 		t.Errorf("the personal key is not listed: %s", rr.Body.String())
+	}
+	if strings.Contains(rr.Body.String(), `"other-3226"`) {
+		t.Errorf("another user's key is listed: %s", rr.Body.String())
 	}
 }
 
@@ -999,6 +1004,9 @@ func TestCalendarFeedTokenIsListedAndRevocable(t *testing.T) {
 		t.Fatalf("feed url: %v", err)
 	}
 	expect(t, "feed", s.do("", http.MethodGet, feed.RequestURI(), nil), http.StatusOK)
+	// Another person's feed token, which owned_by must leave out.
+	other := member(t, tenant, authz.RoleViewer)
+	expect(t, "other subscribes", s.do(s.token(t, other), http.MethodPost, "/v1/calendar/subscription", nil), http.StatusCreated)
 
 	rr = s.do(tok, http.MethodGet, "/v1/admin/credentials?owned_by="+boss.id.String(), nil)
 	expect(t, "list the user's keys", rr, http.StatusOK)

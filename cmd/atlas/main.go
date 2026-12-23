@@ -730,7 +730,7 @@ func main() {
 		// the FORCE-RLS app pool and sees zero rows, so previously
 		// persisted credentials cannot be rehydrated.
 		if authPool == nil {
-			fmt.Fprintf(os.Stderr, "atlas: WARNING: DATABASE_URL unset — persisted push credentials cannot be loaded at boot; credentials issued now still persist, but will only be rehydrated on a boot with DATABASE_URL set; password reset links are unavailable\n")
+			fmt.Fprintf(os.Stderr, "atlas: WARNING: DATABASE_URL unset — persisted push credentials cannot be loaded at boot; credentials issued now still persist, but will only be rehydrated on a boot with DATABASE_URL set; password reset links are unavailable (they answer 503): reset a password with `atlas-cli users reset-password` instead\n")
 		}
 		credsLoaded, cpErr := srv.AttachCredstorePersistence(apikeystore.NewPersister(pool, authPool, hasher))
 		if cpErr != nil {

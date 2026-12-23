@@ -188,8 +188,12 @@ Docker, run `atlas-cli users reset-password` with `DATABASE_URL` set to the
 command.
 
 Reset links need the server to have `DATABASE_URL` (the `atlas_migrate`
-connection) as well as `DATABASE_URL_APP`; the shipped compose file and chart
-set it. Without it, issuing or using a link answers 503.
+connection) as well as `DATABASE_URL_APP`. The shipped compose file sets it.
+**The Helm chart does not**, so on a Helm install issuing or using a link
+answers 503. Reset a password there with `atlas-cli users reset-password`,
+run from a machine that can reach the database, with `DATABASE_URL` set to the
+`atlas_migrate` connection. It reads the new password from stdin with no prompt,
+so pipe it in with `read -rs` as above.
 
 ## Bootstrap credentials — what gets created
 

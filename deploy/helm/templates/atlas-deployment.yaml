@@ -57,17 +57,8 @@ spec:
                 name: {{ include "security-atlas.configMapName" . }}
             - secretRef:
                 name: {{ include "security-atlas.secretName" . }}
+          {{- if or .Values.oidc.secretKey.existingSecret .Values.atlas.extraEnv }}
           env:
-            # The server reads the BYPASSRLS connection from DATABASE_URL, as
-            # the compose file passes it. The Secret names it for the migrate
-            # Job. Password reset links need it (#3226). Listed before
-            # extraEnv, so an operator's own value wins.
-            - name: DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "security-atlas.secretName" . }}
-                  key: DATABASE_URL_MIGRATE
-                  optional: true
             {{- if .Values.oidc.secretKey.existingSecret }}
             # #2609: the OIDC client-secret key is read from a file, never
             # from an environment variable.
@@ -77,6 +68,7 @@ spec:
             {{- with .Values.atlas.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+          {{- end }}
           {{- if .Values.oidc.secretKey.existingSecret }}
           volumeMounts:
             - name: oidc-secret-key
