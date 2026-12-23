@@ -211,6 +211,7 @@ GET /v1/saved-views 11
 GET /v1/scopes/cells 11
 GET /v1/scopes/dimensions 11
 GET /v1/search 11
+GET /v1/tenants/{id} 11
 GET /v1/themes 11
 GET /v1/vendors 11
 GET /v1/vendors/burndown 11

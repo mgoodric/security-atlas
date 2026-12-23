@@ -31,6 +31,10 @@ import { use, useEffect, useRef, useState } from "react";
 import { DetailHeader } from "@/components/detail/detail-header";
 import { Markdown } from "@/components/markdown";
 import { ScopePicker } from "@/components/scope/scope-picker";
+import {
+  isSelfApprovalRefusal,
+  SelfApprovalRefusal,
+} from "@/components/self-approval-refusal";
 import { SelfApprovedBadge } from "@/components/self-approved-badge";
 import { PageShell } from "@/components/shell/page-shell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -227,6 +231,9 @@ export default function ExceptionDetailPage({
           : []
       }
     >
+      {next?.kind === "approve" && isSelfApprovalRefusal(approve.error) ? (
+        <SelfApprovalRefusal message={approve.error.message} />
+      ) : null}
       {next?.kind === "approve" && confirming ? (
         <ConfirmInline
           prompt="Approve this exception?"

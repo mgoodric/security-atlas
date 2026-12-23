@@ -166,5 +166,6 @@ func (s *Server) registerMe(root *chi.Mux) {
 	// cross-tenant patching is impossible at the DB layer
 	// regardless of the role gate.
 	tenantsH := tenantsapi.New(s.dbPool)
+	root.Get("/v1/tenants/{id}", tenantsH.GetTenant)
 	root.Patch("/v1/tenants/{id}", tenantsH.PatchTenant)
 }
