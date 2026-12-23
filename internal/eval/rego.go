@@ -134,6 +134,9 @@ func evalRegoQuery(ctx context.Context, policy string, records []inWindowRecord,
 	q, err := defaultRegoCache.GetOrPrepare(ctx, policy, evalSandboxCapabilities(), regoQuery, evidenceQueryModuleName)
 	if err != nil {
 		err = fmt.Errorf("%w: compile: %v", ErrRegoQuery, err)
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", timedOut(err)
+		}
 		if ctx.Err() != nil {
 			// Preparing was cut short, not refused: a retry may compile.
 			return "", err
@@ -150,7 +153,7 @@ func evalRegoQuery(ctx context.Context, policy string, records []inWindowRecord,
 	rs, err := q.Eval(ctx, rego.EvalInput(input), rego.EvalTime(evaluatedAt))
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return "", fmt.Errorf("%w: timed out after %s", ErrRegoQuery, regoEvalTimeout)
+			return "", timedOut(fmt.Errorf("%w: timed out after %s", ErrRegoQuery, regoEvalTimeout))
 		}
 		return "", fmt.Errorf("%w: eval: %v", ErrRegoQuery, err)
 	}

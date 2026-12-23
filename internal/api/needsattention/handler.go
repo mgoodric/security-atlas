@@ -443,7 +443,7 @@ func (h *Handler) collect(r *http.Request, cred credstore.Credential, tenantID u
 			if err != nil {
 				return err
 			}
-			h.warnLarge(ctx, tenantID, "controls", []string{BandFailing, BandInconclusive, BandOwnershipGap}, n)
+			h.warnLarge(ctx, tenantID, "controls", []string{BandFailing, BandEvaluationFailed, BandInconclusive, BandOwnershipGap}, n)
 			items = append(withoutReviewRows(items, pending), ctl...)
 		}
 		if visible["risk"] {
@@ -614,8 +614,9 @@ func DueItems(rows []dbx.ListCalendarEventsRow, now time.Time) []Item {
 
 // controlItems reads the in-scope controls through the controls list's
 // own query (active, not superseded, worst state per control) and returns
-// the failing ones (band 1), the long-inconclusive ones (band 4) and the
-// unowned ones (band 7), with the number of rows read.
+// the failing ones, the ones whose evaluation is failing, the
+// long-inconclusive or never-evidenced ones and the unowned ones, with the
+// number of rows read.
 func controlItems(ctx context.Context, tx pgx.Tx, q *dbx.Queries, tid pgtype.UUID, now time.Time) ([]Item, map[uuid.UUID]OwnedUnevidenced, int, error) {
 	rows, err := q.ListActiveControlsWithState(ctx, dbx.ListActiveControlsWithStateParams{
 		TenantID: tid, SortKey: "default", RowLimit: math.MaxInt32,
@@ -777,8 +778,10 @@ func EarliestInconclusive(rows []dbx.ListInconclusiveStreaksRow) map[uuid.UUID]t
 	return out
 }
 
-// ControlItems maps the controls list's rows to band-1, band-4 and band-7
-// items. created holds the unowned controls' creation times; inconclusive
+// ControlItems maps the controls list's rows to failing, evaluation_failed,
+// inconclusive and ownership_gap items. A control whose latest evaluation
+// failed or timed out is listed at once, from the first failure (#3263), and
+// not also as inconclusive. created holds the unowned controls' creation times; inconclusive
 // holds when each inconclusive control's run began, and one that began at
 // least InconclusiveDays before now is listed. pending holds the owned
 // controls that never had evidence: each is listed at once, as its owner's
@@ -809,6 +812,13 @@ func ControlItems(rows []dbx.ListActiveControlsWithStateRow, created, inconclusi
 				Since: timePtr(c.StateEvaluatedAt), Owner: owner,
 			})
 		}
+		if c.FailureReason != nil {
+			out = append(out, Item{
+				Band: BandEvaluationFailed, Type: "control", ID: id, Title: title,
+				Link: links["control"] + id, Action: "Fix evaluation",
+				Since: timePtr(c.FailureSince), Owner: owner,
+			})
+		}
 		if p, ok := pending[c.ID.Bytes]; ok && neverHadEvidence(c) {
 			action, link := attestation.Need(id, p.ImplementationType)
 			// A run already past the wait keeps its own start.
@@ -820,7 +830,7 @@ func ControlItems(rows []dbx.ListActiveControlsWithStateRow, created, inconclusi
 				Band: BandInconclusive, Type: "control", ID: id, Title: title,
 				Link: link, Action: action, Since: &since, Owner: owner,
 			})
-		} else if c.StateResult != nil && *c.StateResult == dbx.EvidenceResultInconclusive {
+		} else if c.FailureReason == nil && c.StateResult != nil && *c.StateResult == dbx.EvidenceResultInconclusive {
 			if t, ok := inconclusive[c.ID.Bytes]; ok && !t.After(cutoff) {
 				out = append(out, Item{
 					Band: BandInconclusive, Type: "control", ID: id, Title: title,

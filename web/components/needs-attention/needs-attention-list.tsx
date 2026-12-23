@@ -25,6 +25,7 @@ type BadgeVariant = "critical" | "warning" | "info" | "secondary" | "outline";
 
 const BAND_VARIANTS: Record<string, BadgeVariant> = {
   failing: "critical",
+  evaluation_failed: "critical",
   approval: "info",
   source_missing: "warning",
   source_unreadable: "warning",

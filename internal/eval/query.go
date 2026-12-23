@@ -68,7 +68,8 @@ func (e *Engine) ControlState(ctx context.Context, controlID uuid.UUID, scopePre
 
 	var out []State
 	err := e.store.inTx(ctx, func(ctx context.Context, q *dbx.Queries, _ pgx.Tx, tenantID uuid.UUID) error {
-		if _, err := e.store.loadControl(ctx, q, tenantID, controlID); err != nil {
+		meta, err := e.store.loadControl(ctx, q, tenantID, controlID)
+		if err != nil {
 			return err
 		}
 		rows, err := q.ListLatestControlEvaluations(ctx, dbx.ListLatestControlEvaluationsParams{
@@ -87,6 +88,16 @@ func (e *Engine) ControlState(ctx context.Context, controlID uuid.UUID, scopePre
 				}
 			}
 			out = append(out, st)
+		}
+		// #3263: while evaluation fails nothing rewrites freshness_status.
+		if now := time.Now(); !asOf.Before(now) {
+			f, err := loadFailure(ctx, q, tenantID, controlID)
+			if err != nil {
+				return err
+			}
+			if f != nil {
+				expireFreshness(out, meta.freshnessClass, now)
+			}
 		}
 		return attachInconclusiveSince(ctx, q, tenantID, controlID, asOf, out)
 	})

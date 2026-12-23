@@ -136,6 +136,16 @@ func (e *Engine) EvaluateControlBy(ctx context.Context, controlID uuid.UUID, tri
 	if actor != "" && trigger != TriggerManual {
 		return 0, ErrActorNotManual
 	}
+	written, err := e.evaluate(ctx, controlID, trigger, actor, asOf)
+	if err != nil {
+		e.recordFailure(ctx, controlID, trigger, asOf, err)
+	}
+	return written, err
+}
+
+// evaluate is EvaluateControlBy's run; a success clears any recorded failure
+// in the run's own transaction.
+func (e *Engine) evaluate(ctx context.Context, controlID uuid.UUID, trigger, actor string, asOf time.Time) (int, error) {
 	// Resolve applicable cells OUTSIDE the eval transaction — scope.Store
 	// opens its own tenant-GUC transaction. The two transactions are
 	// independent reads; the ledger is append-only so there is no
@@ -248,6 +258,13 @@ func (e *Engine) EvaluateControlBy(ctx context.Context, controlID uuid.UUID, tri
 		// reads only live runs, as a second safeguard.
 		if instant.Before(evaluatedAt) {
 			return nil
+		}
+		// #3263: this live run completed, so the control no longer fails.
+		if err := q.ClearControlEvaluationFailure(ctx, dbx.ClearControlEvaluationFailureParams{
+			TenantID:  pgUUID(tenantID),
+			ControlID: pgUUID(controlID),
+		}); err != nil {
+			return fmt.Errorf("clear evaluation failure: %w", err)
 		}
 		if _, err := actionplan.ReconcileVerification(ctx, q, controlID); err != nil {
 			return err

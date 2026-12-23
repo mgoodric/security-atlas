@@ -153,7 +153,10 @@ type controlWithStateWire struct {
 	activeControlWire
 	SCFAnchorID *string           `json:"scf_anchor_id"`
 	State       *controlStateWire `json:"state"`
-	Frameworks  []string          `json:"frameworks"`
+	// EvaluationFailure is set while the latest evaluation failed or timed
+	// out (#3263); State is then the last good one.
+	EvaluationFailure *eval.Failure `json:"evaluation_failure,omitempty"`
+	Frameworks        []string      `json:"frameworks"`
 	// AnchorFit is exact|partial|none|not_mapped_yet; AnchorFitNote explains a non-exact
 	// fit and is null for an exact one (issue #1736).
 	AnchorFit     string  `json:"anchor_fit"`
@@ -361,6 +364,9 @@ func controlWithStateWireFrom(row dbx.ListActiveControlsWithStateRow) controlWit
 			cell.LastObservedAt = &ts
 		}
 		out.State = cell
+	}
+	if row.FailureReason != nil {
+		out.EvaluationFailure = eval.NewFailure(*row.FailureReason, row.FailureAt.Time, row.FailureSince.Time)
 	}
 	return out
 }

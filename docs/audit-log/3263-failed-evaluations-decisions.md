@@ -1,0 +1,35 @@
+# #3263 decisions log: failed evaluations are visible
+
+detection_tier_actual: manual_review
+detection_tier_target: integration
+
+The defect (a failing evaluation left the old state looking current) was found
+in review of #3242; an integration test through `EvaluateControl` would have
+shown it.
+
+## Scope
+
+This change covers the ticket's "Failed evaluations are visible" list and the
+three items from its follow-up comment. "One slow control can't hold up the
+rest" is a second change; the ticket stays open for it.
+
+## Calls
+
+- **D1. A separate table, not rows in `control_evaluations`.** Every reader
+  takes the ledger's latest row as the control's state, so a failure row there
+  would replace the last good state and skew effectiveness.
+  `control_evaluation_failures` holds one row per control: upserted on failure,
+  deleted by the next successful live run in that run's transaction.
+- **D2. A closed reason code, not the error text.** A database error can quote
+  payload values.
+- **D3. Not recorded:** an unknown control, a caller that cancelled, and a
+  replay of a past instant.
+- **D4. Freshness is corrected at read time only while the control is failing.**
+  A healthy control is re-evaluated by the hourly sweep and its stored value is
+  left alone. The current-state reads (controls list and count, anchor rollups,
+  `/state`) apply it. Point-in-time reads (history, board packs, OSCAL export,
+  `?as-of=`) do not.
+- **D5. A failing control is listed at once** in needs-attention, as its own
+  band after `failing`, and is not also listed as inconclusive.
+- **D6. No notification is sent.** The ticket asks for the mark and the
+  needs-attention item.

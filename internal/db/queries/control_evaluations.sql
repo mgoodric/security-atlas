@@ -200,3 +200,23 @@ CROSS JOIN LATERAL (
     ORDER BY ce.scope_cell_id DESC, ce.evaluated_at
     LIMIT 1
 ) s;
+
+-- name: RecordControlEvaluationFailure :exec
+-- #3263: the control's latest live evaluation failed. first_failed_at keeps
+-- the start of the run of failures; a success deletes the row.
+INSERT INTO control_evaluation_failures AS f (
+    tenant_id, control_id, reason, trigger, failed_at, first_failed_at
+) VALUES (
+    sqlc.arg(tenant_id), sqlc.arg(control_id), sqlc.arg(reason), sqlc.arg(trigger),
+    clock_timestamp(), clock_timestamp()
+)
+ON CONFLICT (tenant_id, control_id) DO UPDATE
+SET reason = EXCLUDED.reason, trigger = EXCLUDED.trigger, failed_at = EXCLUDED.failed_at;
+
+-- name: ClearControlEvaluationFailure :exec
+DELETE FROM control_evaluation_failures
+WHERE tenant_id = $1 AND control_id = $2;
+
+-- name: GetControlEvaluationFailure :one
+SELECT * FROM control_evaluation_failures
+WHERE tenant_id = $1 AND control_id = $2;

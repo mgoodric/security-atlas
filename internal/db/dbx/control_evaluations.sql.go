@@ -11,6 +11,45 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearControlEvaluationFailure = `-- name: ClearControlEvaluationFailure :exec
+DELETE FROM control_evaluation_failures
+WHERE tenant_id = $1 AND control_id = $2
+`
+
+type ClearControlEvaluationFailureParams struct {
+	TenantID  pgtype.UUID `json:"tenant_id"`
+	ControlID pgtype.UUID `json:"control_id"`
+}
+
+func (q *Queries) ClearControlEvaluationFailure(ctx context.Context, arg ClearControlEvaluationFailureParams) error {
+	_, err := q.db.Exec(ctx, clearControlEvaluationFailure, arg.TenantID, arg.ControlID)
+	return err
+}
+
+const getControlEvaluationFailure = `-- name: GetControlEvaluationFailure :one
+SELECT tenant_id, control_id, reason, trigger, failed_at, first_failed_at FROM control_evaluation_failures
+WHERE tenant_id = $1 AND control_id = $2
+`
+
+type GetControlEvaluationFailureParams struct {
+	TenantID  pgtype.UUID `json:"tenant_id"`
+	ControlID pgtype.UUID `json:"control_id"`
+}
+
+func (q *Queries) GetControlEvaluationFailure(ctx context.Context, arg GetControlEvaluationFailureParams) (ControlEvaluationFailure, error) {
+	row := q.db.QueryRow(ctx, getControlEvaluationFailure, arg.TenantID, arg.ControlID)
+	var i ControlEvaluationFailure
+	err := row.Scan(
+		&i.TenantID,
+		&i.ControlID,
+		&i.Reason,
+		&i.Trigger,
+		&i.FailedAt,
+		&i.FirstFailedAt,
+	)
+	return i, err
+}
+
 const insertControlEvaluation = `-- name: InsertControlEvaluation :one
 
 INSERT INTO control_evaluations (
@@ -471,4 +510,34 @@ func (q *Queries) ListTenantsWithActiveControls(ctx context.Context) ([]pgtype.U
 		return nil, err
 	}
 	return items, nil
+}
+
+const recordControlEvaluationFailure = `-- name: RecordControlEvaluationFailure :exec
+INSERT INTO control_evaluation_failures AS f (
+    tenant_id, control_id, reason, trigger, failed_at, first_failed_at
+) VALUES (
+    $1, $2, $3, $4,
+    clock_timestamp(), clock_timestamp()
+)
+ON CONFLICT (tenant_id, control_id) DO UPDATE
+SET reason = EXCLUDED.reason, trigger = EXCLUDED.trigger, failed_at = EXCLUDED.failed_at
+`
+
+type RecordControlEvaluationFailureParams struct {
+	TenantID  pgtype.UUID `json:"tenant_id"`
+	ControlID pgtype.UUID `json:"control_id"`
+	Reason    string      `json:"reason"`
+	Trigger   string      `json:"trigger"`
+}
+
+// #3263: the control's latest live evaluation failed. first_failed_at keeps
+// the start of the run of failures; a success deletes the row.
+func (q *Queries) RecordControlEvaluationFailure(ctx context.Context, arg RecordControlEvaluationFailureParams) error {
+	_, err := q.db.Exec(ctx, recordControlEvaluationFailure,
+		arg.TenantID,
+		arg.ControlID,
+		arg.Reason,
+		arg.Trigger,
+	)
+	return err
 }

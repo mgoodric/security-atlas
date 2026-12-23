@@ -246,6 +246,10 @@ export function ControlHeaderActions({
         predicate: (q) => q.queryKey[2] !== "state",
       });
     },
+    // #3263: a failed run is recorded on the control; read it back.
+    onError: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["control", controlID] });
+    },
   });
 
   const upload = useMutation({
@@ -468,6 +472,18 @@ export function ControlStateStrip({
           </StripCell>
           {children}
         </dl>
+        {state?.evaluation_failure ? (
+          <p
+            role="alert"
+            className="text-xs text-destructive"
+            data-testid="control-evaluation-failure"
+          >
+            The latest evaluation failed{" "}
+            <Timestamp value={state.evaluation_failure.failed_at} />.{" "}
+            {state.evaluation_failure.message} The state shown is the last one
+            that could be evaluated.
+          </p>
+        ) : null}
         {attestation.timedOut && (
           <p
             role="alert"

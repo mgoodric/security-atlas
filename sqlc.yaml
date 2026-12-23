@@ -217,6 +217,7 @@ sql:
       - "migrations/sql/20261344000000_tenant_framework_import.sql"
       # #3216: the organisation's own control ID.
       - "migrations/sql/20261345000000_control_own_id.sql"
+      - "migrations/sql/20261349000000_control_evaluation_failures.sql"
     queries: "internal/db/queries"
     gen:
       go:

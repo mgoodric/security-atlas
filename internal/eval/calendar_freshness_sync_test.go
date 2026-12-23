@@ -116,6 +116,22 @@ func TestCalendarSQL_FreshnessCaseMatchesFreshnessMaxAge(t *testing.T) {
 	}
 }
 
+// #3263: control_current_freshness carries the same mapping.
+func TestControlCurrentFreshnessSQL_MatchesFreshnessMaxAge(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "migrations", "sql", "20261349000000_control_evaluation_failures.sql"))
+	if err != nil {
+		t.Fatalf("read migration: %v", err)
+	}
+	blocks, err := parseFreshnessCases(string(raw))
+	if err != nil {
+		t.Fatalf("parse migration: %v", err)
+	}
+	for _, p := range checkFreshnessCases(blocks) {
+		t.Error(p)
+	}
+}
+
 // The checker itself must fail on drift, or the test above proves nothing.
 func TestCheckFreshnessCases_DetectsDrift(t *testing.T) {
 	t.Parallel()

@@ -1,0 +1,199 @@
+//go:build integration
+
+// #3263: a live evaluation that fails or times out is recorded next to the
+// control's last good state, and the next success clears it. Real Postgres.
+package eval_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/mgoodric/security-atlas/internal/control"
+	"github.com/mgoodric/security-atlas/internal/dbtest"
+	"github.com/mgoodric/security-atlas/internal/eval"
+)
+
+const failurePassRego = "package evidence.query\n\nresult := \"pass\"\n"
+
+func queryJSON(language, expression string) string {
+	b, _ := json.Marshal([]map[string]string{{"id": "q", "language": language, "expression": expression}})
+	return string(b)
+}
+
+func setQueries(t *testing.T, admin *pgxpool.Pool, ctrl uuid.UUID, queries string) {
+	t.Helper()
+	if _, err := admin.Exec(context.Background(),
+		`UPDATE controls SET evidence_queries = $2::jsonb WHERE id = $1`, ctrl, queries); err != nil {
+		t.Fatalf("set queries: %v", err)
+	}
+}
+
+// failureOf returns the control's recorded failure.
+func failureOf(ctx context.Context, t *testing.T, eng *eval.Engine, ctrl uuid.UUID) *eval.Failure {
+	t.Helper()
+	f, err := eng.EvaluationFailure(ctx, ctrl)
+	if err != nil {
+		t.Fatalf("EvaluationFailure: %v", err)
+	}
+	return f
+}
+
+func stateOf(ctx context.Context, t *testing.T, eng *eval.Engine, ctrl uuid.UUID) []eval.State {
+	t.Helper()
+	states, err := eng.ControlState(ctx, ctrl, "", eval.FarFuture)
+	if err != nil {
+		t.Fatalf("ControlState: %v", err)
+	}
+	return states
+}
+
+func TestEvaluationFailure_TimeoutKeepsLastGoodStateAndSuccessClears(t *testing.T) {
+	// Passes the static guard (no qualified names) and runs past the limit.
+	slowSQL := `SELECT bool_and(n + m > 0) FROM evidence,
+		generate_series(1, 100000) a(n), generate_series(1, 100000) b(m)`
+	for language, runaway := range map[string]string{"rego": eval.RunawayRegoForTest, "sql": slowSQL} {
+		t.Run(language, func(t *testing.T) {
+			admin := dbtest.NewMigratePool(t)
+			app := dbtest.NewAppPool(t)
+			tenant := freshTenant(t, admin)
+			ctx := ctxFor(t, tenant)
+			eng := newEngine(app)
+			ctrl := seedControl(t, admin, tenant, "automated", "monthly", queryJSON("rego", failurePassRego))
+			seedEvidence(t, admin, tenant, ctrl, "pass", time.Now().UTC().Add(-time.Hour))
+			if _, err := eng.EvaluateControl(ctx, ctrl, eval.TriggerManual, eval.FarFuture); err != nil {
+				t.Fatalf("first evaluation: %v", err)
+			}
+			if f := failureOf(ctx, t, eng, ctrl); f != nil {
+				t.Fatalf("failure after a success: %+v", f)
+			}
+
+			setQueries(t, admin, ctrl, queryJSON(language, runaway))
+			_, err := eng.EvaluateControl(ctx, ctrl, eval.TriggerScheduled, eval.FarFuture)
+			if !errors.Is(err, eval.ErrTimeout) || errors.Is(err, eval.ErrUnevaluable) {
+				t.Fatalf("err = %v; want a timeout", err)
+			}
+			first := failureOf(ctx, t, eng, ctrl)
+			if first == nil || first.Reason != eval.FailureTimeout || first.Message == "" || time.Since(first.FailedAt) > time.Minute {
+				t.Fatalf("recorded failure = %+v", first)
+			}
+			if states := stateOf(ctx, t, eng, ctrl); len(states) != 1 || states[0].Result != eval.ResultPass {
+				t.Fatalf("states = %+v; want the last good pass", states)
+			}
+			if n := countEvaluations(t, admin, tenant); n != 1 {
+				t.Fatalf("control_evaluations rows = %d; a failure must add none", n)
+			}
+
+			// A second failure keeps the start of the run of failures.
+			setQueries(t, admin, ctrl, queryJSON("rego", "not rego"))
+			if _, err := eng.EvaluateControl(ctx, ctrl, eval.TriggerIngest, eval.FarFuture); !errors.Is(err, eval.ErrUnevaluable) {
+				t.Fatalf("err = %v; want unevaluable", err)
+			}
+			second := failureOf(ctx, t, eng, ctrl)
+			if second == nil || second.Reason != eval.FailureUnevaluable || !second.Since.Equal(first.Since) || !second.FailedAt.After(first.FailedAt) {
+				t.Fatalf("second failure = %+v after %+v", second, first)
+			}
+
+			setQueries(t, admin, ctrl, queryJSON("rego", failurePassRego))
+			if _, err := eng.EvaluateControl(ctx, ctrl, eval.TriggerScheduled, eval.FarFuture); err != nil {
+				t.Fatalf("recovery: %v", err)
+			}
+			if f := failureOf(ctx, t, eng, ctrl); f != nil {
+				t.Fatalf("failure survived a success: %+v", f)
+			}
+		})
+	}
+}
+
+func TestEvaluationFailure_WhatIsNotRecorded(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, admin)
+	ctx := ctxFor(t, tenant)
+	eng := newEngine(app)
+	ctrl := seedControl(t, admin, tenant, "automated", "monthly", queryJSON("rego", "not rego"))
+
+	// A replay of a past instant says nothing about the control now.
+	if _, err := eng.EvaluateControl(ctx, ctrl, eval.TriggerReplay, time.Now().UTC().Add(-time.Hour)); err == nil {
+		t.Fatal("replay: no error")
+	}
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := eng.EvaluateControl(gone, ctrl, eval.TriggerManual, eval.FarFuture); err == nil {
+		t.Fatal("cancelled caller: no error")
+	}
+	if f := failureOf(ctx, t, eng, ctrl); f != nil {
+		t.Fatalf("recorded %+v", f)
+	}
+
+	// A control that never evaluated has a failure and no state.
+	if _, err := eng.EvaluateControl(ctx, ctrl, eval.TriggerManual, eval.FarFuture); err == nil {
+		t.Fatal("live: no error")
+	}
+	if f := failureOf(ctx, t, eng, ctrl); f == nil || len(stateOf(ctx, t, eng, ctrl)) != 0 {
+		t.Fatalf("failure = %+v; want one, beside no state", f)
+	}
+
+	// Another tenant sees nothing.
+	other := ctxFor(t, freshTenant(t, admin))
+	if f := failureOf(other, t, eng, ctrl); f != nil {
+		t.Fatalf("other tenant read %+v", f)
+	}
+}
+
+// A stored 'fresh' must not outlive the evidence while evaluation keeps
+// failing: the state read and the controls list, its filter included, say
+// stale.
+func TestEvaluationFailure_ExpiredEvidenceIsNotFresh(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, admin)
+	ctx := ctxFor(t, tenant)
+	eng := newEngine(app)
+	ctrl := seedControl(t, admin, tenant, "automated", "monthly", queryJSON("rego", failurePassRego))
+	seedEvidence(t, admin, tenant, ctrl, "pass", time.Now().UTC().Add(-48*time.Hour))
+	if _, err := eng.EvaluateControl(ctx, ctrl, eval.TriggerManual, eval.FarFuture); err != nil {
+		t.Fatalf("evaluate: %v", err)
+	}
+	// The window closes after that evaluation: two-day-old evidence, one-day window.
+	if _, err := admin.Exec(context.Background(),
+		`UPDATE controls SET freshness_class = 'realtime' WHERE id = $1`, ctrl); err != nil {
+		t.Fatal(err)
+	}
+	list := func(freshness string) int64 {
+		t.Helper()
+		_, total, err := control.NewStore(app).ListWithState(ctx, 10, 0, control.ListFilter{Freshness: freshness})
+		if err != nil {
+			t.Fatalf("list: %v", err)
+		}
+		return total
+	}
+	// Without a failure the stored value stands until the next run.
+	if got := stateOf(ctx, t, eng, ctrl)[0].FreshnessStatus; got != eval.FreshnessFresh || list("stale") != 0 {
+		t.Fatalf("before any failure: freshness %q, %d stale", got, list("stale"))
+	}
+
+	setQueries(t, admin, ctrl, queryJSON("rego", "not rego"))
+	if _, err := eng.EvaluateControl(ctx, ctrl, eval.TriggerScheduled, eval.FarFuture); err == nil {
+		t.Fatal("no error")
+	}
+	if got := stateOf(ctx, t, eng, ctrl)[0].FreshnessStatus; got != eval.FreshnessStale {
+		t.Errorf("state freshness = %q; want stale", got)
+	}
+	rows, total, err := control.NewStore(app).ListWithState(ctx, 10, 0, control.ListFilter{Freshness: "stale"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || len(rows) != 1 || rows[0].StateFreshnessStatus == nil || *rows[0].StateFreshnessStatus != "stale" ||
+		rows[0].FailureReason == nil || *rows[0].FailureReason != eval.FailureUnevaluable || !rows[0].FailureSince.Valid {
+		t.Fatalf("list = %+v (total %d); want one stale row carrying the failure", rows, total)
+	}
+	if list("fresh") != 0 {
+		t.Errorf("the control is still listed as fresh")
+	}
+}

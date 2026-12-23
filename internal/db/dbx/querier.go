@@ -205,6 +205,7 @@ type Querier interface {
 	// WITH CHECK on tenant_write rejects a tenant_id that does not match the GUC,
 	// so a mis-scoped write fails closed rather than landing in another tenant.
 	ClaimStalenessRollup(ctx context.Context, arg ClaimStalenessRollupParams) (pgtype.UUID, error)
+	ClearControlEvaluationFailure(ctx context.Context, arg ClearControlEvaluationFailureParams) error
 	// First half of moving the default: the partial unique index allows one
 	// default per tenant, so the old one is cleared before the new one is set.
 	ClearRiskCategoryDefault(ctx context.Context, arg ClearRiskCategoryDefaultParams) error
@@ -957,6 +958,7 @@ type Querier interface {
 	// which the handler maps to 404; RLS and the explicit tenant id both bind.
 	GetControlBundleForDetail(ctx context.Context, arg GetControlBundleForDetailParams) (string, error)
 	GetControlByID(ctx context.Context, arg GetControlByIDParams) (GetControlByIDRow, error)
+	GetControlEvaluationFailure(ctx context.Context, arg GetControlEvaluationFailureParams) (ControlEvaluationFailure, error)
 	// #3216: what names one control, superseded versions included: evidence
 	// stays on the version it was pushed against.
 	GetControlName(ctx context.Context, arg GetControlNameParams) (GetControlNameRow, error)
@@ -4053,6 +4055,9 @@ type Querier interface {
 	// system moves completed <-> verified for the plans linked to it. The
 	// function reads the tenant from app.current_tenant and refuses without it.
 	ReconcileActionPlanVerification(ctx context.Context, controlID pgtype.UUID) (int32, error)
+	// #3263: the control's latest live evaluation failed. first_failed_at keeps
+	// the start of the run of failures; a success deletes the row.
+	RecordControlEvaluationFailure(ctx context.Context, arg RecordControlEvaluationFailureParams) error
 	// Issue #2358: the boot seed kept a reviewed lineage (keepReviewedAnchor)
 	// instead of applying a shipped manifest. One row per tenant and bundle;
 	// first_held_at restarts when a different shipped manifest is held back.
