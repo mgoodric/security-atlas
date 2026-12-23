@@ -54,7 +54,7 @@ binary against a public key the operator publishes.
 ### What you need
 
 - The `cosign` binary (`brew install cosign`, or download a release from
-  the sigstore project).
+  the sigstore project). security-atlas is tested with cosign v3.0.6.
 - The operator's **public key file** — ask the operator to publish it
   with `cosign public-key`, giving you a file such as `atlas-oscal.pub`.
   This is the key you trust; see [Trusting the key](#trusting-the-key)
@@ -99,9 +99,23 @@ bash verify-export.sh ./bundle-directory atlas-oscal.pub
 ```
 
 The bundle is verified only if the last line starts with `OK:` and the exit
-status is 0. A failed check ends in `STOP, do not trust this bundle`. If
-`jq`, `sha256sum` or `cosign` is missing, the script instead says that the
-bundle was not checked: install the tool and run it again.
+status is 0.
+
+| Exit status | Last line                          | Meaning                                                  |
+| ----------- | ---------------------------------- | -------------------------------------------------------- |
+| `0`         | `OK: ...`                          | The four documents are signed by your key                |
+| `1`         | `STOP, do not trust this bundle`   | The bundle failed a check                                |
+| `2`         | `could not check this bundle; ...` | No answer: fix the reason printed above it and run again |
+
+Status `2` covers a missing tool, wrong arguments, a mistyped key path, an
+unreachable KMS, a `cosign` release that does not accept these options, and a
+bundle that is not `cosign-kms`. It says nothing about the bundle either way,
+and an altered bundle can end there too, so do not rely on the bundle until a
+run ends in `OK:`. Any other status also means it is not verified.
+
+These codes are the script's only. [`atlas oscal verify`](#3-verify-with-atlas-oscal-verify-any-mode)
+does not use them: it exits non-zero with `verification FAILED` for a bad bundle,
+and also when `cosign` is missing or the KMS cannot be reached.
 
 The script hashes the four documents itself, builds the signed digest from
 those hashes plus the freeze revision in `manifest.json`, and asks `cosign`

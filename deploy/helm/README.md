@@ -235,8 +235,8 @@ replaces the chart's.
 ### Replicas
 
 Any number of atlas replicas may run. Every replica runs every scheduled job,
-and the jobs are safe to run at once: overdue notices and digests are sent once
-(stale-evidence alerts repeat over time, see below). Three
+and the jobs are safe to run at once: overdue notices, stale-evidence alerts and
+digests are sent once. Three
 things are repeated per replica: each metrics sweep (every 15 minutes) writes
 one observation per metric, each hourly control re-evaluation writes its
 evaluation rows, and each daily drift sweep writes a snapshot row (reports read
@@ -250,9 +250,11 @@ target each make and check their own. Releases up to 2.1.0 do not do this: with
 more than one replica, use a newer image (see
 [Self-hosting](../../docs/SELF_HOSTING.md)).
 
-Each active user gets one in-app alert for each stale control every 6
-hours for as long as it stays stale, and a control with no evidence counts as
-stale. A user can turn them off under Settings, Notifications, "Stale evidence".
+Each active user gets one in-app alert when a control's evidence goes stale, and
+no other for that control until it has been fresh again. On the first run they
+get one summary of the controls already stale instead. A control that never had
+evidence, in any version, is counted in the weekly digest and does not alert. A user can turn
+both off under Settings, Notifications, "Stale evidence".
 
 ### Connections
 

@@ -933,10 +933,19 @@ side-spreadsheet of "what's about to expire." Two surfaces, both written to the
 in-app notifications store and both delivered through any configured channel
 (email / Slack / webhook):
 
-| Surface           | What it is                                                         | Honest cadence (named, not "continuous")  |
-| ----------------- | ------------------------------------------------------------------ | ----------------------------------------- |
-| Per-control alert | One notification when a control's evidence becomes **stale**       | Staleness is **recomputed every 6 hours** |
-| Weekly digest     | A summary of stale + approaching-stale controls with a top-10 list | Generated **every Monday at 09:00 UTC**   |
+| Surface           | What it is                                                              | Honest cadence (named, not "continuous")                            |
+| ----------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Per-control alert | One notification per person when a control's evidence becomes **stale** | Staleness is **recomputed every 6 hours**                           |
+| Weekly digest     | A summary of stale + approaching-stale controls with a top-10 list      | Generated **weekly, after Monday 09:00 UTC** (first check after it) |
+
+A control alerts again only after it has been fresh again; uploading a new
+version of it does not count. A new version that has no evidence yet still alerts
+if an earlier one had some. A control that never had evidence does not alert: it never went from fresh to stale, and a newly
+imported catalog would otherwise raise one alert per control. It is counted in
+the digest. A person's first run (a new install or user, or the upgrade to this
+behaviour) sends no per-control alerts: the digest is the one summary of what is
+already stale. If that week's digest already went out before the upgrade, no
+extra summary is sent.
 
 These are **scheduled, named-interval** signals — deliberately **not** framed
 as real-time/continuous monitoring. The recompute interval is stated in every
@@ -948,8 +957,10 @@ alert; the digest names the week it covers and the Monday-09:00-UTC cadence.
 | -------------------------- | ------- | ------------------------------------------------------------------- |
 | `ATLAS_STALENESS_INTERVAL` | `6h`    | How often the rollup recomputes staleness (e.g. `1h` for dev loops) |
 
-The weekly digest fires on the Monday-09:00-UTC tick regardless of the recompute
-interval; both writes are idempotent, so an extra tick never double-delivers.
+The weekly digest goes out on the first recompute after Monday 09:00 UTC, so up
+to one interval later, or on the first one after a restart if the server was
+down then. A week with nothing to report sends none. What has been sent is
+stored in the database, so restarts and several replicas never double-deliver.
 The "approaching-stale" early-warning band is **14 days** before a control's
 `valid_until` horizon.
 
