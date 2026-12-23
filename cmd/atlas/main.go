@@ -64,6 +64,7 @@ import (
 	notifywebhook "github.com/mgoodric/security-atlas/internal/notify/webhook"
 	atlasotel "github.com/mgoodric/security-atlas/internal/observability/otel"
 	"github.com/mgoodric/security-atlas/internal/oscal"
+	"github.com/mgoodric/security-atlas/internal/pdfrender"
 	"github.com/mgoodric/security-atlas/internal/personnelsecurity"
 	"github.com/mgoodric/security-atlas/internal/platform"
 	"github.com/mgoodric/security-atlas/internal/risk"
@@ -240,6 +241,7 @@ func main() {
 	// NATS_URL, the platform runs in dev mode where push goes
 	// straight to Service.Process (slice 013's path).
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	pdfrender.WarnIgnoredSettings(logger)
 	var streamConn *streambuf.Conn
 	var streamPub *streambuf.JetStreamPublisher
 	var streamConsumer *streambuf.Consumer

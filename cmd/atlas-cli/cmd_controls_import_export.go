@@ -34,7 +34,7 @@ func newControlsImportExportCmd() *cobra.Command {
 			if strings.TrimSpace(outDir) == "" {
 				return fmt.Errorf("--out is required")
 			}
-			return resolveCommon()
+			return resolveHTTP()
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return exportImport(cmd.OutOrStdout(), args[0], outDir)

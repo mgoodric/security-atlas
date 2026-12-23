@@ -63,7 +63,7 @@ with the amended-by-import notice on the period and its samples.`,
 					return fmt.Errorf("--amend-frozen %q is not a UUID", id)
 				}
 			}
-			return resolveCommon()
+			return resolveHTTP()
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			records, err := readImportLines(args[0])

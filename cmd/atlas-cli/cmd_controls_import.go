@@ -46,7 +46,7 @@ func newControlsImportCmd() *cobra.Command {
 			if controlimport.FormatOf(args[0]) == "" {
 				return fmt.Errorf("control file must be .csv or .xlsx: %s", args[0])
 			}
-			return resolveCommon()
+			return resolveHTTP()
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			batch, raw, err := uploadControlImport(args[0], framework, columnMap)
