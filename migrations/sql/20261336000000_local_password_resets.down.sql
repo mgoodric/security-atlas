@@ -76,7 +76,8 @@ ALTER TABLE me_audit_log
         'local_invite_cancel',
         'local_invite_accept',
         'tenant_local_invites_update',
-        'api_key_exchange'
+        'api_key_exchange',
+        'mcp_proposal_withdraw'
     ));
 
 DROP TABLE IF EXISTS user_session_cutoffs;
