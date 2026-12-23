@@ -70,12 +70,12 @@ func NewEngineFactory(appPool *pgxpool.Pool) engineFactory {
 }
 
 // controlEvaluator narrows what the IngestSubscriber needs from an Engine —
-// the single EvaluateControl call invoked from handle(). Introducing this
+// the single EvaluateOnIngest call invoked from handle(). Introducing this
 // seam lets unit tests stub the engine without standing up Postgres +
 // scope.Store, which is the consumer-path coverage gap slice 282 closes.
 // `*Engine` satisfies this interface automatically; public API is unchanged.
 type controlEvaluator interface {
-	EvaluateControl(ctx context.Context, controlID uuid.UUID, trigger string, asOf time.Time) (int, error)
+	EvaluateOnIngest(ctx context.Context, controlID uuid.UUID) (int, error)
 }
 
 // evaluatorFactory is the unit-testable seam for IngestSubscriber. The
@@ -240,7 +240,8 @@ func (s *IngestSubscriber) Start(ctx context.Context) error {
 // EvidenceRecord itself carries no tenant). Ack semantics: Ack on success or
 // on an unknown control; Term a poison message or a control that cannot be
 // evaluated as stored (ErrUnevaluable), either of which would redeliver
-// forever; Nak on a transient evaluation error so the redelivery retries,
+// forever; Term a timed-out evaluation too (ErrTimeout), which each
+// redelivery would pay for in full; Nak on a transient evaluation error so the redelivery retries,
 // backing off per delivery (streambuf.RedeliveryDelay).
 // EvaluateControl is idempotent, so a redelivery just appends another
 // identical-computed-columns row — never corruption.
@@ -274,7 +275,7 @@ func (s *IngestSubscriber) handle(ctx context.Context, msg jetstream.Msg) {
 		_ = msg.Term()
 		return
 	}
-	if _, err := s.newEvaluator().EvaluateControl(tctx, controlID, TriggerIngest, FarFuture); err != nil {
+	if _, err := s.newEvaluator().EvaluateOnIngest(tctx, controlID); err != nil {
 		if errors.Is(err, ErrControlNotFound) {
 			// The record references a control that does not exist in-tenant
 			// — not retryable. Ack so it does not redeliver forever.
@@ -289,6 +290,15 @@ func (s *IngestSubscriber) handle(ctx context.Context, msg jetstream.Msg) {
 			// evaluates it again once the control is fixed.
 			countUnevaluable(tctx)
 			s.logger.Warn("eval subscriber: control unevaluable; terming",
+				"tenant", tenantID, "control", controlID, "err", err.Error())
+			_ = msg.Term()
+			return
+		}
+		if errors.Is(err, ErrTimeout) {
+			// A redelivery would spend the whole time limit again, and this
+			// consumer handles one message at a time (#3263). The scheduled
+			// sweep retries the control.
+			s.logger.Warn("eval subscriber: evaluation timed out; terming",
 				"tenant", tenantID, "control", controlID, "err", err.Error())
 			_ = msg.Term()
 			return
