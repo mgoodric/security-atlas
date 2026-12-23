@@ -78,9 +78,13 @@ export function calendarDaySpec(zone: string, events: Expected[]) {
 
       for (const e of events) {
         const w = words(e.day);
-        const section = page.locator("section", {
-          has: page.getByRole("heading", { name: w.month, exact: true }),
-        });
+        // The page wraps the agenda in its own <section>, which holds every
+        // month heading: match only the month's innermost section.
+        const section = page
+          .locator("section", {
+            has: page.getByRole("heading", { name: w.month, exact: true }),
+          })
+          .filter({ hasNot: page.locator("section") });
         await expect(
           section.locator("li", { hasText: e.id }),
           `${e.id} under ${w.month}`,

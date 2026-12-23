@@ -62,8 +62,8 @@ func TestRenderICS_OneEventEmitsStableUID(t *testing.T) {
 	if !strings.Contains(out, wantUID) {
 		t.Errorf("expected UID line %q in:\n%s", wantUID, out)
 	}
-	if !strings.Contains(out, "DTSTART:20260601T143000Z\r\n") {
-		t.Errorf("expected DTSTART for 2026-06-01 14:30Z, got:\n%s", out)
+	if !strings.Contains(out, "DTSTART;VALUE=DATE:20260601\r\n") {
+		t.Errorf("expected all-day DTSTART for 2026-06-01, got:\n%s", out)
 	}
 	if !strings.Contains(out, "SUMMARY:Audit period: SOC 2 Type II 2026\r\n") {
 		t.Errorf("expected SUMMARY, got:\n%s", out)
@@ -226,5 +226,57 @@ func TestRenderICS_ExceptionSummaryFallbackNoSCFCode(t *testing.T) {
 	}
 	if strings.Contains(out, ctrlUUID) {
 		t.Errorf("fallback exception SUMMARY leaked a raw UUID:\n%s", out)
+	}
+}
+
+// TestRenderICS_CalendarDaysAreAllDay asserts #3326: every event type but
+// control review is a calendar day, sent as a DATE of its UTC day at either
+// end of that day. An unknown type is treated as a calendar day.
+func TestRenderICS_CalendarDaysAreAllDay(t *testing.T) {
+	now := time.Date(2026, 5, 16, 12, 0, 0, 0, time.UTC)
+	types := append(strings.Split(validEventTypes, ","), "not_a_known_type")
+	for _, eventType := range types {
+		if eventType == "control" {
+			continue
+		}
+		for _, starts := range []time.Time{
+			time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC),
+			time.Date(2027, 3, 1, 23, 59, 59, 0, time.UTC),
+			// The same instant as 00:30 UTC on 1 March: the UTC day wins.
+			time.Date(2027, 2, 28, 17, 30, 0, 0, time.FixedZone("MST", -7*3600)),
+		} {
+			out := renderICS([]dbx.ListCalendarEventsRow{{
+				EventID:   "a",
+				EventType: eventType,
+				Title:     "t",
+				StartsAt:  pgtype.Timestamptz{Time: starts, Valid: true},
+			}}, "test", now)
+			for _, want := range []string{"DTSTART;VALUE=DATE:20270301\r\n", "TRANSP:TRANSPARENT\r\n"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("%s at %s: missing %q in:\n%s", eventType, starts, want, out)
+				}
+			}
+			if strings.Contains(out, "DTSTART:") || strings.Contains(out, "DTEND") {
+				t.Errorf("%s at %s: unexpected instant or DTEND:\n%s", eventType, starts, out)
+			}
+		}
+	}
+}
+
+// TestRenderICS_ControlReviewStaysAnInstant asserts a control review keeps
+// its UTC timestamp and busy state.
+func TestRenderICS_ControlReviewStaysAnInstant(t *testing.T) {
+	now := time.Date(2026, 5, 16, 12, 0, 0, 0, time.UTC)
+	out := renderICS([]dbx.ListCalendarEventsRow{{
+		EventID:   "c",
+		EventType: "control",
+		Title:     "t",
+		StartsAt:  pgtype.Timestamptz{Time: time.Date(2027, 4, 1, 3, 0, 0, 0, time.UTC), Valid: true},
+	}}, "test", now)
+	if !strings.Contains(out, "DTSTART:20270401T030000Z\r\n") {
+		t.Errorf("expected instant DTSTART, got:\n%s", out)
+	}
+	if strings.Contains(out, "TRANSP") {
+		t.Errorf("control review should not set TRANSP:\n%s", out)
 	}
 }
