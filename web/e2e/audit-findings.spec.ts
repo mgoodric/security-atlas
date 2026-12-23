@@ -12,6 +12,7 @@ import { expect, test } from "./fixtures";
 const PERIOD_ID = "00000000-0000-0000-0000-000000003385";
 const CONTROL_ID = "00000000-0000-0000-0000-0000000033a1";
 const NOTE_ID = "00000000-0000-0000-0000-0000000033f1";
+const ACTOR_ID = "00000000-0000-0000-0000-0000000033e1";
 
 function json(body: unknown, status = 200) {
   return {
@@ -33,7 +34,7 @@ test("rate and close a finding from the control workspace", async ({
       {
         kind: "severity",
         severity: "P0",
-        actor: "test-auditor",
+        actor: ACTOR_ID,
         created_at: "2026-02-01T00:00:00.000Z",
       },
     ],
@@ -97,7 +98,7 @@ test("rate and close a finding from the control workspace", async ({
               {
                 id: NOTE_ID,
                 audit_period_id: PERIOD_ID,
-                author_user_id: "test-auditor",
+                author_user_id: ACTOR_ID,
                 scope_type: "finding",
                 scope_id: CONTROL_ID,
                 body: "Quarterly review missed (test-3385)",
@@ -116,7 +117,7 @@ test("rate and close a finding from the control workspace", async ({
       json({
         users: [
           {
-            id: "test-auditor",
+            id: ACTOR_ID,
             display_name: "Test Auditor",
             status: "active",
           },
@@ -145,7 +146,7 @@ test("rate and close a finding from the control workspace", async ({
   await expect(item.getByTestId("finding-severity")).toHaveText("P0");
   await expect(item.getByTestId("finding-status")).toHaveText("Open");
   await expect(item.getByTestId("finding-history")).toContainText(
-    "Rated P0 by",
+    "Rated P0 by Test Auditor",
   );
 
   // Lowering waits for a reason; closing does too.

@@ -25,5 +25,5 @@
   is fixed, so a late P0 cannot be lowered out of the metric. The database
   refuses the rest, under the same advisory lock as the store.
 
-detection_tier_actual: none
-detection_tier_target: none
+detection_tier_actual: manual_review
+detection_tier_target: integration
