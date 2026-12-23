@@ -13,6 +13,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { showTenantChrome, useTenancy } from "@/lib/tenancy";
@@ -25,6 +26,7 @@ import {
   parseGateMode,
 } from "../gate-mode";
 import { upstreamErrorMessage } from "@/lib/api/_shared";
+import { invalidateApprovals } from "@/lib/api/approvals";
 
 // --- Section 1.5: Tenant (admin/super_admin only) -------------------------
 //
@@ -168,6 +170,15 @@ export function TenantSection() {
     draft.trim() === "" ||
     draft.trim() === currentTenant?.name;
 
+  // #3210: an approval refusal links to /settings#tenant. This section
+  // mounts after the admin check resolves, too late for the browser's own
+  // hash scroll.
+  useEffect(() => {
+    if (window.location.hash === "#tenant") {
+      document.getElementById("tenant")?.scrollIntoView();
+    }
+  }, []);
+
   return (
     <Card id="tenant" data-testid="settings-section-tenant">
       <CardHeader>
@@ -261,6 +272,7 @@ export function TenantSection() {
               tenantId={currentTenant.id}
               noun={noun}
             />
+            <SelfApprovalControl tenantId={currentTenant.id} noun={noun} />
           </>
         )}
       </CardContent>
@@ -273,11 +285,9 @@ export function TenantSection() {
 // the upstream PATCH). Drives the existing `PATCH /v1/tenants/{id}` surface
 // (slice 608) — no new backend.
 //
-// READ-PATH NOTE (JUDGMENT — slice 613 decisions D1): `main` exposes no GET
-// that returns a single tenant's `bundle_gate_mode` to the web layer
-// (`/v1/me/tenants` is a JWT-claim directory of id/name/current only; the
-// admin tenants LIST omits the column). Adding one would be a backend change,
-// out of this web-only slice's scope. So the control pre-selects the
+// READ-PATH NOTE (JUDGMENT — slice 613 decisions D1): this control does not
+// read the stored `bundle_gate_mode`. It predates `GET /v1/tenants/{id}`
+// (#3210), which now returns it. So the control pre-selects the
 // documented default (`strict` — slice 608 D2, which is exactly what the gate
 // enforces for an unchanged tenant) and, after a successful PATCH, reflects
 // the authoritative value the PATCH response returns. The pending-vs-persisted
@@ -662,6 +672,142 @@ function VendorInitialReviewControl({
       {current.error || mut.error ? (
         <Alert variant="destructive">
           <AlertDescription data-testid="settings-tenant-vendor-initial-review-error">
+            {((mut.error ?? current.error) as Error).message}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+    </div>
+  );
+}
+
+// #3210: Allow self-approval (ADR 0024). The value shown is always the
+// server's: an unread value is shown as unknown, never as "off".
+async function allowSelfApprovalRequest(
+  id: string,
+  init?: RequestInit,
+): Promise<boolean> {
+  const res = await fetch(`/api/tenants/${encodeURIComponent(id)}`, {
+    cache: "no-store",
+    ...init,
+  });
+  if (!res.ok) {
+    throw new Error(
+      await upstreamErrorMessage(res, `self-approval setting: ${res.status}`),
+    );
+  }
+  const json = (await res.json()) as {
+    tenant?: { allow_self_approval?: unknown };
+  };
+  const allow = json.tenant?.allow_self_approval;
+  if (typeof allow !== "boolean") {
+    throw new Error("self-approval setting: malformed response");
+  }
+  return allow;
+}
+
+function SelfApprovalControl({
+  tenantId,
+  noun,
+}: {
+  tenantId: string;
+  noun: string;
+}) {
+  const qc = useQueryClient();
+  const queryKey = ["tenant", tenantId, "allow-self-approval"];
+  const current = useQuery({
+    queryKey,
+    queryFn: () => allowSelfApprovalRequest(tenantId),
+    staleTime: 0,
+  });
+  // null: the operator has not touched the box, so it shows the stored value.
+  const [edited, setEdited] = useState<boolean | null>(null);
+  const checked = edited ?? current.data ?? false;
+
+  const mut = useMutation({
+    mutationFn: (allow: boolean) =>
+      allowSelfApprovalRequest(tenantId, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ allow_self_approval: allow }),
+      }),
+    onSuccess: (allow) => {
+      qc.setQueryData(queryKey, allow);
+      setEdited(null);
+      // The approvals inbox lists own requests only while this is on.
+      void invalidateApprovals(qc);
+    },
+    // A failed save may still have been stored (a lost response), so drop
+    // the cached value and read it again.
+    onError: () => {
+      setEdited(null);
+      void invalidateApprovals(qc);
+      return qc.resetQueries({ queryKey });
+    },
+  });
+
+  // A failed refetch leaves the old value in the cache: that is not known.
+  const known = current.data !== undefined && !current.isError;
+  const dirty = known && checked !== current.data;
+
+  return (
+    <div
+      className="space-y-3 border-t border-border pt-4"
+      data-testid="settings-tenant-self-approval"
+    >
+      <div>
+        <div className="text-sm font-medium text-foreground">Approvals</div>
+        <p className="text-xs text-muted-foreground">
+          An approval normally needs a second person. Allowing self-approval
+          lets whoever requested a policy, framework scope, exception or risk
+          acceptance in this {noun} approve it too. Such a record is marked{" "}
+          <strong>Self-approved</strong>, and stays marked if you turn this off.
+        </p>
+      </div>
+      {current.isLoading ? (
+        <Skeleton className="h-8 w-48" />
+      ) : !known ? (
+        <p
+          className="text-sm text-muted-foreground"
+          data-testid="settings-tenant-self-approval-unknown"
+        >
+          Current value unknown. Reload the page to read it again.
+        </p>
+      ) : (
+        <div className="flex items-center gap-3">
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={checked}
+              disabled={mut.isPending}
+              onCheckedChange={(v) => {
+                mut.reset();
+                setEdited(v === true);
+              }}
+              data-testid="settings-tenant-self-approval-checkbox"
+            />
+            Allow self-approval
+          </label>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => mut.mutate(checked)}
+            disabled={!dirty || mut.isPending}
+            data-testid="settings-tenant-self-approval-save"
+          >
+            {mut.isPending ? "Saving…" : "Save approval rule"}
+          </Button>
+          {mut.isSuccess && !dirty ? (
+            <span
+              className="text-xs text-muted-foreground"
+              data-testid="settings-tenant-self-approval-saved"
+            >
+              Self-approval is {current.data ? "on" : "off"}.
+            </span>
+          ) : null}
+        </div>
+      )}
+      {current.error || mut.error ? (
+        <Alert variant="destructive">
+          <AlertDescription data-testid="settings-tenant-self-approval-error">
             {((mut.error ?? current.error) as Error).message}
           </AlertDescription>
         </Alert>

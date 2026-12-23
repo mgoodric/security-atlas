@@ -46,9 +46,9 @@ export async function PATCH(
     );
     return NextResponse.json({ framework_scope });
   } catch (err) {
-    const e = err as { status?: number; message?: string };
+    const e = err as { status?: number; message?: string; code?: string };
     return NextResponse.json(
-      { error: e.message ?? "upstream error" },
+      { error: e.message ?? "upstream error", code: e.code },
       { status: e.status ?? 500 },
     );
   }
