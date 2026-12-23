@@ -19,14 +19,19 @@ func TestRefuseKeyTokenMinting(t *testing.T) {
 		method, path string
 		want         int
 	}{
-		"key token mints":         {key, http.MethodPost, "/v1/admin/credentials", http.StatusForbidden},
-		"key token approves":      {key, http.MethodPost, "/oauth/device_authorization/approve", http.StatusForbidden},
-		"key token reads":         {key, http.MethodGet, "/v1/admin/credentials", http.StatusOK},
-		"key token sets password": {key, http.MethodPost, "/v1/me/password", http.StatusForbidden},
-		"key token issues reset":  {key, http.MethodPost, "/v1/admin/users/x/password-reset", http.StatusForbidden},
-		"key token writes a risk": {key, http.MethodPost, "/v1/risks", http.StatusOK},
-		"session mints":           {&jwt.AtlasClaims{}, http.MethodPost, "/v1/admin/credentials", http.StatusOK},
-		"no claims":               {nil, http.MethodPost, "/v1/admin/credentials", http.StatusOK},
+		"key token mints":             {key, http.MethodPost, "/v1/admin/credentials", http.StatusForbidden},
+		"key token approves":          {key, http.MethodPost, "/oauth/device_authorization/approve", http.StatusForbidden},
+		"key token reads":             {key, http.MethodGet, "/v1/admin/credentials", http.StatusOK},
+		"key token sets password":     {key, http.MethodPost, "/v1/me/password", http.StatusForbidden},
+		"key token issues reset":      {key, http.MethodPost, "/v1/admin/users/x/password-reset", http.StatusForbidden},
+		"key token switches a module": {key, http.MethodPatch, "/v1/admin/features/x", http.StatusForbidden},
+		"key token reads features":    {key, http.MethodGet, "/v1/admin/features", http.StatusOK},
+		"key token sets import LLM":   {key, http.MethodPut, "/v1/controls/imports/settings", http.StatusForbidden},
+		"key token reads import LLM":  {key, http.MethodGet, "/v1/controls/imports/settings", http.StatusOK},
+		"key token imports controls":  {key, http.MethodPost, "/v1/controls/imports", http.StatusOK},
+		"key token writes a risk":     {key, http.MethodPost, "/v1/risks", http.StatusOK},
+		"session mints":               {&jwt.AtlasClaims{}, http.MethodPost, "/v1/admin/credentials", http.StatusOK},
+		"no claims":                   {nil, http.MethodPost, "/v1/admin/credentials", http.StatusOK},
 	} {
 		req := httptest.NewRequest(c.method, c.path, nil)
 		if c.claims != nil {
