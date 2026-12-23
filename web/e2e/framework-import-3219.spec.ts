@@ -120,7 +120,27 @@ test("map an uploaded requirement to SCF and retire the mapping", async ({
   await page.getByText("Show only unmapped").click();
   await expect(page.getByTestId("framework-requirement")).toHaveCount(1);
 
-  await page.goBack();
+  // Load the second requirement's mapping from a file, using the values the
+  // card shows.
+  const card = page.getByTestId("mapping-import");
+  const [slug, version, release] = await card.locator("code").allInnerTexts();
+  await card.getByLabel("Mappings file").setInputFiles({
+    name: "mappings.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      "framework,framework_version,requirement_code,scf_release,anchor_code,relationship_type,strength,rationale,source_ref\n" +
+        `${slug},${version},A.2,${release},ZZ-3220,subset_of,0.5,From a file,e2e\n`,
+    ),
+  });
+  await card.getByRole("button", { name: "Load mappings" }).click();
+  await expect(card.getByTestId("mapping-import-result")).toContainText(
+    "1 mappings loaded.",
+  );
+  await expect(page.getByText("2 of 2 requirements mapped")).toBeVisible();
+
+  // Nothing is unmapped now, so show the whole list again.
+  await page.getByText("Show only unmapped").click();
+  await page.getByRole("link", { name: "A.1" }).click();
   await mapping.getByRole("button", { name: "Retire" }).click();
   await mapping.getByLabel("Reason for retiring").fill("Wrong anchor");
   await mapping.getByRole("button", { name: "Retire mapping" }).click();

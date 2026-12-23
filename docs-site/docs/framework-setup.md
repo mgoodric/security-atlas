@@ -332,7 +332,9 @@ this list.
 When a new SCF release is imported, a mapping whose anchor kept its code and
 title is carried over. Any other stays on the old release, stops counting,
 and the requirement reads **Needs remapping**: map it again and retire the
-old mapping.
+old mapping. Where the mapping has an open remap proposal, you can instead
+approve it through the API (`/v1/mapping-overlays/remap-proposals`), which does
+both.
 
 ## Where SOC 2 v2017 came from
 

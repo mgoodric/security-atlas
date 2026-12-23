@@ -3696,7 +3696,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/frameworks/versions/{id}/requirements — one framework version's requirements, each marked mapped or not (#3219) */
+        /** GET /v1/frameworks/versions/{id}/requirements — one framework version's requirements, each marked mapped or not on the current SCF release and needs_remap, with scf_release (#3219, #3220) */
         get: operations["get-v1-frameworks-versions-id-requirements"];
         put?: never;
         post?: never;
@@ -5228,7 +5228,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/requirements/{id}/coverage */
+        /** GET /v1/requirements/{id}/coverage — the requirement, its framework (organisation_owned for your own), anchors and coverage (#3220) */
         get: operations["get-v1-requirements-id-coverage"];
         put?: never;
         post?: never;

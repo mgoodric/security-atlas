@@ -246,7 +246,7 @@ every such edge on every older release, including one whose requirement
 already maps on the current release, so the number repeats on each run.
 An organisation's own mappings made in the app or by file are org mappings,
 not crosswalk edges: they are carried or queued as described under
-"Org mappings left on an older release". Re-running the import carries
+"Overlay edges left on an older release" below. Re-running the import carries
 nothing twice. Re-importing a crosswalk that still declares the old release
 leaves the carried edges alone, so you do not need to re-import each crosswalk
 after an SCF upgrade.
