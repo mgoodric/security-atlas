@@ -445,7 +445,7 @@ test.describe("questionnaires (slice 263)", () => {
         body: JSON.stringify(detailBody()),
       });
     });
-    // No export mock: the web proxy itself answers, redirecting to /login.
+    // No export mock: the web proxy itself answers 401 (#3302).
     let downloads = 0;
     page.on("download", () => downloads++);
 

@@ -841,6 +841,12 @@
       "functions": 98,
       "lines": 98
     },
+    "lib/auth/api-link-guard.ts": {
+      "statements": 98,
+      "branches": 93,
+      "functions": 98,
+      "lines": 98
+    },
     "lib/auth/current-tenant.ts": {
       "statements": 98,
       "branches": 98,

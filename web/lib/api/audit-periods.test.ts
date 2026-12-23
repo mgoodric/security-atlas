@@ -26,11 +26,8 @@ describe("fetchOscalBundle", () => {
     expect(await (await fetchOscalBundle("p")).text()).toBe('{"members":[]}');
   });
 
-  test("a followed redirect to the login page is signed out, not a bundle", async () => {
-    answer(
-      new Response("<html>", { headers: { "Content-Type": "text/html" } }),
-      "http://web/login",
-    );
+  test("a 401 is signed out", async () => {
+    answer(new Response('{"error":"unauthenticated"}', { status: 401 }));
     await expect(fetchOscalBundle("p")).rejects.toMatchObject({ status: 401 });
   });
 

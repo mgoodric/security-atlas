@@ -32,20 +32,27 @@ import { TEST_BEARER_FIXTURE } from "./lib/test-utils/test-tokens";
 
 // Mock next/server with a minimal shape sufficient for proxy.ts. The
 // real NextResponse class isn't importable outside a Next runtime; the
-// public surface proxy.ts uses is NextResponse.next(), .rewrite(url) and
-// .redirect(url), then mutates the returned object's
+// public surface proxy.ts uses is NextResponse.next(), .rewrite(url),
+// .redirect(url) and .json(body, init), then mutates the returned object's
 // `headers` via Headers.set(...). The mock returns a recognizable
 // marker plus a real Headers instance so the slice-123 hardening
 // header assertions exercise the real set() path.
 type ProxyMarker =
   | { kind: "next"; headers: Headers }
   | { kind: "redirect"; url: URL; headers: Headers }
-  | { kind: "rewrite"; url: URL; headers: Headers };
+  | { kind: "rewrite"; url: URL; headers: Headers }
+  | { kind: "json"; body: unknown; status: number; headers: Headers };
 
 vi.mock("next/server", () => {
   return {
     NextResponse: {
       next: (): ProxyMarker => ({ kind: "next", headers: new Headers() }),
+      json: (body: unknown, init: ResponseInit): ProxyMarker => ({
+        kind: "json",
+        body,
+        status: init.status ?? 200,
+        headers: new Headers(init.headers),
+      }),
       rewrite: (url: URL): ProxyMarker => ({
         kind: "rewrite",
         url,
@@ -82,6 +89,11 @@ function assertSecurityHeaders(res: ProxyMarker) {
   for (const name of SECURITY_HEADERS) {
     expect(res.headers.get(name), `missing ${name}`).not.toBeNull();
   }
+}
+
+// The gate's answer to a signed-out API call.
+function expectDenied(res: ProxyMarker) {
+  expect(res).toMatchObject({ kind: "json", status: 401 });
 }
 
 // Synthetic NextRequest. The proxy function only touches:
@@ -130,32 +142,35 @@ describe("proxy (Next.js 16 request interceptor)", () => {
   // ---- P0-A1: the exemption is exact-equality, NOT a broadening prefix ----
   test("does NOT exempt /api/version2 (adjacent path that startsWith would leak)", () => {
     const res = proxy(makeRequest({ pathname: "/api/version2" }));
-    expect(res.kind).toBe("redirect");
+    expectDenied(res);
   });
 
   test("does NOT exempt /api/vendors (the canonical P0-A1 hazard)", () => {
     const res = proxy(makeRequest({ pathname: "/api/vendors" }));
-    expect(res.kind).toBe("redirect");
+    expectDenied(res);
   });
 
   test("does NOT exempt /api/version/anything (sub-route, not the public route)", () => {
     const res = proxy(makeRequest({ pathname: "/api/version/build" }));
-    expect(res.kind).toBe("redirect");
+    expectDenied(res);
   });
 
   test("does NOT exempt /api/audit/period (another tenant-scoped route)", () => {
     const res = proxy(makeRequest({ pathname: "/api/audit/period" }));
-    expect(res.kind).toBe("redirect");
+    expectDenied(res);
   });
 
-  // ---- AC-7: an existing tenant-scoped route still gates ----
-  test("redirects unauthenticated /api/admin/me to /login with from= query", () => {
-    const res = proxy(makeRequest({ pathname: "/api/admin/me" }));
-    expect(res.kind).toBe("redirect");
-    if (res.kind === "redirect") {
-      expect(res.url.pathname).toBe("/login");
-      expect(res.url.searchParams.get("from")).toBe("/api/admin/me");
-    }
+  // ---- AC-7 / #3302: an API call gets a 401, never a redirect ----
+  test.each([
+    ["/api/admin/me"],
+    ["/api/risks/export"],
+    ["/api/controls/00000000-0000-0000-0000-000000000001/bundle"],
+  ])("answers 401 JSON, not a redirect, for %s", (pathname) => {
+    const res = proxy(makeRequest({ pathname }));
+    expectDenied(res);
+    expect(res).toMatchObject({ body: { error: "unauthenticated" } });
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    assertSecurityHeaders(res);
   });
 
   // ---- #3232: device-login round trip ----
@@ -187,7 +202,7 @@ describe("proxy (Next.js 16 request interceptor)", () => {
 
   test("does NOT exempt other /api/oauth paths", () => {
     const res = proxy(makeRequest({ pathname: "/api/oauth/device/other" }));
-    expect(res.kind).toBe("redirect");
+    expectDenied(res);
   });
 
   // ---- Regression: the existing /login + /_next exemptions still work ----
@@ -233,7 +248,7 @@ describe("proxy (Next.js 16 request interceptor)", () => {
     // startsWith. A future /api/install-state/bootstrap-token route
     // (hypothetical) must NOT inherit the exemption.
     const res = proxy(makeRequest({ pathname: "/api/install-state/anything" }));
-    expect(res.kind).toBe("redirect");
+    expectDenied(res);
   });
 
   // ---- Slice 123: public static assets referenced from /login are

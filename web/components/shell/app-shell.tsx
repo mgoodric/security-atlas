@@ -14,6 +14,7 @@
 
 import type { ReactNode } from "react";
 
+import { ApiLinkGuard } from "@/components/auth/api-link-guard";
 import { SessionTenantProvider } from "@/components/session-tenant-context";
 import { MobileSidebar } from "@/components/shell/mobile-sidebar";
 import { Sidebar, getAuthedNav } from "@/components/shell/sidebar";
@@ -38,6 +39,8 @@ export async function AppShell({
 
   return (
     <SessionTenantProvider tenantId={tenantId}>
+      {/* #3302: a plain click on a download link checks the session first. */}
+      <ApiLinkGuard />
       <div className="flex h-screen flex-col">
         {/* Slice 359 (a11y A11Y-1): visually-hidden skip-link that
         becomes visible on focus. WCAG SC 2.4.1 Bypass Blocks (Level
