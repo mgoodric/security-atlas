@@ -79,6 +79,9 @@ const (
 	// KindControlImport is control_import_audit_log (#1782): control
 	// import approvals, rejections and duplicates.
 	KindControlImport Kind = "control_import"
+	// KindFrameworkImport is framework_import_audit_log (#3219): an
+	// organisation's own framework or version added from a file.
+	KindFrameworkImport Kind = "framework_import"
 	// KindRisk is risk_audit_log (#1954): a risk's placement, category
 	// and record-field changes.
 	KindRisk Kind = "risk"
@@ -134,6 +137,7 @@ var AllKinds = []Kind{
 	KindVendor,
 	KindControlCarryForward,
 	KindControlAnchorChoice,
+	KindFrameworkImport,
 }
 
 // IsCanonical reports whether k is one of the canonical kinds in [AllKinds].
