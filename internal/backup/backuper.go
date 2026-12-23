@@ -237,11 +237,11 @@ func (b *Backuper) rotate(ctx context.Context, hold *lockHold, newest string, li
 	return rotated
 }
 
-// discardAbandoned clears runs left "running" by a replica that stopped during
-// a backup: their artifacts were never recorded as good, so they are deleted
-// and the runs marked failed. The caller holds the backup lock, so no such run
-// is still being made. A run whose artifact cannot be deleted is left for the
-// next attempt.
+// discardAbandoned marks failed the runs left "running" by a replica that
+// stopped during a backup. The caller holds the backup lock, so no such run is
+// still being made. Their artifacts are left alone: every backup holds its own
+// run as running, so after a restore that row names the artifact restored from.
+// Rotation ages them out.
 func (b *Backuper) discardAbandoned(ctx context.Context, location string) {
 	q := dbx.New(b.pool)
 	rows, err := q.ListRunningBackupsAt(ctx, location)
@@ -250,12 +250,6 @@ func (b *Backuper) discardAbandoned(ctx context.Context, location string) {
 		return
 	}
 	for _, row := range rows {
-		if row.ArtifactName != nil {
-			if err := b.target.Delete(ctx, *row.ArtifactName); err != nil {
-				b.logger.Warn("backup: delete abandoned artifact", "name", *row.ArtifactName, "err", errString(err))
-				continue
-			}
-		}
 		if _, err := q.FinishBackupRunFailed(ctx, dbx.FinishBackupRunFailedParams{
 			ID:     row.ID,
 			Detail: "abandoned: the replica stopped during this backup",

@@ -340,8 +340,9 @@ func TestReplicaThatLosesTheLockStops(t *testing.T) {
 }
 
 // A replica killed between publishing its artifact and recording it leaves a
-// run marked running. The next backup at that target clears both.
-func TestAbandonedBackupIsRemoved(t *testing.T) {
+// run marked running. The next backup at that target marks it failed. The
+// artifact stays: a database restored from it holds that same row as running.
+func TestAbandonedRunIsMarkedFailed(t *testing.T) {
 	dir := t.TempDir()
 	a, other := newReplica(t, dir), newReplica(t, t.TempDir())
 	ctx := context.Background()
@@ -367,8 +368,8 @@ func TestAbandonedBackupIsRemoved(t *testing.T) {
 
 	a.backUp(t)
 
-	if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
-		t.Errorf("the abandoned artifact is still there: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+		t.Errorf("the artifact of an abandoned run was deleted: %v", err)
 	}
 	if n := a.count(t, `id = $1 AND outcome = 'failed'`, id); n != 1 {
 		t.Error("the abandoned run is not marked failed")
@@ -421,5 +422,43 @@ func TestS3LocationFollowsThePrefix(t *testing.T) {
 	}
 	if objs, err := target.List(ctx); err != nil || len(objs) != 0 {
 		t.Fatalf("the marker is listed as a backup: %v %v", objs, err)
+	}
+}
+
+// Every backup holds its own run as running, so after a restore from it the
+// next backup sees that run. It must not cost the artifact restored from.
+func TestBackupOfItsOwnRunIsKeptAfterARestore(t *testing.T) {
+	a := newReplica(t, t.TempDir())
+	backup.SetClock(a.bk, noon.Add(-24*time.Hour))
+	first := a.backUp(t)
+	dump, err := os.ReadFile(filepath.Join(a.cfg.Dir, first.Name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(dump), first.RunID) {
+		t.Fatal("the backup does not hold its own run")
+	}
+	// What the restored table says about it.
+	if _, err := a.pool.Exec(context.Background(),
+		`UPDATE backup_runs SET outcome = 'running', finished_at = NULL WHERE id = $1`, first.RunID); err != nil {
+		t.Fatal(err)
+	}
+	backup.SetClock(a.bk, noon)
+	a.backUp(t)
+	if _, err := os.Stat(filepath.Join(a.cfg.Dir, first.Name)); err != nil {
+		t.Fatalf("the backup restored from is gone: %v", err)
+	}
+}
+
+// One volume mounted at two paths is one location.
+func TestLocationIgnoresTheMountPath(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(t.TempDir(), "mount")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	a, b := newReplica(t, dir), newReplica(t, link)
+	if a.location(t) != b.location(t) {
+		t.Fatalf("one directory has two locations: %s, %s", a.location(t), b.location(t))
 	}
 }

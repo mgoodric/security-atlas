@@ -115,7 +115,7 @@ func (t *LocalTarget) Location(context.Context) (string, error) {
 			return "", fmt.Errorf("backup: write location marker: %w", err)
 		}
 	}
-	return "local:" + t.dir + "#" + id, nil
+	return "local:" + id, nil
 }
 
 // Put streams the artifact to a temporary file, re-reads it to check the
@@ -299,8 +299,12 @@ func (t *S3Target) Location(ctx context.Context) (string, error) {
 		id = strings.TrimSpace(string(raw))
 	case !errors.As(err, &missing):
 		// Not isS3NotFound: replacing the marker on a doubtful error would
-		// orphan every backup recorded under the old one.
-		return "", fmt.Errorf("backup: s3 read location marker: %w", err)
+		// orphan every backup recorded under the old one. A missing key is
+		// refused rather than reported missing to an identity that may not
+		// list the bucket, so only a listing that works and lacks it counts.
+		if !t.absent(ctx, key) {
+			return "", fmt.Errorf("backup: s3 read location marker: %w", err)
+		}
 	}
 	if id == "" {
 		id = uuid.NewString()
@@ -316,6 +320,20 @@ func (t *S3Target) Location(ctx context.Context) (string, error) {
 		}
 	}
 	return "s3://" + t.bucket + "/" + t.prefix + "#" + id, nil
+}
+
+// absent reports whether a listing works and shows no object at key.
+func (t *S3Target) absent(ctx context.Context, key string) bool {
+	page, err := t.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: aws.String(t.bucket), Prefix: aws.String(key)})
+	if err != nil {
+		return false
+	}
+	for _, obj := range page.Contents {
+		if aws.ToString(obj.Key) == key {
+			return false
+		}
+	}
+	return true
 }
 
 // Put streams the artifact as a multipart upload, then writes the sidecar.

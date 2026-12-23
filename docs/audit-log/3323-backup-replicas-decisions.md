@@ -43,8 +43,9 @@ volume was wiped looks the same, until its next backup.
 ## D4: success is recorded before rotation
 
 Rotating first meant a crash could delete the last recorded backup while the new
-one was unrecorded. A run left `running` is cleared by the next backup at its
-location, artifact included.
+one was unrecorded. A run left `running` is marked failed by the next backup at
+its location. Its artifact is not deleted: each backup holds its own run as
+`running`, so after a restore that row names the artifact restored from.
 
 ## D5: the restore check has a time limit
 

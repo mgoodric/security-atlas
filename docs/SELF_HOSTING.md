@@ -884,8 +884,8 @@ advisory lock: one at a time backs up, rotates or runs the restore check.
   volume) make one backup per interval between them, and any of them checks it.
 - Replicas with their own target each make and check their own.
 - A replica that stops partway releases the lock. Postgres may take about two
-  minutes to notice a lost node. The next backup at that target removes what the
-  stopped one left.
+  minutes to notice a lost node. The next backup at that target marks the
+  stopped run failed; an artifact it had published stays until rotation.
 - atlas tells targets apart by a small `.atlas-backup-location` file or object
   in each. Do not copy it from one target to another.
 - Releases up to 2.1.0 do not take the lock. With more than one replica, turn
@@ -895,6 +895,8 @@ advisory lock: one at a time backs up, rotates or runs the restore check.
 
 With the `s3` target:
 
+- the identity needs to list, get, put and delete objects under the prefix
+  (`s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`);
 - uploads are multipart, so the identity also needs `s3:AbortMultipartUpload`
   to clean up a failed one. Add a lifecycle rule that expires incomplete
   multipart uploads, for the case where the process dies mid-upload;
