@@ -20,6 +20,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { CalendarEvent } from "@/lib/api/calendar";
 
+import { eventDayKey, isoDay } from "./event-day";
 import { isToday } from "./is-today";
 import { linkFor } from "./link-for";
 
@@ -44,13 +45,6 @@ const TYPE_COLOR: Record<string, string> = {
 
 const WEEKDAY_HEADERS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-function isoDay(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(
-    2,
-    "0",
-  )}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
 function startOfWeek(d: Date): Date {
   const r = new Date(d);
   r.setDate(d.getDate() - d.getDay());
@@ -70,8 +64,7 @@ function lastOfMonth(anchor: Date): Date {
 function eventsByDay(events: CalendarEvent[]): Map<string, CalendarEvent[]> {
   const m = new Map<string, CalendarEvent[]>();
   for (const ev of events) {
-    const d = new Date(ev.starts_at);
-    const key = isoDay(d);
+    const key = eventDayKey(ev);
     const arr = m.get(key) ?? [];
     arr.push(ev);
     m.set(key, arr);
@@ -212,6 +205,8 @@ export function MonthGridView({ events, anchor, onPrev, onNext }: Props) {
                 year: "numeric",
                 month: "long",
                 day: "numeric",
+                // openDay is "YYYY-MM-DD", which parses as 00:00 UTC.
+                timeZone: "UTC",
               })}
             </h3>
             <Button

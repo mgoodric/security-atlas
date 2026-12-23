@@ -31,6 +31,7 @@ import Link from "next/link";
 
 import type { CalendarEvent } from "@/lib/api/calendar";
 
+import { eventDayKey, eventTimeZone } from "./event-day";
 import { linkFor } from "./link-for";
 
 type Props = {
@@ -62,23 +63,18 @@ const TYPE_LABEL: Record<string, string> = {
   offboarding: "Offboarding",
 };
 
-function monthKey(iso: string): string {
-  const d = new Date(iso);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-
 function monthLabel(key: string): string {
   const [y, m] = key.split("-");
   const d = new Date(Number(y), Number(m) - 1, 1);
   return d.toLocaleDateString(undefined, { year: "numeric", month: "long" });
 }
 
-function dayLabel(iso: string): string {
-  const d = new Date(iso);
-  return d.toLocaleDateString(undefined, {
+function dayLabel(ev: CalendarEvent): string {
+  return new Date(ev.starts_at).toLocaleDateString(undefined, {
     weekday: "short",
     month: "short",
     day: "numeric",
+    timeZone: eventTimeZone(ev),
   });
 }
 
@@ -110,11 +106,15 @@ export function AgendaView({ events, truncated }: Props) {
     );
   }
 
-  // Group by YYYY-MM. Events come back sorted by starts_at ASC, so the
-  // group order falls out naturally.
+  // Group by YYYY-MM of the displayed day. Events come back sorted by
+  // starts_at, which is not display order once calendar days (UTC) and
+  // instants (viewer's zone) mix, so sort by day first; the sort is stable.
+  const inDayOrder = [...events].sort((a, b) =>
+    eventDayKey(a).localeCompare(eventDayKey(b)),
+  );
   const groups = new Map<string, CalendarEvent[]>();
-  for (const ev of events) {
-    const k = monthKey(ev.starts_at);
+  for (const ev of inDayOrder) {
+    const k = eventDayKey(ev).slice(0, 7);
     const arr = groups.get(k) ?? [];
     arr.push(ev);
     groups.set(k, arr);
@@ -150,7 +150,7 @@ export function AgendaView({ events, truncated }: Props) {
                         {TYPE_LABEL[ev.type] ?? ev.type}
                       </span>
                       <span className="text-xs text-muted-foreground">
-                        · {dayLabel(ev.starts_at)}
+                        · {dayLabel(ev)}
                       </span>
                     </div>
                     <p className="mt-0.5 text-sm font-medium truncate">
