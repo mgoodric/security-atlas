@@ -110,6 +110,7 @@ func newSignFailTokenServer(t *testing.T) (*httptest.Server, *tokensign.Signer) 
 		RatePerMinute: 600,
 		Now:           pinnedNow,
 	})
+	ep.AttachRevocationChecker(noRevocations{})
 	h := oauth.New(ks, oauth.Config{Issuer: testIssuer})
 	h.AttachTokenEndpoint(ep)
 	srv := httptest.NewServer(routerFor(h))
@@ -257,6 +258,7 @@ func newTokenTestServerRate(t *testing.T, rate int) (*httptest.Server, *tokensig
 		RatePerMinute: rate,
 		Now:           pinnedNow,
 	})
+	ep.AttachRevocationChecker(noRevocations{})
 	h := oauth.New(ks, oauth.Config{Issuer: testIssuer})
 	h.AttachTokenEndpoint(ep)
 	srv := httptest.NewServer(routerFor(h))

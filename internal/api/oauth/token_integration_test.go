@@ -61,6 +61,7 @@ func newIntegrationServer(t *testing.T, pool *pgxpool.Pool) (*httptest.Server, *
 		AuditPool:     pool,
 		RatePerMinute: 600, // generous limit so the integration test never trips
 	})
+	ep.AttachRevocationChecker(noRevocations{})
 	h := oauth.New(ks, oauth.Config{Issuer: testIssuer})
 	h.AttachTokenEndpoint(ep)
 	r := newRouter(h)

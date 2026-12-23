@@ -307,6 +307,7 @@ func TestClientCredentials_SignerFailureReturnsServerError(t *testing.T) {
 		AuditPool:     pool,
 		RatePerMinute: 600,
 	})
+	ep.AttachRevocationChecker(noRevocations{})
 	h := oauth.New(ks, oauth.Config{Issuer: testIssuer})
 	h.AttachTokenEndpoint(ep)
 	srv := httptest.NewServer(routerFor(h))
@@ -373,6 +374,7 @@ func newAuthorizeSignFailServer(t *testing.T, pool *pgxpool.Pool, sess sessions.
 		AuditPool:     pool,
 		RatePerMinute: 600,
 	})
+	ep.AttachRevocationChecker(noRevocations{})
 	ep.AttachAuthCodeStore(codes)
 	authorizeEP := oauth.NewAuthorizeEndpoint(oauth.AuthorizeEndpointConfig{
 		Codes:    codes,
@@ -411,6 +413,7 @@ func TestDeviceCode_SignerFailureReturnsServerError(t *testing.T) {
 		AuditPool:     pool,
 		RatePerMinute: 600,
 	})
+	tokenEP.AttachRevocationChecker(noRevocations{})
 	tokenEP.AttachDeviceCodeStore(devCodes)
 	deviceAuthEP := oauth.NewDeviceAuthorizationEndpoint(clients, devCodes, oauth.DeviceAuthorizationConfig{Issuer: testIssuer})
 	h := oauth.New(ks, oauth.Config{Issuer: testIssuer})

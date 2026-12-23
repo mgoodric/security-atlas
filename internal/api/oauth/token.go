@@ -109,6 +109,9 @@ type TokenEndpoint struct {
 	// superAdmins re-reads super_admins on token exchange (#1850).
 	// Nil fails closed: no exchanged token carries super_admin.
 	superAdmins superadmin.Checker
+	// revoked is the revocation list the JWT exchange consults, the one
+	// the request middleware reads. Nil fails closed: no exchange.
+	revoked RevocationChecker
 	// apiKeys, keyLimiter and clientIP serve the API key exchange (#3223).
 	apiKeys    APIKeyExchanger
 	keyLimiter *perMinuteLimiter
@@ -122,6 +125,18 @@ type TokenEndpoint struct {
 // carries the super_admin claim forward.
 func (t *TokenEndpoint) AttachSuperAdminChecker(c superadmin.Checker) {
 	t.superAdmins = c
+}
+
+// RevocationChecker reports whether a token id is on the revocation list.
+// *revocation.Store satisfies it.
+type RevocationChecker interface {
+	IsRevoked(ctx context.Context, jti string) (bool, error)
+}
+
+// AttachRevocationChecker wires the revocation list into the JWT exchange.
+// Without it the exchange refuses every subject_token.
+func (t *TokenEndpoint) AttachRevocationChecker(c RevocationChecker) {
+	t.revoked = c
 }
 
 // TokenEndpointConfig is the constructor parameter bag for
@@ -388,6 +403,22 @@ func (t *TokenEndpoint) handleTokenExchange(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	// A revoked token is refused here as it is on every request, and a
+	// failed lookup refuses too.
+	if t.revoked == nil {
+		writeOAuthError(w, http.StatusServiceUnavailable, "server_error",
+			"token exchange is not configured")
+		return
+	}
+	if claims.ID != "" {
+		revoked, err := t.revoked.IsRevoked(r.Context(), claims.ID)
+		if err != nil || revoked {
+			writeOAuthError(w, http.StatusUnauthorized, "invalid_token",
+				"subject_token claim validation failed")
+			return
+		}
+	}
+
 	// #3223: a token exchanged from a key cannot be exchanged again, which
 	// would drop the key marker and cap and restart the one-hour clock.
 	if claims.APIKey != nil {
@@ -415,12 +446,20 @@ func (t *TokenEndpoint) handleTokenExchange(w http.ResponseWriter, r *http.Reque
 	}
 
 	now := t.now()
+	// Switching tenant does not extend a sign-in: the new token expires no
+	// later than the subject_token.
+	expires := min(now.Add(AccessTokenLifetime).Unix(), claims.ExpiresAt)
+	if expires <= now.Unix() {
+		writeOAuthError(w, http.StatusUnauthorized, "invalid_token",
+			"subject_token claim validation failed")
+		return
+	}
 	newClaims := jwt.AtlasClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    t.issuer,
 			Subject:   claims.Subject,
 			Audience:  []string{t.issuer},
-			ExpiresAt: now.Add(AccessTokenLifetime).Unix(),
+			ExpiresAt: expires,
 			IssuedAt:  now.Unix(),
 			NotBefore: now.Unix(),
 			ID:        uuid.NewString(),
@@ -453,7 +492,7 @@ func (t *TokenEndpoint) handleTokenExchange(w http.ResponseWriter, r *http.Reque
 	// fallback so operators can see drift.
 	t.writeAudit(r, claims, targetTenant)
 
-	writeTokenResponse(w, tok)
+	writeTokenResponseFor(w, tok, int(expires-now.Unix()))
 }
 
 // writeAudit inserts one row into oauth_token_exchanges scoped to the

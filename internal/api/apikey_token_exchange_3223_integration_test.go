@@ -87,9 +87,11 @@ func newEnv3223With(t *testing.T, keyLifetime time.Duration) *env3223 {
 	liveroletest.Attach(t, e.srv, e.app)
 	e.srv.AttachJWTValidator(signer, revocation.New(e.app), issuer3223, issuer3223)
 	handler := oauth.New(ks, oauth.Config{Issuer: issuer3223})
-	handler.AttachTokenEndpoint(oauth.NewTokenEndpoint(signer, nil, oauth.TokenEndpointConfig{
+	tokens := oauth.NewTokenEndpoint(signer, nil, oauth.TokenEndpointConfig{
 		Issuer: issuer3223, AuditPool: e.app, APIKeyTokenLifetime: keyLifetime,
-	}))
+	})
+	tokens.AttachRevocationChecker(revocation.New(e.app))
+	handler.AttachTokenEndpoint(tokens)
 	clients := oauthclient.New(e.app)
 	handler.AttachIntrospectionEndpoint(oauth.NewIntrospectionEndpoint(signer, revocation.New(e.app), clients,
 		oauth.IntrospectionEndpointConfig{Issuer: issuer3223}))
