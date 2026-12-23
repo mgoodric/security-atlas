@@ -1118,8 +1118,9 @@ func (h *Handler) writeTransitionErr(w http.ResponseWriter, r *http.Request, err
 	case errors.Is(err, policy.ErrNotFound):
 		httpresp.WriteError(w, http.StatusNotFound, "policy not found")
 	case errors.Is(err, policy.ErrSelfApproval),
-		errors.Is(err, policy.ErrEditorApproval),
-		errors.Is(err, policy.ErrEditorNotPerson),
+		errors.Is(err, policy.ErrEditorApproval):
+		httpresp.WriteSelfApproval(w, err.Error())
+	case errors.Is(err, policy.ErrEditorNotPerson),
 		errors.Is(err, policy.ErrApproverNotPerson):
 		httpresp.WriteError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, policy.ErrSubmitterUnknown):
