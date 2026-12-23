@@ -51,9 +51,11 @@ type Store struct {
 	now func() time.Time
 }
 
-// NewStore wires a Store over the application pgx pool. The pool must be
-// connected as the application role (NOSUPERUSER NOBYPASSRLS) so RLS is
-// actually enforced.
+// NewStore wires a Store over a pgx pool. The server passes the application
+// role (NOSUPERUSER NOBYPASSRLS) so RLS is actually enforced. One caller does
+// not: `atlas-cli catalog refresh-freshness`, which the docker bootstrap runs
+// as atlas_migrate (BYPASSRLS). There only the tenant_id filter in every query
+// keeps the Store to one tenant, so a new query must carry it.
 func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool, now: func() time.Time { return time.Now().UTC() }}
 }

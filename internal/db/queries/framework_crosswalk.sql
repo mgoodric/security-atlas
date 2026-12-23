@@ -228,15 +228,45 @@ WHERE fv.id = sqlc.arg('version_id')
   AND (fv.tenant_id IS NULL OR fv.tenant_id = sqlc.arg('tenant_id'));
 
 -- name: ListVersionRequirements :many
--- #3219: a version's requirements, each marked mapped when an edge the caller
--- can see ties it to an SCF control.
+-- #3219: a version's requirements. #3220: mapped counts edges on the current
+-- SCF release only, as default coverage does (any release when none is
+-- current). needs_remap marks an active org mapping left on an older release
+-- with no live edge on the current anchor of the same code: it was not carried
+-- over, and coverage no longer counts it.
+WITH current_scf AS (
+    SELECT cfv.id
+    FROM framework_versions cfv
+    JOIN frameworks cf ON cf.id = cfv.framework_id
+    WHERE cf.slug = 'scf' AND cf.tenant_id IS NULL AND cfv.status = 'current'
+)
 SELECT r.id, r.code, r.title, r.body,
        EXISTS (
            SELECT 1 FROM effective_fw_to_scf_edges e
+           JOIN scf_anchors a ON a.id = e.scf_anchor_id
            WHERE e.framework_requirement_id = r.id
              AND e.relationship_type <> 'no_relationship'
              AND e.mapping_tier <> 'rejected'
-       ) AS mapped
+             AND (a.framework_version_id IN (SELECT id FROM current_scf)
+                  OR NOT EXISTS (SELECT 1 FROM current_scf))
+       ) AS mapped,
+       EXISTS (
+           SELECT 1 FROM fw_to_scf_overlay_edges o
+           JOIN scf_anchors la ON la.id = o.scf_anchor_id
+           WHERE o.tenant_id = sqlc.arg('tenant_id')
+             AND o.framework_requirement_id = r.id
+             AND o.status = 'active'
+             AND EXISTS (SELECT 1 FROM current_scf)
+             AND la.framework_version_id NOT IN (SELECT id FROM current_scf)
+             AND NOT EXISTS (
+                 SELECT 1 FROM effective_fw_to_scf_edges e
+                 JOIN scf_anchors a ON a.id = e.scf_anchor_id
+                 WHERE e.framework_requirement_id = r.id
+                   AND e.relationship_type <> 'no_relationship'
+                   AND e.mapping_tier <> 'rejected'
+                   AND a.framework_version_id IN (SELECT id FROM current_scf)
+                   AND a.scf_id = la.scf_id
+             )
+       ) AS needs_remap
 FROM framework_requirements r
 WHERE r.framework_version_id = sqlc.arg('version_id')
   AND (r.tenant_id IS NULL OR r.tenant_id = sqlc.arg('tenant_id'))

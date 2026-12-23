@@ -29,6 +29,7 @@ func newCatalogCmd() *cobra.Command {
 	cmd.AddCommand(newCatalogDeleteFrameworkCmd())
 	cmd.AddCommand(newCatalogConvergeCrosswalksCmd())
 	cmd.AddCommand(newCatalogRemapCmd())
+	cmd.AddCommand(newCatalogRefreshFreshnessCmd())
 	return cmd
 }
 
@@ -102,8 +103,7 @@ func newCatalogImportSCFCmd() *cobra.Command {
 				return err
 			}
 			printEdgeRemapCounts(os.Stdout, edges.Queued)
-			fmt.Printf("crosswalk_edges carried_forward=%d closed=%d private_left_out=%d\n",
-				edges.Carried, edges.Closed, edges.PrivateLeftOut)
+			printEdgeCarryReport(os.Stdout, edges)
 
 			// #1804: queue every tenant's active overlay edge left on an
 			// older release's anchor for that tenant's writers; #2554:
@@ -326,6 +326,13 @@ func strictDifferedErr(strict bool, codes []string) error {
 	}
 	return fmt.Errorf("crosswalk: --strict: %d requirement(s) kept their stored text because the framework version is frozen (the import committed): %s",
 		len(codes), strings.Join(codes, ", "))
+}
+
+// printEdgeCarryReport prints what the crosswalk-edge carry-forward did, and
+// how many private edges are still on an older release (#3264).
+func printEdgeCarryReport(w io.Writer, r scfimport.EdgeRemapReport) {
+	_, _ = fmt.Fprintf(w, "crosswalk_edges carried_forward=%d closed=%d private_left_out=%d\n",
+		r.Carried, r.Closed, r.PrivateLeftOut)
 }
 
 // printEdgeRemapCounts writes how many crosswalk-edge remap proposals

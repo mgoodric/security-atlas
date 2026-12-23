@@ -292,7 +292,49 @@ A workbook that unpacks to more than 64 MiB is refused.
 The name can't be that of a bundled framework. A version is never edited:
 to correct one, upload the whole list again under the same name with a new
 version. The new version becomes current and the earlier one stays
-readable.
+readable. Mappings stay on the version they were made on: map the new
+version again, for example by loading the same file with the new
+`framework_version`.
+
+### Map your framework to SCF
+
+An admin or GRC engineer maps each requirement to one or more SCF anchors.
+The mappings are your organisation's own
+org mappings: no other organisation sees or
+uses them, and they are written to the audit log.
+
+1. Open the framework. It shows how many requirements are mapped. Select
+   **Show only unmapped** to list the rest.
+2. Open a requirement. Under **Map to SCF**, search the catalog by code or
+   title and choose an anchor.
+3. Choose the relationship, read from your requirement to the SCF control:
+
+   | Relationship    | Meaning                                                    |
+   | --------------- | ---------------------------------------------------------- |
+   | Equal           | Both ask for the same thing.                               |
+   | Subset of       | The requirement asks for less than the SCF control covers. |
+   | Superset of     | The requirement asks for more than the SCF control covers. |
+   | Intersects with | They overlap, and each asks for something the other lacks. |
+
+4. Give a strength from 0 to 1, a rationale and a source, and add the
+   mapping. Add more anchors the same way. **Retire** ends a mapping and
+   asks why.
+
+Your controls on a mapped anchor then count toward the requirement, by the
+same rules as for a bundled framework. A requirement with no mapping reads
+**Not mapped**; one that is mapped but has no coverage shows a strength of 0.
+
+To load many mappings, use **Load mappings from a file** on the framework
+page. The file and its rules are those of `atlas-cli mappings import`; the
+page shows the `framework`, `framework_version` and `scf_release` values for
+this list.
+
+When a new SCF release is imported, a mapping whose anchor kept its code and
+title is carried over. Any other stays on the old release, stops counting,
+and the requirement reads **Needs remapping**: map it again and retire the
+old mapping. Where the mapping has an open remap proposal, you can instead
+approve it through the API (`/v1/mapping-overlays/remap-proposals`), which does
+both.
 
 ## Where SOC 2 v2017 came from
 

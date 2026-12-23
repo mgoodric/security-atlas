@@ -2,7 +2,9 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { ATLAS_JWT_COOKIE } from "@/lib/auth";
 
-// Redirect unauthenticated traffic to /login. The login page itself is
+// Redirect unauthenticated page requests to /login; `/api/*` answers 401
+// instead (#3302): a redirect there is followed to a 200 HTML page that a
+// fetch or a download takes for the answer. The login page itself is
 // excluded so the user can land there to enter a token. Next.js 16
 // renamed this convention from `middleware` to `proxy`.
 //
@@ -152,8 +154,7 @@ export function proxy(request: NextRequest) {
     pathname.startsWith("/_next") ||
     pathname === "/api/version" ||
     pathname === "/api/install-state" ||
-    // #3232: these answer 401 JSON themselves; a redirect would hand the
-    // device page a 200 HTML login page instead.
+    // #3232: these answer 401 JSON themselves.
     pathname === "/api/oauth/device/approve" ||
     pathname === "/api/oauth/device/deny" ||
     PUBLIC_STATIC_FILES.has(pathname)
@@ -163,6 +164,14 @@ export function proxy(request: NextRequest) {
 
   const token = request.cookies.get(ATLAS_JWT_COOKIE);
   if (!token?.value) {
+    if (pathname.startsWith("/api/")) {
+      return applySecurityHeaders(
+        NextResponse.json(
+          { error: "unauthenticated" },
+          { status: 401, headers: { "Cache-Control": "no-store" } },
+        ),
+      );
+    }
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     // #3232: keep the query, so /oauth/device?user_code= survives sign-in.

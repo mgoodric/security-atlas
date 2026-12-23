@@ -959,11 +959,15 @@ refresh fails, the run sends nothing for that tenant and tries again next time.
 The server log names it `staleness scheduler: freshness refresh`; a refresh
 that keeps failing means no staleness notifications, so watch for that line.
 
-Between an upload or import and the next refresh (the next evidence push,
+The bootstrap refreshes freshness once when it finishes, and so does approving
+all clear rows of a control import (`controls import approve-clear`). After any
+other upload or import, until the next refresh (the next evidence push,
 staleness run or daily sweep, so at most about 6 hours while refreshes succeed)
 the dashboard counts the new version as stale even when its evidence is already
-there. A board brief generated in that window stores the lower freshness rate
-and keeps it. One known limit: if a version is
+there. To refresh at once, run
+`atlas-cli catalog refresh-freshness --tenant <tenant-uuid>` with
+`DATABASE_URL` set. Generating a board brief refreshes first; if that fails, the
+brief says its freshness rate may be out of date. One known limit: if a version is
 replaced before any refresh saw its evidence, the new version leads to a digest
 line, not an alert. A control that never had evidence does not alert: it never went from fresh to stale, and a newly
 imported catalog would otherwise raise one alert per control. It is counted in

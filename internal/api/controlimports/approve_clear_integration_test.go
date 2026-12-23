@@ -129,6 +129,15 @@ func TestApproveClearApprovesOnlyClearRows(t *testing.T) {
 	if n != 2 {
 		t.Errorf("%d controls in the tenant, want 2", n)
 	}
+	// #3360: the server's approve-clear route refreshes freshness.
+	var refreshed int
+	if err := admin.QueryRow(context.Background(),
+		`SELECT count(*) FROM evidence_freshness WHERE tenant_id = $1`, tenant).Scan(&refreshed); err != nil {
+		t.Fatalf("count freshness rows: %v", err)
+	}
+	if refreshed != 2 {
+		t.Errorf("%d freshness rows after approve-clear, want 2", refreshed)
+	}
 	var audits int
 	if err := admin.QueryRow(context.Background(),
 		`SELECT count(*) FROM control_import_audit_log WHERE batch_id = $1::uuid AND action = 'approve' AND actor = $2 AND reason = $3`,

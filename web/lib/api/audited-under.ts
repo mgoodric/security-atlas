@@ -113,10 +113,15 @@ export function fetchAuditedUnder(): Promise<AuditedUnderReport> {
 
 const FRAMEWORK_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
-/** isFrameworkSlug reports whether `v` is shaped like a framework slug
- *  ("soc2", "iso27001", "nist-csf"). The BFFs refuse any other value
- *  rather than forward it upstream. */
+// An uploaded framework's slug is "org-" plus its name of up to 200
+// characters, letters and digits of any script (internal/frameworkimport).
+const MAX_UPLOADED_SLUG_CHARS = 204;
+
+/** isFrameworkSlug reports whether `v` is shaped like a bundled framework
+ *  slug ("soc2", "nist-csf") or could be an uploaded one ("org-…", any
+ *  script). The BFFs refuse any other value rather than forward it. */
 export function isFrameworkSlug(v: string): boolean {
+  if (v.startsWith("org-")) return [...v].length <= MAX_UPLOADED_SLUG_CHARS;
   return FRAMEWORK_SLUG_RE.test(v);
 }
 

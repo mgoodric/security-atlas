@@ -354,7 +354,7 @@ func Classify(err error) (code, reason string, ok bool) {
 	case errors.As(err, &invalid):
 		return "invalid_overlay_edge", invalid.Reason, true
 	case errors.Is(err, ErrUnknownFrameworkVersion):
-		return "unknown_framework_version", "no catalog framework has this slug and version", true
+		return "unknown_framework_version", "no framework has this slug and version", true
 	case errors.Is(err, ErrUnknownRequirement):
 		return "unknown_requirement", "the framework version has no requirement with this code", true
 	case errors.Is(err, scfrelease.ErrUnknownRelease), errors.Is(err, scfrelease.ErrNoCurrentRelease):
