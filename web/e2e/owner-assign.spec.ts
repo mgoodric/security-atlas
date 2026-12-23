@@ -109,6 +109,10 @@ freshness_class: quarterly
     await expect(row).toHaveCount(1, { timeout: 30_000 });
 
     await page.goto("/notifications");
+    await note.getByTestId("notification-mark-read").click();
+    await expect(note.getByTestId("notification-mark-read")).toHaveCount(0, {
+      timeout: 30_000,
+    });
     await note.getByTestId("notification-link").first().click();
     await expect(page).toHaveURL(new RegExp(`${attestPath}$`), {
       timeout: 30_000,

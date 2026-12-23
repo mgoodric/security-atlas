@@ -1,4 +1,4 @@
--- Reverses 20261322000000. Rows for the dropped event go first, or the
+-- Reverses 20261324000000. Rows for the dropped event go first, or the
 -- narrower CHECK cannot be added.
 
 DELETE FROM user_notification_preferences WHERE event = 'control_owner_assigned';
