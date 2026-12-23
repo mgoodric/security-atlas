@@ -371,10 +371,13 @@ func New(cfg Config) *Server {
 	idem := idemstore.New()
 	connReg := connectorregistry.New(nil)
 
+	// Declared ahead of the interceptor, which reads srv.apikeyStore per
+	// call: AttachAPIKeyStore runs after New returns (#3211).
+	var srv *Server
 	grpcServer := grpc.NewServer(
 		grpc.ChainUnaryInterceptor(
 			recoverInterceptor(),
-			authInterceptor(cred),
+			authInterceptor(cred, func() *apikeystore.Store { return srv.apikeyStore }),
 		),
 	)
 	evidencev1.RegisterEvidenceIngestServiceServer(grpcServer, evidence.New(cfg.IngestService, reg, idem))
@@ -382,7 +385,7 @@ func New(cfg Config) *Server {
 	adminv1.RegisterAdminCredentialsServiceServer(grpcServer, adminSvc)
 	connectorsv1.RegisterConnectorRegistryServiceServer(grpcServer, connectors.New(connReg))
 
-	srv := &Server{
+	srv = &Server{
 		GRPC:                   grpcServer,
 		credStore:              cred,
 		registry:               reg,
@@ -421,8 +424,8 @@ func (s *Server) AttachArtifactStore(store *artifact.Store) {
 }
 
 // AttachAPIKeyStore wires the slice-034 DB-backed bearer credential store.
-// The HTTP auth middleware uses it as a fallback for tokens not known by
-// the in-memory credstore; the admin-credential HTTP routes
+// The HTTP auth middleware and the gRPC auth interceptor use it as a
+// fallback for tokens not known by the in-memory credstore; the admin-credential HTTP routes
 // (POST/GET/rotate/revoke under /v1/admin/credentials) only mount when
 // this is set. cmd/atlas wires it once at startup with a BEARER_HASH_KEY-
 // backed bearer.Hasher. It also becomes the in-memory credstore's user
@@ -509,8 +512,10 @@ func (s *Server) serveGRPC(ctx context.Context, lis net.Listener, timeout time.D
 }
 
 // authInterceptor extracts the bearer token from `authorization` metadata,
-// resolves it against the credential store, and attaches the credential to
-// context. Missing/empty/malformed/revoked tokens return Unauthenticated.
+// resolves it with authenticateBearer, and attaches the credential to
+// context. Missing/empty/malformed/revoked tokens return Unauthenticated; a
+// lookup that fails returns Internal. apikeys is called per request and may
+// return nil.
 // AdminCredentials.Issue is allowed under a bootstrap path (mock).
 //
 // An ICS feed token (credstore.Credential.CalendarOnly) is refused as
@@ -521,18 +526,20 @@ func (s *Server) serveGRPC(ctx context.Context, lis net.Listener, timeout time.D
 // A policy-sync key (credstore.Credential.PolicySyncOnly) is refused as
 // PermissionDenied on every RPC (#2849): it authenticates, but may only
 // sync policies, and no RPC does that.
-func authInterceptor(store *credstore.Store) grpc.UnaryServerInterceptor {
+func authInterceptor(store *credstore.Store, apikeys func() *apikeystore.Store) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		token, err := extractBearer(ctx)
 		if err != nil {
 			return nil, err
 		}
-		cred, err := store.Authenticate(token)
+		cred, err := authenticateBearer(ctx, store, apikeys(), token)
 		if err != nil {
 			if errors.Is(err, credstore.ErrUnknownKey) {
 				return nil, status.Error(codes.Unauthenticated, "invalid or revoked bearer token")
 			}
-			return nil, status.Errorf(codes.Internal, "authenticate: %v", err)
+			// The caller is unauthenticated: the detail goes to the log only.
+			slog.ErrorContext(ctx, "grpc auth: credential lookup failed", "method", info.FullMethod, "error", err)
+			return nil, status.Error(codes.Internal, "authenticate: credential lookup failed")
 		}
 		if cred.CalendarOnly() {
 			return nil, status.Error(codes.Unauthenticated, "calendar feed tokens cannot call the API")
