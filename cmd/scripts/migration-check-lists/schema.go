@@ -324,7 +324,7 @@ func (s schema) addCheck(tbl, constraint string, expr []token, out *changes) err
 // element of an ARRAY[...].
 func hiddenList(expr []token) (string, bool) {
 	for i := 0; i+1 < len(expr); i++ {
-		if !(expr[i].is("any") || expr[i].is("all")) || !expr[i+1].is("(") {
+		if (!expr[i].is("any") && !expr[i].is("all")) || !expr[i+1].is("(") {
 			continue
 		}
 		end := closing(expr, i+1)
