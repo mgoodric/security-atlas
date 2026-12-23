@@ -17,10 +17,11 @@ thing that clears `ended_at`, and it replaces the secret.
 The admin API, SCIM, the group-role reconciler, SSO config removal and
 operator SQL all write `user_roles` or `users`. A trigger covers each, and any
 later one. It runs at commit, so a role replacement that deletes and re-adds
-admin ends nothing. Ending writes no audit row of its own: the role or status
-change that caused it is audited where it is made, and `ended_at` dates it. A
-reissue clears `ended_at`, so its audit row carries the old date and sender in
-`before`. A hard delete of the sender ends their invites too.
+admin ends nothing. Ending writes no audit row of its own. Membership removal,
+SCIM, group mapping and SSO config changes are audited where they are made;
+role replacement, a hard delete, the upgrade backfill and operator SQL are not.
+`ended_at` keeps the date (for the backfill, the upgrade's). A reissue clears
+it, so its audit row carries the old date and sender in `before`. A hard delete of the sender ends their invites too.
 
 ## D3 — Lock order
 

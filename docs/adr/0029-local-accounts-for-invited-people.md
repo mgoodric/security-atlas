@@ -23,7 +23,7 @@ A person reached the product through SSO or SCIM, or was the first admin. A team
 5. **Every dead link answers alike**: used, expired, cancelled, replaced, switched off, unknown, or for an email that has since gained an account. The message says nothing about accounts.
 6. **An invite never touches an existing account.** Inviting an email that already has one in the tenant is refused. No password reset is built on this path.
 7. **An organisation can turn local invites off** (`tenants.local_invites_enabled`, default on, audited). Off refuses create and reissue and stops links already sent. It does not disable password sign-in for accounts that already exist.
-8. **Attempts are rate limited per source IP**, and create, reissue, cancel, accept and the setting change are written to `me_audit_log`. An invite ending because its sender lost admin (point 4) writes no row of its own: the role or account change that caused it is audited where it is made, `local_invites.ended_at` keeps the date, and a reissue, which clears that date, records it and the previous sender in its `before`.
+8. **Attempts are rate limited per source IP**, and create, reissue, cancel, accept and the setting change are written to `me_audit_log`. An invite ending because its sender lost admin (point 4) writes no row of its own. Membership removal, SCIM, group mapping and SSO config changes are audited where they are made; role replacement, a hard delete, the upgrade's one-time ending and operator SQL are not. `local_invites.ended_at` keeps the date, and a reissue, which clears it, records it and the previous sender in its `before`.
 
 ## Relation to "relying party only"
 
