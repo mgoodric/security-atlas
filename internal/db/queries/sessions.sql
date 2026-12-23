@@ -10,10 +10,10 @@
 -- issuance flows that have no http.Request in context) pass NULL.
 INSERT INTO sessions (
     id, tenant_id, user_id, idp_issuer, idp_subject, expires_at,
-    user_agent, ip_address
+    user_agent, ip_address, session_version
 )
 VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8
+    $1, $2, $3, $4, $5, $6, $7, $8, $9
 )
 RETURNING *;
 
