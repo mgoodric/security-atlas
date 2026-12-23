@@ -46,3 +46,8 @@ exactly; the copy now says "weekly, after Monday 09:00 UTC".
 ## D5 - Opted-out users are claimed silently
 
 Turning the in-app switch back on does not release a backlog.
+
+## Known edge
+
+A deactivated user keeps their claims. Reactivated, they get one alert for each
+control that went stale while they were away, not a summary.

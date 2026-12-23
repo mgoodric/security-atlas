@@ -1263,10 +1263,10 @@ func main() {
 	// that, on a HONEST named cadence (every 6h — NOT "continuous
 	// monitoring", canvas anti-pattern), enumerates tenants from the migrator
 	// (BYPASSRLS) pool and runs each tenant's staleness rollup under the app
-	// pool with tenancy.WithTenant. Per-control alerts fire every tick; the
-	// weekly digest fires only on the Monday-09:00-UTC tick. Both writes are
-	// idempotent, so the tenant boundary (RLS) + the dedup ledger keep
-	// re-runs safe. ATLAS_STALENESS_INTERVAL overrides the 6h cadence for dev
+	// pool with tenancy.WithTenant. Every tick attempts the alerts and the
+	// weekly digest; the claim ledger sends an alert once per stale episode and
+	// the digest once per week (from Monday 09:00 UTC), so restarts and
+	// replicas are safe. ATLAS_STALENESS_INTERVAL overrides the 6h cadence for dev
 	// loops. The already-merged delivery channels (slice 445/543/582) consume
 	// the rows this producer writes.
 	if migratorURL := os.Getenv("DATABASE_URL"); migratorURL != "" && pool != nil {
