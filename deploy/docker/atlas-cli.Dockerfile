@@ -33,5 +33,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM gcr.io/distroless/static-debian12:nonroot
 
 COPY --from=builder /out/atlas-cli /usr/local/bin/atlas-cli
+# BSD notice of the code copied into the binary (internal/jsonpath, #3263).
+COPY internal/jsonpath/LICENSE /licenses/jsonpath/LICENSE
 
 ENTRYPOINT ["/usr/local/bin/atlas-cli"]

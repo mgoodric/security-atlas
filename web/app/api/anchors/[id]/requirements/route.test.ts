@@ -112,6 +112,25 @@ describe("GET /api/anchors/[id]/requirements", () => {
     expect(calledURL).toContain("framework_version=soc2%3A2017");
   });
 
+  test.each(["org-house-rules:2 draft", "org-exigences-de-sécurité:v1 (été)"])(
+    "an organisation's own pin %s is forwarded (#3221)",
+    async (pin) => {
+      mockCookieGet.mockReturnValue({ value: "test-bearer-484" });
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify(ANCHOR_DETAIL), { status: 200 }),
+        );
+      await GET(
+        reqFor(`?framework_version=${encodeURIComponent(pin)}`) as never,
+        ctxFor("IAC-37") as never,
+      );
+      expect(String(fetchSpy.mock.calls[0]?.[0])).toContain(
+        `framework_version=${encodeURIComponent(pin)}`,
+      );
+    },
+  );
+
   test("malformed framework_version is dropped (not forwarded)", async () => {
     mockCookieGet.mockReturnValue({ value: "test-bearer-484" });
     const fetchSpy = vi

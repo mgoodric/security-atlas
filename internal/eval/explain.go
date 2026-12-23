@@ -109,13 +109,13 @@ func (e *Engine) Explain(caller context.Context, controlID uuid.UUID, evaluatedA
 		if err != nil {
 			return err
 		}
-		// The live run's read: every record, then the ingested_at horizon.
+		// The live run's read, ingested_at horizon included, without the
+		// history an explanation does not use.
 		maxAge, _ := freshnessMaxAge(meta.freshnessClass)
-		records, err := e.store.loadEvidence(ctx, q, tenantID, controlID, controlID.String(), FarFuture, instant.Add(-maxAge))
+		records, err := e.store.loadExplainEvidence(ctx, q, tenantID, controlID, instant.Add(-maxAge), instant)
 		if err != nil {
 			return err
 		}
-		records = ingestedBy(records, instant)
 
 		inWindow := inWindowRecords(records, meta.freshnessClass, instant)
 		winners := latestAttestationWins(inWindow)

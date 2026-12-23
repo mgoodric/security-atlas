@@ -37,6 +37,9 @@ export type AuditPeriod = {
   // resolves. The /audits view renders this in place of a truncated
   // framework_version_id UUID, falling back to the UUID when absent.
   framework_label?: string;
+  // #3221: the framework's slug, on the LIST path; the framework filter
+  // matches on it.
+  framework_slug?: string;
   period_start: string;
   period_end: string;
   status: string;
