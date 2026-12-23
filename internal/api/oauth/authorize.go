@@ -312,7 +312,14 @@ func (a *AuthorizeEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, a.loginRedirect(r.URL.String(), tenantID), http.StatusFound)
 		return
 	}
-	sess, serr := a.sessions.Read(r.Context(), tenantID, c.Value)
+	// This path skips the JWT step, so nothing has put a tenant on the
+	// context; without one the RLS-bound session read always fails.
+	sessCtx, terr := tenancy.WithTenant(r.Context(), tenantID.String())
+	if terr != nil {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "tenant_id is not a valid UUID")
+		return
+	}
+	sess, serr := a.sessions.Read(sessCtx, tenantID, c.Value)
 	if serr != nil {
 		// Treat any failure to resolve the session as "no session" —
 		// redirect to login. The session store distinguishes

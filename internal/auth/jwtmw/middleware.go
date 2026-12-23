@@ -277,6 +277,14 @@ func FromContext(ctx context.Context) *jwt.AtlasClaims {
 	return v
 }
 
+// IsWebSignIn reports whether the request's verified token is a person's
+// web-app sign-in (#3230). It rests on a signed claim only the two web
+// mint sites set, so anything else, including no token at all, is false.
+func IsWebSignIn(ctx context.Context) bool {
+	c := FromContext(ctx)
+	return c != nil && c.WebSignIn && c.APIKey == nil
+}
+
 // SubjectUserID strips the "user:" prefix the auth substrate places on the
 // atlas JWT Subject before it can be parsed as a users.id UUID. The login
 // mint (internal/api/auth/http.go), PKCE and device-grant token endpoints all
