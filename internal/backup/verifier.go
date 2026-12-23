@@ -160,7 +160,9 @@ func (v *Verifier) verifyLocked(parent context.Context, interval time.Duration) 
 		})
 		res.Outcome = "failed"
 		if v.alert != nil {
-			v.alert(parent, "restore-verification failed: "+reason)
+			actx, adone := alertContext(parent)
+			defer adone()
+			v.alert(actx, "restore-verification failed: "+reason)
 		}
 		return res, fmt.Errorf("verify: %s: %w", reason, cause)
 	}

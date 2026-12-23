@@ -91,7 +91,12 @@ func newReplica(t *testing.T, dir string) *replica {
 	logger := slog.New(waitSignal{slog.NewTextHandler(io.Discard, nil), r.waiting, &sync.Once{}})
 	r.bk = backup.NewBackuper(pool, r.target, r.cfg, logger)
 	r.vf = backup.NewVerifier(pool, r.target, dsn, "postgres", logger)
-	alert := func(_ context.Context, summary string) { r.alerts = append(r.alerts, summary) }
+	// An alert raised on a dead context is one that is never delivered.
+	alert := func(ctx context.Context, summary string) {
+		if ctx.Err() == nil {
+			r.alerts = append(r.alerts, summary)
+		}
+	}
 	r.bk.SetAlertHook(alert)
 	r.vf.SetAlertHook(alert)
 	return r
@@ -317,6 +322,9 @@ func TestReplicaThatLosesTheLockStops(t *testing.T) {
 	}
 	if got := await(t, aDone, "A"); got.err == nil {
 		t.Fatalf("A kept going without the lock: %+v", got.res)
+	}
+	if len(a.alerts) != 1 {
+		t.Fatalf("A alerted %q, want one alert", a.alerts)
 	}
 	if n := a.count(t, `kind = 'backup' AND outcome = 'succeeded'`); n != 1 {
 		t.Fatalf("%d successful backups, want B's only", n)

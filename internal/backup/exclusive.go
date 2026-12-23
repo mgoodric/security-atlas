@@ -120,6 +120,15 @@ func withBackupLock(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger
 	return work(workCtx, hold)
 }
 
+// alertContext is for raising a failure alert. A run cancelled because it lost
+// the lock must still alert; one cancelled by a shutdown does not.
+func alertContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if errors.Is(context.Cause(ctx), errLockLost) {
+		return recordContext(ctx)
+	}
+	return ctx, func() {}
+}
+
 // dueAfter is how old the last success must be before a scheduled run repeats
 // it. Short of the whole interval, so a run that started late (it waited for
 // the lock) does not push the next one a whole tick away.

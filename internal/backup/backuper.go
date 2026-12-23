@@ -135,7 +135,9 @@ func (b *Backuper) backupLocked(ctx context.Context, hold *lockHold, interval ti
 		})
 		res.Outcome = "failed"
 		if b.alert != nil {
-			b.alert(ctx, "backup failed: "+reason)
+			actx, adone := alertContext(ctx)
+			defer adone()
+			b.alert(actx, "backup failed: "+reason)
 		}
 		return res, fmt.Errorf("backup: %s: %w", reason, cause)
 	}
