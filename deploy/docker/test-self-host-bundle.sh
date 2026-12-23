@@ -913,9 +913,12 @@ if [ "${MODE}" = "bundled" ]; then
         || fail "atlas-cli login did not report the denial: $(cat "${LOGIN_OUT}")"
     log "device login: deny was reported by the CLI"
 
-    # Web forwards only the two decision paths.
-    CODE="$(curl -sS -o /dev/null -w "%{http_code}" -X POST -b "atlas_jwt=${TOKEN}" "${WEB}/oauth/token")"
-    [ "${CODE}" = "404" ] || fail "POST /oauth/token on web: HTTP ${CODE}, want 404 (not forwarded)"
+    # Of atlas's /oauth/* endpoints web forwards only /oauth/token (#3224);
+    # the two decisions go through their own route handlers.
+    for p in /oauth/revoke /oauth/introspect /oauth/device_authorization; do
+        CODE="$(curl -sS -o /dev/null -w "%{http_code}" -X POST -b "atlas_jwt=${TOKEN}" "${WEB}${p}")"
+        [ "${CODE}" = "404" ] || fail "POST ${p} on web: HTTP ${CODE}, want 404 (not forwarded)"
+    done
     rm -f "${LOGIN_OUT}"
 fi
 
