@@ -16,18 +16,20 @@ SELECT COUNT(*) AS unread_count
 FROM notifications
 WHERE tenant_id         = $1
   AND recipient_user_id = $2
+  AND type <> ALL(COALESCE($3::text[], '{}'))
   AND read_at IS NULL
 `
 
 type CountUnreadNotificationsForUserParams struct {
 	TenantID        pgtype.UUID `json:"tenant_id"`
 	RecipientUserID string      `json:"recipient_user_id"`
+	HiddenTypes     []string    `json:"hidden_types"`
 }
 
 // Used by the /v1/me/notifications response to surface the unread count
-// in the page header.
+// in the page header. hidden_types: as ListNotificationsForUser.
 func (q *Queries) CountUnreadNotificationsForUser(ctx context.Context, arg CountUnreadNotificationsForUserParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countUnreadNotificationsForUser, arg.TenantID, arg.RecipientUserID)
+	row := q.db.QueryRow(ctx, countUnreadNotificationsForUser, arg.TenantID, arg.RecipientUserID, arg.HiddenTypes)
 	var unread_count int64
 	err := row.Scan(&unread_count)
 	return unread_count, err
@@ -89,27 +91,52 @@ const listNotificationsForUser = `-- name: ListNotificationsForUser :many
 SELECT id, tenant_id, recipient_user_id, type, payload, created_at, read_at FROM notifications
 WHERE tenant_id         = $1
   AND recipient_user_id = $2
-ORDER BY read_at NULLS FIRST, created_at DESC, id ASC
-LIMIT $3 OFFSET $4
+  AND type <> ALL(COALESCE($3::text[], '{}'))
+  AND (
+    $4::uuid IS NULL
+    OR (read_at IS NOT NULL) > $5::boolean
+    OR ((read_at IS NOT NULL) = $5::boolean
+        AND (created_at < $6::timestamptz
+             OR (created_at = $6::timestamptz
+                 AND id > $4::uuid)))
+  )
+ORDER BY (read_at IS NOT NULL), created_at DESC, id ASC
+LIMIT $8 OFFSET $7
 `
 
 type ListNotificationsForUserParams struct {
-	TenantID        pgtype.UUID `json:"tenant_id"`
-	RecipientUserID string      `json:"recipient_user_id"`
-	Limit           int32       `json:"limit"`
-	Offset          int32       `json:"offset"`
+	TenantID        pgtype.UUID        `json:"tenant_id"`
+	RecipientUserID string             `json:"recipient_user_id"`
+	HiddenTypes     []string           `json:"hidden_types"`
+	AfterID         pgtype.UUID        `json:"after_id"`
+	AfterRead       *bool              `json:"after_read"`
+	AfterCreatedAt  pgtype.Timestamptz `json:"after_created_at"`
+	RowOffset       int32              `json:"row_offset"`
+	RowLimit        int32              `json:"row_limit"`
 }
 
-// Recipient-scoped list. Unread first (NULLS FIRST on read_at), then
-// newest first within each read-status bucket. The index
-// idx_notifications_recipient_unread_first directly serves this order.
-// $3 is the limit and $4 the offset for paging.
+// Recipient-scoped list: unread first, then newest first within each
+// read-status bucket, id as the tie-break. The (tenant_id,
+// recipient_user_id) prefix of idx_notifications_recipient_unread_first
+// narrows the rows; the order is sorted per recipient.
+//
+// hidden_types leaves out the kinds the recipient turned off in the app
+// (#3284). A nil slice arrives as NULL, hence the COALESCE: `<> ALL(NULL)`
+// would return nothing.
+//
+// Paging is by row_limit with row_offset, or with the after_* cursor: the
+// read flag, created_at and id of the last row already returned (all three
+// together). A cursor does not shift when rows are marked read.
 func (q *Queries) ListNotificationsForUser(ctx context.Context, arg ListNotificationsForUserParams) ([]Notification, error) {
 	rows, err := q.db.Query(ctx, listNotificationsForUser,
 		arg.TenantID,
 		arg.RecipientUserID,
-		arg.Limit,
-		arg.Offset,
+		arg.HiddenTypes,
+		arg.AfterID,
+		arg.AfterRead,
+		arg.AfterCreatedAt,
+		arg.RowOffset,
+		arg.RowLimit,
 	)
 	if err != nil {
 		return nil, err

@@ -48,6 +48,13 @@ VALUES ($1, $2, $3, $4, 'pending', 0)
 ON CONFLICT (tenant_id, channel, recipient_user_id, digest_key) DO NOTHING
 RETURNING id;
 
+-- name: LastSentChannelDigestAt :one
+-- #3284: as LastSentEmailDigestAt, per channel.
+SELECT created_at FROM channel_delivery_log
+WHERE tenant_id = $1 AND channel = $2 AND recipient_user_id = $3 AND outcome = 'sent'
+ORDER BY created_at DESC
+LIMIT 1;
+
 -- name: MarkChannelDigestSent :exec
 -- Record a successful delivery. outcome=sent + sent_at + attempts++.
 UPDATE channel_delivery_log
