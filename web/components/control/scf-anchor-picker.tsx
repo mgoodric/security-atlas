@@ -50,7 +50,7 @@ export function ScfAnchorPicker({
   query: string;
   onQueryChange: (v: string) => void;
   /** Called with the picked anchor's SCF ID. */
-  onPick: (scfID: string) => void;
+  onPick: (scfID: string, from: HTMLButtonElement) => void;
   pending: boolean;
   children?: ReactNode;
 }) {
@@ -96,7 +96,7 @@ export function ScfAnchorPicker({
                 data-testid="scf-anchor-option"
                 data-scf-id={a.scf_id}
                 disabled={pending}
-                onClick={() => onPick(a.scf_id)}
+                onClick={(e) => onPick(a.scf_id, e.currentTarget)}
               >
                 <span className="font-mono text-xs">{a.scf_id}</span>
                 <span className="text-xs text-muted-foreground">

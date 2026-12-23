@@ -120,7 +120,8 @@ export async function rotateAdminCredential(
     },
   );
   if (!res.ok) {
-    throw new APIError(res.status, `${res.status} ${res.statusText}`);
+    // A refused rotate says what to do instead, so the text reaches the page.
+    throw new APIError(res.status, await upstreamErrorMessage(res));
   }
   return (await res.json()) as AdminCredentialRotateResponse;
 }
