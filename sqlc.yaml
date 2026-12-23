@@ -215,7 +215,7 @@ sql:
       - "migrations/sql/20261336000000_local_password_resets.sql"
       - "migrations/sql/20261342000000_local_invite_ended.sql"
       # #3216: the organisation's own control ID.
-      - "migrations/sql/20261344000000_control_own_id.sql"
+      - "migrations/sql/20261345000000_control_own_id.sql"
     queries: "internal/db/queries"
     gen:
       go:
