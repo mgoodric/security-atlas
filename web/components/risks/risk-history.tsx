@@ -26,6 +26,7 @@ import {
   historyChanges,
   type HistoryChange,
 } from "./history-format";
+import { ownControlLabel } from "@/lib/control-label";
 
 export function RiskHistory({ riskId }: { riskId: string }) {
   const { data, isLoading, error } = useQuery({
@@ -68,7 +69,11 @@ export function RiskHistory({ riskId }: { riskId: string }) {
     }
     if (ref === "control") {
       const c = (controls.data ?? []).find((x) => x.id === v);
-      return c?.title ?? (controls.isLoading ? "…" : "Unknown control");
+      return (
+        ownControlLabel(c) ??
+        c?.title ??
+        (controls.isLoading ? "…" : "Unknown control")
+      );
     }
     const u = (orgUnits.data ?? []).find((x) => x.id === v);
     return u?.name ?? (orgUnits.isLoading ? "…" : "Unknown org unit");

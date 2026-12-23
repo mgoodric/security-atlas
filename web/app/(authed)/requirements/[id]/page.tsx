@@ -193,6 +193,11 @@ function RequirementDetailView({ detail }: { detail: RequirementCoverage }) {
                   data-testid="requirement-control"
                   data-org-only={orgOnly(c.scf_anchor_id) ? "true" : "false"}
                 >
+                  {c.org_control_id ? (
+                    <span className="font-mono text-xs font-semibold">
+                      {c.org_control_id}
+                    </span>
+                  ) : null}
                   <Link href={`/controls/${c.id}`} className="hover:underline">
                     {c.title}
                   </Link>

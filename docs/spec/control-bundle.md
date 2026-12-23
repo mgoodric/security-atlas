@@ -143,6 +143,8 @@ A bundle may carry at most 100 entries, and no two may share the same `system` +
 
 **Adding or editing refs updates the control in place (#1958).** Refs are trace metadata and do not feed evaluation, so a re-upload whose `control.yaml` differs from the active version only in `external_refs`, `description`, `anchor_fit_note` and/or `evidence_queries[].description` keeps the control id and version. Owners, evidence, exceptions and links stay attached, and the prior manifest is kept in `control_manifest_revisions`. A refs change made together with any other field change still creates a new version. See §4 "Versioning + supersession".
 
+**The organisation's own control ID (#3216).** It is the `id` of the first entry, in list order, with `system: organisation` and `kind: reference` (what a control import writes). Where a control has one, the UI, search and exports name the control by it and show the SCF code second. Entries under any other `system`, such as an auditor's number, and `tested_under` entries are not the own ID. A control with none is named by its SCF code. To give a hand-written control an own ID, add an `organisation` reference. The rule is the SQL function `control_own_id`.
+
 ```yaml
 external_refs:
   - system: acme-audit
