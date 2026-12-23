@@ -2,9 +2,10 @@
 //
 // One unified-log row reads as "<Person> <phrase> <target>", built from
 // an event-kind -> template map. A template sees only the row's envelope
-// (kind, action, target_type, target_id); it never reads payload_json,
-// which is null for rows whose source the caller cannot read (#2379) and
-// carries only changed-field names for risk rows (#2367). The actor is
+// (kind, action, target_type, target_id). payload_json is null for rows
+// whose source the caller cannot read (#2379) and carries only
+// changed-field names for risk rows (#2367), so the one template that reads
+// it (a role change, #3311) has a sentence for its absence. The actor is
 // rendered by <Person> on the page, not here.
 //
 // Every known kind is either given a template or mapped explicitly to
@@ -20,6 +21,8 @@ export type SentenceRow = {
   action: string;
   target_type: string;
   target_id: string;
+  // Read only for a role change, to name the person (#3311).
+  payload_json?: unknown;
 };
 
 // A sentence, minus its subject. `noun` names the target's type and
@@ -135,7 +138,6 @@ const ME_PHRASES: Record<string, string> = {
   "profile.update": "updated their profile",
   "preferences.update": "updated their preferences",
   "session.revoke": "revoked one of their sessions",
-  user_roles_replace: "changed a user's roles",
   mcp_proposal_withdraw: "withdrew one of their AI proposals",
   mcp_proposal_approve: "approved an AI proposal and applied its change",
   mcp_proposal_reject: "rejected an AI proposal",
@@ -162,6 +164,32 @@ const RISK_PHRASES: Record<string, string> = {
   child_linked: "linked a child risk to",
   child_unlinked: "unlinked a child risk from",
 };
+
+// A change to another person's roles. The row's own target is the actor, so
+// the person comes from the payload, which the server sends only to a caller
+// allowed to see it (#3311).
+const ROLE_PHRASES: Record<string, string> = {
+  user_tenant_assign: "assigned roles to",
+  user_tenant_revoke: "removed the roles of",
+  user_roles_replace: "changed the roles of",
+};
+
+function roleChangeTarget(payload: unknown): string {
+  const after = (payload as { after?: { target_user_id?: unknown } } | null)
+    ?.after;
+  return typeof after?.target_user_id === "string" ? after.target_user_id : "";
+}
+
+function roleChange(row: SentenceRow): Sentence {
+  const phrase = ROLE_PHRASES[row.action];
+  const target = roleChangeTarget(row.payload_json);
+  if (!target)
+    return sentence({ ...row, target_id: "" }, `${phrase} a user`, "");
+  return {
+    ...sentence({ ...row, target_id: target }, phrase, ""),
+    person: true,
+  };
+}
 
 const FLAG_PHRASES: Record<string, string> = {
   "feature_flag.enable": "enabled",
@@ -192,14 +220,16 @@ export const KIND_TEMPLATES: Record<AuditLogKind, Template | typeof GENERIC> = {
   // A self-service account event: the target is the actor, so the
   // sentence names no record.
   me: (row) =>
-    sentence(
-      { ...row, target_id: "" },
-      ME_PHRASES[row.action] ??
-        `recorded "${
-          humanizeAction(row.action) || "an event"
-        }" on their account`,
-      "",
-    ),
+    row.action in ROLE_PHRASES
+      ? roleChange(row)
+      : sentence(
+          { ...row, target_id: "" },
+          ME_PHRASES[row.action] ??
+            `recorded "${
+              humanizeAction(row.action) || "an event"
+            }" on their account`,
+          "",
+        ),
   walkthrough: lifecycle("walkthrough"),
   framework_scope: lifecycle("framework scope"),
   taxonomy: lifecycle((row) => nounOf(row.target_type) || "taxonomy entry"),

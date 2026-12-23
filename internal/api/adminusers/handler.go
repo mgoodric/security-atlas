@@ -92,6 +92,9 @@ type Handler struct {
 	// check passes and before the transaction commits. Nil in production;
 	// tests set it (export_test.go) to hold a revoke there (#2261).
 	beforeRevokeCommit func()
+	// beforeRolesReplace, when set, runs in PatchRoles under the roster lock,
+	// before the roles are deleted. Nil in production (#3311).
+	beforeRolesReplace func()
 }
 
 // CredentialRevoker drops a user's API keys from the in-memory credstore.
@@ -351,23 +354,16 @@ func (h *Handler) PatchRoles(w http.ResponseWriter, r *http.Request) {
 		if gErr != nil {
 			return gErr
 		}
-		// The audit row's before and after are both read back, so it does
-		// not depend on how the replacement is written (#3311).
-		readRoles := func() ([]string, error) {
-			row, rErr := q.GetAdminUser(ctx, dbx.GetAdminUserParams{
-				TenantID: pgtype.UUID{Bytes: tenantID, Valid: true},
-				ID:       pgtype.UUID{Bytes: targetID, Valid: true},
-			})
-			return row.Roles, rErr
+		if h.beforeRolesReplace != nil {
+			h.beforeRolesReplace()
 		}
-		before, bErr := readRoles()
-		if bErr != nil {
-			return fmt.Errorf("read roles before: %w", bErr)
-		}
-		if dErr := q.DeleteUserRoles(ctx, dbx.DeleteUserRolesParams{
+		// before is what the DELETE removed, so a role granted without the
+		// roster lock since this transaction began is not missed (#3311).
+		before, dErr := q.DeleteUserRoles(ctx, dbx.DeleteUserRolesParams{
 			TenantID: pgtype.UUID{Bytes: tenantID, Valid: true},
 			UserID:   targetID.String(),
-		}); dErr != nil {
+		})
+		if dErr != nil {
 			return fmt.Errorf("delete: %w", dErr)
 		}
 		for role := range seen {
@@ -387,10 +383,16 @@ func (h *Handler) PatchRoles(w http.ResponseWriter, r *http.Request) {
 		if cErr := guard.Check(ctx, q); cErr != nil {
 			return cErr
 		}
-		after, aErr := readRoles()
+		row, aErr := q.GetAdminUser(ctx, dbx.GetAdminUserParams{
+			TenantID: pgtype.UUID{Bytes: tenantID, Valid: true},
+			ID:       pgtype.UUID{Bytes: targetID, Valid: true},
+		})
 		if aErr != nil {
 			return fmt.Errorf("read roles after: %w", aErr)
 		}
+		after := row.Roles
+		slices.Sort(before)
+		slices.Sort(after)
 		if slices.Equal(before, after) {
 			return nil
 		}

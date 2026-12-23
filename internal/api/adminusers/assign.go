@@ -477,6 +477,12 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 			return AssignResponse{}, fmt.Errorf("apply tenant: %w", err)
 		}
 	}
+	// The roster lock revoke and role replacement take, so the three run one
+	// after the other and each audit row's after is what the user holds
+	// (#3311). Taken before any write to users or user_roles.
+	if _, err := users.LockAdmins(ctx, dbx.New(tx), p.destTenant); err != nil {
+		return AssignResponse{}, fmt.Errorf("lock admins: %w", err)
+	}
 
 	// 1. Read the origin row to get the target's identity (idp tuple + email
 	//    + display_name). The authPool read is unscoped (no RLS); the
@@ -523,6 +529,7 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 	//    the principal key.
 	var destUserID uuid.UUID
 	membershipCreated := false
+	membershipRestored := false
 	grantOutcome := ""
 	err = tx.QueryRow(ctx,
 		`SELECT id FROM users
@@ -552,7 +559,8 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 		if uerr != nil {
 			return AssignResponse{}, fmt.Errorf("reactivate dest membership: %w", uerr)
 		}
-		if tag.RowsAffected() > 0 {
+		membershipRestored = tag.RowsAffected() > 0
+		if membershipRestored {
 			// #3288: re-enabling an account that holds a grant hands it
 			// install-wide authority, so only a super_admin may.
 			held, herr := holdsGrant(ctx, tx, p.destTenant, destUserID)
@@ -627,6 +635,8 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 		crossTenant:   p.crossTenant,
 		useAuthPool:   useAuthPool,
 		grantOutcome:  grantOutcome,
+
+		membershipRestored: membershipRestored,
 	}); err != nil {
 		return AssignResponse{}, err
 	}
@@ -876,8 +886,10 @@ type auditAssignParams struct {
 	// the change; me_audit_log records them (#3311).
 	rolesBefore []string
 	rolesAfter  []string
-	// membershipRemoved says the revoke also disabled the membership.
-	membershipRemoved bool
+	// membershipRemoved says the revoke also disabled the membership;
+	// membershipRestored that the assign re-enabled a disabled one.
+	membershipRemoved  bool
+	membershipRestored bool
 }
 
 // queryRoles runs a statement yielding one role per row and returns them
@@ -895,6 +907,17 @@ func queryRoles(ctx context.Context, tx pgx.Tx, sql string, tenantID, userID uui
 	return roles, nil
 }
 
+// addMembershipChange records on an audit payload a membership this change
+// disabled or re-enabled.
+func (p auditAssignParams) addMembershipChange(payload map[string]any) {
+	if p.membershipRemoved {
+		payload["membership_removed"] = true
+	}
+	if p.membershipRestored {
+		payload["membership_restored"] = true
+	}
+}
+
 // writeAssignAudit writes the audit rows in the same transaction as the
 // membership/role write (P0: audit is non-optional, AC-7).
 //
@@ -906,20 +929,25 @@ func queryRoles(ctx context.Context, tx pgx.Tx, sql string, tenantID, userID uui
 //     a super_admin, so writing a super_admin_audit_log row would
 //     mis-attribute platform-global authority.
 func (h *Handler) writeAssignAudit(ctx context.Context, tx pgx.Tx, p auditAssignParams) error {
+	// A change in another tenant leaves the actor's row with what was asked
+	// for; the roles held before and after go only to the platform log.
 	after := map[string]any{
 		"target_user_id": p.destUserID.String(),
 		"dest_tenant_id": p.destTenant.String(),
-		"roles":          nonNil(p.rolesAfter),
+		"roles":          p.roles,
 		"cross_tenant":   p.crossTenant,
 	}
-	if p.membershipRemoved {
-		after["membership_removed"] = true
+	before := map[string]any{}
+	if !p.crossTenant {
+		before = rolesBefore(p.destUserID, p.rolesBefore)
+		after["roles"] = nonNil(p.rolesAfter)
+		p.addMembershipChange(after)
 	}
 	if p.grantOutcome != "" {
 		after["super_admin_grant"] = p.grantOutcome
 	}
 	afterBlob := mustMarshalJSON(after)
-	beforeBlob := mustMarshalJSON(rolesBefore(p.destUserID, p.rolesBefore))
+	beforeBlob := mustMarshalJSON(before)
 
 	// me_audit_log — explicit tenant_id keeps it correct under BOTH pools.
 	if _, err := tx.Exec(ctx,
@@ -935,7 +963,10 @@ func (h *Handler) writeAssignAudit(ctx context.Context, tx pgx.Tx, p auditAssign
 		fields := map[string]any{
 			"dest_tenant_id": p.destTenant.String(),
 			"roles":          p.roles,
+			"roles_before":   nonNil(p.rolesBefore),
+			"roles_after":    nonNil(p.rolesAfter),
 		}
+		p.addMembershipChange(fields)
 		if p.grantOutcome != "" {
 			fields["super_admin_grant"] = p.grantOutcome
 		}

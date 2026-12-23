@@ -95,6 +95,31 @@ describe("describeEvent", () => {
     expect(describeEvent(row("risk", "update")).person).toBeFalsy();
   });
 
+  it("names the person whose roles changed (#3311)", () => {
+    const actor = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+    const other = "6f1c2d3e-4b5a-4c6d-8e7f-901234567890";
+    const cases = [
+      ["user_tenant_assign", "assigned roles to"],
+      ["user_tenant_revoke", "removed the roles of"],
+      ["user_roles_replace", "changed the roles of"],
+    ];
+    for (const [action, phrase] of cases) {
+      const base = row("me", action, "user", actor);
+      expect(
+        describeEvent({
+          ...base,
+          payload_json: { after: { target_user_id: other } },
+        }),
+      ).toMatchObject({ phrase, noun: "", targetId: other, person: true });
+      const withheld = describeEvent({ ...base, payload_json: null });
+      expect(withheld).toMatchObject({
+        phrase: `${phrase} a user`,
+        targetId: "",
+      });
+      expect(withheld.person).toBeFalsy();
+    }
+  });
+
   it("names a vendor owner change (#2450)", () => {
     expect(
       describeEvent(row("vendor", "owner_changed", "vendor")),
@@ -178,7 +203,7 @@ describe("describeEvent", () => {
     });
   });
 
-  it("never reads the payload", () => {
+  it("does not need the payload", () => {
     const withPayload = {
       ...row("risk", "fields_changed"),
       payload_json: null,
