@@ -356,7 +356,7 @@ func (s *Store) ListAuditLog(ctx context.Context, id uuid.UUID) ([]AuditEntry, e
 func (s *Store) Rollup(ctx context.Context) (Rollup, error) {
 	var out Rollup
 	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
-		r, err := q.ChangeRollup(ctx, pgUUID(tenantID))
+		r, err := q.ChangeRollup(ctx, dbx.ChangeRollupParams{TenantID: pgUUID(tenantID)})
 		if err != nil {
 			return fmt.Errorf("change rollup: %w", err)
 		}
