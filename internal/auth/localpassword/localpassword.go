@@ -170,8 +170,9 @@ type keep struct {
 }
 
 // endSessions ends every sign-in the user holds except kept: session rows,
-// issued JWTs and sign-ins still in flight (by session version), authorization and device codes not yet redeemed,
-// and open reset links. API keys are not sessions and are left alone.
+// issued JWTs and sign-ins still in flight (by session version),
+// authorization and device codes not yet redeemed, and open reset links. API
+// keys are not sessions and are left alone.
 func (s *Store) endSessions(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID, kept keep) error {
 	steps := []struct {
 		what, sql string

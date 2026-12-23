@@ -203,8 +203,7 @@ func (s stack) authorize(cookie, verifier string, tenant uuid.UUID) *httptest.Re
 	}
 	req := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+q.Encode(), nil)
 	req.AddCookie(&http.Cookie{Name: sessions.CookieName, Value: cookie})
-	// /oauth/authorize does not put the tenant on the request context itself,
-	// and the session read needs it.
+	// The session read is tenant-scoped.
 	ctx, err := tenancy.WithTenant(req.Context(), tenant.String())
 	if err != nil {
 		panic(err)
@@ -317,5 +316,53 @@ func TestChangeKeepsTheCallersSessionRowUsable(t *testing.T) {
 	}
 	if _, err := store.Read(ctx, tenant, other); !errors.Is(err, sessions.ErrRevoked) {
 		t.Errorf("other session: Read = %v, want ErrRevoked", err)
+	}
+}
+
+// claims are the verified claims of a token this stack minted.
+func (s stack) claims(t *testing.T, tok string) jwt.AtlasClaims {
+	t.Helper()
+	c, err := s.signer.Verify(context.Background(), tok)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	return c
+}
+
+// A web sign-in after a reset carries both the web sign-in mark (#3230) and
+// the session version, on every path that mints one.
+func TestWebSignInTokensCarryTheSessionVersionToo(t *testing.T) {
+	s, tenant := newStack(t), seedTenant(t)
+	p := member(t, tenant, authz.RoleViewer)
+	if err := oauthcode.New(app).RegisterRedirectURI(context.Background(), s.clientID, redirectURI); err != nil {
+		t.Fatalf("RegisterRedirectURI: %v", err)
+	}
+	t.Cleanup(func() {
+		exec(t, `DELETE FROM oauth_auth_codes WHERE client_id = $1`, s.clientID)
+		exec(t, `DELETE FROM oauth_client_redirect_uris WHERE client_id = $1`, s.clientID)
+	})
+	s.resetPassword(t, p, newPass)
+
+	login := s.loginResponse(p, newPass)
+	expect(t, "login", login, http.StatusOK)
+	tok := jsonField(t, login, "token")
+	ex := s.exchange(tok, tenant)
+	expect(t, "exchange", ex, http.StatusOK)
+	verifier := uuid.NewString() + uuid.NewString()
+	code := s.redeem(t, s.authorize(s.browser(t, p, newPass), verifier, tenant), verifier)
+	expect(t, "redeem", code, http.StatusOK)
+
+	for what, minted := range map[string]string{
+		"password login":  tok,
+		"token exchange":  jsonField(t, ex, "access_token"),
+		"code redemption": jsonField(t, code, "access_token"),
+	} {
+		if c := s.claims(t, minted); !c.WebSignIn || c.SessionVersion != 1 {
+			t.Errorf("%s: web_sign_in = %v, session_version = %d, want true and 1", what, c.WebSignIn, c.SessionVersion)
+		}
+	}
+	// A device grant is not a web sign-in.
+	if c := s.claims(t, s.device(t, tok)); c.WebSignIn || c.SessionVersion != 1 {
+		t.Errorf("device grant: web_sign_in = %v, session_version = %d, want false and 1", c.WebSignIn, c.SessionVersion)
 	}
 }
