@@ -23,10 +23,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/mgoodric/security-atlas/internal/reporoot"
 )
 
 // RequireEnv is the env var that makes an unavailable bridge fatal.
@@ -63,16 +64,11 @@ func unavailable(t testing.TB, format string, args ...any) {
 	t.Skipf("%s — skipping bridge-dependent test", msg)
 }
 
-// bridgeDir returns <repo>/oscal-bridge, located from this source file so
-// callers at any package depth resolve the same directory.
+// bridgeDir returns <repo>/oscal-bridge, so callers at any package depth
+// resolve the same directory.
 func bridgeDir(t testing.TB) string {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatalf("bridgetest: cannot locate source file")
-	}
-	// file = <repo>/internal/oscal/bridgetest/bridgetest.go
-	return filepath.Join(filepath.Dir(file), "..", "..", "..", "oscal-bridge")
+	return filepath.Join(reporoot.Dir(t), "oscal-bridge")
 }
 
 // Start launches the bridge on a free loopback port and returns its address

@@ -3,6 +3,12 @@
 
 set shell := ["bash", "-cu"]
 
+# -trimpath for every Go command a recipe, or a script it calls, runs (#3389).
+# Without it Go puts the checkout path into compiled packages, so each worktree
+# fills the build cache with its own copy. Set here rather than on each command
+# so a new recipe cannot forget it; anything already in GOFLAGS is kept.
+export GOFLAGS := trim(env_var_or_default("GOFLAGS", "") + " -trimpath")
+
 default: list
 
 # List all recipes

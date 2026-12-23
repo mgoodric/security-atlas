@@ -6,9 +6,10 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/mgoodric/security-atlas/internal/reporoot"
 )
 
 // TestOnlyFreezeReadsLiveControlCatalog pins #3077 review N2 (#3066): the
@@ -18,11 +19,7 @@ import (
 // reintroduce the live-catalog read #3066 removed. Test files are exempt.
 func TestOnlyFreezeReadsLiveControlCatalog(t *testing.T) {
 	t.Parallel()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
+	root := reporoot.Dir(t)
 	var callers []string
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
