@@ -14,6 +14,10 @@
 -- An edge has no tenant of its own: it is visible when its requirement is. The
 -- subquery runs as the caller, so framework_requirements' tenant_read decides.
 --
+-- IN, not a correlated EXISTS: it is hashed once per query. The EXISTS form made
+-- the planner estimate one edge and took FrameworkPosture from 3 ms to 480 ms
+-- on 6,000 edges.
+--
 -- UPDATE needs the same test (atlas_app flips mapping_tier with no tenant set,
 -- which must keep working on bundled edges). There is no INSERT or DELETE
 -- policy: atlas_app holds neither grant, and RLS refuses both if it ever does.
@@ -24,17 +28,11 @@ ALTER TABLE fw_to_scf_edges FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS requirement_read ON fw_to_scf_edges;
 CREATE POLICY requirement_read ON fw_to_scf_edges
     FOR SELECT
-    USING (EXISTS (
-        SELECT 1 FROM framework_requirements r
-        WHERE r.id = fw_to_scf_edges.framework_requirement_id
-    ));
+    USING (framework_requirement_id IN (SELECT r.id FROM framework_requirements r));
 DROP POLICY IF EXISTS requirement_update ON fw_to_scf_edges;
 CREATE POLICY requirement_update ON fw_to_scf_edges
     FOR UPDATE
-    USING (EXISTS (
-        SELECT 1 FROM framework_requirements r
-        WHERE r.id = fw_to_scf_edges.framework_requirement_id
-    ));
+    USING (framework_requirement_id IN (SELECT r.id FROM framework_requirements r));
 
 -- ===== no NULL-tenant inserts =====
 --

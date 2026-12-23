@@ -13,13 +13,17 @@ Supersedes 3218 D4, and the purge consequence in 3218 D2.
 
 ## D1. Edges follow their requirement; no `tenant_id` column
 
-The SELECT and UPDATE policies are `EXISTS` on `framework_requirements`, which
-runs under the caller's RLS there. A column would need a backfill, a tenant-match
+The SELECT and UPDATE policies are `framework_requirement_id IN (SELECT id FROM
+framework_requirements)`, which runs under the caller's RLS there. A column would need a backfill, a tenant-match
 trigger and changes to every edge writer, and `tenantpurge` would discover the
 table and class it retained.
 
 The tier route sets no tenant, so it now reaches bundled edges only and answers
 404 for a private one.
+
+The form matters. A correlated `EXISTS` ran per row, the planner estimated one
+surviving edge, and `FrameworkPosture` went from 3 ms to 480 ms (nested loop
+against the view's own visibility join). `IN` is hashed once per query.
 
 ## D2. A restrictive own-tenant INSERT policy
 
@@ -51,3 +55,22 @@ closure are now tenant data (`--delete-tenant-data`), no longer a blocker.
   They hold edge ids, and the former a free-text note; no rationale. A private
   edge gets a transition row only if a crosswalk import or tier change writes
   one, and neither can reach it through the application role.
+
+## D4. Query cost
+
+Synthetic set, as `atlas_app`: 2,000 requirements, 6,000 edges, five
+frameworks, median of 25 runs, against the schema without this migration.
+
+| Query                                | Tenant controls | Before          | After           |
+| ------------------------------------ | --------------- | --------------- | --------------- |
+| `FrameworkPosture`                   | 0               | 2.8 to 3.0 ms   | 9.7 ms          |
+| `FrameworkPosture`                   | 400             | 1.23 to 1.29 s  | 1.42 to 1.52 s  |
+| `ListAnchorsForRequirementWithEdges` | 400             | 0.11 to 0.12 ms | 0.42 to 0.45 ms |
+
+The traversal cost grows with the number of visible requirements (the hash).
+The view's own visibility filter is now redundant but stays: removing it moved
+`FrameworkPosture` by about 1% with controls (1.49 s to 1.48 s).
+
+The 400-control baseline is slow without this change; that is a property of this
+synthetic set (no evaluations), not measured on a real catalog. The other
+queries that read the view were not timed.
