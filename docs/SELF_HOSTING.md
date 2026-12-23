@@ -856,6 +856,18 @@ Configuration (all optional; sensible defaults for the single-VM bundle):
 | `ATLAS_BACKUP_KEEP_WEEKLY`     | `4`                       | weeklies to retain                                                                                    |
 | `ATLAS_BACKUP_ALERT_RECIPIENT` | —                         | user id that receives failure notifications                                                           |
 
+The dump streams straight to the target and the restore check streams it back, so
+memory use does not grow with the database. It is bounded by the largest single
+row plus small fixed buffers (16 MiB of them for `s3`). A dump that fails partway
+is discarded and never appears as a backup. With the `s3` target:
+
+- uploads are multipart, so the identity also needs `s3:AbortMultipartUpload`
+  to clean up a failed one. Add a lifecycle rule that expires incomplete
+  multipart uploads, for the case where the process dies mid-upload;
+- the restore check downloads the artifact twice (once to check its sha256, once
+  to replay it);
+- one artifact can be at most about 156 GiB.
+
 > **Scope note.** The automated dump is a logical (data + minimal-schema)
 > dump tuned for continuity + restore-verification. For exact catalog fidelity
 > (extensions, indexes, constraints, RLS policies) the manual `pg_dump` path in
