@@ -342,6 +342,19 @@ func TestLoadSCFWorkbook_MissingFocalMetadataRequiresSlug(t *testing.T) {
 	}
 }
 
+// #3333: --framework-slug scf is refused on the workbook path too.
+func TestLoadSCFWorkbook_RejectsTheSCFSlug(t *testing.T) {
+	t.Parallel()
+	_, err := soc2import.LoadSCFWorkbook(writePublishedLayoutSCFWorkbook(t), soc2import.SCFWorkbookOptions{
+		FrameworkColumns: []string{"Example\nStandard\n2026"},
+		FrameworkSlug:    "scf",
+		AllowCodeTitles:  true,
+	})
+	if err == nil || !strings.Contains(err.Error(), `framework_slug "scf" is reserved`) {
+		t.Fatalf("LoadSCFWorkbook = %v, want the reserved-slug refusal", err)
+	}
+}
+
 func TestLoadSCFWorkbook_NoControlSheetNamesCandidates(t *testing.T) {
 	t.Parallel()
 	f := excelize.NewFile()

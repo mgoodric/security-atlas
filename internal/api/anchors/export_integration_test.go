@@ -93,19 +93,9 @@ func ensureSCFAnchorsSeed(t *testing.T) (anchorID uuid.UUID, requirementID uuid.
 	admin := dbtest.NewMigratePool(t)
 
 	// SCF framework + current version
-	var scfFwID uuid.UUID
-	err := admin.QueryRow(ctx, `SELECT id FROM frameworks WHERE slug='scf' AND tenant_id IS NULL`).Scan(&scfFwID)
-	if err != nil {
-		scfFwID = uuid.New()
-		if _, err := admin.Exec(ctx, `
-			INSERT INTO frameworks (id, tenant_id, slug, name, issuer, description)
-			VALUES ($1, NULL, 'scf', 'Secure Controls Framework', 'SCF Council', '')
-		`, scfFwID); err != nil {
-			t.Fatalf("insert scf framework: %v", err)
-		}
-	}
+	scfFwID := dbtest.SCFFrameworkID(t, admin)
 	var scfVerID uuid.UUID
-	err = admin.QueryRow(ctx, `
+	err := admin.QueryRow(ctx, `
 		SELECT id FROM framework_versions
 		WHERE framework_id = $1 AND status = 'current' AND tenant_id IS NULL
 	`, scfFwID).Scan(&scfVerID)
