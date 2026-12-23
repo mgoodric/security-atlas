@@ -122,6 +122,12 @@ check "secret checksum present" "$([ -n "$(sum)" ] && echo yes)" yes
 check "secret checksum changes with none" \
   "$([ "$(sum)" != "$(sum --set secrets.bootstrapToken=none)" ] && echo yes)" yes
 check "existingSecret: no secret checksum" "$(sum --set secrets.existingSecret=mine)" ""
+msum() { only minio-deployment.yaml "$@" | sed -n 's/^ *checksum\/root-credentials: //p'; }
+check "minio checksum present" "$([ -n "$(msum)" ] && echo yes)" yes
+check "minio checksum changes with its password" \
+  "$([ "$(msum)" != "$(msum --set secrets.minioRootPassword=other-password)" ] && echo yes)" yes
+check "minio checksum ignores the bootstrap token" "$(msum --set secrets.bootstrapToken=none)" "$(msum)"
+check "existingSecret: no minio checksum" "$(msum --set secrets.existingSecret=mine)" ""
 refused() { # values...
   local out
   if out="$(helm template atlas "$chart" "$@" 2>&1)"; then

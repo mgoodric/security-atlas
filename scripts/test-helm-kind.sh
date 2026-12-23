@@ -284,6 +284,17 @@ expect "old bootstrap token after none" "$(old_token_answer)" refused
 upgrade
 expect "bootstrap token length on a later upgrade" "$(secret_value ATLAS_BOOTSTRAP_TOKEN | wc -c | tr -d ' ')" 0
 
+step "a new MinIO password restarts MinIO and atlas together"
+minio_revision() {
+  kubectl -n "$ns" get deployment "$full-minio" \
+    -o jsonpath='{.metadata.annotations.deployment\.kubernetes\.io/revision}'
+}
+before_minio="$(minio_revision)"
+upgrade --timeout 4m --set secrets.minioRootPassword=kind-changed-password
+expect "MinIO restarted" "$(($(minio_revision) - before_minio))" 1
+upgrade --timeout 4m
+expect "atlas and MinIO run after changing back" "$(($(minio_revision) - before_minio))" 2
+
 step "an autoscaler counts as several replicas"
 kubectl -n "$ns" autoscale deployment "$full-atlas" --min=1 --max=2
 if out="$(helm upgrade "$release" "$chart" -n "$ns" --set image.tag=kind-next 2>&1)"; then
