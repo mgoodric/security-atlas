@@ -94,6 +94,9 @@ test.describe("#3226 — change and reset a local password", () => {
     const profile = page.getByTestId("settings-section-profile");
     const form = page.getByTestId("settings-change-password");
     await expect(form).toBeVisible();
+    await expect(form).toContainText("API keys keep working");
+    // Not an admin, so there is no key list here, only who can revoke.
+    await expect(form).toContainText("ask an administrator to revoke them");
     await expect(profile).toContainText(
       "You sign in to this account with an email and password.",
     );
@@ -138,6 +141,8 @@ test.describe("#3226 — change and reset a local password", () => {
         .click();
       await desk.getByRole("menuitem", { name: "Reset password" }).click();
       const dialog = desk.getByTestId("password-reset-dialog");
+      await expect(dialog).toContainText("API keys keep working");
+      await expect(dialog.getByTestId("minted-keys-none")).toBeVisible();
       await dialog.getByRole("button", { name: "Create link" }).click();
       const link = await dialog.getByTestId("reset-link").inputValue();
       expect(link).toContain("/login/reset#");

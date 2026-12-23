@@ -65,7 +65,7 @@ func newUsersResetPasswordCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := localpassword.NewStore(pool, nil).OperatorSet(ctx, tenantID, email, strings.TrimRight(line, "\r\n")); err != nil {
+			if err := localpassword.NewStore(pool, nil, nil).OperatorSet(ctx, tenantID, email, strings.TrimRight(line, "\r\n")); err != nil {
 				return err
 			}
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "password set for %s; their other sessions have ended\n", email)

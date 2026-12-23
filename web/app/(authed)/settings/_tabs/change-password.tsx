@@ -6,12 +6,19 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { MintedKeysWarning } from "@/components/admin/minted-keys-warning";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { upstreamErrorMessage } from "@/lib/api/_shared";
 import { PASSWORD_MAX, PASSWORD_MIN, PASSWORD_RULES } from "@/lib/invites";
 
-export function ChangePasswordForm() {
+export function ChangePasswordForm({
+  userId,
+  canManageKeys,
+}: {
+  userId: string;
+  canManageKeys: boolean;
+}) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -53,8 +60,15 @@ export function ChangePasswordForm() {
     >
       <h3 className="text-sm font-medium">Change password</h3>
       <p id="password-rules" className="text-xs text-muted-foreground">
-        It {PASSWORD_RULES}. Changing it signs you out everywhere else.
+        It {PASSWORD_RULES}. Changing it ends your other signed-in sessions. API
+        keys keep working: if your account was compromised,{" "}
+        {canManageKeys
+          ? "revoke them."
+          : "ask an administrator to revoke them."}
       </p>
+      {canManageKeys ? (
+        <MintedKeysWarning userId={userId} context="own-password" />
+      ) : null}
       {fields.map(([id, label, value, set]) => (
         <div key={id} className="space-y-1">
           <label htmlFor={id} className="text-sm font-medium">

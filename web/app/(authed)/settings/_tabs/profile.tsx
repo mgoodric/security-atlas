@@ -197,7 +197,12 @@ export function ProfileSection({ isAdmin }: { isAdmin: boolean }) {
                 ) : null}
               </dd>
             </dl>
-            {profile?.has_local_password ? <ChangePasswordForm /> : null}
+            {profile?.has_local_password ? (
+              <ChangePasswordForm
+                userId={profile.user_id}
+                canManageKeys={profile.is_admin || profile.is_tenant_admin}
+              />
+            ) : null}
           </>
         )}
       </CardContent>

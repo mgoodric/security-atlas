@@ -143,7 +143,7 @@ func (h *ProfileHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 	}
 	if userID, isUser := credstore.CallerUserID(cred); isUser && h.pool != nil {
 		if tenantID, perr := uuid.Parse(cred.TenantID); perr == nil {
-			has, herr := localpassword.NewStore(h.pool, nil).Has(ctx, tenantID, []uuid.UUID{userID})
+			has, herr := localpassword.NewStore(h.pool, nil, nil).Has(ctx, tenantID, []uuid.UUID{userID})
 			if herr != nil {
 				httperr.WriteInternal(w, r, "read local password", herr)
 				return

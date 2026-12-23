@@ -50,11 +50,36 @@ async function revokeKey(id: string): Promise<void> {
   if (!res.ok) throw new Error(`revoke ${id}: ${res.status}`);
 }
 
+// #3226: the same panel serves a password reset, by an admin or by the
+// person themselves, where the keys also survive.
+const COPY = {
+  revoke: {
+    one: "1 API key this user minted stays live",
+    many: (n: number) => `${n} API keys this user minted stay live`,
+    body: "Keys an admin mints are machine keys and keep working after that admin is revoked or disabled. Nothing here is revoked automatically. Revoke the ones that should not outlive this user.",
+    none: "This user minted no API keys that are still live.",
+  },
+  "password-reset": {
+    one: "1 API key this user created stays live",
+    many: (n: number) => `${n} API keys this user created stay live`,
+    body: "A password reset does not revoke API keys, and a personal key can still act as this user. Revoke the ones you do not trust if the account was compromised.",
+    none: "This user created no API keys that are still live.",
+  },
+  "own-password": {
+    one: "1 API key you created stays live",
+    many: (n: number) => `${n} API keys you created stay live`,
+    body: "Changing your password does not revoke API keys, and a personal key can still act as you. Revoke the ones you do not trust if your account was compromised.",
+    none: "You have no live API keys that you created.",
+  },
+};
+
 export function MintedKeysWarning({
+  context = "revoke",
   userId,
   userTenantId,
   sessionTenantId,
 }: {
+  context?: keyof typeof COPY;
   userId: string;
   userTenantId?: string;
   sessionTenantId?: string;
@@ -116,7 +141,7 @@ export function MintedKeysWarning({
         className="text-xs text-muted-foreground"
         data-testid="minted-keys-none"
       >
-        This user minted no API keys that are still live.
+        {COPY[context].none}
       </p>
     );
   }
@@ -125,15 +150,11 @@ export function MintedKeysWarning({
     <Alert data-testid="minted-keys-warning">
       <AlertTitle>
         {keys.length === 1
-          ? "1 API key this user minted stays live"
-          : `${keys.length} API keys this user minted stay live`}
+          ? COPY[context].one
+          : COPY[context].many(keys.length)}
       </AlertTitle>
       <AlertDescription className="space-y-2">
-        <p>
-          Keys an admin mints are machine keys and keep working after that admin
-          is revoked or disabled. Nothing here is revoked automatically. Revoke
-          the ones that should not outlive this user.
-        </p>
+        <p>{COPY[context].body}</p>
         <ul className="space-y-2">
           {keys.map((k) => (
             <li

@@ -412,7 +412,7 @@ func (h *Handler) withLocalPassword(ctx context.Context, tenantID uuid.UUID, ite
 		}
 		ids = append(ids, id)
 	}
-	has, err := localpassword.NewStore(h.pool, nil).Has(ctx, tenantID, ids)
+	has, err := localpassword.NewStore(h.pool, nil, nil).Has(ctx, tenantID, ids)
 	if err != nil {
 		return err
 	}

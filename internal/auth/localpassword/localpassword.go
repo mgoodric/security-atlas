@@ -33,6 +33,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/auth/bearer"
 	"github.com/mgoodric/security-atlas/internal/auth/invites"
 	"github.com/mgoodric/security-atlas/internal/auth/password"
+	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
 	"github.com/mgoodric/security-atlas/internal/authz"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
@@ -42,7 +43,7 @@ import (
 // link opens an account that already holds data.
 const TTL = 24 * time.Hour
 
-// me_audit_log actions (migration 20261324000000).
+// me_audit_log actions (migration 20261336000000).
 const (
 	ActionChange        = "local_password_change"
 	ActionResetIssue    = "local_password_reset_issue"
@@ -79,13 +80,17 @@ var (
 type Store struct {
 	pool   *pgxpool.Pool
 	hasher *bearer.Hasher
-	now    func() time.Time
+	// superAdmins answers for a person, not for one of their per-tenant
+	// rows, so it reads through the BYPASSRLS pool.
+	superAdmins superadmin.Checker
+	now         func() time.Time
 }
 
-// NewStore returns a Store. hasher hashes link secrets; it may be nil for a
-// caller that only uses OperatorSet.
-func NewStore(pool *pgxpool.Pool, hasher *bearer.Hasher) *Store {
-	return &Store{pool: pool, hasher: hasher, now: time.Now}
+// NewStore returns a Store. hasher hashes link secrets and superAdmins guards
+// them; both may be nil for a caller that only uses OperatorSet. Without
+// superAdmins no link is issued or redeemed.
+func NewStore(pool *pgxpool.Pool, hasher *bearer.Hasher, superAdmins superadmin.Checker) *Store {
+	return &Store{pool: pool, hasher: hasher, superAdmins: superAdmins, now: time.Now}
 }
 
 func (s *Store) inTenant(ctx context.Context, tenantID uuid.UUID, fn func(context.Context, pgx.Tx) error) error {
@@ -166,7 +171,8 @@ func (s *Store) endSessions(ctx context.Context, tx pgx.Tx, tenantID, userID uui
 			[]any{tenantID, userID, kept.sessionID}},
 		{"cut off tokens", `INSERT INTO user_session_cutoffs (user_id, not_before, keep_jti)
 			VALUES ($1, $2, NULLIF($3, ''))
-			ON CONFLICT (user_id) DO UPDATE SET not_before = EXCLUDED.not_before, keep_jti = EXCLUDED.keep_jti`,
+			ON CONFLICT (user_id) DO UPDATE SET keep_jti = EXCLUDED.keep_jti,
+				not_before = GREATEST(user_session_cutoffs.not_before, EXCLUDED.not_before)`,
 			[]any{userID, s.now().UTC(), kept.jti}},
 		{"drop authorization codes", `UPDATE oauth_auth_codes SET consumed_at = now()
 			WHERE user_id = $1 AND consumed_at IS NULL`, []any{userID}},
@@ -268,7 +274,7 @@ func (s *Store) Change(ctx context.Context, in ChangeInput) error {
 // is issued and again when it is used: the issuer must still be an active
 // admin of the tenant, and, for a super_admin target, a super_admin. With
 // lock, the issuer's rows are held to the end of the transaction.
-func issuerMayReset(ctx context.Context, tx pgx.Tx, tenantID, issuer, target uuid.UUID, lock bool) error {
+func (s *Store) issuerMayReset(ctx context.Context, tx pgx.Tx, tenantID, issuer, target uuid.UUID, lock bool) error {
 	q := `SELECT 1 FROM users u
 		JOIN user_roles ur ON ur.tenant_id = u.tenant_id AND ur.user_id = u.id::text
 		WHERE u.tenant_id = $1 AND u.id = $2 AND u.status = 'active' AND u.active AND ur.role = $3`
@@ -283,14 +289,21 @@ func issuerMayReset(ctx context.Context, tx pgx.Tx, tenantID, issuer, target uui
 	if err != nil {
 		return fmt.Errorf("localpassword: check issuer: %w", err)
 	}
-	var targetSuper, issuerSuper bool
-	if err := tx.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM super_admins WHERE user_id = $1),
-		        EXISTS (SELECT 1 FROM super_admins WHERE user_id = $2)`,
-		target, issuer).Scan(&targetSuper, &issuerSuper); err != nil {
-		return fmt.Errorf("localpassword: check super admin: %w", err)
+	if s.superAdmins == nil {
+		return superadmin.ErrNoPool
 	}
-	if targetSuper && !issuerSuper {
+	targetSuper, err := s.superAdmins.IsSuperAdmin(ctx, target)
+	if err != nil {
+		return fmt.Errorf("localpassword: check target: %w", err)
+	}
+	if !targetSuper {
+		return nil
+	}
+	issuerSuper, err := s.superAdmins.IsSuperAdmin(ctx, issuer)
+	if err != nil {
+		return fmt.Errorf("localpassword: check issuer: %w", err)
+	}
+	if !issuerSuper {
 		return ErrSuperAdmin
 	}
 	return nil
@@ -319,7 +332,7 @@ func (s *Store) Issue(ctx context.Context, tenantID uuid.UUID, actor Actor, targ
 	secret := base64.RawURLEncoding.EncodeToString(b)
 	var out Link
 	err := s.inTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		if err := issuerMayReset(ctx, tx, tenantID, actor.UserID, target, false); err != nil {
+		if err := s.issuerMayReset(ctx, tx, tenantID, actor.UserID, target, false); err != nil {
 			return err
 		}
 		if target == actor.UserID {
@@ -402,7 +415,7 @@ func (s *Store) Redeem(ctx context.Context, token, plaintext string) error {
 		if err != nil {
 			return fmt.Errorf("localpassword: look up link: %w", err)
 		}
-		if err := issuerMayReset(ctx, tx, tenantID, issuer, userID, false); err != nil {
+		if err := s.issuerMayReset(ctx, tx, tenantID, issuer, userID, false); err != nil {
 			return dead(err)
 		}
 		a, err = readAccount(ctx, tx, tenantID, userID)
@@ -434,7 +447,7 @@ func (s *Store) Redeem(ctx context.Context, token, plaintext string) error {
 		if err != nil {
 			return fmt.Errorf("localpassword: claim: %w", err)
 		}
-		if err := issuerMayReset(ctx, tx, tenantID, issuer, userID, true); err != nil {
+		if err := s.issuerMayReset(ctx, tx, tenantID, issuer, userID, true); err != nil {
 			return dead(err)
 		}
 		a, err := readAccount(ctx, tx, tenantID, userID)

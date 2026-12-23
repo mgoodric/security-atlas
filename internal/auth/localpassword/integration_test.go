@@ -40,6 +40,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/auth/oauthclient"
 	"github.com/mgoodric/security-atlas/internal/auth/revocation"
 	"github.com/mgoodric/security-atlas/internal/auth/sessions"
+	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
 	"github.com/mgoodric/security-atlas/internal/auth/tokensign"
 	"github.com/mgoodric/security-atlas/internal/auth/users"
 	"github.com/mgoodric/security-atlas/internal/authz"
@@ -117,14 +118,15 @@ func newStack(t *testing.T) stack {
 	as.AttachIntrospectionEndpoint(oauth.NewIntrospectionEndpoint(signer, revoked, clients,
 		oauth.IntrospectionEndpointConfig{Issuer: issuer}))
 
-	store := localpassword.NewStore(app, hasher(t))
+	store := localpassword.NewStore(app, hasher(t), superadmin.NewDBChecker(admin))
 	srv := api.New(api.Config{})
 	srv.AttachDB(app)
 	srv.AttachAPIKeyStore(apikeystore.NewStore(app, admin, hasher(t), 0))
 	srv.AttachAuthz(engine, nil)
 	srv.AttachJWTValidator(signer, revoked, issuer, issuer)
 	srv.AttachOAuthHandler(as)
-	srv.AttachAuthHandler(authapi.New(nil, users.NewStore(app), sessions.NewStore(app, time.Hour), false, nil))
+	srv.AttachAuthHandler(authapi.New(nil, users.NewStore(app), sessions.NewStore(app, time.Hour), false,
+		&authapi.LocalASConfig{Signer: signer, Resolver: oauth.NewDBUserResolverWithAuthPool(app, admin), Issuer: issuer}))
 	srv.AttachLocalPasswords(store)
 	return stack{
 		signer: signer, handler: srv.HTTPHandlerForTests(), store: store,
@@ -613,7 +615,7 @@ func TestOperatorSet(t *testing.T) {
 	p := member(t, tenant, authz.RoleAdmin)
 	tok := s.token(t, p)
 	// atlas-cli runs this on the migrate role.
-	cli := localpassword.NewStore(admin, nil)
+	cli := localpassword.NewStore(admin, nil, nil)
 	if err := cli.OperatorSet(context.Background(), tenant, "nobody@example.test", newPass); !errors.Is(err, localpassword.ErrNotFound) {
 		t.Fatalf("unknown email: %v", err)
 	}
@@ -682,5 +684,123 @@ func TestKeyDerivedTokenCannotTouchPasswords(t *testing.T) {
 	time.Sleep(1100 * time.Millisecond)
 	if got := s.me(exchangeKey()); got != http.StatusOK {
 		t.Errorf("key exchanged again = %d, want 200", got)
+	}
+	// The dialog and Settings list the surviving keys from this endpoint, so
+	// a personal key has to be in it.
+	time.Sleep(1100 * time.Millisecond)
+	rr = s.do(s.token(t, boss), http.MethodGet, "/v1/admin/credentials?minted_by="+boss.id.String(), nil)
+	expect(t, "list the user's keys", rr, http.StatusOK)
+	if !strings.Contains(rr.Body.String(), `"it-3226"`) {
+		t.Errorf("the personal key is not listed: %s", rr.Body.String())
+	}
+}
+
+// sibling gives p a second membership in another tenant under one identity, as
+// assigning a local user to a tenant does, and returns that row.
+func sibling(t *testing.T, p person, tenant uuid.UUID, role authz.Role) person {
+	t.Helper()
+	q := member(t, tenant, role)
+	exec(t, `UPDATE users SET idp_issuer = 'atlas-local', idp_subject = $3 WHERE id IN ($1, $2)`,
+		p.id, q.id, p.id.String())
+	return q
+}
+
+func grantSuperAdmin(t *testing.T, p person) {
+	t.Helper()
+	exec(t, `INSERT INTO super_admins (user_id, granted_via) VALUES ($1, 'manual_grant')`, p.id)
+}
+
+// The super-admin grant sits on one row of a person who has one per tenant. It
+// protects every row, and empowers every row, at issue and at redemption.
+func TestSuperAdminGrantOnASiblingRow(t *testing.T) {
+	s, a, b := newStack(t), seedTenant(t), seedTenant(t)
+	boss := member(t, a, authz.RoleAdmin)
+	bossTok := s.token(t, boss)
+
+	p := member(t, a, authz.RoleViewer)
+	grantSuperAdmin(t, sibling(t, p, b, authz.RoleViewer))
+	expect(t, "issue for a sibling-row super admin", s.issue(bossTok, p.id), http.StatusForbidden)
+
+	later := member(t, a, authz.RoleViewer)
+	laterB := sibling(t, later, b, authz.RoleViewer)
+	link := s.link(t, bossTok, later.id)
+	before := str(t, `SELECT password_hash FROM local_credentials WHERE user_id = $1`, later.id)
+	grantSuperAdmin(t, laterB)
+	expect(t, "redeem after a sibling-row grant", s.reset(link, newPass), http.StatusBadRequest)
+	if after := str(t, `SELECT password_hash FROM local_credentials WHERE user_id = $1`, later.id); after != before {
+		t.Error("the super admin's password changed")
+	}
+
+	root := member(t, a, authz.RoleAdmin)
+	grantSuperAdmin(t, sibling(t, root, b, authz.RoleViewer))
+	target := member(t, a, authz.RoleAdmin)
+	grantSuperAdmin(t, target)
+	rootTok := s.token(t, root)
+	expect(t, "redeem for a sibling-row super-admin issuer", s.reset(s.link(t, rootTok, target.id), newPass), http.StatusNoContent)
+}
+
+// A machine client's token is no person's sign-in: it can neither change a
+// password nor issue a link.
+func TestClientCredentialsTokenCannotTouchPasswords(t *testing.T) {
+	s, tenant := newStack(t), seedTenant(t)
+	p := member(t, tenant, authz.RoleViewer)
+	rr := s.form("/oauth/token", url.Values{
+		"grant_type":    {oauth.GrantTypeClientCredentials},
+		"client_id":     {s.clientID},
+		"client_secret": {s.clientSecret},
+	})
+	expect(t, "client_credentials", rr, http.StatusOK)
+	var out struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	expect(t, "change", s.change(out.AccessToken, oldPass, newPass), http.StatusForbidden)
+	expect(t, "issue", s.issue(out.AccessToken, p.id), http.StatusForbidden)
+}
+
+// Someone who belongs to two tenants signs in again after a reset in A and can
+// switch to B, but the A account holds none of B's roles (ADR 0030).
+func TestResetInOneTenantGivesNoRoleInAnother(t *testing.T) {
+	s, a, b := newStack(t), seedTenant(t), seedTenant(t)
+	boss := member(t, a, authz.RoleAdmin)
+	p := member(t, a, authz.RoleViewer)
+	inB := sibling(t, p, b, authz.RoleAdmin)
+
+	expect(t, "reset", s.reset(s.link(t, s.token(t, boss), p.id), newPass), http.StatusNoContent)
+	time.Sleep(1100 * time.Millisecond) // the cutoff's own second is refused
+	rr := s.do("", http.MethodPost, "/auth/local/login",
+		map[string]string{"tenant_id": a.String(), "email": p.email, "password": newPass})
+	expect(t, "login", rr, http.StatusOK)
+	var out struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	rr = s.exchange(out.Token, b)
+	expect(t, "switch to B", rr, http.StatusOK)
+	var switched struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &switched); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	expect(t, "admin of B's own row", s.do(s.token(t, inB), http.MethodGet, "/v1/admin/users", nil), http.StatusOK)
+	expect(t, "admin route in B after the switch", s.do(switched.AccessToken, http.MethodGet, "/v1/admin/users", nil), http.StatusForbidden)
+}
+
+// A later change never moves the cutoff back, whatever the writer's clock says.
+func TestCutoffIsNeverLowered(t *testing.T) {
+	s, tenant := newStack(t), seedTenant(t)
+	p := member(t, tenant, authz.RoleViewer)
+	exec(t, `INSERT INTO user_session_cutoffs (user_id, not_before) VALUES ($1, now() + interval '1 hour')`, p.id)
+	before := str(t, `SELECT not_before::text FROM user_session_cutoffs WHERE user_id = $1`, p.id)
+	if err := s.store.OperatorSet(context.Background(), tenant, p.email, newPass); err != nil {
+		t.Fatalf("OperatorSet: %v", err)
+	}
+	if after := str(t, `SELECT not_before::text FROM user_session_cutoffs WHERE user_id = $1`, p.id); after != before {
+		t.Errorf("not_before = %s, was %s", after, before)
 	}
 }

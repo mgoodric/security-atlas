@@ -751,7 +751,7 @@ func main() {
 		// #3225: local invite links are hashed with the same hasher.
 		srv.AttachInvites(invites.NewStore(pool, hasher))
 		// #3226: reset links too.
-		srv.AttachLocalPasswords(localpassword.NewStore(pool, hasher))
+		srv.AttachLocalPasswords(localpassword.NewStore(pool, hasher, superadmin.NewDBChecker(authPool)))
 		fmt.Fprintf(os.Stderr, "atlas: scim_credentials store wired (SCIM provisioning ready)\n")
 
 		// Slice 192: wire the BYPASSRLS authPool into the Server so

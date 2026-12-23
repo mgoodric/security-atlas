@@ -7,6 +7,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { MintedKeysWarning } from "@/components/admin/minted-keys-warning";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -53,9 +54,11 @@ export function PasswordResetDialog({
             <DialogDescription>
               Create a link for {email} to choose a new password. It works once,
               expires in 24 hours and replaces any earlier reset link. Using it
-              signs them out everywhere.
+              ends their signed-in sessions. Their API keys keep working: revoke
+              them if the account was compromised.
             </DialogDescription>
           </DialogHeader>
+          <MintedKeysWarning userId={userID} context="password-reset" />
           {issue.error ? (
             <Alert variant="destructive">
               <AlertDescription>{issue.error.message}</AlertDescription>
