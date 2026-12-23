@@ -1,4 +1,4 @@
--- Reverses 20261328000000_local_password_resets.sql (#3226).
+-- Reverses 20261329000000_local_password_resets.sql (#3226).
 --
 -- Password audit rows are audit evidence. They are not deleted here; archive
 -- and remove them deliberately first, or this refuses to apply.
@@ -13,7 +13,7 @@ BEGIN
         'local_password_reset_accept', 'local_password_reset_operator');
     IF n > 0 THEN
         RAISE EXCEPTION 'me_audit_log holds % local password audit row(s); refusing to delete audit evidence', n
-            USING HINT = 'Archive and remove those rows deliberately before reversing 20261328000000.';
+            USING HINT = 'Archive and remove those rows deliberately before reversing 20261329000000.';
     END IF;
 END
 $$;
