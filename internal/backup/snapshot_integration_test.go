@@ -147,7 +147,7 @@ func TestBackupPastItsTimeLimitFailsAndAlerts(t *testing.T) {
 		t.Fatalf("alerts = %q, want %q", alerts, want)
 	}
 	assertLatestRun(t, pool, "backup", "failed")
-	if left, _ := os.ReadDir(dir); len(left) != 0 {
+	if left := leftovers(dir); len(left) != 0 {
 		t.Fatalf("expired backup left files behind: %v", left)
 	}
 }
