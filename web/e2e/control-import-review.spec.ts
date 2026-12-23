@@ -191,7 +191,7 @@ function json(route: Route, status: number, body: unknown) {
 
 async function mockImport(
   page: Page,
-  opts: { clearStatus?: number } = {},
+  opts: { clearStatus?: number; skipReason?: string } = {},
 ): Promise<Captured> {
   const rows = freshRows();
   const captured: Captured = {
@@ -312,6 +312,22 @@ async function mockImport(
         answers: { row_id: string; scf_id: string }[];
       };
       captured.answers.push(...answers);
+      if (opts.skipReason) {
+        return json(route, 200, {
+          batch_id: BATCH_ID,
+          qualifying: clear.length,
+          approved_count: 0,
+          approved: [],
+          duplicates: [],
+          skipped: [
+            {
+              row_number: 2,
+              external_id: "ORG-AC-01",
+              reason: opts.skipReason,
+            },
+          ],
+        });
+      }
       const answered = clear.filter((r) =>
         answers.some((a) => a.row_id === r.id),
       );
@@ -491,6 +507,10 @@ test.describe("control import review (#1785)", () => {
     await expect(pickSecond).toBeFocused();
     expect(captured.approvals).toEqual([]);
     await pickSecond.click();
+    // Picking the open anchor again takes focus back to the question.
+    await pickSecond.focus();
+    await pickSecond.click();
+    await expect(question).toBeFocused();
     await review.getByTestId("anchor-fit-partial").check();
     await expect(review.getByTestId("anchor-fit-confirm")).toBeDisabled();
     await review.getByTestId("anchor-fit-note").fill("No quarterly cadence.");
@@ -556,7 +576,7 @@ test.describe("control import review (#1785)", () => {
     await expect(
       page
         .getByTestId("toast")
-        .filter({ hasText: "Approved 1 of 1 clear row" }),
+        .filter({ hasText: "Approved 1 of 1 answered row" }),
     ).toHaveCount(1);
 
     expect(captured.approvals).toEqual([
@@ -659,6 +679,29 @@ test.describe("control import review (#1785)", () => {
       "data-status",
       "pending",
     );
+  });
+  test("a skipped answer keeps the panel open with the reason", async ({
+    authedPage: page,
+  }) => {
+    const reason = "the top candidate is now IAC-17, not IAC-06";
+    await mockImport(page, { skipReason: reason });
+    await page.goto(`/controls/imports/${BATCH_ID}`);
+    await expect(page.getByTestId("control-import-row")).toHaveCount(4, {
+      timeout: 30_000,
+    });
+    await page.getByTestId("control-import-approve-clear").click();
+    const panel = page.getByTestId("control-import-clear-panel");
+    await panel.getByTestId("anchor-fit-exact").check();
+    await panel.getByTestId("control-import-clear-submit").click();
+    await expect(
+      panel.getByTestId("control-import-clear-skipped"),
+    ).toContainText(`ORG-AC-01: ${reason}`);
+    await expect(panel.getByTestId("anchor-fit-exact")).toBeChecked();
+    await expect(
+      page
+        .getByTestId("toast")
+        .filter({ hasText: "Approved 0 of 1 answered row; 1 skipped" }),
+    ).toHaveCount(1);
   });
   test("approve as not mapped yet sends the explicit choice (#3214)", async ({
     authedPage: page,

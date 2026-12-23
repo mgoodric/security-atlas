@@ -88,7 +88,7 @@ func TestExportApprovedControlsAsBundles(t *testing.T) {
 		body  map[string]any
 		scfID string
 	}{
-		{"ORG-AC-01", map[string]any{"candidate_rank": 1, "anchor_fit": "exact"}, cat.anchors["mfa"]},
+		{"ORG-AC-01", byRank1(rowByOrgID(t, b, "ORG-AC-01")), cat.anchors["mfa"]},
 		{"ORG-AC-02", map[string]any{"scf_id": cat.anchors["review"], "anchor_fit": "exact"}, cat.anchors["review"]},
 	}
 	decisions := map[string]controlimport.RowDecision{}

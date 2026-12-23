@@ -20,22 +20,28 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { bffControlFetch } from "@/lib/api/_shared";
 import {
   batchPath,
+  type ApproveClearResult,
   type ClearAnswer,
   fitLabel,
   isClearRow,
+  MAX_CLEAR_ANSWERS,
   type RowList,
   rowsQuery,
+  SUGGESTIONS_POLL_MS,
   topCandidates,
 } from "@/lib/api/control-imports";
 
 export function ClearRowsPanel({
   batchID,
   busy,
+  skipped,
   onSubmit,
   onCancel,
 }: {
   batchID: string;
   busy: boolean;
+  // The rows the last submit left unapproved, with the platform's reason.
+  skipped: NonNullable<ApproveClearResult["skipped"]>;
   onSubmit: (answers: ClearAnswer[]) => void;
   onCancel: () => void;
 }) {
@@ -47,7 +53,12 @@ export function ClearRowsPanel({
       bffControlFetch<RowList>(
         `${batchPath(batchID)}/rows${rowsQuery(filter)}`,
       ),
+    refetchInterval: (q) =>
+      q.state.data?.suggestions_status === "pending"
+        ? SUGGESTIONS_POLL_MS
+        : false,
   });
+  const preparing = rowsQ.data?.suggestions_status === "pending";
   // Keyed by row and anchor, so an answer never moves to a candidate that
   // replaced the one it was given about.
   const [drafts, setDrafts] = useState<Record<string, AnchorFitDraft>>({});
@@ -86,7 +97,13 @@ export function ClearRowsPanel({
       data-testid="control-import-clear-panel"
       onSubmit={(e) => {
         e.preventDefault();
-        if (answers.length > 0 && unfinished === 0) onSubmit(answers);
+        if (
+          answers.length > 0 &&
+          answers.length <= MAX_CLEAR_ANSWERS &&
+          unfinished === 0
+        ) {
+          onSubmit(answers);
+        }
       }}
     >
       <p className="text-sm">
@@ -105,7 +122,9 @@ export function ClearRowsPanel({
           className="text-sm text-muted-foreground"
           data-testid="control-import-clear-empty"
         >
-          No pending row is clear. Approve rows one at a time.
+          {preparing
+            ? "Suggestions are still being prepared."
+            : "No pending row is clear. Approve rows one at a time."}
         </p>
       ) : (
         <ul className="max-h-[32rem] space-y-2 overflow-y-auto">
@@ -151,11 +170,30 @@ export function ClearRowsPanel({
           ))}
         </ul>
       )}
+      {skipped.length > 0 ? (
+        <Alert variant="destructive" data-testid="control-import-clear-skipped">
+          <AlertDescription>
+            <p>Not approved:</p>
+            <ul>
+              {skipped.map((s) => (
+                <li key={`${s.row_number} ${s.external_id}`}>
+                  {s.external_id || `Row ${s.row_number}`}: {s.reason}
+                </li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="submit"
           size="sm"
-          disabled={busy || answers.length === 0 || unfinished > 0}
+          disabled={
+            busy ||
+            answers.length === 0 ||
+            answers.length > MAX_CLEAR_ANSWERS ||
+            unfinished > 0
+          }
           data-testid="control-import-clear-submit"
         >
           Approve {answers.length} answered{" "}
@@ -164,6 +202,11 @@ export function ClearRowsPanel({
         <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
+        {answers.length > MAX_CLEAR_ANSWERS ? (
+          <span className="text-xs text-muted-foreground">
+            At most {MAX_CLEAR_ANSWERS} rows at once. Leave some pending.
+          </span>
+        ) : null}
         {unfinished > 0 ? (
           <span className="text-xs text-muted-foreground">
             A partial fit needs what the anchor misses.

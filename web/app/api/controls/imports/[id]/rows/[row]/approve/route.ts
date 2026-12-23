@@ -1,6 +1,7 @@
 // #1785 — BFF for POST /v1/controls/imports/{id}/rows/{row}/approve.
 //
 // Body: {"candidate_rank": n}, {"scf_id": "IAC-06"} or {"not_mapped": true};
+// expected_scf_id goes with candidate_rank;
 // with an anchor, anchor_fit and for a partial fit anchor_fit_note; optionally
 // implementation_type and applicability_expr. Only those
 // fields are forwarded. The platform resolves the caller to the approving person and
@@ -14,6 +15,7 @@ import { pickBody, readJSONObject } from "@/lib/api/control-imports-bff";
 
 const FIELDS = [
   "candidate_rank",
+  "expected_scf_id",
   "scf_id",
   "not_mapped",
   "anchor_fit",

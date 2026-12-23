@@ -172,18 +172,21 @@ describe("approveClearMessage", () => {
     skipped: null,
   };
   it("reports approved, duplicates and skips", () => {
-    expect(approveClearMessage(base)).toBe(
-      "Approved 2 of 3 clear rows; 1 marked duplicate",
+    expect(approveClearMessage(base, 3)).toBe(
+      "Approved 2 of 3 answered rows; 1 marked duplicate",
     );
     expect(
-      approveClearMessage({
-        ...base,
-        qualifying: 1,
-        approved_count: 0,
-        duplicates: null,
-        skipped: [{ row_number: 2, external_id: "X", reason: "decided" }],
-      }),
-    ).toBe("Approved 0 of 1 clear row; 1 skipped");
+      approveClearMessage(
+        {
+          ...base,
+          qualifying: 4,
+          approved_count: 0,
+          duplicates: null,
+          skipped: [{ row_number: 2, external_id: "X", reason: "decided" }],
+        },
+        1,
+      ),
+    ).toBe("Approved 0 of 1 answered row; 1 skipped");
   });
 });
 

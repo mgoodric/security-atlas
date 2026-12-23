@@ -610,6 +610,9 @@ var requestBodies = map[string]string{
                 candidate_rank:
                   type: integer
                   minimum: 1
+                expected_scf_id:
+                  type: string
+                  description: The SCF code the candidate at candidate_rank showed. Required with it; a mismatch is a 409.
                 scf_id:
                   type: string
                 not_mapped:
@@ -643,7 +646,7 @@ var requestBodies = map[string]string{
                 answers:
                   type: array
                   minItems: 1
-                  maxItems: 5000
+                  maxItems: 1000
                   items:
                     type: object
                     required: [row_id, scf_id, anchor_fit]

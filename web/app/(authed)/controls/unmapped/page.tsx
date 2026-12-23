@@ -260,6 +260,8 @@ function Choices({
   const [note, setNote] = useState("");
   // The anchor picked and not yet confirmed.
   const [picked, setPicked] = useState("");
+  // Counts picks, so picking the open anchor again moves focus to it too.
+  const [picks, setPicks] = useState(0);
   // The button that picked, to hand focus back to on cancel.
   const pickedFrom = useRef<HTMLButtonElement | null>(null);
 
@@ -305,6 +307,7 @@ function Choices({
           choose.reset();
           pickedFrom.current = e.currentTarget;
           setPicked(scfID);
+          setPicks((n) => n + 1);
         }}
         data-testid="unmapped-pick"
       >
@@ -428,6 +431,7 @@ function Choices({
         <AnchorFitQuestion
           key={picked}
           scfID={picked}
+          focusKey={picks}
           busy={choose.isPending}
           onCancel={() => {
             setPicked("");

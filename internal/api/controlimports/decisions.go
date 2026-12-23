@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -23,9 +24,10 @@ import (
 // maxDecisionBody bounds an approve or reject body.
 const maxDecisionBody = 16 * 1024
 
-// maxApproveClearBody bounds an approve-clear body: one answer per row, some
-// with a note.
-const maxApproveClearBody = 8 << 20
+// maxApproveClearBody bounds an approve-clear body. It holds
+// controlimport.MaxClearAnswers answers, each with a 2,000-character note
+// escaped at six bytes a character.
+const maxApproveClearBody = 16 << 20
 
 // WithDecisions serves approve and reject of staged rows (#1782).
 func (h *Handler) WithDecisions(d controlimport.DecisionStore) *Handler {
@@ -35,6 +37,7 @@ func (h *Handler) WithDecisions(d controlimport.DecisionStore) *Handler {
 
 type approveBody struct {
 	CandidateRank      int            `json:"candidate_rank"`
+	ExpectedSCFID      string         `json:"expected_scf_id"`
 	SCFID              string         `json:"scf_id"`
 	NotMapped          bool           `json:"not_mapped"`
 	AnchorFit          string         `json:"anchor_fit"`
@@ -79,6 +82,7 @@ func (h *Handler) Approve(w http.ResponseWriter, r *http.Request) {
 		RowID:              chi.URLParam(r, "row"),
 		Approver:           approver,
 		CandidateRank:      body.CandidateRank,
+		ExpectedSCFID:      body.ExpectedSCFID,
 		SCFID:              body.SCFID,
 		NotMapped:          body.NotMapped,
 		AnchorFit:          body.AnchorFit,
@@ -150,9 +154,15 @@ func decodeDecision(w http.ResponseWriter, r *http.Request, dst any) bool {
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
-	dec := json.NewDecoder(io.LimitReader(r.Body, limit))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil && !errors.Is(err, io.EOF) {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			httpresp.WriteError(w, http.StatusRequestEntityTooLarge,
+				fmt.Sprintf("the request body exceeds %d bytes; send fewer answers or shorter notes", limit))
+			return false
+		}
 		httpresp.WriteError(w, http.StatusBadRequest, "body must be a JSON object: "+err.Error())
 		return false
 	}
@@ -167,6 +177,7 @@ func writeDecisionError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, controlimport.ErrRowDecided),
 		errors.Is(err, controlimport.ErrBundleIDTaken),
 		errors.Is(err, controlimport.ErrNoBatchRelease),
+		errors.Is(err, controlimport.ErrCandidateChanged),
 		errors.Is(err, controlimport.ErrApproveClearRunning):
 		httpresp.WriteError(w, http.StatusConflict, msg)
 	case errors.Is(err, controlimport.ErrApproverRequired):

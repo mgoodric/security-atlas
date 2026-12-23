@@ -83,6 +83,7 @@ export function AnchorFitFields({
 export function AnchorFitQuestion({
   scfID,
   confirmLabel = `Map to ${scfID}`,
+  focusKey,
   busy = false,
   onConfirm,
   onCancel,
@@ -90,6 +91,8 @@ export function AnchorFitQuestion({
 }: {
   scfID: string;
   confirmLabel?: string;
+  // Change it to move focus to the question again.
+  focusKey?: number;
   busy?: boolean;
   onConfirm: (answer: AnchorFitAnswer) => void;
   onCancel: () => void;
@@ -101,7 +104,7 @@ export function AnchorFitQuestion({
   const ref = useRef<HTMLFormElement>(null);
   useEffect(() => {
     ref.current?.focus();
-  }, []);
+  }, [focusKey]);
 
   return (
     <form

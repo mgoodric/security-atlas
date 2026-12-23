@@ -213,13 +213,23 @@ export function rowsQuery(f: RowFilter): string {
   return s ? `?${s}` : "";
 }
 
-/** approveClearMessage summarises a bulk approve-clear for a toast. */
-export function approveClearMessage(r: ApproveClearResult): string {
+// Suggestions are computed after staging; poll while they are pending.
+export const SUGGESTIONS_POLL_MS = 3000;
+
+/** The most answers the platform takes in one approve-clear. */
+export const MAX_CLEAR_ANSWERS = 1000;
+
+/** approveClearMessage summarises a bulk approve-clear for a toast. It counts
+ *  against the rows the person answered, not every clear row. */
+export function approveClearMessage(
+  r: ApproveClearResult,
+  answered: number,
+): string {
   const dup = r.duplicates?.length ?? 0;
   const skipped = r.skipped?.length ?? 0;
   const parts = [
-    `Approved ${r.approved_count} of ${r.qualifying} clear ${
-      r.qualifying === 1 ? "row" : "rows"
+    `Approved ${r.approved_count} of ${answered} answered ${
+      answered === 1 ? "row" : "rows"
     }`,
   ];
   if (dup > 0) parts.push(`${dup} marked duplicate`);

@@ -217,7 +217,7 @@ func TestApproveClearMatchesSingleApproval(t *testing.T) {
 
 	for _, orgID := range []string{"CLR-01", "CLR-02"} {
 		status, raw := doPost(t, single.testEnv, single.bearer, decisionPath(sb.ID, rowByOrgID(t, sb, orgID).ID, "approve"),
-			map[string]any{"candidate_rank": 1, "anchor_fit": "exact"})
+			byRank1(rowByOrgID(t, sb, orgID)))
 		if status != http.StatusOK {
 			t.Fatalf("single approve %s = %d; body=%s", orgID, status, raw)
 		}
@@ -324,7 +324,7 @@ func TestApproveClearRefusedWhileAnotherRuns(t *testing.T) {
 
 	// A single approval is not held up by a running approve-clear.
 	status, raw = doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, rowByOrgID(t, b, "CLR-01").ID, "approve"),
-		map[string]any{"candidate_rank": 1, "anchor_fit": "exact"})
+		byRank1(rowByOrgID(t, b, "CLR-01")))
 	if status != http.StatusOK {
 		t.Fatalf("single approve while batch locked = %d %s", status, raw)
 	}
@@ -369,7 +369,7 @@ func TestApproveClearConcurrentWithSingleApproveAndItself(t *testing.T) {
 		defer wg.Done()
 		<-start
 		single.status, single.raw = doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, clr02, "approve"),
-			map[string]any{"candidate_rank": 1, "anchor_fit": "exact"})
+			byRank1(rowByOrgID(t, b, "CLR-02")))
 	}()
 	close(start)
 	wg.Wait()

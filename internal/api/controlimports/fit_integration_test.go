@@ -91,7 +91,7 @@ func TestImportApprovalNeedsAStatedFit(t *testing.T) {
 
 	// The control and its bundle record what was said; exact is written out.
 	status, raw = doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, clr01.ID, "approve"),
-		map[string]any{"candidate_rank": 1, "anchor_fit": "exact"})
+		byRank1(clr01))
 	if status != http.StatusOK {
 		t.Fatalf("approve = %d %s", status, raw)
 	}
@@ -163,5 +163,47 @@ func TestSettleHoldsTheSCFReleaseUntilTheWrite(t *testing.T) {
 	}
 	if status := <-done; status != http.StatusOK {
 		t.Errorf("map = %d, want 200", status)
+	}
+}
+
+// Review round 1 on #3386: a rank that no longer names the code shown, row ids
+// in other forms uuid.Parse takes, and an oversized body.
+func TestImportApprovalRefusesWhatWasNotShown(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	cat := seedCatalog(t, admin)
+	tenant := freshTenant(t, admin)
+	env := decisionServer(t, app, tenant)
+	b := stageClear(t, env.testEnv, cat.framework)
+	clr01, clr02 := rowByOrgID(t, b, "CLR-01"), rowByOrgID(t, b, "CLR-02")
+
+	body := byRank1(clr01)
+	body["expected_scf_id"] = "NOPE-99"
+	status, raw := doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, clr01.ID, "approve"), body)
+	if status != http.StatusConflict || !strings.Contains(string(raw), "not NOPE-99") {
+		t.Fatalf("approve of a changed candidate = %d %s, want 409", status, raw)
+	}
+
+	clearPath := "/v1/controls/imports/" + b.ID + "/approve-clear"
+	answer := func(rowID string, row controlimport.BatchControl) controlimport.ClearAnswer {
+		return controlimport.ClearAnswer{RowID: rowID, SCFID: row.Candidates[0].SCFID, AnchorFit: "exact"}
+	}
+	status, raw = doPost(t, env.testEnv, env.bearer, clearPath, map[string]any{"answers": []controlimport.ClearAnswer{
+		answer(clr01.ID, clr01), answer("urn:uuid:"+clr01.ID, clr01),
+	}})
+	if status != http.StatusBadRequest {
+		t.Fatalf("one row answered twice in two forms = %d %s, want 400", status, raw)
+	}
+	status, raw = doPost(t, env.testEnv, env.bearer, clearPath, map[string]any{"answers": []controlimport.ClearAnswer{
+		answer("urn:uuid:"+clr01.ID, clr01), answer(strings.ReplaceAll(clr02.ID, "-", ""), clr02),
+	}})
+	if status != http.StatusOK || decodeClear(t, raw).ApprovedCount != 2 {
+		t.Fatalf("approve-clear with other uuid forms = %d %s, want 2 approved", status, raw)
+	}
+
+	status, raw = doPost(t, env.testEnv, env.bearer, clearPath,
+		map[string]any{"padding": strings.Repeat("x", 16<<20)})
+	if status != http.StatusRequestEntityTooLarge || !strings.Contains(string(raw), "fewer answers") {
+		t.Fatalf("oversized body = %d %.200s, want 413", status, raw)
 	}
 }

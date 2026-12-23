@@ -45,7 +45,7 @@ func TestControlsImportApproveClear(t *testing.T) {
 		t.Errorf("answers = %v, want %v", answers, want)
 	}
 	for _, want := range []string{
-		"approved 2 of 4 clear rows (1 duplicate, 1 skipped)",
+		"approved 2 of 2 answered rows (1 duplicate, 1 skipped)",
 		"row 2  ORG-AC-01  approved  IAC-06 -> control ctl-1",
 		"row 3  ORG-AC-02  approved  IAC-17 -> control ctl-2",
 		"row 5  ORG-AC-04  duplicate of control ctl-0",

@@ -66,11 +66,9 @@ import {
   rowPath,
   rowsQuery,
   sourceLabel,
+  SUGGESTIONS_POLL_MS,
   topCandidates,
 } from "@/lib/api/control-imports";
-
-// Suggestions are computed after staging; poll while they are pending.
-const SUGGESTIONS_POLL_MS = 3000;
 
 function statusVariant(status: string) {
   switch (status) {
@@ -131,9 +129,10 @@ export default function ControlImportReviewPage({
       postJSON<ApproveClearResult>(`${batchPath(id)}/approve-clear`, {
         answers,
       }),
-    onSuccess: (r) => {
-      toast(approveClearMessage(r));
-      setAnsweringClear(false);
+    onSuccess: (r, answers) => {
+      toast(approveClearMessage(r, answers.length));
+      // With rows skipped the panel stays, to show why and keep the rest.
+      if ((r.skipped?.length ?? 0) === 0) setAnsweringClear(false);
     },
     onError: (err) => {
       // A concurrent approve-clear of this batch is a 409: not an error in
@@ -250,6 +249,7 @@ export default function ControlImportReviewPage({
         <ClearRowsPanel
           batchID={id}
           busy={clearM.isPending}
+          skipped={clearM.data?.skipped ?? []}
           onCancel={() => {
             setAnsweringClear(false);
             clearRef.current?.focus();
@@ -399,6 +399,8 @@ function ImportRow({
   const [query, setQuery] = useState("");
   // The anchor picked and not yet confirmed, and the button that picked it.
   const [picked, setPicked] = useState("");
+  // Counts picks, so picking the open anchor again moves focus to it too.
+  const [picks, setPicks] = useState(0);
   const pickedFrom = useRef<HTMLElement | null>(null);
   const [rejecting, setRejecting] = useState(false);
   const rejectRef = useRef<HTMLButtonElement>(null);
@@ -451,10 +453,13 @@ function ImportRow({
   const candidates = topCandidates(row);
   const tested = row.tested_under ?? [];
 
-  function pick(scfID: string) {
+  // from is the button clicked: Safari does not focus it, so
+  // document.activeElement would not name it.
+  function pick(scfID: string, from: HTMLElement) {
     approveM.reset();
-    pickedFrom.current = document.activeElement as HTMLElement | null;
+    pickedFrom.current = from;
     setPicked(scfID);
+    setPicks((n) => n + 1);
   }
 
   return (
@@ -514,7 +519,7 @@ function ImportRow({
                   key={c.rank}
                   candidate={c}
                   disabled={blocked}
-                  onApprove={() => pick(c.scf_id)}
+                  onApprove={(from) => pick(c.scf_id, from)}
                 />
               ))}
             </ol>
@@ -613,6 +618,7 @@ function ImportRow({
             <AnchorFitQuestion
               key={picked}
               scfID={picked}
+              focusKey={picks}
               confirmLabel={`Confirm approval with ${picked}`}
               busy={blocked}
               onCancel={() => {
@@ -679,7 +685,7 @@ function CandidateItem({
 }: {
   candidate: Candidate;
   disabled: boolean;
-  onApprove: () => void;
+  onApprove: (from: HTMLElement) => void;
 }) {
   const fit = fitLabel(c);
   return (
@@ -710,7 +716,7 @@ function CandidateItem({
       <Button
         size="sm"
         disabled={disabled}
-        onClick={onApprove}
+        onClick={(e) => onApprove(e.currentTarget)}
         data-testid="control-import-approve-candidate"
       >
         Approve with {c.scf_id}

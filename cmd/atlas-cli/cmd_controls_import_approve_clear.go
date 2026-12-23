@@ -32,7 +32,9 @@ func newControlsImportApproveClearCmd() *cobra.Command {
 			"--partial ROW:SCF_ID=NOTE with what the anchor misses. SCF_ID is the row's top candidate " +
 			"as `controls import show` lists it; if it has changed since, the row is skipped. ROW is " +
 			"the row's ID or sheet row number. Both flags repeat. There is no flag that answers every " +
-			"row: a row you do not answer stays pending. The credential must belong to a person.",
+			"row: a row you do not answer stays pending. The credential must belong to a person. " +
+			"From the release that includes #3329 (3.0.0), approving needs a web sign-in, and this " +
+			"command is refused with an API key or CLI token.",
 		Args: cobra.ExactArgs(1),
 		PreRunE: func(_ *cobra.Command, _ []string) error {
 			if len(exact)+len(partial) == 0 {
@@ -77,12 +79,16 @@ func parseClearAnswers(exact, partial []string) ([]controlimport.ClearAnswer, er
 }
 
 func approveClearImport(out io.Writer, batch string, answers []controlimport.ClearAnswer, jsonOutput bool) error {
+	rows := make([]string, len(answers))
+	for i, a := range answers {
+		rows[i] = a.RowID
+	}
+	ids, err := resolveImportRowIDs(batch, rows)
+	if err != nil {
+		return err
+	}
 	for i := range answers {
-		id, err := resolveImportRowID(batch, answers[i].RowID)
-		if err != nil {
-			return err
-		}
-		answers[i].RowID = id
+		answers[i].RowID = ids[i]
 	}
 	payload, err := json.Marshal(map[string]any{"answers": answers})
 	if err != nil {
@@ -104,8 +110,8 @@ func approveClearImport(out io.Writer, batch string, answers []controlimport.Cle
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return fmt.Errorf("decode response: %w", err)
 	}
-	_, _ = fmt.Fprintf(out, "approved %d of %d clear rows (%d duplicate, %d skipped)\n",
-		res.ApprovedCount, res.Qualifying, len(res.Duplicates), len(res.Skipped))
+	_, _ = fmt.Fprintf(out, "approved %d of %d answered rows (%d duplicate, %d skipped)\n",
+		res.ApprovedCount, len(answers), len(res.Duplicates), len(res.Skipped))
 	for _, d := range res.Approved {
 		_, _ = fmt.Fprintf(out, "  row %d  %s  approved  %s -> control %s\n",
 			d.RowNumber, printable(d.ExternalID), printable(d.SCFID), printable(d.ControlID))

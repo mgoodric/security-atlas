@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -39,6 +40,10 @@ const BulkAuditReason = "approve-clear"
 // row is locked.
 const pgLockNotAvailable = "55P03"
 
+// MaxClearAnswers caps the answers of one approve-clear. A body of that many,
+// each with a full note, fits the API's size limit.
+const MaxClearAnswers = 1000
+
 // ApproveClearInput approves the answered clear rows of one batch.
 type ApproveClearInput struct {
 	BatchID string
@@ -56,20 +61,24 @@ type ClearAnswer struct {
 	AnchorFitNote string `json:"anchor_fit_note,omitempty"`
 }
 
-// validate refuses the whole request before anything is approved.
+// validate refuses the whole request before anything is approved, and writes
+// each row_id in its canonical form (uuid.Parse also takes urn:, braced and
+// unhyphenated forms).
 func (in ApproveClearInput) validate() error {
 	if len(in.Answers) == 0 {
 		return fmt.Errorf("%w: answers is required: for each row to approve, its row_id, the scf_id shown and anchor_fit (exact, or partial with anchor_fit_note)", ErrInvalidApproval)
 	}
-	if len(in.Answers) > MaxRows {
-		return fmt.Errorf("%w: at most %d answers", ErrInvalidApproval, MaxRows)
+	if len(in.Answers) > MaxClearAnswers {
+		return fmt.Errorf("%w: at most %d answers in one request; send the rest in another", ErrInvalidApproval, MaxClearAnswers)
 	}
 	seen := make(map[string]bool, len(in.Answers))
-	for _, a := range in.Answers {
-		if _, err := uuid.Parse(a.RowID); err != nil || strings.TrimSpace(a.SCFID) == "" {
+	for i, a := range in.Answers {
+		parsed, err := uuid.Parse(a.RowID)
+		if err != nil || strings.TrimSpace(a.SCFID) == "" {
 			return fmt.Errorf("%w: every answer needs a row_id and the scf_id shown", ErrInvalidApproval)
 		}
-		id := strings.ToLower(a.RowID)
+		id := parsed.String()
+		in.Answers[i].RowID = id
 		if seen[id] {
 			return fmt.Errorf("%w: row %s is answered twice", ErrInvalidApproval, a.RowID)
 		}
@@ -125,6 +134,7 @@ func (s *Store) ApproveClear(ctx context.Context, in ApproveClearInput) (Approve
 	if _, err := uuid.Parse(in.BatchID); err != nil {
 		return ApproveClearResult{}, ErrBatchNotFound
 	}
+	in.Answers = slices.Clone(in.Answers)
 	if err := in.validate(); err != nil {
 		return ApproveClearResult{}, err
 	}
@@ -162,7 +172,7 @@ func (s *Store) ApproveClear(ctx context.Context, in ApproveClearInput) (Approve
 		// It never touches the batch row, so the lock held here cannot
 		// block it.
 		for _, a := range in.Answers {
-			rowID := strings.ToLower(a.RowID)
+			rowID := a.RowID
 			r, ok := qualifying[rowID]
 			if !ok {
 				skip, err := notClearSkip(ctx, tx, in.BatchID, rowID)

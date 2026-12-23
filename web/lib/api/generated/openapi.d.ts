@@ -10087,6 +10087,8 @@ export interface operations {
             content: {
                 "application/json": {
                     candidate_rank?: number;
+                    /** @description The SCF code the candidate at candidate_rank showed. Required with it; a mismatch is a 409. */
+                    expected_scf_id?: string;
                     scf_id?: string;
                     not_mapped?: boolean;
                     /**
