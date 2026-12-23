@@ -30,7 +30,7 @@ import {
   AdminCredentialIssueResponse,
   AdminCredentialListResponse,
 } from "@/lib/api/admin";
-import { revokeKey, rotateKey } from "@/lib/api/key-actions";
+import { keyName, revokeKey, rotateKey } from "@/lib/api/key-actions";
 
 import {
   calendarRotateReason,
@@ -105,9 +105,9 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
   // #3391: "always", so an offline browser fails with a message instead of
   // holding the request and sending it on reconnect.
   const revokeMut = useMutation({
-    mutationFn: revokeKey,
+    mutationFn: (key: AdminCredential) => revokeKey(key.id),
     networkMode: "always",
-    onSuccess: () => {
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ["settings-creds"] });
     },
   });
@@ -121,6 +121,10 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
     mutationFn: (args: { id: string; predecessor_last4: string }) =>
       rotateKey(args.id),
     networkMode: "always",
+    // After a failure too: the action may have happened.
+    onError: () => {
+      qc.invalidateQueries({ queryKey: ["settings-creds"] });
+    },
     onSuccess: (out, args) => {
       dispatch({
         kind: "ROTATED",
@@ -133,6 +137,12 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
       qc.invalidateQueries({ queryKey: ["settings-creds"] });
     },
   });
+
+  // A failed revoke's alert goes when another action starts. Only a failed
+  // mutation is reset: resetting one in flight would drop its outcome.
+  function clearRevokeAlert() {
+    if (revokeMut.isError) revokeMut.reset();
+  }
 
   // Slice 163: derive the predecessor -> successor link map from the
   // list. The slice 062 wire shape carries `rotated_from` on the
@@ -193,7 +203,10 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
           </div>
           <Button
             size="sm"
-            onClick={() => setIssueOpen(true)}
+            onClick={() => {
+              clearRevokeAlert();
+              setIssueOpen(true);
+            }}
             data-testid="settings-token-issue-button"
           >
             Issue token
@@ -224,7 +237,10 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
           <IssueTokenForm
             submitting={issueMut.isPending}
             onCancel={() => setIssueOpen(false)}
-            onSubmit={(body) => issueMut.mutate(body)}
+            onSubmit={(body) => {
+              clearRevokeAlert();
+              issueMut.mutate(body);
+            }}
           />
         ) : null}
 
@@ -232,9 +248,11 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
             failed revoke surfaces here. */}
         {revokeMut.error ? (
           <Alert variant="destructive" aria-live="polite">
-            <AlertTitle>Revoke failed</AlertTitle>
+            <AlertTitle>
+              Revoke failed for the token ending {keyName(revokeMut.variables)}
+            </AlertTitle>
             <AlertDescription data-testid="settings-token-revoke-error">
-              {(revokeMut.error as Error).message}
+              {revokeMut.error.message}
             </AlertDescription>
           </Alert>
         ) : null}
@@ -244,7 +262,7 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
             className="h-32 w-full"
             data-testid="settings-tokens-loading"
           />
-        ) : list.error ? (
+        ) : list.error && !list.data ? (
           <Alert variant="destructive">
             <AlertTitle>Could not load tokens</AlertTitle>
             <AlertDescription>{(list.error as Error).message}</AlertDescription>
@@ -319,11 +337,12 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
                             id: "rotate",
                             label: "Rotate",
                             disabledReason:
-                              rotatedRotateReason(c.retires_at) ??
+                              rotatedRotateReason(c.retires_at, c.expires_at) ??
                               calendarRotateReason(c.allowed_kinds),
                             onSelect: () => {
                               // Drop an earlier token's refusal.
                               rotateMut.reset();
+                              clearRevokeAlert();
                               setRotateConfirm(c);
                             },
                             "data-testid": "settings-token-rotate-button",
@@ -332,9 +351,12 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
                             id: "revoke",
                             label: "Revoke",
                             destructive: true,
+                            disabledReason: revokeMut.isPending
+                              ? "A revocation is already running."
+                              : undefined,
                             confirmPrompt: `Revoke the token ending ${c.last4}? Revocation is immediate: the CLI or connector using it fails on its next call.`,
                             confirmLabel: "Revoke now",
-                            onSelect: () => revokeMut.mutate(c.id),
+                            onSelect: () => revokeMut.mutate(c),
                             "data-testid": "settings-token-revoke-button",
                           },
                         ]}

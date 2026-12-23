@@ -61,14 +61,17 @@ export function calendarRotateReason(
 
 /** #3391: why Rotate is unavailable for a rotated-out key, or undefined when
  *  `retiresAt` is unset. The platform refuses to rotate such a key, both
- *  during its grace period and after it.
+ *  during its grace period and after it. The key stops at the end of that
+ *  period or at its own expiry, whichever comes first.
  */
 export function rotatedRotateReason(
   retiresAt: string | null | undefined,
+  expiresAt: string | null | undefined,
   now: Date = new Date(),
 ): string | undefined {
   if (!retiresAt) return undefined;
-  const at = new Date(retiresAt);
+  let at = new Date(retiresAt);
+  if (expiresAt && new Date(expiresAt) < at) at = new Date(expiresAt);
   const when = `${at.toISOString().slice(0, 16).replace("T", " ")} UTC`;
   return at > now
     ? `This key was already rotated. It works until ${when}.`

@@ -231,8 +231,6 @@ func TestRotateGivesSuccessor(t *testing.T) {
 	}
 }
 
-// #2384: a label given at mint is trimmed, stored, listed back and kept by
-// the rotate successor; a key minted without one lists none.
 // #3391: the list marks a rotated-out key, so the UI can withhold Rotate from
 // it even when its successor is no longer listed.
 func TestList_RetiresAtOnRotatedKeyOnly(t *testing.T) {
@@ -270,6 +268,8 @@ func TestList_RetiresAtOnRotatedKeyOnly(t *testing.T) {
 	}
 }
 
+// #2384: a label given at mint is trimmed, stored, listed back and kept by
+// the rotate successor; a key minted without one lists none.
 func TestIssue_LabelListsAndSurvivesRotate(t *testing.T) {
 	tenantID := uuid.New()
 	_, _, handler := newHandler(t, tenantID)

@@ -64,7 +64,7 @@ import {
   AdminCredentialIssueResponse,
   AdminCredentialListResponse,
 } from "@/lib/api/admin";
-import { revokeKey, rotateKey } from "@/lib/api/key-actions";
+import { keyName, revokeKey, rotateKey } from "@/lib/api/key-actions";
 import { PageShell } from "@/components/shell/page-shell";
 import { Term } from "@/components/help/term";
 
@@ -87,7 +87,7 @@ async function issueCred(
   return (await res.json()) as AdminCredentialIssueResponse;
 }
 
-type KeyRef = { id: string; last4: string };
+type KeyRef = { id: string; last4: string; label?: string | null };
 
 type FreshSecret =
   | { kind: "none" }
@@ -149,6 +149,10 @@ export default function APIKeysPage() {
   const rotateMut = useMutation({
     mutationFn: (key: KeyRef) => rotateKey(key.id),
     networkMode: "always",
+    // After a failure too: the action may have happened.
+    onError: () => {
+      qc.invalidateQueries({ queryKey: ["admin-creds"] });
+    },
     onSuccess: (out) => {
       setFreshSecret({
         kind: "rotated",
@@ -163,7 +167,7 @@ export default function APIKeysPage() {
   const revokeMut = useMutation({
     mutationFn: (key: KeyRef) => revokeKey(key.id),
     networkMode: "always",
-    onSuccess: () => {
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ["admin-creds"] });
     },
   });
@@ -213,7 +217,7 @@ export default function APIKeysPage() {
           {rotateMut.error ? (
             <Alert variant="destructive" aria-live="polite">
               <AlertTitle>
-                Rotate failed for the key ending {rotateMut.variables.last4}
+                Rotate failed for the key ending {keyName(rotateMut.variables)}
               </AlertTitle>
               <AlertDescription data-testid="cred-rotate-error">
                 {rotateMut.error.message}
@@ -223,7 +227,7 @@ export default function APIKeysPage() {
           {revokeMut.error ? (
             <Alert variant="destructive" aria-live="polite">
               <AlertTitle>
-                Revoke failed for the key ending {revokeMut.variables.last4}
+                Revoke failed for the key ending {keyName(revokeMut.variables)}
               </AlertTitle>
               <AlertDescription data-testid="cred-revoke-error">
                 {revokeMut.error.message}
@@ -232,7 +236,7 @@ export default function APIKeysPage() {
           ) : null}
           {list.isLoading ? (
             <ListSkeleton />
-          ) : list.error ? (
+          ) : list.error && !list.data ? (
             <Alert variant="destructive">
               <AlertTitle>Could not load credentials</AlertTitle>
               <AlertDescription>
@@ -309,7 +313,7 @@ export default function APIKeysPage() {
                             id: "rotate",
                             label: "Rotate",
                             disabledReason:
-                              rotatedRotateReason(c.retires_at) ??
+                              rotatedRotateReason(c.retires_at, c.expires_at) ??
                               calendarRotateReason(c.allowed_kinds) ??
                               (!platform && (c.is_admin || c.is_approver)
                                 ? PLATFORM_KEY_REASON
@@ -318,7 +322,7 @@ export default function APIKeysPage() {
                                   : undefined),
                             onSelect: () => {
                               clearKeyAlerts();
-                              rotateMut.mutate({ id: c.id, last4: c.last4 });
+                              rotateMut.mutate(c);
                             },
                             "data-testid": `cred-rotate-${c.id}`,
                           },
@@ -329,7 +333,9 @@ export default function APIKeysPage() {
                             disabledReason:
                               !platform && (c.is_admin || c.is_approver)
                                 ? PLATFORM_KEY_REASON
-                                : undefined,
+                                : revokeMut.isPending
+                                  ? "A revocation is already running."
+                                  : undefined,
                             confirmPrompt: `Revoke the credential ending ${
                               c.last4
                             }? Revocation is immediate: any connector using this bearer fails on its next push. Last used: ${
@@ -338,7 +344,7 @@ export default function APIKeysPage() {
                             confirmLabel: "Revoke now",
                             onSelect: () => {
                               clearKeyAlerts();
-                              revokeMut.mutate({ id: c.id, last4: c.last4 });
+                              revokeMut.mutate(c);
                             },
                             "data-testid": `cred-revoke-${c.id}`,
                           },

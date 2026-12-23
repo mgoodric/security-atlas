@@ -254,8 +254,9 @@ type ListItem struct {
 	// Purpose is why the key exists when it is not an ordinary key
 	// (#2849): "policy-sync" or "bootstrap-recovery". Absent otherwise.
 	Purpose string `json:"purpose,omitempty"`
-	// RetiresAt is set on a rotated-out key: when it stops, or stopped,
-	// working. Such a key cannot be rotated again (#3391).
+	// RetiresAt is set on a rotated-out key: the end of its grace period.
+	// The key stops working then, or at ExpiresAt if that comes first. Such
+	// a key cannot be rotated again (#3391).
 	RetiresAt *time.Time `json:"retires_at,omitempty"`
 }
 

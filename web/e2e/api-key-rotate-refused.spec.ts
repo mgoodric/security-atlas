@@ -105,7 +105,7 @@ test.describe("failed rotate and revoke (#3391)", () => {
   };
   const DROPPED = {
     rotate:
-      "The connection failed, so this key may or may not have been rotated. Reload the page to check.",
+      "The connection failed, so this key may or may not have been rotated. Reload the page to check. If it was rotated, the new secret was not shown: rotate the new key to get one.",
     revoke:
       "The connection failed, so this key may or may not have been revoked. Reload the page to check.",
   };
@@ -113,20 +113,23 @@ test.describe("failed rotate and revoke (#3391)", () => {
   // key_one's actions answer 500; key_two's connection drops; key_old is a
   // rotated-out key still in grace, with no successor listed.
   async function mockFailures(page: Page) {
-    await page.route("**/api/admin/credentials", (route) =>
-      route.fulfill({
+    const calls = { list: 0 };
+    await page.route("**/api/admin/credentials", (route) => {
+      calls.list += 1;
+      return route.fulfill({
         json: {
           items: [
             cred("key_one", "one1", []),
             cred("key_two", "two2", []),
             {
               ...cred("key_old", "old3", []),
-              retires_at: "2099-01-02T03:04:00Z",
+              retires_at: "2099-01-09T00:00:00Z",
+              expires_at: "2099-01-02T03:04:00Z",
             },
           ],
         },
-      }),
-    );
+      });
+    });
     for (const action of ["rotate", "revoke"]) {
       await page.route(`**/api/admin/credentials/key_one/${action}`, (route) =>
         route.fulfill({
@@ -138,6 +141,7 @@ test.describe("failed rotate and revoke (#3391)", () => {
         route.abort(),
       );
     }
+    return calls;
   }
 
   const GRACE =
@@ -173,7 +177,18 @@ test.describe("failed rotate and revoke (#3391)", () => {
       await expect(page.getByTestId("settings-token-revoke-error")).toHaveText(
         text,
       );
+      await expect(
+        page.getByText(`Revoke failed for the token ending ${last4}`),
+      ).toBeVisible();
     }
+
+    // Starting another action clears it.
+    await row("one1").getByTestId("settings-token-actions").click();
+    await page.getByTestId("settings-token-rotate-button").click();
+    await expect(page.getByTestId("settings-token-revoke-error")).toHaveCount(
+      0,
+    );
+    await modal.getByRole("button", { name: "Cancel" }).click();
 
     await row("old3").getByTestId("settings-token-actions").click();
     await expect(
@@ -185,7 +200,7 @@ test.describe("failed rotate and revoke (#3391)", () => {
   });
 
   test("admin API keys", async ({ authedPage: page }) => {
-    await mockFailures(page);
+    const calls = await mockFailures(page);
     await page.goto("/admin/api-keys");
     const rotateError = page.getByTestId("cred-rotate-error");
     const revokeError = page.getByTestId("cred-revoke-error");
@@ -199,8 +214,11 @@ test.describe("failed rotate and revoke (#3391)", () => {
       await page.getByTestId(`cred-actions-${id}-confirm-ok`).click();
     };
 
+    await expect(page.getByTestId("cred-actions-key_one")).toBeVisible();
+    const before = calls.list;
     await rotate("key_one");
     await expect(rotateError).toHaveText(FAILED.rotate);
+    await expect.poll(() => calls.list).toBeGreaterThan(before);
     await expect(
       page.getByText("Rotate failed for the key ending one1"),
     ).toBeVisible();

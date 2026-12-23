@@ -109,21 +109,45 @@ describe("calendarRotateReason (#3384)", () => {
 
 describe("rotatedRotateReason (#3391)", () => {
   const now = new Date("2026-12-23T12:00:00Z");
+  const works = (at: string) =>
+    `This key was already rotated. It works until ${at} UTC.`;
+  const stopped = (at: string) =>
+    `This key was already rotated. It stopped working at ${at} UTC.`;
 
   test("a key that was not rotated may be rotated", () => {
-    expect(rotatedRotateReason(undefined, now)).toBeUndefined();
-    expect(rotatedRotateReason(null, now)).toBeUndefined();
+    expect(rotatedRotateReason(undefined, undefined, now)).toBeUndefined();
+    expect(
+      rotatedRotateReason(null, "2026-12-24T00:00:00Z", now),
+    ).toBeUndefined();
   });
 
   test("in its grace period, it says until when it works", () => {
-    expect(rotatedRotateReason("2026-12-24T09:30:00+01:00", now)).toBe(
-      "This key was already rotated. It works until 2026-12-24 08:30 UTC.",
-    );
+    expect(
+      rotatedRotateReason("2026-12-24T09:30:00+01:00", undefined, now),
+    ).toBe(works("2026-12-24 08:30"));
   });
 
   test("past its grace period, it says it stopped", () => {
-    expect(rotatedRotateReason("2026-12-22T09:30:00Z", now)).toBe(
-      "This key was already rotated. It stopped working at 2026-12-22 09:30 UTC.",
+    expect(rotatedRotateReason("2026-12-22T09:30:00Z", null, now)).toBe(
+      stopped("2026-12-22 09:30"),
     );
+  });
+
+  test("an expiry before the grace period ends wins, ahead of now", () => {
+    expect(
+      rotatedRotateReason("2026-12-30T00:00:00Z", "2026-12-25T06:00:00Z", now),
+    ).toBe(works("2026-12-25 06:00"));
+  });
+
+  test("an expiry before the grace period ends wins, behind now", () => {
+    expect(
+      rotatedRotateReason("2026-12-30T00:00:00Z", "2026-12-23T06:00:00Z", now),
+    ).toBe(stopped("2026-12-23 06:00"));
+  });
+
+  test("an expiry after the grace period ends changes nothing", () => {
+    expect(
+      rotatedRotateReason("2026-12-24T00:00:00Z", "2027-03-01T00:00:00Z", now),
+    ).toBe(works("2026-12-24 00:00"));
   });
 });

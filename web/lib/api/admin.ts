@@ -43,7 +43,8 @@ export type AdminCredential = {
   // Why the key exists when it is not an ordinary key (#2849):
   // "policy-sync" (may only sync policies) or "bootstrap-recovery".
   purpose?: string | null;
-  // Set on a rotated-out key (#3391): when it stops, or stopped, working.
+  // Set on a rotated-out key (#3391): the end of its grace period. The key
+  // stops working then, or at expires_at if that comes first.
   retires_at?: string | null;
 };
 
