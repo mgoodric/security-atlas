@@ -365,6 +365,10 @@ func (h *Handler) Rotate(w http.ResponseWriter, r *http.Request) {
 			httpresp.WriteError(w, http.StatusNotFound, "unknown credential id")
 			return
 		}
+		if errors.Is(err, apikeystore.ErrPersonalKeyNotRotatable) {
+			httpresp.WriteError(w, http.StatusForbidden, "a personal API key cannot be rotated; revoke it and create another")
+			return
+		}
 		httperr.WriteInternal(w, r, "rotate failed", err)
 		return
 	}

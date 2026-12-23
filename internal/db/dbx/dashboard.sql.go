@@ -296,9 +296,10 @@ type FrameworkPostureRow struct {
 // All tenant-scoped reads run inside the request's app.current_tenant GUC
 // (set by the slice-033 tenancy middleware); RLS is the defense-in-depth
 // layer and the WHERE clauses on tenant_id are the primary correctness
-// guarantee (canvas invariant #6). Catalog tables (framework_versions,
-// frameworks, framework_requirements, fw_to_scf_edges, scf_anchors) carry
-// no tenant_id and no RLS — they are global, platform-bundled.
+// guarantee (canvas invariant #6). frameworks, framework_versions and
+// framework_requirements rows are bundled (NULL tenant_id) or one
+// organisation's own, and fw_to_scf_edges rows follow their requirement; all
+// four are under RLS (#3218, #3251). scf_anchors has no tenant_id and no RLS.
 //
 // Cursor pagination over the activity feed is
 // keyset, not OFFSET: a (timestamp, id) keyset is stable under concurrent
