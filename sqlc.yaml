@@ -65,7 +65,6 @@ sql:
       - "migrations/sql/20260607000000_ai_generations.sql"
       - "migrations/sql/20260607020000_email_delivery_channel.sql"
       - "migrations/sql/20260607030000_backup_runs.sql"
-      - "migrations/sql/20261344000000_backup_runs_location.sql"
       - "migrations/sql/20260608000000_slack_webhook_channels.sql"
       - "migrations/sql/20260608010000_oscal_component_definitions.sql"
       - "migrations/sql/20260608030000_tenant_bundle_gate_mode.sql"
@@ -216,6 +215,7 @@ sql:
       - "migrations/sql/20261336000000_local_password_resets.sql"
       - "migrations/sql/20261342000000_local_invite_ended.sql"
       - "migrations/sql/20261344000000_tenant_framework_import.sql"
+      - "migrations/sql/20261347000000_backup_runs_location.sql"
     queries: "internal/db/queries"
     gen:
       go:

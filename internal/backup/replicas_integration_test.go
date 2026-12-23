@@ -23,6 +23,9 @@ import (
 
 // --- #3323: two replicas against one database ---
 
+// noon is a fixed time for tests that depend on which backup rotation keeps.
+var noon = time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
+
 // replica is one atlas instance's backup half: its own pool and target.
 type replica struct {
 	pool    *pgxpool.Pool
@@ -224,6 +227,8 @@ func TestRotationWaitsForAnotherReplicasRestoreCheck(t *testing.T) {
 	t.Cleanup(backup.SetLockTimings(20*time.Millisecond, time.Second))
 	dir := t.TempDir()
 	a, b := newReplica(t, dir), newReplica(t, dir)
+	backup.SetClock(a.bk, noon)
+	backup.SetClock(b.bk, noon.Add(time.Hour))
 	first := a.backUp(t)
 
 	hook, inGet, release := pauseFirst()
@@ -377,7 +382,9 @@ func TestAbandonedBackupIsRemoved(t *testing.T) {
 // or it may have deleted the last recorded one.
 func TestBackupIsRecordedBeforeRotating(t *testing.T) {
 	a := newReplica(t, t.TempDir())
+	backup.SetClock(a.bk, noon)
 	a.backUp(t)
+	backup.SetClock(a.bk, noon.Add(time.Hour))
 	recorded := -1
 	a.target.onDelete = func(string) {
 		recorded = a.count(t, `kind = 'backup' AND outcome = 'succeeded'`)

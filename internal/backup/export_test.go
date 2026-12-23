@@ -28,3 +28,7 @@ func SetLockTimings(poll, ping time.Duration) func() {
 	lockPollInterval, lockPingInterval = poll, ping
 	return func() { lockPollInterval, lockPingInterval = oldPoll, oldPing }
 }
+
+// SetClock fixes the time a backup is named for. Names carry whole seconds, so
+// two backups a test makes in one second would rotate in either order.
+func SetClock(b *Backuper, at time.Time) { b.now = func() time.Time { return at } }
