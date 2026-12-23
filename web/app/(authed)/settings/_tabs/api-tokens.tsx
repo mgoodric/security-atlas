@@ -30,7 +30,14 @@ import {
   AdminCredentialIssueResponse,
   AdminCredentialListResponse,
 } from "@/lib/api/admin";
-import { keyName, revokeKey, rotateKey } from "@/lib/api/key-actions";
+import {
+  isUnconfirmed,
+  keyName,
+  revokeKey,
+  rotateKey,
+  shownKeyError,
+  successorsById,
+} from "@/lib/api/key-actions";
 
 import {
   calendarRotateReason,
@@ -144,23 +151,17 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
     if (revokeMut.isError) revokeMut.reset();
   }
 
-  // Slice 163: derive the predecessor -> successor link map from the
-  // list. The slice 062 wire shape carries `rotated_from` on the
-  // SUCCESSOR; to surface the forward direction on a predecessor row's
-  // badge ("rotated -> ...succ") we invert -- for each row with a
-  // rotated_from, the row pointed-to-by-rotated_from has THIS row as
-  // its successor. Memoised on list.data so the inversion does not
-  // re-run on unrelated re-renders (modal open/close, mutation
-  // pending-state flips).
-  const successorByPredecessorId = useMemo(() => {
-    const m = new Map<string, { id: string; last4: string }>();
-    for (const c of list.data ?? []) {
-      if (c.rotated_from) {
-        m.set(c.rotated_from, { id: c.id, last4: c.last4 });
-      }
-    }
-    return m;
-  }, [list.data]);
+  // Slice 163: the wire carries `rotated_from` on the SUCCESSOR; the badge on
+  // a predecessor row needs the inverse.
+  const successorByPredecessorId = useMemo(
+    () => successorsById(list.data ?? []),
+    [list.data],
+  );
+
+  // #3391: whether the list was read again since an action started, so it
+  // shows what happened.
+  const readSince = (at: number) => !list.isError && list.dataUpdatedAt > at;
+  const rotateRow = list.data?.find((c) => c.id === rotateConfirm?.id);
 
   if (!isAdmin) {
     return (
@@ -252,7 +253,11 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
               Revoke failed for the token ending {keyName(revokeMut.variables)}
             </AlertTitle>
             <AlertDescription data-testid="settings-token-revoke-error">
-              {revokeMut.error.message}
+              {shownKeyError(
+                "revoke",
+                revokeMut.error.message,
+                readSince(revokeMut.submittedAt),
+              )}
             </AlertDescription>
           </Alert>
         ) : null}
@@ -379,7 +384,22 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
         <RotateConfirmModal
           cred={rotateConfirm}
           submitting={rotateMut.isPending}
-          error={rotateMut.error?.message}
+          error={
+            rotateMut.error
+              ? shownKeyError(
+                  "rotate",
+                  rotateMut.error.message,
+                  readSince(rotateMut.submittedAt),
+                )
+              : undefined
+          }
+          // A retry after an unknown outcome, or of a key already rotated,
+          // cannot help.
+          blocked={
+            (rotateMut.error !== null &&
+              isUnconfirmed("rotate", rotateMut.error.message)) ||
+            Boolean(rotateRow?.retires_at)
+          }
           onCancel={() => setRotateConfirm(null)}
           onConfirm={() =>
             rotateMut.mutate({
@@ -571,12 +591,14 @@ function RotateConfirmModal({
   cred,
   submitting,
   error,
+  blocked,
   onCancel,
   onConfirm,
 }: {
   cred: AdminCredential;
   submitting: boolean;
   error?: string;
+  blocked: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -618,7 +640,7 @@ function RotateConfirmModal({
             <Button variant="outline" onClick={onCancel} disabled={submitting}>
               Cancel
             </Button>
-            <Button onClick={onConfirm} disabled={submitting}>
+            <Button onClick={onConfirm} disabled={submitting || blocked}>
               {submitting ? "Rotating..." : "Rotate now"}
             </Button>
           </div>

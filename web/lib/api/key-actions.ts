@@ -19,12 +19,49 @@ export function keyActionFailed(action: KeyAction): string {
   return `The server could not ${action} this key. Try again.`;
 }
 
-/** No answer arrived, so the action may or may not have happened. */
-export function keyActionUnconfirmed(action: KeyAction): string {
-  const text = `The connection failed, so this key may or may not have been ${DONE[action]}. Reload the page to check.`;
-  return action === "rotate"
-    ? `${text} If it was rotated, the new secret was not shown: rotate the new key to get one.`
-    : text;
+/** No answer arrived, so the action may or may not have happened.
+ *  `refreshed` says the list was read again since, so it shows which.
+ */
+export function keyActionUnconfirmed(
+  action: KeyAction,
+  refreshed = false,
+): string {
+  let text = `The connection failed, so this key may or may not have been ${DONE[action]}.`;
+  if (!refreshed) text += " Reload the page to check.";
+  if (action === "rotate") {
+    text +=
+      " If it was rotated, the new secret was not shown: rotate the new key to get one, then revoke the key whose secret was lost.";
+  }
+  return text;
+}
+
+/** The text a page shows for a failed action, given whether its list has
+ *  been read again since the action started.
+ */
+export function shownKeyError(
+  action: KeyAction,
+  message: string,
+  refreshed: boolean,
+): string {
+  return message === keyActionUnconfirmed(action)
+    ? keyActionUnconfirmed(action, refreshed)
+    : message;
+}
+
+/** Whether a failure left the outcome unknown. */
+export function isUnconfirmed(action: KeyAction, message: string): boolean {
+  return message === keyActionUnconfirmed(action);
+}
+
+/** Predecessor id to the listed key that replaced it. */
+export function successorsById(
+  keys: readonly { id: string; last4: string; rotated_from?: string | null }[],
+): Map<string, { id: string; last4: string }> {
+  const m = new Map<string, { id: string; last4: string }>();
+  for (const k of keys) {
+    if (k.rotated_from) m.set(k.rotated_from, { id: k.id, last4: k.last4 });
+  }
+  return m;
 }
 
 export const SESSION_ENDED = "Your session has ended. Sign in again.";

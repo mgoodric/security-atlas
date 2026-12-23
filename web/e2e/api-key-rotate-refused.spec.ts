@@ -105,9 +105,9 @@ test.describe("failed rotate and revoke (#3391)", () => {
   };
   const DROPPED = {
     rotate:
-      "The connection failed, so this key may or may not have been rotated. Reload the page to check. If it was rotated, the new secret was not shown: rotate the new key to get one.",
+      "The connection failed, so this key may or may not have been rotated. If it was rotated, the new secret was not shown: rotate the new key to get one, then revoke the key whose secret was lost.",
     revoke:
-      "The connection failed, so this key may or may not have been revoked. Reload the page to check.",
+      "The connection failed, so this key may or may not have been revoked.",
   };
 
   // key_one's actions answer 500; key_two's connection drops; key_old is a
@@ -121,6 +121,7 @@ test.describe("failed rotate and revoke (#3391)", () => {
           items: [
             cred("key_one", "one1", []),
             cred("key_two", "two2", []),
+            { ...cred("key_new", "new4", []), rotated_from: "key_old" },
             {
               ...cred("key_old", "old3", []),
               retires_at: "2099-01-09T00:00:00Z",
@@ -164,6 +165,10 @@ test.describe("failed rotate and revoke (#3391)", () => {
       await expect(modal.getByTestId("settings-token-rotate-error")).toHaveText(
         text,
       );
+      // Retrying helps after a server failure, not after an unknown outcome.
+      await expect(
+        modal.getByRole("button", { name: "Rotate now" }),
+      ).toBeEnabled({ enabled: last4 === "one1" });
       await modal.getByRole("button", { name: "Cancel" }).click();
     }
 
@@ -239,6 +244,9 @@ test.describe("failed rotate and revoke (#3391)", () => {
     await expect(revokeError).toHaveText(FAILED.revoke);
     await expect(rotateError).toHaveCount(0);
 
+    await expect(page.getByTestId("cred-rotated-to-key_old")).toContainText(
+      "new4",
+    );
     await page.getByTestId("cred-actions-key_old").click();
     await expect(page.getByTestId("cred-rotate-key_old")).toHaveAttribute(
       "aria-disabled",

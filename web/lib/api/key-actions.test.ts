@@ -10,6 +10,8 @@ import {
   SESSION_ENDED,
   keyActionForbidden,
   keyName,
+  shownKeyError,
+  successorsById,
   keyActionFailed,
   keyActionRefused,
   keyActionUnconfirmed,
@@ -120,6 +122,25 @@ test("a rotate answer that cannot be read is unconfirmed", async () => {
 test("only a rotate says how to get a secret that was never shown", () => {
   expect(keyActionUnconfirmed("rotate")).toContain("rotate the new key");
   expect(keyActionUnconfirmed("revoke")).not.toContain("secret");
+});
+
+test("the reload advice goes once the list was read again", () => {
+  const thrown = keyActionUnconfirmed("rotate");
+  expect(thrown).toContain("Reload the page to check.");
+  expect(shownKeyError("rotate", thrown, false)).toBe(thrown);
+  const fresh = shownKeyError("rotate", thrown, true);
+  expect(fresh).not.toContain("Reload");
+  expect(fresh).toContain("then revoke the key whose secret was lost.");
+  expect(shownKeyError("revoke", KEY_GONE, true)).toBe(KEY_GONE);
+});
+
+test("a predecessor maps to the listed key that replaced it", () => {
+  const m = successorsById([
+    { id: "a", last4: "aaaa" },
+    { id: "b", last4: "bbbb", rotated_from: "a" },
+  ]);
+  expect(m.get("a")).toEqual({ id: "b", last4: "bbbb" });
+  expect(m.has("b")).toBe(false);
 });
 
 test("a key is named by its last 4 and any label", () => {

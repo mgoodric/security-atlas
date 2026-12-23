@@ -64,7 +64,13 @@ import {
   AdminCredentialIssueResponse,
   AdminCredentialListResponse,
 } from "@/lib/api/admin";
-import { keyName, revokeKey, rotateKey } from "@/lib/api/key-actions";
+import {
+  keyName,
+  revokeKey,
+  rotateKey,
+  shownKeyError,
+  successorsById,
+} from "@/lib/api/key-actions";
 import { PageShell } from "@/components/shell/page-shell";
 import { Term } from "@/components/help/term";
 
@@ -179,6 +185,11 @@ export default function APIKeysPage() {
     if (revokeMut.isError) revokeMut.reset();
   }
 
+  const successors = successorsById(list.data ?? []);
+  // #3391: whether the list was read again since an action started, so it
+  // shows what happened.
+  const readSince = (at: number) => !list.isError && list.dataUpdatedAt > at;
+
   return (
     <PageShell
       title="API keys"
@@ -220,7 +231,11 @@ export default function APIKeysPage() {
                 Rotate failed for the key ending {keyName(rotateMut.variables)}
               </AlertTitle>
               <AlertDescription data-testid="cred-rotate-error">
-                {rotateMut.error.message}
+                {shownKeyError(
+                  "rotate",
+                  rotateMut.error.message,
+                  readSince(rotateMut.submittedAt),
+                )}
               </AlertDescription>
             </Alert>
           ) : null}
@@ -230,7 +245,11 @@ export default function APIKeysPage() {
                 Revoke failed for the key ending {keyName(revokeMut.variables)}
               </AlertTitle>
               <AlertDescription data-testid="cred-revoke-error">
-                {revokeMut.error.message}
+                {shownKeyError(
+                  "revoke",
+                  revokeMut.error.message,
+                  readSince(revokeMut.submittedAt),
+                )}
               </AlertDescription>
             </Alert>
           ) : null}
@@ -258,7 +277,7 @@ export default function APIKeysPage() {
               </TableHeader>
               <TableBody>
                 {list.data.map((c) => (
-                  <TableRow key={c.id}>
+                  <TableRow key={c.id} id={`cred-row-${c.id}`}>
                     <TableCell data-testid={`cred-label-${c.id}`}>
                       {c.label ? (
                         c.label
@@ -280,7 +299,21 @@ export default function APIKeysPage() {
                     <TableCell className="font-mono text-xs">
                       {c.id.slice(0, 12)}…
                     </TableCell>
-                    <TableCell className="font-mono">{c.last4}</TableCell>
+                    <TableCell className="font-mono">
+                      {c.last4}
+                      {successors.has(c.id) ? (
+                        <a
+                          href={`#cred-row-${successors.get(c.id)!.id}`}
+                          className="ml-2 inline-flex items-center rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground hover:bg-muted-foreground/10"
+                          data-testid={`cred-rotated-to-${c.id}`}
+                          title={`Rotated to successor ending in ${
+                            successors.get(c.id)!.last4
+                          }`}
+                        >
+                          rotated {"->"} …{successors.get(c.id)!.last4}
+                        </a>
+                      ) : null}
+                    </TableCell>
                     <TableCell className="text-xs">
                       {isAnyKind(c.allowed_kinds) ? (
                         <span className="text-muted-foreground">
