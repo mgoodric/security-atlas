@@ -31,8 +31,13 @@ import {
   AdminCredentialListResponse,
   AdminCredentialRotateResponse,
 } from "@/lib/api/admin";
+import { upstreamErrorMessage } from "@/lib/api/_shared";
 
-import { isAnyKind, kindsLabel } from "../allowed-kinds-display";
+import {
+  calendarRotateReason,
+  isAnyKind,
+  kindsLabel,
+} from "../allowed-kinds-display";
 
 import { initialState, reduce } from "../token-state";
 
@@ -86,7 +91,9 @@ async function rotateCred(id: string): Promise<AdminCredentialRotateResponse> {
     { method: "POST" },
   );
   if (!res.ok) {
-    throw new Error(`rotate credential: ${res.status}`);
+    throw new Error(
+      await upstreamErrorMessage(res, `rotate credential: ${res.status}`),
+    );
   }
   return (await res.json()) as AdminCredentialRotateResponse;
 }
@@ -335,7 +342,14 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
                           {
                             id: "rotate",
                             label: "Rotate",
-                            onSelect: () => setRotateConfirm(c),
+                            disabledReason: calendarRotateReason(
+                              c.allowed_kinds,
+                            ),
+                            onSelect: () => {
+                              // Drop an earlier token's refusal.
+                              rotateMut.reset();
+                              setRotateConfirm(c);
+                            },
                             "data-testid": "settings-token-rotate-button",
                           },
                           {
@@ -367,6 +381,7 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
         <RotateConfirmModal
           cred={rotateConfirm}
           submitting={rotateMut.isPending}
+          error={rotateMut.error?.message}
           onCancel={() => setRotateConfirm(null)}
           onConfirm={() =>
             rotateMut.mutate({
@@ -557,11 +572,13 @@ function IssueTokenForm({
 function RotateConfirmModal({
   cred,
   submitting,
+  error,
   onCancel,
   onConfirm,
 }: {
   cred: AdminCredential;
   submitting: boolean;
+  error?: string;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -591,6 +608,14 @@ function RotateConfirmModal({
             You&apos;ll see the new bearer EXACTLY ONCE. Have a place to paste
             it before continuing.
           </p>
+          {error ? (
+            <Alert variant="destructive" aria-live="polite">
+              <AlertTitle>Rotate failed</AlertTitle>
+              <AlertDescription data-testid="settings-token-rotate-error">
+                {error}
+              </AlertDescription>
+            </Alert>
+          ) : null}
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={onCancel} disabled={submitting}>
               Cancel

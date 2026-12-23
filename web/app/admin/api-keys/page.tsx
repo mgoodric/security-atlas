@@ -53,6 +53,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  calendarRotateReason,
   isAnyKind,
   kindsLabel,
 } from "@/app/(authed)/settings/allowed-kinds-display";
@@ -63,6 +64,7 @@ import {
   AdminCredentialListResponse,
   AdminCredentialRotateResponse,
 } from "@/lib/api/admin";
+import { upstreamErrorMessage } from "@/lib/api/_shared";
 import { PageShell } from "@/components/shell/page-shell";
 import { Term } from "@/components/help/term";
 
@@ -90,7 +92,9 @@ async function rotateCred(id: string): Promise<AdminCredentialRotateResponse> {
     `/api/admin/credentials/${encodeURIComponent(id)}/rotate`,
     { method: "POST" },
   );
-  if (!res.ok) throw new Error(`rotate: ${res.status}`);
+  if (!res.ok) {
+    throw new Error(await upstreamErrorMessage(res, `rotate: ${res.status}`));
+  }
   return (await res.json()) as AdminCredentialRotateResponse;
 }
 
@@ -208,6 +212,14 @@ export default function APIKeysPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
+          {rotateMut.error ? (
+            <Alert variant="destructive" aria-live="polite">
+              <AlertTitle>Rotate failed</AlertTitle>
+              <AlertDescription data-testid="cred-rotate-error">
+                {rotateMut.error.message}
+              </AlertDescription>
+            </Alert>
+          ) : null}
           {revokeMut.error ? (
             <Alert variant="destructive" aria-live="polite">
               <AlertTitle>Revoke failed</AlertTitle>
@@ -295,11 +307,12 @@ export default function APIKeysPage() {
                             id: "rotate",
                             label: "Rotate",
                             disabledReason:
-                              !platform && (c.is_admin || c.is_approver)
+                              calendarRotateReason(c.allowed_kinds) ??
+                              (!platform && (c.is_admin || c.is_approver)
                                 ? PLATFORM_KEY_REASON
                                 : rotateMut.isPending
                                   ? "A rotation is already running."
-                                  : undefined,
+                                  : undefined),
                             onSelect: () => rotateMut.mutate(c.id),
                             "data-testid": `cred-rotate-${c.id}`,
                           },
