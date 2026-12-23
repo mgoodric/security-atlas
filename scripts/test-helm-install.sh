@@ -108,6 +108,10 @@ for c in bootstrapToken:ATLAS_BOOTSTRAP_TOKEN:64 defaultUserPassword:ATLAS_DEFAU
   check "$name differs between renders" "$([ "$one" != "$(cred "$k")" ] && echo yes)" yes
   check "$name set by the operator" "$(cred "$k" --set "secrets.$name=chosen-by-the-operator")" chosen-by-the-operator
 done
+off="$(only secret.yaml --set secrets.bootstrapToken=none)"
+check "bootstrapToken=none renders an empty token" "$(count "$off" 'ATLAS_BOOTSTRAP_TOKEN: ""$')" 1
+check "bootstrapToken=none leaves the password" \
+  "$(cred ATLAS_DEFAULT_USER_PASSWORD --set secrets.bootstrapToken=none | awk '{print length($0)}')" 32
 refused() { # values...
   local out
   if out="$(helm template atlas "$chart" "$@" 2>&1)"; then

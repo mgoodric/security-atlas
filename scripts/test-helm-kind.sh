@@ -227,7 +227,6 @@ expect "new table exists" "$(sql "SELECT to_regclass('public.kind_upgrade_probe'
 forward atlas2 "deployment/$full-atlas" 8080
 expect "generated credentials kept by the upgrade" \
   "$([ "$(generated)" = "$before" ] && echo yes)" yes
-forward atlas3 "deployment/$full-atlas" 8080
 expect "sign-in after the upgrade" "$([ -n "$(sign_in "$url")" ] && echo yes)" yes
 
 step "an install that holds the old placeholder is refused"
@@ -247,6 +246,12 @@ grep 'secrets.defaultUserPassword is the published placeholder' "$work/refused.l
 expect "refused upgrade leaves the release alone" "$(revision)" "$rev"
 set_password "$password"
 expect "token from before the upgrade" "$(api_status "$url" "$token")" 200
+
+step "the bootstrap token can be turned off, and stays off"
+for set in secrets.bootstrapToken=none image.tag=kind-next; do
+  helm upgrade "$release" "$chart" -n "$ns" --wait --timeout 10m --set image.tag=kind-next --set "$set" >/dev/null
+  expect "bootstrap token length after --set $set" "$(secret_value ATLAS_BOOTSTRAP_TOKEN | wc -c | tr -d ' ')" 0
+done
 
 step "an autoscaler counts as several replicas"
 kubectl -n "$ns" autoscale deployment "$full-atlas" --min=1 --max=2

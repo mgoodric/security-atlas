@@ -158,9 +158,20 @@ kubectl -n security-atlas get secret security-atlas-secrets \
 - **The password is seeded once.** A changed value does not change an existing
   account: change or reset it as the install guide describes.
 - **Reinstalling against the same database.** `helm uninstall` removes the
-  Secret, not your database. The new install generates new values: existing API
-  keys stop working and the account keeps its old password. Save the Secret
-  first, or set the values yourself.
+  Secret, not your database. The new install generates new values: API keys,
+  SCIM credentials and unused invite links stop working, and the account keeps
+  its old password. Save the Secret first, or set the values yourself.
+- **Turning the bootstrap token off.** Set `secrets.bootstrapToken=none`. It
+  stays off on later upgrades until you set a value.
+- **Switching to `secrets.existingSecret`** makes Helm delete the chart's Secret
+  and the generated values with it. Copy them into your own Secret first; this
+  copies all of it without printing anything:
+
+  ```sh
+  kubectl -n security-atlas get secret security-atlas-secrets -o json |
+    jq '{apiVersion, kind, type, metadata: {name: "atlas-secrets"}, data}' |
+    kubectl -n security-atlas create -f -
+  ```
 
 A failed install or upgrade leaves the migration Job's Secret, which holds the
 `atlas_migrate` connection string, and `helm uninstall` does not remove it:
@@ -269,7 +280,7 @@ instead.
 
 Leave `secrets.existingSecret` empty and the chart renders a Secret named
 `<fullname>-secrets` from the `secrets.*` values. The default credentials are
-generated (below). The Postgres and MinIO passwords default to the literal
+generated (see "Default credentials" above). The Postgres and MinIO passwords default to the literal
 placeholder `changeme` — override them via `--set` or a private `-f` values
 file. **Throwaway clusters only.**
 
@@ -416,6 +427,10 @@ upgrading to.
   in your values or in the release's Secret, is refused. Set both to values of
   your own. If the default account still has the old password, change it in the
   app too: the new value does not change an account that already exists.
+- **The bootstrap token.** An empty `secrets.bootstrapToken` now means
+  "generate one". To run without it, set `secrets.bootstrapToken=none`.
+- **Rolling back** to a 0.1.0 revision with `helm rollback` brings that
+  revision's values back, its credentials included.
 - **Several atlas replicas:** create the [signing-key Secret](#oauth-signing-key)
   and set `oauth.signingKey.existingSecret` first, or the upgrade is refused.
 - **One replica:** the chart adds a 64Mi PVC for the key. The cluster needs a

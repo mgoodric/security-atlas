@@ -42,8 +42,9 @@ imagePullSecrets: []
 # atlas — the platform server. gRPC :50051 + HTTP :8080 (/health).
 # ---------------------------------------------------------------------------
 atlas:
-  # -- Number of atlas server replicas. The server is stateless (state lives
-  #    in Postgres / NATS / S3), so this scales horizontally. Every replica
+  # -- Number of atlas server replicas. Data lives in Postgres / NATS / S3, so
+  #    this scales horizontally; several replicas also need
+  #    oauth.signingKey.existingSecret. Every replica
   #    runs the scheduled jobs, which is safe; size Postgres max_connections
   #    for them (README "Database connections and replicas").
   replicaCount: 1
@@ -345,9 +346,9 @@ bootstrap:
 #
 #  (2) inline (DEV CONVENIENCE): leave existingSecret empty and the chart
 #      renders a Secret named "<release>-security-atlas-secrets" from the
-#      values below. Every value here is the literal placeholder `changeme`
-#      — override them all via --set / a private values file. This is for
-#      throwaway clusters only.
+#      values below. The default credentials are generated; the Postgres and
+#      MinIO passwords are the literal placeholder `changeme` — override them
+#      via --set / a private values file. This is for throwaway clusters only.
 # ---------------------------------------------------------------------------
 secrets:
   # -- Name of a pre-existing Secret to consume. When set, the inline values
@@ -368,7 +369,8 @@ secrets:
   #    "Default credentials".
   # -- HMAC key for api_keys.token_hash (slice 034), 32 bytes or more.
   bearerHashKey: ""
-  # -- Pre-shared admin bearer token the atlas server accepts at boot.
+  # -- Pre-shared admin bearer token the atlas server accepts at boot. `none`
+  #    turns it off, and it stays off on later upgrades.
   bootstrapToken: ""
   # -- Password of the default local-mode user, seeded once on first install.
   defaultUserPassword: ""
