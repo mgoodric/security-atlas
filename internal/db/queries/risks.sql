@@ -103,6 +103,18 @@ FROM risk_control_links
 WHERE tenant_id = $1 AND risk_id = $2
 ORDER BY created_at ASC, control_id ASC;
 
+-- name: ListRiskSupersededControls :many
+-- Issue #3254: the risk's linked controls that a new version has replaced.
+-- The current version is found through bundle_id, so a chain of any length
+-- lands on the head; current_control_id is NULL when the bundle has none.
+SELECT c.id AS control_id, c.title, a.id AS current_control_id
+FROM risk_control_links l
+JOIN controls c ON c.tenant_id = l.tenant_id AND c.id = l.control_id
+LEFT JOIN controls a
+  ON a.tenant_id = c.tenant_id AND a.bundle_id = c.bundle_id AND a.superseded_by IS NULL
+WHERE l.tenant_id = $1 AND l.risk_id = $2 AND c.superseded_by IS NOT NULL
+ORDER BY l.created_at ASC, c.id ASC;
+
 -- name: CountRiskControlLinks :one
 SELECT COUNT(*)::bigint
 FROM risk_control_links

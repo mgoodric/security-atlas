@@ -3,6 +3,7 @@
 // a BFF route under /api/controls, which forwards the httpOnly bearer.
 
 import type { ControlStateResponse } from "@/lib/api/control-detail";
+import type { LinksLeftBehind } from "@/lib/carry-forward";
 import { upstreamErrorMessage } from "./_shared";
 
 /** The bundle upload's response (POST /v1/controls:upload-bundle). */
@@ -11,6 +12,7 @@ export interface BundleUploadResult {
   bundle_id: string;
   version: number;
   superseded_id?: string;
+  links_left_behind?: LinksLeftBehind;
   is_new_bundle: boolean;
   gate_warning?: string;
   anchor_warning?: string;
