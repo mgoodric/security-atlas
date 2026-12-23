@@ -1,0 +1,96 @@
+// #3231: telling a user they were made a control's owner.
+
+package controls
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mgoodric/security-atlas/internal/audit/notifications"
+	"github.com/mgoodric/security-atlas/internal/control/attestation"
+	"github.com/mgoodric/security-atlas/internal/db/dbx"
+)
+
+// notifyNewOwner writes ONE in-app notification to ownerID covering
+// controlIDs, the controls whose owner this request changed to them. It runs
+// in the assignment's transaction, so an assignment and its notification
+// commit together. Nothing is written when no owner changed, when the actor
+// assigned themselves, or when the owner turned the in-app channel off for
+// this kind.
+func notifyNewOwner(
+	ctx context.Context,
+	tx pgx.Tx,
+	q *dbx.Queries,
+	tenantID, actorID, ownerID uuid.UUID,
+	controlIDs []uuid.UUID,
+) error {
+	if len(controlIDs) == 0 || actorID == ownerID {
+		return nil
+	}
+	prefs, err := q.ListUserNotificationPreferences(ctx, dbx.ListUserNotificationPreferencesParams{
+		TenantID: pgUUID(tenantID),
+		UserID:   pgUUID(ownerID),
+	})
+	if err != nil {
+		return fmt.Errorf("owner notification preferences: %w", err)
+	}
+	for _, p := range prefs {
+		if p.Event == notifications.EventControlOwnerAssigned && p.Channel == "in_app" && !p.Enabled {
+			return nil
+		}
+	}
+
+	rows, err := tx.Query(ctx,
+		`SELECT id, COALESCE(scf_id, ''), title, implementation_type::text
+		   FROM controls WHERE tenant_id = $1 AND id = ANY($2::uuid[])
+		  ORDER BY scf_id NULLS LAST, title, id`, tenantID, controlIDs)
+	if err != nil {
+		return fmt.Errorf("owner notification controls: %w", err)
+	}
+	defer rows.Close()
+	payload := notifications.ControlOwnerPayload{AssignedBy: actorID.String()}
+	for rows.Next() {
+		var (
+			id                 uuid.UUID
+			scfID, title, impl string
+		)
+		if err := rows.Scan(&id, &scfID, &title, &impl); err != nil {
+			return fmt.Errorf("scan owner notification control: %w", err)
+		}
+		if scfID != "" {
+			title = scfID + " — " + title
+		}
+		action, link := attestation.Need(id.String(), impl)
+		payload.Controls = append(payload.Controls, notifications.OwnedControl{
+			ControlID: id.String(), Title: title, Action: action, Link: link,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("owner notification controls: %w", err)
+	}
+	if len(payload.Controls) == 0 {
+		return nil
+	}
+	payload.Link = "/needs-attention?for=me&type=control"
+	if len(payload.Controls) == 1 {
+		payload.Link = payload.Controls[0].Link
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("marshal owner notification: %w", err)
+	}
+	if _, err := q.CreateNotification(ctx, dbx.CreateNotificationParams{
+		ID:              pgUUID(uuid.New()),
+		TenantID:        pgUUID(tenantID),
+		RecipientUserID: ownerID.String(),
+		Type:            notifications.TypeControlOwnerAssigned,
+		Payload:         raw,
+	}); err != nil {
+		return fmt.Errorf("insert owner notification: %w", err)
+	}
+	return nil
+}

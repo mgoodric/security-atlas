@@ -59,6 +59,9 @@ var deniedRegoBuiltins = map[string]bool{
 	"rego.parse_module":  true,
 	"trace":              true,
 	"print":              true,
+	// Recurses without checking for cancellation, so it would outlive
+	// regoEvalTimeout (#3227).
+	"graph.reachable_paths": true,
 }
 
 // evalSandboxCapabilities returns an OPA capability set with every network /

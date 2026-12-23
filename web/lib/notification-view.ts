@@ -1,0 +1,78 @@
+// #3231 — how /notifications renders one in-app notification: a heading and
+// the lines under it, each with a link when the payload carries an in-app
+// path. Pure, so vitest covers it.
+
+import type { Notification } from "@/lib/api/audit";
+import {
+  EVIDENCE_STALENESS_TYPE,
+  toStalenessView,
+} from "@/lib/api/staleness-notification";
+
+export const CONTROL_OWNER_ASSIGNED_TYPE = "control.owner_assigned";
+
+const TYPE_LABELS: Record<string, string> = {
+  "audit_note.reply": "Reply on an audit note",
+  "control.drift": "Control drift",
+  policy_ack_due: "Policy acknowledgement due",
+  risk_review_overdue: "Risk review overdue",
+  audit_period_assignment: "Audit-period assignment",
+  "decision.overdue": "Decision overdue",
+  access_review_due: "Access review due",
+  "security_training.overdue": "Security training overdue",
+  "personnel_security.offboarding_overdue": "Offboarding overdue",
+  "backup.failure": "Backup failed",
+};
+
+export type NotificationLine = {
+  text: string;
+  // The action to take, when the notification names one.
+  action?: string;
+  href?: string;
+};
+
+export type NotificationView = {
+  heading: string;
+  lines: NotificationLine[];
+};
+
+// inAppPath admits a same-origin path only: a payload never sends the
+// reader to another site.
+export function inAppPath(v: unknown): string | undefined {
+  if (typeof v !== "string") return undefined;
+  if (!v.startsWith("/") || v.startsWith("//") || v.includes("\\")) {
+    return undefined;
+  }
+  return v;
+}
+
+function str(v: unknown): string {
+  return typeof v === "string" ? v : "";
+}
+
+export function notificationView(n: Notification): NotificationView {
+  const p = n.payload ?? {};
+  if (n.type === CONTROL_OWNER_ASSIGNED_TYPE) {
+    const controls = Array.isArray(p.controls)
+      ? (p.controls as Record<string, unknown>[])
+      : [];
+    return {
+      heading:
+        controls.length === 1
+          ? "You were made the owner of a control"
+          : `You were made the owner of ${controls.length} controls`,
+      lines: controls.map((c) => ({
+        text: str(c.title) || str(c.control_id),
+        action: str(c.action) || undefined,
+        href: inAppPath(c.link),
+      })),
+    };
+  }
+  if (n.type === EVIDENCE_STALENESS_TYPE) {
+    const v = toStalenessView(n)!;
+    return {
+      heading: v.label,
+      lines: [{ text: v.message, href: inAppPath(v.freshnessViewUrl) }],
+    };
+  }
+  return { heading: TYPE_LABELS[n.type] ?? "Notification", lines: [] };
+}

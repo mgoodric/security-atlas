@@ -704,10 +704,10 @@
       "lines": 40
     },
     "lib/api/audit-periods.ts": {
-      "statements": 0,
-      "branches": 0,
-      "functions": 0,
-      "lines": 0
+      "statements": 38,
+      "branches": 34,
+      "functions": 38,
+      "lines": 43
     },
     "lib/api/base.ts": {
       "statements": 98,

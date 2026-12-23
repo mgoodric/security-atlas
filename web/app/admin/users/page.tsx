@@ -74,6 +74,7 @@ import {
   ROLES,
   type Role,
 } from "@/components/admin/roles";
+import { InvitesCard } from "@/components/admin/invites-card";
 import { lastAdminReason } from "@/components/admin/last-holder";
 import { MintedKeysWarning } from "@/components/admin/minted-keys-warning";
 import { ModuleAccessControl } from "@/components/admin/module-access-control";
@@ -376,7 +377,7 @@ export default function UsersPage() {
             </Alert>
           ) : items.length === 0 ? (
             <div className="rounded-lg border border-dashed p-12 text-center text-sm text-muted-foreground">
-              No users to show. Provision users via{" "}
+              No users to show. Invite a person below, provision users via{" "}
               <code>atlas-cli users create-local</code> or the SSO callback,
               then assign them to a tenant.
             </div>
@@ -499,6 +500,9 @@ export default function UsersPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* #3225: invite a person who has no account yet. */}
+      <InvitesCard />
 
       {/* AC-1: the slice-060 role-permission matrix is retained as the
           canonical role reference. */}

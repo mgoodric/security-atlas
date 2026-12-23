@@ -217,12 +217,28 @@ result := "pass" if {
 	}
 }
 
+// #3227 review: graph.reachable_paths recurses without checking for
+// cancellation, so it would outlive regoEvalTimeout.
+func TestEvalRegoQuery_ReachablePathsRejectedAtCompileTime(t *testing.T) {
+	t.Parallel()
+	policy := `
+package evidence.query
+result := "pass" if {
+	count(graph.reachable_paths({"a": ["b"], "b": []}, ["a"])) > 0
+}
+`
+	_, err := evalRegoQuery(context.Background(), policy, nil, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "compile") {
+		t.Fatalf("err = %v; want a compile-time rejection", err)
+	}
+}
+
 func TestSandboxCapabilities_StripsDeniedBuiltins(t *testing.T) {
 	t.Parallel()
 	caps := evalSandboxCapabilities()
 	for _, b := range caps.Builtins {
 		switch b.Name {
-		case "http.send", "net.lookup_ip_addr", "opa.runtime", "rego.parse_module":
+		case "http.send", "net.lookup_ip_addr", "opa.runtime", "rego.parse_module", "graph.reachable_paths":
 			t.Fatalf("sandbox capability set still contains denied builtin %q", b.Name)
 		}
 	}

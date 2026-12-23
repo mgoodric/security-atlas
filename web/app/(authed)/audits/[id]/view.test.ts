@@ -10,10 +10,6 @@ import {
   auditorLabel,
   FREEZE_CONFIRM_DETAIL,
   freezeErrorMessage,
-  isOscalBridgeUnavailable,
-  OSCAL_UNAVAILABLE_MESSAGE,
-  oscalExportErrorMessage,
-  PERIOD_NOT_FOUND_CODE,
   summarizeControlState,
   toWorkspacePeriod,
 } from "./view";
@@ -87,46 +83,6 @@ describe("freezeErrorMessage", () => {
   });
   test("a non-API error still gets a message", () => {
     expect(freezeErrorMessage(new Error("x"))).toMatch(/Could not freeze/);
-  });
-});
-
-describe("isOscalBridgeUnavailable", () => {
-  test("a bare 404 means the export route is not mounted", () => {
-    expect(isOscalBridgeUnavailable(new APIError(404, "404 Not Found"))).toBe(
-      true,
-    );
-  });
-  test("the period's own 404 is not the bridge", () => {
-    expect(
-      isOscalBridgeUnavailable(
-        new APIError(404, "audit period not found", PERIOD_NOT_FOUND_CODE),
-      ),
-    ).toBe(false);
-  });
-  test("the period 404 is matched on its code, not its message (#2312)", () => {
-    expect(
-      isOscalBridgeUnavailable(
-        new APIError(404, "no such period", PERIOD_NOT_FOUND_CODE),
-      ),
-    ).toBe(false);
-    expect(
-      isOscalBridgeUnavailable(new APIError(404, "audit period not found")),
-    ).toBe(true);
-  });
-  test("502 and 503 read as the bridge being down", () => {
-    expect(isOscalBridgeUnavailable(new APIError(502, "x"))).toBe(true);
-    expect(isOscalBridgeUnavailable(new APIError(503, "x"))).toBe(true);
-  });
-  test("a 409 (not frozen) is a refusal, not the bridge", () => {
-    expect(isOscalBridgeUnavailable(new APIError(409, "x"))).toBe(false);
-    expect(oscalExportErrorMessage(new APIError(409, "not frozen"))).toMatch(
-      /not frozen/,
-    );
-  });
-  test("the unavailable message names the bridge", () => {
-    expect(oscalExportErrorMessage(new APIError(404, "404 Not Found"))).toBe(
-      OSCAL_UNAVAILABLE_MESSAGE,
-    );
   });
 });
 

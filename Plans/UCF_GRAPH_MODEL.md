@@ -283,7 +283,7 @@ The graph is **small** (low thousands of nodes, low tens-of-thousands of edges, 
 
 ```
 framework_versions(id, framework_id, version, status, oscal_catalog_uri)
-framework_requirements(id, framework_version_id, code, title, body)
+framework_requirements(id, tenant_id, framework_version_id, code, title, body)  -- tenant_id NULL = bundled; RLS
 scf_anchors(id, scf_id, family, title)
 scf_release(id, version, published_at)
 

@@ -316,6 +316,9 @@ services:
       ATLAS_HTTP_ADDR: ":8080"
       ATLAS_GRPC_ADDR: ":50051"
       ATLAS_ISSUER_URL: http://atlas-edge:8080
+      # #3232: the web app as a browser reaches it, for the
+      # `atlas-cli login` approval link.
+      ATLAS_PUBLIC_BASE_URL: ${ATLAS_PUBLIC_BASE_URL:-http://localhost:${EDGE_WEB_PORT:-3100}}
       ATLAS_KEYSTORE_PATH: /var/lib/atlas/keys
       ATLAS_DATA_DIR: /var/lib/atlas
       ATLAS_OAUTH_TOKEN_RATE_PER_MIN: ${ATLAS_OAUTH_TOKEN_RATE_PER_MIN:-600}

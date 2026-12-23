@@ -48,15 +48,6 @@ export const FREEZE_CONFIRM_PROMPT =
 export const FREEZE_CONFIRM_DETAIL =
   "The period's evidence becomes immutable: samples draw only from evidence observed up to this moment, and the period can't be unfrozen or edited. A hash of the frozen state is recorded. Live work outside the audit carries on as normal.";
 
-/** The platform's stable `code` on the 404 for a period that is not
- *  there (or is another tenant's); `CodePeriodNotFound` in
- *  internal/api/oscalexport. Any other 404 from the export route means
- *  the route itself is not mounted: the OSCAL bridge isn't running. */
-export const PERIOD_NOT_FOUND_CODE = "audit_period_not_found";
-
-export const OSCAL_UNAVAILABLE_MESSAGE =
-  "OSCAL export isn't available on this deployment: the OSCAL bridge isn't running.";
-
 export type ControlStateSummary = {
   count: number;
   latestResult: string | null;
@@ -93,22 +84,6 @@ export function freezeErrorMessage(err: unknown): string {
     return `Could not freeze the audit period: ${err.message}`;
   }
   return "Could not freeze the audit period.";
-}
-
-/** True when an export failure means the OSCAL bridge is absent rather
- *  than the export being refused for this period. */
-export function isOscalBridgeUnavailable(err: unknown): boolean {
-  if (!(err instanceof APIError)) return false;
-  if (err.status === 404) return err.code !== PERIOD_NOT_FOUND_CODE;
-  return err.status === 502 || err.status === 503;
-}
-
-export function oscalExportErrorMessage(err: unknown): string {
-  if (isOscalBridgeUnavailable(err)) return OSCAL_UNAVAILABLE_MESSAGE;
-  if (err instanceof APIError) {
-    return `Could not export the OSCAL bundle: ${err.message}`;
-  }
-  return "Could not export the OSCAL bundle.";
 }
 
 /** The period in the shape the audit workspace's ControlWorkspace takes,

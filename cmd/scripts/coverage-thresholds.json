@@ -263,6 +263,7 @@
     "internal/auth/keystore": 98,
     "internal/auth/keystore/fsstore": 74,
     "internal/auth/grouprole": 77,
+    "internal/auth/invites": 80,
     "internal/auth/oauthclient": 84,
     "internal/auth/oauthcode": 85,
     "internal/auth/oidc": 67,
