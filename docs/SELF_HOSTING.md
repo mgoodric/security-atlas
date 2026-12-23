@@ -852,6 +852,7 @@ Configuration (all optional; sensible defaults for the single-VM bundle):
 | `ATLAS_BACKUP_S3_ENDPOINT`     | —                         | S3-compatible endpoint (e.g. MinIO); uses standard `AWS_*` creds                                      |
 | `ATLAS_BACKUP_INTERVAL`        | `24h`                     | backup cadence                                                                                        |
 | `ATLAS_BACKUP_VERIFY_INTERVAL` | `24h`                     | restore-verification cadence                                                                          |
+| `ATLAS_BACKUP_MAX_DURATION`    | `1h`                      | a backup running longer than this fails and alerts                                                    |
 | `ATLAS_BACKUP_KEEP_DAILY`      | `7`                       | dailies to retain                                                                                     |
 | `ATLAS_BACKUP_KEEP_WEEKLY`     | `4`                       | weeklies to retain                                                                                    |
 | `ATLAS_BACKUP_ALERT_RECIPIENT` | —                         | user id that receives failure notifications                                                           |
@@ -859,7 +860,17 @@ Configuration (all optional; sensible defaults for the single-VM bundle):
 The dump streams straight to the target and the restore check streams it back, so
 memory use does not grow with the database. It is bounded by the largest single
 row plus small fixed buffers (16 MiB of them for `s3`). A dump that fails partway
-is discarded and never appears as a backup. With the `s3` target:
+is discarded and never appears as a backup.
+
+The dump reads every table in one transaction, so a backup shows the database at
+one moment. While it runs, vacuum cannot reclaim rows that died after it started,
+and a schema change waits for it. Later queries on that table queue behind the
+waiting change, so **the app can stall until the backup ends: do not upgrade
+while a backup is running.** A backup starts when atlas starts and then every
+`ATLAS_BACKUP_INTERVAL`; the log says `backup succeeded` or `backup failed` when
+it ends. A backup that cannot lock the tables, because a schema change holds
+one, gives way to it and keeps trying for about 45 seconds before it fails. `ATLAS_BACKUP_MAX_DURATION` bounds how
+long a backup runs. With the `s3` target:
 
 - uploads are multipart, so the identity also needs `s3:AbortMultipartUpload`
   to clean up a failed one. Add a lifecycle rule that expires incomplete

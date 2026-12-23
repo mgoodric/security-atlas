@@ -35,6 +35,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
 	"github.com/mgoodric/security-atlas/internal/authz"
+	"github.com/mgoodric/security-atlas/internal/pdfrender"
 	"github.com/mgoodric/security-atlas/internal/qaisuggest"
 	"github.com/mgoodric/security-atlas/internal/qmapsuggest"
 	"github.com/mgoodric/security-atlas/internal/questionnaire"
@@ -259,8 +260,15 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	id := chi.URLParam(r, "id")
 	q, err := h.store.GetQuestionnaire(ctx, id)
-	if err != nil {
+	if errors.Is(err, questionnaire.ErrQuestionnaireNotFound) {
 		httpresp.WriteError(w, http.StatusNotFound, "questionnaire not found")
+		return
+	}
+	if err != nil {
+		if httperr.ClientGone(w, r, err) {
+			return
+		}
+		httperr.WriteInternal(w, r, "questionnaires", err)
 		return
 	}
 	qs, err := h.store.ListQuestionsWithAnswers(ctx, id)
@@ -389,8 +397,15 @@ func (h *Handler) ExportPDF(w http.ResponseWriter, r *http.Request) {
 	}
 	id := chi.URLParam(r, "id")
 	q, err := h.store.GetQuestionnaire(ctx, id)
-	if err != nil {
+	if errors.Is(err, questionnaire.ErrQuestionnaireNotFound) {
 		httpresp.WriteError(w, http.StatusNotFound, "questionnaire not found")
+		return
+	}
+	if err != nil {
+		if httperr.ClientGone(w, r, err) {
+			return
+		}
+		httperr.WriteInternal(w, r, "questionnaires", err)
 		return
 	}
 	items, err := h.store.ListQuestionsWithAnswers(ctx, id)
@@ -411,7 +426,7 @@ func (h *Handler) ExportPDF(w http.ResponseWriter, r *http.Request) {
 	// The render budget + concurrency cap live on the shared pdfrender
 	// limiter (slice 475); questionnaire.RenderPDF routes through it. We do
 	// NOT apply a second deadline here — the limiter owns it.
-	buf, err := questionnaire.RenderPDF(r.Context(), in)
+	buf, err := questionnaire.RenderPDF(pdfrender.WithExport(r.Context(), "questionnaire", r.URL.Path), in)
 	if err != nil {
 		if writePDFDegradation(w, r, err) || httperr.ClientGone(w, r, err) {
 			return
