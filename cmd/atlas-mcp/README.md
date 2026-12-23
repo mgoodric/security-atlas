@@ -32,6 +32,13 @@ new is mutated at the platform layer without a corresponding handler.
 RLS-based tenant isolation is enforced by the platform; the MCP server
 is a 1-tenant-per-process veneer over that surface.
 
+### Untrusted data (#3249)
+
+Every `tools/call` result is a JSON object carrying a `_untrusted_data` notice,
+added in `internal/mcp` where all calls pass, so a tool does not opt in. A
+platform error with a body is returned as `{"_untrusted_data", "error",
+"platform_response"}`. `initialize` states the rule in `instructions`.
+
 ### Read tools
 
 The read surface started with six tools in slice 172 and widened
