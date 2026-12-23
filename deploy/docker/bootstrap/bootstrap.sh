@@ -337,6 +337,15 @@ if [ "$BYO_CATALOG" = "1" ] && sample_release_loaded; then
     atlas-cli catalog import-scf "$SCF_CATALOG"
 fi
 
+# security-atlas#3360: one freshness refresh now that every control version
+# this run creates exists, so the dashboard does not count new versions as
+# stale until the next scheduled refresh. A failure is a warning: that
+# refresh still runs.
+log "refreshing evidence freshness..."
+if ! atlas-cli catalog refresh-freshness --tenant "$ATLAS_BOOTSTRAP_TENANT"; then
+    log "WARNING: evidence freshness was not refreshed (see above); boot continues, the next scheduled refresh covers it"
+fi
+
 # Slice 073: emit the grep-friendly bootstrap-token line + write the
 # 0600 file (the platform also writes the file in cmd/atlas; this is
 # triple redundancy so the operator can find the token via three

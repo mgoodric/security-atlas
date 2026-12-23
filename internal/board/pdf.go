@@ -170,8 +170,12 @@ func writeBriefPosture(w *strings.Builder, b Brief) {
 			html.EscapeString(stateClass), html.EscapeString(fp.State))
 	}
 	w.WriteString(`</div>`)
-	fmt.Fprintf(w, `<div class="drift">Evidence freshness rate (tenant-wide): %d%% of controls have fresh evidence.</div>`,
-		c.EvidenceFreshnessRatePct)
+	note := ""
+	if c.FreshnessRefreshFailed {
+		note = " " + html.EscapeString(freshnessRefreshFailedNote)
+	}
+	fmt.Fprintf(w, `<div class="drift">Evidence freshness rate (tenant-wide): %d%% of controls have fresh evidence.%s</div>`,
+		c.EvidenceFreshnessRatePct, note)
 }
 
 // writeLegacyBriefPosture renders a brief stored before #2210 exactly as it

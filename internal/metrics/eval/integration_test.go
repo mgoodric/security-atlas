@@ -386,7 +386,7 @@ func TestEvidenceFreshnessPct_EmptyAndPopulated(t *testing.T) {
 	}
 
 	// Empty / fixture-shared branch
-	res, err := e.Compute(context.Background())
+	res, err := e.Compute(tenantCtx(t, tenant))
 	if err != nil {
 		t.Fatalf("Compute(empty): %v", err)
 	}
@@ -399,7 +399,7 @@ func TestEvidenceFreshnessPct_EmptyAndPopulated(t *testing.T) {
 	ctrlStale := seedControl(t, admin, tenant)
 	seedFreshness(t, admin, tenant, ctrlFresh, false)
 	seedFreshness(t, admin, tenant, ctrlStale, true)
-	res2, err := e.Compute(context.Background())
+	res2, err := e.Compute(tenantCtx(t, tenant))
 	if err != nil {
 		t.Fatalf("Compute(populated): %v", err)
 	}
@@ -435,7 +435,7 @@ func TestAuditReadinessScore_EmptyAndPopulated(t *testing.T) {
 	}
 
 	// Branch 1: no activated framework scopes anywhere → empty sample.
-	res, err := e.Compute(context.Background())
+	res, err := e.Compute(tenantCtx(t, tenant))
 	if err != nil {
 		t.Fatalf("Compute(empty): %v", err)
 	}
@@ -449,7 +449,7 @@ func TestAuditReadinessScore_EmptyAndPopulated(t *testing.T) {
 	ctrlID := seedControl(t, admin, tenant)
 	seedFreshness(t, admin, tenant, ctrlID, false)
 
-	res2, err := e.Compute(context.Background())
+	res2, err := e.Compute(tenantCtx(t, tenant))
 	if err != nil {
 		t.Fatalf("Compute(populated): %v", err)
 	}
@@ -743,7 +743,7 @@ func TestAllRegisteredEvaluators_NoSQLError(t *testing.T) {
 			if !ok {
 				t.Fatalf("Names() returned %q but Get(%q) failed", name, name)
 			}
-			res, err := e.Compute(context.Background())
+			res, err := e.Compute(tenantCtx(t, tenant))
 			if err != nil {
 				t.Fatalf("Compute against the migrated schema: %v", err)
 			}

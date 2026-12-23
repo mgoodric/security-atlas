@@ -29,6 +29,7 @@ func newCatalogCmd() *cobra.Command {
 	cmd.AddCommand(newCatalogDeleteFrameworkCmd())
 	cmd.AddCommand(newCatalogConvergeCrosswalksCmd())
 	cmd.AddCommand(newCatalogRemapCmd())
+	cmd.AddCommand(newCatalogRefreshFreshnessCmd())
 	return cmd
 }
 

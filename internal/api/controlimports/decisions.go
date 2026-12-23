@@ -1,9 +1,11 @@
 package controlimports
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -161,6 +163,31 @@ func writeDecisionError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
+// FreshnessRefresher recomputes the freshness read model of the tenant in ctx.
+type FreshnessRefresher interface {
+	Refresh(ctx context.Context) (int, error)
+}
+
+// WithFreshness makes ApproveClear refresh the freshness read model once after
+// it creates controls, so they are not shown stale until the next scheduled
+// refresh (#3360).
+func (h *Handler) WithFreshness(f FreshnessRefresher) *Handler {
+	h.freshness = f
+	return h
+}
+
+// refreshFreshness is best-effort: the approvals it follows are committed, so
+// a failure is logged and the next scheduled refresh picks them up. A caller
+// that has gone away does not cancel it.
+func (h *Handler) refreshFreshness(ctx context.Context) {
+	if h.freshness == nil {
+		return
+	}
+	if _, err := h.freshness.Refresh(context.WithoutCancel(ctx)); err != nil {
+		slog.ErrorContext(ctx, "controlimports: freshness refresh after approve-clear", "err", err.Error())
+	}
+}
+
 // ApproveClear approves every pending row of the batch whose top candidate
 // is crosswalk-derived and reaches all of the row's tested criteria, with
 // that candidate. It takes no body. The response reports the rows approved,
@@ -175,6 +202,11 @@ func (h *Handler) ApproveClear(w http.ResponseWriter, r *http.Request) {
 		BatchID:  chi.URLParam(r, "id"),
 		Approver: approver,
 	})
+	// One refresh for the whole batch. A run that failed part-way still
+	// approved the rows before the failure.
+	if res.ApprovedCount > 0 {
+		h.refreshFreshness(r.Context())
+	}
 	if err != nil {
 		if errors.Is(err, controlimport.ErrBatchNotFound) {
 			httpresp.WriteError(w, http.StatusNotFound, "import batch not found")

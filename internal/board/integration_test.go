@@ -168,7 +168,12 @@ func seedFailingEvaluation(t *testing.T, admin *pgxpool.Pool, tenant string, ctr
 // own integration test). Lets the assemble path cover its read of the
 // freshness slice WITHOUT seeding `evidence_freshness` rows.
 type fixedFreshness struct {
-	rows []freshness.ControlFreshness
+	rows       []freshness.ControlFreshness
+	refreshErr error
+}
+
+func (f fixedFreshness) Refresh(_ context.Context) (int, error) {
+	return len(f.rows), f.refreshErr
 }
 
 func (f fixedFreshness) List(_ context.Context) ([]freshness.ControlFreshness, error) {
