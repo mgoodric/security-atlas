@@ -245,8 +245,7 @@ the latest one for a day).
 The in-process backup is off (`ATLAS_BACKUP_ENABLED: "false"`). If you turn it
 on, every replica takes its own backup and runs its own restore check.
 
-Stale-evidence alerts are claimed once per 6-hour window, not once per stale
-control: each active user gets one in-app alert for each stale control every 6
+Each active user gets one in-app alert for each stale control every 6
 hours for as long as it stays stale, and a control with no evidence counts as
 stale. A user can turn them off under Settings, Notifications, "Stale evidence".
 

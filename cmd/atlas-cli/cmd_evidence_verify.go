@@ -75,7 +75,7 @@ only tenant; when several tenants exist it lists them and asks for
 	cmd.Flags().StringVar(&f.tenant, "tenant", "", tenantFlagHelp+" (RLS-scoped walk as atlas_app)")
 	cmd.Flags().BoolVar(&f.allTenants, "all-tenants", false, "verify every tenant (super-admin; uses atlas_service_account)")
 	cmd.Flags().Int32Var(&f.pageSize, "page-size", verifyDefaultPage, "rows per keyset page (streaming walk)")
-	cmd.Flags().StringVar(&f.dsn, "dsn", "", "Postgres DSN (env: DATABASE_URL_APP, then DATABASE_URL)")
+	cmd.Flags().StringVar(&f.dsn, "dsn", "", "Postgres DSN (atlas_app role); env DATABASE_URL_APP")
 	return cmd
 }
 
@@ -110,10 +110,7 @@ func runEvidenceVerify(cmd *cobra.Command, f *evidenceVerifyFlags) error {
 		dsn = os.Getenv("DATABASE_URL_APP")
 	}
 	if dsn == "" {
-		dsn = os.Getenv("DATABASE_URL")
-	}
-	if dsn == "" {
-		return operError("--dsn or DATABASE_URL_APP / DATABASE_URL is required")
+		return operError("--dsn or DATABASE_URL_APP is required (use the atlas_app role)")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), verifyConnectTimeout)
