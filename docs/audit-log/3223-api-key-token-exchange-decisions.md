@@ -58,8 +58,10 @@ AI provider routing (it stores a cloud provider key), `PATCH /v1/tenants/{id}`
 (self-approval, gate mode) and audit-period auditor assignment.
 #3268 added `PATCH /v1/admin/features/{key}` (module switches) and
 `PUT /v1/controls/imports/settings` (the local-LLM opt-in), both tenant policy
-(dispatcher's call). `POST /v1/schemas` and `POST /v1/artifacts:upload` stay
-allowed: neither creates a credential nor changes access or tenant policy.
+(dispatcher's call). `POST /v1/schemas` stays allowed: it is admin-only
+tenant content, treated like `POST /v1/controls:upload-bundle`.
+`POST /v1/artifacts:upload` stays allowed: it creates no credential and changes
+neither access nor tenant policy.
 `testdata/keytoken_writes.golden` makes every write route declare itself.
 Approvals and attestations stay allowed for now (dispatcher's call); #3230
 covers confirming AI proposals.

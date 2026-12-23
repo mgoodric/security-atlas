@@ -3,8 +3,13 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/mgoodric/security-atlas/internal/auth/jwt"
 	"github.com/mgoodric/security-atlas/internal/auth/jwtmw"
@@ -41,6 +46,54 @@ func TestRefuseKeyTokenMinting(t *testing.T) {
 		refuseKeyTokenMinting(ok).ServeHTTP(w, req)
 		if w.Code != c.want {
 			t.Errorf("%s: %d; want %d", name, w.Code, c.want)
+		}
+	}
+}
+
+// The route walk sees only what routeWalkServer mounts, so a route behind a
+// dependency it leaves unwired would be declared nowhere (#3268). The same
+// declarations are therefore held against docs/openapi.yaml, which the
+// openapi-drift check keeps level with the registrations in the source. SCIM
+// is the exception: the spec does not carry it.
+func TestKeyTokenDeclarationsMatchOpenAPI(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "openapi.yaml"))
+	if err != nil {
+		t.Fatalf("read openapi.yaml: %v", err)
+	}
+	var spec struct {
+		Paths map[string]map[string]any `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(raw, &spec); err != nil {
+		t.Fatalf("parse openapi.yaml: %v", err)
+	}
+	// The two files may name a path parameter differently.
+	param := regexp.MustCompile(`\{[^}]*\}`)
+	key := func(method, path string) string { return method + " " + param.ReplaceAllString(path, "{}") }
+
+	declared := map[string]string{}
+	for _, line := range readGolden(t, "keytoken_writes.golden") {
+		_, route, _ := strings.Cut(line, " ")
+		method, path, _ := strings.Cut(strings.TrimSpace(route), " ")
+		if !strings.HasPrefix(path, "/scim/") {
+			declared[key(method, path)] = method + " " + path
+		}
+	}
+	specified := map[string]bool{}
+	for path, ops := range spec.Paths {
+		for op := range ops {
+			switch method := strings.ToUpper(op); method {
+			case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+				specified[key(method, path)] = true
+				if _, ok := declared[key(method, path)]; !ok {
+					t.Errorf("%s %s: in openapi.yaml; declare it in testdata/keytoken_writes.golden and mount it in routeWalkServer", method, path)
+				}
+			}
+		}
+	}
+	for k, route := range declared {
+		if !specified[k] {
+			t.Errorf("%s: declared but not in openapi.yaml", route)
 		}
 	}
 }
