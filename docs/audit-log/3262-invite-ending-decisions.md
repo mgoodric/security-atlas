@@ -38,11 +38,15 @@ it.
 refuses a key bound to an admin even if a route ever accepted one. The
 server's key-token gate still refuses the request first.
 
-## D5 — Letter-case email race (3225 D9): closed
+## D5 — Letter-case email race (3225 D9): narrowed
 
 Every `users` insert, and every change of address beyond letter case, takes a
 transaction advisory lock on (tenant, lower(email)). Accept takes the same
 lock before it looks for an account, so an uncommitted SSO or SCIM insert is
 waited for and then seen. A case-insensitive unique index was not added: it
-can fail on existing rows. An SSO or SCIM insert that starts after the accept
-behaves as it does against any existing account, which this does not change.
+can fail on existing rows.
+
+What remains: `users` is unique on the exact address only. An SSO or SCIM
+request that looked for the account before the accept committed, then inserts
+it in another letter case, still creates a second account. Accept no longer
+misses an uncommitted insert; closing the rest needs that unique index.

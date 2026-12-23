@@ -92,11 +92,11 @@ func adminScope(w http.ResponseWriter, r *http.Request) (uuid.UUID, invites.Acto
 		httpresp.WriteError(w, http.StatusInternalServerError, "invalid tenant in credential")
 		return uuid.Nil, invites.Actor{}, false
 	}
-	userID, _ := credstore.CallerUserID(cred)
+	userID, isUser := credstore.CallerUserID(cred)
 	// A person's own sign-in: not an API key, a token exchanged from one or a
 	// machine token.
 	claims := jwtmw.FromContext(r.Context())
-	signedIn := claims != nil && claims.APIKey == nil && strings.HasPrefix(cred.ID, "jwt:")
+	signedIn := isUser && claims != nil && claims.APIKey == nil && strings.HasPrefix(cred.ID, "jwt:")
 	return tenantID, invites.Actor{UserID: userID, Principal: credstore.PrincipalOf(cred), SignedIn: signedIn}, true
 }
 

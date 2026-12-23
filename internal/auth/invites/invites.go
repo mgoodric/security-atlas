@@ -251,15 +251,21 @@ func activeAdmin(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID, loc
 	return true, nil
 }
 
-// requireAdminActor takes the tenant's admin-roster lock and checks the
-// caller against it, so a demotion either commits first and is seen, or waits
-// and then ends the invite this transaction writes.
+// lockRoster takes the tenant's admin-roster lock, first in a transaction
+// that writes on an admin's authority.
+func lockRoster(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) error {
+	if _, err := users.LockAdmins(ctx, dbx.New(tx), tenantID); err != nil {
+		return fmt.Errorf("invites: %w", err)
+	}
+	return nil
+}
+
+// requireAdminActor checks the caller. Run it under lockRoster, so a demotion
+// either commits first and is seen, or waits and then ends the invite this
+// transaction writes.
 func requireAdminActor(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, actor Actor) error {
 	if !actor.SignedIn || actor.UserID == uuid.Nil {
 		return ErrNotAdmin
-	}
-	if _, err := users.LockAdmins(ctx, dbx.New(tx), tenantID); err != nil {
-		return fmt.Errorf("invites: %w", err)
 	}
 	ok, err := activeAdmin(ctx, tx, tenantID, actor.UserID, false)
 	if err != nil || ok {
@@ -324,10 +330,10 @@ func stateOf(i Invite) auditState {
 const inviteColumns = `id, email, display_name, role, expires_at, created_at, expires_at <= now(),
 	COALESCE((SELECT u.email FROM users u
 		WHERE u.tenant_id = local_invites.tenant_id AND u.id = local_invites.created_by), ''),
-	CASE WHEN ended_at IS NOT NULL THEN '` + UnusableSenderNotAdmin + `'
-		WHEN EXISTS (SELECT 1 FROM users u
+	CASE WHEN EXISTS (SELECT 1 FROM users u
 			WHERE u.tenant_id = local_invites.tenant_id AND lower(u.email) = lower(local_invites.email))
 		THEN '` + UnusableAccountExists + `'
+		WHEN ended_at IS NOT NULL THEN '` + UnusableSenderNotAdmin + `'
 		ELSE '' END`
 
 func scanInvite(row pgx.Row) (Invite, error) {
@@ -349,6 +355,9 @@ func (s *Store) Create(ctx context.Context, tenantID uuid.UUID, actor Actor, in 
 	}
 	var out Invite
 	err = s.inTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockRoster(ctx, tx, tenantID); err != nil {
+			return err
+		}
 		if err := requireEnabled(ctx, tx, tenantID); err != nil {
 			return err
 		}
@@ -416,6 +425,9 @@ func (s *Store) Reissue(ctx context.Context, tenantID uuid.UUID, actor Actor, id
 	}
 	var out Invite
 	err = s.inTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockRoster(ctx, tx, tenantID); err != nil {
+			return err
+		}
 		if err := requireEnabled(ctx, tx, tenantID); err != nil {
 			return err
 		}
@@ -582,21 +594,21 @@ func (s *Store) Accept(ctx context.Context, token, plaintext string) (Accepted, 
 
 	out := Accepted{UserID: uuid.New(), TenantID: tenantID}
 	err = s.inTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		// Locks first, in the order every admin removal uses: the roster, so
+		// accept cannot deadlock with the sender's removal, then the address,
+		// so an account being created for it is waited for.
+		if err := lockRoster(ctx, tx, tenantID); err != nil {
+			if errors.Is(err, users.ErrTenantNotLockable) {
+				return ErrInvalidLink
+			}
+			return err
+		}
 		on, err := enabled(ctx, tx, tenantID)
 		if err != nil {
 			return err
 		}
 		if !on {
 			return ErrInvalidLink
-		}
-		// Locks first, in the order every admin removal uses: the roster, so
-		// accept cannot deadlock with the sender's removal, then the address,
-		// so an account being created for it is waited for.
-		if _, err := users.LockAdmins(ctx, dbx.New(tx), tenantID); err != nil {
-			if errors.Is(err, users.ErrTenantNotLockable) {
-				return ErrInvalidLink
-			}
-			return fmt.Errorf("invites: %w", err)
 		}
 		if _, err := tx.Exec(ctx, `SELECT lock_user_email($1, $2)`, tenantID, email); err != nil {
 			return fmt.Errorf("invites: lock address: %w", err)

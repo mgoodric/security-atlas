@@ -206,6 +206,9 @@ func TestPendingListMarksAnInviteWhoseEmailHasAnAccount(t *testing.T) {
 	s.invite(t, boss, "taken@example.test", authz.RoleViewer)
 	exec(t, `INSERT INTO users (id, tenant_id, email, display_name, status)
 	         VALUES (gen_random_uuid(), $1, 'Taken@example.test', 'From SSO', 'active')`, tenant)
+	// Its sender ended too: the account wins, since a reissue would be
+	// refused.
+	exec(t, `UPDATE local_invites SET ended_at = now() WHERE tenant_id = $1 AND email = 'taken@example.test'`, tenant)
 	list := s.pending(t, boss)
 	if got := list["taken@example.test"].Unusable; got != invites.UnusableAccountExists {
 		t.Errorf("taken = %q", got)
