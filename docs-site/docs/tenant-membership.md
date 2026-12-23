@@ -209,7 +209,8 @@ membership of the account that holds it (**Admin → Users**, **Revoke
 roles** with **Also remove their membership**) ends the grant, even when
 the person removing it is only a tenant admin. Re-adding the account does
 not bring the grant back; a super admin has to grant it again. Removing
-the last active super admin is refused.
+the last active super admin is refused, and so is using an API key to
+remove a grant holder.
 
 An account can also be disabled while it still holds a grant: it was
 removed on an earlier version, or SCIM deprovisioned it. Only a super

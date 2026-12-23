@@ -357,6 +357,43 @@ test.describe("admin users management page", () => {
     ).toContainText("Removing the membership ended it");
   });
 
+  test("re-adding an account says its super admin grant stayed ended (#3288)", async ({
+    authedPage,
+  }) => {
+    await mockMe(authedPage, TENANT_A);
+    await authedPage.route("**/api/admin/tenants", async (route) => {
+      await route.fulfill({
+        json: { items: [{ id: TENANT_A, name: "Tenant A" }] },
+      });
+    });
+    await authedPage.route("**/api/admin/users", async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({
+          json: { items: [WITHIN_ROW], cross_tenant: false },
+        });
+        return;
+      }
+      await route.fulfill({
+        json: {
+          user_id: USER_1,
+          tenant_id: TENANT_A,
+          roles: ["viewer"],
+          membership_created: false,
+          super_admin_grant: "not_restored",
+        },
+      });
+    });
+
+    await authedPage.goto("/admin/users");
+    await authedPage.getByTestId("open-assign-user").click();
+    await authedPage.getByTestId("assign-user-select").selectOption(USER_1);
+    await authedPage.getByTestId("assign-role-viewer").click();
+    await authedPage.getByTestId("assign-user-submit").click();
+    await expect(
+      authedPage.getByTestId("super-admin-grant-notice"),
+    ).toContainText("did not bring the grant back");
+  });
+
   // #1953: the revoke dialog lists the user's still-live minted keys. It
   // never revokes them on its own: a key goes only on a confirmed click.
   test("revoke dialog lists the user's live minted keys and never auto-revokes", async ({

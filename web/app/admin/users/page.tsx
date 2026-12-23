@@ -244,7 +244,9 @@ export default function UsersPage() {
       setGrantNotice(
         out.super_admin_grant === "restored"
           ? "This account holds a super admin grant. Re-adding it made the grant active again."
-          : null,
+          : out.super_admin_grant === "not_restored"
+            ? "Removing this account\u2019s membership had ended its super admin grant. Re-adding it did not bring the grant back."
+            : null,
       );
     },
     onError: (err: Error) => {
@@ -880,7 +882,7 @@ export default function UsersPage() {
               </DialogTitle>
               <DialogDescription>
                 {removeMembership
-                  ? "Remove all of this user\u2019s roles and disable their account in this tenant. Their sessions and API keys here are revoked, and a super admin grant on this account ends."
+                  ? "Remove all of this user\u2019s roles and disable their account in this tenant. Their sessions and personal API keys here are revoked, and a super admin grant on this account ends."
                   : "Remove all of this user\u2019s roles in this tenant. The membership row is kept (the user can be re-assigned)."}{" "}
                 This action is audit-logged server-side.
               </DialogDescription>

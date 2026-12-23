@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/mgoodric/security-atlas/internal/api/adminusers"
 )
 
 // isolateSuperAdmins empties the platform-global super_admins table, so a
@@ -119,8 +121,11 @@ func TestRemoveMembership_EndsGrant_RestoreDoesNotReviveIt_3288(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("restore = %d %s, want 200", rr.Code, rr.Body)
 	}
-	if got := grantOutcome3288(t, rr.Body.Bytes()); got != "" {
-		t.Errorf("restore outcome = %q, want none", got)
+	if got := grantOutcome3288(t, rr.Body.Bytes()); got != "not_restored" {
+		t.Errorf("restore outcome = %q, want not_restored", got)
+	}
+	if me, _ := auditOutcome3288(t, tenant, target, "user_tenant_assign", "not_restored"); me != 1 {
+		t.Errorf("user_tenant_assign rows recording the grant = %d, want 1", me)
 	}
 	if hasGrant3288(t, target) {
 		t.Error("restore revived the grant")
@@ -210,6 +215,26 @@ func TestRemoveMembership_CrossTenantEndsGrant_3288(t *testing.T) {
 	}
 	if hasGrant3288(t, target) {
 		t.Error("grant survived the removal")
+	}
+}
+
+// An admin API key has no user id for the platform audit log to name.
+func TestRemoveMembership_GrantHolderByAPIKeyRefused_3288(t *testing.T) {
+	skipIfNoAdminPool(t)
+	isolateSuperAdmins(t)
+	tenant := seedTenant478(t, "test-3288-key")
+	member3288(t, tenant, "admin")
+	target := member3288(t, tenant, "viewer")
+	seedSuperAdmin(t, member3288(t, tenant, "viewer"))
+	seedSuperAdmin(t, target)
+	h := lastAdminRouter(adminusers.New(appPool).SetAuthPool(adminPool), tenant, uuid.Nil)
+
+	rr := doJSON(t, h, http.MethodPost, "/v1/admin/users/revoke", revokeBody(target, tenant, true))
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("remove by key = %d %s, want 403", rr.Code, rr.Body)
+	}
+	if !hasGrant3288(t, target) || status3288(t, target) != "active" {
+		t.Error("refused removal changed the account")
 	}
 }
 

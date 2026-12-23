@@ -167,8 +167,9 @@ type AssignResponse struct {
 	IDPIssuer         string   `json:"idp_issuer"`
 	IDPSubject        string   `json:"idp_subject"`
 	MembershipCreated bool     `json:"membership_created"`
-	// SuperAdminGrant is "restored" when re-adding this account made a
-	// super_admin grant on it usable again (#3288).
+	// SuperAdminGrant is set when re-adding an account (#3288): "restored"
+	// when a grant on it is usable again, "not_restored" when removing the
+	// membership had ended one.
 	SuperAdminGrant string `json:"super_admin_grant,omitempty"`
 }
 
@@ -559,6 +560,14 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 					return AssignResponse{}, errRestoreNeedsSuperAdmin
 				}
 				grantOutcome = grantRestored
+			} else {
+				ended, eerr := grantEndedByRemoval(ctx, tx, destUserID)
+				if eerr != nil {
+					return AssignResponse{}, eerr
+				}
+				if ended {
+					grantOutcome = grantNotRestored
+				}
 			}
 		}
 	}
@@ -709,10 +718,22 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 
 	grantOutcome := ""
 	if req.RemoveMembership {
-		ended, gerr := h.endGrant(r.Context(), tx, destTenant, targetUserID)
+		// A cross-tenant tx is already on the BYPASSRLS pool, so it can
+		// count super_admins itself without a second connection.
+		var everyTenant rowQuerier
+		if useAuthPool {
+			everyTenant = tx
+		} else if h.authPool != nil {
+			everyTenant = h.authPool
+		}
+		ended, gerr := endGrant(r.Context(), tx, everyTenant, actorID, destTenant, targetUserID)
 		if gerr != nil {
 			if errors.Is(gerr, errLastSuperAdmin) {
 				httpresp.WriteError(w, http.StatusConflict, lastSuperAdminReason)
+				return
+			}
+			if errors.Is(gerr, errGrantNeedsUser) {
+				httpresp.WriteError(w, http.StatusForbidden, grantNeedsUserReason)
 				return
 			}
 			httperr.WriteInternal(w, r, "end super_admin grant", gerr)
@@ -802,7 +823,7 @@ type auditAssignParams struct {
 	isSuper       bool
 	crossTenant   bool
 	useAuthPool   bool
-	grantOutcome  string // "", grantEnded or grantRestored
+	grantOutcome  string // "" or one of the grant* values
 }
 
 // writeAssignAudit writes the audit rows in the same transaction as the

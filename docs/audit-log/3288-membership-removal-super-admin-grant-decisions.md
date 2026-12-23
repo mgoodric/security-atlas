@@ -40,6 +40,13 @@ The revoke dialog had no way to remove a membership, so it gains an opt-in
 checkbox. A removal that ends a grant answers 200 with
 `super_admin_grant: "ended"`; every other revoke still answers 204.
 
+Re-adding reports `restored` (D2) or `not_restored`. The latter is read from
+`super_admin_audit_log`: the account's latest grant event is a revoke caused by
+a membership removal.
+
+An admin API key has no user id for that log to name, so it gets 403 when
+removing a grant holder.
+
 ## Not covered
 
 - SCIM reactivation of a grant holder that SCIM itself disabled, or that was
