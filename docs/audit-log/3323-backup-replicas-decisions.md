@@ -62,7 +62,9 @@ four times `ATLAS_BACKUP_MAX_DURATION` plus five minutes records a failed run,
 raises the alert and keeps waiting. It does not take the lock away: the hung
 call could still finish and delete. The restore check stops waiting for a first
 sweep after the same time, so that a lone replica hung in its first backup still
-gets the report. Until the hung replica is restarted, no replica backs up,
+gets the report. Such a lone replica is reported after about twice that time
+(8h10m at the defaults): the wait for the sweep, then the wait for the lock.
+Until the hung replica is restarted, no replica backs up,
 including those with healthy targets of their own.
 
 ## D7: the S3 marker is created with a conditional put
