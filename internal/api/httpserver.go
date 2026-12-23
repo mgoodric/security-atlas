@@ -154,12 +154,17 @@ func (s *Server) buildRouter() *chi.Mux {
 		// P0-191-10 invariant (no JWT enforcement on /oauth/token
 		// or /.well-known) while letting the approval endpoints
 		// authenticate the operator.
-		root.Use(jwtBypass(jwtmw.Middleware(s.jwtSigner, s.jwtRevoked, jwtmw.Options{
+		authenticate := jwtmw.Middleware(s.jwtSigner, s.jwtRevoked, jwtmw.Options{
 			ExpectedIssuer:   s.jwtIssuer,
 			ExpectedAudience: s.jwtAudience,
 			CookieName:       jwtmw.DefaultCookieName,
 			SuperAdmins:      s.jwtSuperAdmins,
-		}), "/auth/", "/health", "/ready", "/metrics", "/v1/version", "/v1/install-state",
+		})
+		// #3223: a token exchanged from an API key mints no credential.
+		// Composed with the JWT step, which is where its claims come from.
+		root.Use(jwtBypass(func(next http.Handler) http.Handler {
+			return authenticate(refuseKeyTokenMinting(next))
+		}, "/auth/", "/health", "/ready", "/metrics", "/v1/version", "/v1/install-state",
 			"/v1/calendar.ics", "/.well-known/", "/oauth/token",
 			"/oauth/authorize", "/oauth/revoke", "/oauth/introspect",
 			"/oauth/device_authorization", "/v1/test/issue-jwt", "/scim/",

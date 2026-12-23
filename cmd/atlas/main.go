@@ -414,6 +414,7 @@ func main() {
 				Issuer:        issuer,
 				AuditPool:     pool,
 				RatePerMinute: ratePerMin,
+				ClientIP:      authapi.ClientIP,
 			})
 			oauthHandler.AttachTokenEndpoint(ep)
 			logger.Info("atlas: OAuth token endpoint wired",

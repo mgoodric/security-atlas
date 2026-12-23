@@ -455,7 +455,8 @@ applies):
   requirements. The dry run lists it as a blocker, before any write, and no
   flag overrides it; retire the edge first (an active edge is a live mapping,
   and the #2240 guard refuses the delete under it);
-- a tenant has rows in a deletable table that cascades from it (framework
+- a tenant has rows in a deletable table that cascades from it (its own
+  versions and requirements under the framework, framework
   scopes and their applicability, CSF ratings, profiles and selections,
   retired overlay edges, import batches and their rows, rejected rows and
   candidates, decision scope predicates). An import batch that points at the
