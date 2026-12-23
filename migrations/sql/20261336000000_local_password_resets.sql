@@ -11,7 +11,7 @@
 --      20261323000000 plus 'api_key_exchange' from 20261326000000 (#3223),
 --      which lands first, so that neither drops the other's values.
 --
--- ADR-0030. Reversible via 20261329000000_local_password_resets.down.sql.
+-- ADR-0030. Reversible via 20261336000000_local_password_resets.down.sql.
 
 CREATE TABLE local_password_resets (
     id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
