@@ -1,4 +1,4 @@
-package walkthroughs_test
+package walkthroughs
 
 import (
 	"context"
@@ -13,7 +13,6 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
-	"github.com/mgoodric/security-atlas/internal/api/walkthroughs"
 	"github.com/mgoodric/security-atlas/internal/audit/walkthrough"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
@@ -40,7 +39,7 @@ func TestExport_CancelledBeforeReadIs499(t *testing.T) {
 	cancel()
 
 	w := httptest.NewRecorder()
-	walkthroughs.New(walkthrough.NewStore(walkthrough.Config{Pool: pool}), nil).Export(w,
+	New(walkthrough.NewStore(walkthrough.Config{Pool: pool}), nil).Export(w,
 		httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/walkthroughs/x/export?format=pdf", nil))
 	if w.Code != httperr.StatusClientClosedRequest {
 		t.Fatalf("status = %d, want %d; body=%s", w.Code, httperr.StatusClientClosedRequest, w.Body.String())

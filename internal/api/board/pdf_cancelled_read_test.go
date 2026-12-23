@@ -1,4 +1,4 @@
-package board_test
+package board
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	apiboard "github.com/mgoodric/security-atlas/internal/api/board"
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	board "github.com/mgoodric/security-atlas/internal/board"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
@@ -35,7 +34,7 @@ func TestBriefPDF_CancelledBeforeReadIs499(t *testing.T) {
 	cancel()
 
 	w := httptest.NewRecorder()
-	apiboard.New(nil, board.NewStore(pool)).PDF(w,
+	New(nil, board.NewStore(pool)).PDF(w,
 		httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/board-briefs/x/pdf", nil))
 	if w.Code != httperr.StatusClientClosedRequest {
 		t.Fatalf("status = %d, want %d; body=%s", w.Code, httperr.StatusClientClosedRequest, w.Body.String())

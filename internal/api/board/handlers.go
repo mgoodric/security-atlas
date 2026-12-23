@@ -34,6 +34,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
 	board "github.com/mgoodric/security-atlas/internal/board"
+	"github.com/mgoodric/security-atlas/internal/pdfrender"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
@@ -235,7 +236,7 @@ func (h *Handler) PDF(w http.ResponseWriter, r *http.Request) {
 	// The render budget + concurrency cap live on the shared pdfrender
 	// limiter (slice 475); board.RenderPDF routes through it. We do NOT wrap
 	// in a second WithTimeout here — the limiter owns the bounded deadline.
-	pdfBytes, err := board.RenderPDF(ctx, stored)
+	pdfBytes, err := board.RenderPDF(pdfrender.WithExport(ctx, "board-brief", r.URL.Path), stored)
 	if err != nil {
 		if writePDFDegradation(w, r, "board-brief", err) || httperr.ClientGone(w, r, err) {
 			return

@@ -260,22 +260,6 @@ func (l *Limiter) Do(ctx context.Context, fn renderFunc) ([]byte, error) {
 	return nil, err
 }
 
-// logAbandoned records a render that failed after its caller had gone. Do
-// returns the caller's error then, which handlers answer without logging, so
-// this is the only trace of what the renderer said (#3304). An err that is
-// only the cancellation is a closed tab, logged at INFO: a long elapsed time
-// there is what shows a hanging chrome. Anything else is chrome's own failure.
-func logAbandoned(ctx context.Context, err error, elapsed time.Duration) {
-	level := slog.LevelWarn
-	if errors.Is(err, ctx.Err()) {
-		level = slog.LevelInfo
-	}
-	slog.Log(ctx, level, "pdf render abandoned by caller",
-		"error", err.Error(),
-		"elapsed", elapsed,
-	)
-}
-
 // WarnIgnoredSettings logs each ATLAS_PDF_RENDER_* variable that is set to a
 // value the limiter does not use, and so takes the default for. The server
 // calls it at startup; Default itself is built on the first export.

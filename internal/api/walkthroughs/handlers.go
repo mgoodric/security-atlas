@@ -43,6 +43,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/artifact"
 	"github.com/mgoodric/security-atlas/internal/audit/walkthrough"
 	"github.com/mgoodric/security-atlas/internal/authz"
+	"github.com/mgoodric/security-atlas/internal/pdfrender"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
@@ -409,7 +410,7 @@ func (h *Handler) Export(w http.ResponseWriter, r *http.Request) {
 		// WithTimeout here — the limiter owns the bounded deadline. All three
 		// degradation modes (chrome absent / render deadline exceeded / render
 		// queue saturated) map to a deterministic 503 instead of a 500/hang.
-		buf, err := walkthrough.RenderPDF(r.Context(), wt)
+		buf, err := walkthrough.RenderPDF(pdfrender.WithExport(r.Context(), "walkthrough", r.URL.Path), wt)
 		if err != nil {
 			if writePDFDegradation(w, r, err) || httperr.ClientGone(w, r, err) {
 				return

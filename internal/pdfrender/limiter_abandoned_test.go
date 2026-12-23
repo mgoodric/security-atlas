@@ -4,11 +4,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"log"
 	"log/slog"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/mgoodric/security-atlas/internal/api/requestidmw"
 )
 
 // captureLog sends the default logger to a buffer until the test ends. It is
@@ -56,11 +61,36 @@ func TestDo_AbandonedRenderIsLogged(t *testing.T) {
 			},
 			[]string{"level=INFO", "context canceled", "elapsed="},
 		},
+		{
+			// The shape of chromedp v0.24.8's browserExitError.
+			"chrome dies as the client leaves",
+			func(cancel context.CancelFunc) renderFunc {
+				return func(context.Context) ([]byte, error) {
+					cancel()
+					return nil, renderError(fmt.Errorf("browser process exited: %w: %w",
+						errors.New("signal: killed"), context.Canceled))
+				}
+			},
+			[]string{"level=WARN", "signal: killed"},
+		},
+		{
+			// The shape of chromedp v0.24.8's Browser.lostError.
+			"chrome drops the connection as the client leaves",
+			func(cancel context.CancelFunc) renderFunc {
+				return func(context.Context) ([]byte, error) {
+					cancel()
+					return nil, renderError(fmt.Errorf("lost the connection to the browser: %w: %w",
+						io.EOF, context.Canceled))
+				}
+			},
+			[]string{"level=WARN", "EOF"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			logged := captureLog(t)
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx := requestidmw.WithRequestID(context.Background(), "req-1")
+			ctx, cancel := context.WithCancel(WithExport(ctx, "policy", "/v1/policies/p/pdf"))
 			defer cancel()
 
 			_, err := New(1, time.Minute, time.Second).Do(ctx, tc.render(cancel))
@@ -71,11 +101,38 @@ func TestDo_AbandonedRenderIsLogged(t *testing.T) {
 			if n := strings.Count(got, "pdf render abandoned by caller"); n != 1 {
 				t.Fatalf("abandoned render logged %d times, want 1:\n%s", n, got)
 			}
-			for _, want := range tc.want {
+			for _, want := range append(tc.want,
+				"artifact=policy", "path=/v1/policies/p/pdf", "request_id=req-1") {
 				if !strings.Contains(got, want) {
 					t.Errorf("log is missing %q:\n%s", want, got)
 				}
 			}
 		})
+	}
+}
+
+// #3304: a render the caller sat through for a long time may have hung, so the
+// plain cancellation is a WARN then.
+func TestDo_AbandonedSlowRenderWarns(t *testing.T) {
+	for _, tc := range []struct {
+		after time.Duration
+		want  string
+	}{
+		{abandonedSlowRender - time.Second, "level=INFO"},
+		{abandonedSlowRender, "level=WARN"},
+	} {
+		logged := captureLog(t)
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			time.AfterFunc(tc.after, cancel)
+			_, _ = New(1, time.Hour, time.Second).Do(ctx, func(ctx context.Context) ([]byte, error) {
+				<-ctx.Done()
+				return nil, renderError(ctx.Err())
+			})
+		})
+		if got := logged.String(); !strings.Contains(got, tc.want) {
+			t.Errorf("abandoned after %v, want %s:\n%s", tc.after, tc.want, got)
+		}
 	}
 }

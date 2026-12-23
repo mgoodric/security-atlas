@@ -396,8 +396,8 @@ or a negative `ATLAS_PDF_RENDER_TIMEOUT`. Where `0` is meaningful it is used:
 slots counts as that number. An empty value is the same as unset.
 
 With the defaults an export can take up to 105 s (a 15 s queue wait and a
-90 s render) before atlas answers, and closing the browser tab after a render
-timeout can add a few seconds more. Give a proxy in front of the web app a read
+90 s render) before atlas answers. After a render timeout, closing the tab of
+the headless Chrome that renders can add up to 5 s. Give a proxy in front of the web app a read
 timeout of at least 115 s (10 s above the 105 s), and raise it if you raise
 either value. A shorter one ends the export with the proxy's own 504 page
 instead of the message telling the user to try again.

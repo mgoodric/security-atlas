@@ -30,6 +30,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
+	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
 	"github.com/mgoodric/security-atlas/internal/oscal"
 )
@@ -190,7 +191,7 @@ func (h *Handler) runExport(w http.ResponseWriter, r *http.Request) (exportRespo
 		RequestedBy:       requestedBy,
 	})
 	if err != nil {
-		writeExportError(w, err)
+		writeExportError(w, r, err)
 		return exportResponse{}, false
 	}
 
@@ -251,7 +252,7 @@ func frozenDate(frozenAt string) string {
 }
 
 // writeExportError maps an internal/oscal error to the right HTTP status.
-func writeExportError(w http.ResponseWriter, err error) {
+func writeExportError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, oscal.ErrPeriodNotFrozen):
 		// Constitutional invariant 10: a non-frozen period cannot be
@@ -278,6 +279,9 @@ func writeExportError(w http.ResponseWriter, err error) {
 			"bundle signing failed; no bundle was produced")
 
 	default:
-		httpresp.WriteError(w, http.StatusInternalServerError, "oscal export failed")
+		if httperr.ClientGone(w, r, err) {
+			return
+		}
+		httperr.WriteInternal(w, r, "oscal export", err)
 	}
 }
