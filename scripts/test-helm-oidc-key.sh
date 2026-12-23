@@ -8,13 +8,14 @@
 # read ATLAS_OIDC_SECRET_KEY_FILE and the boot is fatal, so the invariant is:
 # whenever the key volume renders, the atlas pod has an fsGroup.
 #
-#   1. defaults: no key volume, no _FILE env, no fsGroup added.
+#   1. defaults with no other key volume (the OAuth signing-key PVC, #3295,
+#      switched off): no OIDC volume, no _FILE env, no fsGroup added.
 #   2. oidc.secretKey.existingSecret set: _FILE env, read-only mount,
 #      volume from that Secret with defaultMode 0440, fsGroup 65532.
 #   3. an explicit podSecurityContext.fsGroup wins over 65532.
 #   4. values-production.yaml: the mount is off until a Secret is named.
 #   5. values-production.yaml + existingSecret: fsGroup 65532 is added.
-#   6. the NATS pod gets no fsGroup from the key mount.
+#   6. the NATS pod keeps its own fsGroup, not the key mount's.
 #
 # Needs helm on PATH. Exit 0 = all assertions pass, 1 = one failed.
 
@@ -58,7 +59,7 @@ expect_fsgroup_with_mount() {
   fi
 }
 
-out="$(render)"
+out="$(render --set oauth.signingKey.persistence.enabled=false)"
 expect_absent defaults "$out" 'ATLAS_OIDC_SECRET_KEY_FILE'
 expect_absent defaults "$out" 'oidc-secret-key'
 expect_absent defaults "$out" 'fsGroup'
@@ -90,7 +91,7 @@ expect production-mounted "$out" '^ +defaultMode: 0440$'
 expect_fsgroup_with_mount production-mounted "$out"
 
 out="$(helm template t "$chart" --show-only templates/nats-statefulset.yaml --set oidc.secretKey.existingSecret=atlas-oidc-key)"
-expect_absent nats "$out" 'fsGroup'
+expect_absent nats "$out" 'fsGroup: 65532'
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures assertion(s) failed"

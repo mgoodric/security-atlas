@@ -205,7 +205,7 @@ func validate(cw *Crosswalk) error {
 	// framework id its own way, so it would add a second global 'scf' row
 	// (UNIQUE (tenant_id, slug) treats NULL tenants as distinct).
 	if strings.EqualFold(strings.TrimSpace(cw.FrameworkSlug), scfSlug) {
-		return fmt.Errorf("crosswalk: framework_slug %q is reserved for the Secure Controls Framework; load an SCF catalog with `atlas-cli catalog import-scf`, or give the crosswalk its own framework slug", scfSlug)
+		return fmt.Errorf("crosswalk: framework_slug %q is reserved for the Secure Controls Framework (the check ignores case and surrounding spaces); load an SCF catalog with `atlas-cli catalog import-scf`, or give the crosswalk its own framework slug", cw.FrameworkSlug)
 	}
 	if cw.FrameworkVersion == "" {
 		return errors.New("crosswalk: framework_version is required")
