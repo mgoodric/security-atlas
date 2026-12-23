@@ -212,6 +212,7 @@ GET /v1/saved-views dashboard
 GET /v1/scopes/cells scopes
 GET /v1/scopes/dimensions scopes
 GET /v1/search dashboard
+GET /v1/tenants/{id} settings_admin
 GET /v1/themes risk
 GET /v1/vendors third_party_risk
 GET /v1/vendors/burndown third_party_risk

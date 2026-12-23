@@ -1,4 +1,4 @@
-// Slice 144 — BFF proxy for PATCH /v1/tenants/{id}.
+// Slice 144 — BFF proxy for PATCH /v1/tenants/{id}; #3210 adds the GET.
 //
 // Forwards the atlas_jwt cookie (slice 189 D1 — the OAuth-issued
 // JWT) to the platform's `/v1/tenants/{id}` handler. The platform
@@ -24,7 +24,22 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { apiBaseURL } from "@/lib/api/base";
 import { ATLAS_JWT_COOKIE } from "@/app/oauth/callback/route";
-import { rejectNonUUID, upstreamBody } from "@/lib/api/bff";
+import {
+  forwardJSON,
+  noStore,
+  rejectNonUUID,
+  upstreamBody,
+} from "@/lib/api/bff";
+
+export async function GET(
+  _req: NextRequest,
+  { params }: { params: Promise<{ id: string }> },
+): Promise<Response> {
+  const { id } = await params;
+  const bad = rejectNonUUID({ id });
+  if (bad) return bad;
+  return noStore(await forwardJSON(`/v1/tenants/${encodeURIComponent(id)}`));
+}
 
 export async function PATCH(
   req: NextRequest,

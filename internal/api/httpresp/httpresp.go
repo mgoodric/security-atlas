@@ -85,6 +85,20 @@ func WriteConcurrentFreeze(w http.ResponseWriter, msg string) {
 	})
 }
 
+// CodeSelfApproval is the stable `code` on an approval refused because the
+// approver is the requester (or an author of the draft) and the organisation
+// has not turned on Allow self-approval (ADR 0024). The web client names the
+// setting on it (#3210). A refusal the setting would not lift never carries it.
+const CodeSelfApproval = "self_approval"
+
+// WriteSelfApproval writes a 403 {"error": msg, "code": "self_approval"}.
+func WriteSelfApproval(w http.ResponseWriter, msg string) {
+	WriteJSON(w, http.StatusForbidden, map[string]string{
+		"error": msg,
+		"code":  CodeSelfApproval,
+	})
+}
+
 // CodeFeatureNotEnabled is the stable `code` on a refusal for a feature this
 // deployment has switched off (an unset env gate, an unwired AI service). A
 // client branches on the code, not on the wording (#2730).

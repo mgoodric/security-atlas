@@ -129,6 +129,10 @@ var (
 	// ErrSegregationOfDuties is returned when the approver/denier credential
 	// matches the requester. Same credential cannot file and adjudicate.
 	ErrSegregationOfDuties = errors.New("exception: approver must differ from requester (segregation of duties)")
+	// ErrSelfApprovalOff is the ErrSegregationOfDuties refusal that turning
+	// on Allow self-approval would lift (#3210). A denial and a requester
+	// recorded by session are refused whatever the setting, and are not it.
+	ErrSelfApprovalOff = fmt.Errorf("%w: self-approval is off", ErrSegregationOfDuties)
 	// ErrApproverNotPerson is returned when the approving credential
 	// belongs to no user: an unbound API key, an OAuth client or the
 	// bootstrap admin. Only people approve, with or without the
@@ -483,7 +487,7 @@ func CheckApprover(requester string, a approval.Approver, allowSelf bool) (selfA
 	case errors.Is(err, approval.ErrNotPerson):
 		return false, ErrApproverNotPerson
 	case errors.Is(err, approval.ErrSelfApproval):
-		return false, ErrSegregationOfDuties
+		return false, ErrSelfApprovalOff
 	}
 	return self, err
 }
