@@ -35,35 +35,37 @@ type Doc struct {
 	BodyMd        string
 }
 
-// DefaultTimeout is the wall-clock budget a caller gives a single render.
-// It matches the shared pdfrender.DefaultRenderTimeout. Slice 340 raised it
-// from 30s to 90s (a 60s DevTools websocket-URL window plus 30s to render)
-// after the `TestRender_ProducesRealPDF (20.04s)` cold-start flake. chromedp
-// v0.23 launches Chrome over a pipe, so that window is gone, and #1847 stops
-// the component-update calls that made a cold start slow. The budget is kept
-// at 90s as a hang bound rather than a render estimate: a healthy render
-// finishes in a few seconds, and lowering it buys nothing but flake risk on
-// a loaded runner.
+// DefaultTimeout is the default render deadline, kept for callers that bound
+// their own context. Render applies the shared limiter's deadline
+// (ATLAS_PDF_RENDER_TIMEOUT) itself.
+//
+// Deprecated: use pdfrender.Default().RenderTimeout().
 const DefaultTimeout = pdfrender.DefaultRenderTimeout
 
 // ErrChromeUnavailable is returned when chromedp could not launch a
-// browser. The HTTP handler maps this to 503 so operators can run the
-// platform without Chrome (PDF endpoint disabled) until they install it.
+// browser. The HTTP handler maps this to 409 feature_not_enabled so operators
+// can run the platform without Chrome (PDF endpoint disabled) until they
+// install it (#2786).
 var ErrChromeUnavailable = pdfrender.ErrChromeUnavailable
 
 // Render returns a PDF byte stream for the supplied document. The
-// returned bytes begin with the literal `%PDF-` magic header. Blocking;
-// caller supplies the timeout via ctx.
+// returned bytes begin with the literal `%PDF-` magic header. Blocking.
+//
+// The render is governed by the process-wide pdfrender.Limiter: it takes a
+// concurrency slot (bounded wait, then pdfrender.ErrQueueSaturated) and runs
+// under the limiter's render deadline (pdfrender.ErrRenderDeadline on expiry).
 func Render(ctx context.Context, doc Doc) ([]byte, error) {
 	if ctx == nil {
 		return nil, errors.New("policy/pdf: nil context")
 	}
 	htmlDoc := buildHTML(doc)
-	buf, err := pdfrender.PrintHTML(ctx, htmlDoc)
-	if err != nil {
-		return nil, fmt.Errorf("policy/pdf: %w", err)
-	}
-	return buf, nil
+	return pdfrender.Default().Do(ctx, func(ctx context.Context) ([]byte, error) {
+		buf, err := pdfrender.PrintHTML(ctx, htmlDoc)
+		if err != nil {
+			return nil, fmt.Errorf("policy/pdf: %w", err)
+		}
+		return buf, nil
+	})
 }
 
 // buildHTML renders the policy as a minimal HTML document. Intentional

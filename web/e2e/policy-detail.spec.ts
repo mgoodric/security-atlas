@@ -146,6 +146,10 @@ test.describe("policy detail route (slice 672)", () => {
 
     // The PDF link is present (the one outbound action; read-only page).
     await expect(page.getByTestId("policy-detail-pdf-link")).toBeVisible();
+    // #3257: a /v1 link would be cut off by the Next rewrite after 30s.
+    await expect(
+      page.getByTestId("policy-detail-pdf-link").getByRole("link"),
+    ).toHaveAttribute("href", /^\/api\/policies\/[^/]+\/pdf$/);
   });
 
   test("AC-3: a missing policy id renders the in-shell not-found, NOT a stranded full-page 404", async ({
