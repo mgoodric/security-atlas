@@ -1094,7 +1094,8 @@ type Querier interface {
 	// Resolves "?framework_version=slug:version" into a framework_versions
 	// row. Used by both the anchor->requirements and control->coverage
 	// handlers to translate the URL param into a stable id for the pinned
-	// traversal. NULL tenant_id constraint scopes to the global catalog.
+	// traversal. Resolves a bundled framework or the caller's own (#3221); own
+	// wins a shared slug. Run in a tenant transaction, or RLS hides own rows.
 	GetFrameworkVersionBySlugAndVersion(ctx context.Context, arg GetFrameworkVersionBySlugAndVersionParams) (FrameworkVersion, error)
 	// The framework name, slug and version string that title an SoA export
 	// (#1791). Global catalog rows and the caller tenant's own rows are visible.

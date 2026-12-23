@@ -152,6 +152,16 @@ export default function ControlImportUploadPage() {
                 </option>
               ))}
             </Select>
+            {frameworksQ.isError ? (
+              <Alert
+                variant="destructive"
+                data-testid="control-import-frameworks-error"
+              >
+                <AlertDescription>
+                  Could not load frameworks: {frameworksQ.error.message}
+                </AlertDescription>
+              </Alert>
+            ) : null}
           </div>
           <div className="space-y-1.5">
             <label htmlFor={fileId} className="text-sm font-medium">

@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -294,5 +295,95 @@ func TestOwnFramework_OSCALExclusionRead(t *testing.T) {
 	}
 	if other := read(b.id); len(other) != 0 {
 		t.Fatalf("B reads %d of A's exclusions", len(other))
+	}
+}
+
+// Pinning slug:version on the anchor and control coverage reads finds an own
+// framework, with a version that has a space; another tenant finds nothing.
+func TestOwnFramework_PinnedVersionAndSupersededVersion(t *testing.T) {
+	e := newEnv(t)
+	scfreleasetest.LoadAB(t, e.migrate)
+	a, b := e.tenant(t), e.tenant(t)
+	e.control(t, a.id)
+	controlID := e.controlID(t, a.id)
+	versionID, slug := e.privateFramework(t, a, "House Rules")
+	reqID := e.browse(t, versionID, a.admin)["A.1"].id
+	if r := e.json(t, overlayPath, a.grc, mapping(slug, "A.1", scfreleasetest.ReleaseB, "IAC-06")); r.status != http.StatusCreated {
+		t.Fatalf("map: %d %s", r.status, r.raw)
+	}
+	var anchorID string
+	if err := e.migrate.QueryRow(context.Background(),
+		`SELECT scf_anchor_id::text FROM controls WHERE id = $1`, controlID).Scan(&anchorID); err != nil {
+		t.Fatal(err)
+	}
+
+	listed := func() bool {
+		t.Helper()
+		res := e.get(t, "/v1/controls?include=state&framework="+slug, a.admin)
+		if res.status != http.StatusOK {
+			t.Fatalf("controls: %d %s", res.status, res.raw)
+		}
+		return res.body["total"] == float64(1)
+	}
+	if !listed() {
+		t.Fatal("current version not listed")
+	}
+
+	second := e.add(t, a.admin, "House Rules", "2 draft")
+	if second.status != http.StatusCreated {
+		t.Fatalf("second version: %d %s", second.status, second.raw)
+	}
+	// The mapping stays on the superseded version, so nothing is listed.
+	if listed() {
+		t.Fatal("superseded version still listed")
+	}
+
+	paths := []string{"/v1/anchors/" + anchorID + "/requirements", "/v1/controls/" + controlID + "/coverage"}
+	for _, path := range paths {
+		pinned := e.get(t, path+"?framework_version="+slug+":1", a.admin)
+		if pinned.status != http.StatusOK || !strings.Contains(pinned.raw, reqID) {
+			t.Fatalf("pinned %s: %d %s", path, pinned.status, pinned.raw)
+		}
+		spaced := e.get(t, path+"?framework_version="+url.QueryEscape(slug+":2 draft"), a.admin)
+		if spaced.status != http.StatusOK || strings.Contains(spaced.raw, reqID) {
+			t.Fatalf("pinned to the unmapped version %s: %d %s", path, spaced.status, spaced.raw)
+		}
+	}
+	other := e.get(t, paths[0]+"?framework_version="+slug+":1", b.admin)
+	if other.status != http.StatusOK || strings.Contains(other.raw, reqID) {
+		t.Fatalf("other tenant pinned: %d %s", other.status, other.raw)
+	}
+}
+
+// A bundled framework with the same slug loses to the organisation's own in
+// the "audited under" report.
+func TestOwnFramework_WinsASharedSlug(t *testing.T) {
+	e := newEnv(t)
+	scfreleasetest.LoadAB(t, e.migrate)
+	a := e.tenant(t)
+	e.control(t, a.id)
+	versionID, slug := e.privateFramework(t, a, "House Rules "+uuid.NewString()[:8])
+	own := e.browse(t, versionID, a.admin)["A.2"].id
+
+	ctx := context.Background()
+	fwID, verID, reqID := uuid.New(), uuid.New(), uuid.New()
+	for _, stmt := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO frameworks (id, name, slug, issuer) VALUES ($1, $2, $2, 'x')`, []any{fwID, slug}},
+		{`INSERT INTO framework_versions (id, framework_id, version) VALUES ($1, $2, '1')`, []any{verID, fwID}},
+		{`INSERT INTO framework_requirements (id, framework_version_id, code, title) VALUES ($1, $2, 'A.2', 'Bundled')`, []any{reqID, verID}},
+		{`UPDATE controls SET external_refs = jsonb_build_array(jsonb_build_object('system', $2::text, 'kind', 'tested_under', 'id', 'A.2')) WHERE tenant_id = $1`, []any{a.id, slug}},
+	} {
+		if _, err := e.migrate.Exec(ctx, stmt.sql, stmt.args...); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	t.Cleanup(func() { _, _ = e.migrate.Exec(context.Background(), `DELETE FROM frameworks WHERE id = $1`, fwID) })
+
+	report := e.get(t, "/v1/mapping-overlays/audited-under?framework="+slug, a.admin)
+	if report.status != http.StatusOK || !strings.Contains(report.raw, own) || strings.Contains(report.raw, reqID.String()) {
+		t.Fatalf("audited under: %d %s", report.status, report.raw)
 	}
 }

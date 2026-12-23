@@ -246,7 +246,8 @@ func (h *Handler) lookupRequirement(ctx context.Context, idOrCode string) (dbx.F
 
 // resolveFrameworkVersion parses ?framework_version=slug:version. Returns
 // (row, true) on success; (zero, false) if the param shape is invalid
-// or the slug:version pair doesn't exist in the catalog. Handlers
+// or the slug:version pair names neither a bundled framework version nor one
+// of the caller's own. Handlers
 // interpret false as "no rows match" (200 + empty list), not 404 —
 // the underlying anchor/requirement still resolved, just not the pin.
 func (h *Handler) resolveFrameworkVersion(ctx context.Context, param string) (dbx.FrameworkVersion, bool) {
@@ -254,9 +255,17 @@ func (h *Handler) resolveFrameworkVersion(ctx context.Context, param string) (db
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		return dbx.FrameworkVersion{}, false
 	}
-	row, err := h.q.GetFrameworkVersionBySlugAndVersion(ctx, dbx.GetFrameworkVersionBySlugAndVersionParams{
-		Slug:    parts[0],
-		Version: parts[1],
+	var row dbx.FrameworkVersion
+	// An organisation's own framework is visible only inside its tenant
+	// transaction (#3221).
+	err := h.inTenantTx(ctx, func(ctx context.Context, q *dbx.Queries) error {
+		var err error
+		row, err = q.GetFrameworkVersionBySlugAndVersion(ctx, dbx.GetFrameworkVersionBySlugAndVersionParams{
+			Slug:     parts[0],
+			Version:  parts[1],
+			TenantID: pgUUIDFromTenantCtx(ctx),
+		})
+		return err
 	})
 	if err != nil {
 		return dbx.FrameworkVersion{}, false

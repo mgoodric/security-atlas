@@ -15,7 +15,10 @@ import { SEGMENT, rejectUnsafeSegment } from "@/lib/api/bff";
 // Input discipline: only a `slug:version` shaped value is forwarded. Anything
 // else is dropped (treated as no pin) rather than passed through verbatim — the
 // BFF never forwards arbitrary client text into the upstream query string.
-const FRAMEWORK_VERSION_RE = /^[A-Za-z0-9._-]+:[A-Za-z0-9._-]+$/;
+// The slug is letters, digits, `.`, `_` and `-` in any script; an
+// organisation's version is any short text without a colon or control
+// character (#3221). The value is URL-encoded before it goes upstream.
+const FRAMEWORK_VERSION_RE = /^[\p{L}\p{N}._-]+:[^:\p{Cc}]{1,64}$/u;
 
 export async function GET(
   request: NextRequest,

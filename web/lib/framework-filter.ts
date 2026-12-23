@@ -40,6 +40,28 @@ export function frameworkFilterOptions(
 }
 
 /**
+ * The pill's options before the framework list has loaded, or when it failed:
+ * the value in force is offered under its own name, so the list is never
+ * narrowed by a filter the pill does not show.
+ */
+export function unloadedFrameworkOptions(
+  selected: string,
+): { value: string; label: string }[] {
+  const all = frameworkFilterOptions([]);
+  return selected === ALL
+    ? all
+    : [...all, { value: selected, label: selected }];
+}
+
+/** Whether a URL or saved-view value names no framework in the loaded list. */
+export function namesNoFramework(
+  raw: string,
+  options: { value: string }[],
+): boolean {
+  return !!raw && raw !== ALL && resolveFrameworkFilter(raw, options) === ALL;
+}
+
+/**
  * The filter value a URL or saved view asks for. A loaded slug is itself; an
  * old fixed-list value reads as the bundled framework it named. Once the
  * options are known, a value naming none of them reads as "all", so the list

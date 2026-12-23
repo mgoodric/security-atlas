@@ -59,6 +59,7 @@ import {
   type FilterPill,
   type ListColumn,
 } from "@/components/list";
+import { UnknownFrameworkNotice } from "@/components/list/unknown-framework-notice";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -69,7 +70,9 @@ import {
 import { listFrameworksWithVersions } from "@/lib/api/framework-import";
 import {
   frameworkFilterOptions,
+  namesNoFramework,
   resolveFrameworkFilter,
+  unloadedFrameworkOptions,
 } from "@/lib/framework-filter";
 
 import {
@@ -164,22 +167,24 @@ function AuditsPageInner() {
     queryKey: ["frameworks", "versions"],
     queryFn: listFrameworksWithVersions,
   });
-  const frameworkOptions = useMemo(
-    () => frameworkFilterOptions(frameworksQ.data ?? []),
+  const loadedFrameworks = useMemo(
+    () => frameworksQ.data && frameworkFilterOptions(frameworksQ.data),
     [frameworksQ.data],
   );
+  const rawFramework = search.get("framework") ?? ALL;
+  const unknownFramework =
+    !!loadedFrameworks && namesNoFramework(rawFramework, loadedFrameworks);
   const filters: AuditFilters = useMemo(() => {
     const out = { ...DEFAULT_FILTERS };
     for (const k of FILTER_KEYS) {
       const v = search.get(k);
       if (v) out[k] = v;
     }
-    out.framework = resolveFrameworkFilter(
-      out.framework,
-      frameworksQ.data && frameworkOptions,
-    );
+    out.framework = resolveFrameworkFilter(out.framework, loadedFrameworks);
     return out;
-  }, [search, frameworksQ.data, frameworkOptions]);
+  }, [search, loadedFrameworks]);
+  const frameworkOptions =
+    loadedFrameworks ?? unloadedFrameworkOptions(filters.framework);
 
   const updateFilter = (key: keyof AuditFilters, value: string) => {
     const next = setFilter(filters, key, value);
@@ -576,6 +581,9 @@ function AuditsPageInner() {
         />
       }
     >
+      {unknownFramework ? (
+        <UnknownFrameworkNotice value={rawFramework} />
+      ) : null}
       <ListTable<AuditPeriod>
         columns={columns}
         rows={visible}

@@ -69,6 +69,7 @@ import {
   type ListColumn,
 } from "@/components/list";
 import { DemoBadge } from "@/components/demo-badge";
+import { UnknownFrameworkNotice } from "@/components/list/unknown-framework-notice";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -103,7 +104,9 @@ import { APIError } from "@/lib/api/base";
 import { listFrameworksWithVersions } from "@/lib/api/framework-import";
 import {
   frameworkFilterOptions,
+  namesNoFramework,
   resolveFrameworkFilter,
+  unloadedFrameworkOptions,
 } from "@/lib/framework-filter";
 import {
   CONTROLS_EXPORT_FORMATS,
@@ -341,22 +344,24 @@ function ControlsPageInner() {
     queryKey: ["frameworks", "versions"],
     queryFn: listFrameworksWithVersions,
   });
-  const frameworkOptions = useMemo(
-    () => frameworkFilterOptions(frameworksQ.data ?? [], ["scf"]),
+  const loadedFrameworks = useMemo(
+    () => frameworksQ.data && frameworkFilterOptions(frameworksQ.data, ["scf"]),
     [frameworksQ.data],
   );
+  const rawFramework = search.get("framework") ?? ALL;
+  const unknownFramework =
+    !!loadedFrameworks && namesNoFramework(rawFramework, loadedFrameworks);
   const filters: ControlFilters = useMemo(() => {
     const out = { ...DEFAULT_FILTERS };
     for (const k of FILTER_KEYS) {
       const v = search.get(k);
       if (v) out[k] = v;
     }
-    out.framework = resolveFrameworkFilter(
-      out.framework,
-      frameworksQ.data && frameworkOptions,
-    );
+    out.framework = resolveFrameworkFilter(out.framework, loadedFrameworks);
     return normalizeFilters(out);
-  }, [search, frameworksQ.data, frameworkOptions]);
+  }, [search, loadedFrameworks]);
+  const frameworkOptions =
+    loadedFrameworks ?? unloadedFrameworkOptions(filters.framework);
 
   // Slice 227 — current page index. URL is the source of truth so the
   // page is bookmarkable and survives refresh. Invalid / missing /
@@ -1530,6 +1535,9 @@ function ControlsPageInner() {
           bar (shown only when a selection exists). The save affordance
           is enabled only when at least one filter is active (saving the
           all-default filter set is meaningless). */}
+      {view === "mine" && unknownFramework ? (
+        <UnknownFrameworkNotice value={rawFramework} />
+      ) : null}
       <SavedViewsBar
         views={savedViews}
         activeViewId={activeViewId}

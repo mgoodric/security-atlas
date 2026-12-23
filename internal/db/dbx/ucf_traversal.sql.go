@@ -17,20 +17,24 @@ FROM framework_versions fv
 JOIN frameworks f ON f.id = fv.framework_id
 WHERE f.slug = $1
   AND fv.version = $2
-  AND f.tenant_id IS NULL
+  AND (f.tenant_id IS NULL OR f.tenant_id = $3)
+ORDER BY f.tenant_id NULLS LAST
+LIMIT 1
 `
 
 type GetFrameworkVersionBySlugAndVersionParams struct {
-	Slug    string `json:"slug"`
-	Version string `json:"version"`
+	Slug     string      `json:"slug"`
+	Version  string      `json:"version"`
+	TenantID pgtype.UUID `json:"tenant_id"`
 }
 
 // Resolves "?framework_version=slug:version" into a framework_versions
 // row. Used by both the anchor->requirements and control->coverage
 // handlers to translate the URL param into a stable id for the pinned
-// traversal. NULL tenant_id constraint scopes to the global catalog.
+// traversal. Resolves a bundled framework or the caller's own (#3221); own
+// wins a shared slug. Run in a tenant transaction, or RLS hides own rows.
 func (q *Queries) GetFrameworkVersionBySlugAndVersion(ctx context.Context, arg GetFrameworkVersionBySlugAndVersionParams) (FrameworkVersion, error) {
-	row := q.db.QueryRow(ctx, getFrameworkVersionBySlugAndVersion, arg.Slug, arg.Version)
+	row := q.db.QueryRow(ctx, getFrameworkVersionBySlugAndVersion, arg.Slug, arg.Version, arg.TenantID)
 	var i FrameworkVersion
 	err := row.Scan(
 		&i.ID,

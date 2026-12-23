@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   frameworkFilterOptions,
+  namesNoFramework,
   resolveFrameworkFilter,
+  unloadedFrameworkOptions,
 } from "./framework-filter";
 
 const fw = (slug: string, name: string, own = false) => ({
@@ -66,5 +68,27 @@ describe("resolveFrameworkFilter", () => {
     expect(resolveFrameworkFilter("gdpr", options)).toBe("all");
     expect(resolveFrameworkFilter("gdpr")).toBe("gdpr");
     expect(resolveFrameworkFilter("", options)).toBe("all");
+  });
+});
+
+describe("unloadedFrameworkOptions", () => {
+  it("shows the value in force while the list is pending or failed", () => {
+    expect(unloadedFrameworkOptions("soc2")).toContainEqual({
+      value: "soc2",
+      label: "soc2",
+    });
+    expect(unloadedFrameworkOptions("all")).toHaveLength(1);
+  });
+});
+
+describe("namesNoFramework", () => {
+  const options = frameworkFilterOptions(loaded);
+
+  it("is true only for a value the loaded list cannot show", () => {
+    expect(namesNoFramework("gdpr", options)).toBe(true);
+    expect(namesNoFramework("pci_dss", options)).toBe(false);
+    expect(namesNoFramework("soc2", options)).toBe(false);
+    expect(namesNoFramework("all", options)).toBe(false);
+    expect(namesNoFramework("", options)).toBe(false);
   });
 });
