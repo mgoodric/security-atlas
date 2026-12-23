@@ -328,7 +328,7 @@ security-atlas-cli controls upload   ./my-control.tar.gz
 
 `validate` is local-only: no network call, no auth required, exits non-zero with a printed field path on the first schema error.
 
-`upload` posts to `POST /v1/controls:upload-bundle` and prints the resulting `control_id`, `version`, and `superseded_id` (if this upload replaced a prior version).
+`upload` posts to `POST /v1/controls:upload-bundle` and prints the resulting `control_id`, `version`, and, if this upload replaced a prior version, `superseded_id` and `links_left_behind`.
 
 ### HTTP
 
@@ -345,16 +345,18 @@ Body either:
 
 Responses:
 
-| Status | Meaning                                                                                                            |
-| ------ | ------------------------------------------------------------------------------------------------------------------ |
-| 201    | New control row created (initial upload, body has `control_id`, `bundle_id`, `version=1`).                         |
-| 200    | New version row created and prior superseded (body has `control_id`, `bundle_id`, `version=N+1`, `superseded_id`). |
-| 400    | Bundle malformed (missing field, bad applicability_expr, tar slip, unknown evidence_kind, too large).              |
-| 403    | Calling credential is not admin.                                                                                   |
-| 404    | `scf_anchor_id` does not resolve to an `scf_anchors` row.                                                          |
-| 413    | Tarball over the size limit.                                                                                       |
+| Status | Meaning                                                                                                                                 |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| 201    | New control row created (initial upload, body has `control_id`, `bundle_id`, `version=1`).                                              |
+| 200    | New version row created and prior superseded (body has `control_id`, `bundle_id`, `version=N+1`, `superseded_id`, `links_left_behind`). |
+| 400    | Bundle malformed (missing field, bad applicability_expr, tar slip, unknown evidence_kind, too large).                                   |
+| 403    | Calling credential is not admin.                                                                                                        |
+| 404    | `scf_anchor_id` does not resolve to an `scf_anchors` row.                                                                               |
+| 413    | Tarball over the size limit.                                                                                                            |
 
 A successful response carries `anchor_warning` when the `scf_anchor_id` reaches no requirement in an enabled framework, so the control earns no framework credit (#1738). Enabled means the tenant's activated FrameworkScopes, or every current framework version when none is activated. The warning names the parent anchor (`NET-26.5` -> `NET-26`) when that one is mapped. It is non-fatal: the control is persisted, and `atlas-cli controls upload` repeats it on stderr. `validate` does not check it, because it is local-only and has no catalog.
+
+`links_left_behind` is set with `superseded_id` (#3254): `owners`, `risks` and `exceptions` count the links still on the replaced version, and `carry_forward_path` is the `POST /v1/controls/{id}/carry-forward` route (tenant admin) that moves them.
 
 ### Versioning + supersession
 

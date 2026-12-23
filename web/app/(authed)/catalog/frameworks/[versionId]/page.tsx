@@ -1,17 +1,21 @@
 "use client";
 
 // #3219 — one framework version's requirements. A requirement no mapping
-// ties to an SCF control reads "Not mapped".
+// ties to an SCF control reads "Not mapped". #3220: the list can show only
+// the unmapped ones, flags org mappings an SCF release change left behind,
+// and takes a file of mappings for the organisation's own frameworks.
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 
+import { MappingImport } from "@/components/mappings/mapping-import";
 import { PageShell } from "@/components/shell/page-shell";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -29,6 +33,7 @@ const byCode = new Intl.Collator(undefined, { numeric: true });
 export default function FrameworkVersionPage() {
   const { versionId } = useParams<{ versionId: string }>();
   const [filter, setFilter] = useState("");
+  const [unmappedOnly, setUnmappedOnly] = useState(false);
   const q = useQuery({
     queryKey: ["framework-version", versionId, "requirements"],
     queryFn: () => getVersionRequirements(versionId),
@@ -37,9 +42,13 @@ export default function FrameworkVersionPage() {
   const needle = filter.trim().toLowerCase();
   const all = q.data?.requirements ?? [];
   const shown = all
+    .filter((r) => !unmappedOnly || !r.mapped)
     .filter((r) => `${r.code} ${r.title}`.toLowerCase().includes(needle))
     .sort((a, b) => byCode.compare(a.code, b.code));
-  const unmapped = all.filter((r) => !r.mapped).length;
+  const mapped = all.filter((r) => r.mapped).length;
+  // Only your own framework's requirements have the card that remaps one.
+  const own = Boolean(q.data?.framework.organisation_owned);
+  const stale = own ? all.filter((r) => r.needs_remap).length : 0;
 
   return (
     <PageShell
@@ -49,7 +58,11 @@ export default function FrameworkVersionPage() {
           : "Framework"
       }
       subtitle={
-        q.data ? `${all.length} requirements, ${unmapped} not mapped.` : null
+        q.data
+          ? `${mapped} of ${all.length} requirements mapped, ${
+              all.length - mapped
+            } not mapped.`
+          : null
       }
       actions={
         <Link
@@ -69,14 +82,34 @@ export default function FrameworkVersionPage() {
       ) : null}
       {q.data ? (
         <div className="space-y-4">
-          <Input
-            type="search"
-            aria-label="Filter requirements"
-            placeholder="Filter by code or title"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            className="max-w-sm"
-          />
+          {stale > 0 ? (
+            <Alert data-testid="framework-needs-remap">
+              <AlertDescription>
+                {stale === 1
+                  ? "1 requirement has a mapping"
+                  : `${stale} requirements have mappings`}{" "}
+                that could not be carried over to SCF {q.data.scf_release}. Open
+                each one marked Needs remapping.
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-4">
+            <Input
+              type="search"
+              aria-label="Filter requirements"
+              placeholder="Filter by code or title"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              className="max-w-sm"
+            />
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={unmappedOnly}
+                onCheckedChange={(v) => setUnmappedOnly(v === true)}
+              />
+              Show only unmapped
+            </label>
+          </div>
           <Table>
             <TableHeader>
               <TableRow>
@@ -103,11 +136,24 @@ export default function FrameworkVersionPage() {
                     <Badge variant={r.mapped ? "secondary" : "outline"}>
                       {r.mapped ? "Mapped" : "Not mapped"}
                     </Badge>
+                    {own && r.needs_remap ? (
+                      <Badge variant="warning" className="ml-1">
+                        Needs remapping
+                      </Badge>
+                    ) : null}
                   </TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
+          {q.data.framework.organisation_owned ? (
+            <MappingImport
+              framework={q.data.framework.slug}
+              version={q.data.version.version}
+              versionId={versionId}
+              release={q.data.scf_release}
+            />
+          ) : null}
         </div>
       ) : null}
     </PageShell>

@@ -857,6 +857,50 @@ func (q *Queries) ListRiskIDsLinkedToControl(ctx context.Context, arg ListRiskID
 	return items, nil
 }
 
+const listRiskSupersededControls = `-- name: ListRiskSupersededControls :many
+SELECT c.id AS control_id, c.title, a.id AS current_control_id
+FROM risk_control_links l
+JOIN controls c ON c.tenant_id = l.tenant_id AND c.id = l.control_id
+LEFT JOIN controls a
+  ON a.tenant_id = c.tenant_id AND a.bundle_id = c.bundle_id AND a.superseded_by IS NULL
+WHERE l.tenant_id = $1 AND l.risk_id = $2 AND c.superseded_by IS NOT NULL
+ORDER BY l.created_at ASC, c.id ASC
+`
+
+type ListRiskSupersededControlsParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	RiskID   pgtype.UUID `json:"risk_id"`
+}
+
+type ListRiskSupersededControlsRow struct {
+	ControlID        pgtype.UUID `json:"control_id"`
+	Title            string      `json:"title"`
+	CurrentControlID pgtype.UUID `json:"current_control_id"`
+}
+
+// Issue #3254: the risk's linked controls that a new version has replaced.
+// The current version is found through bundle_id, so a chain of any length
+// lands on the head; current_control_id is NULL when the bundle has none.
+func (q *Queries) ListRiskSupersededControls(ctx context.Context, arg ListRiskSupersededControlsParams) ([]ListRiskSupersededControlsRow, error) {
+	rows, err := q.db.Query(ctx, listRiskSupersededControls, arg.TenantID, arg.RiskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRiskSupersededControlsRow
+	for rows.Next() {
+		var i ListRiskSupersededControlsRow
+		if err := rows.Scan(&i.ControlID, &i.Title, &i.CurrentControlID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRisks = `-- name: ListRisks :many
 SELECT id, tenant_id, title, description, methodology, inherent_score, treatment, treatment_owner, residual_score, review_due_at, created_at, updated_at, accepted_until, accepter, instrument_reference, level, org_unit_id, themes, acceptance_status, category_id, acceptance_justification, acceptance_proposed_until, acceptance_proposed_by, acceptance_proposed_at, acceptance_approved_at, self_approved, status, closure_reason, closure_note, closed_at, closed_by, owner_user_id, external_ref
 FROM risks

@@ -152,10 +152,18 @@ and its UPDATE grant covers only `latest_version_id` and `status`.
 A RESTRICTIVE `own_tenant_insert` policy (#3251) stops `atlas_app`
 inserting a NULL-tenant row; the catalog importers run as `atlas_migrate`.
 
+The audit script considers this a valid pattern — the table has a
+`tenant_id` column and at least one policy, which is all it requires.
+The catalog semantics are enforced by the policy shape itself.
+
 `fw_to_scf_edges` has no `tenant_id`. Its SELECT and UPDATE policies
 (#3251) admit an edge when its requirement is visible to the caller, so
 a private framework's edges are its organisation's alone. There is no
 INSERT or DELETE policy.
+
+`fw_to_scf_edge_tier_transitions` (#3220) follows its edge the same way:
+SELECT and INSERT policies admit a row when its edge is visible to the
+caller, and there is no UPDATE or DELETE policy.
 
 `scf_edge_remap_proposals` and `scf_edge_remap_decisions` (#3264) have no
 `tenant_id` either, and `just audit-rls` does not check them. Each has one
@@ -165,10 +173,6 @@ framework all bundled), so a private requirement's rows are hidden from every
 tenant, its owner included. A decision follows its proposal. The
 `SECURITY DEFINER` functions that write them bypass RLS and apply the same
 catalog test themselves.
-
-The audit script considers this a valid pattern — the table has a
-`tenant_id` column and at least one policy, which is all it requires.
-The catalog semantics are enforced by the policy shape itself.
 
 ### `scf_anchors` — the no-tenant table
 

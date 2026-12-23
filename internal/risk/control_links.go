@@ -84,6 +84,39 @@ func (s *Store) UnlinkControl(ctx context.Context, in UnlinkControlInput) error 
 	})
 }
 
+// SupersededControl is a linked control that a new version has replaced
+// (#3254). CurrentControlID is uuid.Nil when the bundle has no active version.
+type SupersededControl struct {
+	ControlID        uuid.UUID
+	Title            string
+	CurrentControlID uuid.UUID
+}
+
+// SupersededControls returns the risk's linked controls that have been
+// superseded. The residual still reads those versions until the link is
+// carried forward.
+func (s *Store) SupersededControls(ctx context.Context, riskID uuid.UUID) ([]SupersededControl, error) {
+	var out []SupersededControl
+	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+		rows, err := q.ListRiskSupersededControls(ctx, dbx.ListRiskSupersededControlsParams{
+			TenantID: pgUUID(tenantID),
+			RiskID:   pgUUID(riskID),
+		})
+		if err != nil {
+			return fmt.Errorf("list superseded controls: %w", err)
+		}
+		for _, r := range rows {
+			c := SupersededControl{ControlID: uuid.UUID(r.ControlID.Bytes), Title: r.Title}
+			if r.CurrentControlID.Valid {
+				c.CurrentControlID = uuid.UUID(r.CurrentControlID.Bytes)
+			}
+			out = append(out, c)
+		}
+		return nil
+	})
+	return out, err
+}
+
 // controlLinked reports whether the risk links the control.
 func controlLinked(ctx context.Context, q *dbx.Queries, tenantID, riskID, controlID uuid.UUID) (bool, error) {
 	_, err := q.GetRiskControlLink(ctx, dbx.GetRiskControlLinkParams{
