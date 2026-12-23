@@ -144,7 +144,9 @@ Click any row to open the **Control detail** view. From there you can:
 ## Attesting to a manual control
 
 Manual controls render the same detail view as automated ones, with one
-extra surface: an **Attest** button visible only to the owner role.
+extra surface: an **Attest** button, shown to admins, GRC engineers and
+control owners. Submitting is accepted from a holder of the control's owner
+role, or from the control's assigned owner.
 
 1. Open the Control detail view.
 2. Click **Attest**.
