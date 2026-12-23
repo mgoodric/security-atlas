@@ -21,7 +21,8 @@ func TestDirIsTheModuleRootOnDisk(t *testing.T) {
 }
 
 func TestFindFailsOutsideAModule(t *testing.T) {
-	t.Chdir(t.TempDir())
+	// The filesystem root: unlike TMPDIR, never inside a checkout.
+	t.Chdir(string(filepath.Separator))
 	if root, err := reporoot.Find(); err == nil {
 		t.Fatalf("Find() = %q, want an error", root)
 	}

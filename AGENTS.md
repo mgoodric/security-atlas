@@ -55,7 +55,7 @@ just test               # test-go (go test ./...) + test-frontend (vitest in web
 # integration (real Postgres w/ RLS — see harness below):
 just db-up              # local postgres:16-alpine in Docker (container: security-atlas-pg)
 just migrate-up         # bootstrap roles + apply migrations/sql/*.sql (needs $DATABASE_URL)
-just test-integration   # go test -tags=integration -race ./internal/db/... (needs $DATABASE_URL_APP)
+just test-integration   # go test -count=1 -tags=integration -race ./internal/db/... (needs $DATABASE_URL_APP)
 
 # lint / typecheck:
 just lint               # lint-go (golangci-lint, pinned) + errleak + duphelper + frontend + python

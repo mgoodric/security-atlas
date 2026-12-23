@@ -33,7 +33,7 @@
 #   WALLCLOCK_TRIGGER   Trigger seconds (default: 1200 = 20 min)
 #   WALLCLOCK_SECONDS   If set, RECORD this duration instead of measuring
 #   WALLCLOCK_CMD       Command to time in MEASURE mode
-#                       (default: go test -tags=integration -p 1 ./internal/...)
+#                       (default: go test -tags=integration -p 1 -count=1 ./internal/...)
 #   WALLCLOCK_SHA       Commit SHA to stamp (default: `git rev-parse --short HEAD`)
 #   WALLCLOCK_DRY_RUN   "true" to skip the file append (default: false)
 #
@@ -58,7 +58,7 @@ set -euo pipefail
 
 WALLCLOCK_FILE="${WALLCLOCK_FILE:-docs/integration-wallclock.tsv}"
 TRIGGER="${WALLCLOCK_TRIGGER:-1200}"
-CMD="${WALLCLOCK_CMD:-go test -tags=integration -p 1 ./internal/...}"
+CMD="${WALLCLOCK_CMD:-go test -tags=integration -p 1 -count=1 ./internal/...}"
 DRY_RUN="${WALLCLOCK_DRY_RUN:-false}"
 
 if ! [[ "$TRIGGER" =~ ^[0-9]+$ ]]; then
