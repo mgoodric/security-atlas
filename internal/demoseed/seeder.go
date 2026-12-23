@@ -687,6 +687,7 @@ var teardownTables = []string{
 	// sweep before users for a clean dependency order.
 	"api_keys",
 	"local_credentials",
+	"local_invites",
 	"sessions",
 	"users",
 	"scope_cells",

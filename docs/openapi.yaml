@@ -134,6 +134,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Ack"
+  /auth/local/invite:
+    post:
+      summary: POST /auth/local/invite — accept a local invite; JSON body {token, password}; signs the new user in (#3225)
+      tags: [auth]
+      operationId: post-auth-local-invite
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
   /auth/local/login:
     post:
       summary: POST /auth/local/login — local sign-in; JSON body {tenant_id, email, password}. tenant_id may be omitted when the install has exactly one tenant; otherwise 400 tenant_id is required
@@ -1394,6 +1406,87 @@ paths:
       operationId: post-v1-admin-users-assign
       security:
         - adminBearer: []
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+  /v1/admin/users/invites:
+    get:
+      summary: GET /v1/admin/users/invites — open local invites and whether invites are on (#3225)
+      tags: [admin-users]
+      operationId: get-v1-admin-users-invites
+      security:
+        - adminBearer: []
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+    post:
+      summary: POST /v1/admin/users/invites — invite a person with a role; the one-time link token is returned once (#3225)
+      tags: [admin-users]
+      operationId: post-v1-admin-users-invites
+      security:
+        - adminBearer: []
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+  /v1/admin/users/invites/settings:
+    put:
+      summary: PUT /v1/admin/users/invites/settings — turn local invites on or off (#3225)
+      tags: [admin-users]
+      operationId: put-v1-admin-users-invites-settings
+      security:
+        - adminBearer: []
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+  /v1/admin/users/invites/{id}/cancel:
+    post:
+      summary: POST /v1/admin/users/invites/{id}/cancel — cancel an open invite (#3225)
+      tags: [admin-users]
+      operationId: post-v1-admin-users-invites-id-cancel
+      security:
+        - adminBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+  /v1/admin/users/invites/{id}/reissue:
+    post:
+      summary: POST /v1/admin/users/invites/{id}/reissue — new link for an open invite; the old one stops working (#3225)
+      tags: [admin-users]
+      operationId: post-v1-admin-users-invites-id-reissue
+      security:
+        - adminBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
       responses:
         default:
           description: Default response envelope.

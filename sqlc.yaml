@@ -205,6 +205,7 @@ sql:
       # #3161: read by the unified audit log (#3179).
       - "migrations/sql/20261319000000_control_carry_forward_audit_log.sql"
       - "migrations/sql/20261321000000_exception_audit_control_carried_forward.sql"
+      - "migrations/sql/20261322000000_local_invites.sql"
     queries: "internal/db/queries"
     gen:
       go:
