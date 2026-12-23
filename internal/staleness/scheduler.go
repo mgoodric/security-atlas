@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
+	"github.com/mgoodric/security-atlas/internal/freshness"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
@@ -40,6 +41,8 @@ type Scheduler struct {
 	appPool      *pgxpool.Pool
 	logger       *slog.Logger
 	now          func() time.Time
+	// refresh brings the read model of the tenant in ctx up to date.
+	refresh func(context.Context) error
 }
 
 // New constructs a Scheduler. migratorPool MUST be the migrator role
@@ -48,7 +51,12 @@ func New(migratorPool, appPool *pgxpool.Pool, logger *slog.Logger) *Scheduler {
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(discardWriter{}, nil))
 	}
+	fresh := freshness.NewStore(appPool)
 	return &Scheduler{
+		refresh: func(ctx context.Context) error {
+			_, err := fresh.Refresh(ctx)
+			return err
+		},
 		migratorPool: migratorPool,
 		appPool:      appPool,
 		logger:       logger,
@@ -98,8 +106,8 @@ func (s *Scheduler) Run(ctx context.Context, interval time.Duration) error {
 	}
 }
 
-// SweepOnce runs one cycle: enumerate tenants, run each tenant's rollup under
-// its own GUC, tally. Per-tenant try/log/continue — one failing tenant
+// SweepOnce runs one cycle: enumerate tenants, refresh each tenant's freshness
+// read model and run its rollup under its own GUC, tally. Per-tenant try/log/continue — one failing tenant
 // does not abort the others.
 func (s *Scheduler) SweepOnce(ctx context.Context) (SweepReport, error) {
 	now := s.now()
@@ -120,6 +128,15 @@ func (s *Scheduler) SweepOnce(ctx context.Context) (SweepReport, error) {
 		tctx, err := tenancy.WithTenant(ctx, tenantID.String())
 		if err != nil {
 			s.logger.Error("staleness scheduler: tenant ctx", "tenant", tenantID, "err", err.Error())
+			rep.TenantFailures++
+			continue
+		}
+		// Refresh first: a new control version has no read-model row yet, even
+		// when its evidence is already there (#3321). On failure the tenant is
+		// skipped, so nothing is sent from rows that may be wrong; the digest
+		// stays owed to the next sweep.
+		if err := s.refresh(tctx); err != nil {
+			s.logger.Error("staleness scheduler: freshness refresh", "tenant", tenantID, "err", err.Error())
 			rep.TenantFailures++
 			continue
 		}

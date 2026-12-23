@@ -1,7 +1,7 @@
 // Package staleness is the PRODUCER of `evidence.staleness` notifications
-// (slice 439). It is a read-only consumer of the slice-016 freshness read
+// (slice 439). It consumes the slice-016 freshness read
 // model: a scheduled rollup (reusing the slice-076 metrics/scheduler cadence
-// pattern) reads every control's derived freshness per tenant, classifies each
+// pattern) refreshes that model and reads every control's derived freshness per tenant, classifies each
 // into a stale / approaching / fresh band, and writes in-app notifications
 // (the slice-029 `notifications` store) — a per-control alert when a control
 // crosses the staleness threshold, plus a weekly digest summarizing the
@@ -19,9 +19,10 @@
 // the operator docs. Polling dressed as real-time alerting is banned.
 //
 // Constitutional invariants honored:
-//   - #2 (ingestion/evaluation separation): this package READS the freshness
-//     read model; it never writes `evidence_records`. Its only writes are
-//     notification rows (slice-029) + the slice-439 idempotency ledger.
+//   - #2 (ingestion/evaluation separation): this package never writes
+//     `evidence_records`. It writes notification rows (slice-029) and the
+//     slice-439 idempotency ledger; the scheduler also updates the freshness
+//     read model through freshness.Store.Refresh (#3321).
 //   - #6 (tenant isolation via RLS): the rollup runs per-tenant under
 //     `app.current_tenant`; the cross-tenant leak (threat-model I) is proven
 //     absent by the tenant-isolation integration test.

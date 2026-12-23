@@ -2489,6 +2489,7 @@ type Querier interface {
 	// 013), so evidence pushed under an SCF-anchor string is still counted.
 	// #2817: plus the tenant's unbound records of a kind in unbound_kinds that
 	// the control's evidence_queries declare (internal/evidence/unbound).
+	// One order, so concurrent refreshes lock the upserted rows alike.
 	ListControlsWithLatestEvidence(ctx context.Context, arg ListControlsWithLatestEvidenceParams) ([]ListControlsWithLatestEvidenceRow, error)
 	// Newest first. Exposed for the audit trail + integration assertions.
 	ListCsfAssessmentAudit(ctx context.Context, arg ListCsfAssessmentAuditParams) ([]CsfAssessmentAudit, error)
@@ -2614,11 +2615,14 @@ type Querier interface {
 	// The freeze hash (ADR 0003) is tenant-wide, not per control, so this leg
 	// cannot change it.
 	ListEvidenceForPeriodControl(ctx context.Context, arg ListEvidenceForPeriodControlParams) ([]ListEvidenceForPeriodControlRow, error)
-	// AC-1 / AC-2 read: every freshness row for the tenant. The handler buckets
-	// by freshness_class and counts is_stale in Go — a flat list keeps the query
-	// single-purpose and lets the handler shape both the ?bucket=class
-	// distribution and the per-class stale counts from one read.
-	ListEvidenceFreshness(ctx context.Context, tenantID pgtype.UUID) ([]EvidenceFreshness, error)
+	// AC-1 / AC-2 read: the freshness of every ACTIVE control version. The handler
+	// buckets by freshness_class and counts is_stale in Go — a flat list keeps the
+	// query single-purpose and lets the handler shape both the ?bucket=class
+	// distribution and the per-class stale counts from one read. Same population
+	// and rules as ListStalenessControls, so the dashboard and the digest agree
+	// (#3321): superseded versions are left out, a version with no read-model row
+	// is stale, and there are no rows until the read model has one.
+	ListEvidenceFreshness(ctx context.Context, tenantID pgtype.UUID) ([]ListEvidenceFreshnessRow, error)
 	// Hash-input ingredient #1 (ADR 0003): the sorted UUIDs of evidence records
 	// visible at the period's horizon. The frozen-at filter is parameterized so
 	// a verifier can replay the hash for any horizon. The horizon bounds
@@ -3548,10 +3552,14 @@ type Querier interface {
 	// #3256: a deactivated user (disabled, or deprovisioned by SCIM) gets
 	// no digest; their opt-in row stays for reactivation.
 	ListSlackOptInUsers(ctx context.Context) ([]ListSlackOptInUsersRow, error)
-	// The rollup's freshness read: one row per ACTIVE control version that has a
-	// read-model row. A superseded version's row is never refreshed again, so it
-	// says nothing about the control today. earlier_had_evidence reports whether
-	// any other version in the bundle had evidence: a new version starts with none.
+	// The rollup's freshness read: one row per ACTIVE control version. A version
+	// with no read-model row (uploaded or imported since the last refresh) is
+	// stale (#3321); has_row is false for it, and it is not alerted until a
+	// refresh has looked for its evidence. A superseded version's row is never refreshed again, so it
+	// says nothing about the control today. No rows at all until the tenant has a
+	// read-model row of any version: the read model is not populated yet.
+	// earlier_had_evidence reports whether any other version in the bundle had
+	// evidence: a new version starts with none.
 	ListStalenessControls(ctx context.Context, tenantID pgtype.UUID) ([]ListStalenessControlsRow, error)
 	// Issue #2358: the tenant's stock controls whose shipped update the boot
 	// seed holds back. Each row names the active revision, the approved
