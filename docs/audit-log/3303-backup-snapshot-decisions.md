@@ -87,7 +87,9 @@ so after a downgrade its rotation leaves them in place.
 The suffix only separates the files. Replicas sharing a target are still not
 safe: rotation keeps one backup a day and runs before the run is recorded as
 succeeded, so one replica can delete another's new artifact, and the restore
-check then looks for a file that is gone. That is open.
+check then looks for a file that is gone. Separate targets do not fix it: the
+restore check takes the newest successful run in the shared `backup_runs` table
+and looks for that file in its own target. That is open.
 
 **Confidence:** high.
 
