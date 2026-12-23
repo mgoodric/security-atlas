@@ -349,6 +349,8 @@ export type AdminUserRow = {
   // all modules, else the optional-module keys. Ignored for admins and
   // auditors.
   module_access?: string[] | null;
+  // #3226: a reset link can be issued for this account.
+  has_local_password?: boolean;
   // Cross-tenant (super_admin) only:
   tenant_id?: string;
   idp_issuer?: string;

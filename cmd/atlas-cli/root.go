@@ -157,6 +157,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newKeysCmd())
 	root.AddCommand(newLoginCmd())
 	root.AddCommand(newDemoCmd())
+	root.AddCommand(newUsersCmd())
 	root.AddCommand(newVersionCmd())
 	return root
 }

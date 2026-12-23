@@ -86,6 +86,10 @@ func (s *Server) registerMe(root *chi.Mux) {
 	meSessionsH := meapi.NewSessions(sessionsStore, s.dbPool)
 	root.Get("/v1/me", meProfileH.GetMe)
 	root.Patch("/v1/me", meProfileH.PatchMe)
+	// #3226: change your own local password.
+	if s.passwordStore != nil {
+		root.Post("/v1/me/password", meapi.NewPassword(s.passwordStore).Change)
+	}
 	root.Get("/v1/me/preferences", mePrefsH.GetPreferences)
 	root.Patch("/v1/me/preferences", mePrefsH.PatchPreferences)
 	// Slice 445: GET/PUT /v1/me/email-channel — the per-user master

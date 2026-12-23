@@ -22,6 +22,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
 	"github.com/mgoodric/security-atlas/internal/audit/sink"
 	"github.com/mgoodric/security-atlas/internal/audit/unifiedlog"
+	"github.com/mgoodric/security-atlas/internal/auth/localpassword"
 	"github.com/mgoodric/security-atlas/internal/auth/users"
 	"github.com/mgoodric/security-atlas/internal/authz"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
@@ -92,6 +93,9 @@ type profileWire struct {
 	// (#2494): false for a signed-in user with no role in this tenant who
 	// is not a super-admin. The web shell shows a "no role" page on false.
 	HasTenantRole bool `json:"has_tenant_role"`
+	// HasLocalPassword is true when the caller holds a local password and so
+	// can change it (#3226). False for an SSO-only account and a credential.
+	HasLocalPassword bool `json:"has_local_password"`
 }
 
 // patchProfileRequest is the wire shape of PATCH /v1/me. Pointer fields encode the
@@ -136,6 +140,16 @@ func (h *ProfileHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 	if rerr != nil {
 		httperr.WriteInternal(w, r, "resolve roles", rerr)
 		return
+	}
+	if userID, isUser := credstore.CallerUserID(cred); isUser && h.pool != nil {
+		if tenantID, perr := uuid.Parse(cred.TenantID); perr == nil {
+			has, herr := localpassword.NewStore(h.pool, nil).Has(ctx, tenantID, []uuid.UUID{userID})
+			if herr != nil {
+				httperr.WriteInternal(w, r, "read local password", herr)
+				return
+			}
+			wire.HasLocalPassword = has[userID]
+		}
 	}
 	wire.Roles = roles
 	wire.HasTenantRole = authz.HasTenantRole(cred, roles)

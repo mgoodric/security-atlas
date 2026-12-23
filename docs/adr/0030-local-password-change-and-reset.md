@@ -1,0 +1,39 @@
+# ADR 0030 — Changing and Resetting a Local Password
+
+**Status:** Proposed, pending maintainer sign-off
+
+**Date:** 2026-12-23
+
+**Decides:** how a local account's password is changed, reset and recovered, and what that does to sessions.
+
+**Ticket:** [#3226](https://github.com/mgoodric/security-atlas/issues/3226). Follows [ADR 0029](0029-local-accounts-for-invited-people.md).
+
+---
+
+## Context
+
+A local account had no way to change its password, and a forgotten one had no path at all. Atlas access tokens are stateless JWTs with a one-hour life, so deleting `sessions` rows alone does not end a signed-in browser.
+
+## Decision
+
+1. **A person changes their own password** in Settings by giving the current one. Only a signed-in person can: an API key or machine client cannot. Wrong guesses are rate limited per user.
+2. **An admin issues a reset link**, on the same terms as an invite link: 256 random bits, only the keyed HMAC stored, the secret in the URL fragment, single use, one uniform answer for every dead link, per-IP limit, and the issuer's admin standing re-checked when the link is redeemed. It lasts **24 hours**, not the invite's seven days, because it takes over an account that already holds work. One link is open per person; issuing again replaces it. The admin never sees or chooses the password, and the product does not email the link.
+3. **Three targets are refused:** yourself (use Settings, which asks for the current password), an account with no local password (SSO only), and a super-admin unless the issuer is one. Without the last rule a tenant admin could take over an install-wide account.
+4. **Redeeming signs nobody in.** The person signs in with the password they chose.
+5. **A change or reset ends the person's other sessions.** Their `sessions` rows are revoked, unredeemed OAuth codes are consumed, open reset links are cancelled, and a row in `user_session_cutoffs` makes every access token issued up to that moment be refused by the API, introspection and token exchange. A change keeps the token that made it; a reset keeps none. **API keys are not revoked**: they are separate credentials with their own revocation.
+6. **A locked-out only admin is recovered by the operator** with `atlas-cli users reset-password`, which needs the database owner's connection. It is audited as `operator:atlas-cli`.
+7. **Turning local invites off does not stop resets.** That switch governs who can get an account ([ADR 0029](0029-local-accounts-for-invited-people.md) §7); accounts that already exist keep working and need recovery.
+
+Changes, link issue, link redemption and operator resets are written to `me_audit_log`.
+
+## Alternatives considered
+
+- **A server-side session check on every token.** Would make every request depend on a session row that token-exchange flows do not create. A per-user cutoff is one indexed lookup beside the existing revocation check.
+- **Revoking each token by `jti`.** Atlas does not record the tokens it issues.
+- **An admin sets a temporary password.** The admin then knows it. Rejected, as in ADR 0029.
+
+## Consequences
+
+- A token issued in the same second as the change is also refused, because `iat` has one-second resolution. Signing in again a moment later works.
+- Every authenticated request by a user makes one more primary-key lookup.
+- Self-service "forgot password" by email is not built. A person asks an admin.

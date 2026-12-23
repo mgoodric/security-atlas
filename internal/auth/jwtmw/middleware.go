@@ -184,6 +184,17 @@ func Middleware(signer *tokensign.Signer, revoked *revocation.Store, opts Option
 				}
 			}
 
+			// #3226: a password change or reset ends the user's other
+			// sessions. The token is stateless, so it is checked against
+			// the user's cutoff here. Fails closed.
+			if revoked != nil {
+				cut, cerr := revoked.IsCutOff(r.Context(), claims.Subject, claims.ID, claims.IssuedAt)
+				if cerr != nil || cut {
+					write401(w)
+					return
+				}
+			}
+
 			// #1850: the super_admin claim is a mint-time snapshot. A
 			// demote deletes the super_admins row but cannot reach the
 			// tokens already issued, so re-read the table here and drop

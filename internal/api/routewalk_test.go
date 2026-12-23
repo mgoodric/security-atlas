@@ -19,6 +19,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/auth/bearer"
 	"github.com/mgoodric/security-atlas/internal/auth/invites"
 	"github.com/mgoodric/security-atlas/internal/auth/keystore/fsstore"
+	"github.com/mgoodric/security-atlas/internal/auth/localpassword"
 	"github.com/mgoodric/security-atlas/internal/auth/sessions"
 	"github.com/mgoodric/security-atlas/internal/auth/tokensign"
 	"github.com/mgoodric/security-atlas/internal/auth/users"
@@ -90,6 +91,7 @@ func routeWalkServer(t testing.TB) *Server {
 	srv.AttachAPIKeyStore(apikeystore.NewStore(pool, pool, hasher, 0))
 	srv.AttachSCIM(scim.NewCredentialStore(pool, pool, hasher))
 	srv.AttachInvites(invites.NewStore(pool, hasher))
+	srv.AttachLocalPasswords(localpassword.NewStore(pool, hasher))
 	srv.AttachAuthPool(pool)
 
 	// authz engine forces the authzmw + the authz-bundle reload route.

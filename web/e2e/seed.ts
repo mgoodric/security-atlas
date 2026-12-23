@@ -163,6 +163,9 @@ export type FixtureName =
   // #3225 — a tenant with one admin, who invites a second person, for
   // local-invite.spec.ts.
   | "local-invite"
+  // #3226 — a tenant with one admin and an SSO-only member, for
+  // local-password.spec.ts.
+  | "local-password"
   // #3210 — a tenant with one admin, a grc_engineer, a control and
   // self-approval off, for self-approval-setting.spec.ts.
   | "self-approval-setting"

@@ -1,0 +1,630 @@
+//go:build integration
+
+// #3226: local password change and reset against real Postgres with RLS. Every
+// request goes through the production router: jwtmw with the revocation store,
+// tenancy, authz (the embedded rego bundle with DB-backed roles), the real
+// handlers, token exchange and introspection. The app pool is atlas_app.
+//
+// Run with: go test -tags=integration ./internal/auth/localpassword/...
+package localpassword_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/mgoodric/security-atlas/internal/api"
+	authapi "github.com/mgoodric/security-atlas/internal/api/auth"
+	"github.com/mgoodric/security-atlas/internal/api/oauth"
+	"github.com/mgoodric/security-atlas/internal/auth/bearer"
+	"github.com/mgoodric/security-atlas/internal/auth/jwt"
+	"github.com/mgoodric/security-atlas/internal/auth/keystore/fsstore"
+	"github.com/mgoodric/security-atlas/internal/auth/localpassword"
+	"github.com/mgoodric/security-atlas/internal/auth/oauthclient"
+	"github.com/mgoodric/security-atlas/internal/auth/revocation"
+	"github.com/mgoodric/security-atlas/internal/auth/sessions"
+	"github.com/mgoodric/security-atlas/internal/auth/tokensign"
+	"github.com/mgoodric/security-atlas/internal/auth/users"
+	"github.com/mgoodric/security-atlas/internal/authz"
+	"github.com/mgoodric/security-atlas/internal/tenancy"
+)
+
+const (
+	issuer  = "https://atlas.example.test"
+	oldPass = "correct horse battery staple"
+	newPass = "an entirely different passphrase"
+)
+
+var app, admin *pgxpool.Pool
+
+func TestMain(m *testing.M) {
+	appURL, adminURL := os.Getenv("DATABASE_URL_APP"), os.Getenv("DATABASE_URL")
+	if appURL == "" || adminURL == "" {
+		os.Stderr.WriteString("DATABASE_URL_APP / DATABASE_URL not set; skipping localpassword integration tests\n")
+		os.Exit(0)
+	}
+	var err error
+	if app, err = pgxpool.New(context.Background(), appURL); err != nil {
+		panic(err)
+	}
+	if admin, err = pgxpool.New(context.Background(), adminURL); err != nil {
+		panic(err)
+	}
+	os.Exit(m.Run())
+}
+
+type stack struct {
+	signer  *tokensign.Signer
+	handler http.Handler
+	store   *localpassword.Store
+	// inspector authenticates introspection calls.
+	clientID, clientSecret string
+	nextIP                 *atomic.Int32
+}
+
+func hasher(t *testing.T) *bearer.Hasher {
+	t.Helper()
+	h, err := bearer.NewHasher([]byte("test-bearer-hash-key-32-bytes-ok!!"))
+	if err != nil {
+		t.Fatalf("NewHasher: %v", err)
+	}
+	return h
+}
+
+// newStack builds a server. Each call has its own rate limiters.
+func newStack(t *testing.T) stack {
+	t.Helper()
+	ks, err := fsstore.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("fsstore: %v", err)
+	}
+	signer := tokensign.New(ks)
+	engine, err := authz.NewEngine(context.Background(), authz.NewDBRolesResolver(app))
+	if err != nil {
+		t.Fatalf("engine: %v", err)
+	}
+	revoked := revocation.New(app)
+	clients := oauthclient.New(app)
+	client, secret, err := clients.Issue(context.Background(), "it-3226-"+uuid.NewString()[:8])
+	if err != nil {
+		t.Fatalf("issue client: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = admin.Exec(context.Background(), `DELETE FROM oauth_clients WHERE client_id = $1`, client.ClientID)
+	})
+
+	tokens := oauth.NewTokenEndpoint(signer, clients, oauth.TokenEndpointConfig{Issuer: issuer, RatePerMinute: 600})
+	tokens.AttachRevocationStore(revoked)
+	as := oauth.New(ks, oauth.Config{Issuer: issuer})
+	as.AttachTokenEndpoint(tokens)
+	as.AttachIntrospectionEndpoint(oauth.NewIntrospectionEndpoint(signer, revoked, clients,
+		oauth.IntrospectionEndpointConfig{Issuer: issuer}))
+
+	store := localpassword.NewStore(app, hasher(t))
+	srv := api.New(api.Config{})
+	srv.AttachDB(app)
+	srv.AttachAuthz(engine, nil)
+	srv.AttachJWTValidator(signer, revoked, issuer, issuer)
+	srv.AttachOAuthHandler(as)
+	srv.AttachAuthHandler(authapi.New(nil, users.NewStore(app), sessions.NewStore(app, time.Hour), false, nil))
+	srv.AttachLocalPasswords(store)
+	return stack{
+		signer: signer, handler: srv.HTTPHandlerForTests(), store: store,
+		clientID: client.ClientID, clientSecret: secret, nextIP: &atomic.Int32{},
+	}
+}
+
+func exec(t *testing.T, sql string, args ...any) {
+	t.Helper()
+	if _, err := admin.Exec(context.Background(), sql, args...); err != nil {
+		t.Fatalf("exec %q: %v", sql, err)
+	}
+}
+
+func str(t *testing.T, sql string, args ...any) string {
+	t.Helper()
+	var s string
+	if err := admin.QueryRow(context.Background(), sql, args...).Scan(&s); err != nil {
+		t.Fatalf("query %q: %v", sql, err)
+	}
+	return s
+}
+
+func seedTenant(t *testing.T) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	exec(t, `INSERT INTO tenants (id, name) VALUES ($1, $2)`, id, "test-3226-"+id.String()[:8])
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = admin.Exec(ctx, `DELETE FROM user_session_cutoffs WHERE user_id IN (SELECT id FROM users WHERE tenant_id = $1)`, id)
+		_, _ = admin.Exec(ctx, `DELETE FROM super_admins WHERE user_id IN (SELECT id FROM users WHERE tenant_id = $1)`, id)
+		for _, table := range []string{"local_password_resets", "sessions", "local_credentials", "user_roles", "me_audit_log", "users"} {
+			_, _ = admin.Exec(ctx, `DELETE FROM `+table+` WHERE tenant_id = $1`, id)
+		}
+		_, _ = admin.Exec(ctx, `DELETE FROM tenants WHERE id = $1`, id)
+	})
+	return id
+}
+
+type person struct {
+	id     uuid.UUID
+	tenant uuid.UUID
+	role   authz.Role
+	email  string
+}
+
+func member(t *testing.T, tenant uuid.UUID, role authz.Role) person {
+	t.Helper()
+	ctx, err := tenancy.WithTenant(context.Background(), tenant.String())
+	if err != nil {
+		t.Fatalf("tenant ctx: %v", err)
+	}
+	email := uuid.NewString() + "@example.test"
+	u, err := users.NewStore(app).CreateLocal(ctx, users.CreateLocalInput{
+		TenantID: tenant, Email: email, DisplayName: "M", Password: oldPass,
+	})
+	if err != nil {
+		t.Fatalf("CreateLocal: %v", err)
+	}
+	exec(t, `INSERT INTO user_roles (tenant_id, user_id, role) VALUES ($1, $2, $3)`, tenant, u.ID.String(), string(role))
+	return person{id: u.ID, tenant: tenant, role: role, email: email}
+}
+
+// token signs one more session for p.
+func (s stack) token(t *testing.T, p person, mutate ...func(*jwt.AtlasClaims)) string {
+	t.Helper()
+	now := time.Now()
+	claims := jwt.AtlasClaims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			Issuer: issuer, Subject: "user:" + p.id.String(), Audience: []string{issuer},
+			ExpiresAt: now.Add(time.Hour).Unix(), IssuedAt: now.Unix(), NotBefore: now.Unix(), ID: uuid.NewString(),
+		},
+		IDPIssuer:        "local",
+		CurrentTenantID:  p.tenant,
+		AvailableTenants: []uuid.UUID{p.tenant},
+		Roles:            map[uuid.UUID][]string{p.tenant: {string(p.role)}},
+	}
+	for _, m := range mutate {
+		m(&claims)
+	}
+	tok, err := s.signer.Sign(context.Background(), claims)
+	if err != nil {
+		t.Fatalf("Sign: %v", err)
+	}
+	return tok
+}
+
+func (s stack) send(req *http.Request) *httptest.ResponseRecorder {
+	// A fresh source IP per request, so only the per-user limit applies
+	// unless a test pins one.
+	n := s.nextIP.Add(1)
+	req.RemoteAddr = net.JoinHostPort("10.1.0."+strconv.Itoa(int(n)%250+1), "40000")
+	rr := httptest.NewRecorder()
+	s.handler.ServeHTTP(rr, req)
+	return rr
+}
+
+func (s stack) do(bearerToken, method, path string, body any) *httptest.ResponseRecorder {
+	buf, _ := json.Marshal(body)
+	req := httptest.NewRequest(method, path, bytes.NewReader(buf))
+	if bearerToken != "" {
+		req.Header.Set("Authorization", "Bearer "+bearerToken)
+	}
+	return s.send(req)
+}
+
+func (s stack) form(path string, v url.Values) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(v.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return s.send(req)
+}
+
+func (s stack) change(bearerToken, current, next string) *httptest.ResponseRecorder {
+	return s.do(bearerToken, http.MethodPost, "/v1/me/password",
+		map[string]string{"current_password": current, "new_password": next})
+}
+
+func (s stack) reset(token, pass string) *httptest.ResponseRecorder {
+	return s.do("", http.MethodPost, "/auth/local/reset", map[string]string{"token": token, "password": pass})
+}
+
+func (s stack) login(p person, pass string) int {
+	return s.do("", http.MethodPost, "/auth/local/login",
+		map[string]string{"tenant_id": p.tenant.String(), "email": p.email, "password": pass}).Code
+}
+
+func (s stack) me(bearerToken string) int {
+	return s.do(bearerToken, http.MethodGet, "/v1/me", nil).Code
+}
+
+func (s stack) exchange(bearerToken string, tenant uuid.UUID) *httptest.ResponseRecorder {
+	return s.form("/oauth/token", url.Values{
+		"grant_type":             {oauth.GrantTypeTokenExchange},
+		"subject_token":          {bearerToken},
+		"subject_token_type":     {oauth.SubjectTokenTypeJWT},
+		"atlas:target_tenant_id": {tenant.String()},
+	})
+}
+
+func (s stack) active(t *testing.T, bearerToken string) bool {
+	t.Helper()
+	rr := s.form("/oauth/introspect", url.Values{
+		"token": {bearerToken}, "client_id": {s.clientID}, "client_secret": {s.clientSecret},
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("introspect = %d %s", rr.Code, rr.Body.String())
+	}
+	var out struct {
+		Active bool `json:"active"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	return out.Active
+}
+
+type issued struct {
+	Token string `json:"token"`
+}
+
+func (s stack) issue(bearerToken string, target uuid.UUID) *httptest.ResponseRecorder {
+	return s.do(bearerToken, http.MethodPost, "/v1/admin/users/"+target.String()+"/password-reset", nil)
+}
+
+func (s stack) link(t *testing.T, bearerToken string, target uuid.UUID) string {
+	t.Helper()
+	rr := s.issue(bearerToken, target)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("issue = %d %s", rr.Code, rr.Body.String())
+	}
+	if got := rr.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+	var out issued
+	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	return out.Token
+}
+
+func expect(t *testing.T, what string, rr *httptest.ResponseRecorder, want int) {
+	t.Helper()
+	if rr.Code != want {
+		t.Fatalf("%s = %d %s, want %d", what, rr.Code, rr.Body.String(), want)
+	}
+}
+
+func audits(t *testing.T, tenant uuid.UUID, action string) string {
+	t.Helper()
+	return str(t, `SELECT count(*)::text FROM me_audit_log WHERE tenant_id = $1 AND action = $2`, tenant, action)
+}
+
+func TestChangeKeepsThisSessionAndEndsTheOthers(t *testing.T) {
+	s, tenant := newStack(t), seedTenant(t)
+	p := member(t, tenant, authz.RoleViewer)
+	mine, other := s.token(t, p), s.token(t, p)
+
+	// A DB session row and a device code approved before the change.
+	sess := "it3226-" + uuid.NewString()
+	exec(t, `INSERT INTO sessions (id, tenant_id, user_id, expires_at) VALUES ($1, $2, $3, now() + interval '1 hour')`,
+		sess, tenant, p.id)
+	device := "it3226-" + uuid.NewString()
+	exec(t, `INSERT INTO oauth_device_codes (device_code, user_code, client_id, expires_at, approved_at, approved_by_user_id)
+		VALUES ($1, $2, 'cli', now() + interval '5 minutes', now(), $3)`, device, device[:20], p.id)
+	t.Cleanup(func() { exec(t, `DELETE FROM oauth_device_codes WHERE device_code = $1`, device) })
+
+	var profile struct {
+		Has bool `json:"has_local_password"`
+	}
+	rr := s.do(mine, http.MethodGet, "/v1/me", nil)
+	expect(t, "GET /v1/me", rr, http.StatusOK)
+	if err := json.Unmarshal(rr.Body.Bytes(), &profile); err != nil || !profile.Has {
+		t.Fatalf("has_local_password = %v (%v) body %s", profile.Has, err, rr.Body.String())
+	}
+
+	expect(t, "wrong current", s.change(mine, "not the password at all", newPass), http.StatusForbidden)
+	expect(t, "weak new", s.change(mine, oldPass, "short"), http.StatusUnprocessableEntity)
+	if got := s.me(other); got != http.StatusOK {
+		t.Fatalf("a refused change ended a session: %d", got)
+	}
+	expect(t, "change", s.change(mine, oldPass, newPass), http.StatusNoContent)
+
+	if got := s.me(mine); got != http.StatusOK {
+		t.Errorf("own session = %d, want 200", got)
+	}
+	if got := s.me(other); got != http.StatusUnauthorized {
+		t.Errorf("other session = %d, want 401", got)
+	}
+	expect(t, "exchange other", s.exchange(other, tenant), http.StatusUnauthorized)
+	expect(t, "exchange mine", s.exchange(mine, tenant), http.StatusOK)
+	if s.active(t, other) {
+		t.Error("introspection reports the ended token active")
+	}
+	if !s.active(t, mine) {
+		t.Error("introspection reports the kept token inactive")
+	}
+	if n := str(t, `SELECT count(*)::text FROM sessions WHERE id = $1 AND revoked_at IS NOT NULL`, sess); n != "1" {
+		t.Error("the session row was not revoked")
+	}
+	if n := str(t, `SELECT count(*)::text FROM oauth_device_codes WHERE device_code = $1 AND consumed_at IS NOT NULL`, device); n != "1" {
+		t.Error("the approved device code was not consumed")
+	}
+	if got := s.login(p, oldPass); got != http.StatusUnauthorized {
+		t.Errorf("old password login = %d, want 401", got)
+	}
+	if got := s.login(p, newPass); got != http.StatusOK {
+		t.Errorf("new password login = %d, want 200", got)
+	}
+	if n := audits(t, tenant, localpassword.ActionChange); n != "1" {
+		t.Errorf("change audit rows = %s, want 1", n)
+	}
+}
+
+// Token exchange refuses a revoked (signed-out) token, not only a cut-off one.
+func TestExchangeRefusesARevokedToken(t *testing.T) {
+	s, tenant := newStack(t), seedTenant(t)
+	p := member(t, tenant, authz.RoleViewer)
+	tok := s.token(t, p)
+	expect(t, "exchange before", s.exchange(tok, tenant), http.StatusOK)
+
+	payload, err := base64.RawURLEncoding.DecodeString(strings.Split(tok, ".")[1])
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	var claims struct {
+		JTI string `json:"jti"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		t.Fatalf("claims: %v", err)
+	}
+	exec(t, `INSERT INTO oauth_revoked_tokens (jti, expires_at, revoked_by) VALUES ($1, now() + interval '1 hour', 'test')`, claims.JTI)
+
+	expect(t, "exchange revoked", s.exchange(tok, tenant), http.StatusUnauthorized)
+}
+
+func TestChangeRefusesCredentialsThatAreNotAPersonsSession(t *testing.T) {
+	s, tenant := newStack(t), seedTenant(t)
+	p := member(t, tenant, authz.RoleAdmin)
+	expect(t, "anonymous", s.change("", oldPass, newPass), http.StatusUnauthorized)
+
+	sso := member(t, tenant, authz.RoleViewer)
+	exec(t, `DELETE FROM local_credentials WHERE user_id = $1`, sso.id)
+	rr := s.do(s.token(t, sso), http.MethodGet, "/v1/me", nil)
+	if !strings.Contains(rr.Body.String(), `"has_local_password":false`) {
+		t.Errorf("SSO-only profile: %s", rr.Body.String())
+	}
+	expect(t, "SSO-only change", s.change(s.token(t, sso), oldPass, newPass), http.StatusConflict)
+	if n := str(t, `SELECT count(*)::text FROM local_credentials WHERE user_id = $1`, sso.id); n != "0" {
+		t.Error("an SSO-only account gained a password")
+	}
+	if got := s.login(p, oldPass); got != http.StatusOK {
+		t.Errorf("unrelated user login = %d", got)
+	}
+}
+
+func TestChangeIsRateLimitedPerUser(t *testing.T) {
+	s, tenant := newStack(t), seedTenant(t)
+	p, q := member(t, tenant, authz.RoleViewer), member(t, tenant, authz.RoleViewer)
+	tok := s.token(t, p)
+	for i := range 5 {
+		expect(t, "guess "+strconv.Itoa(i), s.change(tok, "wrong password guess", newPass), http.StatusForbidden)
+	}
+	// Even the right password is refused until the bucket refills.
+	rr := s.change(tok, oldPass, newPass)
+	expect(t, "sixth", rr, http.StatusTooManyRequests)
+	if rr.Header().Get("Retry-After") == "" {
+		t.Error("no Retry-After")
+	}
+	expect(t, "another user", s.change(s.token(t, q), oldPass, newPass), http.StatusNoContent)
+}
+
+func TestResetLinkSetsPasswordOnceAndEndsEverySession(t *testing.T) {
+	s, tenant := newStack(t), seedTenant(t)
+	boss := member(t, tenant, authz.RoleAdmin)
+	p := member(t, tenant, authz.RoleViewer)
+	bossTok, a, b := s.token(t, boss), s.token(t, p), s.token(t, p)
+
+	first := s.link(t, bossTok, p.id)
+	link := s.link(t, bossTok, p.id)
+	secret := link[strings.Index(link, ".")+1:]
+	if row := str(t, `SELECT string_agg(row_to_json(r)::text, ' ') FROM local_password_resets r WHERE tenant_id = $1`, tenant); strings.Contains(row, secret) {
+		t.Fatalf("the secret is stored: %s", row)
+	}
+	expect(t, "replaced link", s.reset(first, newPass), http.StatusBadRequest)
+	expect(t, "weak", s.reset(link, "short"), http.StatusUnprocessableEntity)
+	expect(t, "email as password", s.reset(link, p.email), http.StatusUnprocessableEntity)
+	if got := s.me(a); got != http.StatusOK {
+		t.Fatalf("issuing a link ended a session: %d", got)
+	}
+	expect(t, "reset", s.reset(link, newPass), http.StatusNoContent)
+	expect(t, "reused link", s.reset(link, "yet another passphrase here"), http.StatusBadRequest)
+
+	for _, tok := range []string{a, b} {
+		if got := s.me(tok); got != http.StatusUnauthorized {
+			t.Errorf("session after reset = %d, want 401", got)
+		}
+		if s.active(t, tok) {
+			t.Error("introspection reports an ended token active")
+		}
+		expect(t, "exchange", s.exchange(tok, tenant), http.StatusUnauthorized)
+	}
+	if got := s.me(bossTok); got != http.StatusOK {
+		t.Errorf("admin session = %d, want 200", got)
+	}
+	if got := s.login(p, newPass); got != http.StatusOK {
+		t.Errorf("new password login = %d, want 200", got)
+	}
+	if n := audits(t, tenant, localpassword.ActionResetIssue); n != "2" {
+		t.Errorf("issue audit rows = %s, want 2", n)
+	}
+	by := str(t, `SELECT after->>'issued_by' FROM me_audit_log WHERE tenant_id = $1 AND action = $2`,
+		tenant, localpassword.ActionResetAccept)
+	if by != boss.id.String() {
+		t.Errorf("accept audit issued_by = %s, want %s", by, boss.id)
+	}
+	blob := str(t, `SELECT string_agg(after::text, ' ') FROM me_audit_log WHERE tenant_id = $1`, tenant)
+	if strings.Contains(blob, secret) || strings.Contains(blob, newPass) || strings.Contains(blob, "argon2") {
+		t.Errorf("audit holds a secret: %s", blob)
+	}
+}
+
+// A super admin's token switched to another tenant carries the same subject,
+// so the cutoff still ends it.
+func TestCutoffFollowsATokenIntoAnotherTenant(t *testing.T) {
+	s, tenant, elsewhere := newStack(t), seedTenant(t), seedTenant(t)
+	p := member(t, tenant, authz.RoleViewer)
+	switched := s.token(t, p, func(c *jwt.AtlasClaims) {
+		c.CurrentTenantID = elsewhere
+		c.AvailableTenants = []uuid.UUID{tenant, elsewhere}
+	})
+	mine := s.token(t, p)
+	if !s.active(t, switched) {
+		t.Fatal("token inactive before the change")
+	}
+	expect(t, "change", s.change(mine, oldPass, newPass), http.StatusNoContent)
+	if s.active(t, switched) {
+		t.Error("switched token still active")
+	}
+}
+
+func TestIssueRefusals(t *testing.T) {
+	s, tenant, elsewhere := newStack(t), seedTenant(t), seedTenant(t)
+	boss := member(t, tenant, authz.RoleAdmin)
+	p := member(t, tenant, authz.RoleViewer)
+	sso := member(t, tenant, authz.RoleViewer)
+	exec(t, `DELETE FROM local_credentials WHERE user_id = $1`, sso.id)
+	gone := member(t, tenant, authz.RoleViewer)
+	exec(t, `UPDATE users SET status = 'disabled' WHERE id = $1`, gone.id)
+	super := member(t, tenant, authz.RoleAdmin)
+	exec(t, `INSERT INTO super_admins (user_id, granted_via) VALUES ($1, 'bootstrap_first_install')`, super.id)
+	stranger := member(t, elsewhere, authz.RoleViewer)
+	tok := s.token(t, boss)
+
+	expect(t, "SSO-only", s.issue(tok, sso.id), http.StatusConflict)
+	expect(t, "disabled", s.issue(tok, gone.id), http.StatusConflict)
+	expect(t, "super admin target", s.issue(tok, super.id), http.StatusForbidden)
+	expect(t, "self", s.issue(tok, boss.id), http.StatusBadRequest)
+	expect(t, "other tenant", s.issue(tok, stranger.id), http.StatusNotFound)
+	expect(t, "viewer issuer", s.issue(s.token(t, p), sso.id), http.StatusForbidden)
+	expect(t, "super admin issuer", s.issue(s.token(t, super), boss.id), http.StatusCreated)
+	if n := str(t, `SELECT count(*)::text FROM local_password_resets WHERE tenant_id = $1 AND user_id <> $2`, tenant, boss.id); n != "0" {
+		t.Errorf("refused requests left %s link(s)", n)
+	}
+}
+
+// Every way a link can die answers alike and changes nothing.
+func TestDeadLinks(t *testing.T) {
+	cases := map[string]func(t *testing.T, boss, p person){
+		"expired": func(t *testing.T, _, p person) {
+			exec(t, `UPDATE local_password_resets SET expires_at = now() - interval '1 second' WHERE user_id = $1`, p.id)
+		},
+		"issuer demoted": func(t *testing.T, boss, _ person) {
+			exec(t, `DELETE FROM user_roles WHERE user_id = $1`, boss.id.String())
+		},
+		"issuer disabled": func(t *testing.T, boss, _ person) {
+			exec(t, `UPDATE users SET status = 'disabled' WHERE id = $1`, boss.id)
+		},
+		"target disabled": func(t *testing.T, _, p person) {
+			exec(t, `UPDATE users SET status = 'disabled' WHERE id = $1`, p.id)
+		},
+		"target became super admin": func(t *testing.T, _, p person) {
+			exec(t, `INSERT INTO super_admins (user_id, granted_via) VALUES ($1, 'bootstrap_first_install')`, p.id)
+		},
+		"target changed it": func(t *testing.T, _, p person) {
+			s := newStack(t)
+			expect(t, "change", s.change(s.token(t, p), oldPass, "a third passphrase entirely"), http.StatusNoContent)
+		},
+	}
+	for name, kill := range cases {
+		t.Run(name, func(t *testing.T) {
+			s, tenant := newStack(t), seedTenant(t)
+			boss := member(t, tenant, authz.RoleAdmin)
+			p := member(t, tenant, authz.RoleViewer)
+			link := s.link(t, s.token(t, boss), p.id)
+			kill(t, boss, p)
+			before := str(t, `SELECT password_hash FROM local_credentials WHERE user_id = $1`, p.id)
+			rr := s.reset(link, newPass)
+			expect(t, name, rr, http.StatusBadRequest)
+			if !strings.Contains(rr.Body.String(), localpassword.ErrInvalidLink.Error()) {
+				t.Errorf("message = %s", rr.Body.String())
+			}
+			if after := str(t, `SELECT password_hash FROM local_credentials WHERE user_id = $1`, p.id); after != before {
+				t.Error("a dead link changed the password")
+			}
+		})
+	}
+	t.Run("malformed", func(t *testing.T) {
+		s := newStack(t)
+		for _, bad := range []string{"", "nonsense", uuid.NewString() + ".unknown"} {
+			expect(t, bad, s.reset(bad, newPass), http.StatusBadRequest)
+		}
+	})
+}
+
+func TestConcurrentRedeemsUseTheLinkOnce(t *testing.T) {
+	s, tenant := newStack(t), seedTenant(t)
+	boss := member(t, tenant, authz.RoleAdmin)
+	p := member(t, tenant, authz.RoleViewer)
+	link := s.link(t, s.token(t, boss), p.id)
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	for i := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = s.store.Redeem(context.Background(), link, newPass)
+		}()
+	}
+	wg.Wait()
+	ok, refused := 0, 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			ok++
+		case errors.Is(err, localpassword.ErrInvalidLink):
+			refused++
+		}
+	}
+	if ok != 1 || refused != 1 {
+		t.Fatalf("results = %v, want one success and one refusal", errs)
+	}
+}
+
+func TestOperatorSet(t *testing.T) {
+	s, tenant := newStack(t), seedTenant(t)
+	p := member(t, tenant, authz.RoleAdmin)
+	tok := s.token(t, p)
+	// atlas-cli runs this on the migrate role.
+	cli := localpassword.NewStore(admin, nil)
+	if err := cli.OperatorSet(context.Background(), tenant, "nobody@example.test", newPass); !errors.Is(err, localpassword.ErrNotFound) {
+		t.Fatalf("unknown email: %v", err)
+	}
+	if err := cli.OperatorSet(context.Background(), tenant, strings.ToUpper(p.email), newPass); err != nil {
+		t.Fatalf("OperatorSet: %v", err)
+	}
+	if got := s.me(tok); got != http.StatusUnauthorized {
+		t.Errorf("session after operator reset = %d, want 401", got)
+	}
+	if got := s.login(p, newPass); got != http.StatusOK {
+		t.Errorf("login = %d", got)
+	}
+	if n := audits(t, tenant, localpassword.ActionResetOperator); n != "1" {
+		t.Errorf("operator audit rows = %s, want 1", n)
+	}
+}
