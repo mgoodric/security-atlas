@@ -9,7 +9,7 @@
 -- (3251 D1). The tier route sets no tenant and keeps working on bundled edges.
 -- There is no UPDATE or DELETE policy: atlas_app holds neither grant.
 --
--- Reversible via 20261345000000_fw_to_scf_edge_tier_transitions_rls.down.sql.
+-- Reversible via 20261348000000_fw_to_scf_edge_tier_transitions_rls.down.sql.
 
 ALTER TABLE fw_to_scf_edge_tier_transitions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE fw_to_scf_edge_tier_transitions FORCE ROW LEVEL SECURITY;
