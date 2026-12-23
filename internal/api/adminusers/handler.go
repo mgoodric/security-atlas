@@ -39,6 +39,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -323,6 +324,14 @@ func (h *Handler) PatchRoles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	actorID := actorFromContext(r.Context())
+	var roles []string
+	for role := range seen {
+		roles = append(roles, role)
+	}
+	slices.Sort(roles)
+	changed := false
+
 	// Apply the replacement in one transaction so the user is never
 	// briefly role-less mid-edit (RLS-safe: the tx runs under the
 	// caller's tenant GUC; user_roles RLS policies fire on every
@@ -346,10 +355,11 @@ func (h *Handler) PatchRoles(w http.ResponseWriter, r *http.Request) {
 		if gErr != nil {
 			return gErr
 		}
-		if dErr := q.DeleteUserRoles(ctx, dbx.DeleteUserRolesParams{
+		before, dErr := q.DeleteUserRoles(ctx, dbx.DeleteUserRolesParams{
 			TenantID: pgtype.UUID{Bytes: tenantID, Valid: true},
 			UserID:   targetID.String(),
-		}); dErr != nil {
+		})
+		if dErr != nil {
 			return fmt.Errorf("delete: %w", dErr)
 		}
 		for role := range seen {
@@ -366,7 +376,15 @@ func (h *Handler) PatchRoles(w http.ResponseWriter, r *http.Request) {
 				return fmt.Errorf("insert role %s: %w", role, iErr)
 			}
 		}
-		return guard.Check(ctx, q)
+		if cErr := guard.Check(ctx, q); cErr != nil {
+			return cErr
+		}
+		slices.Sort(before)
+		if slices.Equal(before, roles) {
+			return nil
+		}
+		changed = true
+		return writeRolesReplacedAudit(ctx, q, cred, actorID, tenantID, targetID, before, roles)
 	})
 	if errors.Is(err, errTargetNotMember) {
 		httpresp.WriteError(w, http.StatusNotFound, "user not found")
@@ -379,6 +397,15 @@ func (h *Handler) PatchRoles(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httperr.WriteInternal(w, r, "patch roles", err)
 		return
+	}
+
+	if changed {
+		h.emitAssignSink(r.Context(), auditActionRolesReplace, assignParams{
+			actorID:       actorID,
+			sessionTenant: tenantID,
+			destTenant:    tenantID,
+			roles:         roles,
+		}, targetID, "")
 	}
 
 	// Return the updated user so the caller doesn't need a follow-up GET.
@@ -400,6 +427,41 @@ func (h *Handler) PatchRoles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpresp.WriteJSON(w, http.StatusOK, userResponseFromGetRow(row))
+}
+
+// writeRolesReplacedAudit records a role replacement in the form assign and
+// revoke use, in the transaction that makes it (#3311).
+func writeRolesReplacedAudit(ctx context.Context, q *dbx.Queries, cred credstore.Credential, actorID, tenantID, targetID uuid.UUID, before, after []string) error {
+	principal := credstore.PrincipalOf(cred)
+	if err := q.InsertMeAuditLog(ctx, dbx.InsertMeAuditLogParams{
+		TenantID: pgtype.UUID{Bytes: tenantID, Valid: true},
+		UserID:   pgtype.UUID{Bytes: actorID, Valid: true},
+		Action:   auditActionRolesReplace,
+		Before:   mustMarshalJSON(rolesBefore(targetID, before)),
+		After: mustMarshalJSON(map[string]any{
+			"target_user_id": targetID.String(),
+			"dest_tenant_id": tenantID.String(),
+			"roles":          nonNil(after),
+			"cross_tenant":   false,
+		}),
+		ActorPrincipal: &principal,
+	}); err != nil {
+		return fmt.Errorf("insert me_audit_log: %w", err)
+	}
+	return nil
+}
+
+// rolesBefore is the "before" of a role change audit row.
+func rolesBefore(targetID uuid.UUID, roles []string) map[string]any {
+	return map[string]any{"target_user_id": targetID.String(), "roles": nonNil(roles)}
+}
+
+// nonNil records an empty role set as [] rather than null.
+func nonNil(roles []string) []string {
+	if roles == nil {
+		return []string{}
+	}
+	return roles
 }
 
 // --- helpers ---

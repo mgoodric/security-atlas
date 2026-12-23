@@ -135,6 +135,7 @@ const ME_PHRASES: Record<string, string> = {
   "profile.update": "updated their profile",
   "preferences.update": "updated their preferences",
   "session.revoke": "revoked one of their sessions",
+  user_roles_replace: "changed a user's roles",
   mcp_proposal_withdraw: "withdrew one of their AI proposals",
   mcp_proposal_approve: "approved an AI proposal and applied its change",
   mcp_proposal_reject: "rejected an AI proposal",

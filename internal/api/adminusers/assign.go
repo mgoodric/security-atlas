@@ -67,6 +67,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -103,6 +104,8 @@ const (
 	// only). Migration 20260607010000 admits both in both CHECKs.
 	auditActionAssign = "user_tenant_assign"
 	auditActionRevoke = "user_tenant_revoke"
+	// auditActionRolesReplace is PATCH .../roles (#3311).
+	auditActionRolesReplace = "user_roles_replace"
 
 	// assignRoleGrantedBy is the granted_by string the user_roles rows carry.
 	assignRoleGrantedBy = "admin:user_assign"
@@ -581,16 +584,32 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 	}
 
 	// 4. Grant the roles (idempotent on the composite PK).
+	var added []string
 	for _, role := range p.roles {
-		if _, rerr := tx.Exec(ctx,
+		tag, rerr := tx.Exec(ctx,
 			`INSERT INTO user_roles (tenant_id, user_id, role, granted_by)
 			 VALUES ($1, $2, $3, $4)
 			 ON CONFLICT (tenant_id, user_id, role) DO NOTHING`,
 			p.destTenant, destUserID.String(), role, assignRoleGrantedBy,
-		); rerr != nil {
+		)
+		if rerr != nil {
 			return AssignResponse{}, fmt.Errorf("grant role %s: %w", role, rerr)
 		}
+		if tag.RowsAffected() > 0 {
+			added = append(added, role)
+		}
 	}
+	// Before is what the user holds now less what this call added, so the
+	// pair differs by exactly this change (#3311).
+	held, err := queryRoles(ctx, tx,
+		`SELECT role FROM user_roles WHERE tenant_id = $1 AND user_id = $2`,
+		p.destTenant, destUserID)
+	if err != nil {
+		return AssignResponse{}, fmt.Errorf("read roles: %w", err)
+	}
+	before := slices.DeleteFunc(slices.Clone(held), func(role string) bool {
+		return slices.Contains(added, role)
+	})
 
 	// 5. Audit (AC-7). Always write me_audit_log (tenant-scoped to the
 	//    actor's session tenant). On the cross-tenant super_admin path also
@@ -602,6 +621,8 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 		destTenant:    p.destTenant,
 		destUserID:    destUserID,
 		roles:         p.roles,
+		rolesBefore:   before,
+		rolesAfter:    held,
 		isSuper:       p.isSuper,
 		crossTenant:   p.crossTenant,
 		useAuthPool:   useAuthPool,
@@ -735,10 +756,10 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, derr := tx.Exec(r.Context(),
-		`DELETE FROM user_roles WHERE tenant_id = $1 AND user_id = $2`,
-		destTenant, targetUserID.String(),
-	); derr != nil {
+	removed, derr := queryRoles(r.Context(), tx,
+		`DELETE FROM user_roles WHERE tenant_id = $1 AND user_id = $2 RETURNING role`,
+		destTenant, targetUserID)
+	if derr != nil {
 		httperr.WriteInternal(w, r, "delete roles", derr)
 		return
 	}
@@ -799,10 +820,13 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 		destTenant:    destTenant,
 		destUserID:    targetUserID,
 		roles:         nil,
+		rolesBefore:   removed,
 		isSuper:       isSuper,
 		crossTenant:   crossTenant,
 		useAuthPool:   useAuthPool,
-		grantOutcome:  grantOutcome,
+
+		membershipRemoved: req.RemoveMembership,
+		grantOutcome:      grantOutcome,
 	}); aerr != nil {
 		httperr.WriteInternal(w, r, "revoke audit", aerr)
 		return
@@ -847,6 +871,28 @@ type auditAssignParams struct {
 	crossTenant   bool
 	useAuthPool   bool
 	grantOutcome  string // "" or one of the grant* values
+
+	// rolesBefore and rolesAfter are what the user held in destTenant around
+	// the change; me_audit_log records them (#3311).
+	rolesBefore []string
+	rolesAfter  []string
+	// membershipRemoved says the revoke also disabled the membership.
+	membershipRemoved bool
+}
+
+// queryRoles runs a statement yielding one role per row and returns them
+// sorted.
+func queryRoles(ctx context.Context, tx pgx.Tx, sql string, tenantID, userID uuid.UUID) ([]string, error) {
+	rows, err := tx.Query(ctx, sql, tenantID, userID.String())
+	if err != nil {
+		return nil, err
+	}
+	roles, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(roles)
+	return roles, nil
 }
 
 // writeAssignAudit writes the audit rows in the same transaction as the
@@ -863,14 +909,17 @@ func (h *Handler) writeAssignAudit(ctx context.Context, tx pgx.Tx, p auditAssign
 	after := map[string]any{
 		"target_user_id": p.destUserID.String(),
 		"dest_tenant_id": p.destTenant.String(),
-		"roles":          p.roles,
+		"roles":          nonNil(p.rolesAfter),
 		"cross_tenant":   p.crossTenant,
+	}
+	if p.membershipRemoved {
+		after["membership_removed"] = true
 	}
 	if p.grantOutcome != "" {
 		after["super_admin_grant"] = p.grantOutcome
 	}
 	afterBlob := mustMarshalJSON(after)
-	beforeBlob := mustMarshalJSON(map[string]any{})
+	beforeBlob := mustMarshalJSON(rolesBefore(p.destUserID, p.rolesBefore))
 
 	// me_audit_log — explicit tenant_id keeps it correct under BOTH pools.
 	if _, err := tx.Exec(ctx,
