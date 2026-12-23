@@ -139,6 +139,7 @@ spec:
           {{- $setAppURL := not (has "DATABASE_URL_APP" $extraEnvNames) }}
           {{- $setDatabaseURL := not (has "DATABASE_URL" $extraEnvNames) }}
           env:
+            {{- if not (has "ATLAS_KEYSTORE_PATH" $extraEnvNames) }}
             - name: ATLAS_KEYSTORE_PATH
               {{- if $key.existingSecret }}
               value: /var/lib/atlas-keys
@@ -147,6 +148,7 @@ spec:
               # are 0600).
               value: /var/lib/atlas-keys/keys
               {{- end }}
+            {{- end }}
             {{- if $setAppURL }}
             - name: DATABASE_URL_APP
               valueFrom:

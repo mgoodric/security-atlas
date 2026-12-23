@@ -21,9 +21,9 @@ migrations, then "{{ include "security-atlas.fullname" . }}-bootstrap" seeded th
 tenant/scope/user, imported the SCF catalog and uploaded the SOC 2 control
 bundles.
 
-The chart's default images are tagged {{ .Chart.AppVersion }}, the first release this
-chart works with. To install before that release is published, set
-image.tag=edge (the build of the main branch).
+This chart needs images newer than release 2.1.0, and its default tag is
+{{ .Chart.AppVersion }}. If that release is not published yet, set image.tag=edge (the
+build of the main branch).
 
 {{ if .Values.oauth.signingKey.existingSecret -}}
 Sign-in tokens are signed with the key in Secret "{{ .Values.oauth.signingKey.existingSecret }}".

@@ -79,6 +79,12 @@ check "default bearer key is long enough to boot" \
 users() { grep -E '^ +runAsUser: ' <<<"$1" | awk '{print $2}' | tr '\n' ' ' || true; }
 check "atlas users (bucket init, atlas)" "$(users "$(only atlas-deployment.yaml)")" "65532 65532 "
 check "web listens on every address" "$(count "$(only web-deployment.yaml)" 'value: "::"')" 1
+own="$(only web-deployment.yaml --set 'web.extraEnv[0].name=HOSTNAME' --set 'web.extraEnv[0].value=0.0.0.0')"
+check "web HOSTNAME in extraEnv: one entry" "$(count "$own" 'name: HOSTNAME$')" 1
+check "web HOSTNAME in extraEnv: the operator's" "$(count "$own" 'value: 0.0.0.0$')" 1
+own="$(only atlas-deployment.yaml --set 'atlas.extraEnv[0].name=ATLAS_KEYSTORE_PATH' --set 'atlas.extraEnv[0].value=/own')"
+check "atlas key path in extraEnv: one entry" "$(count "$own" 'name: ATLAS_KEYSTORE_PATH$')" 1
+check "atlas key path in extraEnv: the operator's" "$(count "$own" 'value: /own$')" 1
 check "web user" "$(users "$(only web-deployment.yaml)")" "1000 "
 check "nats user" "$(users "$(only nats-statefulset.yaml)")" "1000 "
 check "minio user" "$(users "$(only minio-deployment.yaml)")" "65532 "

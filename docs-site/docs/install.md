@@ -257,8 +257,8 @@ unset NEW_PASSWORD
 
 ## Upgrading a Helm install
 
-The chart's default images are its `appVersion`; earlier releases do not work
-with it (chart README, "Which releases the defaults work with"). An install with
+The chart needs images newer than release 2.1.0; its default tag is its
+`appVersion` (chart README, "Which releases the defaults work with"). An install with
 several atlas replicas must create the
 [signing-key Secret](https://github.com/mgoodric/security-atlas/blob/main/deploy/helm/README.md#oauth-signing-key)
 before upgrading, or the chart refuses the upgrade. The chart's README also
