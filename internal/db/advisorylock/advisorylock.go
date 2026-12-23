@@ -103,6 +103,10 @@ const (
 	// (#3262, lock_user_email in migration 20261342000000). Key:
 	// hashtext(tenant uuid || ':' || lower(email)).
 	UserEmail Namespace = 18
+	// StalenessRollup serialises one tenant's evidence-staleness rollup, so
+	// no replica acts on a freshness read older than another's writes
+	// (#3306). Key: hashtext(tenant uuid text).
+	StalenessRollup Namespace = 19
 )
 
 // Keys within IntegrationTestSeed. Distinct values; never reuse one.
@@ -142,6 +146,7 @@ func All() []Entry {
 		{DecisionOverdue, "decision_overdue"},
 		{PersonnelOverdue, "personnel_overdue"},
 		{UserEmail, "user_email"},
+		{StalenessRollup, "staleness_rollup"},
 	}
 }
 
