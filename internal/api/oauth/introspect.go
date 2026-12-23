@@ -246,6 +246,9 @@ func writeActive(w http.ResponseWriter, c jwt.AtlasClaims) {
 	if c.APIKey != nil {
 		body["atlas:api_key"] = c.APIKey
 	}
+	if c.WebSignIn {
+		body["atlas:web_sign_in"] = true
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)

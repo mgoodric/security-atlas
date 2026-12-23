@@ -16,9 +16,11 @@
 //   - confirm / reject — REQUIRE a tenant admin (authz.IsTenantAdmin, the
 //     role set OPA admits on these two routes, #2428; grc_engineer files
 //     but does not decide, #3031). Mirrors slice-021 exception approval
-//     (AC-3 segregation gate). The proposer may confirm its own proposal:
-//     the AI is the proposer, the bearer's holder the confirmer
-//     (docs/audit-log/3031-grc-engineer-mcp-proposals-decisions.md D3).
+//     (AC-3 segregation gate).
+//   - confirm - also REQUIRES a web-app sign-in (#3230), enforced in the
+//     router (internal/api/websignin_gate.go), so an assistant cannot
+//     confirm its own proposal. The person it acted for still may, in the
+//     web app (docs/audit-log/3230-web-sign-in-confirm-decisions.md).
 //   - withdraw — admin or grc_engineer (the roles that file), and only the
 //     person who filed it (#3228).
 //   - list / get — any authenticated bearer; RLS scopes to caller's tenant.
@@ -40,6 +42,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -106,6 +109,9 @@ type proposalWire struct {
 	CreatedByPrincipal *string   `json:"created_by_principal,omitempty"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
+	// ApprovalURL is the proposal's page in the web app's Approvals queue,
+	// on the filing response only (#3230).
+	ApprovalURL string `json:"approval_url,omitempty"`
 }
 
 func proposalWireFrom(p writeproposals.Proposal) proposalWire {
@@ -173,7 +179,15 @@ func (h *Handler) CreateProposal(w http.ResponseWriter, r *http.Request) {
 		h.writeCreateErr(w, r, err)
 		return
 	}
-	httpresp.WriteJSON(w, http.StatusCreated, map[string]any{"proposal": proposalWireFrom(created)})
+	wire := proposalWireFrom(created)
+	wire.ApprovalURL = approvalURL(created.ID)
+	httpresp.WriteJSON(w, http.StatusCreated, map[string]any{"proposal": wire})
+}
+
+// approvalURL is the web page where a person decides proposal id. Without
+// ATLAS_PUBLIC_BASE_URL it is the path alone.
+func approvalURL(id uuid.UUID) string {
+	return strings.TrimRight(os.Getenv("ATLAS_PUBLIC_BASE_URL"), "/") + "/approvals/proposals/" + id.String()
 }
 
 // ListProposals handles GET /v1/mcp/write-proposals.
@@ -275,11 +289,16 @@ func (h *Handler) ConfirmProposal(w http.ResponseWriter, r *http.Request) {
 	// acceptance approval runs the approval rule against them (#2105). The
 	// principal is the actor the applier records, as REST records it
 	// (#2371).
-	// #3229: the web app sends the version of the review it showed. An MCP
-	// confirm_write sends no body.
+	// The version of the review the person was shown (#3229), required so
+	// that an approval never applies over records they did not see (#3230).
 	var req confirmReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 		httpresp.WriteError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if req.ReviewVersion == "" {
+		httpresp.WriteError(w, http.StatusBadRequest,
+			"review_version is required: read GET /v1/mcp/write-proposals/{id} and send its review.version")
 		return
 	}
 	confirmed, err := h.store.ConfirmAs(ctx, id, cred.ID, confirmerOf(cred, req.ReviewVersion))
