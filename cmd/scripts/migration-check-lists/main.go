@@ -15,8 +15,8 @@
 // docs/audit-log/3265-migration-check-lists-decisions.md for the one-off
 // comparison with Postgres.
 //
-// A value is "in a list" when it is in IN (...) or ARRAY[...] or is compared
-// with `=`; it is "kept" when it appears anywhere in the new definition, so
+// A value is "in a list" when it is in IN (...) or ARRAY[...], or is a string
+// compared with `=`; it is "kept" when it appears anywhere in the new definition, so
 // a value moved between branches of a compound CHECK is not seen.
 //
 // A removal that is meant says so in the migration that makes it:

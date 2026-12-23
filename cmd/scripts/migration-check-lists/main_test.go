@@ -174,6 +174,13 @@ func TestRewritesThatKeepEveryValue(t *testing.T) {
 		mig("2", `ALTER TABLE t ADD CONSTRAINT c CHECK ((s = 'a' OR s = 'b') AND n = ANY (ARRAY[1, 2]) AND s ~ '^y' AND length(s) < 10);`)))
 }
 
+func TestNegativeNumbers(t *testing.T) {
+	wantProblem(t, mustRun(t, nil,
+		mig("1", `CREATE TABLE t (n INT CONSTRAINT c CHECK (n IN (-1, 1)));`),
+		mig("2", `ALTER TABLE t DROP CONSTRAINT c, ADD CONSTRAINT c CHECK (n IN (1));`)),
+		"without '-1'")
+}
+
 func TestDoBlocksCommentsAndStrings(t *testing.T) {
 	up := `-- this doesn't parse as SQL: ALTER TABLE t ADD CONSTRAINT c CHECK (s IN ('z'));
 /* nor /* does */ this: CHECK ( */
@@ -206,6 +213,7 @@ func TestUnreadableFormsAreErrors(t *testing.T) {
 		"domain":            `CREATE DOMAIN d AS TEXT CHECK (VALUE IN ('a'));`,
 		"like":              `CREATE TABLE u (LIKE t INCLUDING ALL);`,
 		"unterminated":      `SELECT 'a`,
+		"array string":      `CREATE TABLE u (s TEXT CHECK (s = ANY ('{a,b}'::text[])));`,
 	} {
 		if _, err := run([]migration{mig("1", sql)}, nil); err == nil {
 			t.Errorf("%s: want an error", name)

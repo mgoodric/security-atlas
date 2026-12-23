@@ -186,7 +186,9 @@ func (s schema) createTable(toks []token, out *[]defined) error {
 		}
 	}
 	for _, el := range elements {
-		s.checksIn(n, el, out)
+		if err := s.checksIn(n, el, out); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -207,7 +209,7 @@ func isColumn(el []token) bool {
 
 // checksIn records every CHECK in one column definition or table
 // constraint.
-func (s schema) checksIn(tbl string, el []token, out *[]defined) {
+func (s schema) checksIn(tbl string, el []token, out *[]defined) error {
 	constraint := ""
 	for i := 0; i < len(el); i++ {
 		switch {
@@ -216,15 +218,24 @@ func (s schema) checksIn(tbl string, el []token, out *[]defined) {
 			i++
 		case el[i].is("check") && i+1 < len(el) && el[i+1].is("("):
 			end := closing(el, i+1)
-			s.addCheck(tbl, constraint, el[i+2:end], out)
+			if err := s.addCheck(tbl, constraint, el[i+2:end], out); err != nil {
+				return err
+			}
 			constraint, i = "", end
 		case el[i].is("references") || el[i].is("primary") || el[i].is("unique") || el[i].is("foreign"):
 			constraint = ""
 		}
 	}
+	return nil
 }
 
-func (s schema) addCheck(tbl, constraint string, expr []token, out *[]defined) {
+func (s schema) addCheck(tbl, constraint string, expr []token, out *[]defined) error {
+	// = ANY ('{a,b}'::text[]) hides its values inside one string.
+	for i := 0; i+2 < len(expr); i++ {
+		if (expr[i].is("any") || expr[i].is("all")) && expr[i+2].kind == str {
+			return fmt.Errorf("table %s: CHECK with an array written as a string %q; write ARRAY[...] or IN (...)", tbl, expr[i+2].text)
+		}
+	}
 	t := s.table(tbl)
 	def := checkDef{List: map[string]bool{}, All: map[string]bool{}}
 	values(expr, def)
@@ -241,6 +252,7 @@ func (s schema) addCheck(tbl, constraint string, expr []token, out *[]defined) {
 	constraint = truncate(constraint, 63)
 	t.checks[constraint] = def
 	*out = append(*out, defined{key{tbl, constraint}, def})
+	return nil
 }
 
 // autoName is Postgres's ChooseConstraintName for a CHECK: <table>_<col>_check
@@ -336,7 +348,9 @@ func (s schema) alterTable(toks []token, out *[]defined) error {
 		case verb.is("add"):
 			switch {
 			case obj[0].is("constraint") || obj[0].is("check"):
-				s.checksIn(tbl, obj, out)
+				if err := s.checksIn(tbl, obj, out); err != nil {
+					return err
+				}
 			case obj[0].is("primary") || obj[0].is("unique") || obj[0].is("foreign") || obj[0].is("exclude"):
 			default:
 				o := skip(obj, "column")
@@ -346,7 +360,9 @@ func (s schema) alterTable(toks []token, out *[]defined) error {
 					continue
 				}
 				t.cols[o[0].text] = true
-				s.checksIn(tbl, o, out)
+				if err := s.checksIn(tbl, o, out); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -376,7 +392,11 @@ func values(expr []token, def checkDef) {
 				def.List[t.text] = true
 			}
 		case t.kind == number && inList > 0:
-			def.All[t.text], def.List[t.text] = true, true
+			v := t.text
+			if i > 1 && expr[i-1].is("-") && (expr[i-2].is("(") || expr[i-2].is("[") || expr[i-2].is(",")) {
+				v = "-" + v
+			}
+			def.All[v], def.List[v] = true, true
 		}
 	}
 }

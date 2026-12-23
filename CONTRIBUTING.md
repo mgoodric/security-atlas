@@ -34,36 +34,37 @@ After `just install-hooks`, commits with malformed Go (or unformatted YAML / JSO
 
 ## Task surface (`just`)
 
-| Recipe                             | What it does                                                                          |
-| ---------------------------------- | ------------------------------------------------------------------------------------- |
-| `just`                             | List all recipes                                                                      |
-| `just db-up`                       | Start a local Postgres 16 in Docker                                                   |
-| `just db-down`                     | Tear down the local Postgres; with `db-up`, the reset (no `migrate-down`)             |
-| `just scratch-pg-up`               | Per-worktree Postgres on a free port, migrated; prints the two URLs                   |
-| `just scratch-pg-down`             | Stop and delete that worktree's scratch cluster                                       |
-| `just check-migration-check-lists` | Fail on a migration that drops a value from a CHECK list (see `migrations/README.md`) |
-| `just migrate-up`                  | Apply unapplied migrations via `migrate.sh` ledger (needs `$DATABASE_URL`)            |
-| `just sqlc-generate`               | Run `sqlc generate` against the schema                                                |
-| `just test-integration`            | Run integration tests (requires `$DATABASE_URL_APP`)                                  |
-| `just build`                       | Build all components (Go + frontend)                                                  |
-| `just build-go`                    | Build Go binaries only                                                                |
-| `just build-frontend`              | Build the `web/` workspace                                                            |
-| `just test`                        | Run all tests                                                                         |
-| `just test-go`                     | Run Go tests (`go test -race ./...` in CI)                                            |
-| `just test-frontend`               | Run frontend tests                                                                    |
-| `just lint`                        | Run all linters (Go + frontend + Python)                                              |
-| `just lint-go`                     | `golangci-lint run ./...`                                                             |
-| `just lint-frontend`               | `npm run lint` in `web/`                                                              |
-| `just lint-python`                 | `ruff check .`                                                                        |
-| `just fmt`                         | Format all code (in-place)                                                            |
-| `just fmt-go`                      | `gofmt -w` + `goimports -w -local github.com/mgoodric/security-atlas`                 |
-| `just fmt-python`                  | `ruff format .`                                                                       |
-| `just install-hooks`               | Install pre-commit hooks (one-time)                                                   |
-| `just hooks-run`                   | Run pre-commit against the whole tree                                                 |
-| `just tidy`                        | `go mod tidy` and fail if `go.mod` / `go.sum` change                                  |
-| `just ci`                          | Run what CI runs (lint + test + build)                                                |
-| `just refresh-screenshots`         | Re-capture README screenshots — requires `ATLAS_DEMO_SEED=1` per slice 132            |
-| `just walkthroughs-refresh`        | Apply walkthrough fixtures + sync docs-site walkthrough copies (slice 070)            |
+| Recipe                      | What it does                                                               |
+| --------------------------- | -------------------------------------------------------------------------- |
+| `just`                      | List all recipes                                                           |
+| `just db-up`                | Start a local Postgres 16 in Docker                                        |
+| `just db-down`              | Tear down the local Postgres; with `db-up`, the reset (no `migrate-down`)  |
+| `just scratch-pg-up`        | Per-worktree Postgres on a free port, migrated; prints the two URLs        |
+| `just scratch-pg-down`      | Stop and delete that worktree's scratch cluster                            |
+| `just migrate-up`           | Apply unapplied migrations via `migrate.sh` ledger (needs `$DATABASE_URL`) |
+| `just sqlc-generate`        | Run `sqlc generate` against the schema                                     |
+| `just test-integration`     | Run integration tests (requires `$DATABASE_URL_APP`)                       |
+| `just build`                | Build all components (Go + frontend)                                       |
+| `just build-go`             | Build Go binaries only                                                     |
+| `just build-frontend`       | Build the `web/` workspace                                                 |
+| `just test`                 | Run all tests                                                              |
+| `just test-go`              | Run Go tests (`go test -race ./...` in CI)                                 |
+| `just test-frontend`        | Run frontend tests                                                         |
+| `just lint`                 | Run all linters (Go + frontend + Python)                                   |
+| `just lint-go`              | `golangci-lint run ./...`                                                  |
+| `just lint-frontend`        | `npm run lint` in `web/`                                                   |
+| `just lint-python`          | `ruff check .`                                                             |
+| `just fmt`                  | Format all code (in-place)                                                 |
+| `just fmt-go`               | `gofmt -w` + `goimports -w -local github.com/mgoodric/security-atlas`      |
+| `just fmt-python`           | `ruff format .`                                                            |
+| `just install-hooks`        | Install pre-commit hooks (one-time)                                        |
+| `just hooks-run`            | Run pre-commit against the whole tree                                      |
+| `just tidy`                 | `go mod tidy` and fail if `go.mod` / `go.sum` change                       |
+| `just ci`                   | Run what CI runs (lint + test + build)                                     |
+| `just refresh-screenshots`  | Re-capture README screenshots — requires `ATLAS_DEMO_SEED=1` per slice 132 |
+| `just walkthroughs-refresh` | Apply walkthrough fixtures + sync docs-site walkthrough copies (slice 070) |
+
+Before changing a CHECK list in a migration, read [`migrations/README.md`](migrations/README.md): CI refuses one that drops a value (`just check-migration-check-lists`).
 
 ---
 

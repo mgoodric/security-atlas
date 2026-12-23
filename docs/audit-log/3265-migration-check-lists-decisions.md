@@ -18,24 +18,28 @@ migration builds a constraint from a string, renames a constraint or renames
 a table. SQL built from a string that would write a CHECK, and both renames,
 are errors, so a future one cannot pass unread.
 
-One-off proof on PostgreSQL 16 (2026-12-23, 262 up files): every up file was
-applied in order with `psql`, and after each one the parser's constraints were
-compared with `pg_constraint` (names, list values, all string literals); then
-every down file in reverse.
+One-off proof on PostgreSQL 16 (2026-12-23): every up file was applied in
+order with `psql`, then every down file in reverse. After each file, all the
+parser's constraints and all of `pg_constraint` were compared in both
+directions (names, list values, all string literals).
 
 ```
-ups: 77863 constraint comparisons, 244 mismatches
-downs: 107 comparisons, 0 mismatches
+262 up files: 77863 constraint comparisons, 244 mismatches
+260 down files: 77031 constraint comparisons, 241 mismatches
 ```
 
-All 244 mismatches are the same non-list literal in
+All 485 mismatches are the same non-list literal in
 `policy_acknowledgments_acknowledged_at_chk`, which Postgres rewrites from
 `'1 minute'` to `'00:01:00'`. No name or list value differed.
 
+A list written as one string (`= ANY ('{a,b}'::text[])`) would hide its values
+from the parser and from that comparison alike; no migration has one, and it
+is an error.
+
 ### D2 — what counts as a value
 
-A value is protected when it is in `IN (...)` or `ARRAY[...]` or compared with
-`=`. It counts as kept when it appears as a literal anywhere in the new
+A value is protected when it is in `IN (...)` or `ARRAY[...]`, or is a string
+compared with `=`. It counts as kept when it appears as a literal anywhere in the new
 definition. So a regex or interval can change freely, and a value moved
 between branches of a compound CHECK is not seen.
 
