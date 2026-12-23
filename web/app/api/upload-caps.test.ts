@@ -27,6 +27,8 @@ import { POST as artifactUpload } from "./artifacts/upload/route";
 import { POST as walkthroughAttach } from "./audit/walkthroughs/[id]/attachments/route";
 import { POST as controlImport } from "./controls/imports/route";
 import { POST as bundleUpload } from "./controls/upload-bundle/route";
+import { POST as frameworkPreview } from "./frameworks/imports/preview/route";
+import { POST as frameworkImport } from "./frameworks/imports/route";
 import { POST as questionnaireImport } from "./questionnaires/[id]/import-excel/route";
 
 const ID = "b2344000-0000-4000-8000-000000000001";
@@ -48,6 +50,18 @@ const routes: {
     cap: (5 << 20) + (64 << 10),
     post: (r) => controlImport(r as never),
     upstream: "/v1/controls/imports",
+  },
+  {
+    name: "frameworks/imports",
+    cap: (5 << 20) + (64 << 10),
+    post: (r) => frameworkImport(r as never),
+    upstream: "/v1/frameworks/imports",
+  },
+  {
+    name: "frameworks/imports/preview",
+    cap: (5 << 20) + (64 << 10),
+    post: (r) => frameworkPreview(r as never),
+    upstream: "/v1/frameworks/imports/preview",
   },
   {
     name: "controls/upload-bundle",

@@ -177,6 +177,21 @@ func (h *Handler) inTenantTx(ctx context.Context, fn func(context.Context, *dbx.
 	return nil
 }
 
+// requirementByID reads in a tenant transaction when one can be opened: an
+// organisation's own requirements (#3219) are invisible without it.
+func (h *Handler) requirementByID(ctx context.Context, id pgtype.UUID) (dbx.FrameworkRequirement, error) {
+	if h.pool == nil {
+		return h.q.GetFrameworkRequirementByID(ctx, id)
+	}
+	var row dbx.FrameworkRequirement
+	err := h.inTenantTx(ctx, func(ctx context.Context, q *dbx.Queries) error {
+		var err error
+		row, err = q.GetFrameworkRequirementByID(ctx, id)
+		return err
+	})
+	return row, err
+}
+
 // pgUUIDFromTenantCtx converts the context-bound tenant id string into
 // a pgtype.UUID for sqlc-generated query params that still take a
 // tenant_id parameter. Slice 008's traversal queries don't, but the
@@ -194,7 +209,7 @@ func pgUUIDFromTenantCtx(ctx context.Context) pgtype.UUID {
 // allowance — a third user would justify hoisting to a shared package.
 func (h *Handler) lookupRequirement(ctx context.Context, idOrCode string) (dbx.FrameworkRequirement, bool, error) {
 	if uid, err := uuid.Parse(idOrCode); err == nil {
-		row, err := h.q.GetFrameworkRequirementByID(ctx, pgtype.UUID{Bytes: uid, Valid: true})
+		row, err := h.requirementByID(ctx, pgtype.UUID{Bytes: uid, Valid: true})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return dbx.FrameworkRequirement{}, false, nil
 		}

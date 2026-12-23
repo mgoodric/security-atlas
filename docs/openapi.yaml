@@ -4463,6 +4463,34 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Ack"
+  /v1/frameworks/imports:
+    post:
+      summary: POST /v1/frameworks/imports — add the organisation's own framework from a previewed CSV or XLSX; admin or GRC engineer (#3219)
+      tags: [frameworks]
+      operationId: post-v1-frameworks-imports
+      security:
+        - bearer: []
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+  /v1/frameworks/imports/preview:
+    post:
+      summary: POST /v1/frameworks/imports/preview — list every row of an upload as accepted or rejected; saves nothing (#3219)
+      tags: [frameworks]
+      operationId: post-v1-frameworks-imports-preview
+      security:
+        - bearer: []
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
   /v1/frameworks/posture:
     get:
       summary: GET /v1/frameworks/posture — per-version coverage, freshness and 90-day trend; scope_set=false with null percentages when no framework scope is activated (#2114)
@@ -4484,6 +4512,26 @@ paths:
       operationId: get-v1-frameworks-scf-versions
       security:
         - bearer: []
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+  /v1/frameworks/versions/{id}/requirements:
+    get:
+      summary: GET /v1/frameworks/versions/{id}/requirements — one framework version's requirements, each marked mapped or not (#3219)
+      tags: [frameworks]
+      operationId: get-v1-frameworks-versions-id-requirements
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
       responses:
         default:
           description: Default response envelope.
