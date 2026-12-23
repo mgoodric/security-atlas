@@ -14,8 +14,9 @@
 // Every transition writes one row to exception_audit_log (append-only). The
 // auto-expiry tick is NOT silent (anti-criterion P0).
 //
-// expires_at is capped at requested_at + 365 days by both an application
-// check at request time AND a DB CHECK constraint (defense in depth).
+// expires_at is capped at requested_at + 365 days (8760 hours) by both an
+// application check at request time AND a DB trigger, exceptions_max_365d
+// (defense in depth).
 // Auto-renewal is forbidden -- no UPDATE path exists that extends
 // expires_at past its initial value. To re-attempt a waiver, file a new
 // Exception (this is also why `denied` and `expired` are terminal).
@@ -156,8 +157,8 @@ const legacySessionRequesterPrefix = "jwt:"
 const pgErrForeignKeyViolation = "23503"
 
 // pgErrCheckViolation is the SQLSTATE Postgres returns when a CHECK
-// constraint fails. exceptions_max_365d, exceptions_expires_after_request,
-// and exceptions_sod all surface here.
+// constraint fails. exceptions_sod surfaces here, as does the
+// exceptions_max_365d trigger.
 const pgErrCheckViolation = "23514"
 
 // WholeControlPredicate is the stored scope_cell_predicate of an

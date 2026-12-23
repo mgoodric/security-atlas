@@ -33,7 +33,7 @@ vi.mock("next/navigation", () => ({
 
 import { ATLAS_JWT_COOKIE } from "@/lib/auth";
 
-import { acceptInvite, signIn, signOut } from "./actions";
+import { acceptInvite, resetPassword, signIn, signOut } from "./actions";
 
 type FetchCall = { url: string; init?: RequestInit };
 
@@ -281,6 +281,47 @@ describe("acceptInvite", () => {
       ATLAS_JWT_COOKIE,
       "jwt-3225",
       expect.objectContaining({ httpOnly: true }),
+    );
+  });
+});
+
+// #3226 — a reset link sets the password and signs nobody in.
+describe("resetPassword", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const form = (password: string, confirm = password) => {
+    const fd = new FormData();
+    fd.set("token", "tenant.secret");
+    fd.set("password", password);
+    fd.set("confirm", confirm);
+    return fd;
+  };
+  const prev = { error: "", done: false };
+
+  test("a mismatched confirmation never reaches the platform", async () => {
+    const spy = vi.fn();
+    vi.stubGlobal("fetch", spy);
+    await expect(
+      resetPassword(prev, form("a-long-password", "another-one")),
+    ).resolves.toEqual({ error: "the passwords do not match", done: false });
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  test("success reports done and sets no session cookie", async () => {
+    setCookie.mockClear();
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 204 }));
+    await expect(resetPassword(prev, form("a-long-password"))).resolves.toEqual(
+      { error: "", done: true },
+    );
+    expect(setCookie).not.toHaveBeenCalled();
+  });
+
+  test("a refusal comes back with the platform's words", async () => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ error: "this reset link is not valid" }, { status: 400 }),
+    );
+    await expect(resetPassword(prev, form("a-long-password"))).resolves.toEqual(
+      { error: "this reset link is not valid", done: false },
     );
   });
 });

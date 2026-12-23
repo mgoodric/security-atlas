@@ -40,6 +40,13 @@ Change this password immediately after first sign-in.
 OIDC is configured against issuer {{ .Values.oidc.issuer }}.
 {{- end }}
 
+Password reset links do not work on this chart yet: the server is not given
+DATABASE_URL, so issuing or using one answers 503. To reset a password, run
+`atlas-cli users reset-password --email <address>` from a machine that can reach
+Postgres, with DATABASE_URL set to the atlas_migrate connection. It reads the
+new password from stdin and shows no prompt: see "Change, reset or recover a
+password" in the install guide for a way that keeps it off screen.
+
 {{ if not .Values.secrets.existingSecret -}}
 WARNING: this release rendered an inline Secret from values. Every credential
 defaults to the literal placeholder "changeme". For anything beyond a

@@ -22,6 +22,8 @@ func TestRefuseKeyTokenMinting(t *testing.T) {
 		"key token mints":         {key, http.MethodPost, "/v1/admin/credentials", http.StatusForbidden},
 		"key token approves":      {key, http.MethodPost, "/oauth/device_authorization/approve", http.StatusForbidden},
 		"key token reads":         {key, http.MethodGet, "/v1/admin/credentials", http.StatusOK},
+		"key token sets password": {key, http.MethodPost, "/v1/me/password", http.StatusForbidden},
+		"key token issues reset":  {key, http.MethodPost, "/v1/admin/users/x/password-reset", http.StatusForbidden},
 		"key token writes a risk": {key, http.MethodPost, "/v1/risks", http.StatusOK},
 		"session mints":           {&jwt.AtlasClaims{}, http.MethodPost, "/v1/admin/credentials", http.StatusOK},
 		"no claims":               {nil, http.MethodPost, "/v1/admin/credentials", http.StatusOK},

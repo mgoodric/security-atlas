@@ -329,6 +329,14 @@ function useStoredTenantSetting<T extends string | boolean>({
   const reading = current.fetchStatus !== "idle";
   const known = !reading && !current.isError && current.data !== undefined;
 
+  // A read that brings a value other than the one saved here means someone
+  // else wrote it since, so stop presenting it as this user's save. Reset
+  // rather than compare at render: it must stay gone if they put it back.
+  const { data: saved, reset: forgetSave } = mut;
+  useEffect(() => {
+    if (known && saved !== undefined && current.data !== saved) forgetSave();
+  }, [known, saved, current.data, forgetSave]);
+
   return {
     reading,
     known,

@@ -140,3 +140,34 @@ func TestIntegrationDBChecker_LocalUserNoIdentityMatch(t *testing.T) {
 		t.Error("another local user reads as super_admin via the empty identity")
 	}
 }
+
+// HasGrantAnyStatus protects an account, so a disabled row still counts for
+// it; IsSuperAdmin, which grants power, still ignores that row.
+func TestIntegrationDBChecker_HasGrantAnyStatus(t *testing.T) {
+	pool := openAdminPool(t)
+	c := superadmin.NewDBChecker(pool)
+	subject := "sub-" + uuid.NewString()
+	inA := seedUser(t, pool, "https://idp.example.test", subject)
+	inB := seedUser(t, pool, "https://idp.example.test", subject)
+	stranger := seedUser(t, pool, "https://idp.example.test", "sub-"+uuid.NewString())
+	grant(t, pool, inA)
+	exec(t, pool, `UPDATE users SET status = 'disabled' WHERE id = $1`, inA)
+
+	has := func(id uuid.UUID) bool {
+		t.Helper()
+		ok, err := c.HasGrantAnyStatus(context.Background(), id)
+		if err != nil {
+			t.Fatalf("HasGrantAnyStatus: %v", err)
+		}
+		return ok
+	}
+	if !has(inA) || !has(inB) {
+		t.Error("a grant on a disabled row does not count for the person")
+	}
+	if has(stranger) {
+		t.Error("a different identity reads as holding the grant")
+	}
+	if isSuperAdmin(t, c, inB) {
+		t.Error("IsSuperAdmin counted the disabled row")
+	}
+}
