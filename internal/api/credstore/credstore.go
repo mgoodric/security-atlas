@@ -652,10 +652,28 @@ func (s *Store) TenantOf(id string) (string, bool) {
 // matches on the marker and the id only, never on a bearer. Returns the
 // revoked ids. Stops at the first durable-revoke failure and returns the
 // ids revoked so far with the error.
+//
+// With a Persister attached it also revokes matching keys that only the
+// database knows (#3245), such as the successor the HTTP admin API mints
+// when it rotates a recovery key. A failed scan for those still revokes
+// what is in memory, and is returned.
 func (s *Store) RevokePurpose(purpose, except string) ([]string, error) {
 	if purpose == "" {
 		return nil, errors.New("credstore: RevokePurpose needs a purpose")
 	}
+	// The scan runs outside the lock so a slow database never stalls
+	// authentication.
+	s.mu.Lock()
+	p := s.persist
+	s.mu.Unlock()
+	var rows []PersistedCredential
+	var scanErr error
+	if p != nil {
+		if rows, scanErr = p.LoadActive(); scanErr != nil {
+			scanErr = fmt.Errorf("credstore: scan for %s keys: %w", purpose, scanErr)
+		}
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var revoked []string
@@ -671,7 +689,18 @@ func (s *Store) RevokePurpose(purpose, except string) ([]string, error) {
 		r.state = stateRevoked
 		revoked = append(revoked, id)
 	}
-	return revoked, nil
+	for _, row := range rows {
+		c := row.Cred
+		// A key in memory was handled by the loop above.
+		if _, inMemory := s.byID[c.ID]; inMemory || c.Purpose != purpose || c.ID == except {
+			continue
+		}
+		if err := p.Revoke(c.ID, c.TenantID); err != nil {
+			return revoked, fmt.Errorf("credstore: persist revoke: %w", err)
+		}
+		revoked = append(revoked, c.ID)
+	}
+	return revoked, scanErr
 }
 
 // List returns active credentials for a tenant. Metadata only.

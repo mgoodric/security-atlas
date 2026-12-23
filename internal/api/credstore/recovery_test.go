@@ -2,6 +2,7 @@ package credstore
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -152,4 +153,68 @@ func TestRotate_RecoveryKeyKeepsPurpose(t *testing.T) {
 	if _, err := s.Authenticate(succBearer); !errors.Is(err, ErrUnknownKey) {
 		t.Fatalf("rotated recovery key survived RevokePurpose: %v", err)
 	}
+}
+
+// #3245: a marked key only the persister holds (rotated through the HTTP
+// admin API) is revoked too, and a failed scan still revokes memory.
+func TestRevokePurpose_ReachesPersisterOnlyKeys(t *testing.T) {
+	t.Parallel()
+	s := New(time.Minute)
+	p := newFakePersister()
+	attach(t, s, p)
+	mem, _, err := s.IssueRecoveryAdmin("t1", time.Hour, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := func(id, purpose string) PersistedCredential {
+		return PersistedCredential{
+			Cred:         Credential{ID: id, TenantID: "t2", Purpose: purpose, IssuedAt: time.Now().UTC()},
+			TokenHashHex: "hash-" + id,
+		}
+	}
+	for _, rec := range []PersistedCredential{
+		row("key_db", PurposeBootstrapRecovery),
+		row("key_spared", PurposeBootstrapRecovery),
+		row("key_ordinary", ""),
+	} {
+		if err := p.Insert(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, err := s.RevokePurpose(PurposeBootstrapRecovery, "key_spared")
+	if err != nil {
+		t.Fatalf("RevokePurpose: %v", err)
+	}
+	slices.Sort(got)
+	want := []string{mem.ID, "key_db"}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("revoked = %v; want %v", got, want)
+	}
+
+	s2 := New(time.Minute)
+	broken := &loadFailingPersister{fakePersister: newFakePersister()}
+	attach(t, s2, broken)
+	mem2, _, err := s2.IssueRecoveryAdmin("t1", time.Hour, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken.fail = true
+	got, err = s2.RevokePurpose(PurposeBootstrapRecovery, "")
+	if err == nil || !slices.Equal(got, []string{mem2.ID}) {
+		t.Fatalf("scan failure: revoked = %v err = %v; want %s and an error", got, err, mem2.ID)
+	}
+}
+
+type loadFailingPersister struct {
+	*fakePersister
+	fail bool
+}
+
+func (p *loadFailingPersister) LoadActive() ([]PersistedCredential, error) {
+	if p.fail {
+		return nil, errors.New("database down")
+	}
+	return p.fakePersister.LoadActive()
 }
