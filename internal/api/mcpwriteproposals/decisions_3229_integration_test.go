@@ -102,7 +102,7 @@ func TestDecisions3229_ReviewNamesWhatWouldChange(t *testing.T) {
 			"Change the treatment of the risk", []string{"Treatment|untreated|avoid", "Owner note (free text, not linked to a user)|none|Ops"}},
 		{"update_control_state", fmt.Sprintf(`{"control_id":%q,"state":"fail","rationale":"why"}`, c),
 			`Record a fail override naming the control "Target"`,
-			[]string{"State|not evaluated|fail", "Rationale|-|why"}},
+			[]string{"Control's state now|-|not evaluated", "Override recorded|-|fail", "Rationale|-|why"}},
 		{"push_evidence", fmt.Sprintf(`{"control_id":%q,"kind":"manual.attestation.v1","result":"pass","payload":{"attestor":"a","statement":"s"}}`, c),
 			`Add manual.attestation.v1 evidence naming the control "Target"`,
 			[]string{"Result|-|pass", "Payload|-|{\n  \"attestor\": \"a\",\n  \"statement\": \"s\"\n}"}},

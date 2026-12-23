@@ -68,6 +68,9 @@ const (
 	atApproval = "set at approval"
 )
 
+// reviewTimeout bounds one trial run.
+const reviewTimeout = 8 * time.Second
+
 // errRollback ends a transaction that must leave nothing behind.
 var errRollback = errors.New("roll back")
 
@@ -78,6 +81,12 @@ func (s *Store) Review(ctx context.Context, p Proposal, by Confirmer) (Review, e
 		return Review{}, fmt.Errorf("%w: no trial registered for %s", ErrUnknownTool, p.ToolName)
 	}
 	p.Confirmer = by
+	// The limit covers the wait for a connection too.
+	ctx, cancel := context.WithTimeout(ctx, reviewTimeout)
+	defer cancel()
+	if warm, ok := s.warm[p.ToolName]; ok {
+		warm(ctx, p)
+	}
 	// Nothing is flushed: the run is rolled back.
 	ctx, _ = ingest.WithAuditOutbox(ctx)
 	var out Review
@@ -210,6 +219,22 @@ func (d *describer) row(table, id string) map[string]json.RawMessage {
 	return out
 }
 
+// recordFor is the evidence record already written for proposal id.
+func (d *describer) recordFor(id uuid.UUID) map[string]json.RawMessage {
+	var recordID uuid.UUID
+	err := d.tx.QueryRow(d.ctx,
+		`SELECT id FROM evidence_records WHERE tenant_id = $1 AND idempotency_key = $2`,
+		d.tenantID, idempotencyKey(id)).Scan(&recordID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		d.fail(err)
+		return nil
+	}
+	return d.row("evidence_records", recordID.String())
+}
+
 // snapshot reads the rows of p's tool; subject is empty before the run.
 func (d *describer) snapshot(t target, subject string) state {
 	switch d.p.ToolName {
@@ -220,6 +245,11 @@ func (d *describer) snapshot(t target, subject string) state {
 	case ToolLinkChildRisks, ToolUnlinkChildRisk:
 		return state{children: d.childrenOf(t.Parent)}
 	default:
+		if subject == "" {
+			// A record an earlier confirm wrote for this proposal stays as
+			// it is (ingestProposalRecord).
+			return state{row: d.recordFor(d.p.ID)}
+		}
 		return state{row: d.row("evidence_records", subject)}
 	}
 }
@@ -266,7 +296,7 @@ func effect(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, p Proposal, appl
 			d.add("Unlinked risk", nil, d.riskName(t.Child))
 		}
 	default:
-		d.evidenceRow(t, after.row)
+		d.evidenceRow(t, before.row != nil, after.row)
 	}
 	review, verr := d.finish(before)
 	return outcome{review: review, subject: subject}, verr
@@ -559,6 +589,9 @@ func (d *describer) value(name string, raw json.RawMessage) string {
 		}
 		return none
 	}
+	if v == none {
+		return quoted(v)
+	}
 	switch name {
 	case "owner_user_id", "acceptance_proposed_by", "accepter", "closed_by":
 		if person, ok := d.person(v); ok {
@@ -620,7 +653,7 @@ func (d *describer) riskRow(before, after map[string]json.RawMessage) {
 
 // evidenceRow shows the record as it will be stored. The control is the one
 // ingest links, which need not be the one the input names.
-func (d *describer) evidenceRow(t target, row map[string]json.RawMessage) {
+func (d *describer) evidenceRow(t target, existing bool, row map[string]json.RawMessage) {
 	kind, linked, asked := text(row["evidence_kind"]), text(row["control_id"]), text(row["control_ref"])
 	switch {
 	case linked != "":
@@ -636,10 +669,12 @@ func (d *describer) evidenceRow(t target, row map[string]json.RawMessage) {
 	var payload map[string]json.RawMessage
 	_ = json.Unmarshal(row["payload"], &payload)
 	if d.p.ToolName == ToolUpdateControlState {
-		// The current state of the control the record is stored on; the run
-		// writes no evaluation.
-		current := d.controlResults(linked)
-		d.add("State", &current, words(text(row["result"])))
+		// Approving writes a record, not a state: evaluation reads every
+		// record in its window, or none of this kind. So the two are shown
+		// apart. The state is that of the control the record is stored on.
+		d.add("Control's state now", nil, d.controlResults(linked))
+		d.add("Override recorded", nil, words(text(row["result"])))
+		d.add("State afterwards", nil, "The state is recalculated from all evidence and may not change.")
 		if rationale := text(payload["rationale"]); rationale != "" {
 			d.add("Rationale", nil, rationale)
 		}
@@ -649,13 +684,14 @@ func (d *describer) evidenceRow(t target, row map[string]json.RawMessage) {
 		switch {
 		case text(row[c.name]) == "":
 			continue
-		case c.name == "observed_at" && t.Seen == "":
+		case c.name == "observed_at" && t.Seen == "" && !existing:
 			v = atApproval
 		case c.name == "payload" && strings.Contains(v, redact.Marker):
 			v += "\n(Some values are redacted before they are stored.)"
 		}
 		d.add(c.label, nil, v)
 	}
+	d.add("Also recorded", nil, "The server sets the scope, source, credential and ingestion path.")
 }
 
 // child is one risk under a parent.

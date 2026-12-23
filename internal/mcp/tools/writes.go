@@ -204,6 +204,8 @@ func (t *UpdateControlStateTool) Definition() mcp.ToolDefinition {
 			"evidence record). Constitutional invariant #2 forbids direct writes to " +
 			"control_evaluations; this tool routes through evidence so the eval engine " +
 			"observes the override on the same pipeline as connector-pushed evidence. " +
+			"Approval records the override; it does not set the control's state, which " +
+			"is recalculated from all evidence and may not change. " +
 			"Proposal sits at state='ai_proposed' until confirmed.",
 		InputSchema: json.RawMessage(updateControlStateInputSchema),
 	}

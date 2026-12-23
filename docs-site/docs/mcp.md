@@ -101,7 +101,7 @@ default, so a parent and the children it summarises are not counted twice. Pass
 | Tool                    | Proposes…                                                        |
 | ----------------------- | ---------------------------------------------------------------- |
 | `create_risk`           | A new risk (draft)                                               |
-| `update_control_state`  | A control-state override (recorded as evidence)                  |
+| `update_control_state`  | A control-state override record; the state may not change        |
 | `push_evidence`         | A new evidence record                                            |
 | `update_risk_treatment` | A change to a risk's treatment and owner                         |
 | `link_child_risks`      | Attaching existing risks under an existing parent risk           |

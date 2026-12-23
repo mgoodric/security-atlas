@@ -395,10 +395,27 @@ func (f filing) evidence(admin, tool, input string) (review3229, map[string]stri
 	}
 	row := f.row("evidence_records", f.subject(id))
 	page := got.shown()
-	for _, column := range []string{"evidence_kind", "schema_version", "result"} {
-		if !strings.Contains(page, row[column]) {
-			f.t.Errorf("%s: stored %s=%q is not on the page:\n%s", input, column, row[column], page)
+	for column, value := range row {
+		switch column {
+		case "evidence_kind", "schema_version", "result", "freshness_class", "valid_until", "observed_at":
+			if column == "observed_at" && !strings.Contains(input, "observed_at") {
+				value = "set at approval"
+			}
+			if !strings.Contains(page, value) {
+				f.t.Errorf("%s: stored %s=%q is not on the page:\n%s", input, column, value, page)
+			}
+		case "payload", "control_id":
+			// Below.
+		case "id", "tenant_id", "created_at", "ingested_at", "hash", "idempotency_key", "control_ref",
+			"provenance", "source_attribution", "scope_canonical", "scope_id", "observed_at_nanos",
+			"credential_id", "ingestion_path":
+			// Set by the server, and the page says so.
+		default:
+			f.t.Errorf("%s: stored column %s=%q is unknown to this test", input, column, value)
 		}
+	}
+	if !strings.Contains(page, "The server sets the scope, source, credential and ingestion path.") {
+		f.t.Errorf("%s: the page does not say what the server sets:\n%s", input, page)
 	}
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(row["payload"]), &payload); err != nil {
@@ -464,8 +481,8 @@ func TestEffect3229_SupersededControlIsNamedAsStored(t *testing.T) {
 		!strings.Contains(got.line("Requested control"), "Old control") {
 		t.Errorf("control %q, requested %q, stored %s", got.line("Control"), got.line("Requested control"), row["control_id"])
 	}
-	if got.line("State") != "inconclusive|fail" {
-		t.Errorf("state %q; want the current state of the control it is stored on", got.line("State"))
+	if got.line("Control's state now") != "-|inconclusive" {
+		t.Errorf("state %q; want the current state of the control it is stored on", got.line("Control's state now"))
 	}
 }
 
@@ -562,5 +579,58 @@ func TestEffect3229_FirstRiskOfATenantCanBeApproved(t *testing.T) {
 	got := f.review(admin, id)
 	if status, body := f.approve(admin, id, got); status != http.StatusOK {
 		t.Fatalf("approve: %d %s\n%s", status, body, got.shown())
+	}
+}
+
+// An override is a record, not a state: the page must not say the control
+// will change.
+func TestEffect3229_OverrideDoesNotPromiseAState(t *testing.T) {
+	f := newFiling(t)
+	admin := f.admin3229()
+	f.exec(`INSERT INTO evidence_records (id, tenant_id, control_id, observed_at, provenance, result, hash, control_ref)
+		VALUES ($1, $2, $3, now() - interval '1 hour', '{}', 'fail', 'h', $4)`,
+		uuid.New(), f.tenant, f.controlID, f.controlID.String())
+	f.exec(`INSERT INTO control_evaluations (id, tenant_id, control_id, eval_run_id, evaluated_at, result, freshness_status, trigger)
+		VALUES ($1, $2, $3, $4, now() - interval '1 hour', 'fail', 'fresh', 'manual')`, uuid.New(), f.tenant, f.controlID, uuid.New())
+	got := f.review(admin, f.mustFile("update_control_state", fmt.Sprintf(`{"control_id":%q,"state":"pass"}`, f.controlID)))
+	for field, want := range map[string]string{
+		"Control's state now": "-|fail",
+		"Override recorded":   "-|pass",
+		"State afterwards":    "-|The state is recalculated from all evidence and may not change.",
+		"State":               "",
+	} {
+		if got.line(field) != want {
+			t.Errorf("%s: %q, want %q\n%s", field, got.line(field), want, got.shown())
+		}
+	}
+}
+
+// An earlier confirm that wrote the record and then failed: its time stays.
+func TestEffect3229_ExistingRecordKeepsItsTime(t *testing.T) {
+	f := newFiling(t)
+	admin := f.admin3229()
+	id := f.mustFile("update_control_state", fmt.Sprintf(`{"control_id":%q,"state":"fail"}`, f.controlID))
+	if status, body := f.confirm(admin, id); status != http.StatusOK {
+		t.Fatalf("confirm: %d %s", status, body)
+	}
+	observed := f.row("evidence_records", f.subject(id))["observed_at"]
+	f.exec(`UPDATE mcp_write_proposals SET state = 'ai_proposed', human_approved = FALSE,
+		human_approver = NULL, applied_at = NULL, applied_subject = NULL WHERE id = $1`, id)
+	got := f.review(admin, id)
+	if got.line("Observed at") != "-|"+observed {
+		t.Errorf("observed %q, want the stored %q", got.line("Observed at"), observed)
+	}
+	if status, body := f.approve(admin, id, got); status != http.StatusOK {
+		t.Errorf("approve: %d %s", status, body)
+	}
+}
+
+// A stored text of "none" does not read as an empty value.
+func TestEffect3229_TheWordNoneIsNotEmpty(t *testing.T) {
+	f := newFiling(t)
+	got := f.review(f.admin3229(), f.mustFile("update_risk_treatment",
+		fmt.Sprintf(`{"risk_id":%q,"treatment":"avoid","treatment_owner":"none"}`, f.riskID)))
+	if line := got.line("Owner note (free text, not linked to a user)"); line != `none|"none"` {
+		t.Errorf("note %q", line)
 	}
 }

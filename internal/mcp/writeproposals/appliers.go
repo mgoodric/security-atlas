@@ -5,9 +5,10 @@
 //
 // The two evidence appliers (update_control_state, push_evidence) never
 // write evidence_records themselves. They hand the record to
-// ingest.Service.Process, the one ingestion stage every other evidence
-// path uses (#1751), so an approved proposal gets the same observed_at
-// skew check, schema validation, credential kind scope, provenance and
+// ingest.Service.ProcessInTx, the in-transaction form of the one ingestion
+// stage every other evidence path uses (#1751), so an approved proposal
+// gets the same observed_at skew check, schema validation, credential kind
+// scope, provenance and
 // evidence_audit_log row as a REST or gRPC push.
 //
 // Risk applier SQL is HAND-WRITTEN here rather than routed through the
@@ -74,7 +75,7 @@ type CreateRiskInput struct {
 	ProposedUntil  string `json:"proposed_until,omitempty"`
 	TreatmentOwner string `json:"treatment_owner,omitempty"`
 	// OwnerUserID is the owner, an active user of the tenant (#2450), as
-	// POST /v1/risks takes it. When set, treatment_owner is not stored.
+	// POST /v1/risks takes it. treatment_owner beside it is refused.
 	OwnerUserID string `json:"owner_user_id,omitempty"`
 }
 
@@ -491,6 +492,9 @@ func pushEvidenceRecord(p Proposal) (*evidencev1.EvidenceRecord, error) {
 	return rec, nil
 }
 
+// idempotencyKey is the ledger key of the record proposal id writes.
+func idempotencyKey(id uuid.UUID) string { return "mcp-proposal:" + id.String() }
+
 // proposalRecord builds the wire record for an approved proposal.
 //
 // The idempotency key derives from the proposal id, so a record an earlier
@@ -503,7 +507,7 @@ func proposalRecord(p Proposal, tool, kind, version string, controlID uuid.UUID,
 		return nil, fmt.Errorf("build payload: %w", err)
 	}
 	return &evidencev1.EvidenceRecord{
-		IdempotencyKey: "mcp-proposal:" + p.ID.String(),
+		IdempotencyKey: idempotencyKey(p.ID),
 		EvidenceKind:   kind,
 		SchemaVersion:  version,
 		ControlId:      controlID.String(),
@@ -800,6 +804,14 @@ func RegisterDefaultAppliers(s *Store, ing *ingest.Service) *Store {
 	}
 	s.trials[ToolUpdateControlState] = NewUpdateControlStateApplier(trialManual)
 	s.trials[ToolPushEvidence] = NewPushEvidenceApplier(trialPush)
+	// Check writes nothing and leaves the record's schema cached.
+	if c, ok := push.(recordChecker); ok {
+		s.warm[ToolPushEvidence] = func(ctx context.Context, p Proposal) {
+			if rec, err := pushEvidenceRecord(p); err == nil {
+				_ = c.Check(ctx, p.TenantID.String(), rec)
+			}
+		}
+	}
 	return s
 }
 

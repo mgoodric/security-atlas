@@ -522,7 +522,7 @@ func applyErrStatus(err error) (int, string, bool) {
 	case errors.Is(err, ingest.ErrIdempotencyMismatch):
 		return http.StatusConflict, "idempotency_mismatch", true
 	case errors.Is(err, ingest.ErrConcurrentFreeze):
-		// #3060: Process retried and a freeze refused every attempt;
+		// #3060: an audit period froze while the confirm was open;
 		// nothing was written, and a retry succeeds.
 		return http.StatusConflict, httpresp.CodeConcurrentFreeze, true
 	case errors.Is(err, writeproposals.ErrInvalidInput):

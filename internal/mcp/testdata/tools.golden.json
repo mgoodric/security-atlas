@@ -391,7 +391,7 @@
     },
     {
       "name": "update_control_state",
-      "description": "Propose a control-state override (manual.control_state_override.v1 evidence record). Constitutional invariant #2 forbids direct writes to control_evaluations; this tool routes through evidence so the eval engine observes the override on the same pipeline as connector-pushed evidence. Proposal sits at state='ai_proposed' until confirmed.",
+      "description": "Propose a control-state override (manual.control_state_override.v1 evidence record). Constitutional invariant #2 forbids direct writes to control_evaluations; this tool routes through evidence so the eval engine observes the override on the same pipeline as connector-pushed evidence. Approval records the override; it does not set the control's state, which is recalculated from all evidence and may not change. Proposal sits at state='ai_proposed' until confirmed.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

@@ -262,7 +262,10 @@ type Store struct {
 	// trials run an applier in a transaction that is rolled back, to show
 	// what it would store (#3229). Unlike the applier, a trial has no
 	// effect outside that transaction.
-	trials     map[string]Applier
+	trials map[string]Applier
+	// warm loads what a trial would otherwise look up on a second
+	// connection while it holds its own.
+	warm       map[string]func(context.Context, Proposal)
 	checks     map[string]Check
 	pendingCap int
 	switches   Switches
@@ -276,6 +279,7 @@ func NewStore(pool *pgxpool.Pool) *Store {
 		pool:       pool,
 		appliers:   make(map[string]Applier),
 		trials:     make(map[string]Applier),
+		warm:       make(map[string]func(context.Context, Proposal)),
 		checks:     make(map[string]Check),
 		pendingCap: DefaultPendingCap,
 	}
