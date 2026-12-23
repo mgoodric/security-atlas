@@ -53,8 +53,12 @@ binary against a public key the operator publishes.
 
 ### What you need
 
-- The `cosign` binary (`brew install cosign`, or download a release from
-  the sigstore project). security-atlas is tested with cosign v3.0.6.
+- The `cosign` binary. security-atlas is tested with cosign v3.0.6, so use
+  that version. `brew install cosign` installs the latest one instead: download
+  the `cosign-<os>-<arch>` file for your machine and `cosign_checksums.txt`
+  from the [v3.0.6 release](https://github.com/sigstore/cosign/releases/tag/v3.0.6),
+  check the file's SHA-256 against its line there, then save it as `cosign` on
+  your `PATH` and make it executable. `cosign version` shows which one runs.
 - The operator's **public key file** — ask the operator to publish it
   with `cosign public-key`, giving you a file such as `atlas-oscal.pub`.
   This is the key you trust; see [Trusting the key](#trusting-the-key)
@@ -173,6 +177,19 @@ covered at all.
     the KMS you cannot check those bundles with the script. A refused bundle is
     still not verified: rely on it only after a run ends in `OK:`.
 
+    **Use cosign v3.0.6 for these steps, for every key type.** Later versions
+    behave differently.
+
+    With only a `.pub` file, this shows the key type:
+
+    ```bash
+    openssl pkey -pubin -in atlas-oscal.pub -noout -text
+    ```
+
+    An elliptic-curve key prints `NIST CURVE: P-256`, `P-384` or `P-521`; an RSA
+    key prints a `Modulus`. If the operator's key is an Azure P-384, P-521 or
+    RSA key, ask them for read access to the KMS key.
+
     **HashiCorp Vault, after a key rotation**
     ([cosign#1351](https://github.com/sigstore/cosign/issues/1351)). cosign
     checks against key version 1 unless told otherwise, so a bundle signed by
@@ -195,7 +212,9 @@ covered at all.
     no version checks against the latest key version, so an older bundle gets
     STOP on every run. Ask the operator which version signed the bundle and
     name it: `azurekms://<vault-host>/<key>/<version>`. A `.pub` file must also
-    be for the version that signed.
+    be for the version that signed. Use the script:
+    [`atlas oscal verify`](#3-verify-with-atlas-oscal-verify-any-mode) takes the
+    reference from the manifest, so you cannot name a version there.
 
     **Azure Key Vault, some signatures**
     ([cosign#3709](https://github.com/sigstore/cosign/issues/3709)). This is a
@@ -211,8 +230,6 @@ covered at all.
       Use the KMS reference. It can still refuse a good signature; if it does,
       ask the operator to export the period again. With a P-521 key this can
       take several exports, and with an RSA key a new export may not help.
-    - RSA key: check with cosign v3.0.6. v3.1.4 and later refuse these
-      signatures every time, even through the KMS reference.
 
 ## 3. Verify with `atlas oscal verify` (any mode)
 
