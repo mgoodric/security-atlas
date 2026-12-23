@@ -49,10 +49,13 @@ read. It renews a minute before expiry, and retries one 401 with a new token.
 `TokenEndpointConfig.APIKeyTokenLifetime` exists so a test can watch a real
 token expire; nothing in production sets it and no env var reaches it.
 
-## D6. An admin key is offered, with a warning
+## D6. Settings offers no `admin` key
 
-It can call `confirm_write` and so approve the assistant's own proposals.
-#3230 removes that; until it lands the card and the guide warn.
+An assistant holding one can call `confirm_write` and approve its own
+proposals, which #3230 removes. The menu leaves `admin` out. The server still
+issues one to an admin who asks: D4 makes an assistant's key and a script's key
+the same object, so refusing it would also refuse #3223's script keys. #3230
+can decide otherwise.
 
 ## D7. Web forwards from `proxy.ts`, at runtime (#2024)
 
@@ -79,3 +82,10 @@ request to atlas, which no longer happens (and `X-Forwarded-Port`, which
 differed only because the two containers listened on different ports). Two
 limits are unchanged: Next gives up on atlas after 30 seconds, and a body over
 10 MB is truncated and answers 500.
+
+## D8. Web forwards `/metrics` only when told to
+
+`/metrics` asks for no sign-in, and a deployment that keeps atlas private
+would have exposed it through web once #2024 was fixed.
+`WEB_FORWARD_METRICS=true` turns it on. This narrows #2024's expectation that
+`/metrics` reaches atlas.

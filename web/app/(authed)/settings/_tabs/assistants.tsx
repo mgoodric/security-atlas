@@ -82,7 +82,9 @@ export function AssistantsSection() {
     onSuccess: () => qc.invalidateQueries({ queryKey: QUERY_KEY }),
   });
 
-  const roles = list.data?.grantable_roles ?? [];
+  // No admin choice: an admin key can approve the assistant's own proposals
+  // (#3230).
+  const roles = (list.data?.grantable_roles ?? []).filter((r) => r !== "admin");
 
   return (
     <Card id="assistants" data-testid="settings-section-assistants">
@@ -288,12 +290,6 @@ function ConnectForm({
           </Select>
         </label>
       </div>
-      {role === "admin" ? (
-        <p className="text-xs text-destructive">
-          An admin key can approve the assistant&apos;s own proposals. Use
-          grc_engineer unless it needs more.
-        </p>
-      ) : null}
       {error ? (
         <Alert variant="destructive" aria-live="polite">
           <AlertDescription>{error}</AlertDescription>

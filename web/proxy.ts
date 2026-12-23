@@ -106,7 +106,8 @@ function applySecurityHeaders(res: NextResponse): NextResponse {
 // ATLAS_HTTP_URL on each request: `rewrites()` in next.config.ts is
 // evaluated at build time, which fixed `localhost:8080` into the image.
 //
-// `/v1/*` is a prefix; the rest are exact. `/oauth/token` (#3224) is the one
+// `/v1/*` is a prefix; the rest are exact. `/metrics` asks for no sign-in
+// anywhere, so web forwards it only when WEB_FORWARD_METRICS is "true". `/oauth/token` (#3224) is the one
 // /oauth/* path atlas serves to a client that only knows the web address
 // (atlas-mcp exchanging an API key). None needs the session cookie here:
 // atlas authenticates each request itself.
@@ -121,7 +122,7 @@ function forwardedToAtlas(pathname: string): boolean {
   return (
     pathname.startsWith("/v1/") ||
     pathname === "/health" ||
-    pathname === "/metrics" ||
+    (pathname === "/metrics" && process.env.WEB_FORWARD_METRICS === "true") ||
     pathname === "/oauth/token"
   );
 }

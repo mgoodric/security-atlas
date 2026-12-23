@@ -630,6 +630,8 @@ services:
       # to web directly and the socket peer is the client. Malformed: web
       # exits at boot.
       WEB_TRUSTED_PROXY_CIDRS: ${WEB_TRUSTED_PROXY_CIDRS:-}
+      # #3224: "true" forwards /metrics, which asks for no sign-in.
+      WEB_FORWARD_METRICS: ${WEB_FORWARD_METRICS:-}
     # #2040: web sits only on bffnet at a fixed address, the one atlas's
     # default TRUSTED_PROXY_CIDRS names, so atlas trusts web's vetted
     # X-Forwarded-For and no other container's.

@@ -2201,9 +2201,8 @@ jobs:
         working-directory: web
         run: npm run build:standalone
       # #2040: a browser-forged X-Forwarded-For must not reach atlas via
-      # the /v1 rewrite or the login BFF. Runs before atlas starts because
-      # the script's stand-in atlas binds :8080, the build-time rewrite
-      # destination.
+      # the forwarded /v1 paths or the login BFF. The script runs its own
+      # stand-in atlas.
       - name: Check web vets X-Forwarded-For (standalone + preload)
         working-directory: web
         run: node scripts/check-forwarded-for.mjs

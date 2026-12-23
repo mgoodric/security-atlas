@@ -22,6 +22,8 @@ umask 077
 RESPONSE=$(curl -fsS -X POST "$ATLAS/v1/me/api-keys" \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"label": "reporting script", "ttl_seconds": 2592000, "roles": ["viewer"]}')
+# umask does not tighten a file that already exists
+touch ~/.atlas-api-key; chmod 600 ~/.atlas-api-key
 printf '%s' "$RESPONSE" | jq -r .bearer_token > ~/.atlas-api-key
 KEY_ID=$(printf '%s' "$RESPONSE" | jq -r .id); echo "$KEY_ID"
 unset RESPONSE
@@ -89,3 +91,18 @@ an admin revokes it, or when you are deactivated or removed from the tenant.
 
 Keys with no owner (`atlas-cli credentials issue`, the Settings API tokens
 page), calendar feed tokens and policy sync keys cannot be exchanged.
+
+## Token endpoint limits
+
+`POST /oauth/token` limits each grant per client address, at twice
+`ATLAS_OAUTH_TOKEN_RATE_PER_MIN` a minute, and API key exchanges also at 30 a
+minute per address. Atlas and web must each be told which proxies to believe,
+or many clients count as one address and can use up each other's allowance.
+That stops assistants renewing, and SSO sign-in and tenant switching:
+
+| Deployment                      | Shared until you set it   | Setting                                                                                                              |
+| ------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Helm, default                   | Everyone                  | `atlas.trustedProxyCIDRs` to the web pods' range; behind an Ingress also `web.trustedProxyCIDRs` to the controller's |
+| `docker-compose.edge.yml`       | Everyone behind web       | `TRUSTED_PROXY_CIDRS`, added to `atlas-edge`'s environment, naming web                                               |
+| A reverse proxy in front of web | Everyone behind the proxy | `WEB_TRUSTED_PROXY_CIDRS` on web, naming the proxy                                                                   |
+| The self-host bundle, no proxy  | Nothing: atlas trusts web |                                                                                                                      |

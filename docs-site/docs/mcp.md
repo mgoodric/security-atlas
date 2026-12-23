@@ -29,9 +29,10 @@ Once connected, the assistant can answer questions from your **live data**:
   reads never return raw evidence payloads.
 - **Writes are never unattended.** Every write tool files a **proposal**; nothing
   reaches your canonical records until a tenant admin confirms it (see
-  [The write-approval flow](#the-write-approval-flow)). This is enforced by a
-  database constraint, not just by convention — an AI cannot publish an
-  audit-binding change on its own.
+  [The write-approval flow](#the-write-approval-flow)). A database constraint
+  requires a named approver. The exception, until
+  [#3230](https://github.com/mgoodric/security-atlas/issues/3230): an assistant
+  holding an `admin` key can call `confirm_write` on its own proposals.
 
 ## What the assistant can do
 
@@ -203,7 +204,8 @@ The default is the least role you hold, `viewer` for an admin.
 !!! warning "Do not give an assistant an `admin` key"
 
     An `admin` key can call `confirm_write`, so the assistant could approve
-    its own proposals. Use `grc_engineer` and approve in the web app.
+    its own proposals. Settings does not offer one. Use `grc_engineer` and
+    approve in the web app.
 
 ### 3. Connect your assistant
 
@@ -217,7 +219,7 @@ is the address you open the web app at.
     silent prompt, and press Enter:
 
     ```bash
-    (umask 077; mkdir -p ~/.config/atlas; read -rs KEY; printf '%s\n' "$KEY" > ~/.config/atlas/assistant-key)
+    (umask 077; mkdir -p ~/.config/atlas; touch ~/.config/atlas/assistant-key; chmod 600 ~/.config/atlas/assistant-key; read -rs KEY; printf '%s\n' "$KEY" > ~/.config/atlas/assistant-key)
     ```
 
     Then add the server:

@@ -314,7 +314,6 @@ describe("proxy (Next.js 16 request interceptor)", () => {
     // #3224: atlas-mcp exchanges an API key with no cookie.
     ["/oauth/token"],
     ["/health"],
-    ["/metrics"],
   ])(
     "forwards %s to atlas with no cookie (atlas still enforces auth)",
     (path) => {
@@ -426,5 +425,29 @@ describe("proxy forwarding target", () => {
     expect(target(req)).toBe(
       "http://atlas:8080/v1//evil.example/x?a=1&a=&b=%2F",
     );
+  });
+});
+
+describe("proxy /metrics forwarding", () => {
+  const saved = process.env.WEB_FORWARD_METRICS;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.WEB_FORWARD_METRICS;
+    else process.env.WEB_FORWARD_METRICS = saved;
+  });
+
+  test.each([[undefined], [""], ["false"], ["1"]])(
+    "WEB_FORWARD_METRICS=%j does not forward",
+    (v) => {
+      if (v === undefined) delete process.env.WEB_FORWARD_METRICS;
+      else process.env.WEB_FORWARD_METRICS = v;
+      expect(proxy(makeRequest({ pathname: "/metrics" })).kind).toBe(
+        "redirect",
+      );
+    },
+  );
+
+  test("forwards when set to true", () => {
+    process.env.WEB_FORWARD_METRICS = "true";
+    expect(proxy(makeRequest({ pathname: "/metrics" })).kind).toBe("rewrite");
   });
 });

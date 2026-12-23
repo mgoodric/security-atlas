@@ -9,7 +9,7 @@ const KEY_FILE = "~/.config/atlas/assistant-key";
 
 /** Saves the key to a file only its owner can read. The key is pasted at a
  * silent prompt, so it stays out of shell history and the process list. */
-export const SAVE_KEY_COMMAND = `(umask 077; mkdir -p ~/.config/atlas; read -rs KEY; printf '%s\\n' "$KEY" > ${KEY_FILE})`;
+export const SAVE_KEY_COMMAND = `(umask 077; mkdir -p ~/.config/atlas; touch ${KEY_FILE}; chmod 600 ${KEY_FILE}; read -rs KEY; printf '%s\\n' "$KEY" > ${KEY_FILE})`;
 
 export function claudeCodeCommand(baseURL: string): string {
   return `claude mcp add --scope user security-atlas -- ${MCP_BINARY} --base-url ${baseURL} --api-key-file "$HOME/.config/atlas/assistant-key"`;

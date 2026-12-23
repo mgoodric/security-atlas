@@ -41,6 +41,7 @@ data:
   ATLAS_HTTP_URL_WEB: {{ printf "http://%s-atlas:8080" (include "security-atlas.fullname" .) | quote }}
   NEXT_PUBLIC_API_BASE_URL: {{ .Values.web.publicApiBaseUrl | quote }}
   WEB_TRUSTED_PROXY_CIDRS: {{ .Values.web.trustedProxyCIDRs | quote }}
+  WEB_FORWARD_METRICS: {{ .Values.web.forwardMetrics | quote }}
   {{- if .Values.oidc.issuer }}
   # --- OIDC (relying party) — non-secret fields ---
   ATLAS_OIDC_ISSUER: {{ .Values.oidc.issuer | quote }}

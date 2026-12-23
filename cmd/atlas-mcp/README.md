@@ -14,7 +14,8 @@ stabilizes.
 at `state='ai_proposed'`; no audit-binding artifact is published until
 a tenant admin calls `confirm_write` (or clicks Approve in the
 web UI). The schema-level CHECK constraint `mcp_wp_ai_assist_invariant`
-guarantees this contract at the database layer. See
+requires a named approver at the database layer. The exception, until #3230:
+an assistant holding an `admin` key can confirm its own proposals. See
 `docs/audit-log/173-mcp-write-tools-decisions.md` for the full design.
 
 ## What it does
