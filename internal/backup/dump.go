@@ -3,16 +3,21 @@ package backup
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// txBeginner opens the dump's snapshot. Both *pgxpool.Pool and *pgx.Conn
-// satisfy it.
-type txBeginner interface {
+// database is what Dump needs to open its snapshot. Both *pgxpool.Pool and
+// *pgx.Conn satisfy it.
+type database interface {
+	querier
+
 	BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error)
 }
 
@@ -21,7 +26,7 @@ type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
-// Dump writes a pure-Go logical dump of the database reachable through q
+// Dump writes a pure-Go logical dump of the database reachable through db
 // (D2: no pg_dump shell-out — the atlas runtime is distroless/static with no
 // shell, no psql, no pg_dump, and applying the Atlas migration set requires
 // the bootstrap container's psql, not the atlas binary).
@@ -43,21 +48,102 @@ type querier interface {
 //
 // Everything is read in one read-only REPEATABLE READ transaction, so all
 // tables show the database at a single moment and a row never appears without
-// the row it refers to (#3303). The transaction stays open until the last row
-// is written, so the caller bounds it with ctx.
+// the row it refers to (#3303). Every table is locked against TRUNCATE, DROP
+// and rewriting ALTERs first (see openSnapshot). The transaction stays open
+// until the last row is written, so the caller bounds it with ctx.
 //
 // The dump streams to w as rows arrive from the server, so memory is bounded
 // by the largest single row, not by the database size (#3293). On error, what
 // already reached w is an incomplete dump: the caller must discard it.
-func Dump(ctx context.Context, db txBeginner, w io.Writer) error {
+func Dump(ctx context.Context, db database, w io.Writer) error {
+	var tx pgx.Tx
+	var err error
+	// A migration can hold a table or add one while the locks are taken.
+	// Nothing has been written yet, so try again.
+	for attempt := 1; ; attempt++ {
+		if tx, err = openSnapshot(ctx, db); err == nil {
+			break
+		}
+		if attempt == snapshotAttempts {
+			return fmt.Errorf("backup: open snapshot, %d attempts: %w", attempt, err)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("backup: open snapshot: %w", errors.Join(ctx.Err(), err))
+		case <-time.After(snapshotRetryPause):
+		}
+	}
+	defer rollback(ctx, tx)
+	return dumpSnapshot(ctx, tx, w)
+}
+
+// snapshotAttempts, lockWait and snapshotRetryPause bound how long Dump tries
+// to lock the tables. lockWait is short because a schema change that wants a
+// table already locked here waits, and the app's queries queue behind it.
+const snapshotAttempts = 3
+
+var (
+	lockWait           = 5 * time.Second
+	snapshotRetryPause = 5 * time.Second
+)
+
+// rollback ends a snapshot. Nothing was written to the database. Not on ctx:
+// an expired deadline must not stop the locks being released.
+func rollback(ctx context.Context, tx pgx.Tx) { _ = tx.Rollback(context.WithoutCancel(ctx)) }
+
+// openSnapshot returns a transaction whose snapshot was taken with every table
+// in it locked in ACCESS SHARE mode. TRUNCATE and table-rewriting ALTERs are
+// not MVCC-safe: one that commits after a snapshot shows the table as empty to
+// it. REPEATABLE READ takes its snapshot at the first query, so the locks come
+// before any SELECT, and the list of tables to lock is read beforehand.
+func openSnapshot(ctx context.Context, db database) (pgx.Tx, error) {
+	locked, err := listUserTables(ctx, db)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return fmt.Errorf("backup: begin snapshot: %w", err)
+		return nil, fmt.Errorf("begin: %w", err)
 	}
-	// Nothing was written to the database, so rollback ends it. Not on ctx:
-	// an expired deadline must not stop the snapshot being released.
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	return dumpSnapshot(ctx, tx, w)
+	if err := lockTables(ctx, tx, locked); err != nil {
+		rollback(ctx, tx)
+		return nil, err
+	}
+	// The first query: the snapshot is taken here.
+	tables, err := listUserTables(ctx, tx)
+	if err != nil {
+		rollback(ctx, tx)
+		return nil, err
+	}
+	for _, t := range tables {
+		if !slices.Contains(locked, t) {
+			rollback(ctx, tx)
+			return nil, fmt.Errorf("table %s was created while the tables were being locked", t)
+		}
+	}
+	return tx, nil
+}
+
+// lockTables locks tables in one statement, waiting at most lockWait in all.
+// SET and LOCK take no snapshot.
+func lockTables(ctx context.Context, tx pgx.Tx, tables []string) error {
+	if len(tables) == 0 {
+		return nil
+	}
+	names := make([]string, len(tables))
+	for i, t := range tables {
+		names[i] = "public." + quoteIdent(t)
+	}
+	for _, sql := range []string{
+		fmt.Sprintf("SET LOCAL statement_timeout = %d", lockWait.Milliseconds()),
+		"LOCK TABLE " + strings.Join(names, ", ") + " IN ACCESS SHARE MODE",
+		"SET LOCAL statement_timeout TO DEFAULT",
+	} {
+		if _, err := tx.Exec(ctx, sql); err != nil {
+			return fmt.Errorf("lock tables: %w", err)
+		}
+	}
+	return nil
 }
 
 // dumpSnapshot writes the dump from q, which must be a single snapshot.

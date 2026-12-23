@@ -864,7 +864,13 @@ is discarded and never appears as a backup.
 
 The dump reads every table in one transaction, so a backup shows the database at
 one moment. While it runs, vacuum cannot reclaim rows that died after it started,
-and schema changes wait for it. `ATLAS_BACKUP_MAX_DURATION` bounds how long. With the `s3` target:
+and a schema change waits for it. Later queries on that table queue behind the
+waiting change, so **the app can stall until the backup ends: do not upgrade
+while a backup is running.** A backup starts when atlas starts and then every
+`ATLAS_BACKUP_INTERVAL`; the log says `backup succeeded` or `backup failed` when
+it ends. A backup that cannot lock the tables, because a schema change holds
+one, tries three times and then fails. `ATLAS_BACKUP_MAX_DURATION` bounds how
+long a backup runs. With the `s3` target:
 
 - uploads are multipart, so the identity also needs `s3:AbortMultipartUpload`
   to clean up a failed one. Add a lifecycle rule that expires incomplete

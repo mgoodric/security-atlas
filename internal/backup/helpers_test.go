@@ -36,6 +36,25 @@ func TestArtifactNameRoundTrip(t *testing.T) {
 	}
 }
 
+// Two backups in one second get different names, and both those and the
+// unsuffixed names written before #3303 parse to the same time.
+func TestUniqueArtifactName(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 6, 7, 3, 4, 5, 0, time.UTC)
+	a, b := uniqueArtifactName(at), uniqueArtifactName(at)
+	if a == b {
+		t.Fatalf("same name twice: %s", a)
+	}
+	for _, name := range []string{a, b, ArtifactName(at)} {
+		if got, ok := parseArtifactTime(name); !ok || !got.Equal(at) {
+			t.Errorf("parseArtifactTime(%q) = %v %v", name, got, ok)
+		}
+		if err := validateName(name); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 func TestParseArtifactTimeRejectsNonBackup(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"random.txt", "atlas-backup-bad.sql", "atlas-backup-20260607T030405Z.sha256", ".env"} {
@@ -187,6 +206,7 @@ func TestConfigRejectsInvalid(t *testing.T) {
 		envTargetKind:     "ftp",       // invalid -> keep default
 		envBackupInterval: "not-a-dur", // invalid -> keep default
 		envKeepDaily:      "-3",        // negative -> keep default
+		envMaxDuration:    "7200",      // no unit -> keep default
 	}
 	cfg := configFromLookup(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
 	if cfg.TargetKind != "local" {
@@ -194,6 +214,9 @@ func TestConfigRejectsInvalid(t *testing.T) {
 	}
 	if cfg.Interval != DefaultInterval {
 		t.Errorf("invalid interval should fall back to default, got %v", cfg.Interval)
+	}
+	if cfg.MaxDuration != DefaultMaxDuration {
+		t.Errorf("a duration with no unit should fall back to default, got %v", cfg.MaxDuration)
 	}
 	if cfg.KeepDaily != DefaultKeepDaily {
 		t.Errorf("negative keepDaily should fall back to default, got %d", cfg.KeepDaily)

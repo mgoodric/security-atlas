@@ -79,7 +79,7 @@ func (b *Backuper) BackupOnce(ctx context.Context) (RunResult, error) {
 		return res, fmt.Errorf("backup: %s: %w", reason, cause)
 	}
 
-	name := ArtifactName(b.now())
+	name := uniqueArtifactName(b.now())
 	res.Name = name
 	// The dump streams straight into the target; a dump error reaches Put,
 	// which then publishes nothing. The time limit covers Put as well, so an

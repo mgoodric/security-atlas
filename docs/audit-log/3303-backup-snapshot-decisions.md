@@ -19,10 +19,10 @@ lengthens it. While it is open:
 
 - vacuum cannot remove row versions that died after the snapshot was taken, in
   any table of the cluster's `atlas` database. Busy tables grow until it ends.
-- an `ACCESS SHARE` lock is held on every table read so far. Reads and writes
+- an `ACCESS SHARE` lock is held on every table. Reads and writes
   continue. `ALTER TABLE`, `DROP` and `TRUNCATE` on those tables wait, and
   later queries on a table with a waiting one queue behind it. Before, each lock
-  lasted one table.
+  lasted one table; now every table is locked from the start (D5).
 
 **Revisit:** if a migration or a re-import is seen waiting on a backup.
 
@@ -51,16 +51,41 @@ the latest run recorded as succeeded. Rotation does count the leftover.
 
 **Confidence:** high.
 
+### D5 — Lock every table before the snapshot is taken
+
+`TRUNCATE` and table-rewriting DDL are not MVCC-safe
+([PostgreSQL 16, caveats](https://www.postgresql.org/docs/16/mvcc-caveats.html)):
+one that commits after the snapshot shows the table as empty to it, and the
+backup would count as good. `Dump` lists the tables, then locks them all in
+`ACCESS SHARE` mode before the transaction's first query, which is when
+REPEATABLE READ takes its snapshot
+([LOCK](https://www.postgresql.org/docs/16/sql-lock.html)). A table in the
+snapshot that was not locked fails that attempt.
+
+The wait for the locks is 5 s, with three attempts 5 s apart. A longer wait
+would let a backup that holds some tables and waits for another stall the app
+behind a second schema change. A migration that runs longer than about 25 s
+therefore fails that backup and raises the alert.
+
+`TestBackupTruncateDuringTheDump` and `TestBackupSnapshotFollowsTheLocks`
+cover it.
+
+**Confidence:** high.
+
+### D6 — A random suffix in the artifact name
+
+Two replicas sharing a target could pick the same one-second name, and one's
+cleanup could delete the other's backup. Names are now
+`atlas-backup-<time>-<8 hex>.sql`. Names without a suffix still restore, sort
+and rotate. An image older than this change does not recognise the new names,
+so after a downgrade its rotation leaves them in place.
+
+**Confidence:** high.
+
 ## Known bounds
 
-`TRUNCATE` and table-rewriting DDL are not MVCC-safe: if one commits after the
-snapshot is taken and before the dump reads that table, the table is dumped
-empty. `pg_dump` narrows this window by locking every table first. That is not
-done here; the SCF catalog import is the one place in the application that
-truncates.
-
 The catalog is read in the same transaction, but `format_type` uses the current
-catalog, so concurrent DDL can still fail a backup.
+catalog, so concurrent DDL on a type can still fail a backup.
 
 ## Detection-tier classification
 

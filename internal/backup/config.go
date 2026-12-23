@@ -31,6 +31,7 @@
 package backup
 
 import (
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -155,9 +156,14 @@ func configFromLookup(lookup func(string) (string, bool)) Config {
 			cfg.VerifyInterval = d
 		}
 	}
-	if v, ok := lookup(envMaxDuration); ok {
+	// Logged, unlike the other settings: a value that is too small to be
+	// replaced fails every backup.
+	if v, ok := lookup(envMaxDuration); ok && v != "" {
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
 			cfg.MaxDuration = d
+		} else {
+			slog.Warn("invalid backup duration ignored; use a value such as 2h or 90m",
+				"variable", envMaxDuration, "value", v, "using", cfg.MaxDuration.String())
 		}
 	}
 	if v, ok := lookup(envKeepDaily); ok {
