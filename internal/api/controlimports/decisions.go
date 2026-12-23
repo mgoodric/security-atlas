@@ -46,10 +46,6 @@ type approveBody struct {
 	ApplicabilityExpr  map[string]any `json:"applicability_expr"`
 }
 
-type approveClearBody struct {
-	Answers []controlimport.ClearAnswer `json:"answers"`
-}
-
 type rejectBody struct {
 	Reason string `json:"reason"`
 }
@@ -150,23 +146,94 @@ func decidingPerson(w http.ResponseWriter, r *http.Request) (string, bool) {
 }
 
 func decodeDecision(w http.ResponseWriter, r *http.Request, dst any) bool {
-	return decodeBody(w, r, dst, maxDecisionBody)
-}
-
-func decodeBody(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
-	dec.DisallowUnknownFields()
+	dec := boundedDecoder(w, r, maxDecisionBody)
 	if err := dec.Decode(dst); err != nil && !errors.Is(err, io.EOF) {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			httpresp.WriteError(w, http.StatusRequestEntityTooLarge,
-				fmt.Sprintf("the request body exceeds %d bytes; send fewer answers or shorter notes", limit))
-			return false
-		}
-		httpresp.WriteError(w, http.StatusBadRequest, "body must be a JSON object: "+err.Error())
+		writeBodyError(w, err, "shorten the note or reason")
 		return false
 	}
 	return true
+}
+
+func boundedDecoder(w http.ResponseWriter, r *http.Request, limit int64) *json.Decoder {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	dec.DisallowUnknownFields()
+	return dec
+}
+
+// writeBodyError answers a body that could not be read: 413 with advice when
+// it is over the route's limit, otherwise 400.
+func writeBodyError(w http.ResponseWriter, err error, advice string) {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		httpresp.WriteError(w, http.StatusRequestEntityTooLarge,
+			fmt.Sprintf("the request body exceeds %d bytes; %s", tooLarge.Limit, advice))
+		return
+	}
+	httpresp.WriteError(w, http.StatusBadRequest, "body must be a JSON object: "+err.Error())
+}
+
+var errTooManyAnswers = fmt.Errorf("at most %d answers in one request; send the rest in another", controlimport.MaxClearAnswers)
+
+// readClearAnswers reads {"answers": [...]} one element at a time and stops
+// past controlimport.MaxClearAnswers, so a large array of empty answers is
+// never built in memory. An empty body or null has no answers.
+func readClearAnswers(dec *json.Decoder) ([]controlimport.ClearAnswer, error) {
+	start, err := dec.Token()
+	if errors.Is(err, io.EOF) || (err == nil && start == nil) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if start != json.Delim('{') {
+		return nil, errors.New("want an object")
+	}
+	var answers []controlimport.ClearAnswer
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return nil, unexpected(err)
+		}
+		if name, _ := key.(string); !strings.EqualFold(name, "answers") {
+			return nil, fmt.Errorf("json: unknown field %q", name)
+		}
+		open, err := dec.Token()
+		if err != nil {
+			return nil, unexpected(err)
+		}
+		answers = nil
+		if open == nil {
+			continue
+		}
+		if open != json.Delim('[') {
+			return nil, errors.New("answers must be an array")
+		}
+		for dec.More() {
+			if len(answers) == controlimport.MaxClearAnswers {
+				return nil, errTooManyAnswers
+			}
+			var a controlimport.ClearAnswer
+			if err := dec.Decode(&a); err != nil {
+				return nil, unexpected(err)
+			}
+			answers = append(answers, a)
+		}
+		if _, err := dec.Token(); err != nil {
+			return nil, unexpected(err)
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, unexpected(err)
+	}
+	return answers, nil
+}
+
+// unexpected names an end of input inside the object as the error it is.
+func unexpected(err error) error {
+	if errors.Is(err, io.EOF) {
+		return io.ErrUnexpectedEOF
+	}
+	return err
 }
 
 func writeDecisionError(w http.ResponseWriter, r *http.Request, err error) {
@@ -233,14 +300,19 @@ func (h *Handler) ApproveClear(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var body approveClearBody
-	if !decodeBody(w, r, &body, maxApproveClearBody) {
+	answers, err := readClearAnswers(boundedDecoder(w, r, maxApproveClearBody))
+	if errors.Is(err, errTooManyAnswers) {
+		httpresp.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err != nil {
+		writeBodyError(w, err, "send fewer answers or shorter notes")
 		return
 	}
 	res, err := h.decisions.ApproveClear(r.Context(), controlimport.ApproveClearInput{
 		BatchID:  chi.URLParam(r, "id"),
 		Approver: approver,
-		Answers:  body.Answers,
+		Answers:  answers,
 	})
 	// One refresh for the whole batch. A run that failed part-way still
 	// approved the rows before the failure.

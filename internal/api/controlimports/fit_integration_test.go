@@ -202,8 +202,20 @@ func TestImportApprovalRefusesWhatWasNotShown(t *testing.T) {
 	}
 
 	status, raw = doPost(t, env.testEnv, env.bearer, clearPath,
-		map[string]any{"padding": strings.Repeat("x", 16<<20)})
+		map[string]any{"answers": []controlimport.ClearAnswer{{AnchorFitNote: strings.Repeat("x", 16<<20)}}})
 	if status != http.StatusRequestEntityTooLarge || !strings.Contains(string(raw), "fewer answers") {
 		t.Fatalf("oversized body = %d %.200s, want 413", status, raw)
+	}
+	status, raw = doPost(t, env.testEnv, env.bearer, clearPath,
+		map[string]any{"answers": make([]struct{}, controlimport.MaxClearAnswers+1)})
+	if status != http.StatusBadRequest || !strings.Contains(string(raw), "at most 1000 answers") {
+		t.Fatalf("1001 empty answers = %d %.200s, want 400", status, raw)
+	}
+	for _, verb := range []string{"approve", "reject"} {
+		status, raw = doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, clr01.ID, verb),
+			map[string]any{"reason": strings.Repeat("x", 16<<10)})
+		if status != http.StatusRequestEntityTooLarge || !strings.Contains(string(raw), "shorten the note or reason") {
+			t.Fatalf("oversized %s = %d %.200s, want 413", verb, status, raw)
+		}
 	}
 }
