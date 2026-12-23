@@ -128,6 +128,48 @@ test.describe("/settings tenant gate-policy control (slice 613)", () => {
     await expect(select).toHaveValue("advisory");
   });
 
+  // #3278: a re-read can bring another admin's value.
+  test("a save is not credited once someone else's value is read", async ({
+    authedPage: page,
+  }) => {
+    const tenant = await mockTenant(page, "strict");
+    let reads = 0;
+    page.on("response", (r) => {
+      if (r.request().method() !== "GET") return;
+      if (r.url().endsWith(`/api/tenants/${MOCK_TENANT_ID}`)) reads += 1;
+    });
+    // What TanStack Query listens for when the tab gets focus again.
+    const focus = async () => {
+      const before = reads;
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+      await expect.poll(() => reads).toBeGreaterThan(before);
+    };
+    await page.goto("/settings");
+
+    const select = page.getByTestId("settings-tenant-gate-policy-select");
+    const saved = page.getByTestId("settings-tenant-gate-policy-saved");
+    await select.selectOption("advisory");
+    await page.getByTestId("settings-tenant-gate-policy-save").click();
+    await expect(saved).toContainText("advisory");
+
+    await focus();
+    await expect(select).toHaveValue("advisory");
+    await expect(saved).toContainText("advisory");
+
+    tenant.stored = "mandatory_tests";
+    await focus();
+    await expect(select).toHaveValue("mandatory_tests");
+    await expect(saved).toHaveCount(0);
+
+    // Put back by them, it still is not this user's save.
+    tenant.stored = "advisory";
+    await focus();
+    await expect(select).toHaveValue("advisory");
+    await expect(saved).toHaveCount(0);
+  });
+
   test("a failed read shows the value as unknown, never strict", async ({
     authedPage: page,
   }) => {

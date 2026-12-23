@@ -89,10 +89,15 @@ SELECT
     count(*) FILTER (WHERE status = 'implemented')::bigint AS implemented,
     count(*) FILTER (WHERE status = 'verified')::bigint AS verified,
     count(*) FILTER (WHERE status <> 'verified')::bigint AS backlog,
-    count(*) FILTER (WHERE verified_at >= now() - interval '30 days')::bigint AS verified_last_30_days
+    count(*) FILTER (WHERE verified_at >= COALESCE($2::timestamptz, now()) - interval '720 hours')::bigint AS verified_last_30_days
 FROM changes
 WHERE tenant_id = $1
 `
+
+type ChangeRollupParams struct {
+	TenantID pgtype.UUID        `json:"tenant_id"`
+	AsOf     pgtype.Timestamptz `json:"as_of"`
+}
 
 type ChangeRollupRow struct {
 	Total              int64 `json:"total"`
@@ -104,8 +109,8 @@ type ChangeRollupRow struct {
 	VerifiedLast30Days int64 `json:"verified_last_30_days"`
 }
 
-func (q *Queries) ChangeRollup(ctx context.Context, tenantID pgtype.UUID) (ChangeRollupRow, error) {
-	row := q.db.QueryRow(ctx, changeRollup, tenantID)
+func (q *Queries) ChangeRollup(ctx context.Context, arg ChangeRollupParams) (ChangeRollupRow, error) {
+	row := q.db.QueryRow(ctx, changeRollup, arg.TenantID, arg.AsOf)
 	var i ChangeRollupRow
 	err := row.Scan(
 		&i.Total,
