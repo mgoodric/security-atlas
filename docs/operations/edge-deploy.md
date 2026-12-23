@@ -182,11 +182,11 @@ docker run -d \
 
 Flag breakdown:
 
-| Flag             | Effect                                                                                                                                                                 |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--label-enable` | Only watch containers that have `com.centurylinklabs.watchtower.enable=true`. The `atlas-edge` + `web-edge` services have this label set in `docker-compose.edge.yml`. |
-| `--cleanup`      | Delete the old image after a successful update so the GHCR pull doesn't accumulate disk space.                                                                         |
-| `--interval 300` | Poll every 300 seconds (5 min). Slice 207 D4 — operator can tune.                                                                                                      |
+| Flag             | Effect                                                                                                                                                                                                              |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--label-enable` | Only watch containers that have `com.centurylinklabs.watchtower.enable=true`. The `atlas-edge`, `web-edge`, `atlas-migrate-edge` and `oscal-bridge-edge` services have this label set in `docker-compose.edge.yml`. |
+| `--cleanup`      | Delete the old image after a successful update so the GHCR pull doesn't accumulate disk space.                                                                                                                      |
+| `--interval 300` | Poll every 300 seconds (5 min). Slice 207 D4 — operator can tune.                                                                                                                                                   |
 
 **Important:** the stable `atlas` and `web` containers in
 `docker-compose.yml` do NOT have the watchtower-enable label, so
@@ -310,8 +310,8 @@ docker pull ghcr.io/mgoodric/security-atlas-oscal-bridge:edge
 A newly published GHCR package can be private. If the pull is refused, make
 the package public (or `docker login ghcr.io` with read access) first.
 
-**Why.** Watchtower advances the `atlas-edge`, `web-edge`, and
-`atlas-migrate-edge` container **images**; it never re-pulls the compose
+**Why.** Watchtower advances the `atlas-edge`, `web-edge`,
+`atlas-migrate-edge` and `oscal-bridge-edge` container **images**; it never re-pulls the compose
 **file**. Services, labels, and gating are operator-managed. Slice 473
 added the always-run, backend-gating `atlas-migrate-edge` service (the
 `atlas-edge` backend is gated on it via `service_completed_successfully`),

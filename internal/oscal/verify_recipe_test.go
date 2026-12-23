@@ -138,3 +138,51 @@ func TestRequireRecipeTools_FailsInCIWhenToolMissing(t *testing.T) {
 		}
 	}
 }
+
+// The digest block alone trusts the manifest's own names and hashes, so the
+// page's member-check block must refuse an edited file and a dropped member.
+func TestVerifyExportRecipeChecksMembers(t *testing.T) {
+	requireRecipeTools(t, os.Getenv("CI") != "")
+	raw, err := os.ReadFile(verifyExportDoc)
+	if err != nil {
+		t.Fatalf("read %s: %v", verifyExportDoc, err)
+	}
+	var script string
+	for _, m := range regexp.MustCompile("(?s)```bash\n(.*?)```").FindAllStringSubmatch(string(raw), -1) {
+		if strings.Contains(m[1], `echo "members:`) {
+			script = m[1]
+		}
+	}
+	if script == "" {
+		t.Fatalf("%s: no bash block echoing members:", verifyExportDoc)
+	}
+	run := func(b *Bundle, edit string) (string, error) {
+		b.Signature = Signature{Algorithm: "ed25519", Signature: "00"}
+		dir := t.TempDir()
+		if _, err := b.WriteBundle(dir); err != nil {
+			t.Fatalf("write bundle: %v", err)
+		}
+		if edit != "" {
+			if err := os.WriteFile(filepath.Join(dir, edit), []byte(`{"edited":true}`), 0o600); err != nil {
+				t.Fatalf("edit: %v", err)
+			}
+		}
+		cmd := exec.Command("bash", "-c", script)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+
+	m := fourDocuments()
+	if out, err := run(&Bundle{Members: m}, ""); err != nil || !strings.Contains(out, "members: OK") {
+		t.Errorf("intact bundle: err=%v\n%s", err, out)
+	}
+	if out, err := run(&Bundle{Members: m}, "ssp.json"); err == nil {
+		t.Errorf("an edited member passed:\n%s", out)
+	}
+	poam := m[3]
+	poam.Filename = "assessment-results.json:" + m[2].SHA256 + "\npoam.json"
+	if out, _ := run(&Bundle{Members: []BundleMember{m[0], m[1], poam}}, ""); !strings.Contains(out, "members: STOP") {
+		t.Errorf("a dropped member was not flagged:\n%s", out)
+	}
+}

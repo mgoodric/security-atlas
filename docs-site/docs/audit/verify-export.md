@@ -58,7 +58,20 @@ binary against a public key the operator publishes.
   This is the key you trust; see [Trusting the key](#trusting-the-key)
   below. Do **not** trust a key that arrives only inside the bundle.
 
-### Step 1 — recompute the bundle digest
+### Step 1 — check the members, then recompute the bundle digest
+
+The digest is built from the names and hashes `manifest.json` states, so
+check both first. Run this in the bundle directory and stop unless it
+prints `members: OK` and every file reports `OK`:
+
+```bash
+# Exactly the four documents, once each.
+[ "$(jq -c '[.members[].filename] | sort' manifest.json)" = \
+  '["assessment-plan.json","assessment-results.json","poam.json","ssp.json"]' ] \
+  && echo "members: OK" || echo "members: STOP, do not trust this bundle"
+# Each file matches the hash recorded for it.
+jq -r '.members[] | "\(.sha256)  \(.filename)"' manifest.json | sha256sum -c -
+```
 
 The signature is over a **deterministic digest** of the bundle: the
 sha256 over the sorted `filename:memberhash` lines of every member listed
@@ -91,11 +104,12 @@ and hash, and the revision number and its hash. These envelope fields are
 `schema_version`, `audit_period_id`, `frozen_at`, `oscal_version`,
 `generated_at`, `requested_by`, `amended_by_import`, `amend_reason`, and
 each member's `model_type` and `size_bytes`. Treat them as labels and
-confirm any you rely on with the operator. (You may also re-hash each
-member file and
-confirm its sha256 equals the `sha256` recorded for it in the manifest —
-that is what makes the digest a tamper check: change any member's bytes
-and the recomputed digest diverges.)
+confirm any you rely on with the operator.
+
+The recorded `sha256` of each member is not signed itself. `atlas oscal
+verify` recomputes every hash from the content and ignores the recorded
+value, so an edit to that value alone still verifies; the check above is
+what ties this recipe to the files.
 
 ### Step 2 — verify the signature over that digest
 
