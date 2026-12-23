@@ -32,9 +32,12 @@ export function mintedKeysQueryKey(userId: string) {
   return ["admin-creds", "minted-by", userId];
 }
 
-async function fetchMintedKeys(userId: string): Promise<AdminCredential[]> {
+async function fetchMintedKeys(
+  userId: string,
+  filter: string,
+): Promise<AdminCredential[]> {
   const res = await fetch(
-    `/api/admin/credentials?minted_by=${encodeURIComponent(userId)}`,
+    `/api/admin/credentials?${filter}=${encodeURIComponent(userId)}`,
     { cache: "no-store" },
   );
   if (!res.ok) throw new Error(`list minted keys: ${res.status}`);
@@ -50,11 +53,40 @@ async function revokeKey(id: string): Promise<void> {
   if (!res.ok) throw new Error(`revoke ${id}: ${res.status}`);
 }
 
+// #3226: the same panel serves a password reset, by an admin or by the
+// person themselves. There it lists every key that acts as the user, not only
+// the ones they minted: a calendar feed token has an owner and no minter.
+const COPY = {
+  revoke: {
+    filter: "minted_by",
+    one: "1 API key this user minted stays live",
+    many: (n: number) => `${n} API keys this user minted stay live`,
+    body: "Keys an admin mints are machine keys and keep working after that admin is revoked or disabled. Nothing here is revoked automatically. Revoke the ones that should not outlive this user.",
+    none: "This user minted no API keys that are still live.",
+  },
+  "password-reset": {
+    filter: "owned_by",
+    one: "1 API key of this user stays live",
+    many: (n: number) => `${n} API keys of this user stay live`,
+    body: "A password reset does not revoke API keys or calendar feed links, and a personal key can still act as this user. Revoke the ones you do not trust if the account was compromised.",
+    none: "This user has no live API keys or calendar feed links.",
+  },
+  "own-password": {
+    filter: "owned_by",
+    one: "1 API key of yours stays live",
+    many: (n: number) => `${n} API keys of yours stay live`,
+    body: "Changing your password does not revoke API keys or calendar feed links, and a personal key can still act as you. Revoke the ones you do not trust if your account was compromised.",
+    none: "You have no live API keys or calendar feed links.",
+  },
+};
+
 export function MintedKeysWarning({
+  context = "revoke",
   userId,
   userTenantId,
   sessionTenantId,
 }: {
+  context?: keyof typeof COPY;
   userId: string;
   userTenantId?: string;
   sessionTenantId?: string;
@@ -63,8 +95,8 @@ export function MintedKeysWarning({
   const otherTenant =
     !!userTenantId && !!sessionTenantId && userTenantId !== sessionTenantId;
   const list = useQuery({
-    queryKey: mintedKeysQueryKey(userId),
-    queryFn: () => fetchMintedKeys(userId),
+    queryKey: [...mintedKeysQueryKey(userId), COPY[context].filter],
+    queryFn: () => fetchMintedKeys(userId, COPY[context].filter),
     enabled: !otherTenant,
   });
   // The key id awaiting confirmation, or "all".
@@ -116,7 +148,7 @@ export function MintedKeysWarning({
         className="text-xs text-muted-foreground"
         data-testid="minted-keys-none"
       >
-        This user minted no API keys that are still live.
+        {COPY[context].none}
       </p>
     );
   }
@@ -125,15 +157,11 @@ export function MintedKeysWarning({
     <Alert data-testid="minted-keys-warning">
       <AlertTitle>
         {keys.length === 1
-          ? "1 API key this user minted stays live"
-          : `${keys.length} API keys this user minted stay live`}
+          ? COPY[context].one
+          : COPY[context].many(keys.length)}
       </AlertTitle>
       <AlertDescription className="space-y-2">
-        <p>
-          Keys an admin mints are machine keys and keep working after that admin
-          is revoked or disabled. Nothing here is revoked automatically. Revoke
-          the ones that should not outlive this user.
-        </p>
+        <p>{COPY[context].body}</p>
         <ul className="space-y-2">
           {keys.map((k) => (
             <li
@@ -143,7 +171,7 @@ export function MintedKeysWarning({
             >
               <div className="flex items-center justify-between gap-2">
                 <code className="font-mono">
-                  {k.id} (…{k.last4})
+                  {k.id} (…{k.last4}){k.label ? ` ${k.label}` : ""}
                 </code>
                 {confirming === k.id ? (
                   <span className="flex gap-1">

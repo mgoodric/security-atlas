@@ -1,0 +1,46 @@
+# ADR 0030 — Changing and Resetting a Local Password
+
+**Status:** Proposed, pending maintainer sign-off
+
+**Date:** 2026-12-23
+
+**Decides:** how a local account's password is changed, reset and recovered, and what that does to sessions.
+
+**Ticket:** [#3226](https://github.com/mgoodric/security-atlas/issues/3226). Follows [ADR 0029](0029-local-accounts-for-invited-people.md).
+
+---
+
+## Context
+
+A local account had no way to change its password, and a forgotten one had no path at all. Atlas access tokens are stateless JWTs with a one-hour life, so deleting `sessions` rows alone does not end a signed-in browser.
+
+## Decision
+
+1. **A person changes their own password** in Settings by giving the current one. Only a signed-in person can: an API key or machine client cannot. Wrong guesses are rate limited per user.
+2. **An admin issues a reset link**, on the same terms as an invite link: 256 random bits, only the keyed HMAC stored, the secret in the URL fragment, single use, one uniform answer for every dead link, per-IP limit, and the issuer's admin standing re-checked when the link is redeemed. It lasts **24 hours**, not the invite's seven days, because it takes over an account that already holds work. One link is open per person; issuing again replaces it. The admin never sees or chooses the password, and the product does not email the link.
+3. **Three targets are refused:** yourself (use Settings, which asks for the current password), an account with no local password (SSO only), and a super-admin unless the issuer is one. Without the last rule a tenant admin could take over an install-wide account. The grant belongs to the person, so one on any of their per-tenant accounts counts. For the issuer the account carrying it must be active. For the target a disabled account counts too, because a tenant admin can disable it, reset another, and enable it again. The last two are checked again at redemption. The check reads every tenant, so it needs the `DATABASE_URL` pool, and without it no link is issued or redeemed.
+4. **Redeeming signs nobody in.** The person signs in with the password they chose.
+5. **A change or reset ends the person's other sessions.** Their `sessions` rows are revoked, unredeemed OAuth codes are consumed, open reset links are cancelled, and a row in `user_session_cutoffs` makes every access token issued up to that moment be refused by the API, introspection and token exchange. A change keeps the token that made it; a reset keeps none. **API keys are not revoked**: they are separate credentials with their own revocation. A key that survives a reset can still be exchanged ([#3223](https://github.com/mgoodric/security-atlas/issues/3223)) for a new token that acts as the person, within the key's role cap. Tokens exchanged before the change are refused. A key-derived token cannot change a password or issue a reset link, since either would outlast the key.
+6. **A locked-out only admin is recovered by the operator** with `atlas-cli users reset-password`, which needs the database owner's connection. It is audited as `operator:atlas-cli`.
+7. **Turning local invites off does not stop resets.** That switch governs who can get an account ([ADR 0029](0029-local-accounts-for-invited-people.md) §7); accounts that already exist keep working and need recovery.
+
+Changes, link issue, link redemption and operator resets are written to `me_audit_log`.
+
+## Accepted risks
+
+- **An admin can open a reset link themselves** and then act as that person, including as another admin or as the second approver [ADR 0024](0024-approvals-require-a-second-person.md) relies on. The same is true of an invite link. It leaves a trace: the issue row names the issuer and the redemption row carries `issued_by`, though its actor is the target. The person is not notified; they find their old password no longer works.
+- **A person in several tenants has one account per tenant**, and an admin of tenant A resets only the A account. The new sign-in can still switch to tenant B, and its token's role claim lists B's roles, but a session's roles are read from the live rows of its own account id, so none of them takes effect. A super-admin grant is different: it belongs to the person, so §3 checks every account they have.
+- **A grant made after a reset** reaches an account whose password an admin may already know. The person notices their own password no longer works, unless they never use that account.
+- **A sign-in already in progress can outlive a change.** One that checked the old password before the change committed, and signs its token in a later second, gets a token that lasts up to an hour. The cutoff is never lowered, but it is taken from the writing host's clock. Tracked as [#3285](https://github.com/mgoodric/security-atlas/issues/3285).
+
+## Alternatives considered
+
+- **A server-side session check on every token.** Would make every request depend on a session row that token-exchange flows do not create. A per-user cutoff is one indexed lookup beside the existing revocation check.
+- **Revoking each token by `jti`.** Atlas does not record the tokens it issues.
+- **An admin sets a temporary password.** The admin then knows it. Rejected, as in ADR 0029.
+
+## Consequences
+
+- A token issued in the same second as the change is also refused, because `iat` has one-second resolution. Signing in again a moment later works.
+- Every authenticated request by a user makes one more primary-key lookup.
+- Self-service "forgot password" by email is not built. A person asks an admin.

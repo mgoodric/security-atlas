@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
 )
@@ -48,6 +49,31 @@ func TestDBChecker_NoPool(t *testing.T) {
 	t.Parallel()
 	_, err := superadmin.NewDBChecker(nil).IsSuperAdmin(context.Background(), uuid.New())
 	if !errors.Is(err, superadmin.ErrNoPool) {
+		t.Errorf("err = %v, want ErrNoPool", err)
+	}
+}
+
+// Both lookups answer with an error, never "no grant", when they cannot ask:
+// the reset-link guard reads false as "safe to proceed".
+func TestDBChecker_CannotAnswer(t *testing.T) {
+	t.Parallel()
+	unreachable, err := pgxpool.New(context.Background(), "postgres://nobody@127.0.0.1:1/none?connect_timeout=1")
+	if err != nil {
+		t.Fatalf("pgxpool.New: %v", err)
+	}
+	t.Cleanup(unreachable.Close)
+
+	noPool, down := superadmin.NewDBChecker(nil), superadmin.NewDBChecker(unreachable)
+	for name, lookup := range map[string]func(context.Context, uuid.UUID) (bool, error){
+		"IsSuperAdmin, unreachable":      down.IsSuperAdmin,
+		"HasGrantAnyStatus, no pool":     noPool.HasGrantAnyStatus,
+		"HasGrantAnyStatus, unreachable": down.HasGrantAnyStatus,
+	} {
+		if _, err := lookup(context.Background(), uuid.New()); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	if _, err := noPool.HasGrantAnyStatus(context.Background(), uuid.New()); !errors.Is(err, superadmin.ErrNoPool) {
 		t.Errorf("err = %v, want ErrNoPool", err)
 	}
 }

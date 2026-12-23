@@ -112,6 +112,11 @@ func (s *Server) registerAdmin(root *chi.Mux, featureFlagStore *featureflag.Stor
 			s.authHandler.AttachInvites(s.inviteStore)
 			root.Post("/auth/local/invite", s.authHandler.AcceptInvite)
 		}
+		// #3226: use a password reset link. Unauthenticated like login.
+		if s.passwordStore != nil {
+			s.authHandler.AttachPasswordReset(s.passwordStore)
+			root.Post("/auth/local/reset", s.authHandler.ResetPassword)
+		}
 		root.Post("/auth/logout", s.authHandler.Logout)
 	}
 	// Slice 059: per-tenant feature flags admin API. Two admin-only
@@ -197,6 +202,11 @@ func (s *Server) registerAdmin(root *chi.Mux, featureFlagStore *featureflag.Stor
 		root.Put("/v1/admin/users/invites/settings", invitesH.PutSettings)
 		root.Post("/v1/admin/users/invites/{id}/reissue", invitesH.Reissue)
 		root.Post("/v1/admin/users/invites/{id}/cancel", invitesH.Cancel)
+	}
+	// #3226: an admin issues a password reset link.
+	if s.passwordStore != nil {
+		root.Post("/v1/admin/users/{id}/password-reset",
+			adminusers.NewPasswordResetHandler(s.passwordStore).Issue)
 	}
 	root.Get("/v1/admin/users/{id}", usersH.Get)
 	root.Patch("/v1/admin/users/{id}/roles", usersH.PatchRoles)

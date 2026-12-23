@@ -184,6 +184,12 @@ func (e *IntrospectionEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request
 		}
 	}
 
+	// #3226: a password change or reset ends the token. Fails closed.
+	if cut, cerr := e.revoked.IsCutOff(r.Context(), claims.Subject, claims.ID, claims.IssuedAt); cerr != nil || cut {
+		writeInactive(w)
+		return
+	}
+
 	// #1870: report the live super_admin state, not the snapshot the
 	// token was minted with. Confirm fails closed on a nil checker or
 	// a query error.

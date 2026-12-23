@@ -192,9 +192,58 @@ changes nothing on that account.
 The link is built from the address in your browser, so open the web app at
 the address your colleague can reach before you create it. If your
 organisation requires SSO, clear **Allow local invites**. That also stops
-links already sent. There is no self-service password reset for local
-accounts yet; for that and multi-factor sign-in, use
-[SSO](oidc-setup.md), which stays the recommended route for larger teams.
+links already sent. Local accounts have no multi-factor sign-in; for that
+use [SSO](oidc-setup.md), which stays the recommended route for larger
+teams.
+
+## Change, reset or recover a password
+
+These apply to local accounts. People who sign in only through SSO manage
+their password at the identity provider.
+
+**Change your own.** Open **Settings**, and under **Profile → Change
+password** give the current password and the new one. Do this for the first
+admin right after the first sign-in. Editing
+`ATLAS_DEFAULT_USER_PASSWORD` in `.env` afterwards does **not** change the
+password: the account is seeded once.
+
+**Someone forgot theirs.** An admin opens **Admin → Users**, chooses
+**Reset password** from that person's row menu, and sends them the link. It
+works once, expires after 24 hours, and replaces any earlier reset link. The
+admin never sees the new password. Only an admin of the same tenant can do
+this, not for their own account, and only a super-admin can do it for a
+super-admin.
+
+A change or reset ends the person's other signed-in sessions. API keys they hold
+keep working, and can still be exchanged for tokens that act as that person.
+If the account was compromised, revoke the keys too.
+
+**The only admin is locked out.** On the host, set the password directly in
+the database. Type it at the prompt, so that it stays out of your shell
+history:
+
+```sh
+read -rs NEW_PASSWORD
+printf '%s\n' "$NEW_PASSWORD" |
+  docker compose -f deploy/docker/docker-compose.yml run --rm --no-deps -T \
+    --entrypoint atlas-cli atlas-bootstrap \
+    users reset-password --email admin@example.com
+unset NEW_PASSWORD
+```
+
+Add `--tenant-id <uuid>` if the install has more than one tenant. Without
+Docker, run `atlas-cli users reset-password` with `DATABASE_URL` set to the
+`atlas_migrate` connection. Rebuild first after an upgrade
+(`docker compose ... build atlas-bootstrap`), so that the image has the
+command.
+
+Reset links need the server to have `DATABASE_URL` (the `atlas_migrate`
+connection) as well as `DATABASE_URL_APP`. The shipped compose file sets it.
+**The Helm chart does not**, so on a Helm install issuing or using a link
+answers 503. Reset a password there with `atlas-cli users reset-password`,
+run from a machine that can reach the database, with `DATABASE_URL` set to the
+`atlas_migrate` connection. It reads the new password from stdin with no prompt,
+so pipe it in with `read -rs` as above.
 
 ## Bootstrap credentials — what gets created
 
