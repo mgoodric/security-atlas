@@ -29,6 +29,7 @@ export const NEEDS_ATTENTION_TYPES = [
   "policy_ack",
   "risk_acceptance",
   "framework_scope",
+  "ai_proposal",
 ] as const;
 
 export type NeedsAttentionType = (typeof NEEDS_ATTENTION_TYPES)[number];
@@ -79,6 +80,7 @@ const TYPE_LABELS: Record<string, string> = {
   policy_ack: "Policy acknowledgement",
   risk_acceptance: "Risk acceptance",
   framework_scope: "Framework scope",
+  ai_proposal: "AI proposal",
 };
 
 const BAND_LABELS: Record<NeedsAttentionBand, string> = {

@@ -551,6 +551,8 @@ func approvalItem(p approvals.Item, caller string) Item {
 		if p.FrameworkVersionID != "" {
 			it.Link += "/" + p.FrameworkVersionID
 		}
+	case approvals.TypeAIProposal:
+		it.Link, it.Action = "/approvals/proposals/"+p.ID, "Review"
 	}
 	return it
 }

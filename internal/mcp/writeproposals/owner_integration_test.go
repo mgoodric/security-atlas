@@ -65,9 +65,10 @@ func TestApplyRiskOwner_OwnerUserIDIsAnActiveTenantUser(t *testing.T) {
 		"no such user":        uuid.NewString(),
 	}
 
-	// create_risk stores the owner, and a picked owner replaces the text.
+	// create_risk stores the owner and no text. Naming both is refused at
+	// filing (#3229).
 	applied, err := proposeAndConfirm(t, store, ctx, writeproposals.ToolCreateRisk,
-		`{"title":"Owned risk","category":"operational","treatment_owner":"risk team","owner_user_id":"`+alice+`"}`)
+		`{"title":"Owned risk","category":"operational","owner_user_id":"`+alice+`"}`)
 	if err != nil {
 		t.Fatalf("confirm create_risk with an owner: %v", err)
 	}
@@ -117,10 +118,9 @@ func TestApplyRiskOwner_OwnerUserIDIsAnActiveTenantUser(t *testing.T) {
 		t.Errorf("filing a non-UUID owner: got %v, want ErrInvalidInput", err)
 	}
 
-	// update_risk_treatment reassigns the owner; owner_user_id wins over
-	// treatment_owner.
+	// update_risk_treatment reassigns the owner.
 	if _, err := proposeAndConfirm(t, store, ctx, writeproposals.ToolUpdateRiskTreatment,
-		`{"risk_id":"`+riskID+`","treatment":"avoid","treatment_owner":"ignored","owner_user_id":"`+bob+`"}`); err != nil {
+		`{"risk_id":"`+riskID+`","treatment":"avoid","owner_user_id":"`+bob+`"}`); err != nil {
 		t.Fatalf("update_risk_treatment with an owner: %v", err)
 	}
 	if owner, text := readOwner(t, admin, riskID); owner != bob || text != "" {
