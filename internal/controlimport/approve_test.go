@@ -55,7 +55,7 @@ func TestBundleIDFor(t *testing.T) {
 
 func TestApproveRowInputValidate(t *testing.T) {
 	t.Parallel()
-	ok := ApproveRowInput{Approver: "u", CandidateRank: 1}
+	ok := ApproveRowInput{Approver: "u", CandidateRank: 1, AnchorFit: "exact"}
 	if err := ok.validate(); err != nil {
 		t.Fatalf("valid input: %v", err)
 	}
@@ -70,6 +70,10 @@ func TestApproveRowInputValidate(t *testing.T) {
 		{"both anchors", ApproveRowInput{Approver: "u", CandidateRank: 1, SCFID: "IAC-06"}, ErrAnchorChoice},
 		{"negative rank", ApproveRowInput{Approver: "u", CandidateRank: -1, SCFID: "IAC-06"}, ErrAnchorChoice},
 		{"bad implementation type", ApproveRowInput{Approver: "u", SCFID: "IAC-06", ImplementationType: "manual"}, ErrInvalidApproval},
+		{"no fit", ApproveRowInput{Approver: "u", SCFID: "IAC-06"}, ErrInvalidApproval},
+		{"partial without a note", ApproveRowInput{Approver: "u", SCFID: "IAC-06", AnchorFit: "partial"}, ErrInvalidApproval},
+		{"exact with a note", ApproveRowInput{Approver: "u", SCFID: "IAC-06", AnchorFit: "exact", AnchorFitNote: "x"}, ErrInvalidApproval},
+		{"not mapped with a fit", ApproveRowInput{Approver: "u", NotMapped: true, AnchorFit: "exact"}, ErrInvalidApproval},
 	}
 	for _, tc := range cases {
 		if err := tc.in.validate(); !errors.Is(err, tc.want) {

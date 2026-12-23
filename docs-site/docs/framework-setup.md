@@ -143,6 +143,7 @@ credit until it is mapped. In a control import, choose **Approve as not
 mapped yet** on the row, or run
 `atlas-cli controls import approve <batch> <row> --not-mapped`. A named
 person has to approve it, and **Approve clear rows** never chooses it.
+Approving a row with an anchor instead asks for its fit, as below.
 
 **Controls → Not mapped yet** lists every control left to map, with how many
 there are. For each one, either:

@@ -1,7 +1,8 @@
 // #1785 — BFF for POST /v1/controls/imports/{id}/rows/{row}/approve.
 //
-// Body: {"candidate_rank": n}, {"scf_id": "IAC-06"} or {"not_mapped": true},
-// optionally with implementation_type and applicability_expr. Only those
+// Body: {"candidate_rank": n}, {"scf_id": "IAC-06"} or {"not_mapped": true};
+// with an anchor, anchor_fit and for a partial fit anchor_fit_note; optionally
+// implementation_type and applicability_expr. Only those
 // fields are forwarded. The platform resolves the caller to the approving person and
 // refuses a machine credential; a 409 (duplicate organisation control ID,
 // already decided) passes through.
@@ -15,6 +16,8 @@ const FIELDS = [
   "candidate_rank",
   "scf_id",
   "not_mapped",
+  "anchor_fit",
+  "anchor_fit_note",
   "implementation_type",
   "applicability_expr",
 ];

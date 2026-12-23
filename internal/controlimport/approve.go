@@ -89,6 +89,11 @@ type ApproveRowInput struct {
 	CandidateRank int
 	SCFID         string
 	NotMapped     bool
+	// AnchorFit is how well the picked anchor covers the control, as the
+	// approver stated it: exact, or partial with AnchorFitNote saying what it
+	// misses. Required with an anchor, refused with NotMapped (#3319).
+	AnchorFit     string
+	AnchorFitNote string
 	// ImplementationType and ApplicabilityExpr override the row's values.
 	// Without either the row's is used, then the defaults: manual
 	// attestation, applicable everywhere.
@@ -150,7 +155,19 @@ func (in ApproveRowInput) validate() error {
 		return fmt.Errorf("%w: implementation_type %q is not one of automated, semi_automated, manual_attested, manual_periodic",
 			ErrInvalidApproval, in.ImplementationType)
 	}
+	if in.NotMapped {
+		if in.AnchorFit != "" || strings.TrimSpace(in.AnchorFitNote) != "" {
+			return fmt.Errorf("%w: a not-mapped-yet approval takes no anchor_fit or anchor_fit_note", ErrInvalidApproval)
+		}
+	} else if _, err := control.StatedFit(in.AnchorFit, in.AnchorFitNote); err != nil {
+		return invalidFit(err)
+	}
 	return nil
+}
+
+// invalidFit reports a refused fit statement as approval input.
+func invalidFit(err error) error {
+	return fmt.Errorf("%w: %s", ErrInvalidApproval, strings.TrimPrefix(err.Error(), "control: "))
 }
 
 func (in RejectRowInput) validate() error {
@@ -470,6 +487,8 @@ func bundleForRow(row stagedForDecision, scfID string, in ApproveRowInput) (*con
 		Description:         row.Description,
 		SCFAnchorID:         scfID,
 		SCFRelease:          row.SCFRelease,
+		AnchorFit:           in.AnchorFit,
+		AnchorFitNote:       strings.TrimSpace(in.AnchorFitNote),
 		ImplementationType:  implType,
 		ApplicabilityExpr:   appl,
 		ExternalRefs:        refs,

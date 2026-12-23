@@ -257,6 +257,9 @@ func (h *Handler) UploadBundle(w http.ResponseWriter, r *http.Request) {
 			// #1770 — the declared scf_release is not loaded, or lacks the
 			// code. The messages name which.
 			httpresp.WriteError(w, http.StatusNotFound, err.Error())
+		case errors.As(err, new(control.ErrBundleMalformed)):
+			// #3319 — a new anchor_fit_note past the length cap.
+			httpresp.WriteError(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, control.ErrControlChangedConcurrently):
 			// Issue #1908 — a concurrent upload superseded the version a
 			// description-only edit was updating in place.

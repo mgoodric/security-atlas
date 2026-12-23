@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -13,33 +14,81 @@ import (
 )
 
 // newControlsImportApproveClearCmd registers `controls import approve-clear
-// <batch>` (#1783): approve every pending row whose top candidate is
-// crosswalk-derived and reaches all of the row's tested criteria, with that
-// candidate. The credential must belong to a person.
+// <batch>` (#1783): approve several clear rows in one action, each with the
+// fit the person states for its top candidate (#3319). The credential must
+// belong to a person.
 func newControlsImportApproveClearCmd() *cobra.Command {
-	var jsonOutput bool
+	var (
+		exact      []string
+		partial    []string
+		jsonOutput bool
+	)
 	cmd := &cobra.Command{
-		Use:   "approve-clear <batch>",
-		Short: "approve every staged control whose top candidate reaches all its tested criteria",
-		Long: "Approve, in one action, every pending row of an import batch whose top candidate " +
-			"comes from the SCF crosswalk and reaches every one of the row's tested-under criteria, " +
-			"with that candidate. Each row is approved as `controls import approve <batch> <row> " +
-			"--candidate 1` would: a control is created and the decision is audit-logged. Every " +
-			"other row stays pending. The credential must belong to a person.",
+		Use:   "approve-clear <batch> --exact ROW:SCF_ID ... --partial ROW:SCF_ID=NOTE ...",
+		Short: "approve several clear rows at once, saying for each how well its anchor fits",
+		Long: "Approve, in one action, rows of an import batch whose top candidate comes from the " +
+			"SCF crosswalk and reaches every one of the row's tested-under criteria. Answer each row " +
+			"you want approved: --exact ROW:SCF_ID when the anchor covers the control, or " +
+			"--partial ROW:SCF_ID=NOTE with what the anchor misses. SCF_ID is the row's top candidate " +
+			"as `controls import show` lists it; if it has changed since, the row is skipped. ROW is " +
+			"the row's ID or sheet row number. Both flags repeat. There is no flag that answers every " +
+			"row: a row you do not answer stays pending. The credential must belong to a person.",
 		Args: cobra.ExactArgs(1),
 		PreRunE: func(_ *cobra.Command, _ []string) error {
+			if len(exact)+len(partial) == 0 {
+				return fmt.Errorf("answer at least one row: --exact ROW:SCF_ID or --partial ROW:SCF_ID=NOTE")
+			}
 			return resolveHTTP()
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return approveClearImport(cmd.OutOrStdout(), args[0], jsonOutput)
+			answers, err := parseClearAnswers(exact, partial)
+			if err != nil {
+				return err
+			}
+			return approveClearImport(cmd.OutOrStdout(), args[0], answers, jsonOutput)
 		},
 	}
+	cmd.Flags().StringArrayVar(&exact, "exact", nil, "ROW:SCF_ID whose anchor covers the control (repeatable)")
+	cmd.Flags().StringArrayVar(&partial, "partial", nil, "ROW:SCF_ID=NOTE whose anchor misses what NOTE says (repeatable)")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the API response as JSON")
 	return cmd
 }
 
-func approveClearImport(out io.Writer, batch string, jsonOutput bool) error {
-	raw, err := callPlatformAPI("POST", "/v1/controls/imports/"+url.PathEscape(batch)+"/approve-clear", []byte("{}"))
+// parseClearAnswers reads the --exact and --partial values. RowID holds the
+// row as given, an ID or a sheet row number.
+func parseClearAnswers(exact, partial []string) ([]controlimport.ClearAnswer, error) {
+	out := make([]controlimport.ClearAnswer, 0, len(exact)+len(partial))
+	for _, v := range exact {
+		row, scfID, ok := strings.Cut(v, ":")
+		if !ok || row == "" || scfID == "" || strings.Contains(scfID, "=") {
+			return nil, fmt.Errorf("--exact %q must be ROW:SCF_ID", v)
+		}
+		out = append(out, controlimport.ClearAnswer{RowID: row, SCFID: scfID, AnchorFit: "exact"})
+	}
+	for _, v := range partial {
+		row, rest, ok := strings.Cut(v, ":")
+		scfID, note, hasNote := strings.Cut(rest, "=")
+		if !ok || !hasNote || row == "" || scfID == "" || strings.TrimSpace(note) == "" {
+			return nil, fmt.Errorf("--partial %q must be ROW:SCF_ID=NOTE", v)
+		}
+		out = append(out, controlimport.ClearAnswer{RowID: row, SCFID: scfID, AnchorFit: "partial", AnchorFitNote: note})
+	}
+	return out, nil
+}
+
+func approveClearImport(out io.Writer, batch string, answers []controlimport.ClearAnswer, jsonOutput bool) error {
+	for i := range answers {
+		id, err := resolveImportRowID(batch, answers[i].RowID)
+		if err != nil {
+			return err
+		}
+		answers[i].RowID = id
+	}
+	payload, err := json.Marshal(map[string]any{"answers": answers})
+	if err != nil {
+		return fmt.Errorf("encode request: %w", err)
+	}
+	raw, err := callPlatformAPI("POST", "/v1/controls/imports/"+url.PathEscape(batch)+"/approve-clear", payload)
 	if err != nil {
 		return err
 	}

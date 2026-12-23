@@ -23,6 +23,10 @@ import (
 // maxDecisionBody bounds an approve or reject body.
 const maxDecisionBody = 16 * 1024
 
+// maxApproveClearBody bounds an approve-clear body: one answer per row, some
+// with a note.
+const maxApproveClearBody = 8 << 20
+
 // WithDecisions serves approve and reject of staged rows (#1782).
 func (h *Handler) WithDecisions(d controlimport.DecisionStore) *Handler {
 	h.decisions = d
@@ -33,8 +37,14 @@ type approveBody struct {
 	CandidateRank      int            `json:"candidate_rank"`
 	SCFID              string         `json:"scf_id"`
 	NotMapped          bool           `json:"not_mapped"`
+	AnchorFit          string         `json:"anchor_fit"`
+	AnchorFitNote      string         `json:"anchor_fit_note"`
 	ImplementationType string         `json:"implementation_type"`
 	ApplicabilityExpr  map[string]any `json:"applicability_expr"`
+}
+
+type approveClearBody struct {
+	Answers []controlimport.ClearAnswer `json:"answers"`
 }
 
 type rejectBody struct {
@@ -52,7 +62,9 @@ type duplicateResponse struct {
 // Approve approves a staged row with one of its candidates
 // ({"candidate_rank": n}) or any anchor of the batch's SCF release
 // ({"scf_id": "IAC-06"}), or as not mapped yet ({"not_mapped": true}),
-// creating a control in the caller's tenant.
+// creating a control in the caller's tenant. With an anchor the body also
+// says how well it fits: "anchor_fit": "exact", or "partial" with
+// "anchor_fit_note" (#3319).
 func (h *Handler) Approve(w http.ResponseWriter, r *http.Request) {
 	approver, ok := decidingPerson(w, r)
 	if !ok {
@@ -69,6 +81,8 @@ func (h *Handler) Approve(w http.ResponseWriter, r *http.Request) {
 		CandidateRank:      body.CandidateRank,
 		SCFID:              body.SCFID,
 		NotMapped:          body.NotMapped,
+		AnchorFit:          body.AnchorFit,
+		AnchorFitNote:      body.AnchorFitNote,
 		ImplementationType: body.ImplementationType,
 		ApplicabilityExpr:  body.ApplicabilityExpr,
 	})
@@ -132,7 +146,11 @@ func decidingPerson(w http.ResponseWriter, r *http.Request) (string, bool) {
 }
 
 func decodeDecision(w http.ResponseWriter, r *http.Request, dst any) bool {
-	dec := json.NewDecoder(io.LimitReader(r.Body, maxDecisionBody))
+	return decodeBody(w, r, dst, maxDecisionBody)
+}
+
+func decodeBody(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
+	dec := json.NewDecoder(io.LimitReader(r.Body, limit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil && !errors.Is(err, io.EOF) {
 		httpresp.WriteError(w, http.StatusBadRequest, "body must be a JSON object: "+err.Error())
@@ -195,19 +213,23 @@ func (h *Handler) refreshFreshness(ctx context.Context) {
 	}
 }
 
-// ApproveClear approves every pending row of the batch whose top candidate
-// is crosswalk-derived and reaches all of the row's tested criteria, with
-// that candidate. It takes no body. The response reports the rows approved,
-// marked duplicate and skipped with their reasons; every other row is left
-// pending.
+// ApproveClear approves the batch's clear rows the body answers for
+// ({"answers": [{"row_id", "scf_id", "anchor_fit", "anchor_fit_note"}]}).
+// The response reports the rows approved, marked duplicate and skipped with
+// their reasons; every other row is left pending.
 func (h *Handler) ApproveClear(w http.ResponseWriter, r *http.Request) {
 	approver, ok := decidingPerson(w, r)
 	if !ok {
 		return
 	}
+	var body approveClearBody
+	if !decodeBody(w, r, &body, maxApproveClearBody) {
+		return
+	}
 	res, err := h.decisions.ApproveClear(r.Context(), controlimport.ApproveClearInput{
 		BatchID:  chi.URLParam(r, "id"),
 		Approver: approver,
+		Answers:  body.Answers,
 	})
 	// One refresh for the whole batch. A run that failed part-way still
 	// approved the rows before the failure.

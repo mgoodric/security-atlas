@@ -46,9 +46,23 @@ func stageClear(t *testing.T, env testEnv, framework string) controlimport.Batch
 	return b
 }
 
-func approveClear(t *testing.T, env testEnv, bearer, batch string) (int, []byte) {
+// exactAnswers answers "exact" for every clear row of the batch as staged.
+func exactAnswers(b controlimport.Batch) []controlimport.ClearAnswer {
+	var out []controlimport.ClearAnswer
+	for _, r := range b.Staged {
+		if len(r.Candidates) == 0 || r.Candidates[0].Source != controlimport.SourceCrosswalk ||
+			len(r.TestedUnder) == 0 || len(r.Candidates[0].Reaches) != len(r.TestedUnder) {
+			continue
+		}
+		out = append(out, controlimport.ClearAnswer{RowID: r.ID, SCFID: r.Candidates[0].SCFID, AnchorFit: "exact"})
+	}
+	return out
+}
+
+func approveClear(t *testing.T, env testEnv, bearer string, b controlimport.Batch) (int, []byte) {
 	t.Helper()
-	return doPost(t, env, bearer, "/v1/controls/imports/"+batch+"/approve-clear", map[string]any{})
+	return doPost(t, env, bearer, "/v1/controls/imports/"+b.ID+"/approve-clear",
+		map[string]any{"answers": exactAnswers(b)})
 }
 
 func decodeClear(t *testing.T, raw []byte) controlimport.ApproveClearResult {
@@ -100,7 +114,7 @@ func TestApproveClearApprovesOnlyClearRows(t *testing.T) {
 		}
 	}
 
-	status, raw := approveClear(t, env.testEnv, env.bearer, b.ID)
+	status, raw := approveClear(t, env.testEnv, env.bearer, b)
 	if status != http.StatusOK {
 		t.Fatalf("approve-clear = %d; body=%s", status, raw)
 	}
@@ -149,14 +163,14 @@ func TestApproveClearApprovesOnlyClearRows(t *testing.T) {
 	}
 
 	// A second run finds nothing left to approve.
-	status, raw = approveClear(t, env.testEnv, env.bearer, b.ID)
+	status, raw = approveClear(t, env.testEnv, env.bearer, b)
 	if status != http.StatusOK || decodeClear(t, raw).ApprovedCount != 0 {
 		t.Errorf("second approve-clear = %d %s, want 200 approving none", status, raw)
 	}
 
 	// Another tenant cannot approve-clear this batch.
 	other := decisionServer(t, app, freshTenant(t, admin))
-	status, _ = approveClear(t, other.testEnv, other.bearer, b.ID)
+	status, _ = approveClear(t, other.testEnv, other.bearer, b)
 	if status != http.StatusNotFound {
 		t.Errorf("tenant B approve-clear of tenant A's batch = %d, want 404", status)
 	}
@@ -192,7 +206,7 @@ func TestApproveClearMatchesSingleApproval(t *testing.T) {
 
 	sb := stageClear(t, single.testEnv, cat.framework)
 	bb := stageClear(t, bulk.testEnv, cat.framework)
-	status, raw := approveClear(t, bulk.testEnv, bulk.bearer, bb.ID)
+	status, raw := approveClear(t, bulk.testEnv, bulk.bearer, bb)
 	if status != http.StatusOK {
 		t.Fatalf("approve-clear = %d; body=%s", status, raw)
 	}
@@ -203,7 +217,7 @@ func TestApproveClearMatchesSingleApproval(t *testing.T) {
 
 	for _, orgID := range []string{"CLR-01", "CLR-02"} {
 		status, raw := doPost(t, single.testEnv, single.bearer, decisionPath(sb.ID, rowByOrgID(t, sb, orgID).ID, "approve"),
-			map[string]any{"candidate_rank": 1})
+			map[string]any{"candidate_rank": 1, "anchor_fit": "exact"})
 		if status != http.StatusOK {
 			t.Fatalf("single approve %s = %d; body=%s", orgID, status, raw)
 		}
@@ -265,7 +279,7 @@ func TestApproveClearNeedsAPerson(t *testing.T) {
 	b := stageClear(t, env.testEnv, cat.framework)
 
 	for name, bearer := range map[string]string{"machine token": env.machine, "credential naming no user": env.nouser} {
-		status, raw := approveClear(t, env.testEnv, bearer, b.ID)
+		status, raw := approveClear(t, env.testEnv, bearer, b)
 		if status != http.StatusForbidden || !strings.Contains(string(raw), "a person must approve") {
 			t.Errorf("%s approve-clear = %d %s, want 403", name, status, raw)
 		}
@@ -298,7 +312,7 @@ func TestApproveClearRefusedWhileAnotherRuns(t *testing.T) {
 		t.Fatalf("lock batch: %v", err)
 	}
 
-	status, raw := approveClear(t, env.testEnv, env.bearer, b.ID)
+	status, raw := approveClear(t, env.testEnv, env.bearer, b)
 	if status != http.StatusConflict || !strings.Contains(string(raw), "approve-clear already running") {
 		t.Fatalf("approve-clear while locked = %d %s, want 409 already running", status, raw)
 	}
@@ -310,14 +324,14 @@ func TestApproveClearRefusedWhileAnotherRuns(t *testing.T) {
 
 	// A single approval is not held up by a running approve-clear.
 	status, raw = doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, rowByOrgID(t, b, "CLR-01").ID, "approve"),
-		map[string]any{"candidate_rank": 1})
+		map[string]any{"candidate_rank": 1, "anchor_fit": "exact"})
 	if status != http.StatusOK {
 		t.Fatalf("single approve while batch locked = %d %s", status, raw)
 	}
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatalf("release lock: %v", err)
 	}
-	status, raw = approveClear(t, env.testEnv, env.bearer, b.ID)
+	status, raw = approveClear(t, env.testEnv, env.bearer, b)
 	if status != http.StatusOK || decodeClear(t, raw).ApprovedCount != 1 {
 		t.Errorf("approve-clear after release = %d %s, want 200 approving CLR-02 only", status, raw)
 	}
@@ -347,7 +361,7 @@ func TestApproveClearConcurrentWithSingleApproveAndItself(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			clears[i].status, clears[i].raw = approveClear(t, env.testEnv, env.bearer, b.ID)
+			clears[i].status, clears[i].raw = approveClear(t, env.testEnv, env.bearer, b)
 		}(i)
 	}
 	wg.Add(1)
@@ -355,7 +369,7 @@ func TestApproveClearConcurrentWithSingleApproveAndItself(t *testing.T) {
 		defer wg.Done()
 		<-start
 		single.status, single.raw = doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, clr02, "approve"),
-			map[string]any{"candidate_rank": 1})
+			map[string]any{"candidate_rank": 1, "anchor_fit": "exact"})
 	}()
 	close(start)
 	wg.Wait()
@@ -378,8 +392,8 @@ func TestApproveClearConcurrentWithSingleApproveAndItself(t *testing.T) {
 		res := decodeClear(t, c.raw)
 		approved += res.ApprovedCount
 		for _, s := range res.Skipped {
-			if s.ExternalID != "CLR-02" || !strings.Contains(s.Reason, "already decided") {
-				t.Errorf("approve-clear %d skipped %+v, want only CLR-02 decided by the single approval", i, s)
+			if !strings.Contains(s.Reason, "already decided") {
+				t.Errorf("approve-clear %d skipped %+v, want only rows another request decided", i, s)
 			}
 		}
 	}

@@ -12,6 +12,7 @@ import {
   effectiveImplementationType,
   fitLabel,
   initialApplicability,
+  isClearRow,
   parseApplicability,
   rowPath,
   rowsQuery,
@@ -98,6 +99,31 @@ describe("topCandidates", () => {
   });
   it("handles a null candidate list", () => {
     expect(topCandidates(row({ candidates: null }))).toEqual([]);
+  });
+});
+
+describe("isClearRow", () => {
+  const tested = [{ code: "CC6.1", requirement_id: "r1" }];
+  const top = (over: Partial<Candidate>) =>
+    row({
+      tested_under: tested,
+      candidates: [cand({ reaches: tested, ...over })],
+    });
+
+  it("is a pending row whose top crosswalk candidate reaches all", () => {
+    expect(isClearRow(top({}))).toBe(true);
+  });
+
+  it("is not clear otherwise", () => {
+    for (const r of [
+      top({ source: "keyword" }),
+      top({ reaches: [] }),
+      { ...top({}), status: "approved" },
+      { ...top({}), tested_under: [] },
+      { ...top({}), candidates: [] },
+    ]) {
+      expect(isClearRow(r)).toBe(false);
+    }
   });
 });
 

@@ -61,14 +61,14 @@ func TestControlsImportApprove_WithCandidate(t *testing.T) {
 	srv := api.server(t)
 
 	out, err := runImportCmd(t, "--endpoint", srv.URL, "--token", "tok-123",
-		"controls", "import", "approve", "batch-1", "2", "--candidate", "1", "--implementation-type", "automated")
+		"controls", "import", "approve", "batch-1", "2", "--candidate", "1", "--fit", "exact", "--implementation-type", "automated")
 	if err != nil {
 		t.Fatalf("approve: %v\n%s", err, out)
 	}
 	if api.gotPath != "/v1/controls/imports/batch-1/rows/row-uuid-2/approve" || api.gotAuth != "Bearer tok-123" {
 		t.Errorf("request path=%q auth=%q", api.gotPath, api.gotAuth)
 	}
-	if api.gotBody["candidate_rank"] != float64(1) || api.gotBody["implementation_type"] != "automated" || api.gotBody["scf_id"] != nil {
+	if api.gotBody["candidate_rank"] != float64(1) || api.gotBody["anchor_fit"] != "exact" || api.gotBody["implementation_type"] != "automated" || api.gotBody["scf_id"] != nil {
 		t.Errorf("body = %v", api.gotBody)
 	}
 	for _, want := range []string{
@@ -91,7 +91,7 @@ func TestControlsImportApprove_WithSearchedAnchorAndRowID(t *testing.T) {
 	srv := api.server(t)
 
 	out, err := runImportCmd(t, "--endpoint", srv.URL, "--token", "tok",
-		"controls", "import", "approve", "batch-1", "row-uuid-3", "--scf-id", "MON-02",
+		"controls", "import", "approve", "batch-1", "row-uuid-3", "--scf-id", "MON-02", "--fit", "partial", "--fit-note", "no alerting",
 		"--applicability-expr", `{"op":"eq","dim":"env","value":"prod"}`)
 	if err != nil {
 		t.Fatalf("approve: %v\n%s", err, out)
@@ -99,7 +99,7 @@ func TestControlsImportApprove_WithSearchedAnchorAndRowID(t *testing.T) {
 	if api.gotPath != "/v1/controls/imports/batch-1/rows/row-uuid-3/approve" {
 		t.Errorf("path = %q", api.gotPath)
 	}
-	if api.gotBody["scf_id"] != "MON-02" || api.gotBody["candidate_rank"] != nil {
+	if api.gotBody["scf_id"] != "MON-02" || api.gotBody["anchor_fit"] != "partial" || api.gotBody["anchor_fit_note"] != "no alerting" || api.gotBody["candidate_rank"] != nil {
 		t.Errorf("body = %v", api.gotBody)
 	}
 	if appl, ok := api.gotBody["applicability_expr"].(map[string]any); !ok || appl["dim"] != "env" {
@@ -128,7 +128,7 @@ func TestControlsImportApprove_SurfacesRefusal(t *testing.T) {
 	srv := api.server(t)
 
 	_, err := runImportCmd(t, "--endpoint", srv.URL, "--token", "machine",
-		"controls", "import", "approve", "batch-1", "row-uuid-2", "--candidate", "1")
+		"controls", "import", "approve", "batch-1", "row-uuid-2", "--candidate", "1", "--fit", "exact")
 	if err == nil || !strings.Contains(err.Error(), "HTTP 403") || !strings.Contains(err.Error(), "a person must approve") {
 		t.Fatalf("err = %v, want the API's 403", err)
 	}
@@ -140,7 +140,7 @@ func TestControlsImportApprove_UnknownRowNumber(t *testing.T) {
 	srv := api.server(t)
 
 	_, err := runImportCmd(t, "--endpoint", srv.URL, "--token", "tok",
-		"controls", "import", "approve", "batch-1", "9", "--candidate", "1")
+		"controls", "import", "approve", "batch-1", "9", "--candidate", "1", "--fit", "exact")
 	if err == nil || !strings.Contains(err.Error(), "no staged row 9") {
 		t.Fatalf("err = %v", err)
 	}
@@ -241,5 +241,15 @@ func TestControlsImportApprove_NeedsExactlyOneChoice(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "exactly one of") || api.gotPath != "" {
 			t.Errorf("%v: err = %v path = %q\n%s", extra, err, api.gotPath, out)
 		}
+	}
+}
+
+// #3319 — an anchored approval has no default fit.
+func TestControlsImportApprove_NeedsFit(t *testing.T) {
+	resetControlsAuth(t)
+	_, err := runImportCmd(t, "--endpoint", "http://127.0.0.1:1", "--token", "tok",
+		"controls", "import", "approve", "batch-1", "2", "--candidate", "1")
+	if err == nil || !strings.Contains(err.Error(), "--fit is required") {
+		t.Fatalf("err = %v, want --fit is required", err)
 	}
 }

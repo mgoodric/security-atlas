@@ -5,7 +5,8 @@
 // Lists the batch's staged rows with their ranked SCF anchor candidates
 // (source and "reaches N of M"), flags a row no candidate reaches, and
 // decides rows: approve with a candidate, approve with any anchor found by
-// search, reject with a reason, or bulk approve-clear. Implementation type
+// search, reject with a reason, or approve several clear rows at once. Every
+// approval with an anchor asks how well it fits (#3319). Implementation type
 // and applicability can be set at approval; without them the platform uses
 // the sheet's values, then manual attestation and every scope cell.
 //
@@ -18,6 +19,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { use, useRef, useState } from "react";
 
+import {
+  AnchorFitQuestion,
+  type AnchorFitAnswer,
+} from "@/components/control/anchor-fit-question";
+import { ClearRowsPanel } from "@/components/control/clear-rows-panel";
 import { ScfAnchorPicker } from "@/components/control/scf-anchor-picker";
 import { DetailHeader } from "@/components/detail/detail-header";
 import { Term } from "@/components/help/term";
@@ -40,6 +46,7 @@ import {
   type ApproveClearResult,
   type BatchRow,
   type Candidate,
+  type ClearAnswer,
   type ImportBatch,
   type RowFilter,
   type RowList,
@@ -90,7 +97,7 @@ export default function ControlImportReviewPage({
     status: "",
     noCandidateReaches: false,
   });
-  const [confirmingClear, setConfirmingClear] = useState(false);
+  const [answeringClear, setAnsweringClear] = useState(false);
   const clearRef = useRef<HTMLButtonElement>(null);
 
   const batchQ = useQuery({
@@ -120,18 +127,20 @@ export default function ControlImportReviewPage({
   }
 
   const clearM = useMutation({
-    mutationFn: () =>
-      postJSON<ApproveClearResult>(`${batchPath(id)}/approve-clear`),
-    onSuccess: (r) => toast(approveClearMessage(r)),
+    mutationFn: (answers: ClearAnswer[]) =>
+      postJSON<ApproveClearResult>(`${batchPath(id)}/approve-clear`, {
+        answers,
+      }),
+    onSuccess: (r) => {
+      toast(approveClearMessage(r));
+      setAnsweringClear(false);
+    },
     onError: (err) => {
       // A concurrent approve-clear of this batch is a 409: not an error in
       // what the reviewer did, so it is reported as a toast.
       if (err instanceof APIError && err.status === 409) toast(err.message);
     },
-    onSettled: () => {
-      setConfirmingClear(false);
-      refresh();
-    },
+    onSettled: refresh,
   });
 
   if (batchQ.isLoading) {
@@ -210,7 +219,10 @@ export default function ControlImportReviewPage({
           size="sm"
           disabled={progress.pending === 0 || clearM.isPending}
           ref={clearRef}
-          onClick={() => setConfirmingClear(true)}
+          onClick={() => {
+            clearM.reset();
+            setAnsweringClear(true);
+          }}
           data-testid="control-import-approve-clear"
         >
           Approve clear rows
@@ -226,28 +238,24 @@ export default function ControlImportReviewPage({
             Export approved
           </a>
         ) : null}
-        {confirmingClear ? (
-          <ConfirmInline
-            prompt="Approve every pending row whose top candidate comes from the crosswalk and reaches all of its tested criteria?"
-            confirmLabel="Approve clear rows"
-            busy={clearM.isPending}
-            onCancel={() => setConfirmingClear(false)}
-            returnFocus={() => clearRef.current}
-            onConfirm={() => clearM.mutate()}
-            data-testid="control-import-approve-clear-confirm"
-          >
-            <span className="text-xs text-muted-foreground">
-              Each approval creates a control in your organisation. Other rows
-              stay pending.
-            </span>
-          </ConfirmInline>
-        ) : null}
       </div>
       {clearM.isError &&
       !(clearM.error instanceof APIError && clearM.error.status === 409) ? (
         <Alert variant="destructive" data-testid="control-import-clear-error">
           <AlertDescription>{clearM.error.message}</AlertDescription>
         </Alert>
+      ) : null}
+
+      {answeringClear ? (
+        <ClearRowsPanel
+          batchID={id}
+          busy={clearM.isPending}
+          onCancel={() => {
+            setAnsweringClear(false);
+            clearRef.current?.focus();
+          }}
+          onSubmit={(answers) => clearM.mutate(answers)}
+        />
       ) : null}
 
       <FilterPills
@@ -362,8 +370,11 @@ function ProgressLine({
 }
 
 type ApproveChoice =
-  | { candidate_rank: number }
-  | { scf_id: string }
+  | {
+      scf_id: string;
+      anchor_fit: AnchorFitAnswer["fit"];
+      anchor_fit_note?: string;
+    }
   | { not_mapped: true };
 
 function ImportRow({
@@ -386,6 +397,9 @@ function ImportRow({
   const [appl, setAppl] = useState<Predicate | null | undefined>(undefined);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
+  // The anchor picked and not yet confirmed, and the button that picked it.
+  const [picked, setPicked] = useState("");
+  const pickedFrom = useRef<HTMLElement | null>(null);
   const [rejecting, setRejecting] = useState(false);
   const rejectRef = useRef<HTMLButtonElement>(null);
   const reasonRef = useRef<HTMLTextAreaElement>(null);
@@ -416,6 +430,7 @@ function ImportRow({
           ? `Approved ${row.external_id} as not mapped yet`
           : `Approved ${row.external_id} with ${d.scf_id ?? "the anchor"}`,
       );
+      setPicked("");
       setSearching(false);
     },
     onSettled: onDecided,
@@ -435,6 +450,12 @@ function ImportRow({
   const blocked = busy || (settingScope && appl === null);
   const candidates = topCandidates(row);
   const tested = row.tested_under ?? [];
+
+  function pick(scfID: string) {
+    approveM.reset();
+    pickedFrom.current = document.activeElement as HTMLElement | null;
+    setPicked(scfID);
+  }
 
   return (
     <li
@@ -493,7 +514,7 @@ function ImportRow({
                   key={c.rank}
                   candidate={c}
                   disabled={blocked}
-                  onApprove={() => approveM.mutate({ candidate_rank: c.rank })}
+                  onApprove={() => pick(c.scf_id)}
                 />
               ))}
             </ol>
@@ -583,8 +604,30 @@ function ImportRow({
               loading={anchorsQ.isLoading}
               query={query}
               onQueryChange={setQuery}
-              onPick={(scfID) => approveM.mutate({ scf_id: scfID })}
+              onPick={pick}
               pending={blocked}
+            />
+          ) : null}
+
+          {picked ? (
+            <AnchorFitQuestion
+              key={picked}
+              scfID={picked}
+              confirmLabel={`Confirm approval with ${picked}`}
+              busy={blocked}
+              onCancel={() => {
+                setPicked("");
+                pickedFrom.current?.focus();
+              }}
+              onConfirm={(answer) =>
+                approveM.mutate({
+                  scf_id: picked,
+                  anchor_fit: answer.fit,
+                  ...(answer.fit === "partial"
+                    ? { anchor_fit_note: answer.note }
+                    : {}),
+                })
+              }
             />
           ) : null}
 

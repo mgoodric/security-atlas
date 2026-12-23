@@ -24,6 +24,8 @@ func newControlsImportApproveCmd() *cobra.Command {
 		candidate  int
 		scfID      string
 		notMapped  bool
+		fit        string
+		fitNote    string
 		implType   string
 		applExpr   string
 		jsonOutput bool
@@ -34,7 +36,8 @@ func newControlsImportApproveCmd() *cobra.Command {
 		Long: "Approve one staged control of an import batch. --candidate N picks the row's " +
 			"candidate of rank N (see `controls import show`); --scf-id picks any anchor of the " +
 			"batch's SCF release; --not-mapped approves it as not mapped yet, with no SCF anchor " +
-			"and no framework credit. The control is created with the row's title and description, " +
+			"and no framework credit. With --candidate or --scf-id, say how well the anchor fits: " +
+			"--fit exact, or --fit partial with --fit-note saying what it misses. The control is created with the row's title and description, " +
 			"the organisation control ID and tested-under criteria as external references, and " +
 			"--implementation-type / --applicability-expr when given (otherwise the row's, then " +
 			"manual_attested and applicable everywhere). <row> is the row's ID or its sheet row " +
@@ -50,6 +53,9 @@ func newControlsImportApproveCmd() *cobra.Command {
 			if choices != 1 {
 				return fmt.Errorf("give exactly one of --candidate, --scf-id or --not-mapped")
 			}
+			if !notMapped && fit == "" {
+				return fmt.Errorf("--fit is required: exact, or partial with --fit-note saying what the anchor misses")
+			}
 			return resolveHTTP()
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -61,6 +67,12 @@ func newControlsImportApproveCmd() *cobra.Command {
 				body["candidate_rank"] = candidate
 			default:
 				body["scf_id"] = strings.TrimSpace(scfID)
+			}
+			if fit != "" {
+				body["anchor_fit"] = fit
+			}
+			if fitNote != "" {
+				body["anchor_fit_note"] = fitNote
 			}
 			if implType != "" {
 				body["implementation_type"] = implType
@@ -78,6 +90,8 @@ func newControlsImportApproveCmd() *cobra.Command {
 	cmd.Flags().IntVar(&candidate, "candidate", 0, "approve with the row's candidate of this rank")
 	cmd.Flags().StringVar(&scfID, "scf-id", "", "approve with this SCF anchor code from the batch's SCF release")
 	cmd.Flags().BoolVar(&notMapped, "not-mapped", false, "approve as not mapped yet, with no SCF anchor")
+	cmd.Flags().StringVar(&fit, "fit", "", "how well the anchor covers the control: exact or partial (no default)")
+	cmd.Flags().StringVar(&fitNote, "fit-note", "", "what the anchor misses, with --fit partial")
 	cmd.Flags().StringVar(&implType, "implementation-type", "", "automated, semi_automated, manual_attested or manual_periodic")
 	cmd.Flags().StringVar(&applExpr, "applicability-expr", "", "applicability expression as JSON (default: applies everywhere)")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the API response as JSON")

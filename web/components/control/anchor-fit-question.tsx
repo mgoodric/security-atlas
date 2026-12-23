@@ -1,11 +1,15 @@
 "use client";
 
-// #3215 — asks how well a picked SCF anchor fits before anything is written:
-// exact, or partial with a note saying what the anchor misses. Neither is
-// preselected, so no fit is ever recorded that nobody stated. It only collects
-// the answer; the caller sends it.
+// #3215, #3319 — asks how well a picked SCF anchor fits before anything is
+// written: exact, or partial with a note saying what the anchor misses.
+// Neither is preselected, so no fit is ever recorded that nobody stated. It
+// only collects the answer; the caller sends it.
+//
+// AnchorFitFields is the question itself, for a list that asks it per row.
+// AnchorFitQuestion wraps it in a form for one picked anchor, and takes focus
+// when it opens: it can open out of view of the button that picked.
 
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 
@@ -13,46 +17,38 @@ export type AnchorFitAnswer =
   | { fit: "exact" }
   | { fit: "partial"; note: string };
 
-export function AnchorFitQuestion({
-  scfID,
-  busy = false,
-  onConfirm,
-  onCancel,
-  children,
+/** What the person has entered so far; fit "" is unanswered. */
+export type AnchorFitDraft = { fit: "" | "exact" | "partial"; note: string };
+
+export const EMPTY_FIT_DRAFT: AnchorFitDraft = { fit: "", note: "" };
+
+/** The answer a draft states, or null while it states none. */
+export function fitAnswer(draft: AnchorFitDraft): AnchorFitAnswer | null {
+  if (draft.fit === "exact") return { fit: "exact" };
+  const note = draft.note.trim();
+  return draft.fit === "partial" && note ? { fit: "partial", note } : null;
+}
+
+export function AnchorFitFields({
+  legend,
+  draft,
+  onChange,
 }: {
-  scfID: string;
-  busy?: boolean;
-  onConfirm: (answer: AnchorFitAnswer) => void;
-  onCancel: () => void;
-  // What the person should read before confirming.
-  children?: React.ReactNode;
+  legend: string;
+  draft: AnchorFitDraft;
+  onChange: (draft: AnchorFitDraft) => void;
 }) {
   const id = useId();
-  const [fit, setFit] = useState<"" | "exact" | "partial">("");
-  const [note, setNote] = useState("");
-  const ready = fit === "exact" || (fit === "partial" && note.trim() !== "");
-
   return (
-    <form
-      className="space-y-3 rounded-md border p-3"
-      data-testid="anchor-fit-question"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (fit === "exact") onConfirm({ fit });
-        else if (fit === "partial" && note.trim()) {
-          onConfirm({ fit, note: note.trim() });
-        }
-      }}
-    >
-      {children}
+    <>
       <fieldset className="space-y-1 text-sm">
-        <legend className="font-medium">How well does {scfID} fit?</legend>
+        <legend className="font-medium">{legend}</legend>
         <label className="flex items-center gap-2">
           <input
             type="radio"
             name={`${id}-fit`}
-            checked={fit === "exact"}
-            onChange={() => setFit("exact")}
+            checked={draft.fit === "exact"}
+            onChange={() => onChange({ ...draft, fit: "exact" })}
             data-testid="anchor-fit-exact"
           />
           Exact: the anchor covers the control
@@ -61,33 +57,78 @@ export function AnchorFitQuestion({
           <input
             type="radio"
             name={`${id}-fit`}
-            checked={fit === "partial"}
-            onChange={() => setFit("partial")}
+            checked={draft.fit === "partial"}
+            onChange={() => onChange({ ...draft, fit: "partial" })}
             data-testid="anchor-fit-partial"
           />
           Partial: the anchor misses something
         </label>
       </fieldset>
-      {fit === "partial" ? (
+      {draft.fit === "partial" ? (
         <label className="block text-sm">
           What the anchor misses (required)
           <textarea
             className="mt-1 min-h-16 w-full rounded-md border bg-background p-2 text-sm"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
+            value={draft.note}
+            onChange={(e) => onChange({ ...draft, note: e.target.value })}
             maxLength={2000}
             data-testid="anchor-fit-note"
           />
         </label>
       ) : null}
+    </>
+  );
+}
+
+export function AnchorFitQuestion({
+  scfID,
+  confirmLabel = `Map to ${scfID}`,
+  busy = false,
+  onConfirm,
+  onCancel,
+  children,
+}: {
+  scfID: string;
+  confirmLabel?: string;
+  busy?: boolean;
+  onConfirm: (answer: AnchorFitAnswer) => void;
+  onCancel: () => void;
+  // What the person should read before confirming.
+  children?: React.ReactNode;
+}) {
+  const [draft, setDraft] = useState<AnchorFitDraft>(EMPTY_FIT_DRAFT);
+  const answer = fitAnswer(draft);
+  const ref = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    ref.current?.focus();
+  }, []);
+
+  return (
+    <form
+      ref={ref}
+      tabIndex={-1}
+      aria-label={`How well does ${scfID} fit?`}
+      className="space-y-3 rounded-md border p-3"
+      data-testid="anchor-fit-question"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (answer) onConfirm(answer);
+      }}
+    >
+      {children}
+      <AnchorFitFields
+        legend={`How well does ${scfID} fit?`}
+        draft={draft}
+        onChange={setDraft}
+      />
       <div className="flex gap-2">
         <Button
           type="submit"
           size="sm"
-          disabled={!ready || busy}
+          disabled={!answer || busy}
           data-testid="anchor-fit-confirm"
         >
-          Map to {scfID}
+          {confirmLabel}
         </Button>
         <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
           Cancel

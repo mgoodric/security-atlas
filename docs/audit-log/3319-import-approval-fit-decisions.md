@@ -1,0 +1,24 @@
+# 3319 — the control import asks how well the anchor fits
+
+| Decision                           | Choice                                                                                                    | Why                                                                                                                 |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Several rows at once               | Approve-clear takes one answer per row (row, anchor shown, fit, note) and approves only the answered rows | One action for many controls, with no blanket "exact". There is no "answer all" control on the page or in the CLI.  |
+| Anchor in an answer                | The SCF code the person was shown; the row is skipped when its top candidate has changed                  | A rerank can change the top candidate between the question and the answer.                                          |
+| Single approval from the page      | Sends `scf_id`, not `candidate_rank`                                                                      | Same reason. The API still takes a rank.                                                                            |
+| `exact` in the bundle              | Written as `anchor_fit: exact`                                                                            | A stated fit reads differently from an absent key, which means nobody was asked.                                    |
+| Note with `exact`                  | 400 on both routes                                                                                        | It would be dropped.                                                                                                |
+| Bundle upload without `anchor_fit` | Still allowed, and still reads as `exact`                                                                 | Requiring it would refuse existing and exported bundles, and adding the key to one versions the control.            |
+| Note length on bundle upload       | 2,000 characters, only for a note the upload introduces                                                   | Settle and remap rebuild stored manifests; an older long note must not break them.                                  |
+| Existing note for a `none` control | Shown inside the question on the unmapped page                                                            | The question takes focus, which can scroll the card's note out of view.                                             |
+| Existing note in an import         | Not shown                                                                                                 | A pending row has no control. A row whose control ID is already on a control is marked duplicate and writes no fit. |
+| Release lock                       | `FOR SHARE` on the current SCF release row                                                                | Making a newer release current updates that row first, so it waits for the write.                                   |
+| Existing records                   | Not rewritten                                                                                             | Ticket scope.                                                                                                       |
+
+## Defects found
+
+| Defect                                                                                       | Caught by   | Should have been caught by |
+| -------------------------------------------------------------------------------------------- | ----------- | -------------------------- |
+| The fit check ran before the implementation-type check, changing which 400 a bad request got | integration | integration                |
+
+detection_tier_actual: integration
+detection_tier_target: integration
