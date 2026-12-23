@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -556,9 +557,9 @@ func jwtBypass(mw func(http.Handler) http.Handler, exempt ...string) func(http.H
 //     authenticated the request (jwtmw.FromContext returns a non-nil
 //     claims pointer). This is the coexistence contract: JWT first,
 //     legacy as fall-through.
-//  3. Stacks a DB-backed apikeystore.Store as a fallback for tokens that
-//     the in-memory credstore does not know about. Connector pushes use
-//     DB-backed keys; bootstrap admin credentials use in-memory.
+//  3. Resolves the bearer with authenticateBearer, shared with the gRPC
+//     interceptor: in-memory credstore first, then the DB-backed
+//     apikeystore. A failed lookup is a 500, not an invalid key.
 func httpAuthMiddlewareWithExemptions(store *credstore.Store, apikeys *apikeystore.Store, exempt ...string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -581,24 +582,13 @@ func httpAuthMiddlewareWithExemptions(store *credstore.Store, apikeys *apikeysto
 				writeAuthError(w, "authorization must be `Bearer <token>`")
 				return
 			}
-			cred, err := store.Authenticate(token)
+			cred, err := authenticateBearer(r.Context(), store, apikeys, token)
 			if err != nil {
-				// Fall through to the DB-backed apikeystore for slice-034
-				// keys that were issued via /v1/admin/credentials.
-				if errors.Is(err, credstore.ErrUnknownKey) && apikeys != nil {
-					dbCred, dbErr := apikeys.Authenticate(r.Context(), token)
-					if dbErr == nil {
-						ctx := authctx.WithCredential(r.Context(), dbCred)
-						next.ServeHTTP(w, r.WithContext(ctx))
-						return
-					}
-					writeAuthError(w, "invalid or revoked bearer token")
-					return
-				}
 				if errors.Is(err, credstore.ErrUnknownKey) {
 					writeAuthError(w, "invalid or revoked bearer token")
 					return
 				}
+				slog.ErrorContext(r.Context(), "http auth: credential lookup failed", "error", err)
 				http.Error(w, "internal error", http.StatusInternalServerError)
 				return
 			}
