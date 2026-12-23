@@ -3,9 +3,11 @@ package oscal
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -21,11 +23,20 @@ const (
 )
 
 // stubCosign stands in for cosign with one real signature: it succeeds only
-// for the key, signature and digest bytes named in its environment.
+// for the key, signature and digest bytes named in its environment, and
+// otherwise answers as cosign does for a signature that does not match.
+// STUB_ERROR makes it fail with that message instead.
 const stubCosign = `#!/usr/bin/env bash
+if [ -n "${STUB_ERROR:-}" ]; then
+  echo "Error: $STUB_ERROR" >&2
+  exit 1
+fi
 [ "$1" = verify-blob ] && [ "$2" = --key ] && [ "$3" = "$STUB_KEY" ] &&
   [ "$4" = --signature ] && [ "$(cat "$5")" = "$STUB_SIGNATURE" ] &&
-  [ "$6" = --insecure-ignore-tlog=true ] && cmp -s "$7" "$STUB_BLOB" || exit 1
+  [ "$6" = --insecure-ignore-tlog=true ] && cmp -s "$7" "$STUB_BLOB" || {
+  echo "Error: invalid signature when validating ASN.1 encoded signature" >&2
+  exit 1
+}
 echo "Verified OK" >&2
 `
 
@@ -142,6 +153,27 @@ func (r *scriptRun) replace(old, repl string) {
 	r.write(ManifestFilename, strings.Replace(string(raw), old, repl, 1))
 }
 
+// stubJQ puts a jq ahead of the real one that runs first, then defers to it.
+func (r *scriptRun) stubJQ(first string) {
+	r.t.Helper()
+	jq, err := exec.LookPath("jq")
+	if err != nil {
+		r.t.Fatalf("jq: %v", err)
+	}
+	bin := r.t.TempDir()
+	body := "#!/usr/bin/env bash\n" + first + "\nexec '" + jq + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "jq"), []byte(body), 0o700); err != nil { //nolint:gosec // test stub
+		r.t.Fatalf("write stub jq: %v", err)
+	}
+	// The last PATH wins, so this one extends the earlier.
+	for _, kv := range slices.Backward(r.env) {
+		if path, ok := strings.CutPrefix(kv, "PATH="); ok {
+			r.env = append(r.env, "PATH="+bin+string(os.PathListSeparator)+path)
+			return
+		}
+	}
+}
+
 const editedSSP = `{"ssp":"edited"}`
 
 // editSSP alters a signed document and records its new hash.
@@ -237,10 +269,10 @@ func TestVerifyExportScript_MissingTool(t *testing.T) {
 			cmd := exec.Command(bash, r.args...) //nolint:gosec // test-controlled arguments
 			cmd.Env = append(os.Environ(), "PATH="+bin)
 			out, err := cmd.CombinedOutput()
-			if err == nil {
-				t.Errorf("exit status 0:\n%s", out)
+			if code := exitCode(err); code != 2 {
+				t.Errorf("exit status %d, want 2", code)
 			}
-			if want := tool + " is not installed; the bundle was not checked\n"; string(out) != want {
+			if want := tool + " is not installed\n" + uncheckedLine + "\n"; string(out) != want {
 				t.Errorf("got %q, want %q", out, want)
 			}
 		})
@@ -251,6 +283,11 @@ func TestVerifyExportScript_MissingTool(t *testing.T) {
 // incomplete bundle, and the neighbouring ones.
 func TestVerifyExportScript_Refuses(t *testing.T) {
 	requireRecipeTools(t, os.Getenv("CI") != "")
+	// cosign fails with this answer, whatever it was given.
+	refusal := func(msg string) func(*scriptRun) {
+		return func(r *scriptRun) { r.env = append(r.env, "STUB_ERROR="+msg) }
+	}
+	const noMatch, gcp = "cosign did not verify the signature", "failed to verify for fixed version: "
 	signed := signedKMSBundle(1)
 	real := signed.Signature.Digest
 	m := fourDocuments()
@@ -349,12 +386,15 @@ func TestVerifyExportScript_Refuses(t *testing.T) {
 				t.Fatalf("symlink: %v", err)
 			}
 		}},
-		"embedded mode":   {"not a cosign-kms bundle", func(r *scriptRun) { r.replace(`"cosign-kms"`, `"embedded-ed25519"`) }},
-		"cosign refuses":  {"cosign did not verify the signature", func(r *scriptRun) { r.env = append(r.env, "STUB_SIGNATURE=other") }},
-		"a different key": {"cosign did not verify the signature", func(r *scriptRun) { r.args[2] = "other.pub" }},
-		"empty key":       {"no public key given", func(r *scriptRun) { r.args[2] = "" }},
-		"no key argument": {"usage: bash verify-export.sh", func(r *scriptRun) { r.args = r.args[:2] }},
-		"no bundle there": {"no manifest.json in the bundle directory", func(r *scriptRun) { r.args[1] = filepath.Join(r.dir, "nowhere") }},
+		"Azure or Vault key refuses": {noMatch, refusal("failed vault verification")},
+		"ECDSA, IEEE P1363":          {noMatch, refusal("invalid signature when validating IEEE_P1363 encoded signature")},
+		"ECDSA, not a signature":     {noMatch, refusal("ecdsa: Invalid IEEE_P1363 encoded bytes")},
+		"RSA key refuses":            {noMatch, refusal("crypto/rsa: verification error")},
+		"ed25519 key refuses":        {noMatch, refusal("failed to verify signature")},
+		"pinned GCP key, ECDSA":      {noMatch, refusal(gcp + "invalid signature when validating ASN.1 encoded signature")},
+		"pinned GCP key, RSA":        {noMatch, refusal(gcp + "crypto/rsa: verification error")},
+		"cosign refuses":             {"cosign did not verify the signature", func(r *scriptRun) { r.env = append(r.env, "STUB_SIGNATURE=other") }},
+		"a different key":            {"cosign did not verify the signature", func(r *scriptRun) { r.args[2] = "other.pub" }},
 		"a fifth document": {notFour, func(r *scriptRun) {
 			r.write("extra.json", "{}")
 			r.replace(`"members": [`, `"members": [{"filename": "extra.json", "sha256": "`+
@@ -383,8 +423,11 @@ func TestVerifyExportScript_Refuses(t *testing.T) {
 			r.t = t
 			tc.attack(r)
 			out, err := r.run()
-			if err == nil {
-				t.Errorf("exit status 0:\n%s", out)
+			if code := exitCode(err); code != 1 {
+				t.Errorf("exit status %d, want 1:\n%s", code, out)
+			}
+			if strings.Contains(out, uncheckedLine) {
+				t.Errorf("said it could not check:\n%s", out)
 			}
 			if strings.HasPrefix(out, "OK") || strings.Contains(out, "\nOK") {
 				t.Errorf("printed OK:\n%s", out)
@@ -396,6 +439,138 @@ func TestVerifyExportScript_Refuses(t *testing.T) {
 				t.Errorf("did not say STOP:\n%s", out)
 			}
 		})
+	}
+}
+
+const uncheckedLine = "could not check this bundle; do not rely on it until a run ends in OK"
+
+// exitCode is the status a run of the script ended with, or -1.
+func exitCode(err error) int {
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &exit):
+		return exit.ExitCode()
+	}
+	return -1
+}
+
+// #3317: when the check itself cannot be made, the script says so with its own
+// exit status, and never that the bundle is bad or good.
+func TestVerifyExportScript_CouldNotCheck(t *testing.T) {
+	requireRecipeTools(t, os.Getenv("CI") != "")
+	// cosign's own words for each, abbreviated.
+	cosignSays := func(msg string) func(*scriptRun) {
+		return func(r *scriptRun) { r.env = append(r.env, "STUB_ERROR="+msg) }
+	}
+	cases := map[string]struct {
+		reason  string
+		arrange func(r *scriptRun)
+	}{
+		"mistyped key path": {"no such file or directory",
+			cosignSays("loading public key: open opertor.pub: no such file or directory")},
+		// A path that quotes a mismatch message is not one.
+		"mismatch words in the key path": {"no such file or directory",
+			cosignSays("loading public key: open crypto/rsa: verification error: no such file or directory")},
+		"unreachable KMS": {"connection refused",
+			cosignSays("getting public key: dial tcp 127.0.0.1:1: connect: connection refused")},
+		"pinned GCP key, another failure": {"connection refused",
+			cosignSays("failed to verify for fixed version: dial tcp 127.0.0.1:1: connect: connection refused")},
+		"unsupported cosign": {"unknown flag",
+			cosignSays("unknown flag: --insecure-ignore-tlog")},
+		"embedded mode":   {"not a cosign-kms bundle", func(r *scriptRun) { r.replace(`"cosign-kms"`, `"embedded-ed25519"`) }},
+		"empty key":       {"no public key given", func(r *scriptRun) { r.args[2] = "" }},
+		"no key argument": {"usage: bash verify-export.sh", func(r *scriptRun) { r.args = r.args[:2] }},
+		"mistyped bundle path": {"does not exist or is not a directory",
+			func(r *scriptRun) { r.args[1] = filepath.Join(r.dir, "nowhere") }},
+		"not the bundle directory": {"no manifest.json in the bundle directory",
+			func(r *scriptRun) { r.args[1] = r.t.TempDir() }},
+		"jq without regular expressions": {"lacks regular expressions", func(r *scriptRun) {
+			r.stubJQ(`case "$*" in *test\(*) exit 5 ;; esac`)
+		}},
+		"jq crashes": {"jq failed with status 139", func(r *scriptRun) {
+			r.stubJQ(`case "$*" in *members*) exit 139 ;; esac`)
+		}},
+		"unreadable document": {"", func(r *scriptRun) {
+			if os.Getuid() == 0 {
+				r.t.Skip("root reads any file")
+			}
+			if err := os.Chmod(filepath.Join(r.dir, "ssp.json"), 0); err != nil {
+				r.t.Fatalf("chmod: %v", err)
+			}
+		}},
+	}
+	signed := signedKMSBundle(1)
+	// A good bundle whose OK line cannot be written: stdout is closed.
+	t.Run("OK line not written", func(t *testing.T) {
+		r := newScriptRun(t, signed)
+		r.args = append([]string{"-c", `exec bash "$@" >&-`, "bash"}, r.args...)
+		out, err := r.run()
+		if code := exitCode(err); code != 2 {
+			t.Errorf("exit status %d, want 2:\n%s", code, out)
+		}
+		if !strings.HasSuffix(out, uncheckedLine+"\n") {
+			t.Errorf("want the could-not-check line:\n%s", out)
+		}
+	})
+	// With stderr closed no message can be written, and the status stands.
+	for name, tc := range map[string]struct {
+		arrange func(r *scriptRun)
+		want    int
+	}{
+		"stderr closed, could not check": {func(r *scriptRun) { r.args[2] = "" }, 2},
+		"stderr closed, bad bundle":      {func(r *scriptRun) { r.write("ssp.json", editedSSP) }, 1},
+		"stderr closed, cosign refuses":  {func(r *scriptRun) { r.args[2] = "other.pub" }, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newScriptRun(t, signed)
+			r.t = t
+			tc.arrange(r)
+			r.args = append([]string{"-c", `exec bash "$@" 2>&-`, "bash"}, r.args...)
+			out, err := r.run()
+			if code := exitCode(err); code != tc.want {
+				t.Errorf("exit status %d, want %d:\n%s", code, tc.want, out)
+			}
+		})
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newScriptRun(t, signed)
+			r.t = t
+			tc.arrange(r)
+			out, err := r.run()
+			if code := exitCode(err); code != 2 {
+				t.Errorf("exit status %d, want 2:\n%s", code, out)
+			}
+			if !strings.Contains(out, tc.reason) || !strings.HasSuffix(out, uncheckedLine+"\n") {
+				t.Errorf("want reason %q and the could-not-check line:\n%s", tc.reason, out)
+			}
+			if strings.HasPrefix(out, "OK") || strings.Contains(out, "\nOK:") || strings.Contains(out, "do not trust") {
+				t.Errorf("gave a verdict:\n%s", out)
+			}
+		})
+	}
+}
+
+// The page names the cosign version CI checks the script and signing with.
+func TestVerifyExportPageNamesCIsCosign(t *testing.T) {
+	ci, err := os.ReadFile("../../.github/workflows/ci.yml")
+	if err != nil {
+		t.Fatalf("read ci.yml: %v", err)
+	}
+	pins := regexp.MustCompile(`cosign-release: "(v[0-9.]+)"`).FindAllStringSubmatch(string(ci), -1)
+	if len(pins) == 0 {
+		t.Fatal("ci.yml pins no cosign-release")
+	}
+	doc, err := os.ReadFile(verifyExportDoc)
+	if err != nil {
+		t.Fatalf("read %s: %v", verifyExportDoc, err)
+	}
+	for _, pin := range pins {
+		if !strings.Contains(string(doc), "cosign "+pin[1]) {
+			t.Errorf("%s does not name cosign %s", verifyExportDoc, pin[1])
+		}
 	}
 }
 

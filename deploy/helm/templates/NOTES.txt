@@ -43,9 +43,9 @@ OIDC is configured against issuer {{ .Values.oidc.issuer }}.
 {{ if .Release.IsUpgrade -}}
 The server now has DATABASE_URL. On its first start it expires every exception
 already past its end date, raises notices for everything already overdue and
-sends digests. Stale-evidence alerts start too: one in-app alert per active user
-per stale control every 6 hours. See "Upgrading a Helm install" in the install
-guide.
+sends digests. Stale evidence is reported too: each active user first gets one
+summary of the controls already stale, then one in-app alert when a control goes
+stale. See "Upgrading a Helm install" in the install guide.
 
 {{ end -}}
 {{ $backup := include "security-atlas.backupFacts" . | fromYaml -}}

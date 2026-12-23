@@ -5,61 +5,38 @@ import (
 	"time"
 )
 
-// Pure-Go: the weekly digest window is exactly Monday hour-09 UTC.
-func TestIsWeeklyDigestWindow(t *testing.T) {
+// Pure-Go: the digest owed at an instant rolls over at Monday 09:00 UTC and
+// stays owed for the seven days after it.
+func TestDigestPeriod(t *testing.T) {
 	t.Parallel()
+	at := func(day, hour, min int) time.Time { return time.Date(2026, 6, day, hour, min, 0, 0, time.UTC) }
 	cases := []struct {
 		name string
 		ts   time.Time
-		want bool
+		want string
 	}{
-		{"monday 09:00 UTC", time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC), true},
-		{"monday 09:59 UTC", time.Date(2026, 6, 1, 9, 59, 0, 0, time.UTC), true},
-		{"monday 08:59 UTC", time.Date(2026, 6, 1, 8, 59, 0, 0, time.UTC), false},
-		{"monday 10:00 UTC", time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC), false},
-		{"tuesday 09:00 UTC", time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC), false},
-		{"sunday 09:00 UTC", time.Date(2026, 5, 31, 9, 0, 0, 0, time.UTC), false},
+		{"monday 08:59 still owes last week", at(1, 8, 59), "digest:2026-W22"},
+		{"monday 09:00 rolls over", at(1, 9, 0), "digest:2026-W23"},
+		{"monday afternoon after downtime", at(1, 17, 0), "digest:2026-W23"},
+		{"thursday", at(4, 3, 0), "digest:2026-W23"},
+		{"sunday night", at(7, 23, 59), "digest:2026-W23"},
+		{"next monday 08:59", at(8, 8, 59), "digest:2026-W23"},
+		{"next monday 09:00", at(8, 9, 0), "digest:2026-W24"},
+		{"non-UTC zone", time.Date(2026, 6, 1, 4, 0, 0, 0, time.FixedZone("x", -5*3600)), "digest:2026-W23"},
 	}
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := isWeeklyDigestWindow(tc.ts); got != tc.want {
-				t.Errorf("isWeeklyDigestWindow(%v) = %v, want %v", tc.ts, got, tc.want)
+			key, start, end := digestPeriod(tc.ts)
+			if key != tc.want {
+				t.Errorf("digestPeriod(%v) key = %q, want %q", tc.ts, key, tc.want)
+			}
+			if start.Weekday() != time.Monday || end.Sub(start) != 7*24*time.Hour {
+				t.Errorf("period = %v..%v, want one ISO week", start, end)
+			}
+			if got := "digest:" + isoWeekKey(start); got != key {
+				t.Errorf("period start is in %q, key is %q", got, key)
 			}
 		})
-	}
-}
-
-// Pure-Go: the recompute period + ISO-week keys are deterministic + stable.
-func TestPeriodKeys(t *testing.T) {
-	t.Parallel()
-	ts := time.Date(2026, 6, 1, 11, 30, 0, 0, time.UTC) // Monday
-	// recompute period truncates to the 6h boundary measured from the zero
-	// time (00/06/12/18 UTC); 11:30 falls in the 06:00 bucket.
-	if got := recomputePeriodKey(ts); got != "20260601T0600Z" {
-		t.Errorf("recomputePeriodKey = %q, want 20260601T0600Z", got)
-	}
-	// Two instants in the SAME 6h window (07:00 and 09:00 both in the 06:00
-	// bucket) must bucket identically — the dedup-window property: a control
-	// stale across ticks within one window alerts once.
-	inWindowA := time.Date(2026, 6, 1, 7, 0, 0, 0, time.UTC)
-	inWindowB := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
-	if a, b := recomputePeriodKey(inWindowA), recomputePeriodKey(inWindowB); a != b {
-		t.Errorf("instants in the same 6h window must share a period key: %q vs %q", a, b)
-	}
-	// An instant in the NEXT window (13:00 in the 12:00 bucket) must differ.
-	if a, c := recomputePeriodKey(inWindowA), recomputePeriodKey(time.Date(2026, 6, 1, 13, 0, 0, 0, time.UTC)); a == c {
-		t.Errorf("instants in different 6h windows must differ: both %q", a)
-	}
-	if got := isoWeekKey(ts); got != "2026-W23" {
-		t.Errorf("isoWeekKey = %q, want 2026-W23", got)
-	}
-	start, end := isoWeekBounds(ts)
-	if start.Weekday() != time.Monday {
-		t.Errorf("isoWeekBounds start weekday = %v, want Monday", start.Weekday())
-	}
-	if end.Sub(start) != 7*24*time.Hour {
-		t.Errorf("isoWeek span = %v, want 168h", end.Sub(start))
 	}
 }
