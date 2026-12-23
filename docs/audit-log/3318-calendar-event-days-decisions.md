@@ -29,3 +29,10 @@ date, and the personnel security page shows it in `date` style. Placing it
 in the viewer's zone would contradict that page west of UTC. A checklist
 created through the API with an arbitrary time shows on its UTC day, as it
 does on that page.
+
+The API is not the only source of an arbitrary time (#3326). With the due
+date left empty in the form, or for an HR event without an end date,
+`defaultDueAt` (`internal/personnelsecurity/workflow.go`) stores now + 24
+hours. That checklist shows on the UTC day of that instant, which can be a
+day later than the viewer's (created Monday 18:00 in Denver in winter, it
+shows on Wednesday), while its status turns overdue at the exact time.

@@ -301,12 +301,13 @@ so these were off and turn on with the upgrade:
 | Deleting old exception idempotency keys         | hourly           |
 | Email, Slack and webhook digests, if configured | daily            |
 
-Stale-evidence alerts are not sent only once: each active user gets one in-app
-alert for each stale control every 6 hours for as long as it stays stale, and a
-control with no evidence counts as stale. A user can turn them off under
-Settings, Notifications, "Stale evidence". The weekly digest is sent only if one
-of the 6-hourly checks lands between 09:00 and 10:00 UTC on a Monday, so
-depending on when the server started it may never be sent.
+Each active user gets one in-app alert when a control's evidence goes stale, and
+no other for that control until it has been fresh again. On the first run they
+get one summary (that week's digest) of the controls already stale instead of an
+alert for each. A control that never had evidence, in any version, is counted in
+the digest and does not alert. The weekly digest goes out on the first check after Monday 09:00
+UTC, once per week. A user can turn both off under Settings, Notifications,
+"Stale evidence".
 
 Most jobs also run once as soon as the server starts. Expect the first start
 after the upgrade to expire every exception already past its end date, raise

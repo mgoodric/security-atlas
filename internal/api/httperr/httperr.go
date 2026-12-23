@@ -112,8 +112,31 @@ func writeStatus(w http.ResponseWriter, r *http.Request, status int, op string, 
 		id = uuid.NewString()
 	}
 
-	// Server-side log carries the full error text — this is the trace
-	// operators search when a user reports the request ID.
+	logCause(r, id, status, op, err)
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set(requestidmw.HeaderName, id)
+	w.WriteHeader(status)
+	body := map[string]string{
+		"error":      genericInternalMessage,
+		"request_id": id,
+	}
+	if code != "" {
+		body["code"] = code
+	}
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+// LogCause records the cause of a 5xx whose body the caller writes itself,
+// because its message says more than "internal error". The log line is the
+// one WriteStatus emits.
+func LogCause(r *http.Request, status int, op string, err error) {
+	logCause(r, requestidmw.RequestIDFromContext(r.Context()), status, op, err)
+}
+
+// logCause writes the server-side line. It carries the full error text: this
+// is the trace operators search when a user reports the request ID.
+func logCause(r *http.Request, id string, status int, op string, err error) {
 	method := ""
 	path := ""
 	if r != nil {
@@ -134,16 +157,4 @@ func writeStatus(w http.ResponseWriter, r *http.Request, status int, op string, 
 		slog.Int("status", status),
 		slog.String("error", errText),
 	)
-
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set(requestidmw.HeaderName, id)
-	w.WriteHeader(status)
-	body := map[string]string{
-		"error":      genericInternalMessage,
-		"request_id": id,
-	}
-	if code != "" {
-		body["code"] = code
-	}
-	_ = json.NewEncoder(w).Encode(body)
 }
