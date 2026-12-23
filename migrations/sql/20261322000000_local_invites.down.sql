@@ -1,8 +1,22 @@
--- Reverses 20261322000000_local_invites.sql (#3225). Audit rows carrying the
--- removed actions are deleted so the narrower CHECK can be restored.
-DELETE FROM me_audit_log WHERE action IN (
-    'local_invite_create', 'local_invite_reissue', 'local_invite_cancel',
-    'local_invite_accept', 'tenant_local_invites_update');
+-- Reverses 20261322000000_local_invites.sql (#3225).
+--
+-- Invite audit rows are audit evidence. They are not deleted here; archive
+-- and remove them deliberately first, or this refuses to apply.
+
+DO $$
+DECLARE
+    n BIGINT;
+BEGIN
+    SELECT count(*) INTO n FROM me_audit_log
+     WHERE action IN (
+        'local_invite_create', 'local_invite_reissue', 'local_invite_cancel',
+        'local_invite_accept', 'tenant_local_invites_update');
+    IF n > 0 THEN
+        RAISE EXCEPTION 'me_audit_log holds % local invite audit row(s); refusing to delete audit evidence', n
+            USING HINT = 'Archive and remove those rows deliberately before reversing 20261322000000.';
+    END IF;
+END
+$$;
 
 ALTER TABLE me_audit_log
     DROP CONSTRAINT IF EXISTS me_audit_log_action_check;

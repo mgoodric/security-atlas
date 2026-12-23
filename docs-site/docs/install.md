@@ -127,6 +127,9 @@ You do not need an identity provider to add a colleague or an auditor.
 4. They open the link, choose a password of 12 to 128 characters that is
    not their email address, and are signed in with that role.
 
+If your install has more than one tenant, give them the tenant ID too:
+they need it to sign in again after the first time.
+
 A link works once and expires after seven days. Pending invites are listed
 on the same page, where you can cancel one or reissue it; reissuing stops
 the old link. Inviting an email that already has an account is refused and

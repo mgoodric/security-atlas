@@ -114,6 +114,16 @@ test.describe("#3225 — invite a second person with a link", () => {
     try {
       const theirs = await invited.newPage();
       await theirs.goto(link);
+      // A refusal keeps the link usable on the same page.
+      await theirs.getByLabel("New password").fill(PASSWORD);
+      await theirs.getByLabel("Confirm password").fill(`${PASSWORD} typo`);
+      await theirs
+        .getByRole("button", { name: "Set password and sign in" })
+        .click();
+      await expect(
+        theirs.getByText("the passwords do not match"),
+      ).toBeVisible();
+
       await theirs.getByLabel("New password").fill(PASSWORD);
       await theirs.getByLabel("Confirm password").fill(PASSWORD);
       expectNoSeriousAxe(await seriousAxeViolations(theirs), "/login/invite");

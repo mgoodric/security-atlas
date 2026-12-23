@@ -56,7 +56,10 @@ export function InvitesCard() {
   const [role, setRole] = useState<Role>("viewer");
   const [sendEmail, setSendEmail] = useState(false);
   const [issued, setIssued] = useState<IssuedInvite | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copyNote, setCopyNote] = useState<"" | "copied" | "manual">("");
+  // Whether the shown link was also meant to be emailed, as of the request:
+  // the checkbox can change while the link is on screen.
+  const [emailAsked, setEmailAsked] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const { data, error: loadError } = useQuery({
@@ -71,7 +74,7 @@ export function InvitesCard() {
     onMutate: () => {
       setError(null);
       setIssued(null);
-      setCopied(false);
+      setCopyNote("");
     },
     onSuccess: (out) => setIssued(out),
     onError: (err: Error) => setError(err.message),
@@ -82,6 +85,7 @@ export function InvitesCard() {
   function create(e: React.FormEvent) {
     e.preventDefault();
     mutation.mutate(async () => {
+      setEmailAsked(sendEmail);
       const res = await send(BASE, "POST", {
         display_name: name,
         email,
@@ -193,7 +197,7 @@ export function InvitesCard() {
               Link for {issued.invite.email}. Copy it now: it is not shown
               again.
               {issued.email_sent ? " It was also emailed." : ""}
-              {sendEmail && !issued.email_sent
+              {emailAsked && !issued.email_sent
                 ? " The email could not be sent."
                 : ""}
             </p>
@@ -209,16 +213,22 @@ export function InvitesCard() {
                 type="button"
                 variant="secondary"
                 onClick={() => {
-                  // Unavailable over plain HTTP: the field selects on focus.
-                  navigator.clipboard?.writeText(link).then(
-                    () => setCopied(true),
-                    () => setCopied(false),
+                  // No clipboard API over plain HTTP: say so.
+                  if (!navigator.clipboard) return setCopyNote("manual");
+                  navigator.clipboard.writeText(link).then(
+                    () => setCopyNote("copied"),
+                    () => setCopyNote("manual"),
                   );
                 }}
               >
-                {copied ? "Copied" : "Copy link"}
+                {copyNote === "copied" ? "Copied" : "Copy link"}
               </Button>
             </div>
+            {copyNote === "manual" ? (
+              <p className="text-sm" role="status">
+                Select the link and copy it.
+              </p>
+            ) : null}
           </div>
         ) : null}
 
@@ -255,6 +265,7 @@ export function InvitesCard() {
                       disabled={!enabled || mutation.isPending}
                       onClick={() =>
                         mutation.mutate(async () => {
+                          setEmailAsked(sendEmail);
                           const res = await send(
                             `${BASE}/${i.id}/reissue`,
                             "POST",
