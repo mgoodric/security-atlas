@@ -26,8 +26,8 @@
 // approval rule (the submitter cannot approve unless the organisation
 // allows self-approval, and then it is flagged), the draft-only edit and
 // discard, and the publish block on a policy with no linked control.
-// The PDF link (`/v1/policies/{id}/pdf`) is a same-origin link the
-// reverse proxy routes to the platform's chromedp renderer.
+// The PDF link goes to the `/api/policies/{id}/pdf` route handler, not the
+// `/v1` rewrite, which Next cuts off after 30s (#3257).
 //
 // #2465 — a published policy on the caller's pending list (their role is
 // in its audience and they have not acknowledged this version within the
@@ -593,14 +593,14 @@ export default function PolicyDetailPage({
 
       {/* ============ PDF LINK ============ */}
       <div data-testid="policy-detail-pdf-link">
-        <Link
-          href={`/v1/policies/${encodeURIComponent(id)}/pdf`}
+        <a
+          href={`/api/policies/${encodeURIComponent(id)}/pdf`}
           className="text-sm text-primary hover:underline"
           target="_blank"
           rel="noopener noreferrer"
         >
           Download as PDF →
-        </Link>
+        </a>
       </div>
     </DetailHeader>
   );

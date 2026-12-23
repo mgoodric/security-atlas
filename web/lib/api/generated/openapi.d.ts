@@ -13301,6 +13301,17 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description The render timed out or the render queue is full. Retryable. */
+            503: {
+                headers: {
+                    /** @description Suggested retry delay in seconds. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Default response envelope. */
             default: {
                 headers: {
