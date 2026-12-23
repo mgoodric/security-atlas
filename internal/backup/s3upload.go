@@ -59,6 +59,9 @@ func (u *s3Upload) uploadPart() error {
 			Bucket:      aws.String(u.bucket),
 			Key:         aws.String(u.key),
 			ContentType: aws.String("application/sql"),
+			// Declared here and on each part, with the parts' checksums
+			// echoed at completion, as the SDK's own uploader does.
+			ChecksumAlgorithm: types.ChecksumAlgorithmCrc32,
 		})
 		if err != nil {
 			return fmt.Errorf("start multipart upload: %w", err)
@@ -70,17 +73,26 @@ func (u *s3Upload) uploadPart() error {
 	}
 	num := aws.Int32(int32(len(u.parts) + 1)) //nolint:gosec // bounded by s3MaxParts
 	out, err := u.client.UploadPart(u.ctx, &s3.UploadPartInput{
-		Bucket:        aws.String(u.bucket),
-		Key:           aws.String(u.key),
-		UploadId:      u.id,
-		PartNumber:    num,
-		Body:          bytes.NewReader(u.buf.Bytes()),
-		ContentLength: aws.Int64(int64(u.buf.Len())),
+		ChecksumAlgorithm: types.ChecksumAlgorithmCrc32,
+		Bucket:            aws.String(u.bucket),
+		Key:               aws.String(u.key),
+		UploadId:          u.id,
+		PartNumber:        num,
+		Body:              bytes.NewReader(u.buf.Bytes()),
+		ContentLength:     aws.Int64(int64(u.buf.Len())),
 	})
 	if err != nil {
 		return fmt.Errorf("upload part %d: %w", *num, err)
 	}
-	u.parts = append(u.parts, types.CompletedPart{ETag: out.ETag, PartNumber: num})
+	u.parts = append(u.parts, types.CompletedPart{
+		ETag:              out.ETag,
+		PartNumber:        num,
+		ChecksumCRC32:     out.ChecksumCRC32,
+		ChecksumCRC32C:    out.ChecksumCRC32C,
+		ChecksumCRC64NVME: out.ChecksumCRC64NVME,
+		ChecksumSHA1:      out.ChecksumSHA1,
+		ChecksumSHA256:    out.ChecksumSHA256,
+	})
 	u.buf.Reset()
 	return nil
 }

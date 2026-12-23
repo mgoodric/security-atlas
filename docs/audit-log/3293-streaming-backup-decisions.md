@@ -21,7 +21,8 @@ a normal end and publish a truncated artifact.
 `feature/s3/manager` is deprecated and `feature/s3/transfermanager` would be a
 new dependency. The upload is sequential with one 16 MiB part buffer, so the
 object appears only on `CompleteMultipartUpload`, which is sent only after a
-clean dump. 16 MiB x 10,000 parts caps an artifact at about 156 GiB.
+clean dump. It declares CRC32 and echoes each part's checksum at completion, as
+the SDK's uploader does. A failed sidecar write deletes the object. 16 MiB x 10,000 parts caps an artifact at about 156 GiB.
 
 **Confidence:** high. **Revisit:** if a dump approaches the cap.
 
@@ -92,5 +93,11 @@ separate containers. One run is a backup followed by the restore check.
 The "main" rows were seeded with 1 GiB. With 64 MiB seeded (71 MiB artifact)
 and no tight limit, main's heap grew 213 MiB (local) and 236 MiB (s3), which
 fails the test's 96 MiB bound.
+
+The local runs' cgroup peak reached the 256 MiB limit with no OOM kill; this is
+inferred to be reclaimable page cache from file I/O, given the heap figures. The
+s3 cgroup peak stayed under 90 MiB.
+
+S3 was exercised against MinIO only, not AWS.
 
 A backup written by main's code was verified and restored by this code.

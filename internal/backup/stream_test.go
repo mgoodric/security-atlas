@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
 
 func collect(r io.Reader) ([]string, error) {
@@ -159,13 +161,19 @@ func TestLocalPutRemovesOnlyStalePartials(t *testing.T) {
 // fakeS3 records the upload calls. Unused S3API methods panic.
 type fakeS3 struct {
 	S3API
-	calls    []string
-	uploaded bytes.Buffer
-	failPart bool
+	calls       []string
+	uploaded    bytes.Buffer
+	failPart    bool
+	failSidecar bool
+	partCount   int
+	completed   []types.CompletedPart
 }
 
 func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
 	f.calls = append(f.calls, "put "+*in.Key)
+	if f.failSidecar && strings.HasSuffix(*in.Key, sha256Suffix) {
+		return nil, errors.New("sidecar refused")
+	}
 	if !strings.HasSuffix(*in.Key, sha256Suffix) {
 		_, _ = io.Copy(&f.uploaded, in.Body)
 	}
@@ -183,12 +191,20 @@ func (f *fakeS3) UploadPart(_ context.Context, in *s3.UploadPartInput, _ ...func
 		return nil, errors.New("part refused")
 	}
 	_, _ = io.Copy(&f.uploaded, in.Body)
-	return &s3.UploadPartOutput{ETag: aws.String("e")}, nil
+	f.partCount++
+	n := strconv.Itoa(f.partCount)
+	return &s3.UploadPartOutput{ETag: aws.String("etag" + n), ChecksumCRC32: aws.String("crc" + n)}, nil
 }
 
-func (f *fakeS3) CompleteMultipartUpload(context.Context, *s3.CompleteMultipartUploadInput, ...func(*s3.Options)) (*s3.CompleteMultipartUploadOutput, error) {
+func (f *fakeS3) CompleteMultipartUpload(_ context.Context, in *s3.CompleteMultipartUploadInput, _ ...func(*s3.Options)) (*s3.CompleteMultipartUploadOutput, error) {
+	f.completed = in.MultipartUpload.Parts
 	f.calls = append(f.calls, "complete")
 	return &s3.CompleteMultipartUploadOutput{}, nil
+}
+
+func (f *fakeS3) DeleteObject(_ context.Context, in *s3.DeleteObjectInput, _ ...func(*s3.Options)) (*s3.DeleteObjectOutput, error) {
+	f.calls = append(f.calls, "delete "+*in.Key)
+	return &s3.DeleteObjectOutput{}, nil
 }
 
 func (f *fakeS3) AbortMultipartUpload(ctx context.Context, _ *s3.AbortMultipartUploadInput, _ ...func(*s3.Options)) (*s3.AbortMultipartUploadOutput, error) {
@@ -230,6 +246,28 @@ func TestS3Put(t *testing.T) {
 			if !tc.wantErr && (size != int64(fake.uploaded.Len()) || hash != HashBytes(fake.uploaded.Bytes())) {
 				t.Fatalf("size/hash do not match the uploaded bytes")
 			}
+			for i, p := range fake.completed {
+				n := strconv.Itoa(i + 1)
+				if *p.PartNumber != int32(i+1) || *p.ETag != "etag"+n || aws.ToString(p.ChecksumCRC32) != "crc"+n {
+					t.Fatalf("completed part %d = %d %s %s", i, *p.PartNumber, *p.ETag, aws.ToString(p.ChecksumCRC32))
+				}
+			}
 		})
+	}
+}
+
+func TestS3PutRemovesArtifactWhenSidecarFails(t *testing.T) {
+	t.Parallel()
+	fake := &fakeS3{failSidecar: true}
+	target, err := NewS3Target(fake, "b", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := target.Put(context.Background(), "a.sql", bytesOf([]byte("abc"))); err == nil {
+		t.Fatal("want an error")
+	}
+	want := "put a.sql,put a.sql.sha256,delete a.sql,delete a.sql.sha256"
+	if got := strings.Join(fake.calls, ","); got != want {
+		t.Fatalf("calls = %s, want %s", got, want)
 	}
 }

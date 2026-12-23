@@ -281,6 +281,11 @@ func (t *S3Target) Put(ctx context.Context, name string, write func(io.Writer) e
 		ContentLength: aws.Int64(int64(len(sidecar))),
 		ContentType:   aws.String("text/plain"),
 	}); err != nil {
+		// The run is recorded as failed, so do not leave the artifact behind.
+		// On its own context: a cancelled backup must still clean up.
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s3AbortTimeout)
+		defer cancel()
+		_ = t.Delete(dctx, name)
 		return 0, "", fmt.Errorf("backup: s3 put sidecar %s: %w", name, err)
 	}
 	return h.n, hash, nil
