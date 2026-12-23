@@ -47,8 +47,11 @@ kubectl -n security-atlas run pg --image=postgres:16-alpine \
 # 2. Install, overriding the placeholder credentials. The migration role
 #    on a fresh dedicated Postgres needs superuser-equivalent rights to
 #    create the atlas_* roles; for dev, point migrateUser at `postgres`.
+#    Drop image.tag=edge once the chart's appVersion is published; until then
+#    the default images do not exist and the install times out.
 helm install security-atlas ./deploy/helm \
   --namespace security-atlas \
+  --set image.tag=edge \
   --set postgres.host=pg \
   --set postgres.migrateUser=postgres \
   --set secrets.postgresMigratePassword=devpw \
@@ -133,9 +136,24 @@ The Secret must carry these keys:
 | `ATLAS_OIDC_CLIENT_SECRET`                    | atlas            | Only when `oidc.issuer` is set.                                                   |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | atlas            | S3 credentials. Omit if using IRSA / workload identity.                           |
 
-`BEARER_HASH_KEY` must be at least 32 bytes or the server does not start.
+`BEARER_HASH_KEY` must be at least 32 bytes or the server does not start. With
+the inline Secret and no `secrets.bearerHashKey`, the chart generates one and
+keeps it on upgrade. A tool that renders without reading the cluster (Argo CD,
+`helm template`) would generate a new one each time, and existing API keys
+would stop working: set the value, or use `secrets.existingSecret`.
+
+A failed install or upgrade leaves the migration Job's Secret, which holds the
+`atlas_migrate` connection string, and `helm uninstall` does not remove it:
+
+```sh
+kubectl -n security-atlas delete secret security-atlas-migrate
+```
 
 ## OAuth signing key
+
+Without `oauth.signingKey.existingSecret`, the chart looks for an autoscaler on
+atlas, so whoever installs or upgrades needs permission to `list`
+`horizontalpodautoscalers` (group `autoscaling`) in the namespace.
 
 atlas signs sign-in tokens and API tokens with an ECDSA P-256 key. Every
 replica must read the same one, or a token from one pod is refused by another.

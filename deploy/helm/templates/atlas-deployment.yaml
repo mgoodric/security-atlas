@@ -1,7 +1,7 @@
 {{/*
-atlas-deployment.yaml — the platform server (cmd/atlas). Stateless: all
-state is in Postgres / NATS / S3, so it scales horizontally via
-atlas.replicaCount. gRPC :50051 + HTTP :8080 (/health).
+atlas-deployment.yaml — the platform server (cmd/atlas). Its data is in
+Postgres / NATS / S3; the one file it keeps is the token signing key (below),
+which several replicas must share. gRPC :50051 + HTTP :8080 (/health).
 */}}
 {{- $fullname := include "security-atlas.fullname" . -}}
 {{- $imageTag := .Values.atlas.image.tag | default .Values.image.tag | default .Chart.AppVersion -}}
@@ -12,8 +12,11 @@ ATLAS_KEYSTORE_PATH, so every replica must read the same one. One replica keeps
 the key it generates on a PVC; several need the operator's Secret.
 */}}
 {{- $key := .Values.oauth.signingKey -}}
-{{- if and (include "security-atlas.severalReplicas" .) (not $key.existingSecret) }}
+{{- /* The autoscaler lookup is skipped with a Secret: it needs list permission. */}}
+{{- if not $key.existingSecret }}
+{{- if include "security-atlas.severalReplicas" . }}
 {{- fail "more than one atlas replica needs a shared OAuth signing key, or a token from one pod is refused by another. Create the Secret (deploy/helm/README.md \"OAuth signing key\") and set oauth.signingKey.existingSecret, or set atlas.replicaCount to 1 and remove any autoscaler that can go above 1." }}
+{{- end }}
 {{- end }}
 {{- $keyPVC := and (not $key.existingSecret) $key.persistence.enabled -}}
 apiVersion: apps/v1
@@ -56,7 +59,7 @@ spec:
       */}}
       securityContext:
         {{- if or .Values.oidc.secretKey.existingSecret $key.existingSecret $keyPVC }}
-        {{- include "security-atlas.fsGroupContext" (dict "context" . "gid" 65532) | nindent 8 }}
+        {{- include "security-atlas.fsGroupContext" (dict "context" . "gid" 65532 "user" .Values.atlas.securityContext) | nindent 8 }}
         {{- else }}
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
         {{- end }}

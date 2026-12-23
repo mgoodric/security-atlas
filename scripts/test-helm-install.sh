@@ -94,6 +94,16 @@ check "bootstrap user" "$(users "$b")" "70 "
 check "runAsNonRoot stays on every pod" "$(count "$(render)" 'runAsNonRoot: true')" 6
 check "securityContext can be cleared" "$(users "$(only web-deployment.yaml --set web.securityContext=null)")" ""
 
+key() { only secret.yaml "$@" | sed -n 's/^ *BEARER_HASH_KEY: "\(.*\)"/\1/p'; }
+one="$(key)"
+check "bearer key generated" "${#one}" 64
+check "bearer key differs between renders" "$([ "$one" != "$(key)" ] && echo yes)" yes
+check "bearer key set by the operator" "$(key --set secrets.bearerHashKey=0123456789abcdef0123456789abcdef)" \
+  0123456789abcdef0123456789abcdef
+for t in atlas:atlas-deployment nats:nats-statefulset minio:minio-deployment; do
+  check "${t%:*}: no fsGroup when the platform picks the user" \
+    "$(count "$(only "${t#*:}.yaml" --set "${t%:*}.securityContext=null")" 'fsGroup:')" 0
+done
 check "atlas fsGroup" "$(count "$(only atlas-deployment.yaml)" 'fsGroup: 65532')" 1
 check "nats fsGroup" "$(count "$(only nats-statefulset.yaml)" 'fsGroup: 1000')" 1
 check "minio fsGroup" "$(count "$(only minio-deployment.yaml)" 'fsGroup: 65532')" 1

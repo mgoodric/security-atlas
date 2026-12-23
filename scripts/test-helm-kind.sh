@@ -54,7 +54,8 @@ cleanup() {
   if [ "${KEEP:-}" = 1 ]; then
     echo "cluster $cluster kept: export KUBECONFIG=$KUBECONFIG"
   else
-    "$KIND" delete cluster --name "$cluster" >/dev/null 2>&1 || true
+    retry "$KIND" delete cluster --name "$cluster" >/dev/null ||
+      echo "cluster $cluster was not deleted" >&2
     rm -rf "$work"
   fi
   exit "$status"
@@ -71,16 +72,27 @@ expect() { # name got want
   echo "ok   $1: $2"
 }
 
+# Image pulls fail now and then (Docker Hub rate limits, registry errors).
+retry() {
+  local n
+  for n in 1 2; do
+    "$@" && return 0
+    echo "attempt $n failed, retrying: $1 $2"
+    sleep $((n * ${RETRY_DELAY:-15}))
+  done
+  "$@"
+}
+
 images=("$registry:$version" "$registry-web:$version" "$registry-bootstrap:$version")
 if [ "${SKIP_BUILD:-}" != 1 ]; then
   step "building the images"
-  docker build -q -f "$root/deploy/docker/atlas.Dockerfile" -t "${images[0]}" "$root"
-  docker build -q -f "$root/deploy/docker/web.Dockerfile" -t "${images[1]}" "$root"
-  docker build -q -f "$root/deploy/docker/bootstrap.Dockerfile" -t "${images[2]}" "$root"
+  retry docker build -q -f "$root/deploy/docker/atlas.Dockerfile" -t "${images[0]}" "$root"
+  retry docker build -q -f "$root/deploy/docker/web.Dockerfile" -t "${images[1]}" "$root"
+  retry docker build -q -f "$root/deploy/docker/bootstrap.Dockerfile" -t "${images[2]}" "$root"
 fi
 
 step "creating kind cluster $cluster"
-"$KIND" create cluster --name "$cluster" --wait 120s
+retry "$KIND" create cluster --name "$cluster" --wait 120s
 "$KIND" load docker-image --name "$cluster" "${images[@]}"
 
 step "starting Postgres (the chart bundles none)"
@@ -120,6 +132,10 @@ spec:
 YAML
 kubectl -n "$ns" rollout status deployment/postgres --timeout=180s
 
+# The generated BEARER_HASH_KEY, as a digest so that it is never printed.
+bearer_key() {
+  kubectl -n "$ns" get secret "$full-secrets" -o jsonpath='{.data.BEARER_HASH_KEY}' | cksum
+}
 sql() {
   kubectl -n "$ns" exec deployment/postgres -- \
     psql -U postgres -d security_atlas -tAc "$1"
@@ -183,6 +199,7 @@ expect "web redirects stay relative to the caller" \
   "$(curl -sS -o /dev/null -w '%{redirect_url}' "$url/dashboard" | cut -d/ -f1-3)" "$url"
 
 step "helm upgrade with a new migration"
+key_before="$(bearer_key)"
 mkdir "$work/next"
 echo 'CREATE TABLE kind_upgrade_probe (id int);' >"$work/next/99999999999999_kind_probe.sql"
 printf 'FROM %s\nCOPY 99999999999999_kind_probe.sql /repo/migrations/sql/\n' "${images[2]}" >"$work/next/Dockerfile"
@@ -197,6 +214,7 @@ expect "new migration recorded" \
   "$(sql "SELECT count(*) FROM schema_migrations WHERE filename = '99999999999999_kind_probe.sql'")" 1
 expect "new table exists" "$(sql "SELECT to_regclass('public.kind_upgrade_probe')")" kind_upgrade_probe
 forward atlas2 "deployment/$full-atlas" 8080
+expect "generated bearer key kept by the upgrade" "$(bearer_key)" "$key_before"
 expect "token from before the upgrade" "$(api_status "$url" "$token")" 200
 
 step "an autoscaler counts as several replicas"

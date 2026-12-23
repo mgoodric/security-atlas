@@ -178,16 +178,33 @@ passes this URL to atlas-cli as --issuer, so the two must be one string. */}}
 
 {{/*
 A pod securityContext with an fsGroup added, for a pod that mounts a volume its
-non-root user must write or read. Pass a dict with `context` and `gid`. An
-explicit podSecurityContext.fsGroup wins.
+non-root user must write or read. Pass a dict with `context`, `gid` and the
+container's securityContext as `user`. An explicit podSecurityContext.fsGroup
+wins. With no container securityContext the platform picks the user, so it must
+pick the group too (OpenShift refuses one outside the namespace's range).
 */}}
 {{- define "security-atlas.fsGroupContext" -}}
 {{- $sc := deepCopy .context.Values.podSecurityContext -}}
-{{- if not (hasKey $sc "fsGroup") -}}
+{{- if and .user (not (hasKey $sc "fsGroup")) -}}
 {{- $_ := set $sc "fsGroup" .gid -}}
 {{- $_ := set $sc "fsGroupChangePolicy" (get $sc "fsGroupChangePolicy" | default "OnRootMismatch") -}}
 {{- end -}}
 {{- toYaml $sc -}}
+{{- end -}}
+
+{{/*
+#3295: BEARER_HASH_KEY of the chart-rendered Secret. Without a value, the one
+already in the cluster is kept, else one is generated. `lookup` answers empty
+under `helm template` and --dry-run, so those render a new one each time.
+*/}}
+{{- define "security-atlas.bearerHashKey" -}}
+{{- $key := .Values.secrets.bearerHashKey -}}
+{{- if not $key -}}
+{{- $have := lookup "v1" "Secret" .Release.Namespace (include "security-atlas.secretName" .) -}}
+{{- $old := dig "data" "BEARER_HASH_KEY" "" $have | b64dec -}}
+{{- $key = ternary $old (randAlphaNum 64) (ge (len $old) 32) -}}
+{{- end -}}
+{{- $key -}}
 {{- end -}}
 
 {{/* DSNs of the chart-rendered Secrets (not used with secrets.existingSecret). */}}

@@ -30,7 +30,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       securityContext:
-        {{- include "security-atlas.fsGroupContext" (dict "context" . "gid" 1000) | nindent 8 }}
+        {{- include "security-atlas.fsGroupContext" (dict "context" . "gid" 1000 "user" .Values.nats.securityContext) | nindent 8 }}
       containers:
         - name: nats
           image: "{{ .Values.nats.image.repository }}:{{ .Values.nats.image.tag }}"
