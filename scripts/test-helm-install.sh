@@ -112,6 +112,16 @@ off="$(only secret.yaml --set secrets.bootstrapToken=none)"
 check "bootstrapToken=none renders an empty token" "$(count "$off" 'ATLAS_BOOTSTRAP_TOKEN: ""$')" 1
 check "bootstrapToken=none leaves the password" \
   "$(cred ATLAS_DEFAULT_USER_PASSWORD --set secrets.bootstrapToken=none | awk '{print length($0)}')" 32
+for v in None ' NONE '; do
+  check "bootstrapToken='$v' is none" \
+    "$(count "$(only secret.yaml --set-string "secrets.bootstrapToken=$v")" 'ATLAS_BOOTSTRAP_TOKEN: ""$')" 1
+done
+sum() { only atlas-deployment.yaml "$@" | sed -n 's/^ *checksum\/secret-values: //p'; }
+check "secret checksum is stable while values are generated" "$(sum)" "$(sum)"
+check "secret checksum present" "$([ -n "$(sum)" ] && echo yes)" yes
+check "secret checksum changes with none" \
+  "$([ "$(sum)" != "$(sum --set secrets.bootstrapToken=none)" ] && echo yes)" yes
+check "existingSecret: no secret checksum" "$(sum --set secrets.existingSecret=mine)" ""
 refused() { # values...
   local out
   if out="$(helm template atlas "$chart" "$@" 2>&1)"; then

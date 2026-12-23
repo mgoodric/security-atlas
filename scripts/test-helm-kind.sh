@@ -187,6 +187,11 @@ install_from=$SECONDS
 helm install "$release" "$chart" -n "$ns" --wait --timeout 10m
 echo "helm install took $((SECONDS - install_from))s"
 rollouts
+revision_of_atlas() {
+  kubectl -n "$ns" get deployment "$full-atlas" \
+    -o jsonpath='{.metadata.annotations.deployment\.kubernetes\.io/revision}'
+}
+expect "atlas started once on the fresh install" "$(revision_of_atlas)" 1
 
 expect "migrations applied" "$(sql 'SELECT count(*) FROM schema_migrations')" "$(migrations)"
 expect "control bundles uploaded" \
@@ -248,10 +253,36 @@ set_password "$password"
 expect "token from before the upgrade" "$(api_status "$url" "$token")" 200
 
 step "the bootstrap token can be turned off, and stays off"
-for set in secrets.bootstrapToken=none image.tag=kind-next; do
-  helm upgrade "$release" "$chart" -n "$ns" --wait --timeout 10m --set image.tag=kind-next --set "$set" >/dev/null
-  expect "bootstrap token length after --set $set" "$(secret_value ATLAS_BOOTSTRAP_TOKEN | wc -c | tr -d ' ')" 0
-done
+# API keys, the bootstrap token among them, are accepted over gRPC only.
+(cd "$root" && go build -o "$work/atlas-cli" ./cmd/atlas-cli)
+old_token="$(secret_value ATLAS_BOOTSTRAP_TOKEN)"
+# Asks the running server whether it accepts the token from before.
+old_token_answer() {
+  local out
+  if out="$(SECURITY_ATLAS_TOKEN="$old_token" "$work/atlas-cli" credentials list \
+    --endpoint "${url#http://}" --insecure 2>&1)"; then
+    echo accepted
+  elif grep -i 'unauthenticated' <<<"$out" >/dev/null; then
+    echo refused
+  else
+    echo "$out"
+  fi
+}
+upgrade() { # values...
+  helm upgrade "$release" "$chart" -n "$ns" --wait --timeout 10m --set image.tag=kind-next "$@" >/dev/null
+  rollouts >/dev/null
+}
+upgrade
+revision="$(revision_of_atlas)"
+upgrade
+expect "an upgrade with the same values does not restart atlas" "$(revision_of_atlas)" "$revision"
+forward grpc "service/$full-atlas" 50051
+expect "old bootstrap token before" "$(old_token_answer)" accepted
+upgrade --set secrets.bootstrapToken=none
+forward grpc2 "service/$full-atlas" 50051
+expect "old bootstrap token after none" "$(old_token_answer)" refused
+upgrade
+expect "bootstrap token length on a later upgrade" "$(secret_value ATLAS_BOOTSTRAP_TOKEN | wc -c | tr -d ' ')" 0
 
 step "an autoscaler counts as several replicas"
 kubectl -n "$ns" autoscale deployment "$full-atlas" --min=1 --max=2

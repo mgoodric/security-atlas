@@ -199,14 +199,15 @@ pick the group too (OpenShift refuses one outside the namespace's range).
 if it has `keepMin` characters; else one is generated. A published placeholder
 is refused, not replaced: a failed render changes nothing, while a replacement
 would rotate a token in use and leave the Secret disagreeing with the account.
-With `canDisable`, the value `none` renders an empty one, which the server
+With `canDisable`, the value `none` (any case, spaces ignored) renders an empty one, which the server
 reads as off, and an empty value in the cluster stays empty.
 `lookup` answers empty under `helm template` and --dry-run, so those render a
 new value each time.
 */}}
 {{- define "security-atlas.credential" -}}
 {{- $val := get .context.Values.secrets .name | toString -}}
-{{- if and .canDisable (eq $val "none") -}}
+{{- $none := and .canDisable (eq (lower (trim $val)) "none") -}}
+{{- if $none -}}
 {{- else if not $val -}}
 {{- $have := lookup "v1" "Secret" .context.Release.Namespace (include "security-atlas.secretName" .context) -}}
 {{- $old := dig "data" .key "" $have | b64dec -}}
@@ -218,7 +219,7 @@ new value each time.
 {{- if has $val (list "changeme" "changeme-changeme-changeme-changeme") -}}
 {{- fail (printf "secrets.%s is the published placeholder, in your values or in the release's Secret. Set it to a value of your own, or remove it from your values if the Secret does not hold it. This does not change the password of an account that already exists. See the chart README, \"Default credentials\"." .name) -}}
 {{- end -}}
-{{- if not (and .canDisable (eq $val "none")) -}}
+{{- if not $none -}}
 {{- $val -}}
 {{- end -}}
 {{- end -}}

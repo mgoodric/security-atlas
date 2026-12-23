@@ -9,7 +9,7 @@
 #     -f my-private-overrides.yaml
 #
 # It demonstrates the four production differences from the solo defaults:
-#   1. multiple replicas for the stateless tiers (atlas, web)
+#   1. multiple replicas for atlas and web
 #   2. EXTERNAL Postgres (the chart never bundles one — bring RDS / Aurora /
 #      CrunchyData / a managed DB)
 #   3. EXTERNAL S3 (minio.enabled: false) — real object storage
@@ -25,7 +25,7 @@ image:
   # appVersion.
   tag: ""
 
-# --- 1. Multiple replicas for the stateless tiers. ---
+# --- 1. Multiple replicas. atlas also needs the signing-key Secret below. ---
 atlas:
   replicaCount: 3
   # Behind TLS — Secure-flag the session cookies.

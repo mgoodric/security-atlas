@@ -139,6 +139,12 @@ The Secret must carry these keys:
 
 `BEARER_HASH_KEY` must be at least 32 bytes or the server does not start.
 
+In your own Secret (`secrets.existingSecret`), leave `ATLAS_BOOTSTRAP_TOKEN`
+empty to turn that token off; the word `none` there would be the token. atlas
+reads the Secret at boot, so after changing your Secret run
+`kubectl rollout restart deployment/security-atlas-atlas`. With the inline
+Secret, changing a `secrets.*` value restarts atlas by itself.
+
 ### Default credentials
 
 With the inline Secret, `bearerHashKey`, `bootstrapToken` and

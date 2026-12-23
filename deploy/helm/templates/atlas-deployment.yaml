@@ -47,6 +47,13 @@ spec:
       annotations:
         # Roll the Deployment when the config / secret content changes.
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- if not .Values.secrets.existingSecret }}
+        {{- /* A changed value restarts atlas, which reads the Secret only at
+        boot. Hashed from the values, not the rendered Secret: without a value
+        the Secret is random until it exists in the cluster, so hashing it
+        would restart atlas on the first upgrade. */}}
+        checksum/secret-values: {{ toJson (dict "secrets" .Values.secrets "postgres" .Values.postgres) | sha256sum }}
+        {{- end }}
     spec:
       serviceAccountName: {{ include "security-atlas.serviceAccountName" . }}
       {{- with .Values.imagePullSecrets }}
