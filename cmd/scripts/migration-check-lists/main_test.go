@@ -70,6 +70,7 @@ func wantClean(t *testing.T, problems []string) {
 // PR #3252 restated the list it started from, without the five invite
 // actions #3240 had added in the meantime.
 func TestStaleListDropsAnotherChangesValues(t *testing.T) {
+	t.Parallel()
 	stale := mig("3_stale", list(oldList+`, 'policy_discard'`), list(oldList+", "+invites))
 	wantProblem(t, mustRun(t, nil, base, inviteMigration, stale),
 		"3_stale.sql", "me_audit_log_action_check",
@@ -81,6 +82,7 @@ func TestStaleListDropsAnotherChangesValues(t *testing.T) {
 }
 
 func TestDownIsComparedWithTheStateBeforeItsUp(t *testing.T) {
+	t.Parallel()
 	up := list(oldList + ", " + invites + `, 'policy_discard'`)
 	// A down that returns to the list without the invite actions.
 	wantProblem(t, mustRun(t, nil, base, inviteMigration, mig("3_new", up, list(oldList))),
@@ -88,12 +90,14 @@ func TestDownIsComparedWithTheStateBeforeItsUp(t *testing.T) {
 }
 
 func TestDropThenReAddInALaterMigration(t *testing.T) {
+	t.Parallel()
 	drop := mig("3_drop", `ALTER TABLE me_audit_log DROP CONSTRAINT me_audit_log_action_check;`)
 	add := mig("4_add", list(oldList))
 	wantProblem(t, mustRun(t, nil, base, inviteMigration, drop, add), "4_add.sql")
 }
 
 func TestMarker(t *testing.T) {
+	t.Parallel()
 	removal := func(marker string) migration {
 		return mig("2_remove", marker+"\n"+list(`'profile.update'`))
 	}
@@ -114,6 +118,7 @@ func TestMarker(t *testing.T) {
 }
 
 func TestExceptions(t *testing.T) {
+	t.Parallel()
 	removal := mig("2_remove", list(`'profile.update'`))
 	ex, err := parseExceptions("# c\n2_remove.sql me_audit_log_action_check: 'metric_target_set'\n")
 	if err != nil {
@@ -136,6 +141,7 @@ func TestExceptions(t *testing.T) {
 // Postgres names an unnamed CHECK; a later migration redefines it by that
 // name.
 func TestAutoNamedChecks(t *testing.T) {
+	t.Parallel()
 	s := schema{}
 	_, _, err := s.apply(`
 CREATE TABLE IF NOT EXISTS public.t (
@@ -169,12 +175,14 @@ ALTER TABLE t ADD COLUMN IF NOT EXISTS mode TEXT CHECK (mode IN ('x'));`)
 }
 
 func TestRewritesThatKeepEveryValue(t *testing.T) {
+	t.Parallel()
 	wantClean(t, mustRun(t, nil,
 		mig("1", `CREATE TABLE t (s TEXT, n INT, CONSTRAINT c CHECK (s IN ('a', 'b') AND n IN (1, 2) AND s ~ '^x' AND length(s) < 9));`),
 		mig("2", `ALTER TABLE t ADD CONSTRAINT c CHECK ((s = 'a' OR s = 'b') AND n = ANY (ARRAY[1, 2]) AND s ~ '^y' AND length(s) < 10);`)))
 }
 
 func TestNegativeNumbers(t *testing.T) {
+	t.Parallel()
 	wantProblem(t, mustRun(t, nil,
 		mig("1", `CREATE TABLE t (n INT CONSTRAINT c CHECK (n IN (-1, 1)));`),
 		mig("2", `ALTER TABLE t DROP CONSTRAINT c, ADD CONSTRAINT c CHECK (n IN (1));`)),
@@ -182,6 +190,7 @@ func TestNegativeNumbers(t *testing.T) {
 }
 
 func TestDoBlocksCommentsAndStrings(t *testing.T) {
+	t.Parallel()
 	up := `-- this doesn't parse as SQL: ALTER TABLE t ADD CONSTRAINT c CHECK (s IN ('z'));
 /* nor /* does */ this: CHECK ( */
 CREATE POLICY p ON t FOR INSERT WITH CHECK (s = 'q');
@@ -195,23 +204,24 @@ BEGIN
 END
 $$;`
 	s := schema{}
-	defs, _, err := s.apply("CREATE TABLE t (s TEXT);\n" + up)
+	got, _, err := s.apply("CREATE TABLE t (s TEXT);\n" + up)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defs := got.defs
 	if len(defs) != 1 || !defs[0].def.List["it's"] || !defs[0].def.List["a"] {
 		t.Fatalf("defs = %+v", defs)
 	}
 }
 
 func TestUnreadableFormsAreErrors(t *testing.T) {
+	t.Parallel()
 	for name, sql := range map[string]string{
 		"dynamic":           `DO $$ BEGIN EXECUTE format('ALTER TABLE %I ADD CONSTRAINT c CHECK (s IN (%L))', 't', 'a'); END $$;`,
 		"dynamic body":      `DO $$ BEGIN EXECUTE $q$ALTER TABLE t ADD CHECK (s = 'a')$q$; END $$;`,
-		"rename table":      `ALTER TABLE t RENAME TO u;`,
 		"rename constraint": `ALTER TABLE t RENAME CONSTRAINT a TO b;`,
 		"domain":            `CREATE DOMAIN d AS TEXT CHECK (VALUE IN ('a'));`,
-		"like":              `CREATE TABLE u (LIKE t INCLUDING ALL);`,
+		"like unknown":      `CREATE TABLE u (LIKE t INCLUDING ALL);`,
 		"unterminated":      `SELECT 'a`,
 		"array string":      `CREATE TABLE u (s TEXT CHECK (s = ANY ('{a,b}'::text[])));`,
 	} {
@@ -275,4 +285,131 @@ func TestBaseRefMigrationTheTreeLacks(t *testing.T) {
 	if _, _, err := check(dir, exceptions, "no-such-ref"); err == nil {
 		t.Error("an unreadable base ref must be an error")
 	}
+}
+
+// A stale list already on main: a new migration restores the values, and the
+// merged files get exceptions lines.
+func TestRecoveryFromAStaleListOnMain(t *testing.T) {
+	t.Parallel()
+	all := oldList + ", " + invites
+	stale := mig("3_stale", list(oldList+`, 'policy_discard'`), list(oldList))
+	restore := mig("4_restore", list(all+`, 'policy_discard'`), list(oldList+`, 'policy_discard'`))
+	if p := mustRun(t, nil, base, inviteMigration, stale, restore); len(p) != 2 {
+		t.Fatalf("restoring alone must still report the stale up and down, got %v", p)
+	}
+	ex, err := parseExceptions("3_stale.sql me_audit_log_action_check: " + invites +
+		"\n3_stale.down.sql me_audit_log_action_check: " + invites)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantClean(t, mustRun(t, ex, base, inviteMigration, stale, restore))
+}
+
+const (
+	abTable  = `CREATE TABLE t (s TEXT, CONSTRAINT c CHECK (s IN ('a', 'b')));`
+	onlyA    = `ALTER TABLE t DROP CONSTRAINT c, ADD CONSTRAINT c CHECK (s IN ('a'));`
+	toU      = `ALTER TABLE t RENAME TO u;`
+	onUOnlyA = `ALTER TABLE u DROP CONSTRAINT c, ADD CONSTRAINT c CHECK (s IN ('a'));`
+)
+
+func TestRenameTableKeepsHistory(t *testing.T) {
+	t.Parallel()
+	create := mig("1", abTable)
+	wantClean(t, mustRun(t, nil, create, mig("2", toU, `ALTER TABLE u RENAME TO t;`)))
+	for name, ms := range map[string][]migration{
+		"stale later":      {create, mig("2", toU), mig("3", onUOnlyA)},
+		"stale same file":  {create, mig("2", toU+onUOnlyA)},
+		"stale before":     {create, mig("2", onlyA+toU)},
+		"dropped earlier":  {create, mig("2", `ALTER TABLE t DROP CONSTRAINT c;`), mig("3", toU), mig("4", `ALTER TABLE u ADD CONSTRAINT c CHECK (s IN ('a'));`)},
+		"stale after down": {create, mig("2", toU, `ALTER TABLE u RENAME TO t;`+onlyA)},
+		"swapped in, one file": {create, mig("2",
+			`CREATE TABLE t_new (s TEXT, CONSTRAINT c CHECK (s IN ('a'))); DROP TABLE t; ALTER TABLE t_new RENAME TO t;`)},
+		"swapped in, later file": {create,
+			mig("2", `CREATE TABLE t_new (s TEXT, CONSTRAINT c CHECK (s IN ('a')));`),
+			mig("3", `DROP TABLE t; ALTER TABLE t_new RENAME TO t;`)},
+		"new table under the old name": {create, mig("2", toU),
+			mig("3", `CREATE TABLE t (s TEXT, CONSTRAINT c CHECK (s IN ('a')));`)},
+		"other schema": {mig("1", `CREATE TABLE x.t (s TEXT, CONSTRAINT c CHECK (s IN ('a', 'b')));`),
+			mig("2", `ALTER TABLE x.t RENAME TO u;`),
+			mig("3", `ALTER TABLE x.u ADD CONSTRAINT c CHECK (s IN ('a'));`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			wantProblem(t, mustRun(t, nil, ms...), "without 'b'")
+		})
+	}
+}
+
+func TestCreateTableLike(t *testing.T) {
+	t.Parallel()
+	create := mig("1", abTable)
+	drop := `ALTER TABLE u DROP CONSTRAINT c, ADD CONSTRAINT c CHECK (s IN ('a'));`
+	for _, options := range []string{"INCLUDING ALL", "INCLUDING DEFAULTS INCLUDING CONSTRAINTS"} {
+		like := mig("2", `CREATE TABLE u (LIKE public.t `+options+`);`)
+		wantClean(t, mustRun(t, nil, create, like))
+		wantProblem(t, mustRun(t, nil, create, like, mig("3", drop)), "c on u", "without 'b'")
+	}
+	for _, options := range []string{"", "INCLUDING ALL EXCLUDING CONSTRAINTS"} {
+		like := mig("2", `CREATE TABLE u (LIKE t `+options+`, id INT);`)
+		wantClean(t, mustRun(t, nil, create, like, mig("3", `ALTER TABLE u ADD CONSTRAINT c CHECK (s IN ('a'));`)))
+	}
+	// Copied columns name a later unnamed CHECK as Postgres would.
+	s := schema{}
+	if _, _, err := s.apply(abTable + `CREATE TABLE u (LIKE t); ALTER TABLE u ADD CHECK (s <> '');`); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s["u"].checks["u_s_check"]; !ok {
+		t.Errorf("checks = %v, want u_s_check", s["u"].checks)
+	}
+}
+
+func TestPolicyStringIsNotACheck(t *testing.T) {
+	t.Parallel()
+	wantClean(t, mustRun(t, nil, mig("1", `DO $$ BEGIN
+    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY; CREATE POLICY p ON %I WITH  CHECK (true)', 't', 't');
+END $$;`)))
+	_, err := run([]migration{mig("1", `DO $$ BEGIN
+    EXECUTE 'CREATE POLICY p ON t WITH CHECK (true); CREATE TABLE u (s TEXT CHECK (s = 1))';
+END $$;`)}, nil)
+	if err == nil {
+		t.Error("a CHECK beside a policy in one string must still be an error")
+	}
+}
+
+func TestListsHiddenInStrings(t *testing.T) {
+	t.Parallel()
+	create := func(expr string) []migration {
+		return []migration{mig("1", `CREATE TABLE t (s TEXT CHECK (`+expr+`));`)}
+	}
+	for _, expr := range []string{
+		`s = ANY ('{a,b}'::text[])`,
+		`s = ANY (('{a,b}')::text[])`,
+		`s = ANY (string_to_array('a,b', ','))`,
+		`s <> ALL (CAST('{a,b}' AS text[]))`,
+		`s = ANY (ARRAY['a'] || '{b}')`,
+	} {
+		if _, err := run(create(expr), nil); err == nil || !strings.Contains(err.Error(), "written as a string") {
+			t.Errorf("%s: err = %v", expr, err)
+		}
+	}
+	wantClean(t, mustRun(t, nil, create(`s = ANY ((ARRAY['a'::character varying])::text[])`)...))
+}
+
+func TestNotValidIsCompared(t *testing.T) {
+	t.Parallel()
+	wantProblem(t, mustRun(t, nil, mig("1", abTable),
+		mig("2", `ALTER TABLE t DROP CONSTRAINT c; ALTER TABLE t ADD CONSTRAINT c CHECK (s IN ('a')) NOT VALID;`)),
+		"2.sql", "without 'b'")
+}
+
+func TestValueContainingAComma(t *testing.T) {
+	t.Parallel()
+	create := mig("1", `CREATE TABLE t (s TEXT, CONSTRAINT c CHECK (s IN ('a', 'b, c')));`)
+	wantProblem(t, mustRun(t, nil, create, mig("2", onlyA)), "without 'b, c' (")
+	wantClean(t, mustRun(t, nil, create, mig("2", "-- removes-check-values c: 'b, c'\n"+onlyA)))
+	ex, err := parseExceptions("2.sql c: 'b, c'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantClean(t, mustRun(t, ex, create, mig("2", onlyA)))
 }

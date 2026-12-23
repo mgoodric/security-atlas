@@ -35,7 +35,37 @@ constraint and exactly the values removed:
 -- removes-check-values me_audit_log_action_check: 'old_action'
 ```
 
+### A stale list is already on main
+
+Do not edit the merged migration.
+
+1. Add a new migration that restores the missing values, keeping what has been
+   added since.
+2. In the same PR, add a line for the merged file to
+   `cmd/scripts/migration-check-lists/exceptions.txt`:
+
+   ```text
+   <merged file>.sql <constraint>: 'a', 'b'
+   ```
+
+   If the merged `.down.sql` is reported too, give it its own line.
+
+### What the check compares
+
+Constraints are matched by table and constraint name. **A list re-added under a
+new constraint name is not compared with the old one**, so copy the newest list
+yourself.
+
+`ALTER TABLE ... RENAME TO` carries the table's history to the new name.
+`CREATE TABLE (LIKE ...)` copies columns, and with `INCLUDING CONSTRAINTS` or
+`INCLUDING ALL` the CHECKs; the source table must be one the migrations create.
+
 The check reads SQL without a database. Write constraint changes as plain
-`ALTER TABLE` / `CREATE TABLE` statements (a `DO` block is fine); SQL built
-from a string that would write a CHECK is refused, as are `RENAME TO` and
-`RENAME CONSTRAINT`.
+`ALTER TABLE` / `CREATE TABLE` statements (a `DO` block is fine). Refused:
+
+- SQL built from a string that would write a CHECK. A policy's `WITH CHECK (`
+  is not one, so a string that enables row-level security and creates a policy
+  is allowed.
+- `RENAME CONSTRAINT` and domain CHECKs.
+- A string inside `ANY (...)` or `ALL (...)` that is not an `ARRAY[...]`
+  element, such as `'{a,b}'::text[]` or `string_to_array('a,b', ',')`.
