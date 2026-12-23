@@ -48,8 +48,21 @@ per stale control every 6 hours. See "Upgrading a Helm install" in the install
 guide.
 
 {{ end -}}
-The in-process database backup is OFF on this chart: back up Postgres yourself
-(see the backup and restore guide).
+{{ $backup := include "security-atlas.backupFacts" . | fromYaml -}}
+{{ if $backup.disabled -}}
+The in-process database backup is OFF: back up Postgres yourself (see the backup
+and restore guide).
+{{- else -}}
+The in-process database backup is ON, because of what atlas.extraEnv sets. Give
+it a mounted volume or the s3 target (see the backup and restore guide).
+{{- end }}
+{{- if not $backup.version }}
+
+WARNING: the atlas image tag "{{ $backup.tag }}" is not a version, so the chart cannot
+check it. Images 1.18.0 to 2.1.0 ignore ATLAS_BACKUP_ENABLED and start backups
+inside the pod, and a node can keep an old copy of a floating tag. Set image.tag
+to a version newer than 2.1.0.
+{{- end }}
 
 If the only admin is locked out, reset the password from a machine that can
 reach Postgres:

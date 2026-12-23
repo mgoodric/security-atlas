@@ -289,9 +289,10 @@ lists what turns on. Before you upgrade:
 - **Use an atlas image newer than 2.1.0.** Images 1.18.0 to 2.1.0 ignore
   `ATLAS_BACKUP_ENABLED`, so with `DATABASE_URL` set they would start backing up
   into the pod. The chart refuses to render a version tag in that range (and
-  `1`), unless `atlas.extraEnv` sets `ATLAS_BACKUP_ENABLED=true` or
-  `DATABASE_URL`. Tags that are not versions, such as `latest`, and the floating
-  tag `2` are not checked.
+  `1` and `2`), unless `atlas.extraEnv` sets `ATLAS_BACKUP_ENABLED=true` or
+  `DATABASE_URL`. Tags that are not versions, such as `latest`, are not checked;
+  `NOTES.txt` warns about them. An empty `DATABASE_URL_APP` in `atlas.extraEnv`
+  is refused too.
 - **If you already set `DATABASE_URL` yourself** (in `atlas.extraEnv`, or as a
   key in your own Secret), backups are running today and this turns them off.
   To keep them, add `ATLAS_BACKUP_ENABLED=true` to `atlas.extraEnv`, and give

@@ -98,10 +98,10 @@ check "app DSN in extraEnv: DATABASE_URL kept" "$(entries "$out")" 1
 renders() {
   if render "$@" >/dev/null 2>&1; then echo yes; else echo no; fi
 }
-for tag in 1.18.0 v1.18.0 1.21.0 2.0.3 2.1.0 v2.1.0 2.1 1.18 1; do
+for tag in 1.18.0 v1.18.0 1.21.0 2.0.3 2.1.0 v2.1.0 2.1 1.18 1 2 v2; do
   check "image $tag refused" "$(renders --set-string "image.tag=$tag")" no
 done
-for tag in 1.5.0 1.17.9 2.1.1 2.2.0 v3.0.0 latest edge main-abc1234 2; do
+for tag in 1.5.0 1.17.9 2.1.1 2.2.0 v3.0.0 3 latest edge main-abc1234; do
   check "image $tag accepted" "$(renders --set-string "image.tag=$tag")" yes
 done
 check "atlas.image.tag refused too" "$(renders --set-string atlas.image.tag=2.1.0)" no
@@ -115,6 +115,40 @@ check "refused image, backups asked off" \
   "$(renders --set-string image.tag=2.1.0 --set 'atlas.extraEnv[0].name=ATLAS_BACKUP_ENABLED' --set-string 'atlas.extraEnv[0].value=false')" no
 check "refused image, own DATABASE_URL" \
   "$(renders --set-string image.tag=2.1.0 --set 'atlas.extraEnv[0].name=DATABASE_URL' --set 'atlas.extraEnv[0].value=postgres://own')" yes
+
+check "empty app DSN in extraEnv refused" \
+  "$(renders --set 'atlas.extraEnv[0].name=DATABASE_URL_APP' --set-string 'atlas.extraEnv[0].value=')" no
+check "app DSN in extraEnv from a Secret" \
+  "$(renders --set 'atlas.extraEnv[0].name=DATABASE_URL_APP' --set 'atlas.extraEnv[0].valueFrom.secretKeyRef.name=s' --set 'atlas.extraEnv[0].valueFrom.secretKeyRef.key=k')" yes
+
+# helm template skips NOTES.txt, and helm 3 wants a cluster even for a client
+# dry run, so render it as a value of a ConfigMap in a copy of the chart.
+copy="$(mktemp -d)"
+trap 'rm -rf "$copy"' EXIT
+cp -R "$chart/." "$copy/"
+cp "$chart/templates/NOTES.txt" "$copy/notes.tpl"
+cat >"$copy/templates/notes-test.yaml" <<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: notes-test
+data:
+  notes: |
+{{ tpl (.Files.Get "notes.tpl") . | indent 4 }}
+YAML
+notes() { helm template t "$copy" --show-only templates/notes-test.yaml "$@"; }
+says() { grep -c "$2" <<<"$1" || true; }
+on=(--set 'atlas.extraEnv[0].name=ATLAS_BACKUP_ENABLED' --set-string 'atlas.extraEnv[0].value=true')
+out="$(notes)"
+check "notes: backup off" "$(says "$out" 'backup is OFF')" 1
+check "notes: version tag, no warning" "$(says "$out" 'is not a version')" 0
+out="$(notes "${on[@]}")"
+check "notes: backup on" "$(says "$out" 'backup is ON')" 1
+check "notes: backup on, not also off" "$(says "$out" 'backup is OFF')" 0
+out="$(notes --set-string image.tag=2.1.0 --set 'atlas.extraEnv[0].name=DATABASE_URL' --set 'atlas.extraEnv[0].value=postgres://own')"
+check "notes: old image, own DSN: backup on" "$(says "$out" 'backup is ON')" 1
+out="$(notes --set-string image.tag=latest)"
+check "notes: floating tag warns" "$(says "$out" 'is not a version')" 1
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures assertion(s) failed"

@@ -64,24 +64,15 @@ spec:
           chart's.
           */}}
           {{- $extraEnvNames := list }}
-          {{- $backupsChosen := false }}
           {{- range .Values.atlas.extraEnv }}
           {{- $extraEnvNames = append $extraEnvNames .name }}
-          {{- if eq .name "DATABASE_URL" }}{{- $backupsChosen = true }}{{- end }}
-          {{- if and (eq .name "ATLAS_BACKUP_ENABLED") (has (toString .value) (list "1" "t" "T" "true" "TRUE" "True")) }}{{- $backupsChosen = true }}{{- end }}
+          {{- if and (eq .name "DATABASE_URL_APP") (not .valueFrom) (not .value) }}
+          {{- fail "atlas.extraEnv DATABASE_URL_APP is empty. Set it to the atlas_app connection string, or remove the entry to use the Secret's." }}
           {{- end }}
-          {{- /*
-          Images 1.18.0 to 2.1.0 have the in-process backup but not its switch,
-          so DATABASE_URL would start it. A tag that is not a version cannot be
-          judged and passes. "1" is the last 1.x release, which is in range.
-          */}}
-          {{- $version := $imageTag | toString | splitList "@" | first | trimPrefix "v" }}
-          {{- if regexMatch "^[0-9]+\\.[0-9]+$" $version }}{{- $version = printf "%s.0" $version }}{{- end }}
-          {{- if eq $version "1" }}{{- $version = "1.21.0" }}{{- end }}
-          {{- if and (not $backupsChosen) (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+$" $version) }}
-          {{- if semverCompare ">=1.18.0, <=2.1.0" $version }}
+          {{- end }}
+          {{- $backup := include "security-atlas.backupFacts" . | fromYaml }}
+          {{- if and $backup.inRange (not (or $backup.askedOn $backup.ownDSN)) }}
           {{- fail (printf "atlas image %v: images 1.18.0 to 2.1.0 ignore ATLAS_BACKUP_ENABLED and would start backups inside the pod. Use an image newer than 2.1.0 (image.tag), or set ATLAS_BACKUP_ENABLED=true in atlas.extraEnv to run backups on purpose." $imageTag) }}
-          {{- end }}
           {{- end }}
           {{- $setAppURL := not (has "DATABASE_URL_APP" $extraEnvNames) }}
           {{- $setDatabaseURL := not (has "DATABASE_URL" $extraEnvNames) }}
