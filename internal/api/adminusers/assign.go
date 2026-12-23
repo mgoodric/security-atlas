@@ -83,7 +83,6 @@ import (
 	"github.com/mgoodric/security-atlas/internal/audit/unifiedlog"
 	"github.com/mgoodric/security-atlas/internal/auth/jwtmw"
 	"github.com/mgoodric/security-atlas/internal/auth/localpassword"
-	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
 	"github.com/mgoodric/security-atlas/internal/auth/users"
 	"github.com/mgoodric/security-atlas/internal/authz"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
@@ -462,18 +461,6 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 		pool = h.authPool
 	}
 
-	// Within a tenant, RLS hides the person's other accounts, so read them on
-	// the auth pool before this transaction holds any lock. Without that
-	// pool no grant can have been seen elsewhere.
-	elsewhere := false
-	if !useAuthPool && h.authPool != nil {
-		var err error
-		elsewhere, err = superadmin.HasGrantAnyStatusOn(ctx, h.authPool, p.originUserID)
-		if err != nil {
-			return AssignResponse{}, err
-		}
-	}
-
 	tx, err := pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return AssignResponse{}, fmt.Errorf("begin tx: %w", err)
@@ -587,17 +574,7 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 					return AssignResponse{}, eerr
 				}
 				if ended {
-					// A grant on another of the person's accounts means
-					// nothing is missing.
-					if useAuthPool {
-						elsewhere, eerr = superadmin.HasGrantAnyStatusOn(ctx, tx, destUserID)
-						if eerr != nil {
-							return AssignResponse{}, eerr
-						}
-					}
-					if !elsewhere {
-						grantOutcome = grantNotRestored
-					}
+					grantOutcome = grantNotRestored
 				}
 			}
 		}

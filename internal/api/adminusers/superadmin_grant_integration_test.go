@@ -237,39 +237,44 @@ func TestRemoveMembership_CrossTenantEndsGrant_3288(t *testing.T) {
 	}
 }
 
-// The person still holds a grant on another account, so a re-add must not say
-// their grant did not come back.
-func TestAssign_NoNoticeWhileAnotherAccountHoldsAGrant_3288(t *testing.T) {
+// The outcome is about this account's grant, so a grant the person holds on
+// another account, usable or not, changes nothing.
+func TestAssign_NotRestoredWhateverAnotherAccountHolds_3288(t *testing.T) {
 	skipIfNoAdminPool(t)
-	isolateSuperAdmins(t)
-	tenant := seedTenant478(t, "test-3288-sib")
-	other := seedTenant478(t, "test-3288-sib-other")
-	admin := member3288(t, tenant, "admin")
-	subject := uuid.NewString()
-	target := seedUser478(t, tenant, "t-"+subject+"@example.com", "T", "urn:test", subject)
-	sib := seedUser478(t, other, "s-"+subject+"@example.com", "S", "urn:test", subject)
-	seedSuperAdmin(t, target)
-	seedSuperAdmin(t, sib)
-	h := newTenantAdminRouter478(t, tenant, admin)
-	// The cross-tenant path reads the grant on its own transaction.
-	root := member3288(t, other, "admin")
-	seedSuperAdmin(t, root)
+	for _, status := range []string{"active", "disabled"} {
+		t.Run(status, func(t *testing.T) {
+			isolateSuperAdmins(t)
+			tenant := seedTenant478(t, "test-3288-sib")
+			other := seedTenant478(t, "test-3288-sib-other")
+			admin := member3288(t, tenant, "admin")
+			subject := uuid.NewString()
+			target := seedUser478(t, tenant, "t-"+subject+"@example.com", "T", "urn:test", subject)
+			sib := seedUser478(t, other, "s-"+subject+"@example.com", "S", "urn:test", subject)
+			if _, err := adminPool.Exec(context.Background(),
+				`UPDATE users SET status = $2 WHERE id = $1`, sib, status); err != nil {
+				t.Fatalf("set status: %v", err)
+			}
+			seedSuperAdmin(t, target)
+			seedSuperAdmin(t, sib)
+			// So that removing target is not removing the last usable grant.
+			seedSuperAdmin(t, member3288(t, other, "admin"))
+			h := newTenantAdminRouter478(t, tenant, admin)
 
-	for name, readd := range map[string]http.Handler{
-		"within tenant": h,
-		"cross tenant":  newRouter478(t, other, root, true),
-	} {
-		rr := doJSON(t, h, http.MethodPost, "/v1/admin/users/revoke", revokeBody(target, tenant, true))
-		if rr.Code >= http.StatusMultipleChoices {
-			t.Fatalf("%s: remove = %d %s", name, rr.Code, rr.Body)
-		}
-		rr = doJSON(t, readd, http.MethodPost, "/v1/admin/users/assign", assignBody3288(target, tenant))
-		if rr.Code != http.StatusOK {
-			t.Fatalf("%s: restore = %d %s, want 200", name, rr.Code, rr.Body)
-		}
-		if got := grantOutcome3288(t, rr.Body.Bytes()); got != "" {
-			t.Errorf("%s: restore outcome = %q, want none", name, got)
-		}
+			rr := doJSON(t, h, http.MethodPost, "/v1/admin/users/revoke", revokeBody(target, tenant, true))
+			if rr.Code != http.StatusOK {
+				t.Fatalf("remove = %d %s, want 200", rr.Code, rr.Body)
+			}
+			rr = doJSON(t, h, http.MethodPost, "/v1/admin/users/assign", assignBody3288(target, tenant))
+			if rr.Code != http.StatusOK {
+				t.Fatalf("restore = %d %s, want 200", rr.Code, rr.Body)
+			}
+			if got := grantOutcome3288(t, rr.Body.Bytes()); got != "not_restored" {
+				t.Errorf("restore outcome = %q, want not_restored", got)
+			}
+			if me, _ := auditOutcome3288(t, tenant, target, "user_tenant_assign", "not_restored"); me != 1 {
+				t.Errorf("audit rows saying not_restored = %d, want 1", me)
+			}
+		})
 	}
 }
 

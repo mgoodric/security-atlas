@@ -31,7 +31,8 @@ grant, when the grant is on that account. A tenant admin can do this.
 Grant it again from this page if it is still needed.
 
 Ending the grant makes this an ordinary account,
-so a tenant admin can then issue a reset link for it, as for any local member.
+so a tenant admin can then issue a reset link for it, as for any local member,
+unless another of their accounts still holds one.
 Before granting super admin again, have the person change their password.
 
 ## Who can do this
