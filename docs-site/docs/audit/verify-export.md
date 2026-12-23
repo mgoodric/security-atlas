@@ -58,88 +58,50 @@ binary against a public key the operator publishes.
   This is the key you trust; see [Trusting the key](#trusting-the-key)
   below. Do **not** trust a key that arrives only inside the bundle.
 
-### Step 1 — check the members, then recompute the bundle digest
+### Get the script
 
-The digest is built from the names and hashes `manifest.json` states, so
-check both first. Run this in the bundle directory and stop unless it
-prints four lines ending `.json: OK` followed by `members: OK`:
-
-```bash
-# Exactly the four documents, once each, each with a plain 64-hex hash,
-# and each file matching it. Any failure ends in STOP and a non-zero status.
-jq -e '([.members[].filename] | sort) ==
-         ["assessment-plan.json","assessment-results.json","poam.json","ssp.json"]
-       and all(.members[].sha256; length == 64 and (test("[^0-9a-f]") | not))' \
-    manifest.json > /dev/null \
-  && jq -r '.members[] | "\(.sha256)  \(.filename)"' manifest.json \
-     | tr -d '\r' | sha256sum --strict -c - \
-  && echo "members: OK" \
-  || { echo "members: STOP, do not trust this bundle"; false; }
-```
-
-The signature is over a **deterministic digest** of the bundle: the
-sha256 over the sorted `filename:memberhash` lines of every member listed
-in `manifest.json`, plus one `freeze_revision:<n>:<revision_hash>` line
-when the manifest carries `freeze_revision`. Every bundle exported since
-freeze revisions were added (#1742) carries it: `1` for the original
-freeze, higher when a historical import amended the frozen period. That
-line binds the bundle to the exact frozen population it was drawn from.
-Recompute the digest with stock tools and confirm it matches the digest
-the manifest records:
+Save [`verify-export.sh`](verify-export.sh) from this page. Do not use a
+copy that arrived with the bundle. It needs `bash`, `jq`, `sha256sum` and
+`cosign`, and none of security-atlas. The whole script:
 
 ```bash
-# Rebuild the signed digest from the manifest's member list, plus the
-# freeze-revision line when the manifest has one.
-jq -r '(.members[] | "\(.filename):\(.sha256)"),
-       (select(.freeze_revision) | "freeze_revision:\(.freeze_revision):\(.revision_hash)")' \
-    manifest.json \
-  | LC_ALL=C sort \
-  | tr -d '\r' > lines.txt
-# Append the trailing newline each line is hashed with, then sha256 it.
-recomputed=$(sha256sum lines.txt | cut -d' ' -f1)
-
-echo "recomputed: $recomputed"
-echo "manifest:   $(jq -r .signature.digest manifest.json)"
-[ "$recomputed" = "$(jq -r .signature.digest manifest.json | tr -d '\r')" ] \
-  && echo "digest: OK" \
-  || { echo "digest: STOP, do not trust this bundle"; false; }
+--8<-- "audit/verify-export.sh"
 ```
 
-Stop unless it prints `digest: OK`: the two values **must** match. The signature binds each member's filename
-and hash, and the revision number and its hash. These envelope fields are
-**not signed**, so they can be edited without verification failing:
-`schema_version`, `audit_period_id`, `frozen_at`, `oscal_version`,
-`generated_at`, `requested_by`, `amended_by_import`, `amend_reason`, and
-each member's `model_type` and `size_bytes`. Treat them as labels and
-confirm any you rely on with the operator.
+### Run it
 
-The recorded `sha256` of each member is not signed itself. `atlas oscal
-verify` recomputes every hash from the content and ignores the recorded
-value, so an edit to that value alone still verifies; the check above is
-what ties this recipe to the files.
-
-### Step 2 — verify the signature over that digest
-
-Extract the signature from the manifest, write the **raw digest bytes** to
-a file, and run `cosign verify-blob`:
+Run it with `bash`, naming the bundle directory and the operator's public
+key (a `.pub` file or a KMS reference):
 
 ```bash
-# The signature, written to a file (cosign --signature takes a path).
-jq -r .signature.signature manifest.json > bundle.sig
-# The blob cosign verifies is the RAW bytes of the digest you recomputed in
-# Step 1 (from lines.txt), not the one the manifest states.
-sha256sum lines.txt | cut -d' ' -f1 | xxd -r -p > bundle.digest
-
-cosign verify-blob \
-  --key atlas-oscal.pub \
-  --signature bundle.sig \
-  --insecure-ignore-tlog=true \
-  bundle.digest
+bash verify-export.sh ./bundle-directory atlas-oscal.pub
 ```
 
-A successful run prints `Verified OK`. A tampered bundle fails: either the
-recomputed digest in Step 1 no longer matches the manifest, or
-`cosign verify-blob` rejects the signature with a non-zero exit.
+The bundle is verified only if the last line starts with `OK:` and the exit
+status is 0. Anything else ends in `STOP, do not trust this bundle`.
+
+The script hashes the four documents itself, builds the signed digest from
+those hashes plus the freeze revision in `manifest.json`, and asks `cosign`
+to check the signature over that digest. It writes nothing into the bundle.
+
+### What is signed
+
+The signature is over the sha256 of the sorted `filename:sha256` lines of
+the four documents, plus one `freeze_revision:<n>:<revision_hash>` line.
+Every bundle exported since freeze revisions were added (#1742) has that
+line: `1` for the original freeze, higher when a historical import amended
+the frozen period. It binds the bundle to the frozen population it was
+drawn from.
+
+These envelope fields are **not signed**, so they can be edited without
+verification failing: `schema_version`, `audit_period_id`, `frozen_at`,
+`oscal_version`, `generated_at`, `requested_by`, `amended_by_import`,
+`amend_reason`, and each member's `model_type`, `size_bytes` and `sha256`.
+Treat them as labels and confirm any you rely on with the operator.
+(`atlas oscal verify` recomputes each `sha256` and ignores the recorded one;
+the script also refuses one that does not match its file.) Files in the
+bundle directory other than the four documents and `manifest.json` are not
+covered at all.
 
 !!! info "Why `--insecure-ignore-tlog=true`?"
 
@@ -212,7 +174,7 @@ differently-capitalised key, and a bundle that does not hold exactly
 | Property                                       | Covered?                                        |
 | ---------------------------------------------- | ----------------------------------------------- |
 | No member file altered since signing           | Yes — the digest is over every member's hash    |
-| Envelope labels (period id, dates, requester)  | No — see the unsigned fields in §2, Step 1      |
+| Envelope labels (period id, dates, requester)  | No — see [What is signed](#what-is-signed)      |
 | Signed by the holder of the operator's key     | Yes — the signature validates against that key  |
 | The key is genuinely the operator's            | Only if you obtained it out-of-band (see below) |
 | An independent timestamp / non-repudiation log | No — these modes do not use a transparency log  |

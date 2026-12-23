@@ -29,8 +29,8 @@ assembles a bundle (`ssp.json`, `assessment-plan.json`,
   another freeze revision, so a post-export tamper is detected on
   verification. Envelope labels (`audit_period_id`, `frozen_at`,
   `generated_at`, `requested_by`, `amend_reason` and others) are not
-  signed. The full list and the stock-tools recipe are in
-  `docs-site/docs/audit/verify-export.md` (Step 1).
+  signed. The full list and the stock-tools script are in
+  `docs-site/docs/audit/verify-export.md`.
 - The signature is recorded in `manifest.json` under `signature`, which
   now carries a **`mode`** field (`embedded-ed25519` or `cosign-kms`) so
   a verifier knows which validation path to run.
@@ -171,18 +171,10 @@ atlas oscal verify <bundle-dir>
 ### `cosign-kms` bundles — stock cosign
 
 This is the value Phase 1 delivers: an auditor verifies with **stock
-cosign**, no atlas-specific tooling. Recompute the bundle digest (sorted
-`filename:memberhash` lines plus the `freeze_revision:<n>:<revision_hash>`
-line when present, sha256; see `docs-site/docs/audit/verify-export.md`
-Step 1) — or use `atlas oscal verify` — then:
-
-```bash
-cosign verify-blob \
-  --key "awskms:///alias/atlas-oscal" \   # the manifest's signature.key_ref
-  --signature <signature-from-manifest> \
-  --insecure-ignore-tlog=true \           # no Rekor entry by design (Phase 1)
-  <digest-blob>
-```
+cosign**, no atlas-specific tooling. Point them at
+`docs-site/docs/audit/verify-export.md`, which carries the script
+(`verify-export.sh`), or use `atlas oscal verify`. Give them your public key
+(`cosign public-key --key <kms-ref>`) separately from the bundle.
 
 The operator can also publish the KMS public key (`cosign public-key
 --key <kms-ref> > atlas-oscal.pub`) so verifiers use a plain key file.

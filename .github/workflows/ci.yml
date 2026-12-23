@@ -188,6 +188,9 @@ jobs:
               # #2394 — the spec web/lib/api/generated/openapi.d.ts is
               # generated from.
               - 'docs/openapi.yaml'
+              # #3213 — the auditor's script and its page, run and read by
+              # the internal/oscal unit tests.
+              - 'docs-site/docs/audit/**'
               # #2676 — stock control bundles and the framework crosswalk.
               # Go-embedded data read by Go · lint (lint-soc2-coverage), the
               # internal/control + scfimport unit tests and the self-host leg.

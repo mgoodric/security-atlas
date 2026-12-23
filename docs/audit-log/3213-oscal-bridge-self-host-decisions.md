@@ -43,6 +43,15 @@ member set other than the four documents. What is signed is unchanged, so
 bundles signed before this still verify. A verifier will refuse a manifest
 key added by a newer release; adding one means updating the verifier with it.
 
+## D6. Stock-tools verification is a script, not pasted blocks
+
+Three reviews each found a way for a pasted recipe to pass an altered bundle
+(skipped check lines, a digest read from the manifest, a working file shipped
+in the bundle, zsh comment parsing). `docs-site/docs/audit/verify-export.sh`
+replaces it: it hashes the files itself, works outside the bundle, and fails
+unless it reaches its last line. The page includes the same file, and
+`internal/oscal` tests run it. It covers `cosign-kms` only, as the recipe did.
+
 ## Not done
 
 The Helm chart does not ship the bridge; the ticket covers the compose bundles.
