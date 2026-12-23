@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"testing"
 
 	"github.com/google/uuid"
@@ -108,7 +107,7 @@ func TestBackupCutShortPublishesNothing(t *testing.T) {
 				t.Fatalf("BackupOnce published a cut-short dump: %+v", res)
 			}
 			assertLatestRun(t, pool, "backup", "failed")
-			if left, _ := os.ReadDir(dir); len(left) != 0 {
+			if left := leftovers(dir); len(left) != 0 {
 				t.Fatalf("cut-short dump left files behind: %v", left)
 			}
 		})

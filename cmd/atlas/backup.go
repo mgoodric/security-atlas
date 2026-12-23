@@ -34,6 +34,7 @@ func startBackups(ctx context.Context, run *runGroup, logger *slog.Logger, migra
 	}
 	backuper := backup.NewBackuper(bkPool, target, bcfg, logger)
 	verifier := backup.NewVerifier(bkPool, target, migratorURL, bcfg.MaintenanceDB, logger)
+	verifier.SetBackupLimit(bcfg.MaxDuration)
 	// D9 / AC-6: on a failure, raise an in-app notification that
 	// composes with the slice-445 email channel. Targets the
 	// configured alert tenant + recipient (defaults to the
@@ -59,6 +60,9 @@ func startBackups(ctx context.Context, run *runGroup, logger *slog.Logger, migra
 	}()
 	go func() {
 		defer bkWG.Done()
+		if !backuper.AwaitFirstSweep(ctx) {
+			return
+		}
 		fmt.Fprintf(os.Stderr, "atlas: restore-verification scheduler ticking every %s\n",
 			bcfg.VerifyInterval.String())
 		verifier.RunVerify(ctx, bcfg.VerifyInterval)

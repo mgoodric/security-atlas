@@ -16,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 )
 
 func collect(r io.Reader) ([]string, error) {
@@ -161,6 +162,11 @@ func TestLocalPutRemovesOnlyStalePartials(t *testing.T) {
 // fakeS3 records the upload calls. Unused S3API methods panic.
 type fakeS3 struct {
 	S3API
+	listErr     error
+	readable    bool
+	condErr     error
+	listed      []string
+	getErr      error
 	calls       []string
 	uploaded    bytes.Buffer
 	failPart    bool
@@ -172,6 +178,10 @@ type fakeS3 struct {
 }
 
 func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
+	if aws.ToString(in.IfNoneMatch) == "*" {
+		f.calls = append(f.calls, "put-if-absent "+*in.Key)
+		return &s3.PutObjectOutput{}, f.condErr
+	}
 	f.calls = append(f.calls, "put "+*in.Key)
 	if f.failSidecar && strings.HasSuffix(*in.Key, sha256Suffix) {
 		return nil, errors.New("sidecar refused")
@@ -326,4 +336,79 @@ func TestLocalPutLeavesNoSidecarWhenItsWriteFails(t *testing.T) {
 	if left, _ := os.ReadDir(target.dir); len(left) != 0 {
 		t.Fatalf("failed Put left files behind: %v", left)
 	}
+}
+
+// A marker is written only when the target says there is none, or when the
+// write itself can only succeed if there is none. Replacing it would orphan
+// every backup recorded under the old one.
+func TestS3LocationWritesTheMarkerOnlyWhenMissing(t *testing.T) {
+	t.Parallel()
+	const key = "p/.atlas-backup-location"
+	code := func(c string) error { return &smithy.GenericAPIError{Code: c} }
+	denied := code("AccessDenied")
+	get, put, cput, list := "get "+key, "put "+key, "put-if-absent "+key, "list p/"
+	cases := map[string]struct {
+		getErr, condErr, listErr error
+		listed                   []string
+		readable                 bool
+		want                     []string
+		fails                    bool
+	}{
+		"missing": {getErr: &types.NoSuchKey{}, want: []string{get, put}},
+		// A transient error is not evidence, and "404" must not read as
+		// not found.
+		"other error": {getErr: errors.New("reset, request id 404"), want: []string{get}, fails: true},
+		// Without s3:ListBucket a missing key reads as refused.
+		"refused, absent": {getErr: denied, readable: true, want: []string{get, cput, get}},
+		// The SDK retried a write whose answer was lost, and the retry is
+		// refused by what the first one wrote.
+		"refused, own write retried": {getErr: denied, condErr: code("PreconditionFailed"), readable: true, want: []string{get, cput, get}},
+		// A store that ignores the condition, and an identity that cannot
+		// read: without the read back, every run would write a new marker.
+		"refused, unreadable":         {getErr: denied, want: []string{get, cput, get}, fails: true},
+		"refused, present":            {getErr: denied, condErr: code("PreconditionFailed"), want: []string{get, cput, get}, fails: true},
+		"no conditional put, absent":  {getErr: denied, condErr: code("NotImplemented"), listed: []string{"p/a.sql"}, readable: true, want: []string{get, cput, list, put, get}},
+		"no conditional put, present": {getErr: denied, condErr: code("NotImplemented"), listed: []string{key}, want: []string{get, cput, list}, fails: true},
+		"no conditional put or list":  {getErr: denied, condErr: code("NotImplemented"), listErr: denied, want: []string{get, cput, list}, fails: true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeS3{getErr: tc.getErr, condErr: tc.condErr, listErr: tc.listErr, listed: tc.listed, readable: tc.readable}
+			target, err := NewS3Target(fake, "b", "p")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = target.Location(context.Background())
+			if (err != nil) != tc.fails {
+				t.Fatalf("err = %v", err)
+			}
+			if got, want := strings.Join(fake.calls, ","), strings.Join(tc.want, ","); got != want {
+				t.Fatalf("calls = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+// GetObject fails with getErr until something has been written, if what is
+// written can be read.
+func (f *fakeS3) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+	wrote := len(f.calls) > 0 && strings.HasPrefix(f.calls[len(f.calls)-1], "put")
+	f.calls = append(f.calls, "get "+*in.Key)
+	if f.readable && wrote {
+		return &s3.GetObjectOutput{Body: io.NopCloser(strings.NewReader("stored-id\n"))}, nil
+	}
+	return nil, f.getErr
+}
+
+func (f *fakeS3) ListObjectsV2(_ context.Context, in *s3.ListObjectsV2Input, _ ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {
+	f.calls = append(f.calls, "list "+*in.Prefix)
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	out := &s3.ListObjectsV2Output{}
+	for _, key := range f.listed {
+		out.Contents = append(out.Contents, types.Object{Key: aws.String(key)})
+	}
+	return out, nil
 }
