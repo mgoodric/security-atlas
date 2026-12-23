@@ -65,7 +65,7 @@ export default defineConfig({
     {
       name: "chromium",
       use: { ...devices["Desktop Chrome"] },
-      testIgnore: /timezone-denver-.*\.spec\.ts/,
+      testIgnore: /timezone-(denver|tokyo)-.*\.spec\.ts/,
     },
     // #2365 — every other spec is pinned to UTC, where a calendar day
     // formatted in local time reads the same as one formatted in UTC. This
@@ -75,6 +75,13 @@ export default defineConfig({
       name: "chromium-denver",
       use: { ...devices["Desktop Chrome"], timezoneId: "America/Denver" },
       testMatch: /timezone-denver-.*\.spec\.ts/,
+    },
+    // #3318 — east of UTC, where the opposite slip (a calendar day moving
+    // forward) shows.
+    {
+      name: "chromium-tokyo",
+      use: { ...devices["Desktop Chrome"], timezoneId: "Asia/Tokyo" },
+      testMatch: /timezone-tokyo-.*\.spec\.ts/,
     },
   ],
 

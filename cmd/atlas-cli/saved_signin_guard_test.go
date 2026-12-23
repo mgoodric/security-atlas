@@ -56,8 +56,12 @@ func TestSavedSignInRefusesCrossOriginRedirect(t *testing.T) {
 			saveSignIn(t, issuer.URL, time.Now().Add(time.Hour))
 
 			_, err := runCLI(everyHTTPClient(t, issuer.URL)[name]...)
-			if err == nil || !strings.Contains(err.Error(), "saved sign-in") || !strings.Contains(err.Error(), "login --issuer "+other.URL) {
-				t.Fatalf("err = %v, want the saved sign-in redirect refusal", err)
+			if err == nil || !strings.Contains(err.Error(), "saved sign-in") || !strings.Contains(err.Error(), other.URL) {
+				t.Fatalf("err = %v, want the saved sign-in redirect refusal naming the target", err)
+			}
+			// The server chose that address: no sign-in there is suggested.
+			if strings.Contains(err.Error(), "login --issuer") {
+				t.Fatalf("err = %v, want no sign-in hint", err)
 			}
 			if g := got(); len(g) != 0 {
 				t.Fatalf("the redirect target saw %q; want no request", g)
@@ -172,7 +176,7 @@ func TestLoginSaysWhoOnStderr(t *testing.T) {
 
 func TestSignInIdentityOfAnOpaqueToken(t *testing.T) {
 	for _, token := range []string{"", "opaque", "a.!!.c", testJWT(`[1]`), testJWT(`{}`)} {
-		if got := signInIdentity(token, "https://a"); got != `user "unknown", tenant "unknown", issuer https://a` {
+		if got := signInIdentity(token, "https://a"); got != `user "unknown", tenant "unknown", issuer https://a:443` {
 			t.Errorf("signInIdentity(%q) = %q", token, got)
 		}
 	}
