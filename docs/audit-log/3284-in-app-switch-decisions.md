@@ -17,8 +17,12 @@ A hidden row can never be marked read, so a channel counts it once: only if it
 is newer than that channel's last `sent` claim in `email_delivery_log` or
 `channel_delivery_log` (`notify.RepeatsHidden`). No new table.
 
-- The mark is the claim's `created_at`, not `sent_at`. It is taken before the
-  rows are read, so a row written during the send counts next time.
+- The mark is the claim's `created_at`, not `sent_at`. The claim is inserted
+  after the rows are read, but `created_at` defaults to `now()`, the digest
+  transaction's start, so a row written during the send counts next time.
+- A row committed between that start and the read is counted now and is also
+  newer than the mark, so it counts again the next day: a rare repeat, never a
+  loss.
 - Pending and failed claims do not count, so a failed send is tried again.
 - With no sent claim, every unread hidden row counts.
 - A producer whose transaction began before the digest's and committed after

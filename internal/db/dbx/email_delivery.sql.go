@@ -106,10 +106,11 @@ type LastSentEmailDigestAtParams struct {
 	RecipientUserID string      `json:"recipient_user_id"`
 }
 
-// #3284: when this recipient's last digest that was sent read their rows.
-// created_at is the claim's, taken before the read, not sent_at: a row
-// written while the digest was being sent is newer than it. Pending and
-// failed claims do not count, so their rows are tried again.
+// #3284: when this recipient's last sent digest began. created_at is the
+// claim's, which defaults to now(), the start of the transaction that also
+// reads the rows, not sent_at: a row written while the digest was being sent
+// is newer than it. Pending and failed claims do not count, so their rows are
+// tried again.
 func (q *Queries) LastSentEmailDigestAt(ctx context.Context, arg LastSentEmailDigestAtParams) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, lastSentEmailDigestAt, arg.TenantID, arg.RecipientUserID)
 	var created_at pgtype.Timestamptz

@@ -1743,10 +1743,11 @@ type Querier interface {
 	IsUserOnAckRoster(ctx context.Context, arg IsUserOnAckRosterParams) (bool, error)
 	// #3284: as LastSentEmailDigestAt, per channel.
 	LastSentChannelDigestAt(ctx context.Context, arg LastSentChannelDigestAtParams) (pgtype.Timestamptz, error)
-	// #3284: when this recipient's last digest that was sent read their rows.
-	// created_at is the claim's, taken before the read, not sent_at: a row
-	// written while the digest was being sent is newer than it. Pending and
-	// failed claims do not count, so their rows are tried again.
+	// #3284: when this recipient's last sent digest began. created_at is the
+	// claim's, which defaults to now(), the start of the transaction that also
+	// reads the rows, not sent_at: a row written while the digest was being sent
+	// is newer than it. Pending and failed claims do not count, so their rows are
+	// tried again.
 	LastSentEmailDigestAt(ctx context.Context, arg LastSentEmailDigestAtParams) (pgtype.Timestamptz, error)
 	// The most recent successful backup run — what restore-verification restores.
 	LatestSucceededBackup(ctx context.Context) (BackupRun, error)
