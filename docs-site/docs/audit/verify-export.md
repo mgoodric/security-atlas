@@ -196,10 +196,11 @@ covered at all.
     refused on every run.
 
     - P-256 key: use the `.pub` file, which avoids this.
-    - P-384 or P-521 key: the `.pub` file does not help, because the script
+    - P-384, P-521 or RSA key: the `.pub` file does not help, because the script
       rejects every good signature from these keys when checked against it.
-      Use the KMS reference. If a bundle is still refused, ask the operator to
-      export the period again, which signs it afresh.
+      Use the KMS reference. It can still refuse a good signature; if it does,
+      ask the operator to export the period again. With a P-521 key this can
+      take several exports, and with an RSA key a new export may not help.
 
 ## 3. Verify with `atlas oscal verify` (any mode)
 
