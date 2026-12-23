@@ -334,6 +334,18 @@ async function mockFrozenPeriodList(context: BrowserContext) {
   });
 }
 
+// Requests for the period page. A row click that leaks through fetches it
+// before the URL changes, so a URL assertion alone can pass too early.
+function recordPeriodPageRequests(context: BrowserContext) {
+  const seen: string[] = [];
+  context.on("request", (req) => {
+    if (new URL(req.url()).pathname === `/audits/${DL_PERIOD_ID}`) {
+      seen.push(req.url());
+    }
+  });
+  return seen;
+}
+
 test.describe("OSCAL signed-export from the /audits list (slice 457, #3212)", () => {
   test("AC-3/AC-4: the frozen row's button saves the signed bundle", async ({
     authedPage: page,
@@ -341,6 +353,7 @@ test.describe("OSCAL signed-export from the /audits list (slice 457, #3212)", ()
     const context = page.context();
 
     await mockFrozenPeriodList(context);
+    const periodPage = recordPeriodPageRequests(context);
 
     // 2. The download BFF returns the signed envelope as an attachment.
     //    The body carries the slice-413 signing manifest (AC-4); the
@@ -406,6 +419,7 @@ test.describe("OSCAL signed-export from the /audits list (slice 457, #3212)", ()
     // envelope e2e above. See decisions log D6.
     expect(download.suggestedFilename()).toBe(DL_FILENAME);
     // #3212: exporting from a row doesn't open the period page.
+    expect(periodPage).toEqual([]);
     await expect(page).toHaveURL(/\/audits$/);
   });
 
@@ -414,6 +428,7 @@ test.describe("OSCAL signed-export from the /audits list (slice 457, #3212)", ()
   }) => {
     const context = page.context();
     await mockFrozenPeriodList(context);
+    const periodPage = recordPeriodPageRequests(context);
 
     // The platform mounts no export route without the bridge: chi's bare
     // 404, which the BFF passes through. The response is held so the
@@ -452,7 +467,11 @@ test.describe("OSCAL signed-export from the /audits list (slice 457, #3212)", ()
       "OSCAL export isn't available on this deployment: the OSCAL bridge isn't running.",
     );
     await failure.click();
-    await expect(button).toBeEnabled();
+    // A second export after that click gives a navigation time to start.
+    const again = page.waitForResponse(DL_EXPORT_URL);
+    await button.click();
+    await again;
+    expect(periodPage).toEqual([]);
     await expect(page).toHaveURL(/\/audits$/);
     expect(downloads).toBe(0);
   });
