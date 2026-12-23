@@ -15,13 +15,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/dbtest"
 	"github.com/mgoodric/security-atlas/internal/eval"
-	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
 func regoControl(t *testing.T, admin *pgxpool.Pool, tenant, module string) uuid.UUID {
@@ -118,44 +115,5 @@ func TestEvaluate_SlowButValidRegoStillEvaluates(t *testing.T) {
 		`SELECT count(*) FROM control_evaluations WHERE tenant_id = $1 AND control_id = $2 AND result = 'pass'`,
 		tenant, ctrl).Scan(&passes); err != nil || passes != 2 {
 		t.Fatalf("passing evaluations = %d, %v; want 2", passes, err)
-	}
-}
-
-// Only the window's payloads are read; older rows still say there was
-// evidence, and when.
-func TestListEvidenceForControlAsOf_PayloadSince(t *testing.T) {
-	admin := dbtest.NewMigratePool(t)
-	app := dbtest.NewAppPool(t)
-	tenant := freshTenant(t, admin)
-	ctx := ctxFor(t, tenant)
-	ctrl := seedControl(t, admin, tenant, "automated", "monthly", "[]")
-	now := time.Now().UTC()
-	seedEvidenceWithPayload(t, admin, tenant, ctrl, "pass", now.Add(-time.Hour), `{"n":1}`)
-	seedEvidenceWithPayload(t, admin, tenant, ctrl, "pass", now.AddDate(-1, 0, 0), `{"n":2}`)
-
-	tx, err := app.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
-	if err := tenancy.ApplyTenant(ctx, tx); err != nil {
-		t.Fatal(err)
-	}
-	list := func(since pgtype.Timestamptz) []dbx.ListEvidenceForControlAsOfRow {
-		rows, err := dbx.New(tx).ListEvidenceForControlAsOf(ctx, dbx.ListEvidenceForControlAsOfParams{
-			TenantID: pgtype.UUID{Bytes: uuid.MustParse(tenant), Valid: true}, ControlID: pgtype.UUID{Bytes: ctrl, Valid: true},
-			ControlRef: ctrl.String(), ObservedAt: pgtype.Timestamptz{Time: eval.FarFuture, Valid: true}, PayloadSince: since,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return rows
-	}
-	rows := list(pgtype.Timestamptz{Time: now.AddDate(0, 0, -30), Valid: true})
-	if len(rows) != 2 || len(rows[0].Payload) == 0 || len(rows[1].Payload) != 0 {
-		t.Fatalf("windowed rows = %+v; want both rows, the old one without its payload", rows)
-	}
-	if rows := list(pgtype.Timestamptz{}); len(rows) != 2 || len(rows[1].Payload) == 0 {
-		t.Fatalf("unbounded rows lost a payload: %+v", rows)
 	}
 }

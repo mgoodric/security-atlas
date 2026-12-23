@@ -127,6 +127,23 @@ func (e unevaluableError) Unwrap() []error { return []error{e.err, ErrUnevaluabl
 // sentinel err already wraps still matches.
 func unevaluable(err error) error { return unevaluableError{err: err} }
 
+// EvaluateOnIngest is EvaluateControl for the ingest subscribers. A control
+// whose last evaluation ran past its time limit is not run again for each new
+// record (#3263): the call returns ErrTimeout without evaluating and without
+// touching the recorded failure. The scheduled sweep and Evaluate now still
+// run it, and a success there lets ingest evaluate it again. Evaluations a
+// person is waiting on use EvaluateControl.
+func (e *Engine) EvaluateOnIngest(ctx context.Context, controlID uuid.UUID) (int, error) {
+	f, err := e.EvaluationFailure(ctx, controlID)
+	if err != nil {
+		return 0, fmt.Errorf("read evaluation failure: %w", err)
+	}
+	if f != nil && f.Reason == FailureTimeout {
+		return 0, fmt.Errorf("%w: control %s not run since %s", ErrTimeout, controlID, f.FailedAt.Format(time.RFC3339))
+	}
+	return e.EvaluateControl(ctx, controlID, TriggerIngest, FarFuture)
+}
+
 // EvaluateControlBy is EvaluateControl recording who started the run: actor
 // is stamped as triggered_by on every row the run appends (#2479). It is the
 // caller's principal (credstore.PrincipalOf) for POST
@@ -188,7 +205,7 @@ func (e *Engine) evaluate(ctx context.Context, controlID uuid.UUID, trigger, act
 		// found alongside them (#2817, internal/evidence/unbound). A routed
 		// kind never matches by control_ref (#2931, internal/evidence/routed).
 		controlRef := controlID.String()
-		records, err := e.store.loadEvidence(ctx, q, tenantID, controlID, controlRef, asOf, time.Time{})
+		records, err := e.store.loadEvidence(ctx, q, tenantID, controlID, controlRef, asOf)
 		if err != nil {
 			return err
 		}

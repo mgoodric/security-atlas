@@ -2572,6 +2572,8 @@ type Querier interface {
 	// replay of T sees only the rows that were in the ledger at T, so a record
 	// backdated to before T but written after it is not counted.
 	// This is a pure SELECT — the engine never mutates the ledger.
+	// observed_since, ingested_by and max_rows (#3263) narrow the read for an
+	// explanation; NULL, as evaluation passes, reads everything.
 	ListEvidenceForControlAsOf(ctx context.Context, arg ListEvidenceForControlAsOfParams) ([]ListEvidenceForControlAsOfRow, error)
 	// Slice 064 — control-detail backend read endpoints.
 	//

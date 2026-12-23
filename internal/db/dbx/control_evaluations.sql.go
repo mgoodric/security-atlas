@@ -193,35 +193,36 @@ func (q *Queries) ListControlEvaluationsForEffectiveness(ctx context.Context, ar
 
 const listEvidenceForControlAsOf = `-- name: ListEvidenceForControlAsOf :many
 SELECT id, tenant_id, control_id, control_ref, scope_id,
-       observed_at, result, freshness_class, hash,
-       -- #3227: a row observed before payload_since comes back without its
-       -- payload, which no query over a later window can see. NULL keeps all.
-       (CASE WHEN observed_at < $1::timestamptz
-             THEN NULL ELSE payload END)::jsonb AS payload,
+       observed_at, result, freshness_class, hash, payload,
        evidence_kind, ingested_at
 FROM evidence_records
-WHERE evidence_records.tenant_id = $2
-  AND (control_id = $3
-       OR (control_ref = $4 AND (evidence_kind IS NULL OR evidence_kind <> ALL($5::text[])))
+WHERE evidence_records.tenant_id = $1
+  AND (control_id = $2
+       OR (control_ref = $3 AND (evidence_kind IS NULL OR evidence_kind <> ALL($4::text[])))
        OR (control_id IS NULL
-           AND evidence_kind = ANY($6::text[])
+           AND evidence_kind = ANY($5::text[])
            AND EXISTS (SELECT 1 FROM controls uc
-                       WHERE uc.tenant_id = evidence_records.tenant_id AND uc.id = $3
+                       WHERE uc.tenant_id = evidence_records.tenant_id AND uc.id = $2
                          AND uc.evidence_queries @> jsonb_build_array(
                                jsonb_build_object('evidence_kind', evidence_records.evidence_kind)))))
-  AND observed_at <= $7
-  AND ingested_at <= $7
+  AND observed_at <= $6
+  AND ingested_at <= $6
+  AND observed_at >= COALESCE($7::timestamptz, '-infinity')
+  AND ingested_at <= COALESCE($8::timestamptz, 'infinity')
 ORDER BY observed_at DESC, ingested_at DESC, id DESC
+LIMIT $9::int
 `
 
 type ListEvidenceForControlAsOfParams struct {
-	PayloadSince pgtype.Timestamptz `json:"payload_since"`
-	TenantID     pgtype.UUID        `json:"tenant_id"`
-	ControlID    pgtype.UUID        `json:"control_id"`
-	ControlRef   string             `json:"control_ref"`
-	RoutedKinds  []string           `json:"routed_kinds"`
-	UnboundKinds []string           `json:"unbound_kinds"`
-	ObservedAt   pgtype.Timestamptz `json:"observed_at"`
+	TenantID      pgtype.UUID        `json:"tenant_id"`
+	ControlID     pgtype.UUID        `json:"control_id"`
+	ControlRef    string             `json:"control_ref"`
+	RoutedKinds   []string           `json:"routed_kinds"`
+	UnboundKinds  []string           `json:"unbound_kinds"`
+	ObservedAt    pgtype.Timestamptz `json:"observed_at"`
+	ObservedSince pgtype.Timestamptz `json:"observed_since"`
+	IngestedBy    pgtype.Timestamptz `json:"ingested_by"`
+	MaxRows       *int32             `json:"max_rows"`
 }
 
 type ListEvidenceForControlAsOfRow struct {
@@ -255,15 +256,19 @@ type ListEvidenceForControlAsOfRow struct {
 // replay of T sees only the rows that were in the ledger at T, so a record
 // backdated to before T but written after it is not counted.
 // This is a pure SELECT — the engine never mutates the ledger.
+// observed_since, ingested_by and max_rows (#3263) narrow the read for an
+// explanation; NULL, as evaluation passes, reads everything.
 func (q *Queries) ListEvidenceForControlAsOf(ctx context.Context, arg ListEvidenceForControlAsOfParams) ([]ListEvidenceForControlAsOfRow, error) {
 	rows, err := q.db.Query(ctx, listEvidenceForControlAsOf,
-		arg.PayloadSince,
 		arg.TenantID,
 		arg.ControlID,
 		arg.ControlRef,
 		arg.RoutedKinds,
 		arg.UnboundKinds,
 		arg.ObservedAt,
+		arg.ObservedSince,
+		arg.IngestedBy,
+		arg.MaxRows,
 	)
 	if err != nil {
 		return nil, err

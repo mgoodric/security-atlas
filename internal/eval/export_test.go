@@ -4,6 +4,9 @@ import (
 	"context"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 )
 
@@ -39,3 +42,14 @@ result := "pass" if {
 	count([1 | some a in numbers.range(1, 500); some b in numbers.range(1, 500); a == b]) == 500
 }
 `
+
+// ExplainRowsForTest counts the ledger rows an explanation at instant loads.
+func ExplainRowsForTest(ctx context.Context, e *Engine, controlID uuid.UUID, windowStart, instant time.Time) (int, error) {
+	n := 0
+	err := e.store.inTx(ctx, func(ctx context.Context, q *dbx.Queries, _ pgx.Tx, tenantID uuid.UUID) error {
+		records, err := e.store.loadExplainEvidence(ctx, q, tenantID, controlID, windowStart, instant)
+		n = len(records)
+		return err
+	})
+	return n, err
+}

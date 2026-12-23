@@ -47,12 +47,10 @@ RETURNING *;
 -- replay of T sees only the rows that were in the ledger at T, so a record
 -- backdated to before T but written after it is not counted.
 -- This is a pure SELECT — the engine never mutates the ledger.
+-- observed_since, ingested_by and max_rows (#3263) narrow the read for an
+-- explanation; NULL, as evaluation passes, reads everything.
 SELECT id, tenant_id, control_id, control_ref, scope_id,
-       observed_at, result, freshness_class, hash,
-       -- #3227: a row observed before payload_since comes back without its
-       -- payload, which no query over a later window can see. NULL keeps all.
-       (CASE WHEN observed_at < sqlc.narg(payload_since)::timestamptz
-             THEN NULL ELSE payload END)::jsonb AS payload,
+       observed_at, result, freshness_class, hash, payload,
        evidence_kind, ingested_at
 FROM evidence_records
 WHERE evidence_records.tenant_id = sqlc.arg(tenant_id)
@@ -66,7 +64,10 @@ WHERE evidence_records.tenant_id = sqlc.arg(tenant_id)
                                jsonb_build_object('evidence_kind', evidence_records.evidence_kind)))))
   AND observed_at <= sqlc.arg(observed_at)
   AND ingested_at <= sqlc.arg(observed_at)
-ORDER BY observed_at DESC, ingested_at DESC, id DESC;
+  AND observed_at >= COALESCE(sqlc.narg(observed_since)::timestamptz, '-infinity')
+  AND ingested_at <= COALESCE(sqlc.narg(ingested_by)::timestamptz, 'infinity')
+ORDER BY observed_at DESC, ingested_at DESC, id DESC
+LIMIT sqlc.narg(max_rows)::int;
 
 -- name: ListLatestControlEvaluations :many
 -- Every (control, scope_cell)'s latest state for one control. DISTINCT ON
