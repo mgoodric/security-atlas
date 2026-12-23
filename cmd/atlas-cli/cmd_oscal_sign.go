@@ -258,6 +258,13 @@ func newOscalVerifyCmd() *cobra.Command {
 			if mode == oscal.ModeEmbeddedEd25519 {
 				lw.printf("  public_key: %s\n  Compare it with the key the operator published.\n", b.Signature.PublicKey)
 			}
+			// Keyless verification checks the certificate against these two, but
+			// takes them from the bundle. Non-nil: verification required it.
+			if mode == oscal.ModeCosignKeyless {
+				att := b.Signature.Keyless
+				lw.printf("  certificate_identity: %s\n  certificate_oidc_issuer: %s\n  Compare both with the values the operator published.\n",
+					att.CertificateIdentity, att.CertificateOIDCIssuer)
+			}
 			return lw.err
 		},
 	}

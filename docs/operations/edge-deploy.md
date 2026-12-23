@@ -58,8 +58,9 @@ cd ~/security-atlas && git pull
 ```
 
 You only need the repo for the compose template + `.env.example` —
-the actual binaries come from GHCR. A `git pull` once per docs-update
-is enough; Watchtower handles image updates.
+the actual binaries come from GHCR. Watchtower updates only the images,
+so it does not replace a `git pull`; see
+[Upgrading](#upgrading-pull-the-compose-not-just-the-image).
 
 ### 2. Create the edge .env file
 
@@ -285,12 +286,18 @@ Never promote a commit to stable until edge has confirmed it green.
 
 ## Upgrading: pull the compose, not just the image
 
-**The rule:** an edge upgrade means pulling the updated
-`docker-compose.edge.yml` (+ `.env.example` deltas) and re-running
-`up -d` — not relying on Watchtower alone.
+**The rule:** update the compose file and the images together. An edge
+upgrade means pulling the updated `docker-compose.edge.yml`
+(+ `.env.example` deltas) and the images, then re-running `up -d`, not
+relying on Watchtower alone.
 
 ```sh
 cd ~/security-atlas && git pull        # refresh the compose template + .env.example
+docker compose \
+  -f deploy/docker/docker-compose.edge.yml \
+  --env-file deploy/docker/.env.edge \
+  -p security-atlas-edge \
+  pull                                 # refresh the images; `up -d` keeps cached ones
 docker compose \
   -f deploy/docker/docker-compose.edge.yml \
   --env-file deploy/docker/.env.edge \
@@ -300,8 +307,8 @@ docker compose \
 
 **New image: `security-atlas-oscal-bridge`.** The compose file now runs the
 OSCAL bridge, so this upgrade is how an existing box gets it; Watchtower
-does not add services. Before you run `up -d`, confirm the image is
-published and pullable:
+does not add services. Before you run the commands above, confirm the image
+is published and pullable:
 
 ```sh
 docker pull ghcr.io/mgoodric/security-atlas-oscal-bridge:edge
@@ -324,6 +331,26 @@ schema (the confirmed 2026-06-05 and 2026-06-07 incidents).
 This is the slice-473 mechanism that
 [`docs/SELF_HOSTING.md`](../SELF_HOSTING.md#upgrading-pull-the-compose-not-just-the-image)
 documents for the stable channel; the edge channel works the same way.
+
+### A compose file that stops the newer image from starting
+
+A `docker-compose.edge.yml` taken from `main` between
+[#3241](https://github.com/mgoodric/security-atlas/pull/3241) and
+[#3253](https://github.com/mgoodric/security-atlas/pull/3253) sets
+`ATLAS_PUBLIC_BASE_URL` to `http://localhost:${EDGE_WEB_PORT}` when you
+have not set it. If `EDGE_WEB_PORT` holds an address
+(`127.0.0.1:3100`), that value is not a URL. An image from #3253 or later
+refuses to start on it, and Watchtower alone can bring that image in.
+`atlas-edge` exits, and its log names a variable you never set:
+
+```text
+atlas: ATLAS_PUBLIC_BASE_URL must be an absolute http:// or https:// URL ...
+```
+
+Pull the compose file and the images and run `up -d`, as above. The current
+file passes the port-built value as `ATLAS_PUBLIC_BASE_URL_DEFAULT`, which
+atlas ignores with a warning. Set `ATLAS_PUBLIC_BASE_URL` in `.env.edge` to
+the address your browser uses, so that login and notification links work.
 
 ### Symptom of drift
 

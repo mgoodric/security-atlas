@@ -12,18 +12,19 @@ You can do this two ways:
   security-atlas software required; you use the `cosign` binary you would
   use to verify any other signed artifact.
 - **`atlas oscal verify`** — a single-command convenience path that works
-  for either signing mode and recomputes everything for you.
+  for every signing mode and recomputes everything for you.
 
-Verification is entirely **offline and read-only**. Nothing you run here
-contacts the operator's system or modifies the bundle.
+Verification is **read-only**: nothing you run here modifies the bundle. An
+`embedded-ed25519` bundle verifies offline. A `cosign-kms` bundle verifies
+offline against a public key file; a KMS reference needs access to that KMS.
+A `cosign-keyless` bundle contacts the operator's transparency log.
 
 !!! note "Scope of this page"
 
-    This page covers the two signing modes that ship today:
-    `embedded-ed25519` and `cosign-kms`. A keyless / transparency-log
-    (Fulcio + Rekor) mode is **not** available, so do not expect a Rekor
-    inclusion proof or a `--certificate-identity` flow — neither applies
-    to a bundle produced by the current release.
+    This page covers three signing modes: `embedded-ed25519`,
+    `cosign-kms` and `cosign-keyless`. Keyless signing is opt-in, and only
+    against a Sigstore (Fulcio + Rekor) that the operator runs, never the
+    public one.
 
 ## 1. Determine which mode the bundle used
 
@@ -36,6 +37,7 @@ cat manifest.json | jq .signature.mode
 | `signature.mode`     | Verify with                                                  |
 | -------------------- | ------------------------------------------------------------ |
 | `"cosign-kms"`       | Stock `cosign verify-blob` (§2) or `atlas oscal verify` (§3) |
+| `"cosign-keyless"`   | `atlas oscal verify` (§3)                                    |
 | `"embedded-ed25519"` | `atlas oscal verify` (§3)                                    |
 | absent / `""`        | Treat as `embedded-ed25519` (a pre-2026 export)              |
 
@@ -62,13 +64,32 @@ binary against a public key the operator publishes.
 
 Save [`verify-export.sh`](verify-export.sh) from this page. Do not use a
 copy that arrived with the bundle. It needs `bash`, `jq`, `sha256sum` and
-`cosign`, and none of security-atlas. The whole script:
+`cosign`, and none of security-atlas.
+
+If `sha256sum` is missing, install GNU coreutils: your Linux distribution's
+`coreutils` package, or on macOS:
+
+```bash
+brew install coreutils
+export PATH="$(brew --prefix)/opt/coreutils/libexec/gnubin:$PATH"
+```
+
+The `export` matters: Homebrew can install the command as `gsha256sum`, and
+that directory holds it under the name `sha256sum`.
+
+The whole script:
 
 ```bash
 --8<-- "audit/verify-export.sh"
 ```
 
 ### Run it
+
+First copy the bundle directory to local storage that only you can write to,
+and check that copy. Read the four documents from the same copy afterwards: a
+shared or synced folder can change between the check and your reading. Keep
+`verify-export.sh` and the public key file **outside** the bundle directory, so
+that neither can be a file that came with the bundle.
 
 Run it with `bash`, naming the bundle directory and the operator's public
 key (a `.pub` file or a KMS reference):
@@ -78,11 +99,19 @@ bash verify-export.sh ./bundle-directory atlas-oscal.pub
 ```
 
 The bundle is verified only if the last line starts with `OK:` and the exit
-status is 0. Anything else ends in `STOP, do not trust this bundle`.
+status is 0. A failed check ends in `STOP, do not trust this bundle`. If
+`jq`, `sha256sum` or `cosign` is missing, the script instead says that the
+bundle was not checked: install the tool and run it again.
 
 The script hashes the four documents itself, builds the signed digest from
 those hashes plus the freeze revision in `manifest.json`, and asks `cosign`
-to check the signature over that digest. It writes nothing into the bundle.
+to check the signature over that digest. It writes nothing into the bundle. It
+refuses a manifest that does not list exactly those four documents.
+
+The `OK:` line names the freeze revision and revision hash that the signature
+covers. Rely on those values: if `manifest.json` repeats a key, another program
+may show you a different one. For an export from before freeze revisions, the
+line says there is none.
 
 ### What is signed
 
@@ -122,10 +151,10 @@ covered at all.
     will not have KMS access, so the published public-key file is the usual
     path.
 
-## 3. Verify with `atlas oscal verify` (either mode)
+## 3. Verify with `atlas oscal verify` (any mode)
 
 If the operator gives you the `atlas` CLI, a single command verifies a
-bundle of **either** mode — it reads `signature.mode`, recomputes the
+bundle of **any** mode — it reads `signature.mode`, recomputes the
 digest, and validates the signature for you:
 
 ```bash
@@ -163,6 +192,21 @@ instead. Its `OK` line does not print that reference, so compare
 `signature.key_ref` with the one the operator gave you:
 `jq -r .signature.key_ref manifest.json`.
 
+A `cosign-keyless` bundle also needs `cosign` on `PATH`. `atlas oscal verify`
+checks the signature against the certificate in the bundle and asks `cosign` to
+check that certificate and the operator's Rekor log, at the address recorded in
+the bundle. `cosign` must already trust the operator's private Sigstore root;
+ask the operator how to set that up. `atlas` passes `cosign` only a short list
+of environment variables, so `SIGSTORE_*` variables do not reach it. A
+successful run prints:
+
+```
+OK: <bundle-dir> verifies (mode=cosign-keyless)
+  certificate_identity: <who the certificate was issued to>
+  certificate_oidc_issuer: <who vouched for that identity>
+  Compare both with the values the operator published.
+```
+
 A download saved by an older release, one with no `freeze_revision`, does
 not verify: it left out signed values. It has not necessarily been altered,
 but nothing shows that it was not. Do not rely on it; ask the operator to
@@ -180,8 +224,9 @@ differently-capitalised key, and a bundle that does not hold exactly
 | No member file altered since signing           | Yes — the digest is over every member's hash    |
 | Envelope labels (period id, dates, requester)  | No — see [What is signed](#what-is-signed)      |
 | Signed by the holder of the operator's key     | Yes — the signature validates against that key  |
+| Keyless: signed as the operator's identity     | Only if identity and issuer match theirs        |
 | The key is genuinely the operator's            | Only if you obtained it out-of-band (see below) |
-| An independent timestamp / non-repudiation log | No — these modes do not use a transparency log  |
+| An independent timestamp / non-repudiation log | No — keyless logs to the operator's own Rekor   |
 
 ## Trusting the key
 
@@ -203,6 +248,12 @@ compare it with the `public_key` that `atlas oscal verify` prints (or
 no lasting key to give you, the bundle is not shown to be theirs. An
 operator gets a lasting key by
 [setting the export signing key](../install.md#set-the-export-signing-key).
+
+For `cosign-keyless` there is no long-lived key. The identity and issuer that
+`atlas oscal verify` prints are taken from the bundle, so `OK` alone does not
+say they are the operator's. Get both values from the operator through a channel
+independent of the bundle and compare them. If either differs, the bundle is not
+shown to be theirs.
 
 ## Where to read more
 

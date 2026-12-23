@@ -1,6 +1,7 @@
 package oscal
 
 import (
+	"context"
 	"encoding/hex"
 	"os"
 	"os/exec"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // verifyExportDoc is the auditor's independent-verification page and
@@ -67,6 +69,7 @@ type scriptRun struct {
 	dir  string // the bundle
 	env  []string
 	args []string
+	wd   string // working directory; empty means the test's own
 }
 
 // newScriptRun writes signed to disk and arranges a stub cosign that accepts
@@ -99,9 +102,12 @@ func newScriptRun(t *testing.T, signed *Bundle) *scriptRun {
 	}
 }
 
+// run times out so that a script reading a FIFO fails instead of hanging.
 func (r *scriptRun) run() (string, error) {
-	cmd := exec.Command("bash", r.args...) //nolint:gosec // test-controlled arguments
-	cmd.Env = r.env
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bash", r.args...) //nolint:gosec // test-controlled arguments
+	cmd.Env, cmd.Dir, cmd.WaitDelay = r.env, r.wd, time.Second
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -111,6 +117,16 @@ func (r *scriptRun) write(name, content string) {
 	if err := os.WriteFile(filepath.Join(r.dir, name), []byte(content), 0o600); err != nil {
 		r.t.Fatalf("write %s: %v", name, err)
 	}
+}
+
+// remove deletes a file of the bundle.
+func (r *scriptRun) remove(name string) string {
+	r.t.Helper()
+	path := filepath.Join(r.dir, name)
+	if err := os.Remove(path); err != nil {
+		r.t.Fatalf("remove %s: %v", name, err)
+	}
+	return path
 }
 
 // replace rewrites the first occurrence of old in the manifest.
@@ -147,9 +163,41 @@ func digestOf(members []BundleMember, revision int) string {
 
 func TestVerifyExportScript_Honest(t *testing.T) {
 	requireRecipeTools(t, os.Getenv("CI") != "")
-	for name, revision := range map[string]int{"revision 1": 1, "amended": 3, "pre-#1742": 0} {
+	hash := strings.Repeat("ab", 32)
+	const before = "with no freeze revision (an export from before freeze revisions)"
+	frozen := func(revision string) string {
+		return "with freeze_revision " + revision + " (revision_hash " + hash + "),"
+	}
+	cases := map[string]struct {
+		revision int
+		arrange  func(r *scriptRun)
+		want     string
+	}{
+		"revision 1": {revision: 1, want: frozen("1")},
+		"amended":    {revision: 3, want: frozen("3")},
+		"pre-#1742":  {revision: 0, want: before},
+		// jq reads the last of a repeated key, so that is the value in the
+		// digest and the one printed, whatever another reader shows.
+		"decoy key ahead of the signed one": {revision: 1, want: frozen("1"), arrange: func(r *scriptRun) {
+			r.replace(`"freeze_revision": 1,`, `"freeze_revision": 9, "freeze_revision": 1,`)
+		}},
+		"relative path": {revision: 1, want: frozen("1"), arrange: func(r *scriptRun) {
+			r.wd, r.args[1] = filepath.Dir(r.dir), filepath.Base(r.dir)
+		}},
+		"path with spaces": {revision: 1, want: frozen("1"), arrange: func(r *scriptRun) {
+			spaced := filepath.Join(t.TempDir(), "audit bundle  2026")
+			if err := os.Rename(r.dir, spaced); err != nil {
+				t.Fatalf("rename: %v", err)
+			}
+			r.dir, r.args[1] = spaced, spaced
+		}},
+	}
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			r := newScriptRun(t, signedKMSBundle(revision))
+			r := newScriptRun(t, signedKMSBundle(tc.revision))
+			if tc.arrange != nil {
+				tc.arrange(r)
+			}
 			// The script writes nothing into the bundle.
 			if err := os.Chmod(r.dir, 0o500); err != nil { //nolint:gosec // test dir
 				t.Fatalf("chmod: %v", err)
@@ -158,6 +206,42 @@ func TestVerifyExportScript_Honest(t *testing.T) {
 			out, err := r.run()
 			if err != nil || !strings.HasPrefix(out, "OK: ") || strings.Count(out, "\n") != 1 {
 				t.Fatalf("err=%v, want a single OK line, got:\n%s", err, out)
+			}
+			if !strings.Contains(out, tc.want) {
+				t.Errorf("OK line lacks %q:\n%s", tc.want, out)
+			}
+		})
+	}
+}
+
+// A missing tool is reported as such, not as a bad bundle.
+func TestVerifyExportScript_MissingTool(t *testing.T) {
+	requireRecipeTools(t, os.Getenv("CI") != "")
+	r := newScriptRun(t, signedKMSBundle(1))
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatalf("bash: %v", err)
+	}
+	for _, tool := range []string{"jq", "sha256sum", "cosign"} {
+		t.Run(tool, func(t *testing.T) {
+			// A PATH holding every tool but this one.
+			bin := t.TempDir()
+			for _, other := range []string{"jq", "sha256sum", "cosign"} {
+				if other == tool {
+					continue
+				}
+				if err := os.WriteFile(filepath.Join(bin, other), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil { //nolint:gosec // test stub
+					t.Fatalf("write %s: %v", other, err)
+				}
+			}
+			cmd := exec.Command(bash, r.args...) //nolint:gosec // test-controlled arguments
+			cmd.Env = append(os.Environ(), "PATH="+bin)
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Errorf("exit status 0:\n%s", out)
+			}
+			if want := tool + " is not installed; the bundle was not checked\n"; string(out) != want {
+				t.Errorf("got %q, want %q", out, want)
 			}
 		})
 	}
@@ -181,49 +265,58 @@ func TestVerifyExportScript_Refuses(t *testing.T) {
 	slices.Sort(lines)
 	originalLines := strings.Join(lines, "\n") + "\n"
 
-	cases := map[string]func(r *scriptRun){
-		"edited document":          func(r *scriptRun) { r.write("ssp.json", editedSSP) },
-		"edited document and hash": func(r *scriptRun) { r.editSSP() },
-		"edited document, hash and digest": func(r *scriptRun) {
+	const (
+		mismatch = "ssp.json does not match the hash in manifest.json"
+		differ   = "differ from what was signed"
+		notFour  = "manifest.json does not list exactly four documents"
+		noSSP    = "ssp.json is missing or is not a regular file"
+	)
+	cases := map[string]struct {
+		reason string
+		attack func(r *scriptRun)
+	}{
+		"edited document":          {mismatch, func(r *scriptRun) { r.write("ssp.json", editedSSP) }},
+		"edited document and hash": {differ, func(r *scriptRun) { r.editSSP() }},
+		"edited document, hash and digest": {"cosign did not verify the signature", func(r *scriptRun) {
 			r.editSSP()
 			r.replace(real, forged)
-		},
-		"missing document named by a newline filename": func(r *scriptRun) {
+		}},
+		"missing document named by a newline filename": {"assessment-results.json is missing", func(r *scriptRun) {
 			if err := os.Remove(filepath.Join(r.dir, "assessment-results.json")); err != nil {
 				t.Fatalf("remove: %v", err)
 			}
 			r.replace(`"poam.json"`, `"assessment-results.json:`+m[2].SHA256+`\npoam.json"`)
-		},
-		"signature shadowed by Signature": func(r *scriptRun) {
+		}},
+		"signature shadowed by Signature": {differ, func(r *scriptRun) {
 			r.editSSP()
 			r.replace(`"signature": {`, `"Signature": {"digest": "`+real+`"},
   "signature": {`)
-		},
-		"members shadowed by Members": func(r *scriptRun) {
+		}},
+		"members shadowed by Members": {differ, func(r *scriptRun) {
 			old, _ := r.editSSP()
 			r.replace(`"members": [`, `"Members": [{"filename": "ssp.json", "sha256": "`+old+`"}],
   "members": [`)
-		},
-		"carriage return on a hash": func(r *scriptRun) {
+		}},
+		"carriage return on a hash": {mismatch, func(r *scriptRun) {
 			old, _ := r.editSSP()
 			r.replace(newMember("ssp.json", "", []byte(editedSSP)).SHA256, old+`\r`)
-		},
-		"freeze line inside a hash": func(r *scriptRun) {
+		}},
+		"freeze line inside a hash": {mismatch, func(r *scriptRun) {
 			old, edit := r.editSSP()
 			r.replace(edit, old+`\nfreeze_revision:1:`+signed.RevisionHash)
 			r.replace(`"freeze_revision": 1,`, "")
 			r.replace(`"revision_hash": "`+signed.RevisionHash+`",`, "")
-		},
-		"wrong digest": func(r *scriptRun) { r.replace(real, strings.Repeat("0", 64)) },
-		"digest hidden by a carriage return": func(r *scriptRun) {
+		}},
+		"wrong digest": {differ, func(r *scriptRun) { r.replace(real, strings.Repeat("0", 64)) }},
+		"digest hidden by a carriage return": {differ, func(r *scriptRun) {
 			r.editSSP()
 			r.replace(real, real+`\rmanifest:   `+forged)
-		},
-		"empty digest": func(r *scriptRun) {
+		}},
+		"empty digest": {differ, func(r *scriptRun) {
 			r.editSSP()
 			r.replace(real, "")
-		},
-		"shipped read-only work files": func(r *scriptRun) {
+		}},
+		"shipped read-only work files": {differ, func(r *scriptRun) {
 			r.editSSP()
 			digest, _ := hex.DecodeString(real)
 			for name, content := range map[string]string{
@@ -236,18 +329,18 @@ func TestVerifyExportScript_Refuses(t *testing.T) {
 					t.Fatalf("chmod: %v", err)
 				}
 			}
-		},
-		"relabelled revision":  func(r *scriptRun) { r.replace(`"freeze_revision": 1,`, `"freeze_revision": 2,`) },
-		"revision as a string": func(r *scriptRun) { r.replace(`"freeze_revision": 1,`, `"freeze_revision": "1",`) },
-		"revision without its hash": func(r *scriptRun) {
+		}},
+		"relabelled revision":  {differ, func(r *scriptRun) { r.replace(`"freeze_revision": 1,`, `"freeze_revision": 2,`) }},
+		"revision as a string": {"freeze_revision is not a positive whole number", func(r *scriptRun) { r.replace(`"freeze_revision": 1,`, `"freeze_revision": "1",`) }},
+		"revision without its hash": {"must come together", func(r *scriptRun) {
 			r.replace(`"revision_hash": "`+signed.RevisionHash+`",`, "")
-		},
-		"empty signature": func(r *scriptRun) { r.replace(stubSignature, "") },
-		"two JSON documents": func(r *scriptRun) {
+		}},
+		"empty signature": {"the signature is missing or is not base64", func(r *scriptRun) { r.replace(stubSignature, "") }},
+		"two JSON documents": {"manifest.json is not one JSON object", func(r *scriptRun) {
 			raw, _ := os.ReadFile(filepath.Join(r.dir, ManifestFilename))
 			r.write(ManifestFilename, string(raw)+"\n{}")
-		},
-		"symlinked document": func(r *scriptRun) {
+		}},
+		"symlinked document": {noSSP, func(r *scriptRun) {
 			path := filepath.Join(r.dir, "ssp.json")
 			if err := os.Rename(path, path+".orig"); err != nil {
 				t.Fatalf("rename: %v", err)
@@ -255,26 +348,49 @@ func TestVerifyExportScript_Refuses(t *testing.T) {
 			if err := os.Symlink(path+".orig", path); err != nil {
 				t.Fatalf("symlink: %v", err)
 			}
-		},
-		"embedded mode":      func(r *scriptRun) { r.replace(`"cosign-kms"`, `"embedded-ed25519"`) },
-		"cosign refuses":     func(r *scriptRun) { r.env = append(r.env, "STUB_SIGNATURE=other") },
-		"a different key":    func(r *scriptRun) { r.args[2] = "other.pub" },
-		"empty key":          func(r *scriptRun) { r.args[2] = "" },
-		"no key argument":    func(r *scriptRun) { r.args = r.args[:2] },
-		"no bundle there":    func(r *scriptRun) { r.args[1] = filepath.Join(r.dir, "nowhere") },
-		"cosign not on PATH": func(r *scriptRun) { r.env = append(r.env, "PATH=/usr/bin:/bin:/sbin") },
+		}},
+		"embedded mode":   {"not a cosign-kms bundle", func(r *scriptRun) { r.replace(`"cosign-kms"`, `"embedded-ed25519"`) }},
+		"cosign refuses":  {"cosign did not verify the signature", func(r *scriptRun) { r.env = append(r.env, "STUB_SIGNATURE=other") }},
+		"a different key": {"cosign did not verify the signature", func(r *scriptRun) { r.args[2] = "other.pub" }},
+		"empty key":       {"no public key given", func(r *scriptRun) { r.args[2] = "" }},
+		"no key argument": {"usage: bash verify-export.sh", func(r *scriptRun) { r.args = r.args[:2] }},
+		"no bundle there": {"no manifest.json in the bundle directory", func(r *scriptRun) { r.args[1] = filepath.Join(r.dir, "nowhere") }},
+		"a fifth document": {notFour, func(r *scriptRun) {
+			r.write("extra.json", "{}")
+			r.replace(`"members": [`, `"members": [{"filename": "extra.json", "sha256": "`+
+				newMember("extra.json", "", []byte("{}")).SHA256+`"},`)
+		}},
+		"a document listed twice": {notFour, func(r *scriptRun) {
+			r.replace(`"members": [`, `"members": [{"filename": "ssp.json", "sha256": "`+m[0].SHA256+`"},`)
+		}},
+		"signed revision behind a later key": {differ, func(r *scriptRun) {
+			r.replace(`"freeze_revision": 1,`, `"freeze_revision": 1, "freeze_revision": 9,`)
+		}},
+		"directory in place of a document": {noSSP, func(r *scriptRun) {
+			if err := os.Mkdir(r.remove("ssp.json"), 0o700); err != nil {
+				r.t.Fatalf("mkdir: %v", err)
+			}
+		}},
+		"FIFO in place of a document": {noSSP, func(r *scriptRun) {
+			if out, err := exec.Command("mkfifo", r.remove("ssp.json")).CombinedOutput(); err != nil { //nolint:gosec // test path
+				r.t.Fatalf("mkfifo: %v\n%s", err, out)
+			}
+		}},
 	}
-	for name, attack := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			r := newScriptRun(t, signed)
 			r.t = t
-			attack(r)
+			tc.attack(r)
 			out, err := r.run()
 			if err == nil {
 				t.Errorf("exit status 0:\n%s", out)
 			}
 			if strings.HasPrefix(out, "OK") || strings.Contains(out, "\nOK") {
 				t.Errorf("printed OK:\n%s", out)
+			}
+			if !strings.Contains(out, tc.reason) {
+				t.Errorf("did not give the reason %q:\n%s", tc.reason, out)
 			}
 			if !strings.Contains(out, "STOP, do not trust this bundle") {
 				t.Errorf("did not say STOP:\n%s", out)

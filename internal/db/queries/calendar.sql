@@ -82,12 +82,13 @@ SELECT
     status,
     cadence
 FROM (
-    -- audit periods: period_end is when the audit's report is due.
+    -- audit periods: period_end is when the audit's report is due. A DATE
+    -- is placed at 00:00 UTC, not in the session TimeZone (#3290).
     SELECT
         ap.id::text                                                   AS event_id,
         'audit'::text                                                 AS event_type,
         ('Audit period: ' || ap.name)::text                           AS title,
-        ap.period_end::timestamptz                                    AS starts_at,
+        (ap.period_end::timestamp AT TIME ZONE 'UTC')::timestamptz      AS starts_at,
         NULL::timestamptz                                             AS ends_at,
         ap.id::text                                                   AS related_entity_id,
         'audit_period'::text                                          AS related_entity_kind,
@@ -96,8 +97,8 @@ FROM (
         NULL::text                                                    AS cadence
     FROM audit_periods ap
     WHERE ap.tenant_id = $1
-      AND ap.period_end::timestamptz >= sqlc.arg(from_ts)::timestamptz
-      AND ap.period_end::timestamptz <  sqlc.arg(to_ts)::timestamptz
+      AND (ap.period_end::timestamp AT TIME ZONE 'UTC') >= sqlc.arg(from_ts)::timestamptz
+      AND (ap.period_end::timestamp AT TIME ZONE 'UTC') <  sqlc.arg(to_ts)::timestamptz
       AND (sqlc.arg(type_filter)::text = '' OR 'audit' = ANY(string_to_array(sqlc.arg(type_filter)::text, ',')))
 
     UNION ALL
@@ -210,11 +211,12 @@ FROM (
     -- vendor contract renewals: renewal_date from the commercial tooling
     -- register. Event type stays `vendor` so existing calendar filters and
     -- links continue to work; the title distinguishes review vs renewal.
+    -- renewal_date is placed at 00:00 UTC (#3290).
     SELECT
         ('renewal-' || v.id::text)                                  AS event_id,
         'vendor'::text                                               AS event_type,
         ('Vendor renewal: ' || v.name)::text                         AS title,
-        v.renewal_date::timestamptz                                  AS starts_at,
+        (v.renewal_date::timestamp AT TIME ZONE 'UTC')::timestamptz      AS starts_at,
         NULL::timestamptz                                            AS ends_at,
         v.id::text                                                   AS related_entity_id,
         'vendor'::text                                               AS related_entity_kind,
@@ -225,8 +227,8 @@ FROM (
     WHERE v.tenant_id = $1
       AND v.renewal_date IS NOT NULL
       AND v.commercial_status <> 'churned'
-      AND v.renewal_date::timestamptz >= sqlc.arg(from_ts)::timestamptz
-      AND v.renewal_date::timestamptz <  sqlc.arg(to_ts)::timestamptz
+      AND (v.renewal_date::timestamp AT TIME ZONE 'UTC') >= sqlc.arg(from_ts)::timestamptz
+      AND (v.renewal_date::timestamp AT TIME ZONE 'UTC') <  sqlc.arg(to_ts)::timestamptz
       AND (sqlc.arg(type_filter)::text = '' OR 'vendor' = ANY(string_to_array(sqlc.arg(type_filter)::text, ',')))
 
     UNION ALL

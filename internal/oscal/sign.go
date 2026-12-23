@@ -178,8 +178,8 @@ func digestMismatch(b *Bundle) error {
 // member's bytes change, and the revision line means a bundle cannot be
 // relabelled with another revision. AmendReason is not signed.
 //
-// The stock-tools recipe in docs-site/docs/audit/verify-export.md (Step 1)
-// recomputes exactly this; TestVerifyExportRecipe runs it.
+// The stock-tools script docs-site/docs/audit/verify-export.sh recomputes
+// exactly this; the TestVerifyExportScript tests run it.
 func bundleDigest(b *Bundle) [32]byte {
 	lines := make([]string, 0, len(b.Members))
 	for _, m := range b.Members {
