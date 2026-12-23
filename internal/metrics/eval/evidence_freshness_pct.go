@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/mgoodric/security-atlas/internal/freshness"
 )
 
@@ -14,12 +12,12 @@ import (
 // population: superseded versions are left out, a version with no read-model
 // row is stale). A tenant whose read model has no rows yet returns the empty
 // marker (see noData).
-type evidenceFreshnessPctEvaluator struct{ pool *pgxpool.Pool }
+type evidenceFreshnessPctEvaluator struct{ freshness *freshness.Store }
 
 func (e *evidenceFreshnessPctEvaluator) Name() string { return "evidence_freshness_pct" }
 
 func (e *evidenceFreshnessPctEvaluator) Compute(ctx context.Context) (Result, error) {
-	rows, err := freshness.NewStore(e.pool).List(ctx)
+	rows, err := e.freshness.List(ctx)
 	if err != nil {
 		return Result{}, fmt.Errorf("evidence_freshness_pct: %w", err)
 	}

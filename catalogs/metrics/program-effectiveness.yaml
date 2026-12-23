@@ -12,18 +12,17 @@ metrics:
     category: posture
     name: Program effectiveness
     description: |
-      Weighted control-pass rate across all active controls, weighted by
-      the residual risk score of each control's linked risks. The single
-      "is the program working?" number for the board pack.
+      Control pass rate across all active controls and the scope cells
+      they apply to now. Not yet weighted by risk. The single "is the
+      program working?" number for the board pack.
     unit: percent
     cadence: weekly
     compute_strategy: computed
     compute_evaluator: program_effectiveness
     source_slices: ["012", "016", "019", "020"]
     notes: |
-      The weighting is what keeps this honest: a 95% pass rate across
-      controls that protect nothing important reads worse than an 80%
-      pass rate across controls that gate top-residual risks.
+      Weighting by the residual risk of each control's linked risks is not
+      built yet; risk_weighted_pass_rate is the manual stand-in.
 
   - id: control_pass_rate
     level: program
