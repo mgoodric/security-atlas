@@ -35,7 +35,8 @@ import {
   type AnswerRunDetail,
   pendingDrafts,
 } from "@/lib/questionnaire/review-queue";
-import { pdfExportErrorMessage, upstreamErrorMessage } from "@/lib/api/_shared";
+import { upstreamErrorMessage } from "@/lib/api/_shared";
+import { fetchDownload } from "@/lib/api/download";
 import { currentTenantEpoch } from "@/lib/tenant-cache";
 
 async function fetchDetail(id: string): Promise<QuestionnaireDetail> {
@@ -50,13 +51,11 @@ async function fetchDetail(id: string): Promise<QuestionnaireDetail> {
 }
 
 async function exportPDF(id: string, name: string): Promise<void> {
-  const res = await fetch(`/api/questionnaires/${id}/export-pdf`, {
-    method: "POST",
-  });
-  if (!res.ok) {
-    throw new Error(await pdfExportErrorMessage(res));
-  }
-  const blob = await res.blob();
+  const blob = await fetchDownload(
+    `/api/questionnaires/${id}/export-pdf`,
+    "application/pdf",
+    { method: "POST" },
+  );
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

@@ -17,10 +17,15 @@ import { NextResponse } from "next/server";
 
 import { apiBaseURL } from "@/lib/api/base";
 import { ATLAS_JWT_COOKIE } from "@/lib/auth";
-import { pdfBusyResponse, rejectNonUUID, upstreamBody } from "@/lib/api/bff";
+import {
+  pdfBusyResponse,
+  rejectNonUUID,
+  unlessCancelled,
+  upstreamBody,
+} from "@/lib/api/bff";
 
 export async function GET(
-  _req: Request,
+  req: Request,
   ctx: { params: Promise<{ id: string }> },
 ) {
   const { id } = await ctx.params;
@@ -31,36 +36,40 @@ export async function GET(
   if (!bearer) {
     return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
   }
-  const upstream = await fetch(
-    `${apiBaseURL()}/v1/policies/${encodeURIComponent(id)}/pdf`,
-    {
-      headers: { Authorization: `Bearer ${bearer}` },
-      cache: "no-store",
-    },
-  );
-  const busy = pdfBusyResponse(upstream);
-  if (busy) return busy;
-  if (!upstream.ok) {
-    const text = await upstream.text();
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-    };
-    const ra = upstream.headers.get("Retry-After");
-    if (ra) headers["Retry-After"] = ra;
-    return new NextResponse(upstreamBody(upstream.status, text), {
-      status: upstream.status,
-      headers,
+  return unlessCancelled(req, async () => {
+    const upstream = await fetch(
+      `${apiBaseURL()}/v1/policies/${encodeURIComponent(id)}/pdf`,
+      {
+        headers: { Authorization: `Bearer ${bearer}` },
+        cache: "no-store",
+        // #3281 — a closed tab cancels the render and frees its slot.
+        signal: req.signal,
+      },
+    );
+    const busy = pdfBusyResponse(upstream);
+    if (busy) return busy;
+    if (!upstream.ok) {
+      const text = await upstream.text();
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      const ra = upstream.headers.get("Retry-After");
+      if (ra) headers["Retry-After"] = ra;
+      return new NextResponse(upstreamBody(upstream.status, text), {
+        status: upstream.status,
+        headers,
+      });
+    }
+    const bytes = await upstream.arrayBuffer();
+    const disposition =
+      upstream.headers.get("Content-Disposition") ??
+      `inline; filename="policy-${id}.pdf"`;
+    return new NextResponse(bytes, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/pdf",
+        "Content-Disposition": disposition,
+      },
     });
-  }
-  const bytes = await upstream.arrayBuffer();
-  const disposition =
-    upstream.headers.get("Content-Disposition") ??
-    `inline; filename="policy-${id}.pdf"`;
-  return new NextResponse(bytes, {
-    status: 200,
-    headers: {
-      "Content-Type": "application/pdf",
-      "Content-Disposition": disposition,
-    },
   });
 }

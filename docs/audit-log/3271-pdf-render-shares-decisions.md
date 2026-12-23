@@ -31,4 +31,6 @@ the browser, because 5xx bodies are masked there.
   export can forget to pass it. A context with no identity shares one bucket.
 - **The busy message is web-side copy**, keyed on 503 with `Retry-After`. The
   platform's 5xx body stays masked (#2757). The two exports that open in a new
-  tab (board pack, policy) get it as that tab's plain-text body.
+  tab (board pack, policy) get it as that tab's plain-text body. Changed by
+  #3281: it is now keyed on any 503 or 504, and the questionnaire route answers
+  with it too (`3281-pdf-cancel-decisions.md`).
