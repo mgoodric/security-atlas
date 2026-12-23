@@ -253,7 +253,11 @@ func (s *ResidualSubscriber) handle(ctx context.Context, msg jetstream.Msg) {
 // tenant. Runs through the app-role pool inside a tenant-GUC transaction so
 // RLS makes cross-tenant links invisible.
 func (s *ResidualSubscriber) linkedRisks(ctx context.Context, tenantID, controlID uuid.UUID) ([]uuid.UUID, error) {
-	tx, err := s.appPool.Begin(ctx)
+	return linkedRiskIDs(ctx, s.appPool, tenantID, controlID)
+}
+
+func linkedRiskIDs(ctx context.Context, pool *pgxpool.Pool, tenantID, controlID uuid.UUID) ([]uuid.UUID, error) {
+	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("residual subscriber: begin tx: %w", err)
 	}

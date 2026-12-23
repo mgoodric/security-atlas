@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const clearControlEvaluationFailure = `-- name: ClearControlEvaluationFailure :exec
+const clearControlEvaluationFailure = `-- name: ClearControlEvaluationFailure :execrows
 DELETE FROM control_evaluation_failures
 WHERE tenant_id = $1 AND control_id = $2
 `
@@ -21,9 +21,12 @@ type ClearControlEvaluationFailureParams struct {
 	ControlID pgtype.UUID `json:"control_id"`
 }
 
-func (q *Queries) ClearControlEvaluationFailure(ctx context.Context, arg ClearControlEvaluationFailureParams) error {
-	_, err := q.db.Exec(ctx, clearControlEvaluationFailure, arg.TenantID, arg.ControlID)
-	return err
+func (q *Queries) ClearControlEvaluationFailure(ctx context.Context, arg ClearControlEvaluationFailureParams) (int64, error) {
+	result, err := q.db.Exec(ctx, clearControlEvaluationFailure, arg.TenantID, arg.ControlID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getControlEvaluationFailure = `-- name: GetControlEvaluationFailure :one

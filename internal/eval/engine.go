@@ -182,6 +182,7 @@ func (e *Engine) evaluate(ctx context.Context, controlID uuid.UUID, trigger, act
 
 	evalRunID := uuid.New()
 	written := 0
+	cleared := int64(0)
 
 	err = e.store.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tx pgx.Tx, tenantID uuid.UUID) error {
 		// #3038: evaluated_at is read from the database clock, the clock
@@ -282,7 +283,7 @@ func (e *Engine) evaluate(ctx context.Context, controlID uuid.UUID, trigger, act
 		if err := lockFailure(ctx, tx, tenantID, controlID); err != nil {
 			return err
 		}
-		if err := q.ClearControlEvaluationFailure(ctx, dbx.ClearControlEvaluationFailureParams{
+		if cleared, err = q.ClearControlEvaluationFailure(ctx, dbx.ClearControlEvaluationFailureParams{
 			TenantID:  pgUUID(tenantID),
 			ControlID: pgUUID(controlID),
 		}); err != nil {
@@ -295,6 +296,9 @@ func (e *Engine) evaluate(ctx context.Context, controlID uuid.UUID, trigger, act
 	})
 	if err != nil {
 		return 0, err
+	}
+	if cleared > 0 {
+		e.recovered(ctx, controlID)
 	}
 	return written, nil
 }

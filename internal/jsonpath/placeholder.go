@@ -101,6 +101,10 @@ func (kv keyValueMatcher) visitElements(c context.Context, v interface{}, visit 
 		}
 		visit(key, match)
 	})
+	// A walk cut short is an error, not a shorter result.
+	if er := c.Err(); er != nil {
+		return er
+	}
 	return
 }
 

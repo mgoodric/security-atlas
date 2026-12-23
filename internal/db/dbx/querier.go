@@ -205,7 +205,7 @@ type Querier interface {
 	// WITH CHECK on tenant_write rejects a tenant_id that does not match the GUC,
 	// so a mis-scoped write fails closed rather than landing in another tenant.
 	ClaimStalenessRollup(ctx context.Context, arg ClaimStalenessRollupParams) (pgtype.UUID, error)
-	ClearControlEvaluationFailure(ctx context.Context, arg ClearControlEvaluationFailureParams) error
+	ClearControlEvaluationFailure(ctx context.Context, arg ClearControlEvaluationFailureParams) (int64, error)
 	// First half of moving the default: the partial unique index allows one
 	// default per tenant, so the old one is cleared before the new one is set.
 	ClearRiskCategoryDefault(ctx context.Context, arg ClearRiskCategoryDefaultParams) error

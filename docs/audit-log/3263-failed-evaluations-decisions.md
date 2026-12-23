@@ -45,11 +45,15 @@ rest" is a second change; the ticket stays open for it.
   while a person waits, so it keeps evaluating. The skip lasts until a
   scheduled or manual run succeeds; it has no timer of its own.
 - **D8. A one-off timeout is treated the same.** A database stall that ends an
-  evaluation as a timeout also leaves that control to the next sweep. A sweep
-  that then succeeds does not recalculate stored residual scores: that happens
-  on the control's next evidence or a link change, as before.
-- **D9. The overall explanation limit is half the pool**, at least one. pgx's
-  default pool is at least four, so it stays below the pool size.
+  evaluation as a timeout also leaves that control to the next sweep. An
+  evaluation that clears a recorded failure then recalculates the stored
+  residual scores of the linked risks, through a hook `internal/risk` registers
+  in `eval` at init (`eval` cannot import `risk`). It runs after the
+  evaluation commits; a process that stops between the two leaves the score
+  until the next evidence or link change.
+- **D9. The overall explanation limit is half the pool**, at least one, and one
+  principal may hold at most one fewer than that (never more than two), so that
+  one person cannot take every slot. pgx's default pool is at least four.
 - **D10. JSONPath: the library is copied to `internal/jsonpath`.** It never
   looks at its context, v0.1.1 is its latest release, and a path such as
   `$..*..*` calls nothing that could be hooked. A limit on `..` and match

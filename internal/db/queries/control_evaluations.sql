@@ -223,7 +223,7 @@ WHERE NOT EXISTS (
 ON CONFLICT (tenant_id, control_id) DO UPDATE
 SET reason = EXCLUDED.reason, trigger = EXCLUDED.trigger, failed_at = EXCLUDED.failed_at;
 
--- name: ClearControlEvaluationFailure :exec
+-- name: ClearControlEvaluationFailure :execrows
 DELETE FROM control_evaluation_failures
 WHERE tenant_id = $1 AND control_id = $2;
 

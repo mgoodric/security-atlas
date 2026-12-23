@@ -25,7 +25,7 @@ release upstream checks the context.
 ## What was changed
 
 - The context is checked in `visitAll` (`..`, `*` and filters), the range and
-  multi-key loops, and after a walk: one that was cut short returns the
+  multi-key loops, and after a walk (a path's and a placeholder object's): one that was cut short returns the
   context's error, not a shorter result.
 - Imports and lint findings (spelling, one unused method, one `Fprintf`).
 - What this repo's commit hooks reformat: gofmt comment layout, the CRLF line
