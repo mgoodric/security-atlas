@@ -19,7 +19,7 @@
 //   2. The DB CHECK `mcp_wp_ai_assist_invariant` rejects any row that
 //      claims human approval without a human_approver UUID.
 //   3. The state CHECK rejects every state outside ai_proposed | applied
-//      | rejected; no "edited" state exists, so the LLM cannot mutate
+//      | rejected | withdrawn; no "edited" state exists, so the LLM cannot mutate
 //      a proposal after the operator has reviewed it.
 //
 // This package is a pure DB layer. Tool-level concerns (which write tools
@@ -269,7 +269,7 @@ func (s *Store) WithCheck(toolName string, fn Check) *Store {
 	return s
 }
 
-// WithPendingCap overrides the per-(tenant, created_by) pending-proposal
+// WithPendingCap overrides the per-(tenant, person) pending-proposal
 // cap (default 5). Pass 0 or negative to disable the cap entirely
 // (NOT recommended outside test fixtures).
 func (s *Store) WithPendingCap(n int) *Store {

@@ -266,8 +266,8 @@ func validateToolInput(tool string, input json.RawMessage) error {
 	if _, _, err := createRiskScores(in); err != nil {
 		return err
 	}
-	// Whether the owner is an active user is checked when the proposal is
-	// confirmed, inside its transaction; only the shape is checked here.
+	// Only the owner's shape is checked here: whether it is an active user
+	// needs the database, which the tool's filing Check reads.
 	if _, err := parseOwnerUserID("create_risk tool_input", in.OwnerUserID); err != nil {
 		return err
 	}
@@ -331,8 +331,11 @@ func controlStateRecord(p Proposal) (*evidencev1.EvidenceRecord, error) {
 	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
 		return nil, fmt.Errorf("%w: apply update_control_state: parse input: %w", ErrInvalidInput, err)
 	}
-	if in.ControlID == "" || in.State == "" {
-		return nil, fmt.Errorf("%w: apply update_control_state: control_id and state are required", ErrInvalidInput)
+	if in.ControlID == "" {
+		return nil, fmt.Errorf("%w: apply update_control_state: control_id is required", ErrInvalidInput)
+	}
+	if in.State == "" {
+		return nil, fmt.Errorf("%w: apply update_control_state: state is required", ErrInvalidInput)
 	}
 	controlID, err := uuid.Parse(in.ControlID)
 	if err != nil {
@@ -447,8 +450,14 @@ func pushEvidenceRecord(p Proposal) (*evidencev1.EvidenceRecord, error) {
 	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
 		return nil, fmt.Errorf("%w: apply push_evidence: parse input: %w", ErrInvalidInput, err)
 	}
-	if in.ControlID == "" || in.Kind == "" || in.Result == "" {
-		return nil, fmt.Errorf("%w: apply push_evidence: control_id, kind, result are required", ErrInvalidInput)
+	if in.ControlID == "" {
+		return nil, fmt.Errorf("%w: apply push_evidence: control_id is required", ErrInvalidInput)
+	}
+	if in.Kind == "" {
+		return nil, fmt.Errorf("%w: apply push_evidence: kind is required", ErrInvalidInput)
+	}
+	if in.Result == "" {
+		return nil, fmt.Errorf("%w: apply push_evidence: result is required", ErrInvalidInput)
 	}
 	controlID, err := uuid.Parse(in.ControlID)
 	if err != nil {
@@ -595,8 +604,11 @@ func ApplyUpdateRiskTreatment(ctx context.Context, tx pgx.Tx, p Proposal) (strin
 	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
 		return "", fmt.Errorf("%w: apply update_risk_treatment: parse input: %w", ErrInvalidInput, err)
 	}
-	if in.RiskID == "" || in.Treatment == "" {
-		return "", fmt.Errorf("%w: apply update_risk_treatment: risk_id and treatment are required", ErrInvalidInput)
+	if in.RiskID == "" {
+		return "", fmt.Errorf("%w: apply update_risk_treatment: risk_id is required", ErrInvalidInput)
+	}
+	if in.Treatment == "" {
+		return "", fmt.Errorf("%w: apply update_risk_treatment: treatment is required", ErrInvalidInput)
 	}
 	riskID, err := uuid.Parse(in.RiskID)
 	if err != nil {

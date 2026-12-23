@@ -313,8 +313,8 @@ func ownerOf(cred credstore.Credential) writeproposals.Owner {
 }
 
 // writeCreateErr answers a refused filing. A missing or invalid field is a
-// 400 naming it (#3228); any other applier refusal takes the status and
-// code confirm gives it.
+// 400 naming it (#3228), whatever status confirm would give it, and keeps
+// confirm's code. A state conflict stays 409.
 func (h *Handler) writeCreateErr(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, writeproposals.ErrPendingCapExceeded):
@@ -335,7 +335,7 @@ func (h *Handler) writeCreateErr(w http.ResponseWriter, r *http.Request, err err
 		// CWE-209: a 5xx body never carries the wrapped error.
 		httpresp.WriteJSON(w, status, transitionErrBody{Error: "evidence ingest unavailable", Code: code})
 	default:
-		if status == http.StatusUnprocessableEntity || status == http.StatusNotFound {
+		if status != http.StatusConflict {
 			status = http.StatusBadRequest
 		}
 		httpresp.WriteJSON(w, status, transitionErrBody{Error: err.Error(), Code: code})

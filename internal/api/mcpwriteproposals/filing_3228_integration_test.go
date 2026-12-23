@@ -116,6 +116,7 @@ func (f filing) badInputs() []struct{ tool, input, field string } {
 		{"push_evidence", push(missing, "manual.attestation.v1", ok), "control_id"},
 		{"push_evidence", push("x", "manual.attestation.v1", ok), "control_id"},
 		{"push_evidence", push(c, "no.such.kind.v1", ok), "kind"},
+		{"push_evidence", push(c, "policy.acknowledgment.v1", ok), "kind"},
 		{"push_evidence", push(c, "manual.attestation.v1", `,"payload":{"attestor":"a"}`), "statement"},
 		{"push_evidence", push(c, "manual.attestation.v1", ok+`,"observed_at":"yesterday"`), "observed_at"},
 		{"update_risk_treatment", fmt.Sprintf(`{"risk_id":%q,"treatment":"avoid"}`, missing), "risk_id"},
@@ -174,8 +175,8 @@ func TestFiling3228_ConfirmOfOldBadRowsIsNever500(t *testing.T) {
 		}
 		id := seedProposal(t, f.admin, f.tenant, tc.tool, tc.input)
 		resp, raw := doJSON(t, http.MethodPost, f.url+"/"+id+"/confirm", f.adminJWT, "")
-		if resp.StatusCode < 400 || resp.StatusCode >= 500 {
-			t.Errorf("confirm %s %s: %d %s; want 4xx", tc.tool, tc.input, resp.StatusCode, raw)
+		if resp.StatusCode < 400 || resp.StatusCode >= 500 || !strings.Contains(string(raw), tc.field) {
+			t.Errorf("confirm %s %s: %d %s; want 4xx naming %q", tc.tool, tc.input, resp.StatusCode, raw, tc.field)
 			continue
 		}
 		resp, raw = doJSON(t, http.MethodPost, f.url+"/"+id+"/reject", f.adminJWT, "")
@@ -255,5 +256,46 @@ func TestFiling3228_CapListAndWithdrawFollowThePerson(t *testing.T) {
 	}
 	if status, body := f.file(renewed, "create_risk", input); status != http.StatusCreated {
 		t.Fatalf("file after withdrawing: %d %s", status, body)
+	}
+}
+
+// A proposal filed through the API while valid, and not valid any more when
+// confirmed, gets the reason and can still be rejected.
+func TestFiling3228_StaleProposalGivesReasonAndCanBeRejected(t *testing.T) {
+	f := newFiling(t)
+	ctx := context.Background()
+	cases := []struct{ name, input, stale, want string }{
+		{"archived category", `{"title":"t","category":"privacy"}`,
+			`UPDATE org_risk_categories SET archived = true WHERE tenant_id = $1 AND slug = 'privacy'`, "archived"},
+		{"disabled owner", fmt.Sprintf(`{"title":"t","category":"operational","owner_user_id":%q}`, f.user),
+			`UPDATE users SET status = 'disabled' WHERE tenant_id = $1 AND id = '` + f.user.String() + `'`, "owner_user_id"},
+	}
+	if _, err := f.admin.Exec(ctx, `SELECT seed_risk_categories($1)`, f.tenant); err != nil {
+		t.Fatalf("seed categories: %v", err)
+	}
+	ids := make([]string, len(cases))
+	for i, tc := range cases {
+		status, body := f.file(f.userJWT, "create_risk", tc.input)
+		if status != http.StatusCreated {
+			t.Fatalf("file %s: %d %s", tc.name, status, body)
+		}
+		var env struct {
+			Proposal struct{ ID string } `json:"proposal"`
+		}
+		_ = json.Unmarshal([]byte(body), &env)
+		ids[i] = env.Proposal.ID
+	}
+	for i, tc := range cases {
+		if _, err := f.admin.Exec(ctx, tc.stale, f.tenant); err != nil {
+			t.Fatalf("make %s stale: %v", tc.name, err)
+		}
+		resp, raw := doJSON(t, http.MethodPost, f.url+"/"+ids[i]+"/confirm", f.adminJWT, "")
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(raw), tc.want) {
+			t.Errorf("confirm %s: %d %s; want 400 saying %q", tc.name, resp.StatusCode, raw, tc.want)
+		}
+		resp, raw = doJSON(t, http.MethodPost, f.url+"/"+ids[i]+"/reject", f.adminJWT, "")
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("reject %s: %d %s", tc.name, resp.StatusCode, raw)
+		}
 	}
 }
