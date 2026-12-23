@@ -164,7 +164,7 @@ func (q *Queries) ListActiveUsersForTenant(ctx context.Context, tenantID pgtype.
 const listStalenessControls = `-- name: ListStalenessControls :many
 SELECT c.id AS control_id,
        c.bundle_id,
-       COALESCE(ef.freshness_class, c.freshness_class::text)::text AS freshness_class,
+       COALESCE(ef.freshness_class, c.freshness_class, '')::text AS freshness_class,
        ef.valid_until,
        COALESCE(ef.is_stale, TRUE)::boolean AS is_stale,
        EXISTS (
@@ -183,7 +183,7 @@ LEFT JOIN evidence_freshness ef
 WHERE c.tenant_id = $1
   AND c.superseded_by IS NULL
   AND EXISTS (SELECT 1 FROM evidence_freshness x WHERE x.tenant_id = $1)
-ORDER BY 3, c.id
+ORDER BY COALESCE(ef.freshness_class, c.freshness_class) NULLS LAST, c.id
 `
 
 type ListStalenessControlsRow struct {

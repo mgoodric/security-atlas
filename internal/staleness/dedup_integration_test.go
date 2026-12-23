@@ -261,6 +261,17 @@ func TestDigest_CountMatchesFreshnessRead(t *testing.T) {
 	r.wantDigestStale(3)
 }
 
+// controls.freshness_class is nullable.
+func TestRollup_ControlWithNoClass(t *testing.T) {
+	r := newRig(t)
+	ctrl := seedControl(t, r.admin, r.tenant, "")
+	r.set(ctrl, stateStale)
+	seedControl(t, r.admin, r.tenant, "") // no read-model row
+	if rep := r.sweep(); rep.StaleControls != 2 {
+		t.Errorf("StaleControls = %d, want 2", rep.StaleControls)
+	}
+}
+
 func (r *rig) freshnessRows() []freshness.ControlFreshness {
 	r.t.Helper()
 	rows, err := freshness.NewStore(r.app).List(ctxFor(r.t, r.tenant))

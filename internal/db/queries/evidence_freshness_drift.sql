@@ -72,7 +72,7 @@ RETURNING *;
 -- (#3321): superseded versions are left out, a version with no read-model row
 -- is stale, and there are no rows until the read model has one.
 SELECT c.id AS control_id,
-       COALESCE(ef.freshness_class, c.freshness_class::text)::text AS freshness_class,
+       COALESCE(ef.freshness_class, c.freshness_class, '')::text AS freshness_class,
        ef.latest_observed_at,
        ef.valid_until,
        COALESCE(ef.is_stale, TRUE)::boolean AS is_stale,
@@ -84,7 +84,7 @@ LEFT JOIN evidence_freshness ef
 WHERE c.tenant_id = $1
   AND c.superseded_by IS NULL
   AND EXISTS (SELECT 1 FROM evidence_freshness x WHERE x.tenant_id = $1)
-ORDER BY 2, c.id;
+ORDER BY COALESCE(ef.freshness_class, c.freshness_class) NULLS LAST, c.id;
 
 -- name: GetEvidenceFreshnessByControl :one
 -- Single-control freshness lookup — used by tests and by future per-control
