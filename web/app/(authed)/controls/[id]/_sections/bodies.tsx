@@ -387,7 +387,9 @@ export function VersionHistoryBody({
                   ) : null}
                   )
                 </>
-              ) : null}
+              ) : (
+                " (note author not recorded)"
+              )}
             </span>
           ) : null}
         </li>

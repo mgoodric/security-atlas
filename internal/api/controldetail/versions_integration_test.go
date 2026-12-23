@@ -7,13 +7,18 @@ package controldetail_test
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	"github.com/mgoodric/security-atlas/internal/api"
+	"github.com/mgoodric/security-atlas/internal/api/authctx"
 	"github.com/mgoodric/security-atlas/internal/api/controldetail"
+	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/api/liveroletest"
+	"github.com/mgoodric/security-atlas/internal/api/tenancymw"
 	"github.com/mgoodric/security-atlas/internal/dbtest"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
@@ -96,6 +101,28 @@ func TestVersionsForControl_FailsClosed(t *testing.T) {
 	cancel()
 	if _, err := store.VersionsForControl(cancelled, uuid.New()); err == nil {
 		t.Error("cancelled context: want an error")
+	}
+}
+
+// A database failure answers 500 and leaks nothing about it.
+func TestVersions_DatabaseFailureIs500(t *testing.T) {
+	app := dbtest.NewAppPool(t)
+	app.Close()
+	h := controldetail.New(controldetail.NewStore(app))
+	r := chi.NewRouter()
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			ctx := authctx.WithCredential(req.Context(), credstore.Credential{
+				TenantID: uuid.NewString(), UserID: "admin-3215", IsAdmin: true,
+			})
+			next.ServeHTTP(w, req.WithContext(ctx))
+		})
+	})
+	r.Use(tenancymw.Middleware)
+	r.Get("/v1/controls/{id}/versions", h.Versions)
+	rec := serve(r, versionsURL(uuid.New()))
+	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "pool") {
+		t.Fatalf("status %d body %s; want a plain 500", rec.Code, rec.Body.String())
 	}
 }
 

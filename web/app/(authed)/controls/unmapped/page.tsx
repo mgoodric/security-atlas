@@ -430,9 +430,10 @@ function Choices({
           onConfirm={(answer) => choose.mutate({ scfID: picked, answer })}
         >
           <p className="text-sm" data-testid="unmapped-stays-behind">
-            This writes a new version: owners, risks, exceptions, evidence and
-            state stay on the old one until a tenant admin carries the links
-            forward.
+            This writes a new version. Owner, risk, exception and other links
+            stay on the old version until a tenant admin carries them forward.
+            Its evidence and state stay there; the new version needs new
+            evidence.
           </p>
         </AnchorFitQuestion>
       ) : null}

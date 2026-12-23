@@ -17,6 +17,7 @@ const A = "a3215000-0000-4000-8000-000000000001";
 const B = "a3215000-0000-4000-8000-000000000002";
 const NEW_A = "a3215000-0000-4000-8000-000000000003";
 const WHO = "a3215000-0000-4000-8000-000000000009";
+const EDITOR = "a3215000-0000-4000-8000-000000000008";
 
 function json(route: Route, status: number, body: unknown) {
   return route.fulfill({
@@ -121,7 +122,7 @@ test("pick an anchor, then confirm nothing fits", async ({
   await page.getByTestId("unmapped-pick").click();
   // Picking writes nothing: the fit is asked, with neither preselected.
   await expect(page.getByTestId("unmapped-stays-behind")).toContainText(
-    "stay on the old one",
+    "until a tenant admin carries them forward. Its evidence and state stay there",
   );
   await expect(page.getByTestId("anchor-fit-exact")).not.toBeChecked();
   await expect(page.getByTestId("anchor-fit-partial")).not.toBeChecked();
@@ -241,7 +242,10 @@ test("the History tab lists each version, who made it and when", async ({
 }) => {
   await page.route(/\/api\/people(\?.*)?$/, (route) =>
     json(route, 200, {
-      users: [{ id: WHO, display_name: "Mina Mapper", status: "active" }],
+      users: [
+        { id: WHO, display_name: "Mina Mapper", status: "active" },
+        { id: EDITOR, display_name: "Eli Editor", status: "active" },
+      ],
       api_keys: [],
     }),
   );
@@ -283,6 +287,8 @@ test("the History tab lists each version, who made it and when", async ({
             current: true,
             anchor_fit: "none",
             anchor_fit_note: "A lunch is not a control.",
+            note_by: EDITOR,
+            note_at: "2026-12-02T12:00:00Z",
           },
           {
             ...version,
@@ -290,6 +296,7 @@ test("the History tab lists each version, who made it and when", async ({
             version: 1,
             current: false,
             anchor_fit: "not_mapped_yet",
+            anchor_fit_note: "Nobody has looked.",
           },
         ],
       });
@@ -306,6 +313,10 @@ test("the History tab lists each version, who made it and when", async ({
   await expect(entries.first().getByTestId("version-history-by")).toHaveText(
     "Mina Mapper",
   );
+  await expect(
+    entries.first().getByTestId("version-history-note-by"),
+  ).toHaveText("Eli Editor");
+  await expect(entries.nth(1)).toContainText("(note author not recorded)");
   await expect(
     entries.nth(1).getByTestId("version-history-link"),
   ).toHaveAttribute("href", `/controls/${A}`);

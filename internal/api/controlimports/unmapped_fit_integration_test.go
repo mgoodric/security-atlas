@@ -53,7 +53,7 @@ func TestMapControlConfirmedAsNoFit(t *testing.T) {
 	})
 	if _, err := admin.Exec(context.Background(), `
 		INSERT INTO framework_versions (id, tenant_id, framework_id, version, status)
-		SELECT $1, NULL, id, $2, 'legacy' FROM frameworks WHERE slug = 'scf' AND tenant_id IS NULL`,
+		SELECT $1, NULL, id, $2, 'legacy' FROM frameworks WHERE slug = 'scf' AND tenant_id IS NULL LIMIT 1`,
 		oldVersion, oldRelease); err != nil {
 		t.Fatalf("seed old release: %v", err)
 	}
