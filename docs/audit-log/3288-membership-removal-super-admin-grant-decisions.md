@@ -19,7 +19,7 @@ an account in their tenant. Before this they could only suspend it. The
 last-super-admin refusal means another active super admin exists to grant it
 again.
 
-Ending the grant makes this an ordinary account, so a tenant admin can then issue a reset link for it, as for any local member, unless another of their accounts still holds one. Before granting super admin again, have the person change their password.
+Ending the grant makes this an ordinary account, so a tenant admin can then issue a reset link for it, as for any local member, unless another of the person's accounts still holds a grant. Before granting super admin again, have the person change their password.
 
 ## D2: restore guard for disabled accounts that hold a grant
 
