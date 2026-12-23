@@ -125,6 +125,40 @@ STRM stores "confirmed no overlap" as data. The coverage endpoint
 filters those edges out by design — they surface only in the
 mapping-inspector UI, not the coverage view.
 
+## Controls not mapped yet
+
+If nobody has decided which SCF control fits, don't pick a poor match and
+don't claim that none fits. Record the control as **Not mapped yet**
+(`anchor_fit: not_mapped_yet`): it has no `scf_anchor_id` and needs no
+note.
+
+| State          | Shown as       | Meaning                                                                |
+| -------------- | -------------- | ---------------------------------------------------------------------- |
+| not_mapped_yet | Not mapped yet | Nobody has decided. There is work to do.                               |
+| none           | No SCF fit     | Someone decided that no SCF control fits, and wrote a note saying why. |
+
+The control keeps your control ID and tested-under criteria, takes
+evidence, is evaluated and can be linked to risks. It earns no framework
+credit until it is mapped. In a control import, choose **Approve as not
+mapped yet** on the row, or run
+`atlas-cli controls import approve <batch> <row> --not-mapped`. A named
+person has to approve it, and **Approve clear rows** never chooses it.
+
+To list what is left to map, filter the Controls page by **Anchor fit:
+Not mapped yet**. To map one, re-upload its bundle with `scf_anchor_id`,
+`scf_release` and `anchor_fit: exact` or `partial`. That creates a new
+version of the control, as any change of fit does.
+
+A bundle declares the state like this:
+
+```yaml
+bundle_schema_version: "1"
+bundle_id: ac-07
+title: "Annual ethics lunch"
+anchor_fit: not_mapped_yet
+implementation_type: manual_attested
+```
+
 ## Controls with no SCF equivalent
 
 Some controls an auditor tests have no real SCF equivalent. SOC 2 CC1
@@ -142,7 +176,7 @@ well the anchor fits in the control's `control.yaml`:
 | `partial`    | The anchor covers the control's intent only in part.                                    |
 | `none`       | No SCF control fits. The anchor is the nearest catch-all, or the control has no anchor. |
 
-`anchor_fit_note` is required whenever `anchor_fit` is not `exact`.
+`anchor_fit_note` is required when `anchor_fit` is `partial` or `none`.
 Use it to say what the anchor misses, so an auditor reading the control
 sees the gap without asking.
 

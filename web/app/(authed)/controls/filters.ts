@@ -152,13 +152,14 @@ export type AnchorRow = {
   legacyAnchor?: boolean;
 };
 
-export type AnchorFit = "exact" | "partial" | "none";
+export type AnchorFit = "exact" | "partial" | "none" | "not_mapped_yet";
 
 export const ANCHOR_FIT_OPTIONS: { value: string; label: string }[] = [
   { value: ALL, label: "All fits" },
   { value: "exact", label: "Exact" },
   { value: "partial", label: "Partial" },
   { value: "none", label: "No SCF fit" },
+  { value: "not_mapped_yet", label: "Not mapped yet" },
 ];
 
 /**
@@ -169,9 +170,12 @@ export const ANCHOR_FIT_OPTIONS: { value: string; label: string }[] = [
 export function anchorFitMarker(
   row: Pick<AnchorRow, "anchorFit" | "anchorFitNote">,
 ): { label: string; title: string } | null {
-  if (row.anchorFit !== "partial" && row.anchorFit !== "none") return null;
+  if (!row.anchorFit || row.anchorFit === "exact") return null;
   return {
-    label: row.anchorFit === "partial" ? "Partial fit" : "No SCF fit",
+    label:
+      row.anchorFit === "partial"
+        ? "Partial fit"
+        : anchorFitLabel(row.anchorFit),
     title: row.anchorFitNote ?? "",
   };
 }
@@ -180,6 +184,7 @@ export function anchorFitMarker(
 export function anchorFitLabel(fit: string | undefined): string {
   if (fit === "partial") return "Partial";
   if (fit === "none") return "No SCF fit";
+  if (fit === "not_mapped_yet") return "Not mapped yet";
   return "Exact";
 }
 

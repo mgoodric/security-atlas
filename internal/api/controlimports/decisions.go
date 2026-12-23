@@ -29,6 +29,7 @@ func (h *Handler) WithDecisions(d controlimport.DecisionStore) *Handler {
 type approveBody struct {
 	CandidateRank      int            `json:"candidate_rank"`
 	SCFID              string         `json:"scf_id"`
+	NotMapped          bool           `json:"not_mapped"`
 	ImplementationType string         `json:"implementation_type"`
 	ApplicabilityExpr  map[string]any `json:"applicability_expr"`
 }
@@ -47,7 +48,8 @@ type duplicateResponse struct {
 
 // Approve approves a staged row with one of its candidates
 // ({"candidate_rank": n}) or any anchor of the batch's SCF release
-// ({"scf_id": "IAC-06"}), creating a control in the caller's tenant.
+// ({"scf_id": "IAC-06"}), or as not mapped yet ({"not_mapped": true}),
+// creating a control in the caller's tenant.
 func (h *Handler) Approve(w http.ResponseWriter, r *http.Request) {
 	approver, ok := decidingPerson(w, r)
 	if !ok {
@@ -63,6 +65,7 @@ func (h *Handler) Approve(w http.ResponseWriter, r *http.Request) {
 		Approver:           approver,
 		CandidateRank:      body.CandidateRank,
 		SCFID:              body.SCFID,
+		NotMapped:          body.NotMapped,
 		ImplementationType: body.ImplementationType,
 		ApplicabilityExpr:  body.ApplicabilityExpr,
 	})

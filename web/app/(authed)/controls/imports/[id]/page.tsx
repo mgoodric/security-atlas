@@ -361,7 +361,10 @@ function ProgressLine({
   );
 }
 
-type ApproveChoice = { candidate_rank: number } | { scf_id: string };
+type ApproveChoice =
+  | { candidate_rank: number }
+  | { scf_id: string }
+  | { not_mapped: true };
 
 function ImportRow({
   batchID,
@@ -399,13 +402,20 @@ function ImportRow({
 
   const approveM = useMutation({
     mutationFn: (choice: ApproveChoice) =>
-      postJSON<{ scf_id?: string }>(rowPath(batchID, row.id, "approve"), {
-        ...choice,
-        ...(implType ? { implementation_type: implType } : {}),
-        ...(settingScope && appl != null ? { applicability_expr: appl } : {}),
-      }),
+      postJSON<{ scf_id?: string; not_mapped?: boolean }>(
+        rowPath(batchID, row.id, "approve"),
+        {
+          ...choice,
+          ...(implType ? { implementation_type: implType } : {}),
+          ...(settingScope && appl != null ? { applicability_expr: appl } : {}),
+        },
+      ),
     onSuccess: (d) => {
-      toast(`Approved ${row.external_id} with ${d.scf_id ?? "the anchor"}`);
+      toast(
+        d.not_mapped
+          ? `Approved ${row.external_id} as not mapped yet`
+          : `Approved ${row.external_id} with ${d.scf_id ?? "the anchor"}`,
+      );
       setSearching(false);
     },
     onSettled: onDecided,
@@ -538,6 +548,16 @@ function ImportRow({
             <Button
               variant="outline"
               size="sm"
+              disabled={blocked}
+              onClick={() => approveM.mutate({ not_mapped: true })}
+              title="Create the control with no SCF anchor, to map later. It earns no framework credit."
+              data-testid="control-import-approve-not-mapped"
+            >
+              Approve as not mapped yet
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
               ref={rejectRef}
               onClick={() => setRejecting(true)}
               disabled={busy}
@@ -660,7 +680,14 @@ function Decision({ row }: { row: BatchRow }) {
   if (row.status === "approved") {
     return (
       <p className="text-sm" data-testid="control-import-row-decision">
-        Approved with <span className="font-mono">{row.approved_scf_id}</span>.{" "}
+        {row.not_mapped ? (
+          "Approved as not mapped yet."
+        ) : (
+          <>
+            Approved with{" "}
+            <span className="font-mono">{row.approved_scf_id}</span>.
+          </>
+        )}{" "}
         {row.control_id ? (
           <Link
             href={`/controls/${encodeURIComponent(row.control_id)}`}

@@ -23,6 +23,7 @@ func newControlsImportApproveCmd() *cobra.Command {
 	var (
 		candidate  int
 		scfID      string
+		notMapped  bool
 		implType   string
 		applExpr   string
 		jsonOutput bool
@@ -32,23 +33,33 @@ func newControlsImportApproveCmd() *cobra.Command {
 		Short: "approve a staged control, creating a real control in the organisation",
 		Long: "Approve one staged control of an import batch. --candidate N picks the row's " +
 			"candidate of rank N (see `controls import show`); --scf-id picks any anchor of the " +
-			"batch's SCF release. The control is created with the row's title and description, " +
+			"batch's SCF release; --not-mapped approves it as not mapped yet, with no SCF anchor " +
+			"and no framework credit. The control is created with the row's title and description, " +
 			"the organisation control ID and tested-under criteria as external references, and " +
 			"--implementation-type / --applicability-expr when given (otherwise the row's, then " +
 			"manual_attested and applicable everywhere). <row> is the row's ID or its sheet row " +
 			"number. The credential must belong to a person: a machine credential cannot approve.",
 		Args: cobra.ExactArgs(2),
 		PreRunE: func(_ *cobra.Command, _ []string) error {
-			if (candidate > 0) == (strings.TrimSpace(scfID) != "") {
-				return fmt.Errorf("give exactly one of --candidate or --scf-id")
+			choices := 0
+			for _, chosen := range []bool{candidate > 0, strings.TrimSpace(scfID) != "", notMapped} {
+				if chosen {
+					choices++
+				}
+			}
+			if choices != 1 {
+				return fmt.Errorf("give exactly one of --candidate, --scf-id or --not-mapped")
 			}
 			return resolveCommon()
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			body := map[string]any{}
-			if candidate > 0 {
+			switch {
+			case notMapped:
+				body["not_mapped"] = true
+			case candidate > 0:
 				body["candidate_rank"] = candidate
-			} else {
+			default:
 				body["scf_id"] = strings.TrimSpace(scfID)
 			}
 			if implType != "" {
@@ -66,6 +77,7 @@ func newControlsImportApproveCmd() *cobra.Command {
 	}
 	cmd.Flags().IntVar(&candidate, "candidate", 0, "approve with the row's candidate of this rank")
 	cmd.Flags().StringVar(&scfID, "scf-id", "", "approve with this SCF anchor code from the batch's SCF release")
+	cmd.Flags().BoolVar(&notMapped, "not-mapped", false, "approve as not mapped yet, with no SCF anchor")
 	cmd.Flags().StringVar(&implType, "implementation-type", "", "automated, semi_automated, manual_attested or manual_periodic")
 	cmd.Flags().StringVar(&applExpr, "applicability-expr", "", "applicability expression as JSON (default: applies everywhere)")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the API response as JSON")
@@ -160,7 +172,11 @@ func renderRowDecision(out io.Writer, d controlimport.RowDecision) {
 	switch d.Status {
 	case controlimport.RowStatusApproved:
 		_, _ = fmt.Fprintf(out, "  control: %s (bundle %s)\n", printable(d.ControlID), printable(d.BundleID))
-		_, _ = fmt.Fprintf(out, "  anchor:  %s in SCF release %s\n", printable(d.SCFID), printable(d.SCFRelease))
+		if d.NotMapped {
+			_, _ = fmt.Fprintln(out, "  anchor:  not mapped yet")
+		} else {
+			_, _ = fmt.Fprintf(out, "  anchor:  %s in SCF release %s\n", printable(d.SCFID), printable(d.SCFRelease))
+		}
 		for _, r := range d.ExternalRefs {
 			_, _ = fmt.Fprintf(out, "  ref:     %s %s %s\n", printable(r.System), printable(r.Kind), printable(r.ID))
 		}

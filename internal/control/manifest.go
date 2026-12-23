@@ -49,9 +49,10 @@ type Manifest struct {
 	// SCFAnchorID is a code (MissingSCFRelease, #1774).
 	SCFRelease string `yaml:"scf_release,omitempty" json:"scf_release,omitempty"`
 	// AnchorFit states how well SCFAnchorID fits the control's intent:
-	// exact (the default when omitted), partial, or none (issue #1736).
-	// A non-exact fit needs AnchorFitNote; `none` also allows an empty
-	// SCFAnchorID, for a control with no SCF equivalent at all.
+	// exact (the default when omitted), partial, none (issue #1736) or
+	// not_mapped_yet (#3214). partial and none need AnchorFitNote. `none`
+	// also allows an empty SCFAnchorID, for a control with no SCF equivalent
+	// at all; not_mapped_yet requires it empty.
 	AnchorFit          string `yaml:"anchor_fit,omitempty"      json:"anchor_fit,omitempty"`
 	AnchorFitNote      string `yaml:"anchor_fit_note,omitempty" json:"anchor_fit_note,omitempty"`
 	ControlFamily      string `yaml:"control_family,omitempty" json:"control_family,omitempty"`
@@ -124,12 +125,17 @@ const (
 	AnchorFitExact   = "exact"
 	AnchorFitPartial = "partial"
 	AnchorFitNone    = "none"
+	// AnchorFitNotMapped is "nobody has decided yet" (#3214): no anchor and
+	// no note. It is not `none`, which is a decision.
+	AnchorFitNotMapped = "not_mapped_yet"
 )
 
 var allowedAnchorFits = map[string]struct{}{
 	AnchorFitExact:   {},
 	AnchorFitPartial: {},
 	AnchorFitNone:    {},
+
+	AnchorFitNotMapped: {},
 }
 
 var allowedLifecycleStates = map[string]struct{}{
@@ -210,18 +216,23 @@ func (m *Manifest) ValidateStructural() error {
 
 	if m.AnchorFit != "" {
 		if _, ok := allowedAnchorFits[m.AnchorFit]; !ok {
-			return fmt.Errorf("control bundle: anchor_fit %q is not one of exact|partial|none", m.AnchorFit)
+			return fmt.Errorf("control bundle: anchor_fit %q is not one of exact|partial|none|not_mapped_yet", m.AnchorFit)
 		}
 	}
-	if m.AnchorFitOrDefault() != AnchorFitExact && strings.TrimSpace(m.AnchorFitNote) == "" {
+	notMapped := m.AnchorFit == AnchorFitNotMapped
+	if m.AnchorFitOrDefault() != AnchorFitExact && !notMapped && strings.TrimSpace(m.AnchorFitNote) == "" {
 		return fmt.Errorf("control bundle: anchor_fit_note is required when anchor_fit is %q (say why the SCF anchor does not fully fit)", m.AnchorFit)
 	}
 
 	// AC-4: missing required metadata (scf_anchor_id is the canonical
 	// example) must reject with an error pointing at the field. The one
-	// exception is anchor_fit: none, ADR 0013's honest "unmapped": no SCF
-	// control fits, so the control may stand unanchored.
-	if m.SCFAnchorID == "" && m.AnchorFit != AnchorFitNone {
+	// exceptions are anchor_fit: none, ADR 0013's honest "unmapped" (no SCF
+	// control fits), and not_mapped_yet (#3214, nobody has decided). Credit
+	// flows through the anchor, so not_mapped_yet refuses one.
+	if notMapped && m.SCFAnchorID != "" {
+		return fmt.Errorf("control bundle: scf_anchor_id must be omitted when anchor_fit is not_mapped_yet (set anchor_fit to exact or partial to map the control)")
+	}
+	if m.SCFAnchorID == "" && m.AnchorFit != AnchorFitNone && !notMapped {
 		return fmt.Errorf("control bundle: scf_anchor_id is required (canvas invariant 7: every control must be anchored; if no SCF control fits, set anchor_fit: none with an anchor_fit_note)")
 	}
 

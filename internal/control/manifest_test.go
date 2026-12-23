@@ -208,6 +208,9 @@ func TestValidateStructural_AnchorFit(t *testing.T) {
 			m.AnchorFitNote = note
 			m.SCFAnchorID = ""
 		}, "scf_anchor_id is required"},
+		{"not mapped yet, no anchor, no note", func(m *Manifest) { m.AnchorFit = "not_mapped_yet"; m.SCFAnchorID = "" }, ""},
+		{"not mapped yet with an anchor", func(m *Manifest) { m.AnchorFit = "not_mapped_yet" }, "scf_anchor_id must be omitted"},
+		{"no anchor and no fit", func(m *Manifest) { m.SCFAnchorID = "" }, "scf_anchor_id is required"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
