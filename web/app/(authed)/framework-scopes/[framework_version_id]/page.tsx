@@ -161,6 +161,7 @@ export default function FrameworkScopesPage() {
     mutationFn: (id: string) => transition(id, "submit"),
     onSuccess: () => {
       setBanner(null);
+      approveMut.reset();
       reset();
     },
     onError: onTransitionError,
@@ -173,7 +174,11 @@ export default function FrameworkScopesPage() {
       setBanner(null);
       reset();
     },
-    onError: onTransitionError,
+    // A self-approval refusal has its own notice (#3210).
+    onError: (e: unknown) => {
+      if (isSelfApprovalRefusal(e)) setBanner(null);
+      else onTransitionError(e);
+    },
   });
   const activateMut = useMutation({
     mutationFn: ({
@@ -194,6 +199,7 @@ export default function FrameworkScopesPage() {
     mutationFn: ({ id, predicate }: { id: string; predicate: unknown }) =>
       patchPredicate(id, predicate),
     onSuccess: (data) => {
+      approveMut.reset();
       if (data.approval_invalidated) {
         setBanner(
           "Approval invalidated — predicate changed, resubmit for review.",
@@ -251,11 +257,12 @@ export default function FrameworkScopesPage() {
         </p>
       }
     >
-      {isSelfApprovalRefusal(approveMut.error) && (
-        <SelfApprovalRefusal message={approveMut.error.message} />
-      )}
+      {action?.kind === "approve" &&
+        isSelfApprovalRefusal(approveMut.error) && (
+          <SelfApprovalRefusal message={approveMut.error.message} />
+        )}
 
-      {banner && !isSelfApprovalRefusal(approveMut.error) && (
+      {banner && (
         <Alert variant="destructive">
           <AlertTitle>Heads up</AlertTitle>
           <AlertDescription>{banner}</AlertDescription>

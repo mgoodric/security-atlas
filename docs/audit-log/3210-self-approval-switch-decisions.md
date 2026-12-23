@@ -19,7 +19,9 @@ Only ones the setting would lift and that are about the approver's own
 work: requester is approver (scope, exception, policy) and approver wrote
 or edited the draft (policy). Not carried: exception denial, a requester
 recorded by session, a draft last edited by a machine credential, and any
-role or not-a-person refusal.
+role or not-a-person refusal. The setting does lift the machine-edited
+refusal (`ErrEditorNotPerson`); it is left out because the approver is not
+the requester there, so "a second person is needed" would be wrong.
 
 ## D4 — risk acceptance left out
 

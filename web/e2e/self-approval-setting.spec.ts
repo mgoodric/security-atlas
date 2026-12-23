@@ -16,6 +16,7 @@
 import type { Page } from "@playwright/test";
 
 import { ATLAS_JWT_COOKIE } from "../lib/auth";
+import { expectNoSeriousAxe, seriousAxeViolations } from "./axe-gate";
 import { expect, test } from "./fixtures";
 import { seedFromFixture } from "./seed";
 
@@ -170,6 +171,11 @@ test.describe("#3210 — the Allow self-approval switch", () => {
     await page.goto(`/framework-scopes/${FV}`);
     await page.getByTestId("framework-scope-approve").click();
     await expectRefusal(page);
+    // The route sweep never sees this state.
+    expectNoSeriousAxe(
+      await seriousAxeViolations(page),
+      "/framework-scopes/[framework_version_id] self-approval refused",
+    );
   });
 
   test("the admin turns it on, approves the scope and sees Self-approved", async ({
@@ -182,9 +188,13 @@ test.describe("#3210 — the Allow self-approval switch", () => {
 
     const box = page
       .getByTestId("settings-tenant-self-approval")
-      .getByRole("checkbox");
+      .getByRole("checkbox", { name: "Allow self-approval" });
     await expect(box).not.toBeChecked();
     await expect(box).toBeEnabled();
+    expectNoSeriousAxe(
+      await seriousAxeViolations(page),
+      "/settings Approvals control",
+    );
     await box.click();
     await page.getByTestId("settings-tenant-self-approval-save").click();
     await expect(
