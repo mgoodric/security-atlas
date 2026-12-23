@@ -128,8 +128,9 @@ refuses a manifest that does not list exactly those four documents.
 
 A signature does not record which hash it was made with, so the script asks
 `cosign` up to three times: with SHA-256, SHA-384 and SHA-512. One `OK` is
-enough. cosign older than v3.1 signed with SHA-256 whatever the key; from v3.1
-the hash follows the key, for example SHA-384 for a P-384 key. `cosign` prints
+enough. Older cosign releases let the key service choose the hash (Vault:
+SHA-256; AWS and Azure: the key's own); cosign v3.1.7 chooses it from the key,
+for example SHA-384 for a P-384 key. `cosign` prints
 deprecation warnings for some of the script's options; they do not change the
 result.
 

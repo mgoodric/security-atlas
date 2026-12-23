@@ -21,9 +21,9 @@ import (
 )
 
 // #3355: verify-export.sh with the real cosign and a .pub file, for each key
-// type and each hash a signature may have been made with. SHA-256 is what
-// cosign before v3.1 used whatever the key; the key's own hash is what v3.1
-// uses. The signatures are made here, so no KMS is needed.
+// type and each hash a signature may have been made with: SHA-256, which Vault
+// used with older cosign whatever the key, and the key's own. The signatures
+// are made here, so no KMS is needed.
 func TestIntegration_VerifyExportScript_EachKeyAndHash(t *testing.T) {
 	inCI := os.Getenv("CI") != ""
 	requireRecipeTools(t, inCI)

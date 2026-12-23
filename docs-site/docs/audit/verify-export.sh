@@ -132,10 +132,10 @@ for ((i = 0; i < 64; i += 2)); do
 done >"$work/digest"
 [ "$(wc -c <"$work/digest")" -eq 32 ] || cannot "could not write the digest"
 
-# A signature does not record its hash, and cosign takes one per run. Before
-# v3.1 cosign signed with SHA-256 whatever the key; from v3.1 it uses the hash
-# that matches the key (SHA-384 for P-384, SHA-512 for P-521). So each is
-# tried. One that verifies is enough. STOP needs every answer to be that the
+# A signature does not record its hash, and cosign takes one per run. Older
+# cosign releases let the key service choose it (Vault: SHA-256; AWS and
+# Azure: the key's own); cosign v3.1.7 chooses it from the key (SHA-384 for
+# P-384, SHA-512 for P-521). So each is tried. One that verifies is enough. STOP needs every answer to be that the
 # signature does not match; any other answer leaves the bundle unchecked.
 verified=false
 refused=false

@@ -20,6 +20,7 @@ package cosign
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -96,7 +97,7 @@ func validateKeylessEndpoints(fulcioURL, rekorURL string) error {
 //		    --identity-token <tokenFile> \
 //		    --output-signature <sigFile> --output-certificate <certFile> \
 //		    --use-signing-config=false --tlog-upload=true \
-//		    --new-bundle-format=false -
+//		    --new-bundle-format=false --bundle <bundleFile> -
 //
 //	  - --fulcio-url / --rekor-url: the operator's PRIVATE endpoints. There is
 //	    no default; absent these the call is rejected offline.
@@ -108,11 +109,12 @@ func validateKeylessEndpoints(fulcioURL, rekorURL string) error {
 //	  - --use-signing-config=false: do NOT fetch a TUF signing-config from a
 //	    well-known location — the operator supplies the endpoints explicitly.
 //	  - --tlog-upload=true: upload to the operator's Rekor (the transparency
-//	    log IS the keyless value). The Rekor log index is parsed from cosign's
-//	    stderr.
-//	  - --new-bundle-format=false: from cosign v3.1 the default refuses to
-//	    sign without --bundle and ignores --output-signature/-certificate
-//	    (#3355). Deprecated, and no live test covers the keyless path.
+//	    log IS the keyless value).
+//	  - --bundle <bundleFile>: read for the Rekor log index, which cosign
+//	    v3.1.7 no longer prints. Older releases that print it are still read.
+//	  - --new-bundle-format=false: by default cosign v3.1.7 refuses to sign
+//	    without --bundle and ignores --output-signature/-certificate (#3355).
+//	    Deprecated, and no live test covers the keyless path.
 //	  - trailing "-": read the blob from stdin.
 func (c *Client) SignBlobKeyless(ctx context.Context, p KeylessSignParams) (KeylessSignOutput, error) {
 	if err := validateKeylessEndpoints(p.FulcioURL, p.RekorURL); err != nil {
@@ -144,6 +146,12 @@ func (c *Client) SignBlobKeyless(ctx context.Context, p KeylessSignParams) (Keyl
 	}
 	defer cleanupCert()
 
+	bundleFile, cleanupBundle, err := writePrivateTemp("atlas-oscal-keyless-*.bundle", nil)
+	if err != nil {
+		return KeylessSignOutput{}, fmt.Errorf("%w: %v", ErrSignFailed, err)
+	}
+	defer cleanupBundle()
+
 	args := []string{
 		"sign-blob",
 		"--yes",
@@ -155,6 +163,7 @@ func (c *Client) SignBlobKeyless(ctx context.Context, p KeylessSignParams) (Keyl
 		"--use-signing-config=false",
 		"--tlog-upload=true",
 		"--new-bundle-format=false",
+		"--bundle", bundleFile,
 		"-",
 	}
 	_, stderr, runErr := c.run.run(ctx, c.bin, c.buildEnv(os.Getenv), p.Blob, args...)
@@ -174,7 +183,7 @@ func (c *Client) SignBlobKeyless(ctx context.Context, p KeylessSignParams) (Keyl
 	return KeylessSignOutput{
 		Signature:      []byte(strings.TrimSpace(string(sig))),
 		CertificatePEM: strings.TrimSpace(string(cert)),
-		RekorLogIndex:  parseRekorLogIndex(stderr),
+		RekorLogIndex:  rekorLogIndex(bundleFile, stderr),
 	}, nil
 }
 
@@ -255,6 +264,22 @@ func writePrivateTemp(pattern string, contents []byte) (string, func(), error) {
 		return "", func() {}, err
 	}
 	return path, cleanup, nil
+}
+
+// rekorLogIndex reads the index from the bundle cosign wrote, else from its
+// stderr; -1 when neither has one.
+func rekorLogIndex(bundleFile string, stderr []byte) int64 {
+	var bundle struct {
+		RekorBundle *struct {
+			Payload struct{ LogIndex *int64 }
+		} `json:"rekorBundle"`
+	}
+	raw, err := os.ReadFile(bundleFile) //nolint:gosec // path is a private temp file we created
+	if err == nil && json.Unmarshal(raw, &bundle) == nil &&
+		bundle.RekorBundle != nil && bundle.RekorBundle.Payload.LogIndex != nil {
+		return *bundle.RekorBundle.Payload.LogIndex
+	}
+	return parseRekorLogIndex(stderr)
 }
 
 // parseRekorLogIndex extracts the Rekor transparency-log index from

@@ -28,7 +28,7 @@ import (
 //	    — no Rekor). Deprecated-but-honored in v3; kept to document intent
 //	    alongside --use-signing-config=false which is what enforces it.
 //	  - --new-bundle-format=false: keep the detached signature on stdout.
-//	    From cosign v3.1 the default refuses to sign without --bundle
+//	    By default cosign v3.1.7 refuses to sign without --bundle
 //	    (#3355). Deprecated; the integration tests fail if it goes away.
 //	  - the trailing "-": read the blob from stdin (no temp file, no path
 //	    interpolation). With no --bundle/--output-signature, cosign writes
@@ -77,10 +77,11 @@ func (c *Client) SignBlob(ctx context.Context, kmsRef string, blob []byte) ([]by
 //	cosign verify-blob --key <keyRef> --signature <tmpSigPath> \
 //	    --insecure-ignore-tlog=true --signature-digest-algorithm <hash> -
 //
-// A detached signature does not record its hash. cosign before v3.1 signed
-// with SHA-256 whatever the key; v3.1 signs with the hash that matches the
-// key (SHA-384 for P-384, SHA-512 for P-521). So each is tried in turn, and
-// the first that verifies wins. A failure reports the SHA-256 answer (#3355).
+// A detached signature does not record its hash. Older cosign releases let
+// the key service choose it (Vault: SHA-256; AWS and Azure: the key's own);
+// cosign v3.1.7 chooses it from the key (SHA-384 for P-384, SHA-512 for
+// P-521). So each is tried in turn, and the first that verifies wins. A
+// failure reports the SHA-256 answer (#3355).
 //
 // The signature is written to a private temp file because cosign's
 // --signature flag takes a path (it does not read the signature from

@@ -212,7 +212,7 @@ func TestVerifyExportScript_Honest(t *testing.T) {
 		"revision 1": {revision: 1, want: frozen("1")},
 		"amended":    {revision: 3, want: frozen("3")},
 		"pre-#1742":  {revision: 0, want: before},
-		// #3355: a P-384 or P-521 key signed with its own hash.
+		// #3355: a P-384 or P-521 key signs with its own hash.
 		"signed with SHA-384": {revision: 1, want: frozen("1"), arrange: func(r *scriptRun) {
 			r.env = append(r.env, "STUB_HASH=sha384")
 		}},
