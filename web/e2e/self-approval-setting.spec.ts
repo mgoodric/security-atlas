@@ -400,9 +400,16 @@ test.describe("#3210 — the Allow self-approval switch", () => {
     await box.click();
     await expect(box).not.toBeChecked();
     await set(true, "strict");
+    let reads = 0;
+    page.on("request", (r) => {
+      if (r.method() !== "GET") return;
+      if (r.url().endsWith(`/api/tenants/${TENANT}`)) reads += 1;
+    });
     await focus();
     await expect(gate).toHaveValue("strict");
     await expect(box).not.toBeChecked();
+    // Each setting reads for itself: only the gate policy did.
+    expect(reads).toBe(1);
     await expect(
       approvals.getByTestId("settings-tenant-self-approval-save"),
     ).toBeEnabled();
