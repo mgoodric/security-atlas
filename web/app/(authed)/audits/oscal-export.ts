@@ -1,45 +1,37 @@
-// Slice 457 — OSCAL signed-export download surface (supersedes the
-// slice-217 future-state disclosure).
+// The OSCAL signed-bundle export (slice 457) as both the audit-periods
+// list and the period page offer it: the labels, the failure messages and
+// the file name. `oscal-export-button.tsx` is the action itself.
 //
-// Slice 217 replaced a permanently-disabled "Export OSCAL bundle" button
-// with a non-button `<span>` disclosing that the capability "ships with
-// the per-period detail view". Slice 457 ships the working download: a
-// per-frozen-period link to the BFF download route
-// (`web/app/api/audits/[id]/oscal-export/route.ts`), which forwards the
-// bearer to `POST /v1/audit-periods/{id}/oscal-export:download` and
-// streams the signed bundle back as a `Content-Disposition: attachment`
-// artifact. The disclosure's signpost becomes the working action it
-// signposted.
-//
-// Constants are exported so:
-//   * Vitest pins the testid tokens + the URL shape without rendering the
-//     page.
-//   * Playwright (AC-3) asserts the click drives a `download` event with
-//     the platform's deterministic filename.
-//   * A future copy / route rewrite changes one place; both tests follow.
+// The export is a fetch of the BFF download route
+// (`web/app/api/audits/[id]/oscal-export/route.ts`), not a native link,
+// so a refusal shows as a message instead of a download the browser
+// fails (#3212).
+
+import { APIError } from "@/lib/api/base";
+import { isFeatureDisabledError } from "@/lib/feature-nav";
 
 /**
- * Test-id token surfaced on the per-frozen-period download link that
- * replaces the slice-217 disclosure `<span>`. Pinned by
+ * Test-id token surfaced on the per-frozen-period export button on
+ * the list. Pinned by
  * `oscal-export.test.ts`.
  */
 export const OSCAL_EXPORT_DOWNLOAD_TESTID = "audits-oscal-export-download";
 
 /**
  * Test-id token on the toolbar note that points operators at the
- * per-row download affordance (the list-level home of the action).
+ * per-row export button (the list-level home of the action).
  */
 export const OSCAL_EXPORT_TOOLBAR_TESTID = "audits-oscal-export-toolbar";
 
 /**
- * Visible label on the per-period download link. Sentence-cased action
+ * Visible label on the export button. Sentence-cased action
  * verb ("Export OSCAL bundle") — the affordance the slice-217 disclosure
  * promised, now live.
  */
 export const OSCAL_EXPORT_DOWNLOAD_LABEL = "Export OSCAL bundle";
 
 /**
- * Toolbar note copy. Frozen periods carry a per-row download link; the
+ * Toolbar note copy. Frozen periods carry a per-row export button; the
  * note tells the operator where the action lives. Names the capability
  * ("frozen period"), not a slice number (slice 184 D3 precedent).
  */
@@ -47,32 +39,14 @@ export const OSCAL_EXPORT_TOOLBAR_NOTE =
   "Export the signed OSCAL bundle (SSP/AP/AR/POA&M) from any frozen period below.";
 
 /**
- * Builds the BFF download URL for a period's OSCAL signed bundle. A
- * native `<a href download>` GET — the browser raises a `download` event.
- *
- * The id is percent-encoded so a malformed/hostile id cannot break out of
- * the path segment.
- */
-export function oscalExportDownloadURL(periodID: string): string {
-  return `/api/audits/${encodeURIComponent(periodID)}/oscal-export`;
-}
-
-/**
  * Builds the deterministic download filename for a period's OSCAL signed
  * bundle — `oscal-bundle-<period-id>-<frozen-date>.json` (or, when the
  * frozen date is absent/malformed, `oscal-bundle-<period-id>.json`).
  *
  * This MIRRORS the server-side `downloadFilename`/`frozenDate` logic in
- * `internal/api/oscalexport/handler.go`. It exists because the anchor's
- * `download` attribute, for a SAME-ORIGIN download, takes precedence over
- * the server's `Content-Disposition` filename: a BARE `download`
- * attribute makes the browser derive the name from the URL's last path
- * segment (`oscal-export` → sniffed `oscal-export.txt`). Setting the
- * `download` attribute to this VALUE pins the suggested filename to the
- * deterministic name regardless of same-origin disposition handling
- * (AC-2/AC-3). The BFF still sets the matching `Content-Disposition`
- * header (the authority for non-anchor / cross-origin consumers); this
- * keeps the anchor and the header in lock-step.
+ * `internal/api/oscalexport/handler.go`. The bundle is saved from a blob
+ * URL, so the server's `Content-Disposition` filename is not applied; the
+ * anchor's `download` attribute carries this value instead.
  *
  * `frozenAt` is the period's RFC-3339 freeze horizon (the `frozen_at`
  * wire field); only its leading `YYYY-MM-DD` is used, and a malformed /
@@ -100,4 +74,50 @@ function frozenDateSegment(frozenAt: string | null | undefined): string {
   if (date[4] !== "-" || date[7] !== "-") return "";
   if (/[ :TZ]/.test(date)) return "";
   return date;
+}
+
+/** The platform's stable `code` on the 404 for a period that is not
+ *  there (or is another tenant's); `CodePeriodNotFound` in
+ *  internal/api/oscalexport. Any other 404 from the export route means
+ *  the route itself is not mounted: the OSCAL bridge isn't running. */
+export const PERIOD_NOT_FOUND_CODE = "audit_period_not_found";
+
+export const OSCAL_UNAVAILABLE_MESSAGE =
+  "OSCAL export isn't available on this deployment: the OSCAL bridge isn't running.";
+
+export const OSCAL_SWITCHED_OFF_MESSAGE =
+  "OSCAL export is switched off. Ask an administrator to turn it on.";
+
+export const OSCAL_SIGNED_OUT_MESSAGE =
+  "Your session has expired. Sign in again.";
+
+const RETRY_MESSAGE =
+  "Could not export the OSCAL bundle. Try again; if it keeps failing, ask your administrator to check the platform logs.";
+
+/** What the operator is told per status, in place of the platform's own
+ *  wording. Any other status gets the retry message. */
+const MESSAGE_BY_STATUS: Record<number, string> = {
+  401: OSCAL_SIGNED_OUT_MESSAGE,
+  403: "You don't have permission to export this audit period. Ask an administrator for access.",
+  409: "This audit period isn't frozen. Freeze it, then export.",
+  422: "The bundle failed OSCAL validation, so nothing was exported. Ask your administrator to check the platform logs.",
+  503: "The platform is temporarily unavailable, so nothing was exported. Try again in a few minutes.",
+};
+
+/** True when an export failure means the OSCAL bridge is absent rather
+ *  than the export being refused for this period. */
+export function isOscalBridgeUnavailable(err: unknown): boolean {
+  if (!(err instanceof APIError)) return false;
+  if (err.status === 404) {
+    return err.code !== PERIOD_NOT_FOUND_CODE && !isFeatureDisabledError(err);
+  }
+  return err.status === 502;
+}
+
+export function oscalExportErrorMessage(err: unknown): string {
+  if (isOscalBridgeUnavailable(err)) return OSCAL_UNAVAILABLE_MESSAGE;
+  if (!(err instanceof APIError)) return RETRY_MESSAGE;
+  if (isFeatureDisabledError(err)) return OSCAL_SWITCHED_OFF_MESSAGE;
+  if (err.status === 404) return "This audit period no longer exists.";
+  return MESSAGE_BY_STATUS[err.status] ?? RETRY_MESSAGE;
 }

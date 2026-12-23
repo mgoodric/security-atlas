@@ -3,24 +3,19 @@
 //   GET /api/audits/{id}/oscal-export
 //       -> POST /v1/audit-periods/{id}/oscal-export:download
 //
-// This is the browser DOWNLOAD surface slice 423 deferred: the operator
-// clicks an `<a href download>` (a native GET navigation), and this BFF
-// forwards the bearer to the platform's slice-457 download verb, which
-// returns the signed bundle as an attachment. The BFF passes the bytes
-// + the Content-Disposition + Content-Type through verbatim so the
-// browser raises a `download` event and drops a self-contained `.json`
-// bundle (the four OSCAL members + the slice-413 signing manifest).
+// This is the browser DOWNLOAD surface slice 423 deferred: the export
+// button (`app/(authed)/audits/oscal-export-button.tsx`) fetches it and
+// saves the bytes. This BFF forwards the bearer to the platform's
+// slice-457 download verb, which returns the signed bundle as an
+// attachment, and passes the bytes + the Content-Disposition +
+// Content-Type through verbatim.
 //
-// Why GET-here -> POST-upstream:
-//   * A native browser download is a GET navigation (`<a download href>`)
-//     — there is no body and no fetch ceremony, so `waitForEvent
-//     ("download")` fires (AC-3). The platform export verb is a POST
-//     (it is a generate action, not a cacheable read). The BFF bridges
-//     the two: the browser-friendly GET trigger maps to the upstream
-//     POST. No request body is needed — the org/system SSP profile
-//     fields are optional (the bridge defaults them), so the BFF posts
-//     an empty body. A later slice can carry org-profile fields as query
-//     params if the operator needs to override them.
+// Why GET-here -> POST-upstream: the platform export verb is a POST (it
+// is a generate action, not a cacheable read). No request body is needed
+// — the org/system SSP profile fields are optional (the bridge defaults
+// them), so the BFF posts an empty body. A later slice can carry
+// org-profile fields as query params if the operator needs to override
+// them.
 //
 // Tenant isolation (Invariant #6): the platform derives the tenant from
 // the bearer and runs the export under the requesting tenant's
