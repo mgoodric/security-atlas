@@ -753,7 +753,6 @@ func TestKeyDerivedTokenCannotTouchPasswords(t *testing.T) {
 	if got := s.me(derived); got != http.StatusUnauthorized {
 		t.Errorf("earlier key token = %d, want 401", got)
 	}
-	time.Sleep(1100 * time.Millisecond)
 	if got := s.me(exchangeKey()); got != http.StatusOK {
 		t.Errorf("key exchanged again = %d, want 200", got)
 	}
@@ -761,7 +760,6 @@ func TestKeyDerivedTokenCannotTouchPasswords(t *testing.T) {
 	// a personal key has to be in it, and another person's must not.
 	expect(t, "issue another user's key", s.do(s.token(t, p), http.MethodPost, "/v1/me/api-keys",
 		map[string]any{"label": "other-3226", "ttl_seconds": 3600}), http.StatusCreated)
-	time.Sleep(1100 * time.Millisecond)
 	rr = s.do(s.token(t, boss), http.MethodGet, "/v1/admin/credentials?minted_by="+boss.id.String(), nil)
 	expect(t, "list the user's keys", rr, http.StatusOK)
 	if !strings.Contains(rr.Body.String(), `"it-3226"`) {
@@ -860,7 +858,6 @@ func TestResetInOneTenantGivesNoRoleInAnother(t *testing.T) {
 	inB := sibling(t, p, b, authz.RoleAdmin)
 
 	expect(t, "reset", s.reset(s.link(t, s.token(t, boss), p.id), newPass), http.StatusNoContent)
-	time.Sleep(1100 * time.Millisecond) // the cutoff's own second is refused
 	rr := s.do("", http.MethodPost, "/auth/local/login",
 		map[string]string{"tenant_id": a.String(), "email": p.email, "password": newPass})
 	expect(t, "login", rr, http.StatusOK)

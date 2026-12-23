@@ -293,3 +293,29 @@ func TestDeviceApprovalOvertakenByAResetGetsADeadToken(t *testing.T) {
 	expect(t, "change", s.change(mine, newPass, "a third long passphrase here"), http.StatusNoContent)
 	s.live(t, "device approved by the kept token", s.device(t, mine))
 }
+
+// A self-change keeps the caller's own session row, moved to the new version,
+// and no other.
+func TestChangeKeepsTheCallersSessionRowUsable(t *testing.T) {
+	s, tenant := newStack(t), seedTenant(t)
+	p := member(t, tenant, authz.RoleViewer)
+	ctx, err := tenancy.WithTenant(context.Background(), tenant.String())
+	if err != nil {
+		t.Fatalf("tenant ctx: %v", err)
+	}
+	mine, other := s.browser(t, p, oldPass), s.browser(t, p, oldPass)
+
+	body := strings.NewReader(`{"current_password":"` + oldPass + `","new_password":"` + newPass + `"}`)
+	req := httptest.NewRequest(http.MethodPost, "/v1/me/password", body)
+	req.Header.Set("Authorization", "Bearer "+s.token(t, p))
+	req.AddCookie(&http.Cookie{Name: sessions.CookieName, Value: mine})
+	expect(t, "change", s.send(req), http.StatusNoContent)
+
+	store := sessions.NewStore(app, time.Hour)
+	if _, err := store.Read(ctx, tenant, mine); err != nil {
+		t.Errorf("own session: Read = %v, want nil", err)
+	}
+	if _, err := store.Read(ctx, tenant, other); !errors.Is(err, sessions.ErrRevoked) {
+		t.Errorf("other session: Read = %v, want ErrRevoked", err)
+	}
+}
