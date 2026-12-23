@@ -656,8 +656,8 @@ func TestTransition_MCPProposalProducesTheSameEvents(t *testing.T) {
 	})
 	// The owner proposed (by confirming), so the owner cannot approve.
 	body := env.confirm(t, approve, env.ownerJWT, http.StatusForbidden)
-	if body["code"] != "approval_refused" {
-		t.Fatalf("self-confirm code = %v", body["code"])
+	if body["code"] != "approval_refused" || body["reason"] != "self_approval" {
+		t.Fatalf("self-confirm code = %v reason = %v", body["code"], body["reason"])
 	}
 	env.confirm(t, approve, env.apprJWT, http.StatusOK)
 
