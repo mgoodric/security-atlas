@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,10 +19,15 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/protobuf/types/known/structpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
+	evidencev1 "github.com/mgoodric/security-atlas/gen/proto/evidence/v1"
 	"github.com/mgoodric/security-atlas/internal/api"
+	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/api/liveroletest"
 	"github.com/mgoodric/security-atlas/internal/api/schemaregistry"
+	"github.com/mgoodric/security-atlas/internal/api/testjwt"
 	"github.com/mgoodric/security-atlas/internal/dbtest"
 	"github.com/mgoodric/security-atlas/internal/evidence/ingest"
 )
@@ -110,10 +116,10 @@ func (f filing) badInputs() []struct{ tool, input, field string } {
 		{"create_risk", `{"title":"t","category":"nope"}`, "category"},
 		{"create_risk", `{"title":"t","category":"operational","treatment":"nope"}`, "treatment"},
 		{"create_risk", `{"title":"t","category":"operational","methodology":"nope"}`, "methodology"},
-		{"create_risk", `{"title":"a\u0000b","category":"operational"}`, "tool_input"},
+		{"create_risk", `{"title":"a\u0000b","category":"operational"}`, "in tool_input.title "},
 		{"update_control_state", fmt.Sprintf(`{"control_id":%q,"state":"pass"}`, missing), "control_id"},
-		{"update_control_state", fmt.Sprintf(`{"control_id":%q,"state":"maybe"}`, c), "state"},
-		{"update_control_state", fmt.Sprintf(`{"control_id":%q}`, c), "state"},
+		{"update_control_state", fmt.Sprintf(`{"control_id":%q,"state":"maybe"}`, c), "update_control_state: state: "},
+		{"update_control_state", fmt.Sprintf(`{"control_id":%q}`, c), "update_control_state: state is required"},
 		{"push_evidence", push(missing, "manual.attestation.v1", ok), "control_id"},
 		{"push_evidence", push("x", "manual.attestation.v1", ok), "control_id"},
 		{"push_evidence", push(c, "no.such.kind.v1", ok), "kind"},
@@ -298,5 +304,283 @@ func TestFiling3228_StaleProposalGivesReasonAndCanBeRejected(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Errorf("reject %s: %d %s", tc.name, resp.StatusCode, raw)
 		}
+	}
+}
+
+// ----- #3287 -----
+
+// filedID files a proposal that must be accepted and returns its id.
+func (f filing) filedID(bearer, tool, input string) string {
+	f.t.Helper()
+	status, body := f.file(bearer, tool, input)
+	var env struct {
+		Proposal struct{ ID string } `json:"proposal"`
+	}
+	_ = json.Unmarshal([]byte(body), &env)
+	if status != http.StatusCreated || env.Proposal.ID == "" {
+		f.t.Fatalf("file %s: %d %s; want 201", tool, status, body)
+	}
+	return env.Proposal.ID
+}
+
+func (f filing) post(bearer, id, verb, body string) (int, string) {
+	f.t.Helper()
+	resp, raw := doJSON(f.t, http.MethodPost, f.url+"/"+id+"/"+verb, bearer, body)
+	return resp.StatusCode, string(raw)
+}
+
+func (f filing) count(query string, args ...any) int {
+	f.t.Helper()
+	var n int
+	if err := f.admin.QueryRow(context.Background(), query, args...).Scan(&n); err != nil {
+		f.t.Fatalf("count: %v", err)
+	}
+	return n
+}
+
+func (f filing) proposalState(id string) string {
+	f.t.Helper()
+	var s string
+	if err := f.admin.QueryRow(context.Background(),
+		`SELECT state FROM mcp_write_proposals WHERE id = $1`, id).Scan(&s); err != nil {
+		f.t.Fatalf("state: %v", err)
+	}
+	return s
+}
+
+// held runs requests while lockSQL is held by another transaction, and
+// releases it once two of them wait on a lock matching waiting. The requests
+// return their status and body.
+func (f filing) held(lockSQL, waiting string, requests []*http.Request) (statuses []int, bodies []string) {
+	f.t.Helper()
+	ctx := context.Background()
+	tx, err := f.admin.Begin(ctx)
+	if err != nil {
+		f.t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, lockSQL); err != nil {
+		f.t.Fatalf("hold lock: %v", err)
+	}
+	type answer struct {
+		status int
+		body   string
+	}
+	answers := make(chan answer, len(requests))
+	for _, req := range requests {
+		go func() {
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				answers <- answer{body: err.Error()}
+				return
+			}
+			defer func() { _ = resp.Body.Close() }()
+			raw, _ := io.ReadAll(resp.Body)
+			answers <- answer{resp.StatusCode, string(raw)}
+		}()
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for f.count(`SELECT count(*) FROM pg_locks WHERE NOT granted AND `+waiting) < 2 {
+		if time.Now().After(deadline) {
+			f.t.Fatal("two requests never waited on the held lock")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		f.t.Fatalf("release: %v", err)
+	}
+	for range requests {
+		a := <-answers
+		statuses, bodies = append(statuses, a.status), append(bodies, a.body)
+	}
+	return statuses, bodies
+}
+
+func (f filing) request(bearer, url, body string) *http.Request {
+	f.t.Helper()
+	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
+	if err != nil {
+		f.t.Fatalf("request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	req.Header.Set("Content-Type", "application/json")
+	return req
+}
+
+func TestFiling3287_ConcurrentFilingsCannotPassTheCap(t *testing.T) {
+	f := newFiling(t)
+	input := `{"title":"t","category":"operational"}`
+	for range 4 {
+		f.filedID(f.userJWT, "create_risk", input)
+	}
+	body := `{"tool_name":"create_risk","tool_input":` + input + `,"ai_model_name":"m","ai_model_version":"v"}`
+	var requests []*http.Request
+	for range 4 {
+		requests = append(requests, f.request(f.userJWT, f.url, body))
+	}
+	// Inserts wait while the table is locked and counts do not, so without
+	// serialisation every filing counts four.
+	statuses, bodies := f.held(`LOCK TABLE mcp_write_proposals IN SHARE MODE`,
+		`(relation = 'mcp_write_proposals'::regclass OR (locktype = 'advisory' AND classid = 23))`, requests)
+	created := 0
+	for i, status := range statuses {
+		switch status {
+		case http.StatusCreated:
+			created++
+		case http.StatusTooManyRequests:
+		default:
+			t.Errorf("filing: %d %s; want 201 or 429", status, bodies[i])
+		}
+	}
+	pending := f.count(`SELECT count(*) FROM mcp_write_proposals WHERE tenant_id = $1 AND state = 'ai_proposed'`, f.tenant)
+	if created != 1 || pending != 5 {
+		t.Fatalf("created %d, pending %d; want 1 and 5", created, pending)
+	}
+}
+
+func TestFiling3287_WithdrawRacingConfirmEndsOneWay(t *testing.T) {
+	f := newFiling(t)
+	id := f.filedID(f.userJWT, "push_evidence", fmt.Sprintf(
+		`{"control_id":%q,"kind":"manual.attestation.v1","result":"pass","payload":{"attestor":"a","statement":"s"}}`, f.controlID))
+	_, raw := doJSON(t, http.MethodGet, f.url+"/"+id, f.adminJWT, "")
+	var shown struct {
+		Review struct{ Version string } `json:"review"`
+	}
+	if err := json.Unmarshal(raw, &shown); err != nil || shown.Review.Version == "" {
+		t.Fatalf("review: %v %s", err, raw)
+	}
+	statuses, bodies := f.held(`SELECT 1 FROM mcp_write_proposals WHERE id = '`+id+`' FOR UPDATE`,
+		`locktype IN ('transactionid', 'tuple')`, []*http.Request{
+			f.request(f.adminJWT, f.url+"/"+id+"/confirm", `{"review_version":"`+shown.Review.Version+`"}`),
+			f.request(f.userJWT, f.url+"/"+id+"/withdraw", ""),
+		})
+	won, lost := 0, 0
+	if statuses[0] != http.StatusOK {
+		won, lost = 1, 0
+	} else {
+		lost = 1
+	}
+	if statuses[won] != http.StatusOK || statuses[lost] != http.StatusConflict ||
+		!strings.Contains(bodies[lost], `"already_decided"`) {
+		t.Fatalf("%v %v; want one 200 and one 409 already_decided", statuses, bodies)
+	}
+	state := f.proposalState(id)
+	records := f.count(`SELECT count(*) FROM evidence_records WHERE tenant_id = $1`, f.tenant)
+	if (state == "applied" && records != 1) || (state == "withdrawn" && records != 0) ||
+		(state != "applied" && state != "withdrawn") {
+		t.Fatalf("state %s with %d evidence records", state, records)
+	}
+}
+
+// The evidence a proposal wrote, as an earlier build could leave it, keeps
+// the proposal from being ended as if nothing happened.
+func TestFiling3287_RecordedEvidenceBlocksWithdrawAndReject(t *testing.T) {
+	f := newFiling(t)
+	ctx := context.Background()
+	for tool, input := range map[string]string{
+		"push_evidence": fmt.Sprintf(
+			`{"control_id":%q,"kind":"manual.attestation.v1","result":"pass","payload":{"attestor":"a","statement":"s"}}`, f.controlID),
+		"update_control_state": fmt.Sprintf(`{"control_id":%q,"state":"pass"}`, f.controlID),
+	} {
+		id := f.filedID(f.userJWT, tool, input)
+		kind, fields := "manual.attestation.v1", map[string]any{"attestor": "a", "statement": "s"}
+		if tool == "update_control_state" {
+			kind, fields = "manual.control_state_override.v1", map[string]any{"override_state": "pass", "ai_proposed": true}
+		}
+		payload, err := structpb.NewStruct(fields)
+		if err != nil {
+			t.Fatalf("payload: %v", err)
+		}
+		receipt, _, err := ingest.New(dbtest.NewAppPool(t), f.reg).Process(ctx, &evidencev1.EvidenceRecord{
+			IdempotencyKey: "mcp-proposal:" + id,
+			EvidenceKind:   kind,
+			SchemaVersion:  "1.0.0",
+			ControlId:      f.controlID.String(),
+			Scope:          []*evidencev1.ScopeDimension{{Key: "mcp_tool", Values: []string{tool}}},
+			ObservedAt:     timestamppb.Now(),
+			Result:         evidencev1.Result_RESULT_PASS,
+			Payload:        payload,
+			SourceAttribution: &evidencev1.SourceAttribution{
+				ActorType: "system", ActorId: "mcp." + tool, SessionId: id,
+			},
+		}, credstore.Credential{ID: "key_earlier", TenantID: f.tenant})
+		if err != nil {
+			t.Fatalf("write the earlier record: %v", err)
+		}
+
+		for verb, bearer := range map[string]string{"withdraw": f.userJWT, "reject": f.adminJWT} {
+			status, body := f.post(bearer, id, verb, "")
+			if status != http.StatusConflict || !strings.Contains(body, `"evidence_already_recorded"`) {
+				t.Errorf("%s %s: %d %s; want 409 evidence_already_recorded", verb, tool, status, body)
+			}
+		}
+		if state := f.proposalState(id); state != "ai_proposed" {
+			t.Fatalf("%s: state %s; want ai_proposed", tool, state)
+		}
+		if n := f.count(`SELECT count(*) FROM me_audit_log WHERE tenant_id = $1 AND after->>'proposal_id' = $2`, f.tenant, id); n != 0 {
+			t.Fatalf("%s: %d audit rows for a refused ending", tool, n)
+		}
+		status, body := f.post(f.adminJWT, id, "confirm", "")
+		if status != http.StatusOK || !strings.Contains(body, `"applied_subject":"`+receipt.RecordID+`"`) {
+			t.Fatalf("confirm %s: %d %s; want 200 adopting record %s", tool, status, body, receipt.RecordID)
+		}
+	}
+}
+
+func TestFiling3287_AnotherTenantCannotWithdraw(t *testing.T) {
+	f := newFiling(t)
+	id := f.filedID(f.userJWT, "create_risk", `{"title":"t","category":"operational"}`)
+	other := dbtest.SeedTenant(t, f.admin, "me_audit_log", "mcp_write_proposals")
+	for _, role := range []string{"grc_engineer", "admin"} {
+		status, body := f.post(liveroletest.Bearer(t, f.srv, other, role), id, "withdraw", "")
+		if status != http.StatusNotFound {
+			t.Errorf("%s of another tenant: %d %s; want 404", role, status, body)
+		}
+	}
+	if state := f.proposalState(id); state != "ai_proposed" {
+		t.Fatalf("state %s; want ai_proposed", state)
+	}
+}
+
+// A row filed before principals were recorded belongs to the credential that
+// filed it, and to no other token of that person (D10).
+func TestFiling3287_RowsFromBeforeTheChange(t *testing.T) {
+	f := newFiling(t)
+	input := `{"title":"t","category":"operational"}`
+	// Test sessions carry no jti, so mint two that do: a real token's
+	// credential id is its jti.
+	token := func() string {
+		claims := testjwt.OwnerFor(uuid.MustParse(f.tenant), []string{"grc_engineer"})
+		claims.Subject, claims.ID = "user:"+f.user.String(), uuid.NewString()
+		return f.srv.IssueTestJWT(t, claims)
+	}
+	filer, renewed := token(), token()
+	var ids []string
+	for range 5 {
+		ids = append(ids, f.filedID(filer, "create_risk", input))
+	}
+	if _, err := f.admin.Exec(context.Background(),
+		`UPDATE mcp_write_proposals SET created_by_principal = NULL WHERE tenant_id = $1`, f.tenant); err != nil {
+		t.Fatalf("age the rows: %v", err)
+	}
+	if status, body := f.file(filer, "create_risk", input); status != http.StatusTooManyRequests {
+		t.Fatalf("same credential: %d %s; want 429", status, body)
+	}
+	f.filedID(renewed, "create_risk", input)
+	mine := func(bearer string) int {
+		_, raw := doJSON(t, http.MethodGet, f.url+"?mine=true", bearer, "")
+		var env struct{ Count int }
+		_ = json.Unmarshal(raw, &env)
+		return env.Count
+	}
+	// The filing credential also owns the new row: same person.
+	if old, fresh := mine(filer), mine(renewed); old != 6 || fresh != 1 {
+		t.Fatalf("mine = %d and %d; want 6 and 1", old, fresh)
+	}
+	if status, body := f.post(renewed, ids[0], "withdraw", ""); status != http.StatusForbidden {
+		t.Fatalf("renewed token withdraws an old row: %d %s; want 403", status, body)
+	}
+	if status, body := f.post(filer, ids[0], "withdraw", ""); status != http.StatusOK {
+		t.Fatalf("filing credential withdraws: %d %s", status, body)
 	}
 }
