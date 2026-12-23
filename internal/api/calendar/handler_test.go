@@ -8,7 +8,7 @@ import (
 )
 
 // TestParseWindow_DefaultsToNinetyDays asserts AC-4 — omitted `from`/`to`
-// yields [now, now+90d).
+// yields [00:00 UTC today, now+90d).
 func TestParseWindow_DefaultsToNinetyDays(t *testing.T) {
 	now := time.Date(2026, 5, 16, 12, 0, 0, 0, time.UTC)
 	r := httptest.NewRequest("GET", "/v1/calendar", nil)
@@ -16,12 +16,33 @@ func TestParseWindow_DefaultsToNinetyDays(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
-	if !from.Equal(now) {
-		t.Errorf("from=%v want=%v", from, now)
+	if wantFrom := time.Date(2026, 5, 16, 0, 0, 0, 0, time.UTC); !from.Equal(wantFrom) {
+		t.Errorf("from=%v want=%v", from, wantFrom)
 	}
 	want := now.Add(90 * 24 * time.Hour)
 	if !to.Equal(want) {
 		t.Errorf("to=%v want=%v", to, want)
+	}
+}
+
+// TestParseWindow_DefaultFromIsStartOfTheUTCDay asserts #3326: a calendar
+// day stored as 00:00 UTC today is inside the default window all day, and
+// the day is the UTC one whatever zone the clock is in.
+func TestParseWindow_DefaultFromIsStartOfTheUTCDay(t *testing.T) {
+	today := time.Date(2026, 5, 16, 0, 0, 0, 0, time.UTC)
+	for _, now := range []time.Time{
+		today,
+		time.Date(2026, 5, 16, 23, 59, 59, 0, time.UTC),
+		time.Date(2026, 5, 15, 20, 0, 0, 0, time.FixedZone("MDT", -6*3600)),
+	} {
+		r := httptest.NewRequest("GET", "/v1/calendar", nil)
+		from, to, err := parseWindow(r, now)
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if today.Before(from) || !today.Before(to) {
+			t.Errorf("now=%v: %v outside [%v, %v)", now, today, from, to)
+		}
 	}
 }
 
