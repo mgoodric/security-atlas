@@ -38,6 +38,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
 	board "github.com/mgoodric/security-atlas/internal/board"
 	"github.com/mgoodric/security-atlas/internal/moduleaccess"
+	"github.com/mgoodric/security-atlas/internal/pdfrender"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
@@ -361,7 +362,7 @@ func (h *PackHandler) PDF(w http.ResponseWriter, r *http.Request) {
 
 	// Render budget + concurrency cap live on the shared pdfrender limiter
 	// (slice 475); board.RenderPackPDF routes through it.
-	pdfBytes, err := board.RenderPackPDF(ctx, stored)
+	pdfBytes, err := board.RenderPackPDF(pdfrender.WithExport(ctx, "board-pack", r.URL.Path), stored)
 	if err != nil {
 		if writePDFDegradation(w, r, "board-pack", err) || httperr.ClientGone(w, r, err) {
 			return
