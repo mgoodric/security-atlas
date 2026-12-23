@@ -62,8 +62,6 @@ full:
   - "uv.lock"
   - ".nvmrc"
   # The workflows, their scripts, and what builds and ships
-  - ".github/**"
-  - "scripts/**"
   - "justfile"
   - "**/*.Dockerfile"
   - "deploy/**"

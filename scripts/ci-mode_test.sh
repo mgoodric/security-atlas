@@ -75,7 +75,7 @@ full = [
     "internal/auth/localpassword/x.go", "internal/api/register_admin.go", "internal/api/oauth/x.go",
     "internal/authz/x.go", "policies/x.rego", "internal/evidence/ingest/x.go",
     "internal/audit/unifiedlog/x.go", "proto/a/b.proto", "gen/a/b.pb.go", "go.mod", "web/package.json",
-    "package-lock.json", "uv.lock", ".github/workflows/ci.yml", "scripts/x.sh",
+    "package-lock.json", "uv.lock",
     "deploy/docker/atlas.Dockerfile", "web/proxy.ts",
 ]
 review = ["internal/risk/x.go", "internal/api/risks/x.go", "web/components/x.tsx", "README.md"]

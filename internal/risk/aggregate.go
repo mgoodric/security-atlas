@@ -472,3 +472,5 @@ func uuidsToPg(in []uuid.UUID) []pgtype.UUID {
 	}
 	return out
 }
+
+// TEST ONLY (atlas#3380 gate proof); never merged.
