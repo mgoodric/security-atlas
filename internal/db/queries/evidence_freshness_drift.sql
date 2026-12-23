@@ -39,7 +39,9 @@ LEFT JOIN evidence_records e
                  jsonb_build_object('evidence_kind', e.evidence_kind))))
 WHERE c.tenant_id = $1
   AND c.superseded_by IS NULL
-GROUP BY c.id, c.freshness_class;
+GROUP BY c.id, c.freshness_class
+-- One order, so concurrent refreshes lock the upserted rows alike.
+ORDER BY c.id;
 
 -- name: UpsertEvidenceFreshness :one
 -- The freshness refresh write: UPSERT one control's freshness row onto the
@@ -64,14 +66,27 @@ ON CONFLICT (tenant_id, control_id) DO UPDATE SET
 RETURNING *;
 
 -- name: ListEvidenceFreshness :many
--- AC-1 / AC-2 read: every freshness row for the tenant. The handler buckets
--- by freshness_class and counts is_stale in Go — a flat list keeps the query
--- single-purpose and lets the handler shape both the ?bucket=class
--- distribution and the per-class stale counts from one read.
-SELECT *
-FROM evidence_freshness
-WHERE tenant_id = $1
-ORDER BY freshness_class NULLS LAST, control_id;
+-- AC-1 / AC-2 read: the freshness of every ACTIVE control version. The handler
+-- buckets by freshness_class and counts is_stale in Go — a flat list keeps the
+-- query single-purpose and lets the handler shape both the ?bucket=class
+-- distribution and the per-class stale counts from one read. Same population
+-- and rules as ListStalenessControls, so the dashboard and the digest agree
+-- (#3321): superseded versions are left out, a version with no read-model row
+-- is stale, and there are no rows until the read model has one.
+SELECT c.id AS control_id,
+       COALESCE(ef.freshness_class, c.freshness_class, '')::text AS freshness_class,
+       ef.latest_observed_at,
+       ef.valid_until,
+       COALESCE(ef.is_stale, TRUE)::boolean AS is_stale,
+       COALESCE(ef.evidence_count, 0)::int AS evidence_count,
+       ef.refreshed_at
+FROM controls c
+LEFT JOIN evidence_freshness ef
+  ON ef.tenant_id = c.tenant_id AND ef.control_id = c.id
+WHERE c.tenant_id = $1
+  AND c.superseded_by IS NULL
+  AND EXISTS (SELECT 1 FROM evidence_freshness x WHERE x.tenant_id = $1)
+ORDER BY COALESCE(ef.freshness_class, c.freshness_class) NULLS LAST, c.id;
 
 -- name: GetEvidenceFreshnessByControl :one
 -- Single-control freshness lookup — used by tests and by future per-control

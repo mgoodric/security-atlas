@@ -480,3 +480,59 @@ func TestFreshnessDrift_MissingBearerIs401(t *testing.T) {
 		}
 	}
 }
+
+// ===== #3321: a superseded version is not counted; the active version is,
+// even before a refresh has given it a row =====
+
+func TestFreshness_SupersededVersionNotCounted(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, admin)
+	env := testServer(t, app, tenant)
+
+	old := seedControl(t, admin, tenant, "weekly") // no evidence: a stale row
+	if _, err := env.freshness.Refresh(ctxFor(t, tenant)); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	next := seedControl(t, admin, tenant, "weekly")
+	if _, err := admin.Exec(context.Background(),
+		`UPDATE controls SET superseded_by = $1 WHERE id = $2`, next, old); err != nil {
+		t.Fatalf("supersede: %v", err)
+	}
+
+	resp, body := get(t, env, "/v1/evidence/freshness?bucket=class")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET freshness: status %d", resp.StatusCode)
+	}
+	if body["total"] != float64(1) || body["total_stale"] != float64(1) {
+		t.Errorf("total/total_stale = %v/%v, want 1/1", body["total"], body["total_stale"])
+	}
+}
+
+// controls.freshness_class is nullable: a control with no class is listed as
+// unclassified, with or without a read-model row.
+func TestFreshness_ControlWithNoClass(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, admin)
+	env := testServer(t, app, tenant)
+
+	seedControl(t, admin, tenant, "")
+	if _, err := env.freshness.Refresh(ctxFor(t, tenant)); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	seedControl(t, admin, tenant, "") // not yet refreshed
+
+	resp, body := get(t, env, "/v1/evidence/freshness?bucket=class")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET freshness: status %d", resp.StatusCode)
+	}
+	buckets, _ := body["buckets"].([]any)
+	if len(buckets) != 1 {
+		t.Fatalf("buckets = %v, want one", body["buckets"])
+	}
+	b := buckets[0].(map[string]any)
+	if b["freshness_class"] != "unclassified" || b["total"] != float64(2) {
+		t.Errorf("bucket = %v, want unclassified with total 2", b)
+	}
+}

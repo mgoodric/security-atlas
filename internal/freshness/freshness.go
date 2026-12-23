@@ -188,16 +188,14 @@ func (s *Store) upsertFreshness(ctx context.Context, q *dbx.Queries, tenantID uu
 	return nil
 }
 
-// controlFreshnessFromRow maps a stored evidence_freshness row back to the
-// wire shape.
-func controlFreshnessFromRow(r dbx.EvidenceFreshness) ControlFreshness {
+// controlFreshnessFromRow maps a ListEvidenceFreshness row back to the wire
+// shape. A control with no read-model row has a zero RefreshedAt.
+func controlFreshnessFromRow(r dbx.ListEvidenceFreshnessRow) ControlFreshness {
 	cf := ControlFreshness{
-		ControlID:     uuid.UUID(r.ControlID.Bytes),
-		IsStale:       r.IsStale,
-		EvidenceCount: int(r.EvidenceCount),
-	}
-	if r.FreshnessClass != nil {
-		cf.FreshnessClass = *r.FreshnessClass
+		ControlID:      uuid.UUID(r.ControlID.Bytes),
+		FreshnessClass: r.FreshnessClass,
+		IsStale:        r.IsStale,
+		EvidenceCount:  int(r.EvidenceCount),
 	}
 	if r.LatestObservedAt.Valid {
 		t := r.LatestObservedAt.Time
