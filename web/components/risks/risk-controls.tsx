@@ -44,6 +44,7 @@ import type { EntityKind } from "@/lib/entity-picker";
 import { enumLabel } from "@/lib/labels/enum-labels";
 
 import { controlLiveState, resultBadgeVariant } from "./control-state";
+import { ownControlLabel } from "@/lib/control-label";
 
 const CONTROL_KINDS: readonly EntityKind[] = ["control"];
 
@@ -78,7 +79,9 @@ export function RiskControls({ risk, canEdit }: Props) {
     queryFn: fetchTenantControlsList,
     staleTime: 30_000,
   });
-  const titles = new Map((controls.data ?? []).map((c) => [c.id, c.title]));
+  const titles = new Map(
+    (controls.data ?? []).map((c) => [c.id, ownControlLabel(c) ?? c.title]),
+  );
 
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: ["risk", risk.id] });

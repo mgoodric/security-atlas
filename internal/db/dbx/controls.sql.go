@@ -216,6 +216,7 @@ WHERE c.tenant_id = $1 AND c.superseded_by IS NULL
        OR c.id::text = lower($10::text)
        OR lower(c.scf_id) = lower($10::text)
        OR lower(c.bundle_id) = lower($10::text)
+       OR lower(control_own_id(c.external_refs)) = lower($10::text)
        OR c.external_refs @> jsonb_build_array(jsonb_build_object(
               'system', 'organisation', 'kind', 'reference', 'id', $10::text)))
 `
@@ -377,7 +378,8 @@ SELECT id, tenant_id, bundle_id, version, superseded_by, scf_id, scf_anchor_id,
        evidence_queries, manual_evidence_schema, linked_policy_ids,
        freshness_class, bundle_manifest_yaml, bundle_manifest_hash,
        bundle_uploaded_at, bundle_uploaded_by, created_at, updated_at,
-       external_refs, anchor_fit, anchor_fit_note
+       external_refs, anchor_fit, anchor_fit_note,
+       control_own_id(external_refs) AS org_control_id
 FROM controls
 WHERE tenant_id = $1 AND id = $2
 `
@@ -415,6 +417,7 @@ type GetControlByIDRow struct {
 	ExternalRefs         []byte                    `json:"external_refs"`
 	AnchorFit            string                    `json:"anchor_fit"`
 	AnchorFitNote        *string                   `json:"anchor_fit_note"`
+	OrgControlID         string                    `json:"org_control_id"`
 }
 
 func (q *Queries) GetControlByID(ctx context.Context, arg GetControlByIDParams) (GetControlByIDRow, error) {
@@ -448,6 +451,41 @@ func (q *Queries) GetControlByID(ctx context.Context, arg GetControlByIDParams) 
 		&i.ExternalRefs,
 		&i.AnchorFit,
 		&i.AnchorFitNote,
+		&i.OrgControlID,
+	)
+	return i, err
+}
+
+const getControlName = `-- name: GetControlName :one
+SELECT id, title, scf_id, bundle_id, control_own_id(external_refs) AS org_control_id
+FROM controls
+WHERE tenant_id = $1 AND id = $2
+`
+
+type GetControlNameParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	ID       pgtype.UUID `json:"id"`
+}
+
+type GetControlNameRow struct {
+	ID           pgtype.UUID `json:"id"`
+	Title        string      `json:"title"`
+	ScfID        *string     `json:"scf_id"`
+	BundleID     string      `json:"bundle_id"`
+	OrgControlID string      `json:"org_control_id"`
+}
+
+// #3216: what names one control, superseded versions included: evidence
+// stays on the version it was pushed against.
+func (q *Queries) GetControlName(ctx context.Context, arg GetControlNameParams) (GetControlNameRow, error) {
+	row := q.db.QueryRow(ctx, getControlName, arg.TenantID, arg.ID)
+	var i GetControlNameRow
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.ScfID,
+		&i.BundleID,
+		&i.OrgControlID,
 	)
 	return i, err
 }
@@ -691,7 +729,8 @@ func (q *Queries) ListActiveControlFamilies(ctx context.Context, tenantID pgtype
 const listActiveControls = `-- name: ListActiveControls :many
 SELECT id, tenant_id, bundle_id, version, scf_id, scf_anchor_id, title,
        control_family, implementation_type, owner_role, lifecycle_state,
-       applicability_expr, freshness_class, bundle_manifest_hash, created_at
+       applicability_expr, freshness_class, bundle_manifest_hash, created_at,
+       control_own_id(external_refs) AS org_control_id
 FROM controls
 WHERE tenant_id = $1 AND superseded_by IS NULL
 ORDER BY bundle_id ASC
@@ -713,6 +752,7 @@ type ListActiveControlsRow struct {
 	FreshnessClass     *string                   `json:"freshness_class"`
 	BundleManifestHash string                    `json:"bundle_manifest_hash"`
 	CreatedAt          pgtype.Timestamptz        `json:"created_at"`
+	OrgControlID       string                    `json:"org_control_id"`
 }
 
 // Every active (non-superseded) control for the active tenant.
@@ -741,6 +781,7 @@ func (q *Queries) ListActiveControls(ctx context.Context, tenantID pgtype.UUID) 
 			&i.FreshnessClass,
 			&i.BundleManifestHash,
 			&i.CreatedAt,
+			&i.OrgControlID,
 		); err != nil {
 			return nil, err
 		}
@@ -756,7 +797,8 @@ const listActiveControlsForExport = `-- name: ListActiveControlsForExport :many
 SELECT id, bundle_id, version, scf_id, scf_anchor_id, title,
        control_family, implementation_type, owner_role, lifecycle_state,
        applicability_expr, freshness_class, bundle_manifest_hash,
-       created_at, updated_at, anchor_fit, anchor_fit_note
+       created_at, updated_at, anchor_fit, anchor_fit_note,
+       control_own_id(external_refs) AS org_control_id
 FROM controls
 WHERE tenant_id = $1 AND superseded_by IS NULL
 ORDER BY bundle_id ASC, version DESC
@@ -786,6 +828,7 @@ type ListActiveControlsForExportRow struct {
 	UpdatedAt          pgtype.Timestamptz        `json:"updated_at"`
 	AnchorFit          string                    `json:"anchor_fit"`
 	AnchorFitNote      *string                   `json:"anchor_fit_note"`
+	OrgControlID       string                    `json:"org_control_id"`
 }
 
 // Slice 137 — controls UCF graph data-export projection.
@@ -840,6 +883,7 @@ func (q *Queries) ListActiveControlsForExport(ctx context.Context, arg ListActiv
 			&i.UpdatedAt,
 			&i.AnchorFit,
 			&i.AnchorFitNote,
+			&i.OrgControlID,
 		); err != nil {
 			return nil, err
 		}
@@ -1229,6 +1273,7 @@ anchor_frameworks AS (
 SELECT
     c.id, c.bundle_id, c.scf_id, c.scf_anchor_id, c.title, c.control_family,
     c.lifecycle_state, c.anchor_fit, c.anchor_fit_note,
+    control_own_id(c.external_refs)   AS org_control_id,
     wpc.result                        AS state_result,
     wpc.freshness_status              AS state_freshness_status,
     wpc.last_observed_at::timestamptz AS state_last_observed_at,
@@ -1268,14 +1313,15 @@ WHERE c.tenant_id = $1 AND c.superseded_by IS NULL
        OR c.id::text = lower($10::text)
        OR lower(c.scf_id) = lower($10::text)
        OR lower(c.bundle_id) = lower($10::text)
+       OR lower(control_own_id(c.external_refs)) = lower($10::text)
        OR c.external_refs @> jsonb_build_array(jsonb_build_object(
               'system', 'organisation', 'kind', 'reference', 'id', $10::text)))
 ORDER BY
     -- default: failing first, then the stalest evidence.
     CASE WHEN $11::text = 'default' THEN COALESCE(wpc.result_rank, 0) END DESC,
     CASE WHEN $11::text = 'default' THEN wpc.last_observed_at END ASC NULLS FIRST,
-    CASE WHEN $11::text = 'scf_id' AND NOT $12::bool THEN c.scf_id COLLATE "C" END ASC NULLS LAST,
-    CASE WHEN $11::text = 'scf_id' AND $12::bool THEN c.scf_id COLLATE "C" END DESC NULLS LAST,
+    CASE WHEN $11::text = 'scf_id' AND NOT $12::bool THEN lower(COALESCE(NULLIF(control_own_id(c.external_refs), ''), c.scf_id)) COLLATE "C" END ASC NULLS LAST,
+    CASE WHEN $11::text = 'scf_id' AND $12::bool THEN lower(COALESCE(NULLIF(control_own_id(c.external_refs), ''), c.scf_id)) COLLATE "C" END DESC NULLS LAST,
     CASE WHEN $11::text = 'name' AND NOT $12::bool THEN lower(c.title) COLLATE "C" END ASC,
     CASE WHEN $11::text = 'name' AND $12::bool THEN lower(c.title) COLLATE "C" END DESC,
     CASE WHEN $11::text = 'family' AND NOT $12::bool THEN lower(c.control_family) COLLATE "C" END ASC,
@@ -1323,6 +1369,7 @@ type ListActiveControlsWithStateRow struct {
 	LifecycleState       ControlLifecycleState `json:"lifecycle_state"`
 	AnchorFit            string                `json:"anchor_fit"`
 	AnchorFitNote        *string               `json:"anchor_fit_note"`
+	OrgControlID         string                `json:"org_control_id"`
 	StateResult          *EvidenceResult       `json:"state_result"`
 	StateFreshnessStatus *string               `json:"state_freshness_status"`
 	StateLastObservedAt  pgtype.Timestamptz    `json:"state_last_observed_at"`
@@ -1368,6 +1415,10 @@ type ListActiveControlsWithStateRow struct {
 // RLS posture: `WHERE c.tenant_id = sqlc.arg(tenant_id)` is
 // belt-and-suspenders alongside the GUC-driven RLS on `controls` and
 // `control_evaluations` (invariant #6).
+//
+// #3216: sort_key 'scf_id' sorts by the ID the list shows, the
+// organisation's own control ID when there is one and the SCF code
+// otherwise. The key keeps its name so saved URLs and views still work.
 // #2128: the person-owner "assign owner" writes (slice 468).
 // #2131: the owner's name, read by the owner sort only.
 func (q *Queries) ListActiveControlsWithState(ctx context.Context, arg ListActiveControlsWithStateParams) ([]ListActiveControlsWithStateRow, error) {
@@ -1405,6 +1456,7 @@ func (q *Queries) ListActiveControlsWithState(ctx context.Context, arg ListActiv
 			&i.LifecycleState,
 			&i.AnchorFit,
 			&i.AnchorFitNote,
+			&i.OrgControlID,
 			&i.StateResult,
 			&i.StateFreshnessStatus,
 			&i.StateLastObservedAt,
@@ -1489,7 +1541,8 @@ const listControlsHistoryForExport = `-- name: ListControlsHistoryForExport :man
 SELECT id, bundle_id, version, scf_id, scf_anchor_id, title,
        control_family, implementation_type, owner_role, lifecycle_state,
        applicability_expr, freshness_class, bundle_manifest_hash,
-       created_at, updated_at, superseded_by
+       created_at, updated_at, superseded_by,
+       control_own_id(external_refs) AS org_control_id
 FROM controls
 WHERE tenant_id = $1
 ORDER BY bundle_id ASC, version DESC
@@ -1518,6 +1571,7 @@ type ListControlsHistoryForExportRow struct {
 	CreatedAt          pgtype.Timestamptz        `json:"created_at"`
 	UpdatedAt          pgtype.Timestamptz        `json:"updated_at"`
 	SupersededBy       pgtype.UUID               `json:"superseded_by"`
+	OrgControlID       string                    `json:"org_control_id"`
 }
 
 // Slice 175 — control bundle history export projection (lineage incl. superseded).
@@ -1596,6 +1650,7 @@ func (q *Queries) ListControlsHistoryForExport(ctx context.Context, arg ListCont
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.SupersededBy,
+			&i.OrgControlID,
 		); err != nil {
 			return nil, err
 		}
@@ -2114,6 +2169,22 @@ func (q *Queries) ResolveSupersededControlID(ctx context.Context, arg ResolveSup
 	var active_id pgtype.UUID
 	err := row.Scan(&active_id)
 	return active_id, err
+}
+
+const tenantHasOwnControlID = `-- name: TenantHasOwnControlID :one
+SELECT EXISTS (
+    SELECT 1 FROM controls
+    WHERE tenant_id = $1 AND superseded_by IS NULL AND control_own_id(external_refs) <> ''
+)
+`
+
+// #3216: whether any active control has an own ID, so the list names its
+// ID column the same on every page.
+func (q *Queries) TenantHasOwnControlID(ctx context.Context, tenantID pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, tenantHasOwnControlID, tenantID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const updateControlMetadataInPlace = `-- name: UpdateControlMetadataInPlace :execrows

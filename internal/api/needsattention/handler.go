@@ -792,7 +792,10 @@ func ControlItems(rows []dbx.ListActiveControlsWithStateRow, created, inconclusi
 		}
 		id := uuid.UUID(c.ID.Bytes).String()
 		title := c.Title
-		if c.ScfID != nil && *c.ScfID != "" {
+		// #3216: the organisation's own control ID names the control first.
+		if c.OrgControlID != "" {
+			title = c.OrgControlID + " — " + c.Title
+		} else if c.ScfID != nil && *c.ScfID != "" {
 			title = *c.ScfID + " — " + c.Title
 		}
 		var owner *Owner

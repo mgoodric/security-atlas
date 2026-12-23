@@ -108,7 +108,8 @@ SELECT
     c.lifecycle_state,
     c.applicability_expr,
     c.freshness_class,
-    c.created_at
+    c.created_at,
+    control_own_id(c.external_refs) AS org_control_id
 FROM controls c
 WHERE c.scf_anchor_id = ANY($1::uuid[])
   AND c.superseded_by IS NULL

@@ -272,7 +272,7 @@ func TestSlice175_HistoryExportReturnsLineageColumns(t *testing.T) {
 		t.Fatalf("expected header + 2 data rows; got %d rows", len(rows))
 	}
 
-	// Header: 17 columns; first 15 mirror slice 137 + 2 new at end.
+	// Header: first 15 mirror slice 137, then supersession and own ID.
 	header := rows[0]
 	expectedCols := []string{
 		"id", "bundle_id", "version", "title", "control_family",
@@ -282,6 +282,7 @@ func TestSlice175_HistoryExportReturnsLineageColumns(t *testing.T) {
 		"freshness_class", "bundle_manifest_hash",
 		"created_at", "updated_at",
 		"superseded_by", "superseded_at",
+		"org_control_id",
 	}
 	if len(header) != len(expectedCols) {
 		t.Errorf("header column count = %d; want %d; header=%v", len(header), len(expectedCols), header)
@@ -452,7 +453,7 @@ func TestSlice175_HistoryMetaAuditRowWrittenOnEveryOutcome(t *testing.T) {
 // streaming path.
 //
 // Why 50K (not 500K like slice 137): the history export's row shape
-// has 17 columns (vs slice 137's 15), so per-row encoded size is
+// has 18 columns (vs slice 137's 15), so per-row encoded size is
 // ~13% larger. A 50K-row test gives O(GB) of total streamed bytes
 // (well above the 200 MB live-heap budget) with O(2-3s) wall-clock,
 // vs the slice 137 500K test's O(10s) — same load-bearing assertion
@@ -471,6 +472,7 @@ func TestSlice175_HistoryStreamingMemoryUnder200MB(t *testing.T) {
 		"freshness_class", "bundle_manifest_hash",
 		"created_at", "updated_at",
 		"superseded_by", "superseded_at",
+		"org_control_id",
 	}
 	cols := len(header)
 
