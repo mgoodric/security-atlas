@@ -33,6 +33,7 @@ import (
 // references, by any foreign key, is retained too: deleting it would either
 // fail, or cascade into the ledger (ON DELETE CASCADE / SET NULL). Retained
 // tables are listed, with the reason, and are not counted toward a purge.
+// The requirements of a retained framework version are retained with it.
 //
 // Both run on a caller-supplied transaction over the BYPASSRLS
 // (atlas_migrate) connection: every tenant-scoped table is under FORCE ROW
@@ -73,6 +74,11 @@ type PurgeResult struct {
 var ErrPurgeNotConfirmed = errors.New("oauthclient: purge not confirmed")
 
 type tableRef = tenantpurge.TableRef
+
+var (
+	requirementsTable = tableRef{Schema: "public", Name: "framework_requirements"}
+	versionsTable     = tableRef{Schema: "public", Name: "framework_versions"}
+)
 
 type foreignKey struct {
 	child, parent         tableRef
@@ -357,6 +363,20 @@ func retainedTables(ctx context.Context, tx pgx.Tx, selfRetained map[tableRef]st
 	for changed := true; changed; {
 		changed = false
 		for _, fk := range fks {
+			// Retention passes from a referencing row to the row it
+			// references. Requirements are the one case it also passes down: a
+			// kept version (an audit period's) is never emptied.
+			if fk.child == requirementsTable && fk.parent == versionsTable &&
+				retained[fk.parent] != "" && retained[fk.child] == "" {
+				n, err := countReferencing(ctx, tx, fk)
+				if err != nil {
+					return nil, err
+				}
+				if n > 0 {
+					retained[fk.child] = fmt.Sprintf("%d row(s) belong to a retained framework version", n)
+					changed = true
+				}
+			}
 			if retained[fk.child] == "" || retained[fk.parent] != "" {
 				continue
 			}

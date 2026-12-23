@@ -41,6 +41,10 @@ The unbound-row purge now removes an all-zeros private framework. It deletes
 `fw_to_scf_overlay_edges` first: an active mapping refuses its requirement's
 delete, and a retired one writes to the overlay audit ledger when it goes.
 
+It keeps the requirements of a version it keeps. Retention otherwise passes
+only from a referencing row to the referenced one, so an audit period held its
+version while the version was emptied.
+
 `catalog delete-framework` changes too: an organisation's requirements in the
 closure are now tenant data (`--delete-tenant-data`), no longer a blocker.
 
@@ -48,13 +52,14 @@ closure are now tenant data (`--delete-tenant-data`), no longer a blocker.
 
 - `scf_edge_remap_decide` is SECURITY DEFINER and bypasses RLS. Its super-admin
   routes can still approve a queued proposal on a private edge, which adds an
-  edge on the same requirement (so visible only to its owner) and returns no
-  rationale. The bulk approval does not tell private proposals apart. Only the
-  demo seed writes private edges today.
+  edge on the same requirement (so visible only to its owner). Bulk approval
+  does not tell private proposals apart, and its result carries their edge ids.
+  Tracked as #3264, which blocks #3219.
 - `fw_to_scf_edge_tier_transitions` and `scf_edge_remap_proposals` have no RLS.
-  They hold edge ids, and the former a free-text note; no rationale. A private
-  edge gets a transition row only if a crosswalk import or tier change writes
-  one, and neither can reach it through the application role.
+  The first holds edge ids and a note, and a note can carry rationale: the
+  crosswalk importer's sync records the rationale it replaced
+  (`carriedSyncNote`). Only the importer writes that note, for bundled
+  versions, so no private rationale reaches it today.
 
 ## D4. Query cost
 

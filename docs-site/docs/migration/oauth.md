@@ -243,7 +243,8 @@ informational and does not change the digest.
   `action_plan_audit_log` and `change_audit_log`) are kept, with one named
   exception: `framework_requirements` holds an organisation's own
   requirements, not history, so the purge deletes them with the private
-  framework (after its org mappings). ADR-0012
+  framework (after its org mappings), unless the version they belong to is
+  kept (an audit period uses it). ADR-0012
   allows ledger disposal only by tombstone, and that path does not
   exist yet. (The `RESTRICT` keys from `sample_evidence` and
   `sample_annotations` would block deleting `evidence_records` in any

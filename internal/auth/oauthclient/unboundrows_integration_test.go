@@ -684,3 +684,56 @@ func TestPurgeUnboundRows_RemovesPrivateFramework(t *testing.T) {
 		})
 	}
 }
+
+// An audit period keeps its framework version, so the purge keeps that
+// version's requirements too, though it may delete requirements otherwise.
+func TestPurgeUnboundRows_KeepsRequirementsOfAKeptVersion(t *testing.T) {
+	ctx := context.Background()
+	tx := beginRolledBack(t)
+	framework, version, requirement, edge := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	anchorFramework, anchorVersion, anchor := uuid.New(), uuid.New(), uuid.New()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("seed: %v\n%s", err, sql)
+		}
+	}
+	for _, f := range []struct {
+		framework, version uuid.UUID
+		tenant             any
+	}{{framework, version, uuid.Nil}, {anchorFramework, anchorVersion, nil}} {
+		exec(`INSERT INTO frameworks (id, tenant_id, name, slug, issuer) VALUES ($1, $2, 'p', $3, 'test')`,
+			f.framework, f.tenant, "purge-3251-"+f.framework.String())
+		exec(`INSERT INTO framework_versions (id, tenant_id, framework_id, version, status)
+		      VALUES ($1, $2, $3, '1', 'legacy')`, f.version, f.tenant, f.framework)
+	}
+	exec(`INSERT INTO scf_anchors (id, framework_version_id, scf_id, family, title)
+	      VALUES ($1, $2, 'PUR-01', 'PUR', 'purge anchor')`, anchor, anchorVersion)
+	exec(`INSERT INTO framework_requirements (id, tenant_id, framework_version_id, code, title)
+	      VALUES ($1, $2, $3, 'P-1', 'p')`, requirement, uuid.Nil, version)
+	exec(`INSERT INTO fw_to_scf_edges
+	        (id, framework_requirement_id, scf_anchor_id, relationship_type, strength, source_attribution)
+	      VALUES ($1, $2, $3, 'equal', 1, 'org_internal')`, edge, requirement, anchor)
+	exec(`INSERT INTO audit_periods (id, tenant_id, name, framework_version_id, period_start, period_end,
+	        status, frozen_at, frozen_hash, frozen_by, created_by)
+	      VALUES ($1, $2, 'kept', $3, now() - interval '90 days', now(), 'frozen', now(), '\\x00', 'tester', 'tester')`,
+		uuid.New(), uuid.Nil, version)
+
+	counts, err := oauthclient.ListUnboundRows(ctx, tx)
+	if err != nil {
+		t.Fatalf("ListUnboundRows: %v", err)
+	}
+	if got := find(counts, "framework_requirements"); got.Rows != 1 || !strings.Contains(got.Retained, "framework version") {
+		t.Errorf("framework_requirements: rows=%d retained=%q, want kept with its version", got.Rows, got.Retained)
+	}
+	if _, err := oauthclient.PurgeUnboundRows(ctx, tx, oauthclient.PurgeDigest(counts), "tester"); err != nil {
+		t.Fatalf("PurgeUnboundRows: %v", err)
+	}
+	if n := countTenantRows(t, tx, "framework_requirements", uuid.Nil); n != 1 {
+		t.Errorf("framework_requirements after purge = %d, want 1", n)
+	}
+	var edges int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM fw_to_scf_edges WHERE id = $1`, edge).Scan(&edges); err != nil || edges != 1 {
+		t.Errorf("edge of the kept requirement: count=%d err=%v, want 1", edges, err)
+	}
+}

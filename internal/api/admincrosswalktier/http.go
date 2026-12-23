@@ -4,8 +4,8 @@
 //
 // The route requires a SUPER_ADMIN caller — the verified JWT's
 // `atlas:super_admin` claim, the same check the slice-142 super-admin surface
-// makes. fw_to_scf_edges rows are global catalog data shared by every tenant,
-// so a tenant-scoped admin (including a per-tenant admin API key, which sets
+// makes. The fw_to_scf_edges rows it governs are bundled catalog data shared by
+// every tenant, so a tenant-scoped admin (including a per-tenant admin API key, which sets
 // cred.IsAdmin) must not change them: that would be a cross-tenant write
 // (#1757). This narrows ADR 0018's original "any admin/maintainer role" choice.
 // On a single-tenant install the bootstrap admin holds super_admin (#1759), so
