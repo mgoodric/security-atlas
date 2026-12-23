@@ -23,14 +23,14 @@ const (
 )
 
 // canaryBody answers every platform route at once: each tool reads the
-// keys it knows.
-func canaryBody() string {
-	row := fmt.Sprintf(`{"id":%q,"title":%q,"name":%q}`, canaryID, canary, canary)
-	list := "[" + row + "]"
-	return fmt.Sprintf(`{"controls":%[1]s,"total":1,"risks":%[1]s,"risk":%[2]s,"categories":%[1]s,
+// keys it knows. Each list holds rows copies of one record.
+func canaryBody(rows int) string {
+	row := fmt.Sprintf(`{"id":%q,"title":%q,"name":%q,"bundle_id":%q}`, canaryID, canary, canary, canary)
+	list := "[" + strings.Repeat(row+",", rows-1) + row + "]"
+	return fmt.Sprintf(`{"controls":%[1]s,"total":%[4]d,"risks":%[1]s,"risk":%[2]s,"categories":%[1]s,
 		"evidence":[{"evidence_id":%[3]q,"control":%[2]s}],"audit_periods":%[1]s,"policies":%[1]s,
 		"vendors":%[1]s,"exceptions":%[1]s,"action_plans":%[1]s,"frameworks":%[1]s,"items":%[1]s,
-		"states":%[1]s,"explanation":%[2]s,"proposals":%[1]s,"proposal":%[2]s}`, list, row, canaryID)
+		"states":%[1]s,"explanation":%[2]s,"proposals":%[1]s,"proposal":%[2]s}`, list, row, canaryID, rows)
 }
 
 // toolArgs holds one valid call per tool. A new tool fails
@@ -135,7 +135,7 @@ func TestEveryToolMarksTenantText(t *testing.T) {
 			if !ok {
 				t.Fatalf("tool %q has no entry in toolArgs; add one so its marking is checked", name)
 			}
-			r := callTool(t, name, args, http.StatusOK, canaryBody())
+			r := callTool(t, name, args, http.StatusOK, canaryBody(1))
 			if r.Result.IsError {
 				t.Fatalf("tool error: %s", r.rawResultText())
 			}
@@ -143,6 +143,14 @@ func TestEveryToolMarksTenantText(t *testing.T) {
 				t.Fatalf("result carries no tenant text, so the check proves nothing; extend canaryBody: %s", r.rawResultText())
 			}
 			markedResult(t, r)
+
+			// A tool's own error is unmarked prose, so it may quote no
+			// tenant text. Two matches per list provoke the errors a
+			// reply can; one needing another reply is not seen here.
+			if r := callTool(t, name, args, http.StatusOK, canaryBody(2)); r.Result.IsError &&
+				strings.Contains(r.rawResultText(), canary) {
+				t.Errorf("error prose carries tenant text: %s", r.rawResultText())
+			}
 		})
 	}
 }

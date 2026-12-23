@@ -17,3 +17,7 @@ detection_tier_target: unit
 
 - The notice is advice to the assistant. It does not stop one from following
   text in a record; human approval of writes remains the control.
+- Errors other than a platform reply with a body are unmarked plain text. The
+  guard (D5) checks a tool's own error text only for errors that a reply with
+  two matching rows provokes, such as "ambiguous control". A tool that quoted
+  tenant text in an error raised some other way would pass.
