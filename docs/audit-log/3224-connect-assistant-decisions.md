@@ -56,6 +56,10 @@ It can call `confirm_write` and so approve the assistant's own proposals.
 
 ## D7. Web forwards from `proxy.ts`, at runtime (#2024)
 
+For #2024: detection_tier_actual `manual_review` (the stock-install run of the
+guide), detection_tier_target `integration` (the bundle test, which now
+checks it).
+
 A stock install answered 500 on every forwarded path: `rewrites()` in
 `next.config.ts` is evaluated by `next build`, which ran without
 `ATLAS_HTTP_URL`. The dispatcher approved fixing it here. `proxy.ts` now

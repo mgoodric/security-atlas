@@ -3,7 +3,7 @@
 //
 // Runs the standalone build (`npm run build:standalone`) the way
 // web.Dockerfile does, with the web/peer-chain.cjs preload, in front of a
-// stand-in atlas on :8080 that records the X-Forwarded-For it receives.
+// stand-in atlas that records the X-Forwarded-For it receives.
 // It drives every path that reaches atlas:
 //
 //   - the /v1/* rewrite (Next's proxy forwards headers verbatim);
