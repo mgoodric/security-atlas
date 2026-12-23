@@ -232,10 +232,15 @@ func (h *Handler) GetProposal(w http.ResponseWriter, r *http.Request) {
 	if canDecide && p.State == writeproposals.StateAIProposed {
 		// A review that fails is left out, not fatal: the page then offers
 		// rejection only.
-		review, err := h.store.Review(ctx, p)
+		review, err := h.store.Review(ctx, p, confirmerOf(cred, ""))
 		if err != nil {
 			slog.WarnContext(ctx, "describe proposal", "proposal_id", p.ID, "error", err.Error())
 		} else {
+			// A refusal from the records reads as confirm's does; one about
+			// the input keeps the reason naming the field.
+			if _, code, ok := applyErrStatus(review.Refusal); ok && code != "invalid_input" && applyMessages[code] != "" {
+				review.Blocked = applyMessages[code]
+			}
 			body["review"] = review
 		}
 	}
@@ -269,14 +274,7 @@ func (h *Handler) ConfirmProposal(w http.ResponseWriter, r *http.Request) {
 		httpresp.WriteError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	confirmed, err := h.store.ConfirmAs(ctx, id, cred.ID, writeproposals.Confirmer{
-		ReviewVersion: req.ReviewVersion,
-		Approver: approval.Approver{
-			UserID:       credstore.MinterUserID(cred),
-			CredentialID: cred.ID,
-		},
-		Principal: credstore.PrincipalOf(cred),
-	})
+	confirmed, err := h.store.ConfirmAs(ctx, id, cred.ID, confirmerOf(cred, req.ReviewVersion))
 	if err != nil {
 		h.writeTransitionErr(w, r, err)
 		return
@@ -551,4 +549,17 @@ func (h *Handler) tenantCredContext(r *http.Request) (context.Context, credstore
 		return nil, credstore.Credential{}, false
 	}
 	return r.Context(), cred, true
+}
+
+// confirmerOf is the person behind cred, as a confirm and its review see
+// them.
+func confirmerOf(cred credstore.Credential, reviewVersion string) writeproposals.Confirmer {
+	return writeproposals.Confirmer{
+		ReviewVersion: reviewVersion,
+		Approver: approval.Approver{
+			UserID:       credstore.MinterUserID(cred),
+			CredentialID: cred.ID,
+		},
+		Principal: credstore.PrincipalOf(cred),
+	}
 }

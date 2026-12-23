@@ -138,7 +138,7 @@ export default function ProposalPage({
           ) : null}
           {review?.blocked ? (
             <Alert variant="destructive" data-testid="proposal-blocked">
-              <AlertTitle>This proposal cannot be applied</AlertTitle>
+              <AlertTitle>This proposal cannot be applied now</AlertTitle>
               <AlertDescription className="break-words">
                 {review.blocked}
               </AlertDescription>
@@ -259,7 +259,12 @@ function Changes({ changes }: { changes: ProposalChange[] }) {
       {changes.map((c, i) => (
         <div key={i} className="space-y-1 px-4 py-3 text-sm">
           <dt className="font-medium break-words">{c.field}</dt>
-          {c.current === undefined ? (
+          {c.current === c.proposed ? (
+            <dd className={valueClass}>
+              {c.proposed}
+              <span className="text-muted-foreground"> (unchanged)</span>
+            </dd>
+          ) : c.current === undefined ? (
             <dd className={valueClass}>{c.proposed}</dd>
           ) : (
             <dd className="grid gap-2 sm:grid-cols-2">

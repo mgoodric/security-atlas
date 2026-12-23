@@ -110,6 +110,9 @@ default, so a parent and the children it summarises are not counted twice. Pass
 | `list_my_proposals`     | Nothing: lists the proposals you filed, with their state         |
 | `withdraw_proposal`     | Nothing: withdraws your own pending proposal (audit-logged)      |
 
+To show a proposal, the platform runs it and rolls it back: the page lists what
+would be stored, and approving refuses if the records have changed since.
+
 A proposal takes only the fields its tool lists, spelled exactly, once each,
 and none that would not be stored. A proposal is checked when it is filed.
 Input that could not be applied is

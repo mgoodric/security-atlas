@@ -1,11 +1,15 @@
-// review.go — #3229: what a pending proposal would create or change, in
-// plain words, for the person deciding it.
+// review.go — #3229: what the person deciding a proposal reads.
 //
-// The proposed side is what the applier decodes: the same struct, through
-// the same decoder, so the page cannot state one thing and confirm apply
-// another. A tool_input the decoder refuses is shown raw and marked blocked.
-// All of it is data: the strings come from a model, are only ever shown as
-// text, and have their invisible characters written out.
+// The page shows the stored effect, not a description of the applier: the
+// applier runs on the records as they are, in a transaction that is rolled
+// back, and the rows it wrote are compared with the rows before. So a rule
+// added to an applier, a database default or a trigger is on the page
+// without being written here a second time. Confirm runs it again, in the
+// transaction it commits, and refuses if the result differs from the one
+// shown (Review.Version).
+//
+// All of it is data: strings from a model are only ever shown as text, with
+// their invisible characters written out.
 
 package writeproposals
 
@@ -25,13 +29,16 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
-	"github.com/mgoodric/security-atlas/internal/risk"
+	"github.com/mgoodric/security-atlas/internal/evidence/ingest"
+	"github.com/mgoodric/security-atlas/internal/evidence/redact"
+	"github.com/mgoodric/security-atlas/internal/evidence/routed"
 )
 
-// Change is one field a proposal would set. Current is nil when the
+// Change is one field a proposal would store. Current is nil when the
 // proposal creates a record rather than changing one.
 type Change struct {
 	Field    string  `json:"field"`
@@ -41,28 +48,74 @@ type Change struct {
 
 // Review is a proposal in plain words.
 type Review struct {
-	// Summary is one sentence: what approving does.
+	// Summary names the operation and its target, claiming no effect.
 	Summary string   `json:"summary"`
 	Changes []Change `json:"changes"`
-	// Blocked is why confirm would refuse the input, empty when it can be
+	// Blocked is why approving would be refused now, empty when it can be
 	// tried.
 	Blocked string `json:"blocked,omitempty"`
 	// Version names this exact content; confirm compares it.
 	Version string `json:"version"`
+	// Refusal is the error behind Blocked, for a caller that has its own
+	// words for it.
+	Refusal error `json:"-"`
 }
 
-// none stands for an empty value.
-const none = "none"
+const (
+	// none stands for an empty value.
+	none = "none"
+	// atApproval stands for a value made when the applier runs.
+	atApproval = "set at approval"
+)
 
-// Review describes p against the records as they are now.
-func (s *Store) Review(ctx context.Context, p Proposal) (Review, error) {
+// errRollback ends a transaction that must leave nothing behind.
+var errRollback = errors.New("roll back")
+
+// Review shows what confirming p as by would store, and stores nothing.
+func (s *Store) Review(ctx context.Context, p Proposal, by Confirmer) (Review, error) {
+	apply, ok := s.trials[p.ToolName]
+	if !ok {
+		return Review{}, fmt.Errorf("%w: no trial registered for %s", ErrUnknownTool, p.ToolName)
+	}
+	p.Confirmer = by
+	// Nothing is flushed: the run is rolled back.
+	ctx, _ = ingest.WithAuditOutbox(ctx)
 	var out Review
 	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) error {
-		var err error
-		out, err = describe(ctx, tx, tenantID, p)
-		return err
+		// Opening a page waits on no one and runs no long query.
+		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '2s'; SET LOCAL statement_timeout = '5s'`); err != nil {
+			return err
+		}
+		got, err := effect(ctx, tx, tenantID, p, apply)
+		if err != nil {
+			return err
+		}
+		out = got.review
+		return errRollback
+	})
+	if !errors.Is(err, errRollback) {
+		return Review{}, err
+	}
+	return out, nil
+}
+
+// Summary names what p does and to which record, for a list. It runs
+// nothing.
+func (s *Store) Summary(ctx context.Context, p Proposal) (string, error) {
+	var out string
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) error {
+		d := newDescriber(ctx, tx, tenantID, p)
+		out = d.summary()
+		return d.err
 	})
 	return out, err
+}
+
+// outcome is one run of an applier: what it would store, or why it refused.
+type outcome struct {
+	review  Review
+	subject string
+	refused error
 }
 
 // describer collects the fields of one proposal.
@@ -78,36 +131,178 @@ type describer struct {
 	err error
 }
 
-func describe(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, p Proposal) (Review, error) {
-	d := &describer{
+func newDescriber(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, p Proposal) *describer {
+	return &describer{
 		ctx: ctx, tx: tx, q: dbx.New(tx), tenantID: tenantID, p: p,
 		out: Review{Changes: []Change{}},
 	}
-	var refused error
+}
+
+// target is the ids tool_input names. It only says which rows to read and
+// lock; what happens to them is the applier's answer.
+type target struct {
+	Risk    string `json:"risk_id"`
+	Parent  string `json:"parent_risk_id"`
+	Child   string `json:"child_risk_id"`
+	Control string `json:"control_id"`
+	Title   string `json:"title"`
+	Kind    string `json:"kind"`
+	State   string `json:"state"`
+	Seen    string `json:"observed_at"`
+}
+
+func (d *describer) target() target {
+	var t target
+	// An input that does not decode is the applier's to refuse.
+	_ = json.Unmarshal(d.p.ToolInput, &t)
+	return t
+}
+
+// state is the stored rows a proposal can change.
+type state struct {
+	row      map[string]json.RawMessage
+	children []child
+}
+
+// lock holds the rows a run reads until the transaction ends, taking them in
+// the order the applier does.
+func (d *describer) lock(t target) error {
+	switch d.p.ToolName {
+	case ToolLinkChildRisks, ToolUnlinkChildRisk:
+		return d.q.LockRiskHierarchy(d.ctx, pgtype.UUID{Bytes: d.tenantID, Valid: true})
+	case ToolUpdateRiskTreatment:
+		id, err := uuid.Parse(t.Risk)
+		if err != nil {
+			return nil
+		}
+		_, err = d.q.LockRiskByID(d.ctx, dbx.LockRiskByIDParams{
+			TenantID: pgtype.UUID{Bytes: d.tenantID, Valid: true},
+			ID:       pgtype.UUID{Bytes: id, Valid: true},
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+func (d *describer) row(table, id string) map[string]json.RawMessage {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return nil
+	}
+	var raw []byte
+	err = d.tx.QueryRow(d.ctx,
+		`SELECT to_jsonb(t) FROM `+table+` t WHERE tenant_id = $1 AND id = $2`,
+		d.tenantID, parsed).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		d.fail(err)
+		return nil
+	}
+	var out map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &out); err != nil {
+		d.fail(err)
+	}
+	return out
+}
+
+// snapshot reads the rows of p's tool; subject is empty before the run.
+func (d *describer) snapshot(t target, subject string) state {
+	switch d.p.ToolName {
+	case ToolCreateRisk:
+		return state{row: d.row("risks", subject)}
+	case ToolUpdateRiskTreatment:
+		return state{row: d.row("risks", t.Risk)}
+	case ToolLinkChildRisks, ToolUnlinkChildRisk:
+		return state{children: d.childrenOf(t.Parent)}
+	default:
+		return state{row: d.row("evidence_records", subject)}
+	}
+}
+
+// effect runs apply in tx and reports the difference it made. The caller
+// commits or rolls back. An error is a fault; a refusal is in the outcome,
+// after which tx must be rolled back.
+func effect(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, p Proposal, apply Applier) (outcome, error) {
+	d := newDescriber(ctx, tx, tenantID, p)
+	t := d.target()
+	if err := d.lock(t); err != nil {
+		return outcome{}, fmt.Errorf("lock the records: %w", err)
+	}
+	d.out.Summary = d.summary()
+	before := d.snapshot(t, "")
+	var controlBefore string
+	if p.ToolName == ToolUpdateControlState {
+		controlBefore = d.controlResults(t.Control)
+	}
+	if d.err != nil {
+		return outcome{}, d.err
+	}
+	subject, err := apply(ctx, tx, p)
+	if err != nil {
+		if fault(err) {
+			return outcome{}, err
+		}
+		d.out.Blocked = visible(blockedReason(p.ToolName, err))
+		d.out.Changes = []Change{{Field: "Input as filed", Proposed: jsonText(p.ToolInput)}}
+		review, verr := d.finish(before)
+		review.Refusal = err
+		return outcome{review: review, refused: err}, verr
+	}
+	after := d.snapshot(t, subject)
 	switch p.ToolName {
 	case ToolCreateRisk:
-		refused = d.createRisk()
+		d.riskRow(nil, after.row)
 	case ToolUpdateRiskTreatment:
-		refused = d.riskTreatment()
-	case ToolLinkChildRisks:
-		refused = d.linkChildren()
-	case ToolUnlinkChildRisk:
-		refused = d.unlinkChild()
-	case ToolUpdateControlState:
-		refused = d.controlState()
-	case ToolPushEvidence:
-		refused = d.pushEvidence()
-	default:
-		refused = fmt.Errorf("%w: %s", ErrUnknownTool, p.ToolName)
-	}
-	if refused != nil {
-		d.out = Review{
-			Summary: "This proposal cannot be applied. Reject it.",
-			Blocked: visible(blockedReason(p.ToolName, refused)),
-			Changes: []Change{{Field: "Input as filed", Proposed: jsonText(p.ToolInput)}},
+		d.add("Risk", nil, d.riskName(t.Risk))
+		d.riskRow(before.row, after.row)
+	case ToolLinkChildRisks, ToolUnlinkChildRisk:
+		d.add("Parent risk", nil, d.riskName(t.Parent))
+		current, proposed := lists(before.children), lists(after.children)
+		d.add("Child risks", &current, proposed)
+		if p.ToolName == ToolUnlinkChildRisk {
+			d.add("Unlinked risk", nil, d.riskName(t.Child))
 		}
+	default:
+		d.evidenceRow(t, controlBefore, after.row)
 	}
-	return d.finish()
+	review, verr := d.finish(before)
+	return outcome{review: review, subject: subject}, verr
+}
+
+// fault reports an error that says nothing about the proposal: the database
+// or a dependency failed, or the run timed out.
+func fault(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(refusedValue(err), &pgErr) && !errors.Is(refusedValue(err), ErrInvalidInput) {
+		return true
+	}
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, ErrIngestUnavailable)
+}
+
+// summary is the operation and its target.
+func (d *describer) summary() string {
+	t := d.target()
+	switch d.p.ToolName {
+	case ToolCreateRisk:
+		return "Create the risk " + quoted(t.Title)
+	case ToolUpdateRiskTreatment:
+		return "Change the treatment of the risk " + d.riskName(t.Risk)
+	case ToolLinkChildRisks:
+		return "Link child risks under the risk " + d.riskName(t.Parent)
+	case ToolUnlinkChildRisk:
+		return fmt.Sprintf("Unlink the risk %s from the risk %s", d.riskName(t.Child), d.riskName(t.Parent))
+	case ToolUpdateControlState:
+		return fmt.Sprintf("Record a %s override naming the control %s", line(t.State), d.controlName(t.Control))
+	case ToolPushEvidence:
+		return fmt.Sprintf("Add %s evidence naming the control %s", line(t.Kind), d.controlName(t.Control))
+	}
+	return "AI proposal: " + line(d.p.ToolName)
 }
 
 // blockedReason is a refusal in words for a person: what follows the
@@ -122,8 +317,9 @@ func blockedReason(tool string, err error) string {
 }
 
 // finish writes out the invisible characters of every value and versions
-// the result.
-func (d *describer) finish() (Review, error) {
+// the result together with the rows it was made from, so a change to any of
+// them is a new version even when the page would read the same.
+func (d *describer) finish(before state) (Review, error) {
 	if d.err != nil {
 		return Review{}, d.err
 	}
@@ -134,7 +330,16 @@ func (d *describer) finish() (Review, error) {
 			d.out.Changes[i].Current = &current
 		}
 	}
-	content, err := json.Marshal(d.out)
+	delete(before.row, "updated_at")
+	children := make([]string, len(before.children))
+	for i, c := range before.children {
+		children[i] = c.id.String() + c.title
+	}
+	// The reason for a refusal can carry the time of the run, and a refused
+	// proposal cannot be approved, so it is not part of the version.
+	versioned := d.out
+	versioned.Blocked = ""
+	content, err := json.Marshal([]any{d.p.ID, d.p.ToolInput, versioned, before.row, children})
 	if err != nil {
 		return Review{}, fmt.Errorf("describe proposal: %w", err)
 	}
@@ -183,20 +388,6 @@ func (d *describer) add(field string, current *string, proposed string) {
 	d.out.Changes = append(d.out.Changes, Change{Field: field, Current: current, Proposed: proposed})
 }
 
-// field adds a value of a new record, when the proposal sets it.
-func (d *describer) field(label, v string) {
-	if v != "" {
-		d.add(label, nil, v)
-	}
-}
-
-// change is field on an existing record: current beside proposed.
-func (d *describer) change(label, v, current string) {
-	if v != "" {
-		d.add(label, &current, v)
-	}
-}
-
 func jsonText(raw json.RawMessage) string {
 	var buf bytes.Buffer
 	if json.Indent(&buf, raw, "", "  ") != nil {
@@ -229,13 +420,21 @@ func (d *describer) fail(err error) {
 	}
 }
 
-// named is how a record reads: its title in quotes, or the id when there is
-// no such record.
+// shortID is enough of an id to tell two records of one name apart.
+func shortID(id string) string {
+	if parsed, err := uuid.Parse(id); err == nil {
+		return parsed.String()[:8]
+	}
+	return line(id)
+}
+
+// named is how a record reads: its name in quotes and its short id, or the
+// id when there is no such record.
 func named(title string, found bool, id string) string {
 	if !found {
 		return line(id) + " (not found)"
 	}
-	return quoted(title)
+	return quoted(title) + " (" + shortID(id) + ")"
 }
 
 func (d *describer) riskTitle(id string) (string, bool) {
@@ -252,25 +451,26 @@ func (d *describer) controlName(id string) string {
 	return named(title, ok, id)
 }
 
-func (d *describer) personName(id string) string {
-	name, ok := d.lookup(`SELECT COALESCE(NULLIF(display_name, ''), email) FROM users WHERE tenant_id = $1 AND id = $2`, id)
+// categoryName is a category by name and slug. Not by id: a tenant's
+// default categories are made on first use, so a run that is rolled back
+// gives them new ids each time.
+func (d *describer) categoryName(id string) string {
+	slug, ok := d.lookup(`SELECT slug FROM org_risk_categories WHERE tenant_id = $1 AND id = $2`, id)
 	if !ok {
 		return line(id) + " (not found)"
 	}
-	return line(name)
+	name, _ := d.lookup(`SELECT name FROM org_risk_categories WHERE tenant_id = $1 AND id = $2`, id)
+	return quoted(name) + " (" + line(slug) + ")"
 }
 
-// categoryName is the category confirm would assign, by the resolver the
-// applier uses. A reference it refuses is shown as filed and marked.
-func (d *describer) categoryName(ref string) string {
-	category, err := risk.ResolveCategoryTx(d.ctx, d.q, d.tenantID, ref)
-	switch {
-	case risk.IsCategoryRefusal(err):
-		return line(ref) + " (cannot be used: unknown, archived or ambiguous)"
-	case err != nil:
-		d.fail(err)
+// person is a user by name and short id, or ok=false.
+func (d *describer) person(id string) (string, bool) {
+	name, ok := d.lookup(`SELECT COALESCE(NULLIF(display_name, ''), email) FROM users WHERE tenant_id = $1 AND id = $2`,
+		strings.TrimPrefix(id, "user:"))
+	if !ok {
+		return "", false
 	}
-	return category.Name
+	return line(name) + " (" + shortID(strings.TrimPrefix(id, "user:")) + ")", true
 }
 
 // words turns a stored value such as under_review into prose.
@@ -278,101 +478,185 @@ func words(v string) string {
 	return strings.ReplaceAll(v, "_", " ")
 }
 
-func orNone(v string) string {
+// column is how one stored column reads.
+type column struct{ name, label string }
+
+// The columns of each row in the order shown. A column in neither this list
+// nor the hidden one is shown under its own name, so one added later is not
+// approved unseen.
+var riskColumns = []column{
+	{"title", "Title"},
+	{"description", "Description"},
+	{"category_id", "Category"},
+	{"methodology", "Methodology"},
+	{"inherent_score", "Inherent score"},
+	{"residual_score", "Residual score"},
+	{"treatment", "Treatment"},
+	{"acceptance_status", "Acceptance"},
+	{"acceptance_justification", "Acceptance justification"},
+	{"acceptance_proposed_by", "Acceptance proposed by"},
+	{"acceptance_proposed_until", "Acceptance proposed until"},
+	{"acceptance_proposed_at", "Acceptance proposed at"},
+	{"accepted_until", "Accepted until"},
+	{"accepter", "Accepted by"},
+	{"acceptance_approved_at", "Acceptance approved at"},
+	{"self_approved", "Self-approved"},
+	{"owner_user_id", "Owner (user)"},
+	{"treatment_owner", "Owner note (free text, not linked to a user)"},
+	{"instrument_reference", "Instrument reference"},
+	{"level", "Level"},
+	{"status", "Status"},
+	{"review_due_at", "Review due"},
+}
+
+var evidenceColumns = []column{
+	{"evidence_kind", "Evidence kind"},
+	{"schema_version", "Schema version"},
+	{"result", "Result"},
+	{"observed_at", "Observed at"},
+	{"valid_until", "Valid until"},
+	{"freshness_class", "Freshness"},
+	{"payload", "Payload"},
+	{"payload_uri", "Payload location"},
+}
+
+// hidden columns are ids of the row itself, bookkeeping, or shown another
+// way (the control).
+var hiddenColumns = []string{
+	"id", "tenant_id", "created_at", "updated_at",
+	"control_id", "control_ref", "hash", "idempotency_key", "ingested_at", "provenance",
+	"source_attribution", "scope_canonical", "scope_id", "evidence_query_id",
+	"observed_at_nanos", "credential_id", "ingestion_path",
+}
+
+// freshColumns are filled from the clock when the applier runs.
+var freshColumns = []string{"acceptance_proposed_at", "acceptance_approved_at", "review_due_at", "closed_at"}
+
+// proseColumns hold stored values such as under_review.
+var proseColumns = []string{"methodology", "treatment", "acceptance_status", "level", "status", "closure_reason", "freshness_class"}
+
+// acceptanceColumns are shown on a risk that has an acceptance, changed or
+// not: they are what an approval accepts.
+var acceptanceColumns = []string{"acceptance_status", "acceptance_justification", "acceptance_proposed_by", "acceptance_proposed_until", "accepted_until"}
+
+// text is a stored value as a string, empty for null and empty containers.
+func text(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	switch v := string(raw); v {
+	case "", "null", "{}", "[]", "false":
+		return ""
+	default:
+		// The stored JSON as it is: no number passes through a float.
+		return jsonText(raw)
+	}
+}
+
+// value is a stored column in words.
+func (d *describer) value(name string, raw json.RawMessage) string {
+	v := text(raw)
 	if v == "" {
+		if name == "inherent_score" {
+			return "unscored"
+		}
 		return none
+	}
+	switch name {
+	case "owner_user_id", "acceptance_proposed_by", "accepter", "closed_by":
+		if person, ok := d.person(v); ok {
+			return person
+		}
+		return line(v)
+	case "category_id":
+		return d.categoryName(v)
+	case "title", "treatment_owner":
+		return line(v)
+	}
+	if slices.Contains(proseColumns, name) {
+		return words(v)
 	}
 	return v
 }
 
-// owner is the owner the applier would store: owner_user_id, which replaces
-// treatment_owner when both are given (#2450).
-func (d *describer) owner(userID, text string) string {
-	if userID != "" {
-		return d.personName(userID)
-	}
-	return text
-}
-
-func (d *describer) createRisk() error {
-	in, err := createRiskDecode(d.p.ToolInput)
-	if err != nil {
-		return err
-	}
-	inherent, _, err := createRiskScores(in)
-	if err != nil {
-		return err
-	}
-	d.out.Summary = "Create the risk " + quoted(in.Title)
-	d.add("Title", nil, line(in.Title))
-	d.field("Description", in.Description)
-	if in.Category != "" {
-		d.add("Category", nil, d.categoryName(in.Category))
-	}
-	d.field("Methodology", words(in.Methodology))
-	if len(in.InherentScore) > 0 {
-		d.add("Inherent score", nil, jsonText(inherent))
-	}
-	treatment := in.Treatment
-	if treatment == "" {
-		treatment = string(dbx.RiskTreatmentUntreated)
-	}
-	d.add("Treatment", nil, words(treatment))
-	d.field("Acceptance", words(in.AcceptanceStatus))
-	d.field("Acceptance justification", in.Justification)
-	d.field("Accepted until", in.ProposedUntil)
-	d.field("Owner", d.owner(in.OwnerUserID, in.TreatmentOwner))
-	return nil
-}
-
-func (d *describer) riskTreatment() error {
-	in, err := riskTreatmentDecode(d.p.ToolInput)
-	if err != nil {
-		return err
-	}
-	var (
-		r     dbx.Risk
-		found bool
-	)
-	if riskID, perr := uuid.Parse(in.RiskID); perr == nil {
-		r, err = d.q.GetRiskByID(d.ctx, dbx.GetRiskByIDParams{
-			TenantID: pgtype.UUID{Bytes: d.tenantID, Valid: true},
-			ID:       pgtype.UUID{Bytes: riskID, Valid: true},
-		})
-		switch {
-		case err == nil:
-			found = true
-		case !errors.Is(err, pgx.ErrNoRows):
-			d.fail(err)
+// columnsOf is the listed columns, then any the row has that no list names.
+func columnsOf(listed []column, row map[string]json.RawMessage) []column {
+	out := slices.Clone(listed)
+	var rest []string
+	for name := range row {
+		if !slices.Contains(hiddenColumns, name) && !slices.ContainsFunc(listed, func(c column) bool { return c.name == name }) {
+			rest = append(rest, name)
 		}
 	}
-	name := named(r.Title, found, in.RiskID)
-	d.out.Summary = "Change the treatment of the risk " + name
-	d.add("Risk", nil, name)
-
-	status, until := "", ""
-	if r.AcceptanceStatus != nil {
-		status = string(*r.AcceptanceStatus)
+	sort.Strings(rest)
+	for _, name := range rest {
+		out = append(out, column{name, words(name)})
 	}
+	return out
+}
+
+// riskRow shows a risk as it will be stored: every set column of a new one,
+// and of an existing one those that change plus its owner and acceptance.
+func (d *describer) riskRow(before, after map[string]json.RawMessage) {
+	accepting := text(before["acceptance_status"]) != "" || text(after["acceptance_status"]) != ""
+	for _, c := range columnsOf(riskColumns, after) {
+		was, now := text(before[c.name]), text(after[c.name])
+		changed := was != now
+		proposed := d.value(c.name, after[c.name])
+		if changed && now != "" && slices.Contains(freshColumns, c.name) {
+			proposed = atApproval
+		}
+		if before == nil {
+			if now != "" || c.name == "inherent_score" {
+				d.add(c.label, nil, proposed)
+			}
+			continue
+		}
+		context := c.name == "treatment" || c.name == "owner_user_id" || c.name == "treatment_owner" ||
+			(accepting && slices.Contains(acceptanceColumns, c.name))
+		if changed || (context && now != "") {
+			current := d.value(c.name, before[c.name])
+			d.add(c.label, &current, proposed)
+		}
+	}
+}
+
+// evidenceRow shows the record as it will be stored. The control is the one
+// ingest links, which need not be the one the input names.
+func (d *describer) evidenceRow(t target, controlBefore string, row map[string]json.RawMessage) {
+	kind, linked, asked := text(row["evidence_kind"]), text(row["control_id"]), text(row["control_ref"])
 	switch {
-	case r.AcceptedUntil.Valid:
-		until = r.AcceptedUntil.Time.Format(time.DateOnly)
-	case r.AcceptanceProposedUntil.Valid:
-		until = r.AcceptanceProposedUntil.Time.Format(time.DateOnly)
+	case linked != "":
+		d.add("Control", nil, d.controlName(linked))
+	case routed.Kind(kind):
+		d.add("Control", nil, "not linked to one control: it counts for every control that reads this kind")
+	default:
+		d.add("Control", nil, none)
 	}
-	owner := r.TreatmentOwner
-	if r.OwnerUserID.Valid {
-		owner = d.personName(uuid.UUID(r.OwnerUserID.Bytes).String())
+	if asked != "" && !strings.EqualFold(asked, linked) {
+		d.add("Requested control", nil, d.controlName(asked))
 	}
-
-	d.change("Treatment", words(in.Treatment), orNone(words(string(r.Treatment))))
-	d.change("Acceptance", words(in.AcceptanceStatus), orNone(words(status)))
-	d.change("Acceptance justification", in.Justification, orNone(r.AcceptanceJustification))
-	if in.AcceptedUntil != nil {
-		d.change("Accepted until", *in.AcceptedUntil, orNone(until))
+	var payload map[string]json.RawMessage
+	_ = json.Unmarshal(row["payload"], &payload)
+	if d.p.ToolName == ToolUpdateControlState {
+		d.add("State", &controlBefore, words(text(row["result"])))
+		if rationale := text(payload["rationale"]); rationale != "" {
+			d.add("Rationale", nil, rationale)
+		}
 	}
-	d.change("Owner", d.owner(in.OwnerUserID, in.TreatmentOwner), orNone(owner))
-	return nil
+	for _, c := range columnsOf(evidenceColumns, row) {
+		v := d.value(c.name, row[c.name])
+		switch {
+		case text(row[c.name]) == "":
+			continue
+		case c.name == "observed_at" && t.Seen == "":
+			v = atApproval
+		case c.name == "payload" && strings.Contains(v, redact.Marker):
+			v += "\n(Some values are redacted before they are stored.)"
+		}
+		d.add(c.label, nil, v)
+	}
 }
 
 // child is one risk under a parent.
@@ -402,80 +686,17 @@ func (d *describer) childrenOf(parent string) []child {
 	return out
 }
 
-func has(children []child, id uuid.UUID) bool {
-	return slices.ContainsFunc(children, func(c child) bool { return c.id == id })
-}
-
-// lists renders two sets of risks, one name a line. A title that two of
-// them share is followed by the start of each one's id.
-func lists(before, after []child) (string, string) {
-	ids := map[string]map[uuid.UUID]bool{}
-	for _, c := range append(slices.Clone(before), after...) {
-		if ids[c.title] == nil {
-			ids[c.title] = map[uuid.UUID]bool{}
-		}
-		ids[c.title][c.id] = true
+// lists renders a set of risks, one a line.
+func lists(children []child) string {
+	if len(children) == 0 {
+		return none
 	}
-	render := func(children []child) string {
-		if len(children) == 0 {
-			return none
-		}
-		names := make([]string, len(children))
-		for i, c := range children {
-			names[i] = quoted(c.title)
-			if len(ids[c.title]) > 1 {
-				names[i] += " (" + c.id.String()[:8] + ")"
-			}
-		}
-		return strings.Join(names, "\n")
+	names := make([]string, len(children))
+	for i, c := range children {
+		names[i] = named(c.title, true, c.id.String())
 	}
-	return render(before), render(after)
-}
-
-func (d *describer) linkChildren() error {
-	var in LinkChildRisksInput
-	if err := decodeInput(ToolLinkChildRisks, d.p.ToolInput, &in); err != nil {
-		return err
-	}
-	name := d.riskName(in.ParentRiskID)
-	before := d.childrenOf(in.ParentRiskID)
-	after := slices.Clone(before)
-	var missing []string
-	for _, raw := range in.ChildRiskIDs {
-		title, ok := d.riskTitle(raw)
-		if !ok {
-			missing = append(missing, named("", false, raw))
-			continue
-		}
-		if id := uuid.MustParse(raw); !has(after, id) {
-			after = append(after, child{id: id, title: title})
-		}
-	}
-	d.out.Summary = fmt.Sprintf("Link %d child risk(s) under the risk %s", len(after)-len(before)+len(missing), name)
-	d.add("Parent risk", nil, name)
-	current, proposed := lists(before, after)
-	if len(missing) > 0 {
-		proposed = strings.Join(append(strings.Split(proposed, "\n"), missing...), "\n")
-	}
-	d.add("Child risks", &current, proposed)
-	return nil
-}
-
-func (d *describer) unlinkChild() error {
-	var in UnlinkChildRiskInput
-	if err := decodeInput(ToolUnlinkChildRisk, d.p.ToolInput, &in); err != nil {
-		return err
-	}
-	name, childName := d.riskName(in.ParentRiskID), d.riskName(in.ChildRiskID)
-	d.out.Summary = fmt.Sprintf("Unlink the risk %s from the risk %s", childName, name)
-	d.add("Parent risk", nil, name)
-	before := d.childrenOf(in.ParentRiskID)
-	childID, _ := uuid.Parse(in.ChildRiskID)
-	after := slices.DeleteFunc(slices.Clone(before), func(c child) bool { return c.id == childID })
-	current, proposed := lists(before, after)
-	d.add("Child risks", &current, proposed)
-	d.add("Unlinked risk", nil, childName)
-	return nil
+	sort.Strings(names)
+	return strings.Join(names, "\n")
 }
 
 // controlResults is the latest evaluation of a control, one result per
@@ -509,43 +730,4 @@ func (d *describer) controlResults(id string) string {
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, ", ")
-}
-
-func (d *describer) controlState() error {
-	if _, err := controlStateRecord(d.p); err != nil {
-		return err
-	}
-	var in UpdateControlStateInput
-	if err := decodeInput(ToolUpdateControlState, d.p.ToolInput, &in); err != nil {
-		return err
-	}
-	name := d.controlName(in.ControlID)
-	d.out.Summary = fmt.Sprintf("Record an override marking the control %s as %s", name, words(in.State))
-	d.add("Control", nil, name)
-	current := d.controlResults(in.ControlID)
-	d.add("State", &current, words(in.State))
-	d.field("Rationale", in.Rationale)
-	return nil
-}
-
-func (d *describer) pushEvidence() error {
-	rec, err := pushEvidenceRecord(d.p)
-	if err != nil {
-		return err
-	}
-	var in PushEvidenceInput
-	if err := decodeInput(ToolPushEvidence, d.p.ToolInput, &in); err != nil {
-		return err
-	}
-	name := d.controlName(in.ControlID)
-	d.out.Summary = "Add an evidence record to the control " + name
-	d.add("Control", nil, name)
-	d.field("Evidence kind", rec.GetEvidenceKind())
-	d.field("Schema version", rec.GetSchemaVersion())
-	d.field("Result", in.Result)
-	d.field("Observed at", in.ObservedAt)
-	if len(in.Payload) > 0 {
-		d.add("Payload", nil, jsonText(in.Payload))
-	}
-	return nil
 }

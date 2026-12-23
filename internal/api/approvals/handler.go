@@ -254,12 +254,12 @@ func (h *Handler) pendingProposals(ctx context.Context, cred credstore.Credentia
 		if titles {
 			// One proposal that cannot be described keeps its row, so it
 			// can be opened and rejected, and leaves the list standing.
-			review, err := h.proposals.Review(ctx, p)
+			summary, err := h.proposals.Summary(ctx, p)
 			if err != nil {
 				slog.WarnContext(ctx, "describe proposal", "proposal_id", p.ID, "error", err.Error())
 				title = "AI proposal (details unavailable)"
 			} else {
-				title = review.Summary
+				title = summary
 			}
 		}
 		by := p.CreatedBy

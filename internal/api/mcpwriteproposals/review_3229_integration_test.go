@@ -214,7 +214,7 @@ func TestReview3229_FailedLookupKeepsTheProposalRejectable(t *testing.T) {
 	})
 	base := strings.TrimSuffix(f.url, "/v1/mcp/write-proposals")
 	resp, raw := doJSON(t, http.MethodGet, base+"/v1/approvals", admin, "")
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), id) || !strings.Contains(string(raw), "details unavailable") {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), id) {
 		t.Errorf("list: %d %s", resp.StatusCode, raw)
 	}
 	got := f.review(admin, id)
@@ -262,7 +262,28 @@ func TestReview3229_ArchivedCategoryIsNotShownAsUsable(t *testing.T) {
 		t.Fatalf("archive: %v", err)
 	}
 	got := f.review(admin, id)
-	if line := got.line("Category"); !strings.Contains(line, "cannot be used") {
-		t.Errorf("category %q; want it marked unusable", line)
+	if got.Review == nil || !strings.Contains(got.Review.Blocked, "archived") {
+		t.Errorf("review %+v; want it blocked as archived", got.Review)
+	}
+}
+
+// A title that cannot be built keeps its row on the list.
+func TestReview3229_FailedTitleKeepsTheRow(t *testing.T) {
+	f := newFiling(t)
+	admin := f.admin3229()
+	id := f.mustFile("update_control_state", fmt.Sprintf(`{"control_id":%q,"state":"fail"}`, f.controlID))
+	ctx := context.Background()
+	if _, err := f.admin.Exec(ctx, `REVOKE SELECT ON controls FROM atlas_app`); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := f.admin.Exec(ctx, `GRANT SELECT ON controls TO atlas_app`); err != nil {
+			t.Errorf("grant: %v", err)
+		}
+	})
+	base := strings.TrimSuffix(f.url, "/v1/mcp/write-proposals")
+	resp, raw := doJSON(t, http.MethodGet, base+"/v1/approvals", admin, "")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), id) || !strings.Contains(string(raw), "details unavailable") {
+		t.Errorf("list: %d %s", resp.StatusCode, raw)
 	}
 }

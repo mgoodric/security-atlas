@@ -286,7 +286,7 @@ func validateToolInput(tool string, input json.RawMessage) error {
 // EvidenceProcessor is the ingestion stage the evidence appliers hand
 // their record to. *ingest.Service satisfies it.
 type EvidenceProcessor interface {
-	Process(ctx context.Context, rec *evidencev1.EvidenceRecord, cred credstore.Credential) (ingest.Receipt, ingest.Decision, error)
+	ProcessInTx(ctx context.Context, tx pgx.Tx, rec *evidencev1.EvidenceRecord, cred credstore.Credential, opts ingest.LedgerOptions) (ingest.Receipt, ingest.Decision, error)
 }
 
 // ErrIngestUnavailable is returned by the evidence appliers when no ingest
@@ -492,11 +492,9 @@ func pushEvidenceRecord(p Proposal) (*evidencev1.EvidenceRecord, error) {
 
 // proposalRecord builds the wire record for an approved proposal.
 //
-// The idempotency key derives from the proposal id. Ingest writes the
-// record in its own transaction, not the confirm tx (the audit row of a
-// rejection must survive the confirm rollback), so the key is how a
-// confirm that fails after ingest and is retried finds the first record
-// instead of writing a second one; see ingestProposalRecord.
+// The idempotency key derives from the proposal id, so a record an earlier
+// build ingested on its own for this proposal is found, not written twice;
+// see ingestProposalRecord.
 func proposalRecord(p Proposal, tool, kind, version string, controlID uuid.UUID, observed time.Time,
 	result evidencev1.Result, payload map[string]any) (*evidencev1.EvidenceRecord, error) {
 	st, err := structpb.NewStruct(payload)
@@ -534,10 +532,11 @@ func proposalRecord(p Proposal, tool, kind, version string, controlID uuid.UUID,
 // evidence needs an unrestricted approver credential ("" or the stored
 // default "{}", #2435).
 //
-// A record already ingested for this proposal (an earlier confirm whose
-// state flip rolled back after ingest committed) is returned as is. The
-// record's observed_at may default to the apply time, so re-ingesting
-// would hash differently and trip ingest's idempotency-mismatch reject.
+// The record is written in the confirm transaction, so it commits with the
+// proposal's state or not at all (#3229); ctx carries the AuditOutbox. A
+// record already there for this proposal is returned as is: its observed_at
+// may have defaulted to the earlier run's time, so writing it again would
+// hash differently and trip ingest's idempotency-mismatch reject.
 func ingestProposalRecord(ctx context.Context, ing EvidenceProcessor, tx pgx.Tx, p Proposal, rec *evidencev1.EvidenceRecord) (string, error) {
 	if ing == nil {
 		return "", ErrIngestUnavailable
@@ -560,7 +559,7 @@ func ingestProposalRecord(ctx context.Context, ing EvidenceProcessor, tx pgx.Tx,
 	if err := checkControl(ctx, tx, p.TenantID, rec); err != nil {
 		return "", err
 	}
-	receipt, _, err := ing.Process(ctx, rec, cred)
+	receipt, _, err := ing.ProcessInTx(ctx, tx, rec, cred, ingest.LedgerOptions{})
 	if err != nil {
 		return "", err
 	}
@@ -585,8 +584,7 @@ type UpdateRiskTreatmentInput struct {
 	AcceptanceStatus string `json:"acceptance_status"`
 	TreatmentOwner   string `json:"treatment_owner"`
 	// OwnerUserID is the risk's new owner, an active user of the tenant
-	// (#2450). It takes the place of treatment_owner, which is ignored
-	// when both are given.
+	// (#2450). Giving treatment_owner with it is refused (#3229).
 	OwnerUserID   string  `json:"owner_user_id,omitempty"`
 	Justification string  `json:"justification,omitempty"`
 	Accepter      *string `json:"accepter,omitempty"`
@@ -788,12 +786,20 @@ func RegisterDefaultAppliers(s *Store, ing *ingest.Service) *Store {
 		ToolUnlinkChildRisk:     ApplyUnlinkChildRisk,
 	} {
 		s.WithApplier(tool, apply).WithCheck(tool, dryRun(apply))
+		s.trials[tool] = apply
 	}
-	return s.
-		WithApplier(ToolUpdateControlState, NewUpdateControlStateApplier(manual)).
+	s.WithApplier(ToolUpdateControlState, NewUpdateControlStateApplier(manual)).
 		WithCheck(ToolUpdateControlState, evidenceCheck(manual, ToolUpdateControlState, controlStateRecord)).
 		WithApplier(ToolPushEvidence, NewPushEvidenceApplier(push)).
 		WithCheck(ToolPushEvidence, evidenceCheck(push, ToolPushEvidence, pushEvidenceRecord))
+	var trialPush, trialManual EvidenceProcessor
+	if ing != nil {
+		trialPush = ing.WithPath("push").Trial()
+		trialManual = ing.WithPath("manual_upload").Trial()
+	}
+	s.trials[ToolUpdateControlState] = NewUpdateControlStateApplier(trialManual)
+	s.trials[ToolPushEvidence] = NewPushEvidenceApplier(trialPush)
+	return s
 }
 
 // stateToProtoResult validates that a string is one of the four

@@ -130,7 +130,7 @@ const createRiskInputSchema = `{
     },
     "owner_user_id": {
       "type": "string",
-      "description": "Optional; the risk's owner, the UUID of an active user of this organisation. When set, treatment_owner is not stored. A user of another organisation, a disabled user or an unknown id is refused."
+      "description": "Optional; the risk's owner, the UUID of an active user of this organisation. Do not set treatment_owner with it: the pair is refused. A user of another organisation, a disabled user or an unknown id is refused."
     }
   }
 }`
@@ -313,7 +313,7 @@ const updateRiskTreatmentInputSchema = `{
     },
     "owner_user_id": {
       "type": "string",
-      "description": "Optional; the risk's new owner, the UUID of an active user of this organisation. Clears treatment_owner. A user of another organisation, a disabled user or an unknown id is refused."
+      "description": "Optional; the risk's new owner, the UUID of an active user of this organisation. Clears the free-text owner. Do not set treatment_owner with it: the pair is refused. A user of another organisation, a disabled user or an unknown id is refused."
     }
   }
 }`

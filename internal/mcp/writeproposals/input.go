@@ -117,6 +117,15 @@ func ignored(tool, field, why string) error {
 	return fmt.Errorf("%w: apply %s: %s is not stored %s; leave it out", ErrInvalidInput, tool, field, why)
 }
 
+// oneOwner refuses an owner named both ways: only owner_user_id would be
+// stored.
+func oneOwner(tool, text, userID string) error {
+	if text != "" && userID != "" {
+		return ignored(tool, "treatment_owner", "beside owner_user_id")
+	}
+	return nil
+}
+
 // createRiskDecode reads a create_risk tool_input.
 func createRiskDecode(raw []byte) (CreateRiskInput, error) {
 	var in CreateRiskInput
@@ -124,6 +133,9 @@ func createRiskDecode(raw []byte) (CreateRiskInput, error) {
 		return in, err
 	}
 	if err := unambiguous(ToolCreateRisk, "inherent_score", in.InherentScore); err != nil {
+		return in, err
+	}
+	if err := oneOwner(ToolCreateRisk, in.TreatmentOwner, in.OwnerUserID); err != nil {
 		return in, err
 	}
 	if in.Treatment != "accept" || in.AcceptanceStatus != "proposed" {
@@ -142,6 +154,9 @@ func createRiskDecode(raw []byte) (CreateRiskInput, error) {
 func riskTreatmentDecode(raw []byte) (UpdateRiskTreatmentInput, error) {
 	var in UpdateRiskTreatmentInput
 	if err := decodeInput(ToolUpdateRiskTreatment, raw, &in); err != nil {
+		return in, err
+	}
+	if err := oneOwner(ToolUpdateRiskTreatment, in.TreatmentOwner, in.OwnerUserID); err != nil {
 		return in, err
 	}
 	if in.Justification != "" && (in.Treatment != "accept" || in.AcceptanceStatus != "proposed") {

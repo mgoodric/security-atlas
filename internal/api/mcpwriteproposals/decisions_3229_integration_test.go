@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -96,17 +97,17 @@ func TestDecisions3229_ReviewNamesWhatWouldChange(t *testing.T) {
 	}{
 		{"create_risk", `{"title":"Vendor <b>x</b>","category":"operational"}`,
 			`Create the risk "Vendor <b>x</b>"`,
-			[]string{"Title|-|Vendor <b>x</b>", "Treatment|-|untreated", "Category|-|Operational"}},
+			[]string{"Title|-|Vendor <b>x</b>", "Treatment|-|untreated", "Category|-|\"Operational\" (operational)"}},
 		{"update_risk_treatment", fmt.Sprintf(`{"risk_id":%q,"treatment":"avoid","treatment_owner":"Ops"}`, r),
-			"Change the treatment of the risk", []string{"Treatment|untreated|avoid", "Owner|none|Ops"}},
+			"Change the treatment of the risk", []string{"Treatment|untreated|avoid", "Owner note (free text, not linked to a user)|none|Ops"}},
 		{"update_control_state", fmt.Sprintf(`{"control_id":%q,"state":"fail","rationale":"why"}`, c),
-			`Record an override marking the control "Target" as fail`,
+			`Record a fail override naming the control "Target"`,
 			[]string{"State|not evaluated|fail", "Rationale|-|why"}},
 		{"push_evidence", fmt.Sprintf(`{"control_id":%q,"kind":"manual.attestation.v1","result":"pass","payload":{"attestor":"a","statement":"s"}}`, c),
-			`Add an evidence record to the control "Target"`,
+			`Add manual.attestation.v1 evidence naming the control "Target"`,
 			[]string{"Result|-|pass", "Payload|-|{\n  \"attestor\": \"a\",\n  \"statement\": \"s\"\n}"}},
 		{"link_child_risks", fmt.Sprintf(`{"parent_risk_id":%q,"child_risk_ids":[%q]}`, r, child),
-			"Link 1 child risk(s)", []string{"Child risks|none|"}},
+			"Link child risks under the risk", []string{"Child risks|none|"}},
 	}
 	for _, tc := range cases {
 		got := f.review(admin, f.mustFile(tc.tool, tc.input))
@@ -122,7 +123,7 @@ func TestDecisions3229_ReviewNamesWhatWouldChange(t *testing.T) {
 			if ch.Current != nil {
 				current = *ch.Current
 			}
-			line := ch.Field + "|" + current + "|" + ch.Proposed
+			line := ch.Field + "|" + current + "|" + shortIDs.ReplaceAllString(ch.Proposed, "")
 			if ch.Field == "Child risks" {
 				line = ch.Field + "|" + current + "|"
 			}
@@ -137,6 +138,9 @@ func TestDecisions3229_ReviewNamesWhatWouldChange(t *testing.T) {
 		f.reject(admin, f.pendingIDs()[0], "next")
 	}
 }
+
+// shortIDs is the short id beside a record's name.
+var shortIDs = regexp.MustCompile(` \([0-9a-f]{8}\)`)
 
 func (f filing) pendingIDs() []string {
 	f.t.Helper()

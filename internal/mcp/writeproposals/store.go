@@ -45,6 +45,7 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/approval"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
+	"github.com/mgoodric/security-atlas/internal/evidence/ingest"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
@@ -256,8 +257,12 @@ func dryRun(apply Applier) Check {
 
 // Store is the DB layer for mcp_write_proposals.
 type Store struct {
-	pool       *pgxpool.Pool
-	appliers   map[string]Applier
+	pool     *pgxpool.Pool
+	appliers map[string]Applier
+	// trials run an applier in a transaction that is rolled back, to show
+	// what it would store (#3229). Unlike the applier, a trial has no
+	// effect outside that transaction.
+	trials     map[string]Applier
 	checks     map[string]Check
 	pendingCap int
 	switches   Switches
@@ -270,6 +275,7 @@ func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{
 		pool:       pool,
 		appliers:   make(map[string]Applier),
+		trials:     make(map[string]Applier),
 		checks:     make(map[string]Check),
 		pendingCap: DefaultPendingCap,
 	}
@@ -281,6 +287,7 @@ func NewStore(pool *pgxpool.Pool) *Store {
 func (s *Store) WithApplier(toolName string, fn Applier) *Store {
 	s.appliers[toolName] = fn
 	delete(s.checks, toolName)
+	delete(s.trials, toolName)
 	return s
 }
 
@@ -530,6 +537,8 @@ func (s *Store) ConfirmAs(ctx context.Context, id uuid.UUID, approver string, by
 		}
 	}
 	var out Proposal
+	// Evidence events wait here until the record is committed.
+	ctx, evidence := ingest.WithAuditOutbox(ctx)
 	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantUUID uuid.UUID) error {
 		// Lock the row for update so concurrent confirms don't both
 		// claim the apply slot. The state machine + Applier idempotency
@@ -560,16 +569,25 @@ func (s *Store) ConfirmAs(ctx context.Context, id uuid.UUID, approver string, by
 		// post-update for the return shape.
 		now := time.Now().UTC()
 		current.Confirmer = by
-		if by.ReviewVersion != "" {
-			now, err := describe(ctx, tx, tenantUUID, current)
+		var (
+			subject  string
+			applyErr error
+		)
+		if by.ReviewVersion == "" {
+			subject, applyErr = applier(ctx, tx, current)
+		} else {
+			// The same run a review shows, on the records as they are now,
+			// held until the commit.
+			var got outcome
+			got, err := effect(ctx, tx, tenantUUID, current, applier)
 			if err != nil {
 				return err
 			}
-			if now.Version != by.ReviewVersion {
+			if got.refused == nil && got.review.Version != by.ReviewVersion {
 				return ErrReviewChanged
 			}
+			subject, applyErr = got.subject, got.refused
 		}
-		subject, applyErr := applier(ctx, tx, current)
 		if applyErr != nil {
 			return fmt.Errorf("apply: %w", refusedValue(applyErr))
 		}
@@ -590,6 +608,9 @@ func (s *Store) ConfirmAs(ctx context.Context, id uuid.UUID, approver string, by
 		}
 		return auditDecision(ctx, tx, tenantUUID, AuditActionApprove, by.userUUID(), by.Actor(), out)
 	})
+	if err == nil {
+		evidence.Flush(ctx)
+	}
 	return out, err
 }
 
