@@ -48,6 +48,10 @@ import { use, useEffect, useRef, useState } from "react";
 import { DetailHeader } from "@/components/detail/detail-header";
 import { PageShell } from "@/components/shell/page-shell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  isSelfApprovalRefusal,
+  SelfApprovalRefusal,
+} from "@/components/self-approval-refusal";
 import { SelfApprovedBadge } from "@/components/self-approved-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -437,6 +441,10 @@ export default function PolicyDetailPage({
         </div>
       }
     >
+      {primary?.kind === "approve" &&
+      isSelfApprovalRefusal(transition.error) ? (
+        <SelfApprovalRefusal message={transition.error.message} />
+      ) : null}
       {confirming ? (
         <ConfirmInline
           prompt={

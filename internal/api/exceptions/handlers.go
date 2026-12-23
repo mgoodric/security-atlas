@@ -626,14 +626,18 @@ func (h *Handler) writeCreateErr(w http.ResponseWriter, r *http.Request, err err
 	}
 }
 
+const segregationOfDutiesMsg = "approver must differ from requester (segregation of duties)"
+
 func (h *Handler) writeTransitionErr(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, exception.ErrNotFound):
 		httpresp.WriteError(w, http.StatusNotFound, "exception not found")
 	case errors.Is(err, exception.ErrWrongState):
 		httpresp.WriteError(w, http.StatusConflict, "exception not in expected state for this transition")
+	case errors.Is(err, exception.ErrSelfApprovalOff):
+		httpresp.WriteSelfApproval(w, segregationOfDutiesMsg)
 	case errors.Is(err, exception.ErrSegregationOfDuties):
-		httpresp.WriteError(w, http.StatusForbidden, "approver must differ from requester (segregation of duties)")
+		httpresp.WriteError(w, http.StatusForbidden, segregationOfDutiesMsg)
 	case errors.Is(err, exception.ErrApproverNotPerson):
 		httpresp.WriteError(w, http.StatusForbidden, exception.ErrApproverNotPerson.Error())
 	case errors.Is(err, exception.ErrReasonRequired):
