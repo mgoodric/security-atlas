@@ -101,7 +101,7 @@ const (
 	// StalenessRollup serialises one tenant's evidence-staleness rollup, so
 	// no replica acts on a freshness read older than another's writes
 	// (#3306). Key: hashtext(tenant uuid text).
-	StalenessRollup Namespace = 18
+	StalenessRollup Namespace = 19
 )
 
 // Keys within IntegrationTestSeed. Distinct values; never reuse one.

@@ -15,15 +15,25 @@ threshold". A newly imported catalog is entirely in this state, so alerting
 would raise one alert per control. It stays in the digest's stale count. If its
 first evidence is already past the window, it alerts then.
 
+"Never" means no version in the control's bundle. Uploading a new version gives
+a new control id and leaves the evidence on the old one, so a new version of a
+control that had evidence does alert. Earlier versions are recognised by their
+`evidence_freshness` rows; a version superseded before any refresh saw its
+evidence leaves no trace there.
+
 ## D2 - No migration: the claim ledger holds the episode
 
 `staleness_rollup_log` already has the UNIQUE key and the DELETE grant. The
-alert key lost its 6-hour bucket (`alert:<control_id>`) and the row is deleted
-once the control is fresh or approaching-stale. Newer evidence that is still
+alert key lost its 6-hour bucket and names the bundle, not the version
+(`alert:bundle:<bundle_id>`), so three uploads in a day are one episode. The row
+is deleted once the control is fresh or approaching-stale. Newer evidence that is still
 stale keeps the claim. "Fresh again" is what a sweep sees in the read model.
 
-A per-tenant advisory lock (namespace 18), taken before the read model is read,
-stops a replica with an older read from re-claiming a released control.
+A per-tenant advisory lock (namespace 19), taken before the read model is read,
+stops a replica with an older read from re-claiming a released control. The read
+goes through the same transaction and covers active versions only: a superseded
+version's row is never refreshed, so it would release the claim on every pass.
+The digest no longer counts those rows either.
 
 ## D3 - The first run's summary is that week's digest
 

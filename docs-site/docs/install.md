@@ -290,8 +290,8 @@ so these were off and turn on with the upgrade:
 Each active user gets one in-app alert when a control's evidence goes stale, and
 no other for that control until it has been fresh again. On the first run they
 get one summary (that week's digest) of the controls already stale instead of an
-alert for each. A control that never had evidence is counted in the digest and
-does not alert. The weekly digest goes out on the first check after Monday 09:00
+alert for each. A control that never had evidence, in any version, is counted in
+the digest and does not alert. The weekly digest goes out on the first check after Monday 09:00
 UTC, once per week. A user can turn both off under Settings, Notifications,
 "Stale evidence".
 

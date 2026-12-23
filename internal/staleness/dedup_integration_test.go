@@ -15,8 +15,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
 	"github.com/mgoodric/security-atlas/internal/dbtest"
-	"github.com/mgoodric/security-atlas/internal/freshness"
 	"github.com/mgoodric/security-atlas/internal/staleness"
 )
 
@@ -83,7 +83,7 @@ func (r *rig) set(ctrl uuid.UUID, st freshState) { setFreshness(r.t, r.admin, r.
 // sweep runs one rollup on a NEW Store, as a restarted process would.
 func (r *rig) sweep() staleness.TenantReport {
 	r.t.Helper()
-	store := staleness.NewStore(r.app, freshness.NewStore(r.app))
+	store := staleness.NewStore(r.app)
 	now := r.now
 	store.SetClock(func() time.Time { return now })
 	rep, err := store.RollupTenant(ctxFor(r.t, r.tenant))
@@ -268,7 +268,7 @@ func TestReplicas_ConcurrentSweepsDoNotDuplicate(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			store := staleness.NewStore(app, freshness.NewStore(app))
+			store := staleness.NewStore(app)
 			store.SetClock(func() time.Time { return now })
 			_, err := store.RollupTenant(ctx)
 			errs <- err
@@ -282,4 +282,166 @@ func TestReplicas_ConcurrentSweepsDoNotDuplicate(t *testing.T) {
 		}
 	}
 	r.want("four replicas", 3, 1)
+}
+
+// newVersion supersedes ctrl the way a re-upload does: a new id in the same
+// bundle, with no evidence of its own.
+func (r *rig) newVersion(ctrl uuid.UUID) uuid.UUID {
+	r.t.Helper()
+	id := uuid.New()
+	bg := context.Background()
+	tx, err := r.admin.Begin(bg)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(bg) }()
+	// Born superseded, then swapped: one active version per bundle at all times.
+	for _, stmt := range []string{
+		`INSERT INTO controls (id, tenant_id, title, control_family, implementation_type,
+			bundle_id, version, freshness_class, evidence_queries, applicability_expr, superseded_by)
+		 SELECT $1, tenant_id, title, control_family, implementation_type,
+			bundle_id, version + 1, freshness_class, evidence_queries, applicability_expr, id
+		 FROM controls WHERE id = $2`,
+		`UPDATE controls SET superseded_by = $1 WHERE id = $2`,
+		`UPDATE controls SET superseded_by = NULL WHERE id = $1 AND id <> $2`,
+	} {
+		if _, err := tx.Exec(bg, stmt, id, ctrl); err != nil {
+			r.t.Fatalf("new version: %v", err)
+		}
+	}
+	if err := tx.Commit(bg); err != nil {
+		r.t.Fatal(err)
+	}
+	return id
+}
+
+// Real evidence and real Refresh: the new version has no evidence, and the old
+// one's row stays behind, never refreshed again.
+func TestAlert_NewVersionThatLostItsEvidence(t *testing.T) {
+	r := newRig(t)
+	ctx := ctxFor(t, r.tenant)
+	r.now = time.Now().UTC()
+	ctrl := seedControl(t, r.admin, r.tenant, "weekly")
+	seedEvidence(t, r.admin, r.tenant, ctrl, r.now.Add(-24*time.Hour))
+	refreshFreshness(t, r.app, ctx)
+	r.sweep()
+	r.want("fresh v1", 0, 0)
+
+	r.newVersion(ctrl)
+	refreshFreshness(t, r.app, ctx)
+	r.sweep()
+	r.sweep()
+	r.want("v2 lost the evidence", 1, 0)
+}
+
+func TestAlert_OneEpisodeAcrossVersions(t *testing.T) {
+	r := newRig(t)
+	ctrl := r.control(stateFresh)
+	r.sweep()
+	r.set(ctrl, stateStale)
+	r.sweep()
+	r.want("v1 stale", 1, 0)
+
+	for i := 0; i < 3; i++ {
+		ctrl = r.newVersion(ctrl)
+		r.sweep() // not refreshed yet: no row for the active version
+		r.set(ctrl, stateNeverHadEvidence)
+		r.sweep()
+	}
+	r.want("three uploads", 1, 0)
+
+	r.set(ctrl, stateFresh)
+	r.sweep()
+	r.set(ctrl, stateStale)
+	r.sweep()
+	r.want("fresh again, then stale", 2, 0)
+}
+
+func TestAlert_NewVersionOfNeverEvidencedControlStaysQuiet(t *testing.T) {
+	r := newRig(t)
+	ctrl := r.control(stateNeverHadEvidence)
+	r.sweep()
+	r.set(r.newVersion(ctrl), stateNeverHadEvidence)
+	r.sweep()
+	r.want("no version ever had evidence", 0, 1)
+}
+
+func onePool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	cfg := dbtest.NewAppPool(t).Config()
+	cfg.MaxConns = 1
+	cfg.MinConns = 0
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+func TestRollup_RunsOnAPoolOfOneConnection(t *testing.T) {
+	r := newRig(t)
+	r.control(stateStale)
+	// The deadline only turns a self-wait into a failure instead of a hang.
+	ctx, cancel := context.WithTimeout(ctxFor(t, r.tenant), 30*time.Second)
+	defer cancel()
+	rep, err := staleness.NewStore(onePool(t)).RollupTenant(ctx)
+	if err != nil {
+		t.Fatalf("RollupTenant: %v", err)
+	}
+	if rep.StaleControls != 1 {
+		t.Errorf("StaleControls = %d, want 1", rep.StaleControls)
+	}
+}
+
+// The race the lock is there for: a rollup must not act on a read taken before
+// another replica's writes. The test holds the lock, waits until the rollup is
+// queued on it, changes the control, then lets go.
+func TestReplicas_FreshnessIsReadAfterTheLock(t *testing.T) {
+	r := newRig(t)
+	ctrl := r.control(stateFresh)
+	r.sweep()
+	r.set(ctrl, stateStale)
+
+	bg := context.Background()
+	holder, err := r.admin.Begin(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(bg) }()
+	if err := advisorylock.LockText(bg, holder, advisorylock.StalenessRollup, r.tenant); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(ctxFor(t, r.tenant), 30*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := staleness.NewStore(r.app).RollupTenant(ctx)
+		done <- err
+	}()
+
+	for waiting := false; !waiting; {
+		if err := r.admin.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM pg_locks
+			WHERE locktype = 'advisory' AND NOT granted
+			  AND classid::int = $1 AND objid::bigint = (hashtext($2)::bigint & 4294967295))`,
+			int32(advisorylock.StalenessRollup), r.tenant).Scan(&waiting); err != nil {
+			t.Fatalf("rollup never queued on the lock: %v", err)
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("rollup finished without the lock: %v", err)
+		default:
+		}
+	}
+
+	r.set(ctrl, stateFresh)
+	if err := holder.Commit(bg); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("RollupTenant: %v", err)
+	}
+	r.want("went fresh while the rollup waited", 0, 0)
 }

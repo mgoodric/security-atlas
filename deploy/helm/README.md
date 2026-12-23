@@ -248,7 +248,7 @@ on, every replica takes its own backup and runs its own restore check.
 Each active user gets one in-app alert when a control's evidence goes stale, and
 no other for that control until it has been fresh again. On the first run they
 get one summary of the controls already stale instead. A control that never had
-evidence is counted in the weekly digest and does not alert. A user can turn
+evidence, in any version, is counted in the weekly digest and does not alert. A user can turn
 both off under Settings, Notifications, "Stale evidence".
 
 ### Connections

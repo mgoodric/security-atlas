@@ -123,8 +123,9 @@ type ListActiveUsersForTenantRow struct {
 //
 // staleness_rollup_log dedup keys (#3306):
 //
-//	'alert:<control_id>' the recipient has been told this control is stale;
-//	                     deleted once the control is fresh again.
+//	'alert:bundle:<bundle_id>' the recipient has been told this control is
+//	                     stale, whichever version; deleted once it is
+//	                     fresh again.
 //	'alert:baseline'     the recipient's first run is behind them.
 //	'digest:<YYYY-Www>'  that week's digest is settled.
 //
@@ -160,6 +161,70 @@ func (q *Queries) ListActiveUsersForTenant(ctx context.Context, tenantID pgtype.
 	return items, nil
 }
 
+const listStalenessControls = `-- name: ListStalenessControls :many
+SELECT ef.control_id,
+       c.bundle_id,
+       ef.freshness_class,
+       ef.valid_until,
+       ef.is_stale,
+       EXISTS (
+           SELECT 1
+           FROM controls p
+           JOIN evidence_freshness pf
+             ON pf.tenant_id = p.tenant_id AND pf.control_id = p.id
+           WHERE p.tenant_id = c.tenant_id
+             AND p.bundle_id = c.bundle_id
+             AND p.id <> c.id
+             AND pf.latest_observed_at IS NOT NULL
+       ) AS earlier_had_evidence
+FROM evidence_freshness ef
+JOIN controls c
+  ON c.tenant_id = ef.tenant_id AND c.id = ef.control_id
+WHERE ef.tenant_id = $1
+  AND c.superseded_by IS NULL
+ORDER BY ef.freshness_class NULLS LAST, ef.control_id
+`
+
+type ListStalenessControlsRow struct {
+	ControlID          pgtype.UUID        `json:"control_id"`
+	BundleID           string             `json:"bundle_id"`
+	FreshnessClass     *string            `json:"freshness_class"`
+	ValidUntil         pgtype.Timestamptz `json:"valid_until"`
+	IsStale            bool               `json:"is_stale"`
+	EarlierHadEvidence bool               `json:"earlier_had_evidence"`
+}
+
+// The rollup's freshness read: one row per ACTIVE control version that has a
+// read-model row. A superseded version's row is never refreshed again, so it
+// says nothing about the control today. earlier_had_evidence reports whether
+// any other version in the bundle had evidence: a new version starts with none.
+func (q *Queries) ListStalenessControls(ctx context.Context, tenantID pgtype.UUID) ([]ListStalenessControlsRow, error) {
+	rows, err := q.db.Query(ctx, listStalenessControls, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListStalenessControlsRow
+	for rows.Next() {
+		var i ListStalenessControlsRow
+		if err := rows.Scan(
+			&i.ControlID,
+			&i.BundleID,
+			&i.FreshnessClass,
+			&i.ValidUntil,
+			&i.IsStale,
+			&i.EarlierHadEvidence,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const releaseStalenessAlertClaims = `-- name: ReleaseStalenessAlertClaims :exec
 DELETE FROM staleness_rollup_log
 WHERE tenant_id = $1
@@ -173,7 +238,7 @@ type ReleaseStalenessAlertClaimsParams struct {
 }
 
 // A control that is fresh again may alert again: drop every recipient's claim
-// on it. The keys are 'alert:<control_id>'.
+// on it. The keys are 'alert:bundle:<bundle_id>'.
 func (q *Queries) ReleaseStalenessAlertClaims(ctx context.Context, arg ReleaseStalenessAlertClaimsParams) error {
 	_, err := q.db.Exec(ctx, releaseStalenessAlertClaims, arg.TenantID, arg.DedupKeys)
 	return err

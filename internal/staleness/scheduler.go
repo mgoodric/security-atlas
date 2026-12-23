@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
-	"github.com/mgoodric/security-atlas/internal/freshness"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
@@ -110,8 +109,7 @@ func (s *Scheduler) SweepOnce(ctx context.Context) (SweepReport, error) {
 	if err != nil {
 		return rep, err
 	}
-	fresh := freshness.NewStore(s.appPool)
-	store := NewStore(s.appPool, fresh)
+	store := NewStore(s.appPool)
 	store.now = func() time.Time { return now }
 
 	for _, t := range tenantIDs {

@@ -1980,8 +1980,9 @@ type Querier interface {
 	// store — one per-control alert on a threshold crossing, plus a weekly digest.
 	//
 	// staleness_rollup_log dedup keys (#3306):
-	//   'alert:<control_id>' the recipient has been told this control is stale;
-	//                        deleted once the control is fresh again.
+	//   'alert:bundle:<bundle_id>' the recipient has been told this control is
+	//                        stale, whichever version; deleted once it is
+	//                        fresh again.
 	//   'alert:baseline'     the recipient's first run is behind them.
 	//   'digest:<YYYY-Www>'  that week's digest is settled.
 	//
@@ -3513,6 +3514,11 @@ type Querier interface {
 	// #3256: a deactivated user (disabled, or deprovisioned by SCIM) gets
 	// no digest; their opt-in row stays for reactivation.
 	ListSlackOptInUsers(ctx context.Context) ([]ListSlackOptInUsersRow, error)
+	// The rollup's freshness read: one row per ACTIVE control version that has a
+	// read-model row. A superseded version's row is never refreshed again, so it
+	// says nothing about the control today. earlier_had_evidence reports whether
+	// any other version in the bundle had evidence: a new version starts with none.
+	ListStalenessControls(ctx context.Context, tenantID pgtype.UUID) ([]ListStalenessControlsRow, error)
 	// Issue #2358: the tenant's stock controls whose shipped update the boot
 	// seed holds back. Each row names the active revision, the approved
 	// re-anchor that caused the hold, the shipped manifest being missed, and
@@ -4022,7 +4028,7 @@ type Querier interface {
 	// first_held_at restarts when a different shipped manifest is held back.
 	RecordStockControlHoldback(ctx context.Context, arg RecordStockControlHoldbackParams) error
 	// A control that is fresh again may alert again: drop every recipient's claim
-	// on it. The keys are 'alert:<control_id>'.
+	// on it. The keys are 'alert:bundle:<bundle_id>'.
 	ReleaseStalenessAlertClaims(ctx context.Context, arg ReleaseStalenessAlertClaimsParams) error
 	// Clears every member of a group (Replace `members`, or Delete soft-disable).
 	// Returns affected-row count.

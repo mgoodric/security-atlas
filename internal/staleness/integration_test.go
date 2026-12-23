@@ -172,7 +172,7 @@ func TestRollup_WritesStalenessAlertForStaleControl(t *testing.T) {
 	// weekly class = 30d max-age; evidence observed 60 days ago -> stale.
 	ctrl := seedControl(t, admin, tenant, "weekly")
 	setFreshness(t, admin, tenant, ctrl, stateFresh)
-	store := staleness.NewStore(app, freshness.NewStore(app))
+	store := staleness.NewStore(app)
 	if _, err := store.RollupTenant(ctx); err != nil {
 		t.Fatalf("first RollupTenant: %v", err)
 	}
@@ -223,7 +223,7 @@ func TestRollup_FreshControlProducesNoNotification(t *testing.T) {
 	seedEvidence(t, admin, tenant, ctrl, time.Now().UTC().Add(-2*24*time.Hour)) // 2d -> fresh
 	refreshFreshness(t, app, ctx)
 
-	store := staleness.NewStore(app, freshness.NewStore(app))
+	store := staleness.NewStore(app)
 	rep, err := store.RollupTenant(ctx)
 	if err != nil {
 		t.Fatalf("RollupTenant: %v", err)
@@ -254,7 +254,7 @@ func TestRollup_WeeklyDigestSummarizes(t *testing.T) {
 	seedEvidence(t, admin, tenant, appr, time.Now().UTC().Add(-20*24*time.Hour))
 	refreshFreshness(t, app, ctx)
 
-	store := staleness.NewStore(app, freshness.NewStore(app))
+	store := staleness.NewStore(app)
 	rep, err := store.RollupTenant(ctx)
 	if err != nil {
 		t.Fatalf("RollupTenant: %v", err)
@@ -316,7 +316,7 @@ func TestRollup_TenantIsolation_NoCrossTenantLeak(t *testing.T) {
 	seedEvidence(t, admin, tenantB, ctrlB, time.Now().UTC().Add(-1*24*time.Hour))
 	refreshFreshness(t, app, ctxB)
 
-	store := staleness.NewStore(app, freshness.NewStore(app))
+	store := staleness.NewStore(app)
 
 	repA, err := store.RollupTenant(ctxA)
 	if err != nil {
@@ -369,7 +369,7 @@ func TestRollup_DoesNotAddressOtherTenantUsers(t *testing.T) {
 	seedEvidence(t, admin, tenantA, ctrlA, time.Now().UTC().Add(-90*24*time.Hour))
 	refreshFreshness(t, app, ctxA)
 
-	store := staleness.NewStore(app, freshness.NewStore(app))
+	store := staleness.NewStore(app)
 	rep, err := store.RollupTenant(ctxA)
 	if err != nil {
 		t.Fatalf("RollupTenant A: %v", err)
@@ -398,7 +398,7 @@ func TestRollup_Idempotent_NoDuplicateOnRerun(t *testing.T) {
 	seedEvidence(t, admin, tenant, ctrl, time.Now().UTC().Add(-60*24*time.Hour))
 	refreshFreshness(t, app, ctx)
 
-	store := staleness.NewStore(app, freshness.NewStore(app))
+	store := staleness.NewStore(app)
 
 	rep1, err := store.RollupTenant(ctx)
 	if err != nil {
@@ -443,7 +443,7 @@ func TestRollup_OptOutSuppressesDelivery(t *testing.T) {
 	seedEvidence(t, admin, tenant, ctrl, time.Now().UTC().Add(-60*24*time.Hour))
 	refreshFreshness(t, app, ctx)
 
-	store := staleness.NewStore(app, freshness.NewStore(app))
+	store := staleness.NewStore(app)
 	rep, err := store.RollupTenant(ctx)
 	if err != nil {
 		t.Fatalf("RollupTenant: %v", err)

@@ -890,8 +890,9 @@ in-app notifications store and both delivered through any configured channel
 | Per-control alert | One notification per person when a control's evidence becomes **stale** | Staleness is **recomputed every 6 hours**                           |
 | Weekly digest     | A summary of stale + approaching-stale controls with a top-10 list      | Generated **weekly, after Monday 09:00 UTC** (first check after it) |
 
-A control alerts again only after it has been fresh again. A control that never
-had evidence does not alert: it never went from fresh to stale, and a newly
+A control alerts again only after it has been fresh again; uploading a new
+version of it does not count. A new version that has no evidence yet still alerts
+if an earlier one had some. A control that never had evidence does not alert: it never went from fresh to stale, and a newly
 imported catalog would otherwise raise one alert per control. It is counted in
 the digest. A person's first run (a new install or user, or the upgrade to this
 behaviour) sends no per-control alerts: the digest is the one summary of what is

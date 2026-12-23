@@ -16,17 +16,8 @@ import (
 	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/eval"
-	"github.com/mgoodric/security-atlas/internal/freshness"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
-
-// FreshnessLister is the read surface the rollup consumes — exactly
-// freshness.Store.List. Narrowed to an interface so the rollup is unit-test-
-// seamable and so the dependency direction is explicit: staleness depends on
-// the freshness READ MODEL, never the evidence ledger (invariant #2).
-type FreshnessLister interface {
-	List(ctx context.Context) ([]freshness.ControlFreshness, error)
-}
 
 // Store is the slice-439 rollup producer's data-access + write layer. It runs
 // ONE tenant's rollup per call, under the tenant GUC the caller (the
@@ -34,21 +25,18 @@ type FreshnessLister interface {
 // notification rows + slice-439 idempotency-ledger rows — never the evidence
 // ledger.
 type Store struct {
-	pool      *pgxpool.Pool
-	freshness FreshnessLister
-	now       func() time.Time
+	pool *pgxpool.Pool
+	now  func() time.Time
 
 	// approachingWindow is the early-warning band width. Overridable for tests.
 	approachingWindow time.Duration
 }
 
-// NewStore wires a Store over the application pool. `fresh` is the freshness
-// read model (freshness.NewStore(pool)). The pool must be the atlas_app role
-// (NOBYPASSRLS) so RLS is enforced.
-func NewStore(pool *pgxpool.Pool, fresh FreshnessLister) *Store {
+// NewStore wires a Store over the application pool, which must be the
+// atlas_app role (NOBYPASSRLS) so RLS is enforced.
+func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{
 		pool:              pool,
-		freshness:         fresh,
 		now:               func() time.Time { return time.Now().UTC() },
 		approachingWindow: DefaultApproachingWindow,
 	}
@@ -69,8 +57,11 @@ type TenantReport struct {
 type classified struct {
 	band Band
 	item DigestItem
-	// hadEvidence is false for a control with no evidence at all. It is stale
-	// but never "went" stale, so it counts in the digest and does not alert.
+	// bundleID identifies the control across its versions.
+	bundleID string
+	// hadEvidence is false when no version of the control ever had evidence. It
+	// is stale but never "went" stale, so it counts in the digest and does not
+	// alert.
 	hadEvidence bool
 }
 
@@ -81,6 +72,10 @@ type classified struct {
 //
 //  1. reads the freshness read model and classifies each control into a band,
 //  2. releases the alert claims of every control that is fresh again,
+//
+// Claims are per bundle, so uploading a new version of a stale control does not
+// start a new episode.
+//
 //  3. for each active user, writes one alert per control that newly went
 //     stale and, once per digest week, one digest.
 //
@@ -113,9 +108,10 @@ func (s *Store) RollupTenant(ctx context.Context) (TenantReport, error) {
 	}
 	q := dbx.New(tx)
 
-	// Read AFTER the lock: an older read could re-claim a control another
-	// replica just saw go fresh.
-	rows, err := s.freshness.List(ctx)
+	// Read AFTER the lock, or an older read could re-claim a control another
+	// replica just saw go fresh. Read THROUGH the tx: a second pool connection
+	// would wait on this one when the pool holds only one.
+	rows, err := q.ListStalenessControls(ctx, pgUUID(tenantID))
 	if err != nil {
 		return rep, fmt.Errorf("staleness: list freshness: %w", err)
 	}
@@ -127,9 +123,18 @@ func (s *Store) RollupTenant(ctx context.Context) (TenantReport, error) {
 	classifiedRows := make([]classified, 0, len(rows))
 	var notStale []string
 	for _, r := range rows {
-		band := Classify(Cell{ValidUntil: r.ValidUntil, IsStale: r.IsStale}, now, s.approachingWindow)
+		controlID := uuid.UUID(r.ControlID.Bytes).String()
+		var validUntil *time.Time
+		if r.ValidUntil.Valid {
+			validUntil = &r.ValidUntil.Time
+		}
+		var class string
+		if r.FreshnessClass != nil {
+			class = *r.FreshnessClass
+		}
+		band := Classify(Cell{ValidUntil: validUntil, IsStale: r.IsStale}, now, s.approachingWindow)
 		if band != BandStale {
-			notStale = append(notStale, alertKey(r.ControlID.String()))
+			notStale = append(notStale, alertKey(r.BundleID))
 		}
 		if band == BandFresh {
 			continue
@@ -141,10 +146,11 @@ func (s *Store) RollupTenant(ctx context.Context) (TenantReport, error) {
 		}
 		classifiedRows = append(classifiedRows, classified{
 			band:        band,
-			hadEvidence: r.ValidUntil != nil,
+			bundleID:    r.BundleID,
+			hadEvidence: validUntil != nil || r.EarlierHadEvidence,
 			item: DigestItem{
-				ControlID:      r.ControlID.String(),
-				FreshnessClass: r.FreshnessClass,
+				ControlID:      controlID,
+				FreshnessClass: class,
 				Band:           band.String(),
 			},
 		})
@@ -183,7 +189,7 @@ func (s *Store) RollupTenant(ctx context.Context) (TenantReport, error) {
 			if c.band != BandStale || !c.hadEvidence {
 				continue
 			}
-			claimed, err := s.claim(ctx, q, tenantID, recipient, kindAlert, alertKey(c.item.ControlID))
+			claimed, err := s.claim(ctx, q, tenantID, recipient, kindAlert, alertKey(c.bundleID))
 			if err != nil {
 				return rep, err
 			}
@@ -307,7 +313,9 @@ const (
 // digestHour is how far into Monday (UTC) the digest week starts.
 const digestHour = 9 * time.Hour
 
-func alertKey(controlID string) string { return "alert:" + controlID }
+// alertKey is the claim on one control, whichever version is active. The
+// "bundle:" segment keeps a bundle id from colliding with baselineKey.
+func alertKey(bundleID string) string { return "alert:bundle:" + bundleID }
 
 // digestPeriod names the digest owed at `now`: its ledger key and the ISO week
 // it covers. Shifting by digestHour makes the week roll over at Monday 09:00
