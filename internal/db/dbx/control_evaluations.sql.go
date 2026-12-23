@@ -154,24 +154,29 @@ func (q *Queries) ListControlEvaluationsForEffectiveness(ctx context.Context, ar
 
 const listEvidenceForControlAsOf = `-- name: ListEvidenceForControlAsOf :many
 SELECT id, tenant_id, control_id, control_ref, scope_id,
-       observed_at, result, freshness_class, hash, payload,
+       observed_at, result, freshness_class, hash,
+       -- #3227: a row observed before payload_since comes back without its
+       -- payload, which no query over a later window can see. NULL keeps all.
+       (CASE WHEN observed_at < $1::timestamptz
+             THEN NULL ELSE payload END)::jsonb AS payload,
        evidence_kind, ingested_at
 FROM evidence_records
-WHERE evidence_records.tenant_id = $1
-  AND (control_id = $2
-       OR (control_ref = $3 AND (evidence_kind IS NULL OR evidence_kind <> ALL($4::text[])))
+WHERE evidence_records.tenant_id = $2
+  AND (control_id = $3
+       OR (control_ref = $4 AND (evidence_kind IS NULL OR evidence_kind <> ALL($5::text[])))
        OR (control_id IS NULL
-           AND evidence_kind = ANY($5::text[])
+           AND evidence_kind = ANY($6::text[])
            AND EXISTS (SELECT 1 FROM controls uc
-                       WHERE uc.tenant_id = evidence_records.tenant_id AND uc.id = $2
+                       WHERE uc.tenant_id = evidence_records.tenant_id AND uc.id = $3
                          AND uc.evidence_queries @> jsonb_build_array(
                                jsonb_build_object('evidence_kind', evidence_records.evidence_kind)))))
-  AND observed_at <= $6
-  AND ingested_at <= $6
+  AND observed_at <= $7
+  AND ingested_at <= $7
 ORDER BY observed_at DESC, ingested_at DESC, id DESC
 `
 
 type ListEvidenceForControlAsOfParams struct {
+	PayloadSince pgtype.Timestamptz `json:"payload_since"`
 	TenantID     pgtype.UUID        `json:"tenant_id"`
 	ControlID    pgtype.UUID        `json:"control_id"`
 	ControlRef   string             `json:"control_ref"`
@@ -213,6 +218,7 @@ type ListEvidenceForControlAsOfRow struct {
 // This is a pure SELECT — the engine never mutates the ledger.
 func (q *Queries) ListEvidenceForControlAsOf(ctx context.Context, arg ListEvidenceForControlAsOfParams) ([]ListEvidenceForControlAsOfRow, error) {
 	rows, err := q.db.Query(ctx, listEvidenceForControlAsOf,
+		arg.PayloadSince,
 		arg.TenantID,
 		arg.ControlID,
 		arg.ControlRef,

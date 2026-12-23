@@ -59,6 +59,9 @@ type Engine struct {
 	// from one clock (#3038). Tests may swap it to simulate an app clock
 	// that disagrees with the database.
 	clock func(ctx context.Context, q *dbx.Queries) (time.Time, error)
+	// explainBudget is Explain's overall deadline; 0 means
+	// defaultExplainBudget.
+	explainBudget time.Duration
 }
 
 // NewEngine wires an Engine over a Store and a scope-cell resolver (slice
@@ -174,7 +177,7 @@ func (e *Engine) EvaluateControlBy(ctx context.Context, controlID uuid.UUID, tri
 		// found alongside them (#2817, internal/evidence/unbound). A routed
 		// kind never matches by control_ref (#2931, internal/evidence/routed).
 		controlRef := controlID.String()
-		records, err := e.store.loadEvidence(ctx, q, tenantID, controlID, controlRef, asOf)
+		records, err := e.store.loadEvidence(ctx, q, tenantID, controlID, controlRef, asOf, time.Time{})
 		if err != nil {
 			return err
 		}

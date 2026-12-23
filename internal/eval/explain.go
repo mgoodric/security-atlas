@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"time"
 
@@ -20,6 +21,10 @@ const QueryResultError = "error"
 // errRollback leaves Explain's transaction after a failed query, which may
 // have left it unusable, without failing the call.
 var errRollback = errors.New("eval: roll back explain")
+
+// defaultExplainBudget bounds a whole Explain, pool wait and loading
+// included. It stays inside the MCP client's 20s response-header timeout.
+const defaultExplainBudget = 10 * time.Second
 
 // MaxExplainRecords caps the records one Explanation lists.
 const MaxExplainRecords = 50
@@ -72,8 +77,19 @@ type Explanation struct {
 // evaluated_at of a stored live evaluation. A zero evaluatedAt explains the
 // control as of the database clock (a control never evaluated).
 //
+// Explain is served on a GET, so it is bounded: a query that fails or runs out
+// of time, and a spent budget, give an Unevaluable explanation, not an error.
+// A cancelled caller gets the error.
+//
 // Returns ErrControlNotFound when the control id does not resolve in-tenant.
-func (e *Engine) Explain(ctx context.Context, controlID uuid.UUID, evaluatedAt time.Time) (Explanation, error) {
+func (e *Engine) Explain(caller context.Context, controlID uuid.UUID, evaluatedAt time.Time) (Explanation, error) {
+	budget := e.explainBudget
+	if budget == 0 {
+		budget = defaultExplainBudget
+	}
+	ctx, cancel := context.WithTimeout(caller, budget)
+	defer cancel()
+
 	var out Explanation
 	err := e.store.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tx pgx.Tx, tenantID uuid.UUID) error {
 		instant := evaluatedAt
@@ -94,13 +110,13 @@ func (e *Engine) Explain(ctx context.Context, controlID uuid.UUID, evaluatedAt t
 			return err
 		}
 		// The live run's read: every record, then the ingested_at horizon.
-		records, err := e.store.loadEvidence(ctx, q, tenantID, controlID, controlID.String(), FarFuture)
+		maxAge, _ := freshnessMaxAge(meta.freshnessClass)
+		records, err := e.store.loadEvidence(ctx, q, tenantID, controlID, controlID.String(), FarFuture, instant.Add(-maxAge))
 		if err != nil {
 			return err
 		}
 		records = ingestedBy(records, instant)
 
-		maxAge, _ := freshnessMaxAge(meta.freshnessClass)
 		inWindow := inWindowRecords(records, meta.freshnessClass, instant)
 		winners := latestAttestationWins(inWindow)
 		out = Explanation{
@@ -123,10 +139,13 @@ func (e *Engine) Explain(ctx context.Context, controlID uuid.UUID, evaluatedAt t
 			if err != nil {
 				// A compile error, a runtime error and a timeout all leave
 				// "why" answerable from what is already read. A cancelled
-				// request does not.
-				if ctx.Err() != nil {
+				// caller does not.
+				if caller.Err() != nil {
 					return err
 				}
+				// The response drops the error text, so this is its record.
+				slog.WarnContext(caller, "eval: explain query", "control_id", controlID, "tenant", tenantID,
+					"language", query.Language, "evidence_kind", query.EvidenceKind, "err", err.Error())
 				out.Unevaluable = true
 				out.Queries = append(out.Queries, QueryOutcome{
 					EvidenceKind: query.EvidenceKind,
@@ -155,6 +174,14 @@ func (e *Engine) Explain(ctx context.Context, controlID uuid.UUID, evaluatedAt t
 		return nil
 	})
 	if err != nil && !errors.Is(err, errRollback) {
+		if caller.Err() == nil && ctx.Err() != nil {
+			slog.WarnContext(caller, "eval: explain budget spent", "control_id", controlID, "budget", budget, "err", err.Error())
+			if out.EvaluatedAt.IsZero() {
+				out.EvaluatedAt = evaluatedAt
+			}
+			out.Unevaluable, out.Result = true, ""
+			return out, nil
+		}
 		return Explanation{}, fmt.Errorf("explain control %s: %w", controlID, err)
 	}
 	return out, nil

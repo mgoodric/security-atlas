@@ -12,6 +12,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -33,7 +35,7 @@ const sentinel3227 = "SENTINEL-3227-raw-payload"
 type mcpSeed3227 struct {
 	*naEnv2134
 	queryFail, recordFail, stale, missing, excepted, twinA, twinB, imported, superseded uuid.UUID
-	badSyntax, badRuntime                                                               uuid.UUID
+	badSyntax, badRuntime, runaway, slow                                                uuid.UUID
 }
 
 func seedMCP3227(t *testing.T) *mcpSeed3227 {
@@ -123,9 +125,9 @@ func seedMCP3227(t *testing.T) *mcpSeed3227 {
 
 	// Queries that cannot run. The engine can write no evaluation for them,
 	// so the stored state is seeded.
-	broken := func(title, scfID, expr string) uuid.UUID {
+	broken := func(title, scfID, language, expr string) uuid.UUID {
 		t.Helper()
-		queries, err := json.Marshal([]map[string]string{{"id": "q", "language": "sql", "expression": expr, "evidence_kind": "test.broken.v1"}})
+		queries, err := json.Marshal([]map[string]string{{"id": "q", "language": language, "expression": expr, "evidence_kind": "test.broken.v1"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -138,8 +140,10 @@ func seedMCP3227(t *testing.T) *mcpSeed3227 {
 			uuid.New(), tenant, id, uuid.New())
 		return id
 	}
-	s.badSyntax = broken("Query with a syntax error", "BRK-01", "SELECT FROM WHERE")
-	s.badRuntime = broken("Query with a runtime error", "BRK-02",
+	s.badSyntax = broken("Query with a syntax error", "BRK-01", "sql", "SELECT FROM WHERE")
+	s.runaway = broken("Query that runs away", "BRK-03", "rego", runawayRego3227)
+	s.slow = broken("Slow but valid query", "BRK-04", "rego", slowRego3227)
+	s.badRuntime = broken("Query with a runtime error", "BRK-02", "sql",
 		"SELECT CASE WHEN (payload->>'note')::int > 0 THEN 'pass' ELSE 'fail' END FROM evidence")
 
 	exec(`INSERT INTO control_owner_assignments (tenant_id, control_id, owner_user_id, assigned_by)
@@ -417,13 +421,55 @@ func TestMCPAnswers3227_Naming(t *testing.T) {
 	}
 }
 
+const runawayRego3227 = `package evidence.query
+
+default result := "pass"
+
+result := "fail" if {
+	count(input.records) > 0
+	some a in numbers.range(1, 100000)
+	some b in numbers.range(1, 100000)
+	a + b < 0
+}
+`
+
+const slowRego3227 = `package evidence.query
+
+result := "pass" if {
+	count([1 | some a in numbers.range(1, 300); some b in numbers.range(1, 300); a == b]) == 300
+}
+`
+
+// POST /evaluate shares the evaluator's Rego limit: slow but valid passes.
+func TestMCPAnswers3227_SlowRegoStillEvaluatesByPOST(t *testing.T) {
+	s := seedMCP3227(t)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
+		s.url+"/v1/controls/"+s.slow.String()+"/evaluate", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+s.other) // the admin
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(body), `"result":"pass"`) {
+		t.Fatalf("evaluate = %d %s; want 200 pass", res.StatusCode, body)
+	}
+}
+
 // A query that cannot run still leaves "why?" answered, without its error
 // text, which can quote a payload.
 func TestMCPAnswers3227_BrokenQuery(t *testing.T) {
 	s := seedMCP3227(t)
 	ai := s.session(t, s.owner)
 
-	for _, id := range []uuid.UUID{s.badSyntax, s.badRuntime} {
+	for id, language := range map[uuid.UUID]string{s.badSyntax: "sql", s.badRuntime: "sql", s.runaway: "rego"} {
 		var one struct {
 			Control     mcpControl3227 `json:"control"`
 			Explanation struct {
@@ -440,8 +486,8 @@ func TestMCPAnswers3227_BrokenQuery(t *testing.T) {
 		ai.call(t, "get_control", fmt.Sprintf(`{"anchor_id":%q}`, id), &one)
 		x := one.Explanation
 		if !x.Unevaluable || x.Recomputed != "" || x.RecordTotal != 1 || len(x.Queries) != 1 ||
-			x.Queries[0].Result != "error" || x.Queries[0].Language != "sql" || x.Queries[0].Kind != "test.broken.v1" {
-			t.Errorf("%s explanation = %+v; want one unevaluable sql query over 1 record", id, x)
+			x.Queries[0].Result != "error" || x.Queries[0].Language != language || x.Queries[0].Kind != "test.broken.v1" {
+			t.Errorf("%s explanation = %+v; want one unevaluable query over 1 record", id, x)
 		}
 		if one.Control.State == nil || one.Control.State.Result != "inconclusive" {
 			t.Errorf("%s lost its stored state: %+v", id, one.Control.State)

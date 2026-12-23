@@ -22,6 +22,7 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
+	"github.com/mgoodric/security-atlas/internal/api/ratelimit"
 	"github.com/mgoodric/security-atlas/internal/eval"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
@@ -53,6 +54,8 @@ type controlEvaluator interface {
 type Handler struct {
 	evaluator controlEvaluator
 	explainer controlExplainer
+	// explaining caps concurrent ?include=explanation reads per principal.
+	explaining inFlight
 }
 
 // controlExplainer is the read seam of ?include=explanation (#3227).
@@ -171,6 +174,13 @@ func (h *Handler) State(w http.ResponseWriter, r *http.Request) {
 				evaluatedAt = s.EvaluatedAt
 			}
 		}
+		release, ok := h.explaining.acquire(explainKey(ctx))
+		if !ok {
+			ratelimit.SetRetryAfter(w, 1)
+			httpresp.WriteError(w, http.StatusTooManyRequests, "too many explanations at once; retry shortly")
+			return
+		}
+		defer release()
 		exp, err := h.explainer.Explain(ctx, controlID, evaluatedAt)
 		if err != nil {
 			writeStateErr(w, r, err)

@@ -75,10 +75,13 @@ so it matches neither the `state` nor the `freshness` filter.
   newest record when all of it is too old;
 - the records the evaluation used, failures first, at most 50.
 
-The stored state is authoritative. `recomputed_result` is the result before any
-exception, recomputed from the records as of the last evaluation. A state of
-`excepted` means an active exception overrides it; `list_exceptions` shows which.
-A query that cannot be evaluated has the result `error`.
+The stored state wins. `recomputed_result` is the result before any exception,
+recomputed from the records as of the last evaluation, so the two can differ:
+an exception is active (the state is `excepted`; `list_exceptions` shows which),
+the control bundle changed since it was evaluated, or a record dated before the
+evaluation was committed after it. A query that cannot be evaluated, or runs out
+of time, has the result `error`. Each query has 5 seconds and the whole
+explanation 10; one caller may run 4 explanations at once.
 
 The records are listed only for admins, GRC engineers, approvers and control
 owners. Viewers and auditors get the rest with `records_withheld: true`, as they
