@@ -179,19 +179,8 @@ func ensureCurrentSCFAnchor(t *testing.T, admin *pgxpool.Pool) (scfID, release s
 		return scfID, release
 	}
 
-	// No current SCF anchor present — seed a minimal one. Use the existing SCF
-	// framework row if present (slug is globally unique among tenant-null
-	// frameworks); else create it.
-	var fwID string
-	if qerr := admin.QueryRow(ctx,
-		`SELECT id::text FROM frameworks WHERE slug = 'scf' AND tenant_id IS NULL LIMIT 1`).Scan(&fwID); qerr != nil {
-		fwID = uuid.NewString()
-		if _, eerr := admin.Exec(ctx,
-			`INSERT INTO frameworks (id, tenant_id, name, slug, issuer)
-			 VALUES ($1, NULL, 'Secure Controls Framework', 'scf', 'SCF Council')`, fwID); eerr != nil {
-			t.Fatalf("seed scf framework: %v", eerr)
-		}
-	}
+	// No current SCF anchor present: seed a minimal one.
+	fwID := dbtest.SCFFrameworkID(t, admin)
 	verID := uuid.NewString()
 	if _, eerr := admin.Exec(ctx,
 		`INSERT INTO framework_versions (id, tenant_id, framework_id, version, status)

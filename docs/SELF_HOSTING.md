@@ -265,7 +265,14 @@ edges first, and a later import does not take them back (below).
 A BYO `SCF_CATALOG` does not change this default: the bundled crosswalk
 is still imported, so the choice stays explicit (decision:
 `docs/audit-log/3125-soc2-crosswalk-switch-decisions.md`). A missing file
-named by `SOC2_CROSSWALK` stops the bootstrap with an error. Whatever you
+named by `SOC2_CROSSWALK` stops the bootstrap with an error. So does a file
+whose framework slug is `scf`, which is reserved (#3333), including one that
+imported before the upgrade: the later bootstrap steps (crosswalk converge,
+control upload) are skipped until you give the file its own `framework_slug`
+(`soc2` if it is your SOC 2 crosswalk) or unset the variable, and run the
+bootstrap again. If it imported before, see
+[The `scf` slug is reserved](operator/scf-crosswalk-import.md#the-scf-slug-is-reserved).
+Whatever you
 choose, the bootstrap never re-imports the bundled SOC 2 file over it on a
 later boot, as long as `SOC2_CROSSWALK` stays set.
 

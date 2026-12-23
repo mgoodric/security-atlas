@@ -201,12 +201,14 @@ func (s *Server) handleInitialize(req rpcRequest) *rpcResponse {
 		ProtocolVersion string         `json:"protocolVersion"`
 		Capabilities    map[string]any `json:"capabilities"`
 		ServerInfo      map[string]any `json:"serverInfo"`
+		Instructions    string         `json:"instructions"`
 	}
 	return &rpcResponse{
 		JSONRPC: "2.0",
 		ID:      req.ID,
 		Result: initResult{
 			ProtocolVersion: ProtocolVersion,
+			Instructions:    instructions,
 			Capabilities: map[string]any{
 				// Tools-only server. The empty object signals
 				// "this capability is supported with no
@@ -294,7 +296,7 @@ func (s *Server) handleToolsCall(ctx context.Context, req rpcRequest) *rpcRespon
 			Result: map[string]any{
 				"content": []map[string]any{{
 					"type": "text",
-					"text": err.Error(),
+					"text": errorText(err),
 				}},
 				"isError": true,
 			},
@@ -303,6 +305,9 @@ func (s *Server) handleToolsCall(ctx context.Context, req rpcRequest) *rpcRespon
 
 	// Marshal the tool output to JSON for the text-content payload.
 	body, err := json.Marshal(out)
+	if err == nil {
+		body, err = markResult(body)
+	}
 	if err != nil {
 		return errorResp(req.ID, errCodeInternalError, "marshal tool output: "+err.Error())
 	}
