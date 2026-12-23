@@ -72,3 +72,25 @@ lengthens the dump.
 - `detection_tier_target`: integration
 - `detection_tier_actual`: manual_review — the memory use was found reviewing
   #3289, not by a test. `TestBackupVerifyMemoryIsBounded` now covers it.
+
+## Measurement
+
+`TestBackupVerifyMemoryIsBounded`, cross-compiled for Linux and run in a
+container with `--memory=256m --memory-swap=256m`, against Postgres and MinIO in
+separate containers. One run is a backup followed by the restore check.
+
+| Code | Target | Artifact | Peak heap growth | Result         |
+| ---- | ------ | -------- | ---------------- | -------------- |
+| main | local  | -        | -                | OOM-killed     |
+| main | s3     | -        | -                | OOM-killed     |
+| this | local  | 1134 MiB | 21, 29 MiB       | passed, no OOM |
+| this | local  | 2269 MiB | 34 MiB           | passed, no OOM |
+| this | s3     | 1134 MiB | 51, 56, 57 MiB   | passed, no OOM |
+| this | s3     | 2269 MiB | 64 MiB           | passed, no OOM |
+| this | s3     | 4539 MiB | 59 MiB           | passed, no OOM |
+
+The "main" rows were seeded with 1 GiB. With 64 MiB seeded (71 MiB artifact)
+and no tight limit, main's heap grew 213 MiB (local) and 236 MiB (s3), which
+fails the test's 96 MiB bound.
+
+A backup written by main's code was verified and restored by this code.

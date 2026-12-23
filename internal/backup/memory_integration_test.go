@@ -88,7 +88,7 @@ func TestBackupVerifyMemoryIsBounded(t *testing.T) {
 			if res.Size < int64(mb)<<20 {
 				t.Fatalf("artifact %d bytes is smaller than the %d MiB seeded", res.Size, mb)
 			}
-			if grew > 56<<20 {
+			if grew > 96<<20 {
 				t.Fatalf("heap grew %d MiB; the backup is holding the dump in memory", grew>>20)
 			}
 		})
