@@ -13,8 +13,8 @@ the UTC timestamp instead. `changes.sql` and the three metric evaluators took a
 nullable reference time so that a test can use fixed dates; production passes
 NULL and gets the database clock.
 
-Not changed: `v.renewal_date::timestamptz` in `calendar.sql` casts a date in the
-session zone. It adds no days.
+Not changed by #3278: the `DATE`-to-`timestamptz` casts, which add no days.
+#3290 changed them (D5).
 
 ## D2: the exception cap is a trigger, not a CHECK
 
@@ -30,6 +30,12 @@ The trigger raises SQLSTATE 23514 with constraint name `exceptions_max_365d`, so
 `mapCreateError` is unchanged. The migration warns with the count of rows over
 the cap. It rewrites nothing. The application's cap was already
 `365 * 24h`, so rows it wrote are within it.
+
+Rollback: the down file restores the session-zone CHECK as `NOT VALID`, so it
+runs over any stored row. The CHECK still applies to every later `UPDATE`, so
+after rolling back 20261338000000 a row over the restored cap can't be revoked
+or expired. In a daylight saving zone that includes a row at the UTC cap whose
+year is an hour short there.
 
 ## D3: the save message
 
@@ -51,7 +57,7 @@ uses `mode: "default"`.
 **Safe, own tenant, user or rows that no other running test writes:**
 admin-bootstrap, audit-periods-vendors-export, audit-workspace, audits-list,
 calendar, combined-views-modules, controls-bulk-2141, exceptions-list,
-feature-flag-gating, local-invite, metrics-dashboard, module-access,
+feature-flag-gating, framework-scope-self-approval, local-invite, metrics-dashboard, module-access,
 module-links, no-tenant-role, onboarding-hints, org-mapping, period-auditors,
 person-names, person-names-2385, policies-list, policy-lifecycle,
 risk-hierarchy, risks-list, self-approval-setting, sidebar-nav,
@@ -70,3 +76,28 @@ tenant-admin-users, settings-theme.
 
 Not checked: re-insertion by `DO NOTHING` of a row a test deleted, and what
 `atlas-cli demo seed` writes outside its own tenant.
+
+## D5: a DATE is a UTC day (#3290)
+
+`(d::timestamp AT TIME ZONE 'UTC')`, the form the calendar's vendor review
+branch already used. Changed: the calendar's audit period end and vendor renewal
+date, and `MinFrozenAtOverlappingWindow`.
+
+The search: every query in `internal/db/dbx` (823) was `PREPARE`d on a migrated
+database with `debug_print_parse`, and its parse tree checked for the functions
+that convert or compare `date`, `timestamp` and `timestamptz` in the session
+zone. A text search misses the implicit ones. Public functions, views and column
+defaults, and inline SQL in non-test Go, were searched by text.
+
+| Site                                                                  | Session zone matters                                                       |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `ListCalendarEvents`, audit period end and vendor renewal             | yes; fixed                                                                 |
+| `MinFrozenAtOverlappingWindow`, both period bounds                    | yes; fixed                                                                 |
+| `ListCalendarEvents`, `to_char(acks.lapse_day, ...)` in the ack title | no; the date is converted and formatted in the same zone                   |
+| `::timestamptz` on `expires_at`, `next_review_at` and other columns   | no; the column is already `timestamptz`                                    |
+| `framework_scopes.effective_from` against the as-of time              | no; `timestamptz` since 20260511000007                                     |
+| `vendor_review_due_date()`                                            | no; takes `created_at`'s date in UTC                                       |
+| `vendor_review_due_date()` callers                                    | no; `date` results are compared with `date`, and no inline Go SQL calls it |
+| `audit_periods_freeze_immutable`                                      | no; compares `OLD` and `NEW` values only                                   |
+
+No other hit was found.
