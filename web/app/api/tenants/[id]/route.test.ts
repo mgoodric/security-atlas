@@ -28,7 +28,7 @@ vi.mock("@/app/oauth/callback/route", () => ({
   ATLAS_JWT_COOKIE: "atlas_jwt",
 }));
 
-import { PATCH } from "./route";
+import { GET, PATCH } from "./route";
 
 const TENANT_ID = "11111111-2222-3333-4444-555555555555";
 
@@ -116,5 +116,50 @@ describe("PATCH /api/tenants/[id]", () => {
       paramsFor(TENANT_ID),
     );
     expect(res.status).toBe(403);
+  });
+});
+
+describe("GET /api/tenants/[id] (#3210)", () => {
+  beforeEach(() => {
+    cookieStore.clear();
+    vi.restoreAllMocks();
+    process.env.ATLAS_HTTP_URL = "http://atlas:8080";
+  });
+
+  const get = (id: string) =>
+    GET(
+      new Request(
+        `http://localhost/api/tenants/${id}`,
+      ) as unknown as Parameters<typeof GET>[0],
+      paramsFor(id),
+    );
+
+  test("forwards the bearer and passes the tenant through, uncached", async () => {
+    cookieStore.set("atlas_jwt", "test-jwt");
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ tenant: { allow_self_approval: true } }),
+          { status: 200 },
+        ),
+      );
+    const res = await get(TENANT_ID);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toContain("no-store");
+    expect(await res.json()).toEqual({
+      tenant: { allow_self_approval: true },
+    });
+    expect(fetchSpy.mock.calls[0]?.[0]).toBe(
+      `http://atlas:8080/v1/tenants/${TENANT_ID}`,
+    );
+  });
+
+  test("rejects a non-UUID id without calling upstream", async () => {
+    cookieStore.set("atlas_jwt", "test-jwt");
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const res = await get("..");
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

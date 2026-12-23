@@ -67,6 +67,19 @@ export function upstreamErrorText(
   return typeof e === "string" && e ? e : generic;
 }
 
+// upstreamAPIError is the APIError for a failed response: the message rule
+// above, plus the platform's stable `code` when a 4xx body carries one, so a
+// page can branch on the refusal rather than on its wording (#3210).
+export async function upstreamAPIError(res: Response): Promise<APIError> {
+  const body = (await res
+    .clone()
+    .json()
+    .catch(() => null)) as { code?: unknown } | null;
+  const code =
+    res.status < 500 && typeof body?.code === "string" ? body.code : undefined;
+  return new APIError(res.status, await upstreamErrorMessage(res), code);
+}
+
 // bffControlFetch is the browser-side fetch against the BFF routes under
 // `/api/**`. It unwraps a 4xx `{error}` JSON body into the thrown APIError
 // message when present, otherwise falls back to the status line.
