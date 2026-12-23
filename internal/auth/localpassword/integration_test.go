@@ -943,9 +943,7 @@ func setStatus(t *testing.T, p person, status string) {
 	exec(t, `UPDATE users SET status = $2 WHERE id = $1`, p.id, status)
 }
 
-// A disabled account can be enabled again, so for the TARGET a grant on it
-// still counts. Otherwise a tenant admin disables the granted account, resets
-// another one, restores it, and signs in as super-admin.
+// For the TARGET, a disabled account that still holds a grant stays protected.
 func TestSuperAdminGrantOnADisabledSiblingRow(t *testing.T) {
 	setup := func(t *testing.T) (stack, person, person, string) {
 		s, a, b := newStack(t), seedTenant(t), seedTenant(t)

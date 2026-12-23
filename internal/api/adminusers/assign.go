@@ -462,6 +462,18 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 		pool = h.authPool
 	}
 
+	// Within a tenant, RLS hides the person's other accounts, so read them on
+	// the auth pool before this transaction holds any lock. Without that
+	// pool no grant can have been seen elsewhere.
+	elsewhere := false
+	if !useAuthPool && h.authPool != nil {
+		var err error
+		elsewhere, err = superadmin.HasGrantAnyStatusOn(ctx, h.authPool, p.originUserID)
+		if err != nil {
+			return AssignResponse{}, err
+		}
+	}
+
 	tx, err := pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return AssignResponse{}, fmt.Errorf("begin tx: %w", err)
@@ -576,17 +588,9 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 				}
 				if ended {
 					// A grant on another of the person's accounts means
-					// nothing is missing. Only a BYPASSRLS read sees it.
-					var q superadmin.RowQuerier = tx
-					if !useAuthPool {
-						q = nil
-						if h.authPool != nil {
-							q = h.authPool
-						}
-					}
-					elsewhere := false
-					if q != nil {
-						elsewhere, eerr = superadmin.HasGrantAnyStatusOn(ctx, q, destUserID)
+					// nothing is missing.
+					if useAuthPool {
+						elsewhere, eerr = superadmin.HasGrantAnyStatusOn(ctx, tx, destUserID)
 						if eerr != nil {
 							return AssignResponse{}, eerr
 						}
