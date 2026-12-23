@@ -389,8 +389,15 @@ func (h *Handler) ExportPDF(w http.ResponseWriter, r *http.Request) {
 	}
 	id := chi.URLParam(r, "id")
 	q, err := h.store.GetQuestionnaire(ctx, id)
-	if err != nil {
+	if errors.Is(err, questionnaire.ErrQuestionnaireNotFound) {
 		httpresp.WriteError(w, http.StatusNotFound, "questionnaire not found")
+		return
+	}
+	if err != nil {
+		if httperr.ClientGone(w, r, err) {
+			return
+		}
+		httperr.WriteInternal(w, r, "questionnaires", err)
 		return
 	}
 	items, err := h.store.ListQuestionsWithAnswers(ctx, id)

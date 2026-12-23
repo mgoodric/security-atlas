@@ -216,7 +216,8 @@ type renderFunc func(ctx context.Context) ([]byte, error)
 //   - ErrRenderDeadline if fn did not finish within renderTimeout because the
 //     render context's deadline elapsed;
 //   - the parent ctx's error if the CALLER's context was cancelled while
-//     waiting or rendering (client disconnect / upstream deadline);
+//     waiting or rendering (client disconnect / upstream deadline); a render
+//     that failed then has its own error logged here;
 //   - whatever non-deadline error fn returned otherwise (e.g. the renderer's
 //     ErrChromeUnavailable, which the handler also maps to 503).
 //
@@ -239,6 +240,7 @@ func (l *Limiter) Do(ctx context.Context, fn renderFunc) ([]byte, error) {
 	renderCtx, cancel := context.WithTimeout(ctx, l.renderTimeout)
 	defer cancel()
 
+	start := time.Now()
 	buf, err := fn(renderCtx)
 	if err == nil {
 		return buf, nil
@@ -249,12 +251,29 @@ func (l *Limiter) Do(ctx context.Context, fn renderFunc) ([]byte, error) {
 	// bounded render context elapsed, this is the graceful render-deadline
 	// path → ErrRenderDeadline (503), NOT a 500.
 	if ctx.Err() != nil {
+		logAbandoned(ctx, err, time.Since(start))
 		return nil, ctx.Err()
 	}
 	if renderCtx.Err() != nil {
 		return nil, ErrRenderDeadline
 	}
 	return nil, err
+}
+
+// logAbandoned records a render that failed after its caller had gone. Do
+// returns the caller's error then, which handlers answer without logging, so
+// this is the only trace of what the renderer said (#3304). An err that is
+// only the cancellation is a closed tab, logged at INFO: a long elapsed time
+// there is what shows a hanging chrome. Anything else is chrome's own failure.
+func logAbandoned(ctx context.Context, err error, elapsed time.Duration) {
+	level := slog.LevelWarn
+	if errors.Is(err, ctx.Err()) {
+		level = slog.LevelInfo
+	}
+	slog.Log(ctx, level, "pdf render abandoned by caller",
+		"error", err.Error(),
+		"elapsed", elapsed,
+	)
 }
 
 // WarnIgnoredSettings logs each ATLAS_PDF_RENDER_* variable that is set to a

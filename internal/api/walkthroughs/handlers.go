@@ -390,6 +390,9 @@ func (h *Handler) Export(w http.ResponseWriter, r *http.Request) {
 	}
 	wt, err := h.store.Get(ctx, id)
 	if err != nil {
+		if httperr.ClientGone(w, r, err) {
+			return
+		}
 		h.writeStoreErr(w, r, "get walkthrough (export)", err)
 		return
 	}
@@ -408,7 +411,7 @@ func (h *Handler) Export(w http.ResponseWriter, r *http.Request) {
 		// queue saturated) map to a deterministic 503 instead of a 500/hang.
 		buf, err := walkthrough.RenderPDF(r.Context(), wt)
 		if err != nil {
-			if writePDFDegradation(w, r, err) {
+			if writePDFDegradation(w, r, err) || httperr.ClientGone(w, r, err) {
 				return
 			}
 			httperr.WriteInternal(w, r, "render PDF", err)
