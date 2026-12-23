@@ -59,9 +59,10 @@ VALUES (
 )
 ON CONFLICT DO NOTHING;
 
-INSERT INTO framework_requirements (id, framework_version_id, code, title, body)
+INSERT INTO framework_requirements (id, tenant_id, framework_version_id, code, title, body)
 VALUES (
     '11111111-1111-1111-1111-111111110003',
+    '00000000-0000-0000-0000-00000000d3a0',
     '11111111-1111-1111-1111-111111110002',
     'DEMO-1',
     'Encryption at rest',

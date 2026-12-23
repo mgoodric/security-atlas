@@ -36,7 +36,7 @@ func (q *Queries) CountFwToScfEdgesBySourceAttribution(ctx context.Context, sour
 }
 
 const getFrameworkRequirementByCurrentVersion = `-- name: GetFrameworkRequirementByCurrentVersion :one
-SELECT fr.id, fr.framework_version_id, fr.code, fr.title, fr.body, fr.created_at, fr.updated_at, fr.points_of_focus
+SELECT fr.id, fr.framework_version_id, fr.code, fr.title, fr.body, fr.created_at, fr.updated_at, fr.points_of_focus, fr.tenant_id
 FROM framework_requirements fr
 JOIN framework_versions fv ON fv.id = fr.framework_version_id
 JOIN frameworks f ON f.id = fv.framework_id
@@ -62,12 +62,13 @@ func (q *Queries) GetFrameworkRequirementByCurrentVersion(ctx context.Context, a
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PointsOfFocus,
+		&i.TenantID,
 	)
 	return i, err
 }
 
 const getFrameworkRequirementByFrameworkSlugVersionCode = `-- name: GetFrameworkRequirementByFrameworkSlugVersionCode :one
-SELECT fr.id, fr.framework_version_id, fr.code, fr.title, fr.body, fr.created_at, fr.updated_at, fr.points_of_focus
+SELECT fr.id, fr.framework_version_id, fr.code, fr.title, fr.body, fr.created_at, fr.updated_at, fr.points_of_focus, fr.tenant_id
 FROM framework_requirements fr
 JOIN framework_versions fv ON fv.id = fr.framework_version_id
 JOIN frameworks f ON f.id = fv.framework_id
@@ -95,12 +96,13 @@ func (q *Queries) GetFrameworkRequirementByFrameworkSlugVersionCode(ctx context.
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PointsOfFocus,
+		&i.TenantID,
 	)
 	return i, err
 }
 
 const getFrameworkRequirementByID = `-- name: GetFrameworkRequirementByID :one
-SELECT id, framework_version_id, code, title, body, created_at, updated_at, points_of_focus FROM framework_requirements WHERE id = $1
+SELECT id, framework_version_id, code, title, body, created_at, updated_at, points_of_focus, tenant_id FROM framework_requirements WHERE id = $1
 `
 
 func (q *Queries) GetFrameworkRequirementByID(ctx context.Context, id pgtype.UUID) (FrameworkRequirement, error) {
@@ -115,12 +117,13 @@ func (q *Queries) GetFrameworkRequirementByID(ctx context.Context, id pgtype.UUI
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PointsOfFocus,
+		&i.TenantID,
 	)
 	return i, err
 }
 
 const getFrameworkRequirementByVersionAndCode = `-- name: GetFrameworkRequirementByVersionAndCode :one
-SELECT id, framework_version_id, code, title, body, created_at, updated_at, points_of_focus FROM framework_requirements
+SELECT id, framework_version_id, code, title, body, created_at, updated_at, points_of_focus, tenant_id FROM framework_requirements
 WHERE framework_version_id = $1 AND code = $2
 `
 
@@ -144,6 +147,7 @@ func (q *Queries) GetFrameworkRequirementByVersionAndCode(ctx context.Context, a
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PointsOfFocus,
+		&i.TenantID,
 	)
 	return i, err
 }
@@ -359,7 +363,7 @@ func (q *Queries) InsertFwToScfEdgeTierTransition(ctx context.Context, arg Inser
 }
 
 const listFrameworkRequirementsForVersion = `-- name: ListFrameworkRequirementsForVersion :many
-SELECT id, framework_version_id, code, title, body, created_at, updated_at, points_of_focus
+SELECT id, framework_version_id, code, title, body, created_at, updated_at, points_of_focus, tenant_id
 FROM framework_requirements
 WHERE framework_version_id = $1
 ORDER BY code
@@ -383,6 +387,7 @@ func (q *Queries) ListFrameworkRequirementsForVersion(ctx context.Context, frame
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.PointsOfFocus,
+			&i.TenantID,
 		); err != nil {
 			return nil, err
 		}
@@ -692,7 +697,7 @@ SET title           = EXCLUDED.title,
     body            = EXCLUDED.body,
     points_of_focus = EXCLUDED.points_of_focus,
     updated_at      = now()
-RETURNING id, framework_version_id, code, title, body, created_at, updated_at, points_of_focus
+RETURNING id, framework_version_id, code, title, body, created_at, updated_at, points_of_focus, tenant_id
 `
 
 type UpsertFrameworkRequirementParams struct {
@@ -728,6 +733,7 @@ func (q *Queries) UpsertFrameworkRequirement(ctx context.Context, arg UpsertFram
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PointsOfFocus,
+		&i.TenantID,
 	)
 	return i, err
 }
