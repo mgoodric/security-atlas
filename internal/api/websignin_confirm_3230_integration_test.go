@@ -198,8 +198,7 @@ func (e *env3230) switchTenant(t *testing.T, token string) string {
 
 // authCode redeems an authorization code for the web admin, carrying the
 // identity an SSO session would when iss is set. The code is written
-// straight to the store: /oauth/authorize cannot read a session today (see
-// TestConfirmNeedsWebSignIn3230_SessionIDGetsNoWebToken).
+// straight to the store.
 func (e *env3230) authCode(t *testing.T, iss string) string {
 	t.Helper()
 	const verifier = "it-3230-verifier-0123456789-0123456789-0123456789"
@@ -398,12 +397,8 @@ func TestConfirmNeedsWebSignIn3230_AssistantsStillWithdraw(t *testing.T) {
 	}
 }
 
-// GET /v1/me/sessions returns each session's id, which is the cookie value,
-// to any token of that user. Replayed at /oauth/authorize it must not turn
-// that token into a web sign-in. Today it cannot, because authorize reads the
-// session without a tenant. Whoever repairs that has to stop handing out the
-// id first.
-func TestConfirmNeedsWebSignIn3230_SessionIDGetsNoWebToken(t *testing.T) {
+// An authorization code is only issued to a browser sign-in.
+func TestConfirmNeedsWebSignIn3230_CodeOnlyForBrowserSignIn(t *testing.T) {
 	e := newEnv3230(t)
 	for name, token := range map[string]string{
 		"API key exchange":   e.keyToken(t, "admin"),
@@ -436,7 +431,7 @@ func TestConfirmNeedsWebSignIn3230_SessionIDGetsNoWebToken(t *testing.T) {
 			t.Fatalf("location: %v", err)
 		}
 		if loc.Query().Get("code") != "" {
-			t.Errorf("%s: a session id read with this token got an authorization code", name)
+			t.Errorf("%s: an authorization code is only issued to a browser sign-in", name)
 		}
 	}
 }
