@@ -3948,7 +3948,8 @@ type Querier interface {
 	//
 	// RLS-aware: runs under `tenancy.ApplyTenant` as atlas_app; the
 	// tenant_id filter is defense-in-depth on top of the RLS policy.
-	// Period-end is a DATE; cast to inclusive end-of-day timestamptz so
+	// period_start and period_end are UTC days, whatever the session
+	// TimeZone (#3290). The range ends at 00:00 UTC after period_end, so
 	// a request whose `from` is the last hour of a frozen period's last
 	// day still counts as overlapping.
 	MinFrozenAtOverlappingWindow(ctx context.Context, arg MinFrozenAtOverlappingWindowParams) (pgtype.Timestamptz, error)
