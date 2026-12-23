@@ -41,6 +41,11 @@ export type ControlFilters = {
    */
   owner: string;
   /**
+   * #3216 — one control named by its own ID, SCF code, bundle ID or UUID
+   * (the platform's `?ref=`). "My controls" only.
+   */
+  ref: string;
+  /**
    * #2131 — the server sort, `key` or `-key` (see `./server-query`).
    * `ALL` is the default order: failing first, then stalest evidence.
    * It rides with the filters so a saved view keeps its order.
@@ -56,6 +61,7 @@ export const DEFAULT_FILTERS: ControlFilters = {
   scope: ALL,
   anchor_fit: ALL,
   owner: ALL,
+  ref: ALL,
   sort: ALL,
 };
 
@@ -139,6 +145,8 @@ export type AnchorRow = {
    * controls" rows; absent on catalog anchor rows, which have no control.
    */
   anchorFit?: AnchorFit;
+  /** #3216: the organisation's own control ID, shown before the SCF code. */
+  orgControlId?: string;
   anchorFitNote?: string | null;
   /** #2043 — the in-place demo seed added this control; the row shows a Demo badge. */
   demo?: boolean;

@@ -10,6 +10,8 @@ import {
   type AttestForm as AttestFormShape,
 } from "@/lib/api/attest";
 import { ATLAS_JWT_COOKIE } from "@/lib/auth";
+import { fetchTenantControls } from "@/lib/api/controls-list";
+import { ownControlLabel } from "@/lib/control-label";
 
 // Slice 011 — server component that fetches the control's attestation
 // form metadata from the platform, then renders the client form
@@ -53,6 +55,12 @@ export default async function AttestPage({
     );
   }
 
+  // #3216: a control with its own ID is named by it. A failed lookup
+  // leaves the form as it was.
+  const controls = await fetchTenantControls(bearer).catch(() => []);
+  const heading =
+    ownControlLabel(controls.find((c) => c.id === id)) ?? form.title;
+
   return (
     <PageShell
       width="reading"
@@ -61,7 +69,7 @@ export default async function AttestPage({
     >
       <Card>
         <CardHeader>
-          <CardTitle>{form.title}</CardTitle>
+          <CardTitle>{heading}</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2 text-sm">
           <div>

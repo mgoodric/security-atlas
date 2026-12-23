@@ -426,12 +426,19 @@ func totalOf(rows []map[string]string) int {
 // #1737 — the control's external_refs (system, id, note per entry) are
 // a third searchable column, so an auditor's control number or a
 // "tested under" requirement code finds the control it was mapped to.
+// #3216: a control with its own ID is titled "<own id> — <title>", and an
+// exact own-ID query sorts ahead of the title order so the limit never
+// drops the control the user named.
 func (h *Handler) searchControls(ctx context.Context, q string, tokens []string, limit int) ([]SearchHit, []map[string]string, error) {
 	stmt, args := buildTokenizedQuery(`
-		SELECT id::text, title, description, `+controlRefsTextExpr+` AS refs_text, `+totalCol+`
+		SELECT id::text, title, description, control_own_id(external_refs) AS org_control_id,
+		       `+controlRefsTextExpr+` AS refs_text, `+totalCol+`
 		FROM controls
 		WHERE superseded_by IS NULL
-		  AND `, []string{"title", "description", controlRefsTextExpr}, tokens, q, "ORDER BY title ASC", limit)
+		  AND `, []string{"title", "description", controlRefsTextExpr}, tokens, q,
+		"ORDER BY (lower(control_own_id(external_refs)) = lower(__Q__)) DESC, title ASC", limit)
+	args = append(args, strings.TrimSpace(q))
+	stmt = strings.Replace(stmt, "__Q__", fmt.Sprintf("$%d", len(args)), 1)
 	rows, err := h.queryInTenantTx(ctx, stmt, args...)
 	if err != nil {
 		return nil, nil, err
@@ -439,10 +446,14 @@ func (h *Handler) searchControls(ctx context.Context, q string, tokens []string,
 	out := make([]SearchHit, 0, len(rows))
 	for _, r := range rows {
 		text := strings.TrimSpace(r["title"] + " " + r["description"] + " " + r["refs_text"])
+		title := r["title"]
+		if r["org_control_id"] != "" {
+			title = r["org_control_id"] + " — " + title
+		}
 		out = append(out, SearchHit{
 			ID:             r["id"],
 			Type:           TypeControls,
-			Title:          r["title"],
+			Title:          title,
 			Snippet:        snippet(text, q),
 			RelevanceScore: relevance(tokens, text),
 		})

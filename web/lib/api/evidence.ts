@@ -190,6 +190,8 @@ export type EvidenceDetail = {
   ingestion_path: string;
   control_id: string | null;
   control_ref: string;
+  // #3216: names control_id's control, superseded versions included.
+  control?: { org_control_id?: string; title: string } | null;
   scope_cell: string | null;
   content_hash: string;
   demo?: boolean;

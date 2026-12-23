@@ -35,6 +35,8 @@ import type { RequirementExclusion } from "./requirement-coverage";
 // controlWire mirrors `controlWire` in internal/api/ucfcoverage/handlers.go.
 export type ControlWire = {
   id: string;
+  /** #3216: the organisation's own control ID; absent when it has none. */
+  org_control_id?: string;
   bundle_id: string;
   version: number;
   scf_id?: string;

@@ -51,6 +51,7 @@ export const SAVED_VIEW_FILTER_KEYS: (keyof ControlFilters)[] = [
   "anchor_fit",
   // #2131 — the owner filter and the server sort.
   "owner",
+  "ref", // #3216 — the control ID lookup.
   "sort",
 ];
 

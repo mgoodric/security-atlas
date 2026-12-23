@@ -260,7 +260,8 @@ SELECT evidence_records.id, evidence_records.tenant_id, control_id, control_ref,
        source_attribution,
        -- #3227: the control the rows are evidence of, however each is bound.
        named.id AS named_control_id, named.title AS named_title,
-       named.scf_id AS named_scf_id, named.bundle_id AS named_bundle_id
+       named.scf_id AS named_scf_id, named.bundle_id AS named_bundle_id,
+       control_own_id(named.external_refs) AS named_org_control_id
 FROM evidence_records
 LEFT JOIN controls named
        ON named.tenant_id = evidence_records.tenant_id AND named.id = $2
@@ -313,6 +314,7 @@ type ListEvidenceForControlPagedRow struct {
 	NamedTitle        *string            `json:"named_title"`
 	NamedScfID        *string            `json:"named_scf_id"`
 	NamedBundleID     *string            `json:"named_bundle_id"`
+	NamedOrgControlID string             `json:"named_org_control_id"`
 }
 
 // Slice 064 — control-detail backend read endpoints.
@@ -396,6 +398,7 @@ func (q *Queries) ListEvidenceForControlPaged(ctx context.Context, arg ListEvide
 			&i.NamedTitle,
 			&i.NamedScfID,
 			&i.NamedBundleID,
+			&i.NamedOrgControlID,
 		); err != nil {
 			return nil, err
 		}
@@ -414,7 +417,8 @@ SELECT er.id, er.tenant_id, er.control_id, er.control_ref, er.scope_id,
        -- #3227: the control a row is evidence of. A superseded version
        -- still names its rows: the ledger is append-only.
        named.id AS named_control_id, named.title AS named_title,
-       named.scf_id AS named_scf_id, named.bundle_id AS named_bundle_id
+       named.scf_id AS named_scf_id, named.bundle_id AS named_bundle_id,
+       control_own_id(named.external_refs) AS named_org_control_id
 FROM evidence_records er
 LEFT JOIN controls named
        ON named.tenant_id = er.tenant_id
@@ -485,6 +489,7 @@ type ListEvidencePagedRow struct {
 	NamedTitle        *string            `json:"named_title"`
 	NamedScfID        *string            `json:"named_scf_id"`
 	NamedBundleID     *string            `json:"named_bundle_id"`
+	NamedOrgControlID string             `json:"named_org_control_id"`
 }
 
 // Slice 106: tenant-wide evidence ledger window with optional filters. Used
@@ -562,6 +567,7 @@ func (q *Queries) ListEvidencePaged(ctx context.Context, arg ListEvidencePagedPa
 			&i.NamedTitle,
 			&i.NamedScfID,
 			&i.NamedBundleID,
+			&i.NamedOrgControlID,
 		); err != nil {
 			return nil, err
 		}

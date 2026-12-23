@@ -47,7 +47,8 @@ SELECT evidence_records.id, evidence_records.tenant_id, control_id, control_ref,
        source_attribution,
        -- #3227: the control the rows are evidence of, however each is bound.
        named.id AS named_control_id, named.title AS named_title,
-       named.scf_id AS named_scf_id, named.bundle_id AS named_bundle_id
+       named.scf_id AS named_scf_id, named.bundle_id AS named_bundle_id,
+       control_own_id(named.external_refs) AS named_org_control_id
 FROM evidence_records
 LEFT JOIN controls named
        ON named.tenant_id = evidence_records.tenant_id AND named.id = $2
@@ -127,7 +128,8 @@ SELECT er.id, er.tenant_id, er.control_id, er.control_ref, er.scope_id,
        -- #3227: the control a row is evidence of. A superseded version
        -- still names its rows: the ledger is append-only.
        named.id AS named_control_id, named.title AS named_title,
-       named.scf_id AS named_scf_id, named.bundle_id AS named_bundle_id
+       named.scf_id AS named_scf_id, named.bundle_id AS named_bundle_id,
+       control_own_id(named.external_refs) AS named_org_control_id
 FROM evidence_records er
 -- A record with no control_id counts for a control only when control_ref is
 -- that control's id and the kind is not routed (ListEvidenceForControlAsOf).

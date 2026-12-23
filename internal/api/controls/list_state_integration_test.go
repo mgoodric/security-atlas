@@ -37,8 +37,9 @@ type controlsWithStateResp struct {
 		State       *map[string]any `json:"state"`
 		Frameworks  []string        `json:"frameworks"`
 	} `json:"controls"`
-	Count int   `json:"count"`
-	Total int64 `json:"total"`
+	Count            int   `json:"count"`
+	Total            int64 `json:"total"`
+	HasOrgControlIDs bool  `json:"has_org_control_ids"`
 }
 
 func callListWithState(t *testing.T, pool *pgxpool.Pool, tenantID, query string) controlsWithStateResp {
