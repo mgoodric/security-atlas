@@ -98,6 +98,23 @@ curl -fsS -X POST http://localhost:8080/v1/walkthroughs/<id>:finalize \
   -H "Authorization: Bearer $ATLAS_TOKEN"
 ```
 
+### Severity and closing a finding
+
+To raise a finding against a control, open the control in the audit
+workspace and use the **Findings** tab. Each finding takes a severity (P0 to
+P3) and can be closed.
+
+- An admin, the finding's author, or an auditor assigned to the period can
+  rate or close it. If an outside auditor no longer signs in, an admin closes
+  their findings.
+- Closing and lowering a severity need a short reason. The history shows who
+  changed what, and when.
+- There is no reopen. If a finding was closed by mistake, raise a new finding
+  that refers to the old one.
+- The `critical_findings_sla` metric expects a P0 finding closed within 7 days
+  and a P1 within 30, counted from when it was raised, even if you rate it
+  later.
+
 ## Step 4 — freeze the period
 
 When the auditor is ready for a fixed evidence universe, freeze the

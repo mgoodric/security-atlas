@@ -1,7 +1,7 @@
 // Slice 042 — per-control workspace (AC-3, AC-4, AC-5, AC-7).
 //
 // A single-page tabbed layout for one control: Sampling | Walkthrough |
-// Comments. The tabs are the three first-class auditor activities on a
+// Findings | Comments. The tabs are the first-class auditor activities on a
 // control from canvas §8.3.
 //
 // AC-7 / P0-3 — "tab between controls without losing in-progress sample
@@ -23,16 +23,18 @@ import type { AuditPeriod } from "@/lib/api/audit";
 import { SamplePanel } from "@/components/audit/sample-panel";
 import { WalkthroughRecorder } from "@/components/audit/walkthrough-recorder";
 import { CommentThread } from "@/components/audit/comment-thread";
+import { FindingsPanel } from "@/components/audit/findings-panel";
 import { PeriodEvidenceSummaryCard } from "@/components/audit/period-evidence-summary";
 import { useQuery } from "@tanstack/react-query";
 import { fetchTenantControlsList } from "@/lib/api/controls-list";
 import { ownControlLabel } from "@/lib/control-label";
 
-type TabKey = "sampling" | "walkthrough" | "comments";
+type TabKey = "sampling" | "walkthrough" | "findings" | "comments";
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: "sampling", label: "Sampling" },
   { key: "walkthrough", label: "Walkthrough" },
+  { key: "findings", label: "Findings" },
   { key: "comments", label: "Comments" },
 ];
 
@@ -129,6 +131,17 @@ export function ControlWorkspace({
         <WalkthroughRecorder
           controlId={controlId}
           auditPeriodId={period.audit_period_id}
+        />
+      </div>
+      <div
+        role="tabpanel"
+        data-testid="panel-findings"
+        hidden={tab !== "findings"}
+        className={cn(tab !== "findings" && "hidden")}
+      >
+        <FindingsPanel
+          auditPeriodId={period.audit_period_id}
+          controlId={controlId}
         />
       </div>
       <div

@@ -13,8 +13,8 @@ func TestEvaluators_NoInputsSetEmptyMarker(t *testing.T) {
 		name string
 		got  Result
 	}{
-		{"critical_findings_sla/no_findings", criticalFindingsSLAResult(0)},
-		{"critical_findings_sla/unmeasurable", criticalFindingsSLAResult(2)},
+		{"critical_findings_sla/no_findings", criticalFindingsSLAResult(slaCounts{})},
+		{"critical_findings_sla/unmeasurable", criticalFindingsSLAResult(slaCounts{findings: 2, unrated: 2})},
 		{"program_effectiveness", programEffectivenessResult(0, 0)},
 		{"evidence_freshness_pct", evidenceFreshnessPctResult(0, 0)},
 		{"audit_readiness_score/no_scope", auditReadinessScoreResult(0, 0, 5, 5)},
@@ -73,11 +73,11 @@ func TestEvaluators_InputsPresentCarryNoEmptyMarker(t *testing.T) {
 // metrics page rendered as a 100% pass.
 func TestCriticalFindingsSLA_NoFindingsIsNotAPass(t *testing.T) {
 	t.Parallel()
-	r := criticalFindingsSLAResult(0)
+	r := criticalFindingsSLAResult(slaCounts{})
 	if r.Value == 1.0 {
 		t.Fatal("Value = 1.0; no findings must not read as a 100% pass")
 	}
-	if got, want := r.Dimensions[NoDataReasonKey], "No critical findings recorded in the last 90 days"; got != want {
+	if got, want := r.Dimensions[NoDataReasonKey], "No findings are open or were closed in the last 90 days"; got != want {
 		t.Errorf("reason = %q; want %q", got, want)
 	}
 	if r.Dimensions["window_days"] != "90" {

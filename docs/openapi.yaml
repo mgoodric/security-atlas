@@ -1912,6 +1912,26 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Ack"
+  /v1/audit-notes/{id}/finding-events:
+    post:
+      summary: POST /v1/audit-notes/{id}/finding-events
+      tags: [audit-notes]
+      operationId: post-v1-audit-notes-id-finding-events
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
   /v1/audit-periods:
     get:
       summary: GET /v1/audit-periods

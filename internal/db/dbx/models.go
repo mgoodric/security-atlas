@@ -1763,6 +1763,18 @@ type ArtifactAccessLog struct {
 	OccurredAt pgtype.Timestamptz `json:"occurred_at"`
 }
 
+type AuditFindingEvent struct {
+	Seq       *int64             `json:"seq"`
+	ID        pgtype.UUID        `json:"id"`
+	TenantID  pgtype.UUID        `json:"tenant_id"`
+	NoteID    pgtype.UUID        `json:"note_id"`
+	Kind      string             `json:"kind"`
+	Severity  *string            `json:"severity"`
+	Reason    *string            `json:"reason"`
+	Actor     string             `json:"actor"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
 type AuditNote struct {
 	ID            pgtype.UUID        `json:"id"`
 	TenantID      pgtype.UUID        `json:"tenant_id"`

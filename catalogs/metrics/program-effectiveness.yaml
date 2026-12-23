@@ -13,7 +13,8 @@ metrics:
     name: Program effectiveness
     description: |
       Control pass rate across all active controls and the scope cells
-      they apply to now. Not yet weighted by risk. The single "is the
+      they apply to now; a cell marked not applicable is left out. Not yet
+      weighted by risk. The single "is the
       program working?" number for the board pack.
     unit: percent
     cadence: weekly

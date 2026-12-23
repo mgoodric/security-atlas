@@ -745,3 +745,50 @@ WHERE tenant_id = sqlc.arg('tenant_id')
   AND source_attribution = 'imported'
   AND status = 'published'
 RETURNING *;
+
+-- name: CountPolicyAcknowledgments :one
+-- #3385: ListPoliciesWithAckRate's two cells summed over the published
+-- versions, without loading any policy text, for the policy_attestation_rate
+-- metric. The two subqueries MUST stay in sync with the ones above, so the
+-- metric and the policies list agree.
+SELECT
+    COALESCE(SUM(c.ack_denominator), 0)::bigint AS expected,
+    COALESCE(SUM(c.ack_numerator), 0)::bigint AS got
+FROM (
+    SELECT
+        (SELECT COUNT(DISTINCT u.id)
+         FROM user_roles ur
+         JOIN users u
+           ON u.tenant_id = ur.tenant_id
+          AND u.id::text  = regexp_replace(ur.user_id, '^user:', '')
+         WHERE ur.tenant_id = p.tenant_id
+           AND u.status = 'active'
+           AND (
+               ur.role = ANY(p.acknowledgment_required_roles)
+               OR 'everyone' = ANY(p.acknowledgment_required_roles)
+           )
+        ) AS ack_denominator,
+        (SELECT COUNT(DISTINCT pa.user_id)
+         FROM policy_acknowledgments pa
+         WHERE pa.tenant_id = p.tenant_id
+           AND pa.policy_version_id = p.id
+           AND pa.acknowledged_at >= sqlc.arg('freshness_cutoff')::timestamptz
+           AND EXISTS (
+               SELECT 1
+               FROM user_roles ur
+               JOIN users u
+                 ON u.tenant_id = ur.tenant_id
+                AND u.id::text  = regexp_replace(ur.user_id, '^user:', '')
+               WHERE ur.tenant_id = pa.tenant_id
+                 AND u.id = pa.user_id
+                 AND u.status = 'active'
+                 AND (
+                     ur.role = ANY(p.acknowledgment_required_roles)
+                     OR 'everyone' = ANY(p.acknowledgment_required_roles)
+                 )
+           )
+        ) AS ack_numerator
+    FROM policies p
+    WHERE p.tenant_id = $1
+      AND p.status = 'published'
+) c;

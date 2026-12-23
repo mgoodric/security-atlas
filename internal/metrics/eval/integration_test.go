@@ -66,6 +66,7 @@ func freshTenant(t *testing.T, admin *pgxpool.Pool) uuid.UUID {
 	t.Cleanup(func() {
 		ctx := context.Background()
 		for _, stmt := range []string{
+			`DELETE FROM audit_finding_events WHERE tenant_id = $1`,
 			`DELETE FROM audit_notes        WHERE tenant_id = $1`,
 			`DELETE FROM audit_periods      WHERE tenant_id = $1`,
 			`DELETE FROM exceptions         WHERE tenant_id = $1`,
@@ -73,6 +74,7 @@ func freshTenant(t *testing.T, admin *pgxpool.Pool) uuid.UUID {
 			`DELETE FROM control_evaluations WHERE tenant_id = $1`,
 			`DELETE FROM evidence_records   WHERE tenant_id = $1`,
 			`DELETE FROM controls           WHERE tenant_id = $1`,
+			`DELETE FROM scope_cells        WHERE tenant_id = $1`,
 			`DELETE FROM framework_scopes   WHERE tenant_id = $1`,
 			`DELETE FROM framework_versions WHERE tenant_id = $1`,
 			`DELETE FROM frameworks         WHERE tenant_id = $1`,
@@ -225,7 +227,7 @@ func seedAuditFinding(t *testing.T, admin *pgxpool.Pool, tenant uuid.UUID) {
 			body, visibility, created_at
 		)
 		VALUES ($1, $2, $3, 'auditor@test', 'finding',
-		        'slice 294 critical finding body', 'auditor_only', now())
+		        'slice 294 critical finding body', 'shared', now())
 	`, noteID, tenant, apID); err != nil {
 		t.Fatalf("seed audit_note: %v", err)
 	}
@@ -580,8 +582,8 @@ func TestOpenRiskFinancialExposure_OnlyFAIRIsNoData(t *testing.T) {
 
 // ===== policyAttestationRateEvaluator =====
 //
-// Covers BOTH branches: expected==0 (no acks in the 365-day window →
-// Value=0, dims=sample:empty) and populated (one recent acker × one
+// Covers BOTH branches: expected==0 (no published policy requires an
+// acknowledgment from an active user → dims=sample:empty) and populated (one recent acker × one
 // published policy, acknowledged → rate 1.0).
 //
 // Before OE-550 the evaluator's `current_policies` CTE selected from a
@@ -674,13 +676,102 @@ func TestCriticalFindingsSLA_EmptyAndPopulated(t *testing.T) {
 
 	// No findings: the empty marker (#2064; it used to be a 1.0 pass).
 	res := computeFor(t, e, tenant)
-	if !res.IsNoData() || res.Dimensions["v1_degraded"] != "no_severity_band_column" {
-		t.Errorf("Compute(empty) = %+v, want no data, v1 degraded", res)
+	if !res.IsNoData() || res.Dimensions["findings_in_window"] != "0" {
+		t.Errorf("Compute(empty) = %+v, want no data", res)
 	}
 	seedAuditFinding(t, admin, tenant)
 	res = computeFor(t, e, tenant)
-	if !res.IsNoData() || res.Dimensions["findings_in_window"] != "1" {
-		t.Errorf("Compute(populated) = %+v, want no data with 1 finding in the window", res)
+	if !res.IsNoData() || res.Dimensions["findings_in_window"] != "1" || res.Dimensions["unrated"] != "1" {
+		t.Errorf("Compute(unrated) = %+v, want no data with 1 unrated finding", res)
+	}
+}
+
+// seedRatedFinding inserts a shared finding raised age ago, rated severity
+// (none when empty) and closed closedAge ago (open when zero). It writes as
+// the owner role, which alone can date an event.
+func seedRatedFinding(t *testing.T, admin *pgxpool.Pool, tenant, period uuid.UUID, severity string, age, closedAge time.Duration) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	exec(t, admin, `
+		INSERT INTO audit_notes (id, tenant_id, audit_period_id, author_user_id, scope_type, body, visibility, created_at)
+		VALUES ($1, $2, $3, 'auditor@test', 'finding', 'finding 3385', 'shared', $4)`,
+		id, tenant, period, time.Now().Add(-age))
+	if severity != "" {
+		seedFindingEvent(t, admin, tenant, id, "severity", &severity, age)
+	}
+	if closedAge != 0 {
+		seedFindingEvent(t, admin, tenant, id, "closed", nil, closedAge)
+	}
+	return id
+}
+
+func seedFindingEvent(t *testing.T, admin *pgxpool.Pool, tenant, note uuid.UUID, kind string, severity *string, age time.Duration) {
+	t.Helper()
+	exec(t, admin, `
+		INSERT INTO audit_finding_events (id, tenant_id, note_id, kind, severity, reason, actor, created_at)
+		VALUES ($1, $2, $3, $4, $5, 'test', 'auditor@test', $6)`,
+		uuid.New(), tenant, note, kind, severity, time.Now().Add(-age))
+}
+
+func TestCriticalFindingsSLA_FractionClosedInTime(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	tenant := freshTenant(t, admin)
+	seedFrameworkAndPeriod(t, admin, tenant, true)
+	var period uuid.UUID
+	if err := admin.QueryRow(context.Background(),
+		`SELECT id FROM audit_periods WHERE tenant_id = $1 LIMIT 1`, tenant).Scan(&period); err != nil {
+		t.Fatalf("lookup audit_period: %v", err)
+	}
+	const day = 24 * time.Hour
+	add := func(severity string, age, closedAge time.Duration) uuid.UUID {
+		return seedRatedFinding(t, admin, tenant, period, severity, age, closedAge)
+	}
+	add("P0", 10*day, 4*day)    // met: closed after 6 days
+	add("P1", 40*day, 20*day)   // met: closed after 20 days
+	add("P0", 20*day, 10*day)   // missed: closed after 10 days
+	add("P1", 40*day, 0)        // missed: open past 30 days
+	add("P0", 2*day, 0)         // pending
+	add("P2", 50*day, 0)        // not P0/P1
+	add("", 50*day, 0)          // unrated
+	add("P0", 200*day, 100*day) // closed outside the 90-day window
+
+	// Rated P0 after 8 days: the deadline ran from creation.
+	late := add("", 8*day, 0)
+	p0, p3 := "P0", "P3"
+	seedFindingEvent(t, admin, tenant, late, "severity", &p0, time.Minute) // missed
+	// Rated P0 then lowered: the current rating counts.
+	lowered := add("P0", 60*day, 0)
+	seedFindingEvent(t, admin, tenant, lowered, "severity", &p3, time.Minute)
+	// A reply and a private note are not findings.
+	exec(t, admin, `
+		INSERT INTO audit_notes (id, tenant_id, audit_period_id, author_user_id, scope_type, body, visibility, parent_note_id)
+		VALUES ($1, $2, $3, 'auditor@test', 'finding', 'reply', 'shared', $4),
+		       ($5, $2, $3, 'auditor@test', 'finding', 'private', 'auditor_only', NULL)`,
+		uuid.New(), tenant, period, late, uuid.New())
+
+	res := computeFor(t, appEvaluator(t, "critical_findings_sla"), tenant)
+	want := map[string]string{"findings_in_window": "9", "unrated": "1", "met": "2", "missed": "3", "pending": "1"}
+	for k, v := range want {
+		if res.Dimensions[k] != v {
+			t.Errorf("dims[%s] = %q, want %q (%v)", k, res.Dimensions[k], v, res.Dimensions)
+		}
+	}
+	if res.IsNoData() || res.Value != 0.4 {
+		t.Errorf("Value = %v, want 0.4", res.Value)
+	}
+}
+
+func TestProgramEffectiveness_NotApplicableIsLeftOut(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	tenant := freshTenant(t, admin)
+	control := seedControl(t, admin, tenant)
+	run := uuid.New()
+	for _, result := range []string{"pass", "na"} {
+		seedRunRow(t, admin, tenant, control, run, seedCell(t, admin, tenant), result, time.Minute)
+	}
+	res := computeFor(t, appEvaluator(t, "program_effectiveness"), tenant)
+	if res.IsNoData() || res.Value != 1 {
+		t.Errorf("result = %+v, want 1: the na cell is in neither count", res)
 	}
 }
 

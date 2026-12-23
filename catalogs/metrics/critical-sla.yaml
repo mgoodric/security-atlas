@@ -9,18 +9,22 @@ metrics:
     category: audit
     name: Critical-findings SLA
     description: |
-      Fraction of P0/P1 audit findings closed within the
-      target time window (P0: 7 days, P1: 30 days by default). Shows no
-      data: findings do not yet record severity or close time.
+      Fraction of P0/P1 audit findings closed within 7 days (P0) or 30 days
+      (P1) of being raised. Covers findings still open or closed in the last
+      90 days; one that is open and not yet due counts neither way.
     unit: percent
     cadence: weekly
     compute_strategy: computed
     compute_evaluator: critical_findings_sla
     source_slices: ["027"]
     notes: |
-      Cannot be measured until audit_notes stores a finding's severity and
-      close time (#3385). The evaluator returns the empty marker, with the
-      number of findings in the window.
+      P0 in 7 days, P1 in 30, from when raised; a P0 rated after day 8 is missed.
+      The deadline runs from when the finding was created, also when it is
+      rated later. A finding
+      is a shared top-level audit note of type finding; it uses its current
+      severity. Missed means closed late, or open past the deadline. Unrated
+      findings and replies are not counted. With nothing closed or past due
+      the metric shows no data and the reason.
 
   - id: mttr_critical_findings
     level: program

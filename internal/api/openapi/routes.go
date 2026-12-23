@@ -338,6 +338,7 @@ var RouteSpecs = []RouteSpec{
 	{Method: "POST", Path: "/v1/aggregation-rules/evaluate", Tag: "risks", Tier: "bearer", Internal: false, Summary: "POST /v1/aggregation-rules/evaluate — optional ?include_existing=true counts risks written before each rule's activation, for every active rule in the tenant, and marks the meta-risk so later evaluations keep them; default false"},
 	{Method: "POST", Path: "/v1/artifacts:upload", Tag: "artifacts", Tier: "bearer", Internal: false, Summary: "POST /v1/artifacts:upload"},
 	{Method: "POST", Path: "/v1/audit-notes", Tag: "audit-notes", Tier: "bearer", Internal: false, Summary: "POST /v1/audit-notes"},
+	{Method: "POST", Path: "/v1/audit-notes/{id}/finding-events", Tag: "audit-notes", Tier: "bearer", Internal: false, Summary: "POST /v1/audit-notes/{id}/finding-events"},
 	{Method: "POST", Path: "/v1/audit-periods", Tag: "audit-periods", Tier: "bearer", Internal: false, Summary: "POST /v1/audit-periods"},
 	{Method: "POST", Path: "/v1/audit-periods/{id}/auditors", Tag: "audit-periods", Tier: "bearer", Internal: false, Summary: "POST /v1/audit-periods/{id}/auditors — assign an auditor to the period (admin; #2118)"},
 	{Method: "POST", Path: "/v1/audit-periods/{id}/freeze", Tag: "audit-periods", Tier: "bearer", Internal: false, Summary: "POST /v1/audit-periods/{id}/freeze"},

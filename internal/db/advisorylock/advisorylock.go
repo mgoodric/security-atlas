@@ -116,6 +116,10 @@ const (
 	// reads "no newer run" while that run commits (#3263, eval.lockFailure).
 	// Key: hashtext(tenant uuid || '|' || control uuid).
 	ControlEvaluationFailure Namespace = 21
+	// AuditFinding serialises the events of one audit finding, so a rating
+	// that lowers the severity always sees the one it lowers and records its
+	// reason (#3385). Key: hashtext(audit note uuid text).
+	AuditFinding Namespace = 22
 )
 
 // Keys within IntegrationTestSeed. Distinct values; never reuse one.
@@ -158,6 +162,7 @@ func All() []Entry {
 		{StalenessRollup, "staleness_rollup"},
 		{Backup, "backup"},
 		{ControlEvaluationFailure, "control_evaluation_failure"},
+		{AuditFinding, "audit_finding"},
 	}
 }
 
