@@ -61,7 +61,7 @@ The removal preview returns a digest of the framework's name, the version ids,
 the version that would become current, the retired mappings and the posture
 targets. The removal restates it and is refused (409) if it differs, so a
 version uploaded after the dialog opened is never removed unseen. Versions are
-locked in id order, the order the board triggers use, so the two can't deadlock.
+locked in id order, the same order the board triggers take them.
 
 ## Names in an in-use answer
 

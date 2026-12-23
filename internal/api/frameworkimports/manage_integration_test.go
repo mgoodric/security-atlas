@@ -354,6 +354,8 @@ func TestFrameworkManage_ControlSavedAtTheSameMoment(t *testing.T) {
 
 	t.Run("the control first", func(t *testing.T) {
 		id, _ := e.own(t, a.grc, "Race One", "1")
+		// Previewed first, so what waits below is the DELETE.
+		digest := e.preview(t, a.grc, "/v1/frameworks/"+id).body["digest"].(string)
 		tx := e.appTx(t, a.id)
 		defer func() { _ = tx.Rollback(ctx) }()
 		if _, err := tx.Exec(ctx, insertControl, uuid.New(), a.id, "Racer", uuid.NewString(), "org-race-one"); err != nil {
@@ -361,7 +363,7 @@ func TestFrameworkManage_ControlSavedAtTheSameMoment(t *testing.T) {
 		}
 		t.Cleanup(func() { e.exec(t, `DELETE FROM controls WHERE tenant_id = $1`, a.id) })
 		done := make(chan response, 1)
-		go func() { done <- e.remove(t, a.grc, "/v1/frameworks/"+id, "Race One") }()
+		go func() { done <- e.removeShown(t, a.grc, "/v1/frameworks/"+id, "Race One", digest) }()
 		select {
 		case r := <-done:
 			t.Fatalf("removal did not wait for the open control write: %d %s", r.status, r.raw)
