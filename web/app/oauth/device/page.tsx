@@ -32,6 +32,7 @@ import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
 import {
+  decisionErrorMessage,
   deviceSignInURL,
   isDecisionRecorded,
 } from "@/lib/auth/device-decision";
@@ -96,10 +97,12 @@ function DeviceApprovalForm() {
         return;
       }
       if (!resp.ok) {
-        const text = await resp.text();
         setState({
           status: "error",
-          message: `Server returned ${resp.status}: ${text.slice(0, 200)}`,
+          message: decisionErrorMessage(
+            resp.status,
+            await resp.json().catch(() => null),
+          ),
         });
         return;
       }
@@ -148,7 +151,9 @@ function DeviceApprovalForm() {
       <p style={{ color: "#555", marginBottom: "1.5rem" }}>
         A command-line tool is requesting permission to act on your behalf.
         Confirm the code below matches the one shown in your terminal, then
-        click <strong>Approve</strong>.
+        click <strong>Approve</strong>. If you did not start this sign-in
+        yourself, click <strong>Deny</strong>, even if someone sent you this
+        link.
       </p>
 
       <label

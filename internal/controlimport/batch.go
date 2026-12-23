@@ -72,9 +72,12 @@ type BatchControl struct {
 	// The row's decision (#1782): who decided; for an approved row the
 	// control it created and the SCF code it bound, for a duplicate the
 	// existing control, and for a rejected row the reason.
-	DecidedBy       string `json:"decided_by,omitempty"`
-	ControlID       string `json:"control_id,omitempty"`
-	ApprovedSCFID   string `json:"approved_scf_id,omitempty"`
+	DecidedBy     string `json:"decided_by,omitempty"`
+	ControlID     string `json:"control_id,omitempty"`
+	ApprovedSCFID string `json:"approved_scf_id,omitempty"`
+	// NotMapped is a row approved as not mapped yet (#3214): a control with
+	// no SCF code.
+	NotMapped       bool   `json:"not_mapped,omitempty"`
 	RejectionReason string `json:"rejection_reason,omitempty"`
 }
 

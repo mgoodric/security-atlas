@@ -87,7 +87,7 @@ func (s *Store) EvidenceForControl(ctx context.Context, controlID uuid.UUID, p e
 			UnboundKinds: routed.ControlFreeKinds(),
 			RoutedKinds:  routed.Kinds(),
 			TenantID:     pgUUID(tenantID),
-			ControlID:    pgUUID(controlID),
+			ID:           pgUUID(controlID),
 			ControlRef:   controlID.String(),
 			ObservedAt:   pgTimestamptz(p.since),
 			ObservedAt_2: pgTimestamptz(p.until),
@@ -148,6 +148,7 @@ func (s *Store) EvidencePaged(ctx context.Context, p evidenceListPage) ([]dbx.Li
 	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
 		var qerr error
 		rows, qerr = q.ListEvidencePaged(ctx, dbx.ListEvidencePagedParams{
+			RoutedKinds:     routed.Kinds(),
 			TenantID:        pgUUID(tenantID),
 			ObservedAt:      pgTimestamptz(p.since),
 			ObservedAt_2:    pgTimestamptz(p.until),

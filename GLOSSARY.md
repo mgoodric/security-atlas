@@ -65,9 +65,12 @@ How well a control's SCF anchor covers what the control does. Stored on the cont
 
 - **`exact`** — the anchor covers the control. The default; a bundle that omits `anchor_fit` is stored as `exact`.
 - **`partial`** — the anchor covers the control's intent only in part.
-- **`none`** — no SCF control fits. The anchor is the nearest catch-all (SOC 2 CC1 audit committee independence on GOV-09, for example), or the control has no anchor at all. This is ADR 0013's honest "unmapped", and the only case where `scf_anchor_id` may be absent.
+- **`none`** — no SCF control fits. The anchor is the nearest catch-all (SOC 2 CC1 audit committee independence on GOV-09, for example), or the control has no anchor at all. This is ADR 0013's honest "unmapped".
+- **`not_mapped_yet`** (#3214), shown as **Not mapped yet** — nobody has decided. There is work to do. The control has no anchor (one is refused) and needs no note. A reviewer can approve a control import row in this state.
 
-A non-exact fit requires **`anchor_fit_note`**, which says what the anchor misses. The fit is a label, not a coverage input: framework credit still flows only through the anchor (see Coverage above), so an unanchored `none` control satisfies no framework requirement. An anchored control can be credited for a requirement its anchor misses through a tenant overlay edge (#1735, #1798). The user-guide handling is in `docs-site/docs/framework-setup.md` ("Controls with no SCF equivalent").
+`scf_anchor_id` may be absent only for `none` and `not_mapped_yet`. The two differ: `none` is a decision ("no SCF control fits", with a note saying why), `not_mapped_yet` is the absence of one.
+
+`partial` and `none` require **`anchor_fit_note`**, which says what the anchor misses. The fit is a label, not a coverage input: framework credit still flows only through the anchor (see Coverage above), so an unanchored control (`none` or `not_mapped_yet`) satisfies no framework requirement. An anchored control can be credited for a requirement its anchor misses through a tenant overlay edge (#1735, #1798). The user-guide handling is in `docs-site/docs/framework-setup.md` ("Controls with no SCF equivalent").
 
 ## Active control (two definitions, on purpose)
 

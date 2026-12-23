@@ -139,7 +139,11 @@ func renderImportRows(out io.Writer, r controlimport.RowList) {
 		}
 		switch row.Status {
 		case controlimport.RowStatusApproved:
-			_, _ = fmt.Fprintf(out, "  approved as control %s (%s)\n", printable(row.ControlID), printable(row.ApprovedSCFID))
+			anchor := row.ApprovedSCFID
+			if row.NotMapped {
+				anchor = "not mapped yet"
+			}
+			_, _ = fmt.Fprintf(out, "  approved as control %s (%s)\n", printable(row.ControlID), printable(anchor))
 		case controlimport.RowStatusDuplicate:
 			_, _ = fmt.Fprintf(out, "  duplicate of control %s\n", printable(row.ControlID))
 		case controlimport.RowStatusRejected:

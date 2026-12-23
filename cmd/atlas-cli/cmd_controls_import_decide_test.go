@@ -114,7 +114,7 @@ func TestControlsImportApprove_NeedsExactlyOneAnchorChoice(t *testing.T) {
 	} {
 		resetControlsAuth(t)
 		_, err := runImportCmd(t, append([]string{"--endpoint", "http://127.0.0.1:1", "--token", "tok"}, args...)...)
-		if err == nil || !strings.Contains(err.Error(), "exactly one of --candidate or --scf-id") {
+		if err == nil || !strings.Contains(err.Error(), "exactly one of --candidate, --scf-id or --not-mapped") {
 			t.Errorf("%v: err = %v", args, err)
 		}
 	}
@@ -204,6 +204,42 @@ func TestControlsImportShow_PrintsDecisions(t *testing.T) {
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestControlsImportApprove_NotMapped(t *testing.T) {
+	resetControlsAuth(t)
+	api := &decideAPI{status: http.StatusOK, response: controlimport.RowDecision{
+		BatchID: "batch-1", RowID: "row-uuid-2", RowNumber: 2, ExternalID: "ORG-AC-01",
+		Status: controlimport.RowStatusApproved, DecidedBy: "user-1",
+		ControlID: "ctl-1", BundleID: "org-ac-01", NotMapped: true,
+	}}
+	srv := api.server(t)
+
+	out, err := runImportCmd(t, "--endpoint", srv.URL, "--token", "tok-123",
+		"controls", "import", "approve", "batch-1", "2", "--not-mapped")
+	if err != nil {
+		t.Fatalf("approve: %v\n%s", err, out)
+	}
+	if len(api.gotBody) != 1 || api.gotBody["not_mapped"] != true {
+		t.Errorf("body = %v, want only not_mapped", api.gotBody)
+	}
+	if !strings.Contains(out, "anchor:  not mapped yet") {
+		t.Errorf("output:\n%s", out)
+	}
+}
+
+func TestControlsImportApprove_NeedsExactlyOneChoice(t *testing.T) {
+	for _, extra := range [][]string{nil, {"--not-mapped", "--candidate", "1"}, {"--not-mapped", "--scf-id", "IAC-06"}} {
+		resetControlsAuth(t)
+		api := &decideAPI{status: http.StatusOK}
+		srv := api.server(t)
+		args := append([]string{"--endpoint", srv.URL, "--token", "tok-123",
+			"controls", "import", "approve", "batch-1", "2"}, extra...)
+		out, err := runImportCmd(t, args...)
+		if err == nil || !strings.Contains(err.Error(), "exactly one of") || api.gotPath != "" {
+			t.Errorf("%v: err = %v path = %q\n%s", extra, err, api.gotPath, out)
 		}
 	}
 }

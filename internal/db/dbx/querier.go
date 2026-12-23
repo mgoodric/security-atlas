@@ -2633,6 +2633,9 @@ type Querier interface {
 	// decomposed (observed_at, id) predicate, same +1 probe-row idiom.
 	// Window default (last 30 days) is still applied by the handler, not the
 	// query — the handler passes the resolved cutoff timestamps verbatim.
+	// A record with no control_id counts for a control only when control_ref is
+	// that control's id and the kind is not routed (ListEvidenceForControlAsOf).
+	// A bundle id or SCF code in control_ref binds nothing, so names nothing.
 	ListEvidencePaged(ctx context.Context, arg ListEvidencePagedParams) ([]ListEvidencePagedRow, error)
 	// #2817: plus the tenant's unbound records of a kind in unbound_kinds that
 	// the control's evidence_queries declare (internal/evidence/unbound).

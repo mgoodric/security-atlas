@@ -42,6 +42,7 @@
 import { fulfillFromGolden } from "./test-utils/fulfill-from-golden";
 
 import { expect, test } from "./fixtures";
+import { seedFromFixture } from "./seed";
 
 import {
   PROFILE_CREDENTIAL_BANNER_BODY,
@@ -63,6 +64,12 @@ const ME_OVERRIDE = {
   display_name: "API key 1f3a",
   owner_roles: ["admin"],
 };
+
+// The signed-in-person cases read the shared e2e user's row (#3243).
+// `owner-picker` only inserts it, so it cannot undo settings.spec.ts's writes.
+test.beforeAll(() => {
+  seedFromFixture("owner-picker");
+});
 
 test.describe("/settings Profile section -- credential bearer", () => {
   test("renders the honesty banner + degraded display for a credential bearer (AC-2 + AC-7)", async ({

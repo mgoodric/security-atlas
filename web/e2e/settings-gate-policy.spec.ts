@@ -6,12 +6,9 @@
 //     TenantSection has a deterministic current tenant id — it does NOT
 //     depend on the shared docker-compose DB seed for the tenant directory
 //     (slice 594 b219 took two resumes for exactly that non-determinism).
-//   - The control's INITIAL value is the documented default (`strict`,
-//     slice 608 D2); `main` exposes no GET that returns a single tenant's
-//     `bundle_gate_mode` to the web layer, so the value is read from the
-//     PATCH RESPONSE (which this spec mocks to a known mode). We assert the
-//     PATCH `postData` carries the chosen mode and that the control reflects
-//     the mocked response on success.
+//   - GET and PATCH `/api/tenants/{id}` are mocked too: the control shows only
+//     what a read returned (#3243). The real platform is exercised by
+//     self-approval-setting.spec.ts.
 //
 // The seed bearer is is_admin=true (slice 082 harness), so the admin-gated
 // TenantSection (and the gate-policy control inside it) renders.
@@ -45,29 +42,65 @@ async function mockTenantDirectory(page: import("@playwright/test").Page) {
   });
 }
 
+// Stands in for the platform's tenant row: GET returns what is stored, PATCH
+// stores. `failRead` / `failSave` answer 500 instead.
+async function mockTenant(
+  page: import("@playwright/test").Page,
+  stored: string,
+) {
+  const tenant = { stored, failRead: false, failSave: false, sent: "" };
+  await mockTenantDirectory(page);
+  await page.route(`**/api/tenants/${MOCK_TENANT_ID}`, async (route) => {
+    const write = route.request().method() === "PATCH";
+    if (write) {
+      const body = JSON.parse(route.request().postData() ?? "{}") as {
+        bundle_gate_mode?: string;
+      };
+      if (body.bundle_gate_mode === undefined) return route.fallback();
+      tenant.sent = body.bundle_gate_mode;
+    }
+    if (write ? tenant.failSave : tenant.failRead) {
+      return route.fulfill({ status: 500, json: { error: "boom" } });
+    }
+    if (write) tenant.stored = tenant.sent;
+    await route.fulfill({
+      status: 200,
+      json: {
+        tenant: {
+          id: MOCK_TENANT_ID,
+          name: "Hermetic Tenant",
+          bundle_gate_mode: tenant.stored,
+        },
+      },
+    });
+  });
+  return tenant;
+}
+
 test.describe("/settings tenant gate-policy control (slice 613)", () => {
-  test("AC-1: control renders, defaults to strict, shows the per-option explanation", async ({
+  test("AC-1: a load and a reload show the stored mode and its explanation", async ({
     authedPage: page,
   }) => {
-    await mockTenantDirectory(page);
+    const tenant = await mockTenant(page, "advisory");
     await page.goto("/settings");
 
-    const control = page.getByTestId("settings-tenant-gate-policy");
-    await expect(control).toBeVisible();
-
-    // AC-1: pre-selected to the documented default (strict).
     const select = page.getByTestId("settings-tenant-gate-policy-select");
-    await expect(select).toHaveValue("strict");
-
+    await expect(select).toHaveValue("advisory");
     // AC-3: a one-line explanation is shown for the selected mode.
     const desc = page.getByTestId("settings-tenant-gate-policy-description");
-    await expect(desc).toContainText("Block a bundle whose tests fail");
+    await expect(desc).toContainText(
+      "Accept a bundle even when its tests fail",
+    );
+
+    tenant.stored = "mandatory_tests";
+    await page.reload();
+    await expect(select).toHaveValue("mandatory_tests");
   });
 
   test("AC-3: changing the select swaps the explanation without a network write", async ({
     authedPage: page,
   }) => {
-    await mockTenantDirectory(page);
+    const tenant = await mockTenant(page, "strict");
     await page.goto("/settings");
 
     const select = page.getByTestId("settings-tenant-gate-policy-select");
@@ -75,64 +108,58 @@ test.describe("/settings tenant gate-policy control (slice 613)", () => {
 
     const desc = page.getByTestId("settings-tenant-gate-policy-description");
     await expect(desc).toContainText("Reject a bundle that carries no tests");
+    expect(tenant.sent).toBe("");
   });
 
-  test("AC-2: Save PATCHes /v1/tenants/{id} with the chosen bundle_gate_mode and reflects the persisted value", async ({
+  test("AC-2: Save PATCHes the chosen mode and reflects the persisted value", async ({
     authedPage: page,
   }) => {
-    await mockTenantDirectory(page);
-
-    // Mock the PATCH so the persisted value is deterministic (b219): the
-    // response echoes the chosen mode back as the tenant row. We let the
-    // request reach the route handler so we can assert on its postData.
-    await page.route(`**/api/tenants/${MOCK_TENANT_ID}`, async (route) => {
-      if (route.request().method() === "PATCH") {
-        const sent = JSON.parse(route.request().postData() ?? "{}") as {
-          bundle_gate_mode?: string;
-        };
-        await route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify({
-            tenant: {
-              id: MOCK_TENANT_ID,
-              name: "Hermetic Tenant",
-              bundle_gate_mode: sent.bundle_gate_mode ?? "strict",
-            },
-          }),
-        });
-        return;
-      }
-      await route.continue();
-    });
-
+    const tenant = await mockTenant(page, "strict");
     await page.goto("/settings");
 
     const select = page.getByTestId("settings-tenant-gate-policy-select");
     await select.selectOption("advisory");
+    await page.getByTestId("settings-tenant-gate-policy-save").click();
 
-    // Save fires the PATCH. Assert the request body via waitForResponse on
-    // the BFF route so the postData assertion is on the real round-trip.
-    const [response] = await Promise.all([
-      page.waitForResponse(
-        (r) =>
-          r.url().includes(`/api/tenants/${MOCK_TENANT_ID}`) &&
-          r.request().method() === "PATCH",
-      ),
-      page.getByTestId("settings-tenant-gate-policy-save").click(),
-    ]);
-
-    // AC-2: the PATCH carried the chosen mode.
-    const sent = JSON.parse(response.request().postData() ?? "{}") as {
-      bundle_gate_mode?: string;
-    };
-    expect(sent.bundle_gate_mode).toBe("advisory");
-
-    // AC-2: on success the persisted value is reflected — the saved
-    // confirmation names the committed mode and the select holds it.
     await expect(
       page.getByTestId("settings-tenant-gate-policy-saved"),
     ).toContainText("advisory");
+    expect(tenant.sent).toBe("advisory");
     await expect(select).toHaveValue("advisory");
+  });
+
+  test("a failed read shows the value as unknown, never strict", async ({
+    authedPage: page,
+  }) => {
+    const tenant = await mockTenant(page, "advisory");
+    tenant.failRead = true;
+    await page.goto("/settings");
+
+    const control = page.getByTestId("settings-tenant-gate-policy");
+    await expect(
+      control.getByTestId("settings-tenant-gate-policy-unknown"),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(control.getByRole("combobox")).toHaveCount(0);
+    await expect(control.getByRole("button")).toHaveCount(0);
+  });
+
+  test("a failed save reads the stored mode again", async ({
+    authedPage: page,
+  }) => {
+    const tenant = await mockTenant(page, "advisory");
+    tenant.failSave = true;
+    await page.goto("/settings");
+
+    const select = page.getByTestId("settings-tenant-gate-policy-select");
+    await select.selectOption("mandatory_tests");
+    await page.getByTestId("settings-tenant-gate-policy-save").click();
+
+    await expect(
+      page.getByTestId("settings-tenant-gate-policy-error"),
+    ).toBeVisible();
+    await expect(select).toHaveValue("advisory");
+    await expect(
+      page.getByTestId("settings-tenant-gate-policy-save"),
+    ).toBeDisabled();
   });
 });

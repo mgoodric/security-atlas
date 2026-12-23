@@ -59,6 +59,9 @@ type Engine struct {
 	// from one clock (#3038). Tests may swap it to simulate an app clock
 	// that disagrees with the database.
 	clock func(ctx context.Context, q *dbx.Queries) (time.Time, error)
+	// explainBudget is Explain's overall deadline; 0 means
+	// defaultExplainBudget.
+	explainBudget time.Duration
 }
 
 // NewEngine wires an Engine over a Store and a scope-cell resolver (slice
@@ -174,7 +177,7 @@ func (e *Engine) EvaluateControlBy(ctx context.Context, controlID uuid.UUID, tri
 		// found alongside them (#2817, internal/evidence/unbound). A routed
 		// kind never matches by control_ref (#2931, internal/evidence/routed).
 		controlRef := controlID.String()
-		records, err := e.store.loadEvidence(ctx, q, tenantID, controlID, controlRef, asOf)
+		records, err := e.store.loadEvidence(ctx, q, tenantID, controlID, controlRef, asOf, time.Time{})
 		if err != nil {
 			return err
 		}
@@ -360,34 +363,43 @@ func (e *Engine) evalQueries(ctx context.Context, tx pgx.Tx, meta controlMeta, i
 
 	perQuery := make([]inWindowRecord, 0, len(meta.queries))
 	for _, q := range meta.queries {
-		if q.Expression == "" {
-			return "", unevaluable(fmt.Errorf("control %s evidence query (language %q): expression is empty", meta.id, q.Language))
-		}
-		if !SupportedQueryLanguages[q.Language] {
-			// FAIL LOUD — never silently skip a persisted query.
-			return "", unevaluable(fmt.Errorf("control %s evidence query: unsupported language %q (engine supports rego|sql|jsonpath)", meta.id, q.Language))
-		}
-
-		// #2818: each query sees only the records of its declared kind.
-		records := recordsOfKind(inWindow, q.EvidenceKind, false)
-		var (
-			res string
-			err error
-		)
-		switch q.Language {
-		case "rego":
-			res, err = evalRegoQuery(ctx, q.Expression, records, instant)
-		case "sql":
-			res, err = evalSQLQuery(ctx, tx, q.Expression, records, instant)
-		case "jsonpath":
-			res, err = evalJSONPathQuery(ctx, q.Expression, records)
-		}
+		res, err := e.runQuery(ctx, tx, meta, q, inWindow, instant)
 		if err != nil {
-			return "", fmt.Errorf("control %s %s query: %w", meta.id, q.Language, err)
+			return "", err
 		}
 		perQuery = append(perQuery, inWindowRecord{result: res})
 	}
 	return computeResult(perQuery), nil
+}
+
+// runQuery evaluates one declared evidence query over the in-window records.
+func (e *Engine) runQuery(ctx context.Context, tx pgx.Tx, meta controlMeta, q evidenceQueryManifest, inWindow []inWindowRecord, instant time.Time) (string, error) {
+	if q.Expression == "" {
+		return "", unevaluable(fmt.Errorf("control %s evidence query (language %q): expression is empty", meta.id, q.Language))
+	}
+	if !SupportedQueryLanguages[q.Language] {
+		// FAIL LOUD — never silently skip a persisted query.
+		return "", unevaluable(fmt.Errorf("control %s evidence query: unsupported language %q (engine supports rego|sql|jsonpath)", meta.id, q.Language))
+	}
+
+	// #2818: each query sees only the records of its declared kind.
+	records := recordsOfKind(inWindow, q.EvidenceKind, false)
+	var (
+		res string
+		err error
+	)
+	switch q.Language {
+	case "rego":
+		res, err = evalRegoQuery(ctx, q.Expression, records, instant)
+	case "sql":
+		res, err = evalSQLQuery(ctx, tx, q.Expression, records, instant)
+	case "jsonpath":
+		res, err = evalJSONPathQuery(ctx, q.Expression, records)
+	}
+	if err != nil {
+		return "", fmt.Errorf("control %s %s query: %w", meta.id, q.Language, err)
+	}
+	return res, nil
 }
 
 // EvaluateAll evaluates every active (non-superseded) control for the tenant.

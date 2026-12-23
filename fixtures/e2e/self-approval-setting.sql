@@ -3,11 +3,12 @@
 --
 -- A tenant of the spec's own (the #2433 spec needs the setting off), with
 -- one active tenant admin, one grc_engineer who may not change the
--- setting, one control to file an exception against and one synthetic
+-- setting, one member with no role that the spec signs in as a super
+-- admin (#3243), one control to file an exception against and one synthetic
 -- catalog framework version to scope. Every id is the spec's own, `3210`
 -- suffix: `users.id` is global.
 --
--- Reset: turns self-approval off and deletes the spec's scope revisions.
+-- Reset: turns self-approval off, sets the gate policy to strict and deletes the spec's scope revisions.
 -- The policy and exception the spec creates are titled per run and kept
 -- (their audit logs are append-only).
 
@@ -22,7 +23,8 @@ BEGIN;
 SET LOCAL app.current_tenant = '00000000-0000-0000-0000-000000003210';
 
 UPDATE tenants
-   SET allow_self_approval = false
+   SET allow_self_approval = false,
+       bundle_gate_mode = 'strict'
  WHERE id = '00000000-0000-0000-0000-000000003210';
 
 INSERT INTO frameworks (id, tenant_id, slug, name, issuer, description)
@@ -63,6 +65,11 @@ VALUES
      '00000000-0000-0000-0000-000000003210',
      'engineer-3210-e2e@example.invalid',
      'Engineer E2E',
+     'active', '', ''),
+    ('44444444-4444-4444-4444-444444443212',
+     '00000000-0000-0000-0000-000000003210',
+     'super-admin-3210-e2e@example.invalid',
+     'Super Admin E2E',
      'active', '', '')
 ON CONFLICT (id) DO UPDATE SET status = 'active';
 
