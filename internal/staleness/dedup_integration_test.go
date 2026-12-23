@@ -215,25 +215,43 @@ func TestFirstRun_WaitsForReadModelWhenControlsExist(t *testing.T) {
 	r.want("first populated run", 0, 1)
 }
 
-// #3321: between an upload and the next refresh the new version has no row.
-// It is still counted, alerted, and counted the same way by the dashboard read.
+// #3321: between an upload and the next refresh the new version has no row. The
+// digest counts it; the alert waits for the sweep that can see its evidence.
 func TestUploadWindow_NewVersionWithoutARowStaysListed(t *testing.T) {
 	r := newRig(t)
 	ctrl := r.control(stateFresh)
 	r.sweep()
 	r.want("fresh v1", 0, 0)
 
-	r.newVersion(ctrl) // no refresh from here on
+	next := r.newVersion(ctrl) // no refresh from here on
 	rep := r.sweep()
-	r.want("uploaded, not refreshed", 1, 0)
+	r.want("uploaded, not refreshed", 0, 0)
 	if rep.StaleControls != 1 {
 		t.Errorf("StaleControls = %d, want 1", rep.StaleControls)
 	}
 
 	r.now = r.now.AddDate(0, 0, 7)
 	r.sweep()
-	r.want("digest in the window", 1, 1)
+	r.want("digest in the window", 0, 1)
 	r.wantDigestStale(1)
+
+	r.set(next, stateNeverHadEvidence) // the refresh
+	r.sweep()
+	r.want("refreshed", 1, 1)
+}
+
+// A first run's summary covers a version with no row, so it does not alert
+// later as if it were news.
+func TestFirstRun_VersionWithoutARowIsNotAlertedLater(t *testing.T) {
+	r := newRig(t)
+	ctrl := r.control(stateStale)
+	next := r.newVersion(ctrl)
+	r.sweep()
+	r.want("first run", 0, 1)
+
+	r.set(next, stateNeverHadEvidence)
+	r.sweep()
+	r.want("refreshed", 0, 1)
 }
 
 // The dashboard panel the digest links to counts what the digest counts.
@@ -295,6 +313,14 @@ func (r *rig) routedControl() uuid.UUID {
 	return ctrl
 }
 
+// scheduler runs on the rig's clock, so no digest week rolls over mid-test.
+func (r *rig) scheduler() *staleness.Scheduler {
+	s := staleness.New(r.admin, r.app, nil)
+	now := r.now
+	s.SetClock(func() time.Time { return now })
+	return s
+}
+
 func (r *rig) scheduledSweep(s *staleness.Scheduler) staleness.SweepReport {
 	r.t.Helper()
 	rep, err := s.SweepOnce(context.Background())
@@ -310,7 +336,7 @@ func TestScheduler_NewVersionWithRoutedEvidenceDoesNotAlert(t *testing.T) {
 	r := newRig(t)
 	ctrl := r.routedControl()
 	refreshFreshness(t, r.app, ctxFor(t, r.tenant)) // the daily sweep has run
-	sched := staleness.New(r.admin, r.app, nil)
+	sched := r.scheduler()
 	r.scheduledSweep(sched)
 	r.want("fresh v1", 0, 0)
 
@@ -324,7 +350,7 @@ func TestScheduler_NewVersionThatLostItsEvidenceAlerts(t *testing.T) {
 	r := newRig(t)
 	ctrl := seedControl(t, r.admin, r.tenant, "weekly")
 	seedEvidence(t, r.admin, r.tenant, ctrl, time.Now().UTC().Add(-24*time.Hour))
-	sched := staleness.New(r.admin, r.app, nil)
+	sched := r.scheduler()
 	r.scheduledSweep(sched)
 
 	r.newVersion(ctrl)
@@ -337,7 +363,7 @@ func TestScheduler_RefreshFailureSendsNothing(t *testing.T) {
 	r := newRig(t)
 	ctrl := r.routedControl()
 	refreshFreshness(t, r.app, ctxFor(t, r.tenant)) // the daily sweep has run
-	sched := staleness.New(r.admin, r.app, nil)
+	sched := r.scheduler()
 	r.scheduledSweep(sched)
 
 	r.newVersion(ctrl)

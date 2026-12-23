@@ -73,7 +73,8 @@ WHERE tenant_id = $1
 -- name: ListStalenessControls :many
 -- The rollup's freshness read: one row per ACTIVE control version. A version
 -- with no read-model row (uploaded or imported since the last refresh) is
--- stale (#3321). A superseded version's row is never refreshed again, so it
+-- stale (#3321); has_row is false for it, and it is not alerted until a
+-- refresh has looked for its evidence. A superseded version's row is never refreshed again, so it
 -- says nothing about the control today. No rows at all until the tenant has a
 -- read-model row of any version: the read model is not populated yet.
 -- earlier_had_evidence reports whether any other version in the bundle had
@@ -82,6 +83,7 @@ SELECT c.id AS control_id,
        c.bundle_id,
        COALESCE(ef.freshness_class, c.freshness_class, '')::text AS freshness_class,
        ef.valid_until,
+       (ef.control_id IS NOT NULL)::boolean AS has_row,
        COALESCE(ef.is_stale, TRUE)::boolean AS is_stale,
        EXISTS (
            SELECT 1

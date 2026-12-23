@@ -2481,6 +2481,7 @@ type Querier interface {
 	// 013), so evidence pushed under an SCF-anchor string is still counted.
 	// #2817: plus the tenant's unbound records of a kind in unbound_kinds that
 	// the control's evidence_queries declare (internal/evidence/unbound).
+	// One order, so concurrent refreshes lock the upserted rows alike.
 	ListControlsWithLatestEvidence(ctx context.Context, arg ListControlsWithLatestEvidenceParams) ([]ListControlsWithLatestEvidenceRow, error)
 	// Newest first. Exposed for the audit trail + integration assertions.
 	ListCsfAssessmentAudit(ctx context.Context, arg ListCsfAssessmentAuditParams) ([]CsfAssessmentAudit, error)
@@ -3545,7 +3546,8 @@ type Querier interface {
 	ListSlackOptInUsers(ctx context.Context) ([]ListSlackOptInUsersRow, error)
 	// The rollup's freshness read: one row per ACTIVE control version. A version
 	// with no read-model row (uploaded or imported since the last refresh) is
-	// stale (#3321). A superseded version's row is never refreshed again, so it
+	// stale (#3321); has_row is false for it, and it is not alerted until a
+	// refresh has looked for its evidence. A superseded version's row is never refreshed again, so it
 	// says nothing about the control today. No rows at all until the tenant has a
 	// read-model row of any version: the read model is not populated yet.
 	// earlier_had_evidence reports whether any other version in the bundle had

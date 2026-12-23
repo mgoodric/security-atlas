@@ -911,8 +911,11 @@ in-app notifications store and both delivered through any configured channel
 A control alerts again only after it has been fresh again; uploading a new
 version of it does not count. A new version that has no evidence yet still alerts
 if an earlier one had some. Each staleness run refreshes freshness first, so a
-new version that already has its evidence is not reported; if that refresh
-fails, the run sends nothing for that tenant and tries again next time.
+new version that already has its evidence is not alerted; a version uploaded
+while the run is under way is alerted, if it needs it, by the next one. If that
+refresh fails, the run sends nothing for that tenant and tries again next time.
+The server log names it `staleness scheduler: freshness refresh`; a refresh
+that keeps failing means no staleness notifications, so watch for that line.
 
 Between an upload or import and the next refresh (the next evidence push,
 staleness run or daily sweep, so at most about 6 hours while refreshes succeed)

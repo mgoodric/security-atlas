@@ -39,7 +39,9 @@ LEFT JOIN evidence_records e
                  jsonb_build_object('evidence_kind', e.evidence_kind))))
 WHERE c.tenant_id = $1
   AND c.superseded_by IS NULL
-GROUP BY c.id, c.freshness_class;
+GROUP BY c.id, c.freshness_class
+-- One order, so concurrent refreshes lock the upserted rows alike.
+ORDER BY c.id;
 
 -- name: UpsertEvidenceFreshness :one
 -- The freshness refresh write: UPSERT one control's freshness row onto the

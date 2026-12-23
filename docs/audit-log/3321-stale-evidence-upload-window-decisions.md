@@ -31,7 +31,11 @@ its evidence queries, so a new version has its evidence at upload and lacks only
 the read-model row. Counting it stale there sent a false "is now stale" alert
 (found in review of PR #3353). `Scheduler.SweepOnce` now runs
 `freshness.Store.Refresh` for the tenant first. The LEFT JOIN stays as the
-fallback for a version uploaded between the refresh and the rollup.
+fallback for a version uploaded between the refresh and the rollup: the digest
+counts it, but it is not alerted until a sweep finds its row. So the ticket's
+"still appears in the alerts" holds at the next sweep, not in the one that
+could not see its evidence. A recipient's first run claims it silently, because
+that run's digest already lists it.
 
 If the refresh fails, the tenant is skipped for that sweep: no alert and no
 digest from rows that may be wrong. Nothing is claimed, so the digest is still

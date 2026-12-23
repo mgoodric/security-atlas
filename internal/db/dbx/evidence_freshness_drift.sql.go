@@ -143,6 +143,7 @@ LEFT JOIN evidence_records e
 WHERE c.tenant_id = $1
   AND c.superseded_by IS NULL
 GROUP BY c.id, c.freshness_class
+ORDER BY c.id
 `
 
 type ListControlsWithLatestEvidenceParams struct {
@@ -181,6 +182,7 @@ type ListControlsWithLatestEvidenceRow struct {
 // 013), so evidence pushed under an SCF-anchor string is still counted.
 // #2817: plus the tenant's unbound records of a kind in unbound_kinds that
 // the control's evidence_queries declare (internal/evidence/unbound).
+// One order, so concurrent refreshes lock the upserted rows alike.
 func (q *Queries) ListControlsWithLatestEvidence(ctx context.Context, arg ListControlsWithLatestEvidenceParams) ([]ListControlsWithLatestEvidenceRow, error) {
 	rows, err := q.db.Query(ctx, listControlsWithLatestEvidence, arg.TenantID, arg.RoutedKinds, arg.UnboundKinds)
 	if err != nil {
