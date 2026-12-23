@@ -11,6 +11,15 @@
 | `none` controls        | Left out of the list; `?control=` still lets one be anchored, but "nothing fits" is not offered | "Audited under" shows them too, and a link that ends nowhere is not a way of doing it.                                                          |
 | Who made a version     | The first recorded uploader (`control_manifest_revisions`), else the row's                      | An in-place prose edit overwrites `bundle_uploaded_by`.                                                                                         |
 | Suggestions            | Loaded per opened control; no LLM rerank                                                        | Same crosswalk and keyword ranking as the import, without one retrieval per listed control.                                                     |
+| Key-derived tokens     | `allow` for `POST .../anchor` and `.../no-fit`                                                  | They change a control, not secrets, sign-in, access or tenant policy. The import and remap approvals are declared the same way.                 |
 
-detection_tier_actual: none
-detection_tier_target: none
+## Defects found
+
+| Defect                                            | Caught by                      | Should have been caught by    |
+| ------------------------------------------------- | ------------------------------ | ----------------------------- |
+| The two writes were not declared for key tokens   | unit (CI, after main moved)    | unit                          |
+| The page title had no site suffix                 | playwright (CI route sweep)    | playwright (not run locally)  |
+| `internal/api/controldetail` under coverage floor | integration (CI coverage gate) | integration (tests elsewhere) |
+
+detection_tier_actual: unit, playwright, integration
+detection_tier_target: unit, playwright, integration

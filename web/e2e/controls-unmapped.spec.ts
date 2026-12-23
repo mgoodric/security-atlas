@@ -16,6 +16,7 @@ import { expect, test } from "./fixtures";
 const A = "a3215000-0000-4000-8000-000000000001";
 const B = "a3215000-0000-4000-8000-000000000002";
 const NEW_A = "a3215000-0000-4000-8000-000000000003";
+const WHO = "a3215000-0000-4000-8000-000000000009";
 
 function json(route: Route, status: number, body: unknown) {
   return route.fulfill({
@@ -158,4 +159,117 @@ test("a caller who may not change controls gets no choices", async ({
   await expect(page.getByTestId("unmapped-candidate")).toBeVisible();
   await expect(page.getByTestId("unmapped-pick")).toHaveCount(0);
   await expect(page.getByTestId("unmapped-no-fit")).toHaveCount(0);
+});
+
+test("a catalog search result maps in the suggestions' release", async ({
+  authedPage: page,
+}) => {
+  const captured = await mock(page, true);
+  const searches: string[] = [];
+  await page.route("**/api/controls/remap-proposals/anchors?*", (route) => {
+    searches.push(new URL(route.request().url()).search);
+    return json(route, 200, {
+      scf_release: "2026.1",
+      anchors: [
+        {
+          id: "s3215-hrs",
+          scf_id: "HRS-05",
+          family: "HRS",
+          name: "Terms of employment",
+          description: "",
+        },
+      ],
+      truncated: false,
+    });
+  });
+  await page.goto("/controls/unmapped");
+  await page.getByTestId("unmapped-open").first().click();
+  await page.getByTestId("unmapped-search").fill("employment");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page
+    .getByTestId("unmapped-search-result")
+    .getByTestId("unmapped-pick")
+    .click();
+  await expect(page.getByTestId("unmapped-settled")).toHaveCount(1);
+
+  expect(searches).toEqual(["?release=2026.1&q=employment"]);
+  expect(captured).toEqual([
+    {
+      path: `/api/controls/${A}/anchor`,
+      body: { scf_id: "HRS-05", scf_release: "2026.1" },
+    },
+  ]);
+});
+
+test("the History tab lists each version, who made it and when", async ({
+  authedPage: page,
+}) => {
+  await page.route(/\/api\/people(\?.*)?$/, (route) =>
+    json(route, 200, {
+      users: [{ id: WHO, display_name: "Mina Mapper", status: "active" }],
+      api_keys: [],
+    }),
+  );
+  await page.route(`**/api/controls/${NEW_A}/**`, (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/coverage")) {
+      return json(route, 200, {
+        control: {
+          id: NEW_A,
+          bundle_id: "org-ac-01",
+          version: 2,
+          title: "ORG-AC-01 control (3215)",
+          control_family: "Imported",
+          implementation_type: "manual_attested",
+          lifecycle_state: "active",
+        },
+        anchor: null,
+        requirements: [],
+      });
+    }
+    if (path.endsWith("/versions")) {
+      const version = {
+        anchor_fit_note: null,
+        scf_id: null,
+        scf_release: null,
+        uploaded_by: WHO,
+        uploaded_at: "2026-12-01T12:00:00Z",
+      };
+      return json(route, 200, {
+        control_id: NEW_A,
+        count: 2,
+        versions: [
+          {
+            ...version,
+            control_id: NEW_A,
+            version: 2,
+            current: true,
+            anchor_fit: "none",
+            anchor_fit_note: "A lunch is not a control.",
+          },
+          {
+            ...version,
+            control_id: A,
+            version: 1,
+            current: false,
+            anchor_fit: "not_mapped_yet",
+          },
+        ],
+      });
+    }
+    return json(route, 404, { error: "not in this fixture" });
+  });
+
+  await page.goto(`/controls/${NEW_A}?tab=history`);
+  const entries = page.getByTestId("version-history-entry");
+  await expect(entries).toHaveCount(2);
+  await expect(entries.first()).toContainText("Version 2 (current)");
+  await expect(entries.first()).toContainText("A lunch is not a control.");
+  await expect(entries.first()).toContainText("2026");
+  await expect(entries.first().getByTestId("version-history-by")).toHaveText(
+    "Mina Mapper",
+  );
+  await expect(
+    entries.nth(1).getByTestId("version-history-link"),
+  ).toHaveAttribute("href", `/controls/${A}`);
 });

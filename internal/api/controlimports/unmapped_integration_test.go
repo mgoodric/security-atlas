@@ -195,9 +195,8 @@ func TestSettleUnmappedControls(t *testing.T) {
 	}
 
 	// Both left the list; a second choice on the old version is refused.
-	getJSON(t, env.testEnv, "/v1/controls/unmapped", &list)
-	if list.Count != 0 {
-		t.Errorf("list after = %+v, want empty", list)
+	if raw := getBody(t, env.testEnv, "/v1/controls/unmapped"); !strings.Contains(raw, `"controls":[]`) {
+		t.Errorf("list after = %s, want an empty array", raw)
 	}
 	if status, raw = doPost(t, env.testEnv, env.bearer, mapPath, mapBody); status != http.StatusConflict {
 		t.Errorf("second choice = %d %s, want 409", status, raw)
@@ -289,6 +288,30 @@ func TestSettleUnmappedControls(t *testing.T) {
 	getJSON(t, env.testEnv, "/v1/controls/"+mapped.ControlID.String()+"/versions", &versions)
 	if v := versions.Versions[0]; v.UploadedBy == nil || *v.UploadedBy != env.user.String() {
 		t.Errorf("uploader after in-place edit = %+v, want %s", v.UploadedBy, env.user)
+	}
+
+	// A hand-written control with no tested-under criteria: the page reads
+	// arrays, never null.
+	lunch, err := control.FinalizeBundleForHTTP([]byte(`bundle_schema_version: "1"
+bundle_id: ac-07-3215
+title: "Annual ethics lunch"
+anchor_fit: not_mapped_yet
+implementation_type: manual_attested
+`))
+	if err != nil {
+		t.Fatalf("bundle without criteria: %v", err)
+	}
+	res, err := store.Upload(ctx, lunch, env.user.String())
+	if err != nil {
+		t.Fatalf("upload: %v", err)
+	}
+	if raw := getBody(t, env.testEnv, "/v1/controls/unmapped"); !strings.Contains(raw, `"tested_under":[]`) {
+		t.Errorf("list = %s, want an empty tested_under array", raw)
+	}
+	raw2 := getBody(t, env.testEnv, "/v1/controls/"+res.ControlID.String()+"/anchor-suggestions")
+	if !strings.Contains(raw2, `"tested_under":[]`) || strings.Contains(raw2, `"candidates":null`) ||
+		strings.Contains(raw2, `"reaches":null`) {
+		t.Errorf("suggestions = %s, want arrays", raw2)
 	}
 }
 
