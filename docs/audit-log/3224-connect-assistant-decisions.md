@@ -21,8 +21,13 @@ widened. Default expiry is 30 days of the 7, 30 or 90 offered.
 The browser only knows the web address. Web already forwards `/v1`, so it now
 forwards this one `/oauth/*` path too, and the copied configuration uses the
 page's own address. Without it the configuration would need the API port,
-which web cannot know. Atlas already trusts web's vetted `X-Forwarded-For`
-(#2040), so the exchange's per-address limit still counts each client.
+which web cannot know.
+
+The exchange's per-address limit (30 a minute) counts each client only where
+atlas trusts web's vetted `X-Forwarded-For`: the self-host bundle names web in
+`TRUSTED_PROXY_CIDRS` (#2040), Helm does when its trusted-proxy value is set,
+and `docker-compose.edge.yml` does not, so there the limit is shared by
+everything behind web.
 
 ## D3. Claude Code reads the key from a file
 
@@ -48,3 +53,25 @@ token expire; nothing in production sets it and no env var reaches it.
 
 It can call `confirm_write` and so approve the assistant's own proposals.
 #3230 removes that; until it lands the card and the guide warn.
+
+## D7. Web forwards from `proxy.ts`, at runtime (#2024)
+
+A stock install answered 500 on every forwarded path: `rewrites()` in
+`next.config.ts` is evaluated by `next build`, which ran without
+`ATLAS_HTTP_URL`. The dispatcher approved fixing it here. `proxy.ts` now
+returns `NextResponse.rewrite()` to `ATLAS_HTTP_URL`, which goes through the
+same Next proxy as before, so no fetch handler rebuilds bodies or headers.
+
+- Unset, the target is `http://localhost:8080`, in production too, for a
+  native install on one host. The build-time warning is gone.
+- Next copies the target onto the response as `x-middleware-rewrite`.
+  `proxy.ts` cannot remove it without cancelling the rewrite, so
+  `peer-chain.cjs` drops it. `next dev` does not load that file.
+- Web adds no hardening headers to forwarded responses, as before.
+
+Compared with main's image against a stand-in atlas: responses were identical.
+Requests differ in that main copied web's five hardening headers onto the
+request to atlas, which no longer happens (and `X-Forwarded-Port`, which
+differed only because the two containers listened on different ports). Two
+limits are unchanged: Next gives up on atlas after 30 seconds, and a body over
+10 MB is truncated and answers 500.

@@ -27,24 +27,30 @@
 // Hard rule (slice 069 P0-A9): no vendor-prefixed token strings in
 // fixtures. The token below is a neutral test-* string.
 
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { TEST_BEARER_FIXTURE } from "./lib/test-utils/test-tokens";
 
 // Mock next/server with a minimal shape sufficient for proxy.ts. The
 // real NextResponse class isn't importable outside a Next runtime; the
-// public surface proxy.ts uses is NextResponse.next() and
-// NextResponse.redirect(url), then mutates the returned object's
+// public surface proxy.ts uses is NextResponse.next(), .rewrite(url) and
+// .redirect(url), then mutates the returned object's
 // `headers` via Headers.set(...). The mock returns a recognizable
 // marker plus a real Headers instance so the slice-123 hardening
 // header assertions exercise the real set() path.
 type ProxyMarker =
   | { kind: "next"; headers: Headers }
-  | { kind: "redirect"; url: URL; headers: Headers };
+  | { kind: "redirect"; url: URL; headers: Headers }
+  | { kind: "rewrite"; url: URL; headers: Headers };
 
 vi.mock("next/server", () => {
   return {
     NextResponse: {
       next: (): ProxyMarker => ({ kind: "next", headers: new Headers() }),
+      rewrite: (url: URL): ProxyMarker => ({
+        kind: "rewrite",
+        url,
+        headers: new Headers(),
+      }),
       redirect: (url: URL): ProxyMarker => ({
         kind: "redirect",
         url,
@@ -307,17 +313,27 @@ describe("proxy (Next.js 16 request interceptor)", () => {
     ["/v1/oauth/token"],
     // #3224: atlas-mcp exchanges an API key with no cookie.
     ["/oauth/token"],
+    ["/health"],
+    ["/metrics"],
   ])(
-    "exempts %s (backend pass-through; backend still enforces auth)",
+    "forwards %s to atlas with no cookie (atlas still enforces auth)",
     (path) => {
       const res = proxy(makeRequest({ pathname: path }));
-      expect(res.kind).toBe("next");
+      expect(res.kind).toBe("rewrite");
+      // atlas sets these itself; web adds none to a forwarded response.
+      expect([...res.headers]).toEqual([]);
     },
   );
 
-  test("exempts /metrics (slice-121 OTel runtime metrics endpoint)", () => {
-    const res = proxy(makeRequest({ pathname: "/metrics" }));
-    expect(res.kind).toBe("next");
+  // #3224 / #2024: exact paths stay exact.
+  test.each([
+    ["/oauth/tokenx"],
+    ["/oauth/token/x"],
+    ["/oauth/authorize"],
+    ["/healthx"],
+    ["/health/x"],
+  ])("does NOT forward or exempt %s", (path) => {
+    expect(proxy(makeRequest({ pathname: path })).kind).toBe("redirect");
   });
 
   test("does NOT exempt /metricsasdf (exact-equality on /metrics)", () => {
@@ -360,5 +376,55 @@ describe("proxy (Next.js 16 request interceptor)", () => {
       }),
     );
     expect(res.kind).toBe("redirect");
+  });
+});
+
+// #2024: the target comes from ATLAS_HTTP_URL, read on each request.
+describe("proxy forwarding target", () => {
+  const saved = process.env.ATLAS_HTTP_URL;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.ATLAS_HTTP_URL;
+    else process.env.ATLAS_HTTP_URL = saved;
+  });
+
+  const target = (req: unknown) => {
+    const res = proxy(req);
+    if (res.kind !== "rewrite") throw new Error(`got ${res.kind}`);
+    return res.url.href;
+  };
+
+  test("follows ATLAS_HTTP_URL at runtime", () => {
+    process.env.ATLAS_HTTP_URL = "http://atlas:8080";
+    expect(target(makeRequest({ pathname: "/v1/me" }))).toBe(
+      "http://atlas:8080/v1/me",
+    );
+    process.env.ATLAS_HTTP_URL = "http://atlas-edge:9090/base/";
+    expect(target(makeRequest({ pathname: "/health" }))).toBe(
+      "http://atlas-edge:9090/base/health",
+    );
+  });
+
+  test.each([[undefined], [""]])("ATLAS_HTTP_URL=%j uses localhost", (v) => {
+    if (v === undefined) delete process.env.ATLAS_HTTP_URL;
+    else process.env.ATLAS_HTTP_URL = v;
+    expect(target(makeRequest({ pathname: "/v1/me" }))).toBe(
+      "http://localhost:8080/v1/me",
+    );
+  });
+
+  test("keeps the query and takes no host from the request", () => {
+    process.env.ATLAS_HTTP_URL = "http://atlas:8080";
+    const req = makeRequest({ pathname: "/v1//evil.example/x" }) as {
+      nextUrl: { search: string };
+      headers: Headers;
+    };
+    req.nextUrl.search = "?a=1&a=&b=%2F";
+    req.headers = new Headers({
+      host: "evil.example",
+      "x-forwarded-host": "evil.example",
+    });
+    expect(target(req)).toBe(
+      "http://atlas:8080/v1//evil.example/x?a=1&a=&b=%2F",
+    );
   });
 });

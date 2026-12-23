@@ -10,9 +10,8 @@
 //   - a WebSocket upgrade on the same rewrite (httpxy `ws: true`);
 //   - the /login server action (signInLocal's server-side fetch).
 //
-// Port 8080 is the build-time rewrite destination (next.config.ts
-// defaults ATLAS_HTTP_URL to http://localhost:8080), so CI runs this
-// before the real atlas starts. Exit 0 on pass, 1 on any failed
+// The build has no ATLAS_HTTP_URL; the server is given one at start, on a
+// port the fallback does not name. Exit 0 on pass, 1 on any failed
 // assertion.
 //
 // Usage (from web/): node scripts/check-forwarded-for.mjs
@@ -22,7 +21,9 @@ import http from "node:http";
 import { fileURLToPath } from "node:url";
 
 const WEB_DIR = fileURLToPath(new URL("..", import.meta.url));
-const ATLAS_PORT = 8080;
+// Not 8080, the fallback: reaching it shows the built web image reads
+// ATLAS_HTTP_URL at runtime (#2024).
+const ATLAS_PORT = 18999;
 const WEB_PORT = 13999;
 const WEB = `http://127.0.0.1:${WEB_PORT}`;
 
@@ -188,6 +189,14 @@ try {
   let web = await launch({ WEB_TRUSTED_PROXY_CIDRS: "" });
   if (!(await waitReady(web)))
     throw new Error(`web did not start:\n${web.log()}`);
+  // #2024: the forwarding target is internal; the response must not name it.
+  const forwardedResponse = await fetch(`${WEB}/v1/me`);
+  check(
+    "forwarded response withholds the atlas address",
+    forwardedResponse.headers.get("x-middleware-rewrite"),
+    null,
+  );
+
   check("rewrite, direct browser, forged XFF", await viaRewrite(forged), [
     "127.0.0.1",
   ]);

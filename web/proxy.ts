@@ -102,18 +102,53 @@ function applySecurityHeaders(res: NextResponse): NextResponse {
   return res;
 }
 
+// #2024: the paths web forwards to atlas. The target is read from
+// ATLAS_HTTP_URL on each request: `rewrites()` in next.config.ts is
+// evaluated at build time, which fixed `localhost:8080` into the image.
+//
+// `/v1/*` is a prefix; the rest are exact. `/oauth/token` (#3224) is the one
+// /oauth/* path atlas serves to a client that only knows the web address
+// (atlas-mcp exchanging an API key). None needs the session cookie here:
+// atlas authenticates each request itself.
+//
+// Request headers go through as received. web/peer-chain.cjs has already
+// replaced X-Forwarded-For with the client IP it resolved, and it keeps the
+// x-middleware-rewrite header, which names the target, off the response.
+//
+// The hardening headers below are not added to these responses: atlas sets
+// its own, and web never added to them.
+function forwardedToAtlas(pathname: string): boolean {
+  return (
+    pathname.startsWith("/v1/") ||
+    pathname === "/health" ||
+    pathname === "/metrics" ||
+    pathname === "/oauth/token"
+  );
+}
+
+// The fallback is for `next dev` and a native install on one host.
+const ATLAS_HTTP_URL_DEFAULT = "http://localhost:8080";
+
+// atlasTarget is where a forwarded request goes: the configured origin (and
+// any base path) with the request's path and query. Nothing about the host
+// comes from the request.
+function atlasTarget(pathname: string, search: string): URL {
+  const target = new URL(process.env.ATLAS_HTTP_URL || ATLAS_HTTP_URL_DEFAULT);
+  target.pathname = target.pathname.replace(/\/$/, "") + pathname;
+  target.search = search;
+  return target;
+}
+
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  if (forwardedToAtlas(pathname)) {
+    return NextResponse.rewrite(atlasTarget(pathname, request.nextUrl.search));
+  }
 
   if (
     pathname.startsWith("/login") ||
     pathname.startsWith("/_next") ||
-    pathname.startsWith("/v1/") ||
-    pathname === "/health" ||
-    pathname === "/metrics" ||
-    // #3224: atlas-mcp exchanges an API key here; it carries no cookie.
-    // next.config.ts forwards it, and atlas authenticates it.
-    pathname === "/oauth/token" ||
     pathname === "/api/version" ||
     pathname === "/api/install-state" ||
     // #3232: these answer 401 JSON themselves; a redirect would hand the
