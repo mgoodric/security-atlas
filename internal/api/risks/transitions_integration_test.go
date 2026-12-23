@@ -649,6 +649,9 @@ func TestTransition_MCPProposalProducesTheSameEvents(t *testing.T) {
 		"risk_id": id, "treatment": "accept", "acceptance_status": "proposed",
 		"justification": "Low exposure; vendor fix scheduled.", "accepted_until": future(90),
 	})
+	// Filed while the risk has no acceptance, so it is valid now and stale
+	// once confirmed below (#3228).
+	avoid := env.fileTreatmentProposal(t, map[string]any{"risk_id": id, "treatment": "avoid"})
 	env.confirm(t, propose, env.ownerJWT, http.StatusOK)
 
 	approve := env.fileTreatmentProposal(t, map[string]any{
@@ -667,7 +670,6 @@ func TestTransition_MCPProposalProducesTheSameEvents(t *testing.T) {
 	}
 
 	// A treatment change while the acceptance stands is refused, as on REST.
-	avoid := env.fileTreatmentProposal(t, map[string]any{"risk_id": id, "treatment": "avoid"})
 	env.confirm(t, avoid, env.apprJWT, http.StatusConflict)
 
 	rows := env.auditRows(t, id)

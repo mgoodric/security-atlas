@@ -62,7 +62,7 @@ func proposeAndConfirmBy(t *testing.T, store *writeproposals.Store, ctx context.
 		CreatedBy:      "key_" + uuid.NewString(),
 	})
 	if err != nil {
-		t.Fatalf("Create %s proposal: %v", tool, err)
+		return writeproposals.Proposal{}, err // #3228: refused when filed
 	}
 	return store.ConfirmAs(ctx, created.ID, by.CredentialID, by)
 }
@@ -241,7 +241,7 @@ func TestApplyCreateRisk_ProposedAcceptanceRecordsConfirmer(t *testing.T) {
 			CreatedBy:      "jwt:" + uuid.NewString(),
 		})
 		if err != nil {
-			t.Fatalf("Create %s proposal: %v", tool, err)
+			return writeproposals.Proposal{}, err // #3228: refused when filed
 		}
 		cred := "jwt:" + uuid.NewString()
 		return store.ConfirmAs(ctx, created.ID, cred, writeproposals.Confirmer{

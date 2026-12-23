@@ -380,6 +380,7 @@ var RouteSpecs = []RouteSpec{
 	{Method: "POST", Path: "/v1/mcp/write-proposals", Tag: "mcp", Tier: "bearer", Internal: false, Summary: "POST /v1/mcp/write-proposals"},
 	{Method: "POST", Path: "/v1/mcp/write-proposals/{id}/confirm", Tag: "mcp", Tier: "bearer", Internal: false, Summary: "POST /v1/mcp/write-proposals/{id}/confirm"},
 	{Method: "POST", Path: "/v1/mcp/write-proposals/{id}/reject", Tag: "mcp", Tier: "bearer", Internal: false, Summary: "POST /v1/mcp/write-proposals/{id}/reject"},
+	{Method: "POST", Path: "/v1/mcp/write-proposals/{id}/withdraw", Tag: "mcp", Tier: "bearer", Internal: false, Summary: "POST /v1/mcp/write-proposals/{id}/withdraw"},
 	{Method: "POST", Path: "/v1/metrics/{id}/inputs", Tag: "me", Tier: "bearer", Internal: false, Summary: "POST /v1/metrics/{id}/inputs"},
 	{Method: "POST", Path: "/v1/oscal/component-claims/{id}:accept", Tag: "oscal", Tier: "bearer", Internal: false, Summary: "POST /v1/oscal/component-claims/{id}:accept — operator credits a vendor claim"},
 	{Method: "POST", Path: "/v1/oscal/component-claims/{id}:needs-info", Tag: "oscal", Tier: "bearer", Internal: false, Summary: "POST /v1/oscal/component-claims/{id}:needs-info — operator parks a vendor claim"},

@@ -1,0 +1,259 @@
+//go:build integration
+
+// #3228: a proposal that could never be applied is refused when filed,
+// writing nothing; confirm never answers bad input with a 500; and a filer
+// can list and withdraw their own proposals.
+
+package mcpwriteproposals_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/mgoodric/security-atlas/internal/api"
+	"github.com/mgoodric/security-atlas/internal/api/liveroletest"
+	"github.com/mgoodric/security-atlas/internal/api/schemaregistry"
+	"github.com/mgoodric/security-atlas/internal/dbtest"
+	"github.com/mgoodric/security-atlas/internal/evidence/ingest"
+)
+
+type filing struct {
+	t                 *testing.T
+	admin             *pgxpool.Pool
+	srv               *api.Server
+	url, tenant       string
+	adminJWT          string
+	user              uuid.UUID
+	userJWT, otherJWT string
+	controlID, riskID uuid.UUID
+}
+
+func newFiling(t *testing.T) filing {
+	t.Helper()
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := dbtest.SeedTenant(t, admin, "me_audit_log", "evidence_audit_log", "evidence_records",
+		"controls", "mcp_write_proposals", "risk_audit_log", "risks", "org_risk_categories")
+	ctx := context.Background()
+	reg := schemaregistry.NewService(admin)
+	if _, _, err := reg.ImportPlatformSchemas(ctx, schemaregistry.PlatformSchemasFS()); err != nil {
+		t.Fatalf("ImportPlatformSchemas: %v", err)
+	}
+	srv := api.New(api.Config{RotationGrace: time.Hour, IngestService: ingest.New(app, reg)})
+	srv.AttachDB(app)
+	liveroletest.Attach(t, srv, app)
+	f := filing{t: t, admin: admin, srv: srv, tenant: tenant, user: uuid.New()}
+	f.adminJWT = liveroletest.Bearer(t, srv, tenant, "admin")
+	f.userJWT = liveroletest.PersonAs(t, srv, tenant, f.user, "grc_engineer")
+	f.otherJWT = liveroletest.Bearer(t, srv, tenant, "grc_engineer")
+	ts := httptest.NewServer(srv.HTTPHandlerForTests())
+	t.Cleanup(ts.Close)
+	f.url = ts.URL + "/v1/mcp/write-proposals"
+
+	f.controlID = uuid.New()
+	if _, err := admin.Exec(ctx, `
+		INSERT INTO controls (id, tenant_id, title, control_family, implementation_type, bundle_id)
+		VALUES ($1, $2, 'Target', 'GOV', 'manual_attested', $3)`,
+		f.controlID, tenant, "legacy_"+f.controlID.String()); err != nil {
+		t.Fatalf("seed control: %v", err)
+	}
+	f.riskID = seedLinkRisk(t, admin, tenant, "org")
+	return f
+}
+
+func (f filing) file(bearer, tool, input string) (int, string) {
+	f.t.Helper()
+	body := fmt.Sprintf(`{"tool_name":%q,"tool_input":%s,"ai_model_name":"m","ai_model_version":"v"}`, tool, input)
+	resp, raw := doJSON(f.t, http.MethodPost, f.url, bearer, body)
+	return resp.StatusCode, string(raw)
+}
+
+// program counts every row a filing could leave behind.
+func (f filing) program() string {
+	f.t.Helper()
+	var out []string
+	for _, table := range []string{"mcp_write_proposals", "risks", "risk_audit_log",
+		"org_risk_categories", "evidence_records", "evidence_audit_log"} {
+		var n int
+		if err := f.admin.QueryRow(context.Background(),
+			`SELECT count(*) FROM `+table+` WHERE tenant_id = $1`, f.tenant).Scan(&n); err != nil {
+			f.t.Fatalf("count %s: %v", table, err)
+		}
+		out = append(out, fmt.Sprintf("%s=%d", table, n))
+	}
+	return strings.Join(out, " ")
+}
+
+// badInputs is one or more refused inputs per write tool, and the field the
+// refusal must name.
+func (f filing) badInputs() []struct{ tool, input, field string } {
+	missing := uuid.NewString()
+	push := func(control, kind, extra string) string {
+		return fmt.Sprintf(`{"control_id":%q,"kind":%q,"result":"pass"%s}`, control, kind, extra)
+	}
+	ok := `,"payload":{"attestor":"a","statement":"s"}`
+	c, r := f.controlID.String(), f.riskID.String()
+	return []struct{ tool, input, field string }{
+		{"create_risk", `{"title":"t"}`, "category"},
+		{"create_risk", `{"category":"operational"}`, "title"},
+		{"create_risk", `{"title":5,"category":"operational"}`, "title"},
+		{"create_risk", `{"title":"t","category":"nope"}`, "category"},
+		{"create_risk", `{"title":"t","category":"operational","treatment":"nope"}`, "treatment"},
+		{"create_risk", `{"title":"t","category":"operational","methodology":"nope"}`, "methodology"},
+		{"create_risk", `{"title":"a\u0000b","category":"operational"}`, "tool_input"},
+		{"update_control_state", fmt.Sprintf(`{"control_id":%q,"state":"pass"}`, missing), "control_id"},
+		{"update_control_state", fmt.Sprintf(`{"control_id":%q,"state":"maybe"}`, c), "state"},
+		{"update_control_state", fmt.Sprintf(`{"control_id":%q}`, c), "state"},
+		{"push_evidence", push(missing, "manual.attestation.v1", ok), "control_id"},
+		{"push_evidence", push("x", "manual.attestation.v1", ok), "control_id"},
+		{"push_evidence", push(c, "no.such.kind.v1", ok), "kind"},
+		{"push_evidence", push(c, "manual.attestation.v1", `,"payload":{"attestor":"a"}`), "statement"},
+		{"push_evidence", push(c, "manual.attestation.v1", ok+`,"observed_at":"yesterday"`), "observed_at"},
+		{"update_risk_treatment", fmt.Sprintf(`{"risk_id":%q,"treatment":"avoid"}`, missing), "risk_id"},
+		{"update_risk_treatment", fmt.Sprintf(`{"risk_id":%q,"treatment":"mitigate"}`, r), "mitigate"},
+		{"update_risk_treatment", fmt.Sprintf(`{"risk_id":%q,"treatment":"accept","acceptance_status":"proposed","justification":"j"}`, r), "accepted_until"},
+		{"link_child_risks", fmt.Sprintf(`{"parent_risk_id":%q,"child_risk_ids":[%q]}`, missing, r), "parent_risk_id"},
+		{"link_child_risks", fmt.Sprintf(`{"parent_risk_id":%q,"child_risk_ids":[%q]}`, r, missing), "child_risk_ids"},
+		{"unlink_child_risk", fmt.Sprintf(`{"parent_risk_id":%q,"child_risk_id":%q}`, r, missing), "child_risk_id"},
+	}
+}
+
+func TestFiling3228_RefusesBadInputAndWritesNothing(t *testing.T) {
+	f := newFiling(t)
+	before := f.program()
+	for _, tc := range f.badInputs() {
+		status, body := f.file(f.userJWT, tc.tool, tc.input)
+		if status != http.StatusBadRequest || !strings.Contains(body, tc.field) {
+			t.Errorf("file %s %s: %d %s; want 400 naming %q", tc.tool, tc.input, status, body, tc.field)
+		}
+	}
+	if after := f.program(); after != before {
+		t.Fatalf("refused filings wrote rows:\n before %s\n after  %s", before, after)
+	}
+}
+
+// A valid filing of an evidence tool stores the proposal and nothing else.
+func TestFiling3228_ValidFilingWritesOnlyTheProposal(t *testing.T) {
+	f := newFiling(t)
+	before := f.program()
+	for tool, input := range map[string]string{
+		"push_evidence": fmt.Sprintf(`{"control_id":%q,"kind":"manual.attestation.v1","result":"pass","payload":{"attestor":"a","statement":"s"}}`, f.controlID),
+		"create_risk":   `{"title":"t","category":"operational"}`,
+	} {
+		if status, body := f.file(f.userJWT, tool, input); status != http.StatusCreated {
+			t.Fatalf("file %s: %d %s", tool, status, body)
+		}
+	}
+	want := strings.Replace(before, "mcp_write_proposals=0", "mcp_write_proposals=2", 1)
+	if after := f.program(); after != want {
+		t.Fatalf("after valid filings:\n got  %s\n want %s", after, want)
+	}
+}
+
+// Rows filed before the check (inserted directly) are never a 500 on
+// confirm, stay pending, and can be rejected.
+func TestFiling3228_ConfirmOfOldBadRowsIsNever500(t *testing.T) {
+	f := newFiling(t)
+	cases := f.badInputs()
+	cases = append(cases,
+		struct{ tool, input, field string }{"create_risk", `[1]`, ""},
+		struct{ tool, input, field string }{"push_evidence", `{}`, ""},
+	)
+	for _, tc := range cases {
+		if strings.Contains(tc.input, `\u0000`) {
+			continue // jsonb never stored it
+		}
+		id := seedProposal(t, f.admin, f.tenant, tc.tool, tc.input)
+		resp, raw := doJSON(t, http.MethodPost, f.url+"/"+id+"/confirm", f.adminJWT, "")
+		if resp.StatusCode < 400 || resp.StatusCode >= 500 {
+			t.Errorf("confirm %s %s: %d %s; want 4xx", tc.tool, tc.input, resp.StatusCode, raw)
+			continue
+		}
+		resp, raw = doJSON(t, http.MethodPost, f.url+"/"+id+"/reject", f.adminJWT, "")
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("reject %s: %d %s", tc.tool, resp.StatusCode, raw)
+		}
+	}
+}
+
+func TestFiling3228_CapListAndWithdrawFollowThePerson(t *testing.T) {
+	f := newFiling(t)
+	// A renewed token: same person, new jti.
+	renewed := liveroletest.Session(t, f.srv, f.tenant, f.user, "grc_engineer")
+	input := `{"title":"t","category":"operational"}`
+	var ids []string
+	for i, bearer := range []string{f.userJWT, f.userJWT, f.userJWT, renewed, renewed} {
+		status, body := f.file(bearer, "create_risk", input)
+		if status != http.StatusCreated {
+			t.Fatalf("file %d: %d %s", i, status, body)
+		}
+		var env struct {
+			Proposal struct{ ID string } `json:"proposal"`
+		}
+		_ = json.Unmarshal([]byte(body), &env)
+		ids = append(ids, env.Proposal.ID)
+	}
+	if status, body := f.file(renewed, "create_risk", input); status != http.StatusTooManyRequests || !strings.Contains(body, "withdraw_proposal") {
+		t.Fatalf("sixth: %d %s; want 429 saying how to free a place", status, body)
+	}
+	if status, body := f.file(f.otherJWT, "create_risk", `{"title":"theirs","category":"operational"}`); status != http.StatusCreated {
+		t.Fatalf("another person's filing: %d %s", status, body)
+	}
+
+	mine := func(bearer string) (int, string) {
+		resp, raw := doJSON(t, http.MethodGet, f.url+"?mine=true", bearer, "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("list mine: %d %s", resp.StatusCode, raw)
+		}
+		var env struct {
+			Count int `json:"count"`
+		}
+		_ = json.Unmarshal(raw, &env)
+		return env.Count, string(raw)
+	}
+	if n, body := mine(renewed); n != 5 || strings.Contains(body, "theirs") {
+		t.Fatalf("list mine = %d %s; want the person's 5", n, body)
+	}
+
+	withdraw := func(bearer, id string) (int, string) {
+		resp, raw := doJSON(t, http.MethodPost, f.url+"/"+id+"/withdraw", bearer, "")
+		return resp.StatusCode, string(raw)
+	}
+	for name, bearer := range map[string]string{"another grc_engineer": f.otherJWT, "an admin": f.adminJWT} {
+		if status, body := withdraw(bearer, ids[0]); status != http.StatusForbidden {
+			t.Fatalf("%s withdraws: %d %s; want 403", name, status, body)
+		}
+	}
+	status, body := withdraw(renewed, ids[0])
+	if status != http.StatusOK || !strings.Contains(body, `"state":"withdrawn"`) {
+		t.Fatalf("withdraw own: %d %s", status, body)
+	}
+	if status, body := withdraw(renewed, ids[0]); status != http.StatusConflict {
+		t.Fatalf("withdraw twice: %d %s; want 409", status, body)
+	}
+	if resp, raw := doJSON(t, http.MethodPost, f.url+"/"+ids[0]+"/confirm", f.adminJWT, ""); resp.StatusCode != http.StatusConflict {
+		t.Fatalf("confirm withdrawn: %d %s; want 409", resp.StatusCode, raw)
+	}
+
+	var actor, principal, proposalID string
+	if err := f.admin.QueryRow(context.Background(), `
+		SELECT user_id::text, actor_principal, after->>'proposal_id' FROM me_audit_log
+		WHERE tenant_id = $1 AND action = 'mcp_proposal_withdraw'`, f.tenant).Scan(&actor, &principal, &proposalID); err != nil {
+		t.Fatalf("read audit row (want exactly one): %v", err)
+	}
+	if actor != f.user.String() || principal != f.user.String() || proposalID != ids[0] {
+		t.Fatalf("audit row = %s %s %s; want %s twice and %s", actor, principal, proposalID, f.user, ids[0])
+	}
+	if status, body := f.file(renewed, "create_risk", input); status != http.StatusCreated {
+		t.Fatalf("file after withdrawing: %d %s", status, body)
+	}
+}

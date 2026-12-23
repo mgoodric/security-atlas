@@ -7,6 +7,7 @@
 //	GET    /v1/mcp/write-proposals/{id}         get one
 //	POST   /v1/mcp/write-proposals/{id}/confirm operator approves; applier runs
 //	POST   /v1/mcp/write-proposals/{id}/reject  operator rejects
+//	POST   /v1/mcp/write-proposals/{id}/withdraw filer withdraws their own
 //
 // AuthZ:
 //   - POST /v1/mcp/write-proposals — admin or grc_engineer, as OPA admits
@@ -18,7 +19,10 @@
 //     (AC-3 segregation gate). The proposer may confirm its own proposal:
 //     the AI is the proposer, the bearer's holder the confirmer
 //     (docs/audit-log/3031-grc-engineer-mcp-proposals-decisions.md D3).
+//   - withdraw — admin or grc_engineer (the roles that file), and only the
+//     person who filed it (#3228).
 //   - list / get — any authenticated bearer; RLS scopes to caller's tenant.
+//     list?mine=true returns only the caller's own.
 //
 // Wire shapes mirror the store layer 1:1; payload_json equivalents
 // (tool_input) ARE included in responses because they describe the
@@ -89,6 +93,7 @@ type proposalWire struct {
 	AppliedSubject *string         `json:"applied_subject,omitempty"`
 	RejectedAt     *time.Time      `json:"rejected_at,omitempty"`
 	RejectReason   *string         `json:"reject_reason,omitempty"`
+	WithdrawnAt    *time.Time      `json:"withdrawn_at,omitempty"`
 	CreatedBy      string          `json:"created_by"`
 	CreatedAt      time.Time       `json:"created_at"`
 	UpdatedAt      time.Time       `json:"updated_at"`
@@ -110,6 +115,7 @@ func proposalWireFrom(p writeproposals.Proposal) proposalWire {
 		AppliedSubject: p.AppliedSubject,
 		RejectedAt:     p.RejectedAt,
 		RejectReason:   p.RejectReason,
+		WithdrawnAt:    p.WithdrawnAt,
 		CreatedBy:      p.CreatedBy,
 		CreatedAt:      p.CreatedAt,
 		UpdatedAt:      p.UpdatedAt,
@@ -150,6 +156,7 @@ func (h *Handler) CreateProposal(w http.ResponseWriter, r *http.Request) {
 		AIModelName:    req.AIModelName,
 		AIModelVersion: req.AIModelVersion,
 		CreatedBy:      cred.ID,
+		Principal:      credstore.PrincipalOf(cred),
 	})
 	if err != nil {
 		h.writeCreateErr(w, r, err)
@@ -160,7 +167,7 @@ func (h *Handler) CreateProposal(w http.ResponseWriter, r *http.Request) {
 
 // ListProposals handles GET /v1/mcp/write-proposals.
 func (h *Handler) ListProposals(w http.ResponseWriter, r *http.Request) {
-	ctx, _, ok := h.tenantCredContext(r)
+	ctx, cred, ok := h.tenantCredContext(r)
 	if !ok {
 		httpresp.WriteError(w, http.StatusUnauthorized, "tenant context missing")
 		return
@@ -168,6 +175,10 @@ func (h *Handler) ListProposals(w http.ResponseWriter, r *http.Request) {
 	filter := writeproposals.ListFilter{
 		State:    strings.TrimSpace(r.URL.Query().Get("state")),
 		ToolName: strings.TrimSpace(r.URL.Query().Get("tool_name")),
+	}
+	if r.URL.Query().Get("mine") == "true" {
+		owner := ownerOf(cred)
+		filter.Owner = &owner
 	}
 	rows, err := h.store.List(ctx, filter)
 	if err != nil {
@@ -267,23 +278,67 @@ func (h *Handler) RejectProposal(w http.ResponseWriter, r *http.Request) {
 	httpresp.WriteJSON(w, http.StatusOK, map[string]any{"proposal": proposalWireFrom(rejected)})
 }
 
+// WithdrawProposal handles POST /v1/mcp/write-proposals/{id}/withdraw.
+func (h *Handler) WithdrawProposal(w http.ResponseWriter, r *http.Request) {
+	ctx, cred, ok := h.tenantCredContext(r)
+	if !ok {
+		httpresp.WriteError(w, http.StatusUnauthorized, "tenant context missing")
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpresp.WriteError(w, http.StatusBadRequest, "id must be a UUID")
+		return
+	}
+	withdrawn, err := h.store.Withdraw(ctx, id, ownerOf(cred))
+	if err != nil {
+		if errors.Is(err, writeproposals.ErrNotOwner) {
+			httpresp.WriteError(w, http.StatusForbidden, err.Error())
+			return
+		}
+		h.writeTransitionErr(w, r, err)
+		return
+	}
+	httpresp.WriteJSON(w, http.StatusOK, map[string]any{"proposal": proposalWireFrom(withdrawn)})
+}
+
 // ----- helpers -----
 
+func ownerOf(cred credstore.Credential) writeproposals.Owner {
+	o := writeproposals.Owner{CredentialID: cred.ID, Principal: credstore.PrincipalOf(cred)}
+	if u, ok := credstore.CallerUserID(cred); ok {
+		o.UserID = u
+	}
+	return o
+}
+
+// writeCreateErr answers a refused filing. A missing or invalid field is a
+// 400 naming it (#3228); any other applier refusal takes the status and
+// code confirm gives it.
 func (h *Handler) writeCreateErr(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, writeproposals.ErrPendingCapExceeded):
+		httpresp.WriteError(w, http.StatusTooManyRequests, "pending proposal cap exceeded: you already have the most proposals that may wait at once. "+
+			"Free a place by withdrawing one (MCP: list_my_proposals, then withdraw_proposal; API: POST /v1/mcp/write-proposals/{id}/withdraw), "+
+			"or ask a tenant admin to confirm or reject one.")
+		return
 	case errors.Is(err, writeproposals.ErrUnknownTool),
 		errors.Is(err, writeproposals.ErrInvalidInput):
 		httpresp.WriteError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, writeproposals.ErrPendingCapExceeded):
-		httpresp.WriteError(w, http.StatusTooManyRequests, "pending proposal cap exceeded; approve or reject existing proposals before filing more")
-	default:
-		// A create_risk score refusal (#2502) takes the status and code
-		// it takes on confirm, which are POST /v1/risks' statuses.
-		if status, code, ok := scoreErrStatus(err); ok {
-			httpresp.WriteJSON(w, status, transitionErrBody{Error: err.Error(), Code: code})
-			return
-		}
+		return
+	}
+	status, code, ok := applyErrStatus(err)
+	switch {
+	case !ok:
 		httperr.WriteInternal(w, r, "create proposal", err)
+	case status >= http.StatusInternalServerError:
+		// CWE-209: a 5xx body never carries the wrapped error.
+		httpresp.WriteJSON(w, status, transitionErrBody{Error: "evidence ingest unavailable", Code: code})
+	default:
+		if status == http.StatusUnprocessableEntity || status == http.StatusNotFound {
+			status = http.StatusBadRequest
+		}
+		httpresp.WriteJSON(w, status, transitionErrBody{Error: err.Error(), Code: code})
 	}
 }
 
