@@ -152,6 +152,49 @@ func (q *Queries) GetFrameworkRequirementByVersionAndCode(ctx context.Context, a
 	return i, err
 }
 
+const getFrameworkVersionWithFramework = `-- name: GetFrameworkVersionWithFramework :one
+SELECT fv.id, fv.version, fv.status, fv.tenant_id,
+       f.id AS framework_id, f.name AS framework_name, f.slug AS framework_slug, f.issuer
+FROM framework_versions fv
+JOIN frameworks f ON f.id = fv.framework_id
+WHERE fv.id = $1
+  AND (fv.tenant_id IS NULL OR fv.tenant_id = $2)
+`
+
+type GetFrameworkVersionWithFrameworkParams struct {
+	VersionID pgtype.UUID `json:"version_id"`
+	TenantID  pgtype.UUID `json:"tenant_id"`
+}
+
+type GetFrameworkVersionWithFrameworkRow struct {
+	ID            pgtype.UUID            `json:"id"`
+	Version       string                 `json:"version"`
+	Status        FrameworkVersionStatus `json:"status"`
+	TenantID      pgtype.UUID            `json:"tenant_id"`
+	FrameworkID   pgtype.UUID            `json:"framework_id"`
+	FrameworkName string                 `json:"framework_name"`
+	FrameworkSlug string                 `json:"framework_slug"`
+	Issuer        string                 `json:"issuer"`
+}
+
+// #3219: one version the caller may see, with its framework. RLS hides other
+// tenants' rows; the tenant predicate is the ADR 0026 second leg.
+func (q *Queries) GetFrameworkVersionWithFramework(ctx context.Context, arg GetFrameworkVersionWithFrameworkParams) (GetFrameworkVersionWithFrameworkRow, error) {
+	row := q.db.QueryRow(ctx, getFrameworkVersionWithFramework, arg.VersionID, arg.TenantID)
+	var i GetFrameworkVersionWithFrameworkRow
+	err := row.Scan(
+		&i.ID,
+		&i.Version,
+		&i.Status,
+		&i.TenantID,
+		&i.FrameworkID,
+		&i.FrameworkName,
+		&i.FrameworkSlug,
+		&i.Issuer,
+	)
+	return i, err
+}
+
 const getFwToScfEdge = `-- name: GetFwToScfEdge :one
 SELECT id, framework_requirement_id, scf_anchor_id, relationship_type, strength, source_attribution, rationale, created_at, updated_at, mapping_tier, crosswalk_source, retired_at FROM fw_to_scf_edges
 WHERE framework_requirement_id = $1 AND scf_anchor_id = $2
@@ -559,6 +602,61 @@ func (q *Queries) ListFwToScfEdgesForVersionForUpdate(ctx context.Context, frame
 			&i.SourceAttribution,
 			&i.MappingTier,
 			&i.CrosswalkSource,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listVersionRequirements = `-- name: ListVersionRequirements :many
+SELECT r.id, r.code, r.title, r.body,
+       EXISTS (
+           SELECT 1 FROM effective_fw_to_scf_edges e
+           WHERE e.framework_requirement_id = r.id
+             AND e.relationship_type <> 'no_relationship'
+             AND e.mapping_tier <> 'rejected'
+       ) AS mapped
+FROM framework_requirements r
+WHERE r.framework_version_id = $1
+  AND (r.tenant_id IS NULL OR r.tenant_id = $2)
+ORDER BY r.code
+`
+
+type ListVersionRequirementsParams struct {
+	VersionID pgtype.UUID `json:"version_id"`
+	TenantID  pgtype.UUID `json:"tenant_id"`
+}
+
+type ListVersionRequirementsRow struct {
+	ID     pgtype.UUID `json:"id"`
+	Code   string      `json:"code"`
+	Title  string      `json:"title"`
+	Body   string      `json:"body"`
+	Mapped bool        `json:"mapped"`
+}
+
+// #3219: a version's requirements, each marked mapped when an edge the caller
+// can see ties it to an SCF control.
+func (q *Queries) ListVersionRequirements(ctx context.Context, arg ListVersionRequirementsParams) ([]ListVersionRequirementsRow, error) {
+	rows, err := q.db.Query(ctx, listVersionRequirements, arg.VersionID, arg.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListVersionRequirementsRow
+	for rows.Next() {
+		var i ListVersionRequirementsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Code,
+			&i.Title,
+			&i.Body,
+			&i.Mapped,
 		); err != nil {
 			return nil, err
 		}

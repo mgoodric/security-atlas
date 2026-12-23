@@ -145,6 +145,7 @@ GET /v1/framework-scopes/{id}/applicability/diff
 GET /v1/frameworks
 GET /v1/frameworks/posture
 GET /v1/frameworks/scf/versions
+GET /v1/frameworks/versions/{id}/requirements
 GET /v1/incidents
 GET /v1/incidents/{id}
 GET /v1/install-state
@@ -354,6 +355,8 @@ POST /v1/framework-scopes
 POST /v1/framework-scopes/{id}/applicability/bulk
 POST /v1/framework-scopes/{id}/applicability/import
 POST /v1/framework-scopes/{id}/applicability:carry-over
+POST /v1/frameworks/imports
+POST /v1/frameworks/imports/preview
 POST /v1/incidents
 POST /v1/incidents/{id}/close
 POST /v1/install/mark-first-signin

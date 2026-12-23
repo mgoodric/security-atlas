@@ -6,10 +6,12 @@ import (
 	artifactsapi "github.com/mgoodric/security-atlas/internal/api/artifacts"
 	controlimportsapi "github.com/mgoodric/security-atlas/internal/api/controlimports"
 	controlsapi "github.com/mgoodric/security-atlas/internal/api/controls"
+	frameworkimportsapi "github.com/mgoodric/security-atlas/internal/api/frameworkimports"
 	"github.com/mgoodric/security-atlas/internal/api/schemaregistry"
 	"github.com/mgoodric/security-atlas/internal/control"
 	"github.com/mgoodric/security-atlas/internal/controlimport"
 	"github.com/mgoodric/security-atlas/internal/eval"
+	"github.com/mgoodric/security-atlas/internal/frameworkimport"
 	"github.com/mgoodric/security-atlas/internal/llm"
 	"github.com/mgoodric/security-atlas/internal/scope"
 )
@@ -91,6 +93,8 @@ func (s *Server) registerControls(root *chi.Mux) {
 	// #1784: download the approved rows' controls as control.yaml bundles.
 	controlimportsapi.New(stager).WithSettings(importStore).WithDecisions(importStore).
 		WithExport(importStore).RegisterRoutes(root)
+	// #3219: add the organisation's own framework from a CSV or XLSX.
+	frameworkimportsapi.New(frameworkimport.NewStore(s.dbPool)).RegisterRoutes(root)
 	// Slice 175: controls history export (lineage incl. superseded
 	// versions). Sibling endpoint to /v1/controls/export — same shape,
 	// 17-column projection (slice 137's 15 + superseded_by +

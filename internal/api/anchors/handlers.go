@@ -78,6 +78,7 @@ func (h *Handler) Routes() chi.Router {
 	r.Get("/v1/anchors/{id}", h.getAnchor)
 	r.Get("/v1/frameworks", h.listFrameworks)
 	r.Get("/v1/frameworks/scf/versions", h.listSCFVersions)
+	r.Get("/v1/frameworks/versions/{id}/requirements", h.versionRequirements)
 	// Slice 007: reverse traversal — given a framework_requirements row
 	// (by UUID or by `{slug}:{version}:{code}` form), list every SCF
 	// anchor it maps to with relationship_type + strength + source
@@ -430,11 +431,12 @@ func (h *Handler) listFrameworksWithVersions(w http.ResponseWriter, r *http.Requ
 
 func frameworkFromRow(f dbx.Framework) frameworkWire {
 	return frameworkWire{
-		ID:              uuidStr(f.ID),
-		Name:            f.Name,
-		Slug:            f.Slug,
-		Issuer:          f.Issuer,
-		LatestVersionID: uuidStr(f.LatestVersionID),
+		ID:                uuidStr(f.ID),
+		Name:              f.Name,
+		Slug:              f.Slug,
+		Issuer:            f.Issuer,
+		LatestVersionID:   uuidStr(f.LatestVersionID),
+		OrganisationOwned: f.TenantID.Valid,
 	}
 }
 
@@ -518,9 +520,86 @@ func (h *Handler) anchorsForRequirement(w http.ResponseWriter, r *http.Request) 
 
 // lookupRequirement resolves the {id} path segment to a framework_requirement
 // row, supporting all three forms documented on anchorsForRequirement.
+// requirementByID reads in a tenant transaction when one can be opened: an
+// organisation's own requirements (#3219) are invisible without it. The unit
+// servers built without a pool read the catalog directly.
+func (h *Handler) requirementByID(ctx context.Context, id pgtype.UUID) (dbx.FrameworkRequirement, error) {
+	if h.pool == nil {
+		return h.q.GetFrameworkRequirementByID(ctx, id)
+	}
+	var row dbx.FrameworkRequirement
+	err := h.inTenantTx(ctx, func(ctx context.Context, q *dbx.Queries, _ pgtype.UUID) error {
+		var err error
+		row, err = q.GetFrameworkRequirementByID(ctx, id)
+		return err
+	})
+	return row, err
+}
+
+// versionRequirements handles GET /v1/frameworks/versions/{id}/requirements
+// (#3219): one framework version and its requirements, for browsing. A version
+// of another tenant reads as not found.
+func (h *Handler) versionRequirements(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpresp.WriteError(w, http.StatusBadRequest, "invalid framework version id")
+		return
+	}
+	versionID := pgtype.UUID{Bytes: id, Valid: true}
+	var (
+		head dbx.GetFrameworkVersionWithFrameworkRow
+		rows []dbx.ListVersionRequirementsRow
+	)
+	err = h.inTenantTx(r.Context(), func(ctx context.Context, q *dbx.Queries, tenantID pgtype.UUID) error {
+		var err error
+		if head, err = q.GetFrameworkVersionWithFramework(ctx, dbx.GetFrameworkVersionWithFrameworkParams{
+			VersionID: versionID, TenantID: tenantID,
+		}); err != nil {
+			return err
+		}
+		rows, err = q.ListVersionRequirements(ctx, dbx.ListVersionRequirementsParams{
+			VersionID: versionID, TenantID: tenantID,
+		})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		httpresp.WriteError(w, http.StatusNotFound, "framework version not found")
+		return
+	}
+	if err != nil {
+		httperr.WriteInternal(w, r, "list version requirements", err)
+		return
+	}
+	reqs := make([]versionRequirementWire, 0, len(rows))
+	for _, row := range rows {
+		reqs = append(reqs, versionRequirementWire{
+			ID: uuidStr(row.ID), Code: row.Code, Title: row.Title, Body: row.Body, Mapped: row.Mapped,
+		})
+	}
+	httpresp.WriteJSON(w, http.StatusOK, map[string]any{
+		"framework": frameworkWire{
+			ID: uuidStr(head.FrameworkID), Name: head.FrameworkName, Slug: head.FrameworkSlug,
+			Issuer: head.Issuer, OrganisationOwned: head.TenantID.Valid,
+		},
+		"version": frameworkVersionWire{
+			ID: uuidStr(head.ID), Version: head.Version, Status: string(head.Status),
+		},
+		"requirements": reqs,
+	})
+}
+
+type versionRequirementWire struct {
+	ID    string `json:"id"`
+	Code  string `json:"code"`
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	// Mapped is false for a requirement no edge ties to an SCF control.
+	Mapped bool `json:"mapped"`
+}
+
 func (h *Handler) lookupRequirement(ctx context.Context, idOrCode string) (dbx.FrameworkRequirement, bool, error) {
 	if uid, err := uuid.Parse(idOrCode); err == nil {
-		row, err := h.q.GetFrameworkRequirementByID(ctx, pgtype.UUID{Bytes: uid, Valid: true})
+		row, err := h.requirementByID(ctx, pgtype.UUID{Bytes: uid, Valid: true})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return dbx.FrameworkRequirement{}, false, nil
 		}
@@ -596,6 +675,8 @@ type frameworkWire struct {
 	Slug            string `json:"slug"`
 	Issuer          string `json:"issuer"`
 	LatestVersionID string `json:"latest_version_id,omitempty"`
+	// OrganisationOwned marks a framework the caller's organisation added.
+	OrganisationOwned bool `json:"organisation_owned,omitempty"`
 	// Set only for `?include=versions` (#2086).
 	Versions []frameworkVersionWire `json:"versions,omitempty"`
 }

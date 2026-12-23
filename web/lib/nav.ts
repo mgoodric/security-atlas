@@ -78,6 +78,7 @@ export const NAV_GROUPS: readonly {
       "/vendors",
       "/personnel-security",
       "/questionnaires",
+      "/catalog/frameworks",
       "/catalog/scf",
       "/catalog/audited-under",
     ],

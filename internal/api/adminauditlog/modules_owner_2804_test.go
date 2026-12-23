@@ -38,6 +38,8 @@ var coreKinds = map[unifiedlog.Kind]string{
 	unifiedlog.KindMappingOverlay: "frameworks",
 	unifiedlog.KindPostureTarget:  "frameworks",
 	unifiedlog.KindControlImport:  "controls",
+	// #3219: an organisation's own framework added from a file.
+	unifiedlog.KindFrameworkImport: "frameworks",
 	// #3179: carry-forward moves a control's links; controls are core.
 	unifiedlog.KindControlCarryForward: "controls",
 }

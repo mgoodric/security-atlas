@@ -2517,6 +2517,23 @@ type Framework struct {
 	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 }
 
+type FrameworkImportAuditLog struct {
+	ID                 pgtype.UUID        `json:"id"`
+	TenantID           pgtype.UUID        `json:"tenant_id"`
+	FrameworkID        pgtype.UUID        `json:"framework_id"`
+	FrameworkVersionID pgtype.UUID        `json:"framework_version_id"`
+	FrameworkName      string             `json:"framework_name"`
+	Version            string             `json:"version"`
+	Action             string             `json:"action"`
+	Actor              string             `json:"actor"`
+	FileName           string             `json:"file_name"`
+	FileSha256         string             `json:"file_sha256"`
+	RequirementCount   int32              `json:"requirement_count"`
+	RejectedCount      int32              `json:"rejected_count"`
+	OccurredAt         pgtype.Timestamptz `json:"occurred_at"`
+	SubjectModule      string             `json:"subject_module"`
+}
+
 type FrameworkPostureTarget struct {
 	TenantID           pgtype.UUID        `json:"tenant_id"`
 	FrameworkVersionID pgtype.UUID        `json:"framework_version_id"`

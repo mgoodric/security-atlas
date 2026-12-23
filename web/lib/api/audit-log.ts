@@ -38,6 +38,7 @@ export const AUDIT_LOG_KINDS = [
   "module_access",
   "vendor",
   "control_carry_forward",
+  "framework_import",
 ] as const;
 
 export type AuditLogKind = (typeof AUDIT_LOG_KINDS)[number];

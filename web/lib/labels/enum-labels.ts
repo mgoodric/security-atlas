@@ -247,6 +247,7 @@ export const ENUM_LABELS = {
     taxonomy: "Taxonomy",
     mapping_overlay: "Mapping overlay",
     control_import: "Control import",
+    framework_import: "Framework import",
     risk: "Risk",
     posture_target: "Posture target",
     module_access: "Module access",
