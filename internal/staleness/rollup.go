@@ -127,10 +127,6 @@ func (s *Store) RollupTenant(ctx context.Context) (TenantReport, error) {
 		if r.ValidUntil.Valid {
 			validUntil = &r.ValidUntil.Time
 		}
-		var class string
-		if r.FreshnessClass != nil {
-			class = *r.FreshnessClass
-		}
 		band := Classify(Cell{ValidUntil: validUntil, IsStale: r.IsStale}, now, s.approachingWindow)
 		if band != BandStale {
 			notStale = append(notStale, alertKey(r.BundleID))
@@ -149,7 +145,7 @@ func (s *Store) RollupTenant(ctx context.Context) (TenantReport, error) {
 			hadEvidence: validUntil != nil || r.EarlierHadEvidence,
 			item: DigestItem{
 				ControlID:      controlID,
-				FreshnessClass: class,
+				FreshnessClass: r.FreshnessClass,
 				Band:           band.String(),
 			},
 		})

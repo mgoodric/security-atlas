@@ -71,15 +71,18 @@ WHERE tenant_id = $1
   AND dedup_key = ANY(sqlc.arg(dedup_keys)::text[]);
 
 -- name: ListStalenessControls :many
--- The rollup's freshness read: one row per ACTIVE control version that has a
--- read-model row. A superseded version's row is never refreshed again, so it
--- says nothing about the control today. earlier_had_evidence reports whether
--- any other version in the bundle had evidence: a new version starts with none.
-SELECT ef.control_id,
+-- The rollup's freshness read: one row per ACTIVE control version. A version
+-- with no read-model row (uploaded or imported since the last refresh) is
+-- stale (#3321). A superseded version's row is never refreshed again, so it
+-- says nothing about the control today. No rows at all until the tenant has a
+-- read-model row of any version: the read model is not populated yet.
+-- earlier_had_evidence reports whether any other version in the bundle had
+-- evidence: a new version starts with none.
+SELECT c.id AS control_id,
        c.bundle_id,
-       ef.freshness_class,
+       COALESCE(ef.freshness_class, c.freshness_class::text)::text AS freshness_class,
        ef.valid_until,
-       ef.is_stale,
+       COALESCE(ef.is_stale, TRUE)::boolean AS is_stale,
        EXISTS (
            SELECT 1
            FROM controls p
@@ -90,9 +93,10 @@ SELECT ef.control_id,
              AND p.id <> c.id
              AND pf.latest_observed_at IS NOT NULL
        ) AS earlier_had_evidence
-FROM evidence_freshness ef
-JOIN controls c
-  ON c.tenant_id = ef.tenant_id AND c.id = ef.control_id
-WHERE ef.tenant_id = $1
+FROM controls c
+LEFT JOIN evidence_freshness ef
+  ON ef.tenant_id = c.tenant_id AND ef.control_id = c.id
+WHERE c.tenant_id = $1
   AND c.superseded_by IS NULL
-ORDER BY ef.freshness_class NULLS LAST, ef.control_id;
+  AND EXISTS (SELECT 1 FROM evidence_freshness x WHERE x.tenant_id = $1)
+ORDER BY 3, c.id;

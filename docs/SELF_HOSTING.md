@@ -903,7 +903,10 @@ in-app notifications store and both delivered through any configured channel
 
 A control alerts again only after it has been fresh again; uploading a new
 version of it does not count. A new version that has no evidence yet still alerts
-if an earlier one had some. A control that never had evidence does not alert: it never went from fresh to stale, and a newly
+if an earlier one had some, and it counts as stale from the moment it is
+uploaded, before the next freshness refresh. One known limit: if a version is
+replaced before any refresh saw its evidence, the new version leads to a digest
+line, not an alert. A control that never had evidence does not alert: it never went from fresh to stale, and a newly
 imported catalog would otherwise raise one alert per control. It is counted in
 the digest. A person's first run (a new install or user, or the upgrade to this
 behaviour) sends no per-control alerts: the digest is the one summary of what is

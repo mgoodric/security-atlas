@@ -17,6 +17,7 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
 	"github.com/mgoodric/security-atlas/internal/dbtest"
+	"github.com/mgoodric/security-atlas/internal/freshness"
 	"github.com/mgoodric/security-atlas/internal/staleness"
 )
 
@@ -199,6 +200,91 @@ func TestFirstRun_WaitsForFreshnessReadModel(t *testing.T) {
 	r.want("first populated run", 0, 1)
 }
 
+// Controls exist but no refresh has ever run: still not a run.
+func TestFirstRun_WaitsForReadModelWhenControlsExist(t *testing.T) {
+	r := newRig(t)
+	ctrl := seedControl(t, r.admin, r.tenant, "weekly")
+	r.sweep()
+	r.want("never refreshed", 0, 0)
+	if rows := r.freshnessRows(); len(rows) != 0 {
+		t.Fatalf("freshness read = %d rows before any refresh, want 0", len(rows))
+	}
+	r.set(ctrl, stateStale)
+	r.sweep()
+	r.want("first populated run", 0, 1)
+}
+
+// #3321: between an upload and the next refresh the new version has no row.
+// It is still counted, alerted, and counted the same way by the dashboard read.
+func TestUploadWindow_NewVersionWithoutARowStaysListed(t *testing.T) {
+	r := newRig(t)
+	ctrl := r.control(stateFresh)
+	r.sweep()
+	r.want("fresh v1", 0, 0)
+
+	r.newVersion(ctrl) // no refresh from here on
+	rep := r.sweep()
+	r.want("uploaded, not refreshed", 1, 0)
+	if rep.StaleControls != 1 {
+		t.Errorf("StaleControls = %d, want 1", rep.StaleControls)
+	}
+
+	r.now = r.now.AddDate(0, 0, 7)
+	r.sweep()
+	r.want("digest in the window", 1, 1)
+	r.wantDigestStale(1)
+}
+
+// The dashboard panel the digest links to counts what the digest counts.
+func TestDigest_CountMatchesFreshnessRead(t *testing.T) {
+	r := newRig(t)
+	uploaded := r.control(stateStale) // superseded below, stale row left behind
+	r.control(stateStale)
+	r.control(stateFresh)
+	seedControl(t, r.admin, r.tenant, "weekly") // imported, not yet refreshed
+	r.newVersion(uploaded)
+
+	rep := r.sweep()
+	stale := 0
+	rows := r.freshnessRows()
+	for _, cf := range rows {
+		if cf.IsStale {
+			stale++
+		}
+		if cf.FreshnessClass != "weekly" {
+			t.Errorf("FreshnessClass = %q, want weekly", cf.FreshnessClass)
+		}
+	}
+	if len(rows) != 4 || stale != 3 || rep.StaleControls != 3 {
+		t.Fatalf("read = %d rows, %d stale, digest = %d stale; want 4, 3, 3", len(rows), stale, rep.StaleControls)
+	}
+	r.wantDigestStale(3)
+}
+
+func (r *rig) freshnessRows() []freshness.ControlFreshness {
+	r.t.Helper()
+	rows, err := freshness.NewStore(r.app).List(ctxFor(r.t, r.tenant))
+	if err != nil {
+		r.t.Fatalf("freshness List: %v", err)
+	}
+	return rows
+}
+
+// wantDigestStale checks stale_count on the newest digest.
+func (r *rig) wantDigestStale(want int) {
+	r.t.Helper()
+	got := -1
+	for _, n := range listNotifications(r.t, r.admin, r.tenant, r.user) {
+		if n.Payload["subtype"] == "digest" {
+			c, _ := n.Payload["stale_count"].(float64)
+			got = int(c)
+		}
+	}
+	if got != want {
+		r.t.Fatalf("digest stale_count = %d, want %d", got, want)
+	}
+}
+
 func TestDigest_OncePerWeekAtAnyStartTime(t *testing.T) {
 	r := newRig(t)
 	r.control(stateStale)
@@ -344,17 +430,23 @@ func TestAlert_OneEpisodeAcrossVersions(t *testing.T) {
 
 	for i := 0; i < 3; i++ {
 		ctrl = r.newVersion(ctrl)
-		r.sweep() // not refreshed yet: no row for the active version
+		r.sweep() // not refreshed yet: the active version has no row
 		r.set(ctrl, stateNeverHadEvidence)
 		r.sweep()
 	}
 	r.want("three uploads", 1, 0)
 
+	// The superseded versions keep their rows; only the active one counts.
+	r.now = r.now.AddDate(0, 0, 7)
+	r.sweep()
+	r.want("next digest", 1, 1)
+	r.wantDigestStale(1)
+
 	r.set(ctrl, stateFresh)
 	r.sweep()
 	r.set(ctrl, stateStale)
 	r.sweep()
-	r.want("fresh again, then stale", 2, 0)
+	r.want("fresh again, then stale", 2, 1)
 }
 
 func TestAlert_NewVersionOfNeverEvidencedControlStaysQuiet(t *testing.T) {

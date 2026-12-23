@@ -207,28 +207,49 @@ func (q *Queries) ListControlsWithLatestEvidence(ctx context.Context, arg ListCo
 }
 
 const listEvidenceFreshness = `-- name: ListEvidenceFreshness :many
-SELECT id, tenant_id, control_id, freshness_class, latest_observed_at, valid_until, is_stale, evidence_count, refreshed_at, created_at
-FROM evidence_freshness
-WHERE tenant_id = $1
-ORDER BY freshness_class NULLS LAST, control_id
+SELECT c.id AS control_id,
+       COALESCE(ef.freshness_class, c.freshness_class::text)::text AS freshness_class,
+       ef.latest_observed_at,
+       ef.valid_until,
+       COALESCE(ef.is_stale, TRUE)::boolean AS is_stale,
+       COALESCE(ef.evidence_count, 0)::int AS evidence_count,
+       ef.refreshed_at
+FROM controls c
+LEFT JOIN evidence_freshness ef
+  ON ef.tenant_id = c.tenant_id AND ef.control_id = c.id
+WHERE c.tenant_id = $1
+  AND c.superseded_by IS NULL
+  AND EXISTS (SELECT 1 FROM evidence_freshness x WHERE x.tenant_id = $1)
+ORDER BY 2, c.id
 `
 
-// AC-1 / AC-2 read: every freshness row for the tenant. The handler buckets
-// by freshness_class and counts is_stale in Go — a flat list keeps the query
-// single-purpose and lets the handler shape both the ?bucket=class
-// distribution and the per-class stale counts from one read.
-func (q *Queries) ListEvidenceFreshness(ctx context.Context, tenantID pgtype.UUID) ([]EvidenceFreshness, error) {
+type ListEvidenceFreshnessRow struct {
+	ControlID        pgtype.UUID        `json:"control_id"`
+	FreshnessClass   string             `json:"freshness_class"`
+	LatestObservedAt pgtype.Timestamptz `json:"latest_observed_at"`
+	ValidUntil       pgtype.Timestamptz `json:"valid_until"`
+	IsStale          bool               `json:"is_stale"`
+	EvidenceCount    int32              `json:"evidence_count"`
+	RefreshedAt      pgtype.Timestamptz `json:"refreshed_at"`
+}
+
+// AC-1 / AC-2 read: the freshness of every ACTIVE control version. The handler
+// buckets by freshness_class and counts is_stale in Go — a flat list keeps the
+// query single-purpose and lets the handler shape both the ?bucket=class
+// distribution and the per-class stale counts from one read. Same population
+// and rules as ListStalenessControls, so the dashboard and the digest agree
+// (#3321): superseded versions are left out, a version with no read-model row
+// is stale, and there are no rows until the read model has one.
+func (q *Queries) ListEvidenceFreshness(ctx context.Context, tenantID pgtype.UUID) ([]ListEvidenceFreshnessRow, error) {
 	rows, err := q.db.Query(ctx, listEvidenceFreshness, tenantID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []EvidenceFreshness
+	var items []ListEvidenceFreshnessRow
 	for rows.Next() {
-		var i EvidenceFreshness
+		var i ListEvidenceFreshnessRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
 			&i.ControlID,
 			&i.FreshnessClass,
 			&i.LatestObservedAt,
@@ -236,7 +257,6 @@ func (q *Queries) ListEvidenceFreshness(ctx context.Context, tenantID pgtype.UUI
 			&i.IsStale,
 			&i.EvidenceCount,
 			&i.RefreshedAt,
-			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
