@@ -15,17 +15,23 @@ case-sensitively, unlike the SCF code and bundle ID.
 | Pages that showed a UUID      | Resolve through `GET /v1/controls` in the browser                           | Auditors can read it. It lists active versions only, so a row pointing at a superseded version shows what it did before. |
 | Export column                 | `org_control_id`, appended last                                             | Positional consumers keep working.                                                                                       |
 
-## Not covered: scope cut to confirm
+## Review round 1
 
-Some of these arguably fall under "wherever risks, exceptions, audits and
-evidence name a control": the `control_id` columns of the exception,
-evidence, sample and walkthrough exports and the walkthrough PDF; the
-audited-under report; and the risk import preview, which lists linked
-control UUIDs. The audit workspace's "Add a control by id" box still takes
-only a UUID, and the evidence control filter is fed by SCF anchors, so a
-control with an own ID and no anchor cannot appear in it.
+- The risk import review, the approvals queue and evidence on a superseded
+  control version now name the control by its own ID. `GET /v1/evidence/{id}`
+  gained a `control` object, the shape the evidence list already returns.
+- The evidence control filter offers every control with an own ID, anchored or
+  not, sorted by the ID each label leads with.
+- The list response carries `has_org_control_ids`, so the ID column header
+  does not change between pages.
+- `detection_tier_actual` for the typecheck break: CI. Target: unit (run
+  `npm run typecheck`, which covers test files, not bare `tsc`).
 
-Outside that sentence and also unchanged: action plans, policy detail,
-dashboard drift and portfolio panels, checklist, activity log,
-notifications, board pack, approvals, remap and re-anchoring review pages,
-personnel checklists and MCP tool output.
+## Not covered: scope decided by the dispatcher
+
+The exception, evidence, sample and walkthrough exports, the walkthrough PDF,
+the audited-under report, the audit workspace's "Add a control by id" box,
+action plans, policy detail, dashboard drift and portfolio panels, checklist,
+activity log, notifications, board pack, remap and re-anchoring review pages,
+personnel checklists and MCP tool output still use the earlier names.
+Follow-up: #3344.
