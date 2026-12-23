@@ -367,7 +367,11 @@ func (h *Handler) writeTransitionErr(w http.ResponseWriter, r *http.Request, err
 				httpresp.WriteJSON(w, status, transitionErrBody{Error: "evidence ingest unavailable", Code: code})
 				return
 			}
-			httpresp.WriteJSON(w, status, transitionErrBody{Error: err.Error(), Code: code})
+			body := transitionErrBody{Error: err.Error(), Code: code}
+			if errors.Is(err, risk.ErrAcceptanceSelfApproval) {
+				body.Reason = httpresp.CodeSelfApproval
+			}
+			httpresp.WriteJSON(w, status, body)
 			return
 		}
 		httperr.WriteInternal(w, r, "transition", err)
@@ -375,10 +379,13 @@ func (h *Handler) writeTransitionErr(w http.ResponseWriter, r *http.Request, err
 }
 
 // transitionErrBody is the error shape for a confirm refused by the
-// applier. Code is stable; clients route on it, not on Error.
+// applier. Code is stable; clients route on it, not on Error. Reason narrows
+// a Code that covers several refusals: "self_approval" on an
+// "approval_refused" because the approver is the proposer (#3261).
 type transitionErrBody struct {
-	Error string `json:"error"`
-	Code  string `json:"code"`
+	Error  string `json:"error"`
+	Code   string `json:"code"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // applyErrStatus maps an applier refusal on confirm to a status and a
