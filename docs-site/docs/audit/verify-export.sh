@@ -141,7 +141,9 @@ cosign verify-blob --key "$key" --signature "$work/signature" \
   # sigstore v1.10.5, which cosign v3.0.6 uses: ECDSA (ASN.1 and IEEE P1363),
   # RSA and ed25519 keys, then Azure and Vault keys. A GCP key pinned to a
   # version puts its own words in front. An unreachable KMS, a bad key path or
-  # an unsupported cosign says nothing about the bundle.
+  # an unsupported cosign says nothing about the bundle. Neither does an answer
+  # that could also come from the service or the key, so some malformed
+  # signatures sent to a KMS end there too (Azure's "parsing signature").
   while IFS= read -r line; do
     answer=${line#"Error: "}
     [ "$answer" != "$line" ] || continue
