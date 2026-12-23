@@ -142,6 +142,10 @@ keeps it on upgrade. A tool that renders without reading the cluster (Argo CD,
 `helm template`) would generate a new one each time, and existing API keys
 would stop working: set the value, or use `secrets.existingSecret`.
 
+`helm uninstall` removes the chart's Secret but not your database. Reinstalling
+against the same database generates a new key and existing API keys stop
+working, so save the key first, or set it yourself.
+
 A failed install or upgrade leaves the migration Job's Secret, which holds the
 `atlas_migrate` connection string, and `helm uninstall` does not remove it:
 
