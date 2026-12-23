@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -33,6 +34,50 @@ func TestArtifactNameRoundTrip(t *testing.T) {
 	}
 	if !got.Equal(at) {
 		t.Fatalf("round-trip time = %v, want %v", got, at)
+	}
+}
+
+// Two backups in one second get different names, and both those and the
+// unsuffixed names written before #3303 parse to the same time.
+func TestUniqueArtifactName(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 6, 7, 3, 4, 5, 0, time.UTC)
+	a, b := uniqueArtifactName(at), uniqueArtifactName(at)
+	if a == b {
+		t.Fatalf("same name twice: %s", a)
+	}
+	for _, name := range []string{a, b, ArtifactName(at)} {
+		if got, ok := parseArtifactTime(name); !ok || !got.Equal(at) {
+			t.Errorf("parseArtifactTime(%q) = %v %v", name, got, ok)
+		}
+		if err := validateName(name); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// Names from before and after #3303 rotate as one set, by their timestamps.
+func TestSelectForDeletionMixesOldAndNewNames(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 6, 7, 2, 0, 0, 0, time.UTC)
+	day := func(i int) time.Time { return base.AddDate(0, 0, -i) }
+	names := []string{
+		uniqueArtifactName(day(0)),
+		ArtifactName(day(1)),
+		uniqueArtifactName(day(2)),
+		ArtifactName(day(3)),
+		// Older than the day's newest, one of each kind.
+		ArtifactName(day(0).Add(-time.Hour)),
+		uniqueArtifactName(day(1).Add(-time.Hour)),
+	}
+	objs := make([]BackupObject, len(names))
+	for i, n := range names {
+		objs[i] = BackupObject{Name: n}
+	}
+	got := SelectForDeletion(objs, 2, 0)
+	want := slices.Sorted(slices.Values(names[2:]))
+	if !slices.Equal(got, want) {
+		t.Fatalf("deleted %v, want %v", got, want)
 	}
 }
 
@@ -141,7 +186,7 @@ func TestConfigFromLookupDefaults(t *testing.T) {
 	if cfg.Dir != DefaultDir {
 		t.Errorf("Dir default = %q, want %q", cfg.Dir, DefaultDir)
 	}
-	if cfg.Interval != DefaultInterval || cfg.VerifyInterval != DefaultVerifyInterval {
+	if cfg.Interval != DefaultInterval || cfg.VerifyInterval != DefaultVerifyInterval || cfg.MaxDuration != DefaultMaxDuration {
 		t.Errorf("interval defaults wrong: %v / %v", cfg.Interval, cfg.VerifyInterval)
 	}
 	if cfg.KeepDaily != DefaultKeepDaily || cfg.KeepWeekly != DefaultKeepWeekly {
@@ -162,6 +207,7 @@ func TestConfigFromLookupOverrides(t *testing.T) {
 		envBackupInterval:    "6h",
 		envVerifyInterval:    "12h",
 		envKeepDaily:         "14",
+		envMaxDuration:       "3h",
 		envKeepWeekly:        "8",
 		envVerifyMaintenance: "template1",
 	}
@@ -186,6 +232,7 @@ func TestConfigRejectsInvalid(t *testing.T) {
 		envTargetKind:     "ftp",       // invalid -> keep default
 		envBackupInterval: "not-a-dur", // invalid -> keep default
 		envKeepDaily:      "-3",        // negative -> keep default
+		envMaxDuration:    "7200",      // no unit -> keep default
 	}
 	cfg := configFromLookup(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
 	if cfg.TargetKind != "local" {
@@ -193,6 +240,9 @@ func TestConfigRejectsInvalid(t *testing.T) {
 	}
 	if cfg.Interval != DefaultInterval {
 		t.Errorf("invalid interval should fall back to default, got %v", cfg.Interval)
+	}
+	if cfg.MaxDuration != DefaultMaxDuration {
+		t.Errorf("a duration with no unit should fall back to default, got %v", cfg.MaxDuration)
 	}
 	if cfg.KeepDaily != DefaultKeepDaily {
 		t.Errorf("negative keepDaily should fall back to default, got %d", cfg.KeepDaily)

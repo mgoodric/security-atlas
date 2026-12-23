@@ -1008,7 +1008,7 @@ func (h *Handler) PDF(w http.ResponseWriter, r *http.Request) {
 	}
 	// No deadline here: policypdf.Render applies the shared limiter's
 	// (ATLAS_PDF_RENDER_TIMEOUT), and a shorter one would cap it.
-	pdfBytes, err := h.renderPDF(r.Context(), doc)
+	pdfBytes, err := h.renderPDF(pdfrender.WithExport(r.Context(), "policy", r.URL.Path), doc)
 	if err != nil {
 		writePDFRenderErr(w, r, err)
 		return
