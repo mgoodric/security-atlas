@@ -461,6 +461,18 @@ func TestVerifyExportScript_CouldNotCheck(t *testing.T) {
 		}},
 	}
 	signed := signedKMSBundle(1)
+	// A good bundle whose OK line cannot be written: stdout is closed.
+	t.Run("OK line not written", func(t *testing.T) {
+		r := newScriptRun(t, signed)
+		r.args = append([]string{"-c", `exec bash "$@" >&-`, "bash"}, r.args...)
+		out, err := r.run()
+		if code := exitCode(err); code != 2 {
+			t.Errorf("exit status %d, want 2:\n%s", code, out)
+		}
+		if !strings.HasSuffix(out, uncheckedLine+"\n") {
+			t.Errorf("want the could-not-check line:\n%s", out)
+		}
+	})
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			r := newScriptRun(t, signed)

@@ -266,6 +266,11 @@ func writeExportError(w http.ResponseWriter, r *http.Request, err error) {
 			"code":  CodePeriodNotFound,
 		})
 	case errors.Is(err, oscal.ErrBridgeUnavailable):
+		// The bridge error does not wrap its cause, so ask the request: a
+		// client that left is not a bridge failure.
+		if httperr.ClientGone(w, r, r.Context().Err()) {
+			return
+		}
 		httperr.LogCause(r, http.StatusBadGateway, "oscal export", err)
 		httpresp.WriteError(w, http.StatusBadGateway, "oscal-bridge service unavailable")
 	case errors.Is(err, oscal.ErrRoundTripFailed):

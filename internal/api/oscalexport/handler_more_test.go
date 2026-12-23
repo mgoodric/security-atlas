@@ -452,3 +452,30 @@ func TestExport_BridgeAndSigningFailuresAreLogged(t *testing.T) {
 		})
 	}
 }
+
+// #3317: a client that leaves during a bridge call is a 499 with no log line,
+// though the bridge error does not wrap the cancellation. Not parallel: the
+// default logger is process-wide.
+func TestWriteExportError_ClientGoneDuringBridgeCallIsNotLogged(t *testing.T) {
+	var logged bytes.Buffer
+	prev, out, flags := slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() {
+		slog.SetDefault(prev)
+		log.SetOutput(out)
+		log.SetFlags(flags)
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	w := httptest.NewRecorder()
+	writeExportError(w, httptest.NewRequestWithContext(ctx, http.MethodPost, "/", nil),
+		fmt.Errorf("%w: %v", oscal.ErrBridgeUnavailable, context.Canceled))
+
+	if w.Code != httperr.StatusClientClosedRequest {
+		t.Errorf("status = %d, want %d", w.Code, httperr.StatusClientClosedRequest)
+	}
+	if logged.Len() != 0 {
+		t.Errorf("logged:\n%s", logged.String())
+	}
+}

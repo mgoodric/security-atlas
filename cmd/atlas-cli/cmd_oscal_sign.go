@@ -193,7 +193,7 @@ func newOscalSignSubCmd() *cobra.Command {
 			}
 			b, err := oscal.ReadBundle(dir)
 			if err != nil {
-				return err
+				return escapedError{err} // it can quote a member name
 			}
 
 			ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
@@ -306,7 +306,8 @@ func newOscalConfigCheckCmd() *cobra.Command {
 		Long: `Reports which signing mode the current environment resolves to and
 whether its prerequisites are met. For cosign-kms it checks that the cosign
 binary is present and (with --probe) that the configured KMS key is usable
-for signing right now.`,
+for signing right now. For cosign-keyless it checks that the binary is
+present and reports whether the identity token is set.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := oscal.ResolveSigningConfig(os.LookupEnv)

@@ -201,6 +201,11 @@ func TestOscalCLI_VerifyEscapesBundleText(t *testing.T) {
 		if !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("the cause was lost: %v", err)
 		}
+		_, err = runOscalSignCmd(t, "sign", dir)
+		if err == nil {
+			t.Fatal("sign accepted a member that is not there")
+		}
+		noRawBytes(t, err.Error())
 	})
 
 	t.Run("cosign's message in a verify error", func(t *testing.T) {

@@ -20,10 +20,10 @@ export LC_ALL=C
 result=unchecked
 work=
 finish() {
-  status=$?
-  [ -z "$work" ] || rm -rf "$work"
+  # A failed clean-up must not turn into a status of its own.
+  [ -z "$work" ] || rm -rf "$work" || true
   case $result in
-    ok) exit "$status" ;;
+    ok) exit 0 ;;
     bad)
       echo "STOP, do not trust this bundle" >&2
       exit 1
@@ -137,7 +137,8 @@ cosign verify-blob --key "$key" --signature "$work/signature" \
   cannot "cosign could not check the signature; its message is above"
 }
 
-result=ok
 # The freeze values are printed as signed: another reader of a manifest with a
 # repeated key may show different ones.
 echo "OK: assessment-plan.json, assessment-results.json, poam.json and ssp.json, with $frozen, are signed by $key"
+# Only now: an OK line that could not be written is no verdict.
+result=ok
