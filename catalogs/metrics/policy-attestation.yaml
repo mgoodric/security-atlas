@@ -10,26 +10,25 @@ metrics:
     name: Policy attestation rate
     description: |
       Fraction of required policy-version acknowledgments completed
-      by the assigned staff within the current attestation window
-      (typically annually + on-change).
+      by active users holding a role the policy names, within the last
+      365 days.
     unit: percent
     cadence: monthly
     compute_strategy: computed
     compute_evaluator: policy_attestation_rate
     source_slices: ["023"]
     notes: |
-      Denominator is "required acknowledgments outstanding now";
-      numerator is "completed acknowledgments for the same policy
-      version". A new policy version resets the denominator without
-      losing prior-version evidence.
+      Summed over published policy versions, by the policies list's own
+      rule: each required person counts once per version. A new version
+      starts again without losing prior-version evidence.
 
   - id: training_completion_rate
     level: board
     category: people
     name: Security training completion rate
     description: |
-      Fraction of assigned security-awareness trainings completed by
-      the rostered people in the current tenant.
+      Fraction of assigned security-awareness trainings completed, over
+      the people still active on the roster.
     unit: percent
     cadence: quarterly
     compute_strategy: computed

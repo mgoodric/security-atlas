@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -211,6 +212,10 @@ func (s *Store) RotateWithGrace(ctx context.Context, tenantID string, predecesso
 		if err := allow(credentialFromRow(pred)); err != nil {
 			return credstore.Credential{}, "", time.Time{}, err
 		}
+	}
+	// #3336: after allow, so the caller's own refusal wins.
+	if slices.Contains(pred.AllowedKinds, credstore.KindCalendarRead) {
+		return credstore.Credential{}, "", time.Time{}, ErrCalendarTokenNotRotatable
 	}
 
 	in := IssueInput{

@@ -585,3 +585,51 @@ func TestKeyCallerMintBound2656(t *testing.T) {
 		t.Errorf("revoke an unbounded key: want 204, got %d: %s", w.Code, w.Body.String())
 	}
 }
+
+// The calendar feed reads only the credstore's memory, which a rotate through
+// api_keys does not reach, so HTTP refuses it with the gRPC message (#3336).
+func TestRotateRefusesCalendarToken(t *testing.T) {
+	tenantID := uuid.New()
+	_, store, handler := newHandler(t, tenantID)
+	defer cleanupTenant(tenantID)
+	ctx, err := tenancy.WithTenant(context.Background(), tenantID.String())
+	if err != nil {
+		t.Fatalf("tenant ctx: %v", err)
+	}
+
+	do := func(id, verb string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/admin/credentials/"+id+"/"+verb, nil))
+		return w
+	}
+	for _, kinds := range [][]string{
+		{credstore.KindCalendarRead},
+		{credstore.KindCalendarRead, "sast.scan_result.v1"},
+	} {
+		c, _, err := store.Issue(ctx, tenantID.String(), apikeystore.IssueInput{AllowedKinds: kinds}, apikeystore.Actor{})
+		if err != nil {
+			t.Fatalf("issue: %v", err)
+		}
+		w := do(c.ID, "rotate")
+		var body struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &body)
+		const want = "a calendar feed token cannot be rotated; revoke it and subscribe to the calendar again"
+		if w.Code != http.StatusForbidden || body.Error != want {
+			t.Fatalf("rotate kinds %v = %d %s; want 403 %q", kinds, w.Code, w.Body.String(), want)
+		}
+		var changed int
+		if err := adminPool.QueryRow(context.Background(),
+			`SELECT count(*) FROM api_keys WHERE tenant_id = $1 AND (rotated_from IS NOT NULL OR retires_at IS NOT NULL)`,
+			tenantID).Scan(&changed); err != nil {
+			t.Fatalf("read api_keys: %v", err)
+		}
+		if changed != 0 {
+			t.Errorf("refused rotate of kinds %v changed %d rows", kinds, changed)
+		}
+		if w := do(c.ID, "revoke"); w.Code != http.StatusNoContent {
+			t.Errorf("revoke a calendar token: want 204, got %d: %s", w.Code, w.Body.String())
+		}
+	}
+}

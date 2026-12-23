@@ -19,6 +19,7 @@ the key it generates on a PVC; several need the operator's Secret.
 {{- end }}
 {{- end }}
 {{- $keyPVC := and (not $key.existingSecret) $key.persistence.enabled -}}
+{{- $backupClaim := .Values.atlas.backup.existingClaim -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -27,8 +28,8 @@ metadata:
     {{- include "security-atlas.componentLabels" (dict "context" . "component" "atlas") | nindent 4 }}
 spec:
   replicas: {{ .Values.atlas.replicaCount }}
-  {{- if $keyPVC }}
-  # The key PVC is ReadWriteOnce: a new pod on another node could not attach it
+  {{- if or $keyPVC $backupClaim }}
+  # A ReadWriteOnce PVC (signing key, backups): a new pod on another node could not attach it
   # while the old pod holds it, so the old pod stops first. maxSurge 0 does
   # that without changing the strategy type, which an upgrade cannot patch.
   strategy:
@@ -65,7 +66,7 @@ spec:
       0440, root-owned, #2609) and writes the key PVC through this fsGroup.
       */}}
       securityContext:
-        {{- if or .Values.oidc.secretKey.existingSecret $key.existingSecret $keyPVC }}
+        {{- if or .Values.oidc.secretKey.existingSecret $key.existingSecret $keyPVC $backupClaim }}
         {{- include "security-atlas.fsGroupContext" (dict "context" . "gid" 65532 "user" .Values.atlas.securityContext) | nindent 8 }}
         {{- else }}
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
@@ -159,6 +160,10 @@ spec:
               value: /var/lib/atlas-keys/keys
               {{- end }}
             {{- end }}
+            {{- if and $backupClaim (not (has "ATLAS_BACKUP_DIR" $extraEnvNames)) }}
+            - name: ATLAS_BACKUP_DIR
+              value: /var/lib/atlas/backups
+            {{- end }}
             {{- if $setAppURL }}
             - name: DATABASE_URL_APP
               valueFrom:
@@ -193,6 +198,10 @@ spec:
               mountPath: /etc/security-atlas/oidc
               readOnly: true
           {{- end }}
+          {{- if $backupClaim }}
+            - name: backups
+              mountPath: /var/lib/atlas/backups
+          {{- end }}
           # The atlas server exposes /health on the HTTP port (slice 037).
           livenessProbe:
             httpGet:
@@ -221,6 +230,11 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+      {{- if $backupClaim }}
+        - name: backups
+          persistentVolumeClaim:
+            claimName: {{ $backupClaim }}
+      {{- end }}
       {{- if .Values.oidc.secretKey.existingSecret }}
         - name: oidc-secret-key
           secret:

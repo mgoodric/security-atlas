@@ -331,4 +331,31 @@ b="$url"
 expect "pod A's token on pod B" "$(api_status "$b" "$(sign_in "$a")")" 200
 expect "pod B's token on pod A" "$(api_status "$a" "$(sign_in "$b")")" 200
 
+step "a backup on a volume is taken and restore-checked as atlas_migrate"
+expect "atlas_migrate is not a superuser" \
+  "$(sql "SELECT count(*) FROM pg_roles WHERE rolname = 'atlas_migrate' AND NOT rolsuper")" 1
+kubectl -n "$ns" apply -f - <<'YAML'
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: atlas-backups}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}
+YAML
+helm upgrade "$release" "$chart" -n "$ns" --wait --timeout 10m --set image.tag=kind-next \
+  --set atlas.backup.existingClaim=atlas-backups \
+  --set 'atlas.extraEnv[0].name=ATLAS_BACKUP_ENABLED' \
+  --set-string 'atlas.extraEnv[0].value=true'
+rollouts >/dev/null
+verify=""
+for _ in $(seq 1 90); do
+  verify="$(sql "SELECT outcome || ': ' || coalesce(detail, '') FROM backup_runs WHERE kind = 'verify' AND outcome <> 'running' ORDER BY started_at DESC LIMIT 1")"
+  [ -n "$verify" ] && break
+  sleep 2
+done
+expect "restore check" "${verify%%:*}" succeeded
+expect "backup artifacts on the volume" \
+  "$(docker exec "$cluster-control-plane" sh -c \
+    'find /var/local-path-provisioner -path "*atlas-backups*" -name "*.sql" | wc -l' | tr -d ' ')" 1
+
 step "passed"

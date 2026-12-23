@@ -258,14 +258,14 @@ func (h *Handler) ListEvents(w http.ResponseWriter, r *http.Request) {
 // Mints a per-user opaque token, stores it hashed in api_keys via
 // credstore.Issue, scope-restricted to AllowedKinds=[calendarScopeKind].
 // Returns the public URL ONCE. The credential's UserID is propagated
-// from the calling cookie session so a future "rotate calendar URL"
-// action can find and revoke the existing token.
+// from the calling cookie session, so the feed is the subscriber's. A
+// calendar token is not rotated (#3336): revoke it and subscribe again.
 //
 // Idempotency: deliberately NOT idempotent — every POST mints a new
 // token. The v1 contract is "the operator gets a fresh URL each time
 // they click subscribe." If a user clicks twice and pastes the older
 // URL into a calendar client, that older token still works until its
-// TTL or until the user invokes a future "rotate" action. This trades
+// TTL or until it is revoked. This trades
 // a small UX wart for a much simpler implementation; the slice's P0
 // anti-criteria do not forbid it.
 func (h *Handler) Subscribe(w http.ResponseWriter, r *http.Request) {

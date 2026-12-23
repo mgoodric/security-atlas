@@ -341,10 +341,11 @@ func (t *S3Target) putMarker(ctx context.Context, key, id string, ifNoneMatch *s
 // conditional on there being none, which needs no permission to list and cannot
 // replace one. A store without conditional writes has to show by listing that
 // there is none. The marker is then read back, and that is the identifier: a
-// write whose answer was lost and was retried is refused by its own marker, and
-// an identity that cannot read the marker must fail here, not write a new one
-// every run on a store that ignores the condition. readErr is returned when
-// there is no marker to read.
+// write whose answer was lost and was retried is refused by its own marker. An
+// identity that cannot read the marker fails here. On a store that ignores the
+// condition it has by then replaced the marker, and does so on every run; the
+// failure is what raises the alert. readErr is returned when there is no marker
+// to read.
 func (t *S3Target) createMarker(ctx context.Context, key string, readErr error) (string, error) {
 	id := uuid.NewString()
 	err := t.putMarker(ctx, key, id, aws.String("*"))

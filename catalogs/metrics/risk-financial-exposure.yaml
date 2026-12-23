@@ -1,9 +1,10 @@
 # Board metric: Open risk financial exposure
 #
-# Sum of Annualized Loss Expectancy (ALE) for risks not under an approved
-# acceptance (treatment <> 'accept' OR acceptance_status IS DISTINCT FROM
-# 'approved'; #1746). A proposed acceptance still counts as open. Canvas §7.5 calls out dollar-banded ALE as the board-trusted
-# format. Reads slice 019's risk register.
+# Sum of residual severity scores (0..25 each) over open risks not under an
+# approved acceptance (treatment <> 'accept' OR acceptance_status IS DISTINCT
+# FROM 'approved'; #1746). A proposed acceptance still counts as open. A v1
+# proxy for the dollar-banded ALE of canvas §7.5. Reads slice 019's risk
+# register.
 
 metrics:
   - id: open_risk_financial_exposure
@@ -11,18 +12,17 @@ metrics:
     category: risk
     name: Open risk financial exposure
     description: |
-      Total annualized loss expectancy (ALE) of risks that are not
-      accepted, or whose acceptance is not yet approved. The board-pack
-      dollar figure for "what is our open risk worth?".
+      Sum of the residual severity scores (0 to 25 each) of open risks that
+      are not accepted, or whose acceptance is not yet approved. A score, not
+      a dollar amount: FAIR risks are left out.
     unit: dollars_ale
     cadence: weekly
     compute_strategy: computed
     compute_evaluator: open_risk_financial_exposure
     source_slices: ["019"]
     notes: |
-      ALE assumes the risk's annualized_loss field is set; risks with
-      a null ALE are excluded from the sum and counted separately as a
-      data-quality signal in the risk_treatment_progress child.
+      v1 proxy for annualized loss expectancy. Aggregated parent risks with
+      open children are left out, so a child is not counted twice.
 
   - id: risk_treatment_progress
     level: program
