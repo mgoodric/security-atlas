@@ -6,7 +6,7 @@ over the in-cluster Service; the browser uses NEXT_PUBLIC_API_BASE_URL
 */}}
 {{- $fullname := include "security-atlas.fullname" . -}}
 {{- $imageTag := .Values.web.image.tag | default .Values.image.tag | default .Chart.AppVersion -}}
-{{- $imageRepo := .Values.web.image.repository | default (printf "%s/web" .Values.image.repository) -}}
+{{- $imageRepo := .Values.web.image.repository | default (printf "%s-web" .Values.image.repository) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -36,6 +36,10 @@ spec:
         - name: web
           image: "{{ .Values.image.registry }}/{{ $imageRepo }}:{{ $imageTag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.web.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - name: http
               containerPort: 3000
@@ -44,6 +48,10 @@ spec:
               value: production
             - name: PORT
               value: "3000"
+            # Without it the server binds only the pod's hostname, and
+            # `kubectl port-forward`, which dials localhost, is refused (#3295).
+            - name: HOSTNAME
+              value: "::"
             # Server-side (BFF) fetches resolve the atlas API over the
             # in-cluster Service name.
             - name: ATLAS_HTTP_URL

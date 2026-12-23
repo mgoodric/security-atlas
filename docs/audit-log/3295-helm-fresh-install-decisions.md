@@ -1,0 +1,31 @@
+# 3295: a fresh install of the Helm chart
+
+`detection_tier_actual`: manual_review (a hand-run kind install, then reading).
+`detection_tier_target`: integration. Nothing installed the chart; CI only
+rendered it. `scripts/test-helm-kind.sh` is now that tier.
+
+## Decided by the dispatcher
+
+- Default `appVersion` is the next release, rewritten by release-please. No
+  published release works with the chart. Nothing depends on the major being 3.
+- One replica keeps its signing key on a PVC; several need the operator's
+  Secret, and the chart refuses to render without it.
+
+## Decided while building
+
+| Decision                                                                 | Why                                                                                                                   |
+| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `secrets.bearerHashKey` placeholder is now 35 bytes                      | The server refuses a key under 32 bytes, so `changeme` could not boot. It is a published placeholder like the others. |
+| Bucket creation moved from a post-install Job to an atlas init container | atlas exits without the bucket (#1928), so `helm install --wait` waited on a hook that waits on atlas.                |
+| The migration Job has its own hook Secret                                | A pre-install hook cannot read the release's Secret. Making that Secret a hook would drop it from the release.        |
+| `maxSurge: 0` rather than `Recreate` for the key PVC                     | Same effect, and an upgrade from the old Deployment cannot patch the strategy type cleanly.                           |
+| Autoscalers are found with `lookup`                                      | The chart ships none. `lookup` is empty under `helm template` and `--dry-run`.                                        |
+| The container user is a per-component value                              | `runAsNonRoot` stays on; `null` clears the user for platforms that assign one.                                        |
+| Token rate limit 600 a minute, as in Compose                             | The first bootstrap attempt got 429 after about 60 bundles.                                                           |
+| web listens on `::`                                                      | It bound the pod's hostname only, so the documented `port-forward` was refused.                                       |
+| `ATLAS_PUBLIC_BASE_URL` left unset                                       | Not needed to install. Set it through `atlas.extraEnv` for CLI login and notification links.                          |
+
+## Left open
+
+Each `helm upgrade` issues another bootstrap OAuth client (`-retry-<time>`),
+because the Job has no volume to keep the credentials on. Compose keeps them.

@@ -16,9 +16,25 @@ Components deployed:
 {{- end }}
   - Postgres:      EXTERNAL at {{ .Values.postgres.host }}:{{ .Values.postgres.port }}/{{ .Values.postgres.database }}
 
-The pre-install Job "{{ include "security-atlas.fullname" . }}-migrate" has applied
-the database migrations, seeded the default tenant/scope/user, imported the SCF
-catalog, and uploaded the SOC 2 control bundles.
+The Job "{{ include "security-atlas.fullname" . }}-migrate" applied the database
+migrations, then "{{ include "security-atlas.fullname" . }}-bootstrap" seeded the default
+tenant/scope/user, imported the SCF catalog and uploaded the SOC 2 control
+bundles.
+
+The chart's default images are tagged {{ .Chart.AppVersion }}, the first release this
+chart works with. To install before that release is published, set
+image.tag=edge (the build of the main branch).
+
+{{ if .Values.oauth.signingKey.existingSecret -}}
+Sign-in tokens are signed with the key in Secret "{{ .Values.oauth.signingKey.existingSecret }}".
+{{- else if .Values.oauth.signingKey.persistence.enabled -}}
+The atlas server keeps its sign-in token key on the PVC
+"{{ include "security-atlas.fullname" . }}-oauth-keys". More than one replica needs
+oauth.signingKey.existingSecret (chart README, "OAuth signing key").
+{{- else -}}
+WARNING: the sign-in token key is not persisted. Every restart of the atlas pod
+signs everyone out.
+{{- end }}
 
 {{ if .Values.ingress.enabled -}}
 Access the platform at:

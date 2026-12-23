@@ -5,7 +5,17 @@ atlas.replicaCount. gRPC :50051 + HTTP :8080 (/health).
 */}}
 {{- $fullname := include "security-atlas.fullname" . -}}
 {{- $imageTag := .Values.atlas.image.tag | default .Values.image.tag | default .Chart.AppVersion -}}
-{{- $imageRepo := .Values.atlas.image.repository | default (printf "%s/atlas" .Values.image.repository) -}}
+{{- $imageRepo := .Values.atlas.image.repository | default .Values.image.repository -}}
+{{- /*
+#3295: the OAuth signing key. atlas signs sign-in and API tokens with the key in
+ATLAS_KEYSTORE_PATH, so every replica must read the same one. One replica keeps
+the key it generates on a PVC; several need the operator's Secret.
+*/}}
+{{- $key := .Values.oauth.signingKey -}}
+{{- if and (include "security-atlas.severalReplicas" .) (not $key.existingSecret) }}
+{{- fail "more than one atlas replica needs a shared OAuth signing key, or a token from one pod is refused by another. Create the Secret (deploy/helm/README.md \"OAuth signing key\") and set oauth.signingKey.existingSecret, or set atlas.replicaCount to 1 and remove any autoscaler that can go above 1." }}
+{{- end }}
+{{- $keyPVC := and (not $key.existingSecret) $key.persistence.enabled -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -14,6 +24,16 @@ metadata:
     {{- include "security-atlas.componentLabels" (dict "context" . "component" "atlas") | nindent 4 }}
 spec:
   replicas: {{ .Values.atlas.replicaCount }}
+  {{- if $keyPVC }}
+  # The key PVC is ReadWriteOnce: a new pod on another node could not attach it
+  # while the old pod holds it, so the old pod stops first. maxSurge 0 does
+  # that without changing the strategy type, which an upgrade cannot patch.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  {{- end }}
   selector:
     matchLabels:
       {{- include "security-atlas.componentSelectorLabels" (dict "context" . "component" "atlas") | nindent 6 }}
@@ -31,22 +51,64 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       {{- /*
-      #2609: the OIDC key Secret is mounted root-owned, mode 0440. The atlas
-      image runs as distroless nonroot (uid/gid 65532), so the pod needs that
-      fsGroup to read it; without it the read fails and the boot is fatal.
-      Added on this pod only, and only with the mount, so MinIO and NATS
-      PVCs are not re-chowned. An explicit podSecurityContext.fsGroup wins.
+      The atlas image runs as uid/gid 65532 and reads the mounted Secrets (mode
+      0440, root-owned, #2609) and writes the key PVC through this fsGroup.
       */}}
-      {{- $podSecurityContext := deepCopy .Values.podSecurityContext }}
-      {{- if .Values.oidc.secretKey.existingSecret }}
-      {{- $podSecurityContext = merge $podSecurityContext (dict "fsGroup" 65532) }}
-      {{- end }}
       securityContext:
-        {{- toYaml $podSecurityContext | nindent 8 }}
+        {{- if or .Values.oidc.secretKey.existingSecret $key.existingSecret $keyPVC }}
+        {{- include "security-atlas.fsGroupContext" (dict "context" . "gid" 65532) | nindent 8 }}
+        {{- else }}
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+        {{- end }}
+      {{- if .Values.minio.enabled }}
+      initContainers:
+        # atlas exits at boot without the artifacts bucket (#1928). Creating it
+        # here, and not in a post-install hook, lets `helm install --wait` finish.
+        - name: artifacts-bucket
+          image: "{{ .Values.minio.image.repository }}:{{ .Values.minio.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.minio.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              for i in $(seq 1 60); do
+                if mc alias set local "http://{{ $fullname }}-minio:9000" \
+                  "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null 2>&1; then
+                  break
+                fi
+                echo "waiting for minio... ($i)"
+                sleep 2
+              done
+              mc mb --ignore-existing "local/{{ .Values.artifacts.bucket }}"
+              echo "bucket {{ .Values.artifacts.bucket }} ready"
+          env:
+            # mc writes its config under here; the default is not writable.
+            - name: MC_CONFIG_DIR
+              value: /tmp/.mc
+            - name: MINIO_ROOT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "security-atlas.secretName" . }}
+                  key: MINIO_ROOT_USER
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "security-atlas.secretName" . }}
+                  key: MINIO_ROOT_PASSWORD
+      {{- end }}
       containers:
         - name: atlas
           image: "{{ .Values.image.registry }}/{{ $imageRepo }}:{{ $imageTag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.atlas.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - name: http
               containerPort: 8080
@@ -76,8 +138,15 @@ spec:
           {{- end }}
           {{- $setAppURL := not (has "DATABASE_URL_APP" $extraEnvNames) }}
           {{- $setDatabaseURL := not (has "DATABASE_URL" $extraEnvNames) }}
-          {{- if or $setAppURL $setDatabaseURL .Values.oidc.secretKey.existingSecret .Values.atlas.extraEnv }}
           env:
+            - name: ATLAS_KEYSTORE_PATH
+              {{- if $key.existingSecret }}
+              value: /var/lib/atlas-keys
+              {{- else }}
+              # A subdirectory, so the server creates it mode 0700 (key files
+              # are 0600).
+              value: /var/lib/atlas-keys/keys
+              {{- end }}
             {{- if $setAppURL }}
             - name: DATABASE_URL_APP
               valueFrom:
@@ -101,9 +170,13 @@ spec:
             {{- with .Values.atlas.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          {{- end }}
-          {{- if .Values.oidc.secretKey.existingSecret }}
           volumeMounts:
+            - name: oauth-signing-key
+              mountPath: /var/lib/atlas-keys
+              {{- if $key.existingSecret }}
+              readOnly: true
+              {{- end }}
+          {{- if .Values.oidc.secretKey.existingSecret }}
             - name: oidc-secret-key
               mountPath: /etc/security-atlas/oidc
               readOnly: true
@@ -123,8 +196,20 @@ spec:
             periodSeconds: 10
           resources:
             {{- toYaml .Values.atlas.resources | nindent 12 }}
-      {{- if .Values.oidc.secretKey.existingSecret }}
       volumes:
+        - name: oauth-signing-key
+          {{- if $key.existingSecret }}
+          secret:
+            secretName: {{ $key.existingSecret }}
+            # Every *.key entry is a key; the last name in order signs.
+            defaultMode: 0440
+          {{- else if $keyPVC }}
+          persistentVolumeClaim:
+            claimName: {{ $fullname }}-oauth-keys
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+      {{- if .Values.oidc.secretKey.existingSecret }}
         - name: oidc-secret-key
           secret:
             secretName: {{ .Values.oidc.secretKey.existingSecret }}

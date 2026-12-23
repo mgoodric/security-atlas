@@ -1,8 +1,8 @@
 # security-atlas Helm chart
 
 Deploys security-atlas to a Kubernetes cluster: the atlas server, the web
-frontend, NATS JetStream, an optional bundled MinIO, and a pre-install Job
-that runs the database migrations. **Postgres is an external dependency** —
+frontend, NATS JetStream, an optional bundled MinIO, a pre-install Job that
+runs the database migrations and a post-install Job that seeds the install. **Postgres is an external dependency** —
 the chart never bundles a database (see [External Postgres](#external-postgres)).
 
 This is the Kubernetes leg of the canvas §10.1 "Self-host" row. The
@@ -13,6 +13,21 @@ single-VM leg is `deploy/docker/` (docker-compose, slice 037).
 | Chart version | see `Chart.yaml` `version`    |
 | App version   | see `Chart.yaml` `appVersion` |
 | Slice         | 038                           |
+
+## Which releases the defaults work with
+
+The default image tags are the chart's `appVersion` (`Chart.yaml`), and **the
+defaults work only from that release on**. Earlier images lack `migrate.sh` or
+ignore the backup switch, and images 1.18.0 to 2.1.0 are refused.
+
+If the `appVersion` release is not published yet, install the build of the
+`main` branch instead:
+
+```sh
+helm install security-atlas ./deploy/helm ... --set image.tag=edge
+```
+
+`edge` moves and is not signed, so set `image.tag` to a release once it exists.
 
 ## Quick start (solo / dev)
 
@@ -52,18 +67,19 @@ For anything beyond a throwaway cluster, use a pre-created Secret — see
 
 ## What the chart deploys
 
-| Object                     | Kind                                     | Notes                                                                                                                        |
-| -------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `<release>-migrate`        | Job (`pre-install`,`pre-upgrade` hook)   | Runs `bootstrap.sh`: migrations + roles + seed + SCF import + control upload. Idempotent via the `schema_migrations` ledger. |
-| `<release>-atlas`          | Deployment + Service                     | Platform server. gRPC :50051 + HTTP :8080. Stateless — scales via `atlas.replicaCount`.                                      |
-| `<release>-web`            | Deployment + Service                     | Next.js frontend. :3000. Stateless — scales via `web.replicaCount`.                                                          |
-| `<release>-nats`           | StatefulSet + headless Service           | NATS JetStream. `volumeClaimTemplate` persists stream state.                                                                 |
-| `<release>-minio`          | Deployment + Service (+ PVC)             | **Optional** bundled artifact store. `minio.enabled`, default `true`. Disable for production + external S3.                  |
-| `<release>-minio-bucket`   | Job (`post-install`,`post-upgrade` hook) | Creates the artifacts bucket in the bundled MinIO. Only when `minio.enabled`.                                                |
-| `<release>-config`         | ConfigMap                                | Non-secret env (addresses, bucket, region).                                                                                  |
-| `<release>-secrets`        | Secret                                   | Inline-rendered credentials — only when `secrets.existingSecret` is unset.                                                   |
-| `<release>`                | Ingress                                  | **Optional**. `ingress.enabled`, default `false`.                                                                            |
-| `<release>-security-atlas` | ServiceAccount                           | `serviceAccount.create`, default `true`.                                                                                     |
+| Object                     | Kind                                     | Notes                                                                                                                                           |
+| -------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<release>-migrate`        | Job (`pre-install`,`pre-upgrade` hook)   | Runs `migrate.sh`: roles + forward migrations. Idempotent via the `schema_migrations` ledger. A failure stops the upgrade before new pods roll. |
+| `<release>-bootstrap`      | Job (`post-install`,`post-upgrade` hook) | Runs `bootstrap.sh`: seed + SCF import + control upload, against the running server.                                                            |
+| `<release>-atlas`          | Deployment + Service                     | Platform server. gRPC :50051 + HTTP :8080. With the bundled MinIO, an init container creates the artifacts bucket.                              |
+| `<release>-web`            | Deployment + Service                     | Next.js frontend. :3000. Stateless — scales via `web.replicaCount`.                                                                             |
+| `<release>-nats`           | StatefulSet + headless Service           | NATS JetStream. `volumeClaimTemplate` persists stream state.                                                                                    |
+| `<release>-minio`          | Deployment + Service (+ PVC)             | **Optional** bundled artifact store. `minio.enabled`, default `true`. Disable for production + external S3.                                     |
+| `<release>-config`         | ConfigMap                                | Non-secret env (addresses, bucket, region).                                                                                                     |
+| `<release>-secrets`        | Secret                                   | Inline-rendered credentials — only when `secrets.existingSecret` is unset.                                                                      |
+| `<release>-oauth-keys`     | PVC                                      | The sign-in token key of a single replica. Only when `oauth.signingKey.existingSecret` is unset.                                                |
+| `<release>`                | Ingress                                  | **Optional**. `ingress.enabled`, default `false`.                                                                                               |
+| `<release>-security-atlas` | ServiceAccount                           | `serviceAccount.create`, default `true`.                                                                                                        |
 
 ## Values reference
 
@@ -72,8 +88,10 @@ high-traffic ones:
 
 | Key                                                  | Default                                                     | Purpose                                                                                                                                |
 | ---------------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `image.registry` / `image.repository` / `image.tag`  | `ghcr.io` / `mgoodric/security-atlas` / `""` (= appVersion) | First-party image coordinates.                                                                                                         |
-| `atlas.replicaCount` / `web.replicaCount`            | `1` / `1`                                                   | Stateless-tier scale-out.                                                                                                              |
+| `image.registry` / `image.repository` / `image.tag`  | `ghcr.io` / `mgoodric/security-atlas` / `""` (= appVersion) | Server image; web and bootstrap add `-web` and `-bootstrap` to the repository.                                                         |
+| `atlas.replicaCount` / `web.replicaCount`            | `1` / `1`                                                   | Scale-out. More than one atlas replica needs `oauth.signingKey.existingSecret`.                                                        |
+| `oauth.signingKey.existingSecret`                    | `""`                                                        | Secret holding the token signing key (see below).                                                                                      |
+| `<component>.securityContext`                        | non-root uid per image                                      | `atlas` 65532, `web` 1000, `nats` 1000, `minio` 65532, `bootstrap` 70. `null` leaves it to the platform.                               |
 | `postgres.host` / `.port` / `.database` / `.sslmode` | `postgres` / `5432` / `security_atlas` / `disable`          | External Postgres connection. Use `sslmode: require`+ in production.                                                                   |
 | `postgres.appUser` / `.migrateUser`                  | `atlas_app` / `atlas_migrate`                               | The two roles (slice 065 role model).                                                                                                  |
 | `minio.enabled`                                      | `true`                                                      | Bundle MinIO (dev) or use external S3 (production → `false`).                                                                          |
@@ -103,16 +121,82 @@ External Secrets Operator, Sealed Secrets, or SOPS.
 
 The Secret must carry these keys:
 
-| Key                                           | Used by            | Notes                                                                      |
-| --------------------------------------------- | ------------------ | -------------------------------------------------------------------------- |
-| `DATABASE_URL_APP`                            | atlas              | RLS-enforced app-role DSN.                                                 |
-| `DATABASE_URL_MIGRATE`                        | atlas, migrate Job | BYPASSRLS atlas_migrate DSN. atlas gets it as `DATABASE_URL`.              |
-| `ATLAS_APP_PASSWORD`                          | migrate Job        | Sets the atlas_app role password.                                          |
-| `BEARER_HASH_KEY`                             | atlas              | HMAC key for `api_keys.token_hash`. `openssl rand -hex 32`.                |
-| `ATLAS_BOOTSTRAP_TOKEN`                       | atlas, migrate Job | Pre-shared admin token for control-bundle upload. Rotate after first boot. |
-| `ATLAS_DEFAULT_USER_PASSWORD`                 | migrate Job        | Seeded local user password.                                                |
-| `ATLAS_OIDC_CLIENT_SECRET`                    | atlas              | Only when `oidc.issuer` is set.                                            |
-| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | atlas              | S3 credentials. Omit if using IRSA / workload identity.                    |
+| Key                                           | Used by          | Notes                                                                             |
+| --------------------------------------------- | ---------------- | --------------------------------------------------------------------------------- |
+| `DATABASE_URL_APP`                            | atlas            | RLS-enforced app-role DSN.                                                        |
+| `DATABASE_URL_MIGRATE`                        | atlas, both Jobs | BYPASSRLS atlas_migrate DSN. atlas gets it as `DATABASE_URL`.                     |
+| `ATLAS_APP_PASSWORD`                          | migrate Job      | Sets the atlas_app role password.                                                 |
+| `BEARER_HASH_KEY`                             | atlas            | HMAC key for `api_keys.token_hash`. `openssl rand -hex 32`.                       |
+| `ATLAS_BOOTSTRAP_TOKEN`                       | atlas            | Pre-shared admin token the server accepts at first boot. Rotate after first boot. |
+| `ATLAS_DEFAULT_USER_PASSWORD`                 | bootstrap Job    | Seeded local user password.                                                       |
+| `ATLAS_OIDC_CLIENT_SECRET`                    | atlas            | Only when `oidc.issuer` is set.                                                   |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | atlas            | S3 credentials. Omit if using IRSA / workload identity.                           |
+
+`BEARER_HASH_KEY` must be at least 32 bytes or the server does not start.
+
+## OAuth signing key
+
+atlas signs sign-in tokens and API tokens with an ECDSA P-256 key. Every
+replica must read the same one, or a token from one pod is refused by another.
+The chart never generates or prints a key.
+
+**One replica (default).** The server generates a key on first boot and keeps
+it on the `<release>-oauth-keys` PVC, readable by its own user only. The
+volume is `ReadWriteOnce`, so an upgrade stops the old pod before it starts the
+new one (`maxSurge: 0`), and the API is down for that restart.
+`helm uninstall` deletes the volume and the key with it.
+
+**More than one replica.** Create a Secret first. The chart refuses to render
+when `atlas.replicaCount` is above 1, or a HorizontalPodAutoscaler for the
+atlas Deployment allows more than 1, and `oauth.signingKey.existingSecret` is
+empty. The autoscaler check needs a cluster, so `helm template` and `--dry-run`
+see only `replicaCount`, and an autoscaler added later is caught at the next
+upgrade.
+
+```sh
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out signing.pem
+kubectl -n security-atlas create secret generic security-atlas-signing-key \
+  --from-file="$(date -u +%Y%m%dT%H%M%SZ).key=signing.pem"
+rm signing.pem
+```
+
+```yaml
+oauth:
+  signingKey:
+    existingSecret: security-atlas-signing-key
+```
+
+Keep `ec_param_enc:named_curve`: without it LibreSSL (macOS) writes the curve's
+parameters instead of its name, and the server does not start.
+
+Each entry ending in `.key` is a PKCS#8 PEM key named by its creation time.
+The name that sorts last signs; the others only verify. The Secret is mounted
+read-only, mode 0440, for the server's group.
+
+**Replacing the key.** Add the new key beside the old one, then restart the
+server, which reads keys only at start:
+
+```sh
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -out signing.pem
+kubectl -n security-atlas patch secret security-atlas-signing-key --type merge \
+  -p "{\"data\":{\"$(date -u +%Y%m%dT%H%M%SZ).key\":\"$(base64 < signing.pem | tr -d '\n')\"}}"
+rm signing.pem
+kubectl -n security-atlas rollout restart deployment/security-atlas-atlas
+```
+
+People stay signed in, because the old key still verifies their tokens. While
+the rollout runs, a pod that has not restarted refuses tokens signed with the
+new key, so some requests can fail and a person may have to sign in again.
+Tokens last one hour: after that, remove the old entry and restart once more.
+
+**If the key has leaked**, replace the Secret with only the new key and
+restart. Every token signed with the old key is refused, so everyone signs in
+again and API clients fetch new tokens.
+
+The server also tries to rotate its key yearly. With this Secret the mount is
+read-only, so that attempt logs an error and the key stays; rotate it as above.
+Switching from one replica to a Secret drops the generated key, so everyone
+signs in again once.
 
 ### The OIDC client-secret key
 
@@ -133,7 +217,7 @@ oidc:
 ```
 
 The chart mounts it read-only (mode 0440) at `/etc/security-atlas/oidc/`,
-gives the atlas pod `fsGroup: 65532` so the nonroot server can read it (an
+and the atlas pod's `fsGroup: 65532` lets the nonroot server read it (an
 explicit `podSecurityContext.fsGroup` wins), and sets
 `ATLAS_OIDC_SECRET_KEY_FILE`. Keep the same key across upgrades and on every
 replica: changing it means re-entering the client secret on the SSO page.
@@ -259,11 +343,11 @@ only as it needs them, up to `max(4, CPUs on the node)` each.
 | 1                          | `atlas_app`     | always                             |
 | 11                         | `atlas_migrate` | always                             |
 | 1                          | `atlas_migrate` | an email, Slack or webhook channel |
-| 1                          | `atlas_migrate` | `ATLAS_ISSUER_URL` is set          |
+| 1                          | `atlas_migrate` | always (the OAuth issuer)          |
 | 1 (+ 2 direct per restore) | `atlas_migrate` | backups turned on                  |
 
-So the ceiling per replica is 12 to 15 pools times `max(4, node CPUs)`: 48
-connections for the default 12 pools on a node with 4 CPUs or fewer, 192 on a
+So the ceiling per replica is 13 to 15 pools times `max(4, node CPUs)`: 52
+connections for the default 13 pools on a node with 4 CPUs or fewer, 208 on a
 16-CPU node. Actual use is far lower when idle. A rolling update runs extra
 pods for a while, so leave room for one more replica than you set.
 
@@ -274,11 +358,27 @@ not in the chart Secret: the migration Job passes `DATABASE_URL_MIGRATE` to
 
 ## Upgrades
 
-`helm upgrade` re-runs the migration Job as a `pre-upgrade` hook. The
+`helm upgrade` re-runs the migration Job as a `pre-upgrade` hook, then the
+bootstrap Job once the new server is up. The
 `schema_migrations` ledger (slice 065) records each applied migration's
 basename and skips it on re-run, so the Job applies **only** new
 migrations — idempotently. Pin `image.tag` to the platform release you are
 upgrading to.
+
+### Upgrading from chart 0.1.0
+
+- **Several atlas replicas:** create the [signing-key Secret](#oauth-signing-key)
+  and set `oauth.signingKey.existingSecret` first, or the upgrade is refused.
+- **One replica:** the chart adds a 64Mi PVC for the key. The cluster needs a
+  default StorageClass, or set `oauth.signingKey.persistence.storageClass`.
+- **Image names changed** to the published ones: `<repository>`,
+  `<repository>-web` and `<repository>-bootstrap` (they were
+  `<repository>/atlas`, `/web`, `/bootstrap`). If you mirror the images, check
+  the names, or set `atlas.image.repository`, `web.image.repository` and
+  `bootstrap.image.repository`.
+- **Containers now set a user.** NATS ran as root; the pod's `fsGroup: 1000`
+  hands its volume to the new user. A volume driver that ignores `fsGroup`
+  needs `chown -R 1000:1000` on the NATS volume.
 
 ### The server now gets `DATABASE_URL`
 
@@ -302,43 +402,14 @@ lists what turns on. Before you upgrade:
 
 ## Testing the chart
 
-`helm lint` + `helm template` are the chart's test surface and run in CI
-(`.github/workflows/ci.yml`, job `Helm chart · lint + template`):
+CI runs `helm lint`, the `helm template` tests (`scripts/test-helm-*.sh`) and
+`scripts/test-helm-kind.sh`, which installs the chart on a kind cluster with
+images built from the commit, upgrades it with a new migration and scales it to
+two replicas:
 
 ```sh
-helm lint deploy/helm
-helm lint deploy/helm -f deploy/helm/values-production.yaml
-helm template t deploy/helm
-helm template t deploy/helm -f deploy/helm/values-production.yaml
+just test-helm-kind   # needs docker, kind, kubectl, helm, openssl, curl, jq
 ```
 
-### Manual minikube integration check
-
-A full `helm install` against a live cluster is a manual check (CI does not
-spin up a Kubernetes node). To exercise it end-to-end on minikube:
-
-```sh
-minikube start
-# Bring up an in-cluster Postgres for the check (the chart does not):
-kubectl create namespace security-atlas
-kubectl -n security-atlas run pg --image=postgres:16-alpine \
-  --env=POSTGRES_PASSWORD=devpw --env=POSTGRES_DB=security_atlas \
-  --port=5432 --expose
-# Install (see Quick start for the full --set list):
-helm install security-atlas ./deploy/helm -n security-atlas \
-  --set postgres.host=pg --set postgres.migrateUser=postgres \
-  --set secrets.postgresMigratePassword=devpw \
-  --set secrets.postgresAppPassword=devapppw \
-  --set secrets.bearerHashKey=$(openssl rand -hex 32) \
-  --set secrets.bootstrapToken=$(openssl rand -hex 32) \
-  --set secrets.defaultUserPassword=devuserpw \
-  --set secrets.minioRootUser=atlasminio \
-  --set secrets.minioRootPassword=atlasminiopw
-# Verify the migration hook ran and the pods are healthy:
-kubectl -n security-atlas get jobs,pods
-kubectl -n security-atlas logs job/security-atlas-migrate
-kubectl -n security-atlas port-forward svc/security-atlas-web 3000:3000
-```
-
-Expected: the `security-atlas-migrate` Job completes, the atlas / web /
-nats / minio pods reach `Running`, and the UI loads on `localhost:3000`.
+It creates one cluster under its own kubeconfig and deletes only that one.
+`KEEP=1` leaves it up; `SKIP_BUILD=1` reuses the images.

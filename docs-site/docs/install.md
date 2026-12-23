@@ -257,6 +257,14 @@ unset NEW_PASSWORD
 
 ## Upgrading a Helm install
 
+The chart's default images are its `appVersion`; earlier releases do not work
+with it (chart README, "Which releases the defaults work with"). An install with
+several atlas replicas must create the
+[signing-key Secret](https://github.com/mgoodric/security-atlas/blob/main/deploy/helm/README.md#oauth-signing-key)
+before upgrading, or the chart refuses the upgrade. The chart's README also
+lists the changed image names and container users under "Upgrading from chart
+0.1.0".
+
 The chart now gives the server `DATABASE_URL`. Earlier chart versions did not,
 so these were off and turn on with the upgrade:
 

@@ -1,6 +1,6 @@
 {{/*
 configmap.yaml — non-secret environment shared by the atlas server, the web
-frontend, and the migration Job. Anything sensitive (passwords, HMAC keys,
+frontend, and the bootstrap Job. Anything sensitive (passwords, HMAC keys,
 tokens, DSNs containing a password) lives in the Secret, not here.
 */}}
 apiVersion: v1
@@ -21,6 +21,13 @@ data:
   # dump in memory and this chart mounts no volume to keep it on. An
   # atlas.extraEnv entry of the same name overrides this.
   ATLAS_BACKUP_ENABLED: "false"
+  # --- OAuth issuer (#3295) ---
+  # Without it /oauth/token is a 404, so neither sign-in tokens nor the
+  # control-bundle upload work. The signing key is in atlas-deployment.yaml.
+  ATLAS_ISSUER_URL: {{ include "security-atlas.atlasUrl" . | quote }}
+  # As in Compose: bootstrap takes one token per control bundle, more than the
+  # default 60 a minute. The limit is per OAuth client.
+  ATLAS_OAUTH_TOKEN_RATE_PER_MIN: "600"
   # --- NATS ---
   NATS_URL: {{ include "security-atlas.natsUrl" . | quote }}
   # --- artifact store (slice 036) ---
@@ -37,12 +44,12 @@ data:
   ARTIFACTS_S3_FORCE_PATH_STYLE: {{ $pathStyle | quote }}
   {{- end }}
   AWS_REGION: {{ .Values.artifacts.region | quote }}
-  # --- bootstrap / first-boot seed (consumed by the migration Job) ---
+  # --- bootstrap / first-boot seed (consumed by the bootstrap Job) ---
   ATLAS_BOOTSTRAP_TENANT: {{ .Values.bootstrap.tenantId | quote }}
   ATLAS_DEFAULT_USER_EMAIL: {{ .Values.bootstrap.defaultUserEmail | quote }}
-  ATLAS_HTTP_URL: {{ printf "http://%s-atlas:8080" (include "security-atlas.fullname" .) | quote }}
+  ATLAS_HTTP_URL: {{ include "security-atlas.atlasUrl" . | quote }}
   # --- web frontend ---
-  ATLAS_HTTP_URL_WEB: {{ printf "http://%s-atlas:8080" (include "security-atlas.fullname" .) | quote }}
+  ATLAS_HTTP_URL_WEB: {{ include "security-atlas.atlasUrl" . | quote }}
   NEXT_PUBLIC_API_BASE_URL: {{ .Values.web.publicApiBaseUrl | quote }}
   WEB_TRUSTED_PROXY_CIDRS: {{ .Values.web.trustedProxyCIDRs | quote }}
   {{- if .Values.oidc.issuer }}

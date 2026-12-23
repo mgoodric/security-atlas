@@ -131,11 +131,15 @@ true), ownDSN (extraEnv sets DATABASE_URL) and disabled (the backup will not run
 {{- $version := $tag | splitList "@" | first | trimPrefix "v" -}}
 {{- /*
 "X.Y" is read as "X.Y.0". "1" and "2" are the floating major tags of releases
-that are in range: the next release is a new major, so neither tag moves again.
+that are in range. "1" never moves again. "2" moves if the release after 2.1.0
+is another 2.x, which the chart learns from its own appVersion (#3295).
 */ -}}
 {{- if regexMatch "^[0-9]+\\.[0-9]+$" $version -}}{{- $version = printf "%s.0" $version -}}{{- end -}}
 {{- if eq $version "1" -}}{{- $version = "1.21.0" -}}{{- end -}}
-{{- if eq $version "2" -}}{{- $version = "2.1.0" -}}{{- end -}}
+{{- if eq $version "2" -}}
+{{- $version = "2.1.0" -}}
+{{- if semverCompare ">2.1.0, <3.0.0" .Chart.AppVersion -}}{{- $version = .Chart.AppVersion -}}{{- end -}}
+{{- end -}}
 {{- if not (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+$" $version) -}}{{- $version = "" -}}{{- end -}}
 {{- $inRange := false -}}
 {{- if $version -}}{{- $inRange = semverCompare ">=1.18.0, <=2.1.0" $version -}}{{- end -}}
@@ -157,4 +161,64 @@ inRange: {{ $inRange }}
 askedOn: {{ $askedOn }}
 ownDSN: {{ $ownDSN }}
 disabled: {{ $off }}
+{{- end -}}
+
+{{/* In-cluster atlas HTTP URL. Also the OAuth issuer (#3295): bootstrap.sh
+passes this URL to atlas-cli as --issuer, so the two must be one string. */}}
+{{- define "security-atlas.atlasUrl" -}}
+{{- printf "http://%s-atlas:8080" (include "security-atlas.fullname" .) -}}
+{{- end -}}
+
+{{/* The bootstrap image, used by the migration and bootstrap Jobs. */}}
+{{- define "security-atlas.bootstrapImage" -}}
+{{- $repo := .Values.bootstrap.image.repository | default (printf "%s-bootstrap" .Values.image.repository) -}}
+{{- $tag := .Values.bootstrap.image.tag | default .Values.image.tag | default .Chart.AppVersion -}}
+{{- printf "%s/%s:%s" .Values.image.registry $repo $tag -}}
+{{- end -}}
+
+{{/*
+A pod securityContext with an fsGroup added, for a pod that mounts a volume its
+non-root user must write or read. Pass a dict with `context` and `gid`. An
+explicit podSecurityContext.fsGroup wins.
+*/}}
+{{- define "security-atlas.fsGroupContext" -}}
+{{- $sc := deepCopy .context.Values.podSecurityContext -}}
+{{- if not (hasKey $sc "fsGroup") -}}
+{{- $_ := set $sc "fsGroup" .gid -}}
+{{- $_ := set $sc "fsGroupChangePolicy" (get $sc "fsGroupChangePolicy" | default "OnRootMismatch") -}}
+{{- end -}}
+{{- toYaml $sc -}}
+{{- end -}}
+
+{{/* DSNs of the chart-rendered Secrets (not used with secrets.existingSecret). */}}
+{{- define "security-atlas.appDsn" -}}
+{{- $pg := .Values.postgres -}}
+{{- printf "postgres://%s:%s@%s:%v/%s?sslmode=%s" $pg.appUser .Values.secrets.postgresAppPassword $pg.host $pg.port $pg.database $pg.sslmode -}}
+{{- end -}}
+
+{{- define "security-atlas.migrateDsn" -}}
+{{- $pg := .Values.postgres -}}
+{{- $auth := $pg.migrateUser -}}
+{{- with .Values.secrets.postgresMigratePassword -}}
+{{- $auth = printf "%s:%s" $pg.migrateUser . -}}
+{{- end -}}
+{{- printf "postgres://%s@%s:%v/%s?sslmode=%s" $auth $pg.host $pg.port $pg.database $pg.sslmode -}}
+{{- end -}}
+
+{{/*
+#3295: "true" when more than one atlas pod can run: replicaCount above 1, or a
+HorizontalPodAutoscaler in the cluster that targets the atlas Deployment with
+maxReplicas above 1. `lookup` answers empty under `helm template` and
+--dry-run, so there only replicaCount counts.
+*/}}
+{{- define "security-atlas.severalReplicas" -}}
+{{- $several := gt (int .Values.atlas.replicaCount) 1 -}}
+{{- $name := printf "%s-atlas" (include "security-atlas.fullname" .) -}}
+{{- $hpas := lookup "autoscaling/v2" "HorizontalPodAutoscaler" .Release.Namespace "" -}}
+{{- range $hpas.items -}}
+{{- if and (eq .spec.scaleTargetRef.kind "Deployment") (eq .spec.scaleTargetRef.name $name) (gt (int .spec.maxReplicas) 1) -}}
+{{- $several = true -}}
+{{- end -}}
+{{- end -}}
+{{- if $several -}}true{{- end -}}
 {{- end -}}

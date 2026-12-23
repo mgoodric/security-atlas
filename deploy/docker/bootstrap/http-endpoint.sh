@@ -12,7 +12,7 @@
 #
 # The one trusted host is ATLAS_BOOTSTRAP_PLAINTEXT_HOST, default `atlas`
 # (docker-compose.yml). The deploy that names the private service sets it:
-# docker-compose.edge.yml sets atlas-edge, the Helm migrate Job sets
+# docker-compose.edge.yml sets atlas-edge, the Helm bootstrap Job sets
 # <release>-atlas.
 #
 # atlas_http_flag URL sets INSECURE_HTTP_FLAG and returns 0, or prints an

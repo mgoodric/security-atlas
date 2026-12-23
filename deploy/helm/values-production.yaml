@@ -21,8 +21,9 @@ image:
   registry: ghcr.io
   repository: mgoodric/security-atlas
   pullPolicy: IfNotPresent
-  # Pin to the exact platform release you have qualified.
-  tag: "0.1.0"
+  # Pin to the exact platform release you have qualified. Empty = the chart's
+  # appVersion.
+  tag: ""
 
 # --- 1. Multiple replicas for the stateless tiers. ---
 atlas:
@@ -64,6 +65,13 @@ nats:
     limits:
       cpu: "1"
       memory: "1Gi"
+
+# --- 1. Several atlas replicas need one signing key between them. ---
+# Create the Secret before `helm install` / `helm upgrade` (README "OAuth
+# signing key"); the chart refuses to render several replicas without it.
+oauth:
+  signingKey:
+    existingSecret: security-atlas-signing-key
 
 # --- 2. EXTERNAL Postgres. The chart bundles NO database operator. ---
 postgres:
