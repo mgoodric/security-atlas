@@ -113,6 +113,10 @@ bundle that is not `cosign-kms`. It says nothing about the bundle either way,
 and an altered bundle can end there too, so do not rely on the bundle until a
 run ends in `OK:`. Any other status also means it is not verified.
 
+These codes are the script's only. [`atlas oscal verify`](#3-verify-with-atlas-oscal-verify-any-mode)
+does not use them: it exits non-zero with `verification FAILED` for a bad bundle,
+and also when `cosign` is missing or the KMS cannot be reached.
+
 The script hashes the four documents itself, builds the signed digest from
 those hashes plus the freeze revision in `manifest.json`, and asks `cosign`
 to check the signature over that digest. It writes nothing into the bundle. It

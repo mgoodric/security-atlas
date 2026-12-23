@@ -25,11 +25,11 @@ finish() {
   case $result in
     ok) exit 0 ;;
     bad)
-      echo "STOP, do not trust this bundle" >&2
+      echo "STOP, do not trust this bundle" >&2 || true
       exit 1
       ;;
     *)
-      echo "could not check this bundle; do not rely on it until a run ends in OK" >&2
+      echo "could not check this bundle; do not rely on it until a run ends in OK" >&2 || true
       exit 2
       ;;
   esac
@@ -39,19 +39,34 @@ trap finish EXIT
 # The bundle failed a check.
 fail() {
   result=bad
-  echo "$*" >&2
+  echo "$*" >&2 || true
   exit 1
 }
 
 # The check itself could not be made.
 cannot() {
-  echo "$*" >&2
+  echo "$*" >&2 || true
   exit 2
+}
+
+# A check of the manifest: true or false. jq answers 1 for false, and 4 or 5
+# (by version) for a file that is not JSON; a crash or any other status says
+# nothing about the bundle.
+holds() {
+  local status=0
+  jq -e "$@" >/dev/null || status=$?
+  case $status in
+    0) return 0 ;;
+    1 | 4 | 5) return 1 ;;
+    *) cannot "jq failed with status $status" ;;
+  esac
 }
 
 for tool in jq sha256sum cosign; do
   command -v "$tool" >/dev/null || cannot "$tool is not installed"
 done
+# Without regular expressions jq fails as it does for a bad file, so ask first.
+jq -e -n '"a" | test("a")' >/dev/null || cannot "jq does not work, or lacks regular expressions"
 
 [ $# -eq 2 ] || cannot "usage: bash verify-export.sh <bundle-directory> <public-key>"
 bundle=$1
@@ -62,10 +77,10 @@ key=$2
 manifest=$bundle/manifest.json
 [ -f "$manifest" ] || cannot "no manifest.json in the bundle directory"
 [ -r "$manifest" ] || cannot "cannot read manifest.json"
-jq -e -s 'length == 1 and (.[0] | type == "object")' "$manifest" >/dev/null ||
+holds -s 'length == 1 and (.[0] | type == "object")' "$manifest" ||
   fail "manifest.json is not one JSON object"
 # With each of the four names matched once below, this leaves no room for more.
-jq -e '.members | type == "array" and length == 4' "$manifest" >/dev/null ||
+holds '.members | type == "array" and length == 4' "$manifest" ||
   fail "manifest.json does not list exactly four documents"
 
 work=$(mktemp -d)
@@ -83,8 +98,8 @@ for name in assessment-plan.json assessment-results.json freeze_revision poam.js
     [ "$has" = truetrue ] || fail "freeze_revision and revision_hash must come together"
     revision=$(jq -r '.freeze_revision | if type == "number" then tostring else "" end' "$manifest" | tr -d '\r')
     [[ $revision =~ ^[1-9][0-9]*$ ]] || fail "freeze_revision is not a positive whole number"
-    jq -e '.revision_hash | type == "string" and length == 64 and (test("[^0-9a-f]") | not)' \
-      "$manifest" >/dev/null || fail "revision_hash is not 64 hex characters"
+    holds '.revision_hash | type == "string" and length == 64 and (test("[^0-9a-f]") | not)' \
+      "$manifest" || fail "revision_hash is not 64 hex characters"
     revision_hash=$(jq -r .revision_hash "$manifest" | tr -d '\r')
     echo "freeze_revision:$revision:$revision_hash" >>"$work/lines"
     frozen="freeze_revision $revision (revision_hash $revision_hash)"
@@ -94,21 +109,21 @@ for name in assessment-plan.json assessment-results.json freeze_revision poam.js
   [ -f "$file" ] && [ ! -L "$file" ] || fail "$name is missing or is not a regular file"
   hash=$(sha256sum <"$file" | cut -d' ' -f1)
   [[ $hash =~ $hex64 ]] || cannot "could not hash $name"
-  jq -e --arg name "$name" --arg hash "$hash" \
+  holds --arg name "$name" --arg hash "$hash" \
     '[.members[]? | select(.filename == $name) | .sha256] == [$hash]' \
-    "$manifest" >/dev/null || fail "$name does not match the hash in manifest.json"
+    "$manifest" || fail "$name does not match the hash in manifest.json"
   echo "$name:$hash" >>"$work/lines"
 done
 
 digest=$(sha256sum <"$work/lines" | cut -d' ' -f1)
 [[ $digest =~ $hex64 ]] || cannot "could not compute the digest"
 
-jq -e '.signature.mode == "cosign-kms"' "$manifest" >/dev/null ||
+holds '.signature.mode == "cosign-kms"' "$manifest" ||
   cannot "not a cosign-kms bundle; this script cannot verify it (see atlas oscal verify)"
-jq -e --arg digest "$digest" '.signature.digest == $digest' "$manifest" >/dev/null ||
+holds --arg digest "$digest" '.signature.digest == $digest' "$manifest" ||
   fail "the documents or the freeze revision differ from what was signed"
-jq -e '.signature.signature | type == "string" and length > 0 and (test("[^A-Za-z0-9+/=]") | not)' \
-  "$manifest" >/dev/null || fail "the signature is missing or is not base64"
+holds '.signature.signature | type == "string" and length > 0 and (test("[^A-Za-z0-9+/=]") | not)' \
+  "$manifest" || fail "the signature is missing or is not base64"
 jq -r .signature.signature "$manifest" | tr -d '\r\n' >"$work/signature"
 
 # cosign gets the raw bytes of the digest computed above.
@@ -120,16 +135,23 @@ done >"$work/digest"
 # The tlog flag: these bundles are never uploaded to a transparency log.
 cosign verify-blob --key "$key" --signature "$work/signature" \
   --insecure-ignore-tlog=true "$work/digest" >"$work/cosign.log" 2>&1 || {
-  cat "$work/cosign.log" >&2
-  # cosign exits 1 for every failure. Only these whole lines, its answers for a
-  # signature that does not match, say anything about the bundle. An
-  # unreachable KMS, a bad key path or an unsupported cosign says nothing.
+  cat "$work/cosign.log" >&2 || true
+  # cosign exits 1 for every failure. Only the answers below, each a whole
+  # "Error: " line, say that the signature does not match. They are those of
+  # sigstore v1.10.5, which cosign v3.0.6 uses: ECDSA (ASN.1 and IEEE P1363),
+  # RSA and ed25519 keys, then Azure and Vault keys. A GCP key pinned to a
+  # version puts its own words in front. An unreachable KMS, a bad key path or
+  # an unsupported cosign says nothing about the bundle.
   while IFS= read -r line; do
-    case $line in
-      "Error: invalid signature when validating ASN.1 encoded signature" | \
-        "Error: ecdsa: Invalid IEEE_P1363 encoded bytes" | \
-        "Error: crypto/rsa: verification error" | \
-        "Error: failed to verify signature")
+    answer=${line#"Error: "}
+    [ "$answer" != "$line" ] || continue
+    case ${answer#"failed to verify for fixed version: "} in
+      "invalid signature when validating ASN.1 encoded signature" | \
+        "invalid signature when validating IEEE_P1363 encoded signature" | \
+        "ecdsa: Invalid IEEE_P1363 encoded bytes" | \
+        "crypto/rsa: verification error" | \
+        "failed to verify signature" | \
+        "failed vault verification")
         fail "cosign did not verify the signature with this key"
         ;;
     esac
