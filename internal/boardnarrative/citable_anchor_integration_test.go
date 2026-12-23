@@ -56,6 +56,11 @@ func TestCitableExcerptsNeedACatalogueAnchor(t *testing.T) {
 	seed("A no fit", "none", nil)
 	seed("B not mapped yet", "not_mapped_yet", nil)
 
+	// An anchored version with passing evidence, replaced by a `none` one.
+	replaced := seed("Replaced", "exact", &anchorID)
+	successor := seed("Replaced, no fit", "none", nil)
+	exec(`UPDATE controls SET superseded_by = $1 WHERE id = $2`, successor, replaced)
+
 	got, err := NewStore(app, nil).citableExcerpts(dbtest.WithTenantCtx(t, tenant))
 	if err != nil {
 		t.Fatalf("citableExcerpts: %v", err)

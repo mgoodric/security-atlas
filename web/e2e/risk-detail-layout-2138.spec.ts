@@ -537,6 +537,9 @@ test("#3254 a superseded linked control is marked, with its current version", as
   await expect(page.getByTestId("risk-controls-superseded-note")).toContainText(
     "drift back towards inherent",
   );
+  await expect(page.getByTestId("risk-controls-superseded-note")).toContainText(
+    `controls carry-forward ${CONTROL_FAIL}`,
+  );
   await expect(
     page.getByTestId(`risk-controls-row-${CONTROL_PASS}`),
   ).not.toContainText("Superseded");

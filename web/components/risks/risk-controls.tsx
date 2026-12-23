@@ -256,7 +256,13 @@ export function RiskControls({ risk, canEdit }: Props) {
           >
             A new version has replaced a linked control. This risk&apos;s
             residual still reads the old version, while new evidence goes to the
-            new one, so the score can drift back towards inherent.{" "}
+            new one, so the score can drift back towards inherent. A tenant
+            admin can carry the links forward with{" "}
+            {[...superseded.keys()].map((id) => (
+              <code key={id} className="block break-all">
+                security-atlas-cli controls carry-forward {id}
+              </code>
+            ))}
             <a
               href={CARRY_FORWARD_DOCS_URL}
               target="_blank"
@@ -264,8 +270,7 @@ export function RiskControls({ risk, canEdit }: Props) {
               className="text-primary hover:underline"
             >
               How to carry links forward
-            </a>{" "}
-            (tenant admin).
+            </a>
           </p>
         ) : null}
 

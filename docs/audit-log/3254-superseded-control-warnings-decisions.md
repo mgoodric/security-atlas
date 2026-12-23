@@ -17,7 +17,7 @@ Both gaps were found by reading code during the review of #3238.
   part of the ticket.
 - **The upload notice is handed to the new version's page through the query
   cache.** The redirect after a superseding upload is unchanged. A reload drops
-  the notice; the risk page's marker is the lasting signal.
+  the notice. The risk page's marker lasts, for risk links only.
 - **The risk marker is on the detail read only** (`GET /v1/risks/{id}`), not the
   register list.
 - **The anchor filter applies to every narrative section**, because all sections

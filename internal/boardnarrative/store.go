@@ -111,7 +111,7 @@ func (s *Store) SectionRollup(ctx context.Context, section SectionKey, periodEnd
 	return def.buildRollup(brief, excerpts)
 }
 
-// citableExcerpts reads the bounded set of tenant-owned, SCF-anchored controls
+// citableExcerpts reads the bounded set of tenant-owned, active, SCF-anchored controls
 // (with a recent passing evidence record) the coverage section may cite — the controls behind
 // the coverage numbers (guardrail 1's bounded cited excerpts, P0-440-8). The
 // LIMIT bounds the prompt (threat-model D); the query is RLS-scoped so only
@@ -128,6 +128,8 @@ func (s *Store) citableExcerpts(ctx context.Context) ([]Excerpt, error) {
 			  -- not_mapped_yet) is not in the coverage numbers, so it is not
 			  -- offered as support for them.
 			  AND c.scf_anchor_id IS NOT NULL
+			  -- Coverage counts active versions only.
+			  AND c.superseded_by IS NULL
 			  AND EXISTS (
 			      SELECT 1 FROM evidence_records e
 			      WHERE e.tenant_id = c.tenant_id
