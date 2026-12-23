@@ -403,12 +403,14 @@ services:
       ATLAS_OAUTH_CLIENT_AUTH_IP_RATE_PER_MIN: ${ATLAS_OAUTH_CLIENT_AUTH_IP_RATE_PER_MIN:-120}
       # #2479: per-principal limit on Evaluate now.
       ATLAS_EVALUATE_RATE_PER_MIN: ${ATLAS_EVALUATE_RATE_PER_MIN:-6}
-      # #3271: PDF render limits. Empty takes the server's default.
+      # #3271: PDF render limits. Empty takes the server's default. A
+      # self-host usually holds one tenant, so it may use both default slots;
+      # set ATLAS_PDF_RENDER_MAX_PER_TENANT=1 if it hosts more than one.
       ATLAS_PDF_RENDER_TIMEOUT: ${ATLAS_PDF_RENDER_TIMEOUT:-}
       ATLAS_PDF_RENDER_MAX_CONCURRENCY: ${ATLAS_PDF_RENDER_MAX_CONCURRENCY:-}
       ATLAS_PDF_RENDER_QUEUE_WAIT: ${ATLAS_PDF_RENDER_QUEUE_WAIT:-}
       ATLAS_PDF_RENDER_MAX_PER_PERSON: ${ATLAS_PDF_RENDER_MAX_PER_PERSON:-}
-      ATLAS_PDF_RENDER_MAX_PER_TENANT: ${ATLAS_PDF_RENDER_MAX_PER_TENANT:-}
+      ATLAS_PDF_RENDER_MAX_PER_TENANT: ${ATLAS_PDF_RENDER_MAX_PER_TENANT:-2}
       ATLAS_PDF_RENDER_QUEUE_PER_PERSON: ${ATLAS_PDF_RENDER_QUEUE_PER_PERSON:-}
       ATLAS_PDF_RENDER_QUEUE_PER_TENANT: ${ATLAS_PDF_RENDER_QUEUE_PER_TENANT:-}
       # #2698: needs-attention large-read warning threshold.
