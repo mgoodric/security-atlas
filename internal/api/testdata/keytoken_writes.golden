@@ -135,9 +135,11 @@ allow  POST /v1/controls/remap-proposals/approve-unchanged
 allow  POST /v1/controls/remap-proposals/{id}/approve
 allow  POST /v1/controls/remap-proposals/{id}/keep-legacy
 allow  POST /v1/controls/remap-proposals/{id}/reject
+allow  POST /v1/controls/{id}/anchor
 allow  POST /v1/controls/{id}/attestations
 allow  POST /v1/controls/{id}/carry-forward
 allow  POST /v1/controls/{id}/evaluate
+allow  POST /v1/controls/{id}/no-fit
 allow  POST /v1/controls/{id}/owner
 allow  POST /v1/controls:bulk-assign-owner
 allow  POST /v1/controls:upload-bundle
