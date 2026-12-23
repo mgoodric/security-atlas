@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 	"sync/atomic"
 
@@ -34,6 +35,10 @@ func SetAllowInsecureHTTP(allow bool) { allowInsecureHTTP.Store(allow) }
 // every hop: http.Client sends each redirect through the transport, which
 // makes a redirect that downgrades https:// to a non-loopback http:// fail
 // the same way.
+//
+// While an origin is pinned (PinOrigin, for the saved sign-in) it also refuses,
+// with ErrOtherOrigin, a request or redirect hop to any other scheme, host or
+// port.
 func Guard(next http.RoundTripper) http.RoundTripper {
 	if next == nil {
 		next = http.DefaultTransport
@@ -58,9 +63,19 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 			if req.Body != nil {
 				_ = req.Body.Close()
 			}
-			return nil, fmt.Errorf("%w: it is for %s, not %q (a redirect?): pass --token, or run `security-atlas-cli login --issuer %s --client-id <client id>` and use that as the endpoint",
-				ErrOtherOrigin, *want, got, got)
+			// No sign-in hint: got can be an address a server chose.
+			return nil, fmt.Errorf("%w: it is for %s, not %q (a redirect?): check the endpoint",
+				ErrOtherOrigin, *want, got)
 		}
+	}
+	if onFirstSend.Load() != nil {
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+			GotConn: func(httptrace.GotConnInfo) {
+				if f := onFirstSend.Swap(nil); f != nil {
+					(*f)()
+				}
+			},
+		}))
 	}
 	return g.next.RoundTrip(req)
 }

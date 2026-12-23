@@ -92,9 +92,9 @@ func Client(timeout time.Duration) *http.Client {
 		// first request and on every redirect hop (#2257).
 		Transport: Guard(transport),
 		// CheckRedirect: leave nil to use net/http's default redirect
-		// policy (max 10 hops). Slice 088 explicitly preserves the
-		// default; future slices may tighten this for credential
-		// endpoints if cross-origin redirect risk surfaces.
+		// policy (max 10 hops), as slice 088 does. Cross-origin redirects
+		// are refused in Guard, and only while the saved sign-in's origin
+		// is pinned (PinOrigin, #3248).
 		// Jar: nil (CLI is stateless; cookies are not part of any
 		// supported auth path — bearer tokens are passed via header).
 	}
