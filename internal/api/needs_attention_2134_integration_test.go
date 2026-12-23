@@ -221,6 +221,37 @@ func TestNeedsAttention2134_ForMeAndForAll(t *testing.T) {
 	}
 }
 
+// #3231: an approver narrows the everyone view to one owner's items.
+func TestNeedsAttention2134_OwnerFilter(t *testing.T) {
+	e := newNAEnv2134(t)
+	a := e.fx.A
+
+	want := map[string]bool{}
+	for _, it := range e.mustList(t, e.other, "?for=all&limit=100").Items {
+		if it.Owner != nil && it.Owner.UserID == a.Owner.String() {
+			want[it.Band+"/"+it.ID] = true
+		}
+	}
+	got := e.mustList(t, e.other, "?for=all&limit=100&owner="+a.Owner.String())
+	if len(want) == 0 || got.For != "all" || got.Total != len(want) || got.Counts["ownership_gap"] != 0 {
+		t.Fatalf("owner filter: for=%q total=%d counts=%v; want all, %d, no gaps", got.For, got.Total, got.Counts, len(want))
+	}
+	for k := range keys2134(got.Items) {
+		if !want[k] {
+			t.Errorf("owner filter: unexpected %s", k)
+		}
+	}
+	// A control_owner is not an approver.
+	claims := testjwt.OwnerFor(uuid.MustParse(a.ID), []string{"control_owner"})
+	claims.Subject = "user:" + uuid.NewString()
+	if st, _ := e.list(t, e.srv.IssueTestJWT(t, claims), "?for=all&owner="+a.Other.String()); st != http.StatusForbidden {
+		t.Errorf("non-approver: status %d; want 403", st)
+	}
+	if st, _ := e.list(t, e.other, "?for=all&owner=nope"); st != http.StatusBadRequest {
+		t.Errorf("bad owner id: status %d; want 400", st)
+	}
+}
+
 func TestNeedsAttention2134_OrderAndPaging(t *testing.T) {
 	e := newNAEnv2134(t)
 	all := e.mustList(t, e.other, "?for=all&limit=100").Items

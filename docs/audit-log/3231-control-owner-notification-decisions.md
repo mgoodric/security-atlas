@@ -24,9 +24,11 @@ of the start of its run.
 4. **One notification per request**, written in the assignment transaction.
    With more than one control it links to `/needs-attention` filtered to the
    recipient's controls; each entry keeps its own control link.
-5. **Never evidenced** means owned, with no evaluation, or an inconclusive one
-   whose freshness is `no_evidence` and no `last_observed_at`. Those rows use
-   the existing `inconclusive` band, since the calendar review row for the
-   same control is dropped. Lapsed evidence keeps the seven-day wait.
+5. **Never evidenced** means owned, with a current state that saw no record,
+   and no history on any version of the bundle: no ledger record, and no
+   evaluation with a `last_observed_at`, a pass or a fail. Those rows use the
+   existing `inconclusive` band, and the calendar review row for the same
+   control is dropped. Lapsed evidence keeps the seven-day wait; a new bundle
+   version of a lapsed control does not count as never evidenced.
 6. **Muting** follows the existing per-event preference, which gains
    `control_owner_assigned`.

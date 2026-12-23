@@ -6,6 +6,7 @@
 package controls_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -122,7 +123,7 @@ func cleanupOwnerRows(t *testing.T, s setupResult) {
 	t.Helper()
 	t.Cleanup(func() {
 		for _, table := range []string{"notifications", "user_notification_preferences", "control_owner_assignment_audit_log", "control_owner_assignments"} {
-			_, _ = s.admin.Exec(t.Context(), "DELETE FROM "+table+" WHERE tenant_id = $1", s.tenant)
+			_, _ = s.admin.Exec(context.Background(), "DELETE FROM "+table+" WHERE tenant_id = $1", s.tenant)
 		}
 	})
 }
@@ -179,6 +180,15 @@ func TestOwnerAssigned_IsToldSeesItAttestsAndItLeaves(t *testing.T) {
 	}
 	if _, listed := controlItemsFor(t, s, owner, "for=me")[controlID]; listed {
 		t.Fatal("still listed after the attestation")
+	}
+
+	// The record alone is history: with no evaluation to show it, the
+	// control still does not read as never evidenced.
+	if _, err := s.admin.Exec(t.Context(), "DELETE FROM control_evaluations WHERE control_id = $1", controlID); err != nil {
+		t.Fatalf("drop evaluations: %v", err)
+	}
+	if got := controlItemsFor(t, s, owner, "for=me")[controlID]; got == link {
+		t.Fatal("an attested control with no evaluation reads as never evidenced")
 	}
 }
 

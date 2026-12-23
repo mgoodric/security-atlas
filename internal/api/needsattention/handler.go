@@ -656,11 +656,11 @@ type OwnedUnevidenced struct {
 	AssignedAt         time.Time
 }
 
-// neverHadEvidence reports whether a list row has an owner and no evidence
-// at all: there is no evaluation yet, or the latest ones saw no record
-// (freshness no_evidence, no last_observed_at). Lapsed evidence keeps its last_observed_at, so a lapsed
-// control is not one of these and still waits InconclusiveDays. An excepted
-// or not-applicable control owes nothing.
+// neverHadEvidence reports whether a list row has an owner and a current
+// state with no evidence behind it: there is no evaluation yet, or the latest
+// ones saw no record (freshness no_evidence, no last_observed_at). Lapsed
+// evidence keeps its last_observed_at. An excepted or not-applicable control
+// owes nothing. neverEvidenced then checks the control's history.
 func neverHadEvidence(c dbx.ListActiveControlsWithStateRow) bool {
 	if !c.OwnerUserID.Valid || c.StateLastObservedAt.Valid {
 		return false
@@ -671,7 +671,10 @@ func neverHadEvidence(c dbx.ListActiveControlsWithStateRow) bool {
 }
 
 // neverEvidenced reads, for the owned controls with no evidence ever, what
-// each asks of its owner and when they were given it (#3231).
+// each asks of its owner and when they were given it (#3231). "Ever" covers
+// every version of the control's bundle: a record in the ledger, or an
+// earlier evaluation that saw one or reached pass or fail. A control with
+// such history has lapsed and still waits InconclusiveDays.
 func neverEvidenced(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, rows []dbx.ListActiveControlsWithStateRow) (map[uuid.UUID]OwnedUnevidenced, error) {
 	var ids []uuid.UUID
 	for _, c := range rows {
@@ -687,7 +690,17 @@ func neverEvidenced(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, rows []d
 		`SELECT c.id, c.implementation_type::text, coa.updated_at
 		   FROM controls c
 		   JOIN control_owner_assignments coa ON coa.tenant_id = c.tenant_id AND coa.control_id = c.id
-		  WHERE c.tenant_id = $1 AND c.id = ANY($2::uuid[])`, tenantID, ids)
+		  WHERE c.tenant_id = $1 AND c.id = ANY($2::uuid[])
+		    AND NOT EXISTS (
+		        SELECT 1 FROM controls v
+		         WHERE v.tenant_id = c.tenant_id AND (v.id = c.id OR v.bundle_id = c.bundle_id)
+		           AND (EXISTS (SELECT 1 FROM evidence_records e
+		                         WHERE e.tenant_id = v.tenant_id AND e.control_id = v.id)
+		             OR EXISTS (SELECT 1 FROM evidence_records e
+		                         WHERE e.tenant_id = v.tenant_id AND e.control_ref = v.id::text)
+		             OR EXISTS (SELECT 1 FROM control_evaluations ev
+		                         WHERE ev.tenant_id = v.tenant_id AND ev.control_id = v.id AND ev.evaluated_as_of IS NULL
+		                           AND (ev.last_observed_at IS NOT NULL OR ev.result IN ('pass', 'fail')))))`, tenantID, ids)
 	if err != nil {
 		return nil, fmt.Errorf("unevidenced owned controls: %w", err)
 	}
