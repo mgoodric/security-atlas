@@ -47,10 +47,10 @@ WHERE tenant_id = $1 AND revoked_at IS NULL
 ORDER BY issued_at DESC;
 
 -- name: ListAllActiveAPIKeys :many
--- Load-at-boot scan for the credstore persistence layer (OE-435): every
--- non-revoked key across ALL tenants, so a process restart can rehydrate
--- the in-memory credstore. Runs once at startup under the BYPASSRLS
--- atlas_migrate pool — the same pre-tenant-context posture as
+-- Scan for the credstore persistence layer (OE-435): every non-revoked key
+-- across ALL tenants. A process restart rehydrates the in-memory credstore
+-- from it, and recovery-key revocation reads it (#3245). Runs under the
+-- BYPASSRLS atlas_migrate pool — the same pre-tenant-context posture as
 -- GetAPIKeyByHash (the row's tenant_id is what the credential CARRIES;
 -- per-request authorization still happens against it). Expired and
 -- past-grace rows are filtered by the caller, which owns the clock.

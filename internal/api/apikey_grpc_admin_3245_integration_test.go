@@ -9,15 +9,18 @@ package api_test
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	adminv1 "github.com/mgoodric/security-atlas/gen/proto/admin/v1"
 	evidencev1 "github.com/mgoodric/security-atlas/gen/proto/evidence/v1"
+	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/auth/apikeystore"
 	"github.com/mgoodric/security-atlas/internal/dbtest"
 )
@@ -211,4 +214,91 @@ func pushRequest3245() *evidencev1.PushRequest {
 	rec := goodRecord()
 	rec.EvidenceKind = kind3211
 	return &evidencev1.PushRequest{Record: rec}
+}
+
+func (e *env3211) ownedKey(t *testing.T, user uuid.UUID, in apikeystore.IssueInput) (id, token string) {
+	t.Helper()
+	in.IssuedBy = &user
+	c, tok, err := e.keys.Issue(dbtest.WithTenantCtx(t, e.tenant), e.tenant, in, apikeystore.Actor{})
+	if err != nil {
+		t.Fatalf("issue owned key: %v", err)
+	}
+	return c.ID, tok
+}
+
+func (e *env3211) seedUser(t *testing.T) uuid.UUID {
+	t.Helper()
+	user := uuid.New()
+	if _, err := e.admin.Exec(context.Background(),
+		`INSERT INTO users (id, tenant_id, email, display_name, status) VALUES ($1, $2, $3, $3, 'active')`,
+		user, e.tenant, user.String()+"@example.com"); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+	return user
+}
+
+// untouched fails if id was given a retirement deadline or a successor.
+func (e *env3211) untouched(t *testing.T, id string) {
+	t.Helper()
+	var retired bool
+	var successors int
+	if err := e.admin.QueryRow(context.Background(),
+		`SELECT retires_at IS NOT NULL, (SELECT count(*) FROM api_keys s WHERE s.rotated_from = k.id)
+		 FROM api_keys k WHERE k.id = $1`, strings.TrimPrefix(id, "key_")).Scan(&retired, &successors); err != nil {
+		t.Fatalf("read %s: %v", id, err)
+	}
+	if retired || successors != 0 {
+		t.Errorf("refused rotate of %s changed it: retired=%v successors=%d", id, retired, successors)
+	}
+}
+
+// A rotate hands the caller the successor's plaintext, so another user's key
+// is not rotated: the caller could act as that user. Revoking it stays open.
+func TestGRPCAdmin3245_RotateRefusesAnotherUsersKey(t *testing.T) {
+	e := newEnv3211(t, nil, nil)
+	user := e.seedUser(t)
+	id, token := e.ownedKey(t, user, apikeystore.IssueInput{})
+
+	if _, err := e.rotate(t, id); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("Rotate of another user's key = %v; want PermissionDenied", err)
+	}
+	e.untouched(t, id)
+	e.requirePush(t, codes.OK, "owned key after refused rotate", token)
+
+	// The owner's own admin key may rotate it.
+	_, ownerAdmin := e.ownedKey(t, user, apikeystore.IssueInput{IsAdmin: true})
+	stub, done := e.h.adminClient(t)
+	defer done()
+	if _, err := stub.Rotate(bearerCtx(ownerAdmin), &adminv1.RotateRequest{Id: id}); err != nil {
+		t.Fatalf("owner's Rotate of their own key: %v", err)
+	}
+
+	if err := e.revoke(t, id); err != nil {
+		t.Fatalf("Revoke of another user's key: %v", err)
+	}
+	e.requirePush(t, codes.Unauthenticated, "revoked owned key", token)
+}
+
+// The calendar feed reads only the credstore's memory, which a rotate through
+// api_keys does not reach, so the successor would not open the feed.
+func TestGRPCAdmin3245_RotateRefusesCalendarToken(t *testing.T) {
+	e := newEnv3211(t, nil, nil)
+	for _, kinds := range [][]string{
+		{credstore.KindCalendarRead},
+		{credstore.KindCalendarRead, kind3211},
+	} {
+		c, _, err := e.keys.Issue(dbtest.WithTenantCtx(t, e.tenant), e.tenant,
+			apikeystore.IssueInput{AllowedKinds: kinds}, apikeystore.Actor{})
+		if err != nil {
+			t.Fatalf("issue: %v", err)
+		}
+		_, err = e.rotate(t, c.ID)
+		if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "calendar") {
+			t.Fatalf("Rotate of kinds %v = %v; want FailedPrecondition naming the calendar", kinds, err)
+		}
+		e.untouched(t, c.ID)
+		if err := e.revoke(t, c.ID); err != nil {
+			t.Fatalf("Revoke of a calendar token: %v", err)
+		}
+	}
 }

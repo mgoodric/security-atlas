@@ -23,6 +23,12 @@ Consequences:
 - A gRPC-rotated key with an `api_keys` row now gets a `bearer.Generate`
   token with the production prefix, not bare hex.
 
+gRPC Rotate refuses two kinds of key that have a row; both can still be
+revoked. Another user's key, because the caller would receive a token that
+acts as that user. A calendar feed token, because the feed reads only the
+credstore's memory and the successor would not open it; refusing was chosen
+over giving the feed a second lookup path.
+
 ## D2. Recovery revocation also scans api_keys
 
 `credstore.RevokePurpose` reads `LoadActive` for matching keys it does not
@@ -40,13 +46,11 @@ Each lookup is now bounded at 2s. No rate limit is added:
   the lookup would throttle real evidence pushes.
 - A per-token limit does nothing against a caller who varies the token, and a
   per-address limit is shared by every connector behind one proxy.
-- Tokens are random values of at least 160 bits (`bearer.SecretLen`; the
+- Generated tokens are random values of at least 160 bits (`bearer.SecretLen`; the
   credstore's are 256), so guessing is not the risk.
 
-Remaining risk: the deadline bounds how long each lookup holds on, not how
-many run at once. A flood of unknown tokens can still queue on the auth pool,
-which HTTP key checks share. A limit at the ingress is the place to address
-that if it is ever seen.
+Each lookup is bounded at 2s. Limits on request volume belong at the ingress
+and are not part of this change.
 
 ## D4. cmd/atlas ordering is checked from source
 

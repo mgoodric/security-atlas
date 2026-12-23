@@ -5,6 +5,7 @@ package admin
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -115,6 +116,7 @@ func (s *Service) Issue(ctx context.Context, req *adminv1.IssueRequest) (*adminv
 }
 
 // Rotate issues a successor token and starts the predecessor's grace window.
+// Some keys with an api_keys row are refused; see mayRotate.
 func (s *Service) Rotate(ctx context.Context, req *adminv1.RotateRequest) (*adminv1.RotateResponse, error) {
 	caller, err := requireKeyID(ctx, req.GetId())
 	if err != nil {
@@ -128,7 +130,7 @@ func (s *Service) Rotate(ctx context.Context, req *adminv1.RotateRequest) (*admi
 	if s.inDatabase(req.GetId()) {
 		err = s.withKey(ctx, caller, req.GetId(), func(kctx context.Context, id uuid.UUID) (kerr error) {
 			successor, bearer, predecessorExpiresAt, kerr = s.keys.RotateWithGrace(
-				kctx, caller.TenantID, id, apikeystore.ActorOf(caller), s.store.RotationGrace())
+				kctx, caller.TenantID, id, apikeystore.ActorOf(caller), s.store.RotationGrace(), mayRotate(caller))
 			return kerr
 		})
 	} else if err = s.requireOwnKey(caller, req.GetId()); err != nil {
@@ -137,6 +139,9 @@ func (s *Service) Rotate(ctx context.Context, req *adminv1.RotateRequest) (*admi
 		successor, bearer, predecessorExpiresAt, err = s.store.RotateAudited(ctx, caller, req.GetId())
 	}
 	if err != nil {
+		if _, refused := status.FromError(err); refused {
+			return nil, err
+		}
 		if unknownKey(err) {
 			return nil, status.Errorf(codes.NotFound, "unknown key id %q", req.GetId())
 		}
@@ -236,6 +241,26 @@ func (s *Service) requireOwnKey(caller credstore.Credential, id string) error {
 		return status.Errorf(codes.NotFound, "unknown key id %q", id)
 	}
 	return nil
+}
+
+// mayRotate refuses a rotation whose successor the caller must not get. A
+// rotate returns the new plaintext, so another user's key is refused: holding
+// it would be acting as that user. A calendar feed token is refused because
+// the feed reads only the credstore's memory, which a successor written to
+// api_keys does not reach. Both can still be revoked.
+func mayRotate(caller credstore.Credential) func(credstore.Credential) error {
+	return func(key credstore.Credential) error {
+		if credstore.OwnedByUser(key) {
+			owner, _ := credstore.CallerUserID(key)
+			if self, isUser := credstore.CallerUserID(caller); !isUser || self != owner {
+				return status.Error(codes.PermissionDenied, "this key belongs to another user and cannot be rotated; revoke it instead")
+			}
+		}
+		if slices.Contains(key.Kinds, credstore.KindCalendarRead) {
+			return status.Error(codes.FailedPrecondition, "a calendar feed token cannot be rotated; revoke it and subscribe to the calendar again")
+		}
+		return nil
+	}
 }
 
 // inDatabase reports whether id is to be acted on in api_keys.

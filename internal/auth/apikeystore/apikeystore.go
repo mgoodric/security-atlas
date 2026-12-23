@@ -169,12 +169,13 @@ func (s *Store) Issue(ctx context.Context, tenantID string, in IssueInput, by Ac
 // the same transaction (#2609): before is the predecessor, after is the
 // successor and the predecessor's retirement.
 func (s *Store) Rotate(ctx context.Context, tenantID string, predecessorID uuid.UUID, by Actor) (credstore.Credential, string, time.Time, error) {
-	return s.RotateWithGrace(ctx, tenantID, predecessorID, by, s.rotationGrace)
+	return s.RotateWithGrace(ctx, tenantID, predecessorID, by, s.rotationGrace, nil)
 }
 
 // RotateWithGrace is Rotate with the caller's grace window: the gRPC admin
-// service rotates with the credstore's, not this store's (#3245).
-func (s *Store) RotateWithGrace(ctx context.Context, tenantID string, predecessorID uuid.UUID, by Actor, grace time.Duration) (credstore.Credential, string, time.Time, error) {
+// service rotates with the credstore's, not this store's (#3245). allow, when
+// not nil, sees the locked predecessor and its error refuses the rotation.
+func (s *Store) RotateWithGrace(ctx context.Context, tenantID string, predecessorID uuid.UUID, by Actor, grace time.Duration, allow func(credstore.Credential) error) (credstore.Credential, string, time.Time, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return credstore.Credential{}, "", time.Time{}, err
@@ -205,6 +206,11 @@ func (s *Store) RotateWithGrace(ctx context.Context, tenantID string, predecesso
 	// exchange it and act as the owner. It would also restart the expiry.
 	if pred.Purpose != nil && *pred.Purpose == credstore.PurposeAPIAccess {
 		return credstore.Credential{}, "", time.Time{}, ErrPersonalKeyNotRotatable
+	}
+	if allow != nil {
+		if err := allow(credentialFromRow(pred)); err != nil {
+			return credstore.Credential{}, "", time.Time{}, err
+		}
 	}
 
 	in := IssueInput{
@@ -359,8 +365,7 @@ func (s *Store) authenticate(ctx context.Context, token string, touch bool) (cre
 		return credstore.Credential{}, ErrUnknownKey
 	}
 	hash := s.hasher.Hash(token)
-	// Any caller, signed in or not, reaches this lookup: a slow database
-	// must not hold its request or its pool connection open (#3245).
+	// Bounded, as the credstore's gate lookups are (#3245).
 	ctx, cancel := context.WithTimeout(ctx, userGateTimeout)
 	defer cancel()
 	q := dbx.New(s.authPool)
