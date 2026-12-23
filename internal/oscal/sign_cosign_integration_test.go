@@ -40,7 +40,8 @@ type localKeyCosign struct {
 func (l *localKeyCosign) SignBlob(ctx context.Context, _ string, blob []byte) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "cosign", "sign-blob",
 		"--key", l.privPath, "--yes",
-		"--use-signing-config=false", "--tlog-upload=false", "-")
+		"--use-signing-config=false", "--tlog-upload=false",
+		"--new-bundle-format=false", "-")
 	cmd.Env = append(os.Environ(), "COSIGN_PASSWORD=")
 	cmd.Stdin = bytes.NewReader(blob)
 	out, err := cmd.Output()
