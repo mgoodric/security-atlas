@@ -216,6 +216,10 @@ back into the authenticated app — never the notification details. When
 ever sent. The channel sends only; it never receives mail. `ATLAS_SMTP_PASSWORD`
 is read from the environment only and is never logged.
 
+The same settings let an admin email a [local invite](install.md#invite-a-second-person).
+That needs `ATLAS_PUBLIC_BASE_URL` too, because the link in the email is
+built from it; without it, invites are copy-the-link only.
+
 | Variable                | Default   | Required? | Scope  | Description                                                                                                                                                                    |
 | ----------------------- | --------- | --------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `ATLAS_SMTP_HOST`       | _(unset)_ | no        | server | SMTP relay host. When unset the email channel is inert (no mail sent). Set host + sender to enable email delivery.                                                             |
