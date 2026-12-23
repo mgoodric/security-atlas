@@ -2,7 +2,12 @@ import { describe, expect, test } from "vitest";
 
 import type { Notification } from "@/lib/api/audit";
 
-import { inAppPath, notificationView } from "./notification-view";
+import {
+  inAppPath,
+  mergeNotificationPages,
+  nextNotificationsOffset,
+  notificationView,
+} from "./notification-view";
 
 function note(type: string, payload: Record<string, unknown>): Notification {
   return {
@@ -55,5 +60,27 @@ describe("notificationView (#3231)", () => {
     ]) {
       expect(inAppPath(bad)).toBeUndefined();
     }
+  });
+});
+
+describe("notification paging", () => {
+  const row = (id: string) => ({ id }) as Notification;
+  const full = { notifications: [row("a"), row("b")] };
+
+  test("asks for the next page only while pages come back full", () => {
+    expect(nextNotificationsOffset([full], 2)).toBe(2);
+    expect(nextNotificationsOffset([full, full], 2)).toBe(4);
+    expect(
+      nextNotificationsOffset([full, { notifications: [row("c")] }], 2),
+    ).toBeUndefined();
+    expect(nextNotificationsOffset([], 2)).toBeUndefined();
+  });
+
+  test("drops a row repeated across pages", () => {
+    const merged = mergeNotificationPages([
+      full,
+      { notifications: [row("b"), row("c")] },
+    ]);
+    expect(merged.map((n) => n.id)).toEqual(["a", "b", "c"]);
   });
 });

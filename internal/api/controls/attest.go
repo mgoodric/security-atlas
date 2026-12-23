@@ -48,6 +48,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -74,10 +75,11 @@ import (
 
 // AttestationKind is the platform evidence_kind used for manual
 // attestations. Slice 014 ships the schema at this id at boot; #2111's
-// `manual.attestation/1.2.0.json` adds result + fail_reason.
+// `manual.attestation/1.2.0.json` adds result + fail_reason, and #3256's
+// `1.4.0.json` adds authorized_by + self_assigned_owner.
 const (
 	AttestationKind    = attestation.Kind
-	AttestationVersion = "1.2.0"
+	AttestationVersion = "1.4.0"
 	// IngestionPath is the ledger-row tag identifying records that flow
 	// through this handler. Canvas §4.7 enumerates the allowed values
 	// (push/pull/subscribe/webhook/manual_upload); slice 002's
@@ -176,6 +178,9 @@ type idempotencyReader interface {
 // superseded reports that the control has a later attestation than it,
 // under the engine's latest-attestation order (#2520).
 type priorAttestation struct {
+	// basis is what the record says admitted it (#3256); zero for a record
+	// written before 1.4.0.
+	basis      attestBasis
 	observedAt time.Time
 	superseded bool
 }
@@ -231,7 +236,11 @@ func (p poolControlReader) AttestationByIdempotencyKey(ctx context.Context, tena
 		if eerr != nil {
 			return eerr
 		}
-		out, found = priorAttestation{observedAt: observed, superseded: newer}, true
+		var basis attestBasis
+		if err := json.Unmarshal(rec.Payload, &basis); err != nil {
+			return fmt.Errorf("decode attestation payload: %w", err)
+		}
+		out, found = priorAttestation{observedAt: observed, superseded: newer, basis: basis}, true
 		return nil
 	})
 	return out, found, err
@@ -312,20 +321,21 @@ func newAttestHandlerWithReader(reader controlByIDReader) *AttestHandler {
 }
 
 // assignedOwnerReader reports whether a user is the control's assigned
-// owner (#3231). poolControlReader implements it; the contract test's stub
+// owner (#3231), and whether that user made the assignment themselves
+// (#3256). poolControlReader implements it; the contract test's stub
 // reader does not need to.
 type assignedOwnerReader interface {
-	IsAssignedOwner(ctx context.Context, tenantID string, controlID, userID uuid.UUID) (bool, error)
+	AssignedOwner(ctx context.Context, tenantID string, controlID, userID uuid.UUID) (owns, selfAssigned bool, err error)
 }
 
-// IsAssignedOwner reads control_owner_assignments inside a tenant-GUC read
+// AssignedOwner reads control_owner_assignments inside a tenant-GUC read
 // tx, so RLS confines it to the caller's tenant.
-func (p poolControlReader) IsAssignedOwner(ctx context.Context, tenantID string, controlID, userID uuid.UUID) (bool, error) {
+func (p poolControlReader) AssignedOwner(ctx context.Context, tenantID string, controlID, userID uuid.UUID) (bool, bool, error) {
 	tenantUUID, err := uuid.Parse(tenantID)
 	if err != nil {
-		return false, fmt.Errorf("parse tenant: %w", err)
+		return false, false, fmt.Errorf("parse tenant: %w", err)
 	}
-	var owns bool
+	var owns, self bool
 	err = pgx.BeginTxFunc(ctx, p.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		if terr := tenancy.ApplyTenant(ctx, tx); terr != nil {
 			return terr
@@ -341,29 +351,67 @@ func (p poolControlReader) IsAssignedOwner(ctx context.Context, tenantID string,
 			return gerr
 		}
 		owns = row.OwnerUserID.Valid && uuid.UUID(row.OwnerUserID.Bytes) == userID
+		self = owns && uuid.UUID(row.AssignedBy.Bytes) == userID
 		return nil
 	})
-	return owns, err
+	return owns, self, err
 }
 
-// callerMayAttest reports whether cred may attest the control: it holds the
-// control's owner_role (authz.HasOwnerRole), or it is the user assigned as
-// the control's owner (#3231). Assignment grants no role: the assigned owner
-// must also hold a role OPA admits to the attestation write, so a viewer or
-// auditor named owner is told they cannot attest.
-func (h *AttestHandler) callerMayAttest(ctx context.Context, cred credstore.Credential, row dbx.GetControlByIDRow) (bool, error) {
-	if authz.HasOwnerRole(cred, row.OwnerRole) {
-		return true, nil
+// What admitted an attestation (#3256), recorded as payload.authorized_by.
+const (
+	authorizedByOwnerRole     = "owner_role"
+	authorizedByAssignedOwner = "assigned_owner"
+	// authorizedByAdmin is the admin flag (super admin, or an admin API
+	// key) on a caller who neither holds the role nor owns the control.
+	authorizedByAdmin = "admin"
+)
+
+// attestBasis is why a caller may attest a control. A zero authorizedBy
+// means they may not.
+type attestBasis struct {
+	AuthorizedBy string `json:"authorized_by"`
+	// SelfAssigned: the attestor is the assigned owner and made that
+	// assignment themselves. It refuses nothing; the audit view shows it.
+	SelfAssigned bool `json:"self_assigned_owner"`
+}
+
+// scopeValue is the control_owner scope dimension: the owner_role only when
+// the attestor holds it, else the basis, so a record never names a role its
+// attestor lacks.
+func (b attestBasis) scopeValue(ownerRole string) string {
+	if b.AuthorizedBy == authorizedByOwnerRole {
+		return ownerRole
 	}
+	return b.AuthorizedBy
+}
+
+// callerMayAttest reports on what basis cred may attest the control: it
+// holds the control's owner_role, or it is the user assigned as the
+// control's owner (#3231), or it carries the admin flag. Assignment grants
+// no role: the assigned owner must also hold a role OPA admits to the
+// attestation write, so a viewer or auditor named owner is told they cannot
+// attest.
+func (h *AttestHandler) callerMayAttest(ctx context.Context, cred credstore.Credential, row dbx.GetControlByIDRow) (attestBasis, error) {
+	var owns, self bool
 	owners, ok := h.reader.(assignedOwnerReader)
-	if !ok || (!authz.IsTenantControlOwner(cred) && !authz.IsTenantApprover(cred)) {
-		return false, nil
+	userID, isUser := credstore.CallerUserID(cred)
+	if ok && isUser {
+		var err error
+		owns, self, err = owners.AssignedOwner(ctx, cred.TenantID, uuid.UUID(row.ID.Bytes), userID)
+		if err != nil {
+			return attestBasis{}, err
+		}
 	}
-	userID, ok := credstore.CallerUserID(cred)
-	if !ok {
-		return false, nil
+	b := attestBasis{SelfAssigned: self}
+	switch {
+	case row.OwnerRole != "" && slices.Contains(authz.AckRoleLabels(cred), row.OwnerRole):
+		b.AuthorizedBy = authorizedByOwnerRole
+	case owns && (authz.IsTenantControlOwner(cred) || authz.IsTenantApprover(cred)):
+		b.AuthorizedBy = authorizedByAssignedOwner
+	case authz.HasOwnerRole(cred, row.OwnerRole):
+		b.AuthorizedBy = authorizedByAdmin
 	}
-	return owners.IsAssignedOwner(ctx, cred.TenantID, uuid.UUID(row.ID.Bytes), userID)
+	return b, nil
 }
 
 // ----- wire types -----
@@ -466,7 +514,7 @@ func (h *AttestHandler) AttestForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	canAttest, err := h.callerMayAttest(ctx, cred, row)
+	basis, err := h.callerMayAttest(ctx, cred, row)
 	if err != nil {
 		writeAttestError(w, http.StatusInternalServerError, "owner lookup: "+err.Error())
 		return
@@ -485,7 +533,7 @@ func (h *AttestHandler) AttestForm(w http.ResponseWriter, r *http.Request) {
 		OwnerRole:              row.OwnerRole,
 		FreshnessClass:         row.FreshnessClass,
 		ManualEvidenceSchema:   schemaMap,
-		CallerCanAttest:        canAttest,
+		CallerCanAttest:        basis.AuthorizedBy != "",
 		PlatformSchemaKind:     AttestationKind,
 		PlatformSchemaVersion:  AttestationVersion,
 		PlatformSchemaRequires: []string{"attestor", "statement"},
@@ -577,12 +625,12 @@ func (h *AttestHandler) Submit(w http.ResponseWriter, r *http.Request) {
 
 	// AC-5: the control's owner_role, or its assigned owner (#3231).
 	// Admins satisfy any role (wildcard).
-	allowed, aerr := h.callerMayAttest(ctx, cred, row)
+	basis, aerr := h.callerMayAttest(ctx, cred, row)
 	if aerr != nil {
 		writeAttestError(w, http.StatusInternalServerError, "owner lookup: "+aerr.Error())
 		return
 	}
-	if !allowed {
+	if basis.AuthorizedBy == "" {
 		writeAttestError(w, http.StatusForbidden,
 			fmt.Sprintf("caller is not this control's owner and does not hold owner_role %q", row.OwnerRole))
 		return
@@ -646,7 +694,12 @@ func (h *AttestHandler) Submit(w http.ResponseWriter, r *http.Request) {
 	// would carry a new time and hash differently. Reuse the first
 	// request's observed_at so the retry deduplicates instead of 409ing.
 	if req.ObservedAt == "" && found {
-		observed = prior
+		observed = prior.observedAt
+	}
+	// Likewise the basis: an owner reassignment between the request and its
+	// retry must not turn the retry into a 409 (#3256).
+	if found && prior.basis.AuthorizedBy != "" {
+		basis = prior.basis
 	}
 
 	// Build the manual.attestation.v1 payload. actor_type=human and
@@ -656,6 +709,11 @@ func (h *AttestHandler) Submit(w http.ResponseWriter, r *http.Request) {
 		"attestor":  cred.UserID,
 		"statement": req.Statement,
 		"result":    result,
+
+		"authorized_by": basis.AuthorizedBy,
+	}
+	if basis.SelfAssigned {
+		payload["self_assigned_owner"] = true
 	}
 	if failReason != "" {
 		payload["fail_reason"] = failReason
@@ -679,7 +737,7 @@ func (h *AttestHandler) Submit(w http.ResponseWriter, r *http.Request) {
 		ControlId:      id.String(),
 		Scope: []*evidencev1.ScopeDimension{{
 			Key:    "control_owner",
-			Values: []string{row.OwnerRole},
+			Values: []string{basis.scopeValue(row.OwnerRole)},
 		}},
 		ObservedAt: timestamppb.New(observed),
 		Result:     attestResultProto(result),
@@ -826,7 +884,7 @@ const attestMaxKeyGenerations = 32
 var errAttestKeyChainExhausted = fmt.Errorf("the same attestation was repeated more than %d times in one %s window without an idempotency_key; send an idempotency_key with each attestation", attestMaxKeyGenerations, attestRetryWindow)
 
 // resolveIdempotencyKey picks the key the attestation is recorded under,
-// and returns the observed_at of the record already under it, if any.
+// and returns the record already under it, if any.
 //
 // A client-supplied key is used as-is and dedupes strictly. A
 // server-derived key dedupes a retry, but not a repeat that a later
@@ -840,18 +898,18 @@ var errAttestKeyChainExhausted = fmt.Errorf("the same attestation was repeated m
 //
 // Without a reader that can look keys up (unit tests) it reports no prior
 // record, and a retry falls back to ingest's 409.
-func (h *AttestHandler) resolveIdempotencyKey(ctx context.Context, tenantID, userID string, controlID uuid.UUID, body []byte, clientKey string, now time.Time) (string, time.Time, bool, error) {
+func (h *AttestHandler) resolveIdempotencyKey(ctx context.Context, tenantID, userID string, controlID uuid.UUID, body []byte, clientKey string, now time.Time) (string, priorAttestation, bool, error) {
 	lr, canLookup := h.reader.(idempotencyReader)
 	if clientKey != "" {
 		if !canLookup {
-			return clientKey, time.Time{}, false, nil
+			return clientKey, priorAttestation{}, false, nil
 		}
 		prior, found, err := lr.AttestationByIdempotencyKey(ctx, tenantID, controlID, clientKey)
-		return clientKey, prior.observedAt, found, err
+		return clientKey, prior, found, err
 	}
 	base := deriveIdempotencyKey(userID, controlID.String(), body, now.Truncate(attestRetryWindow))
 	if !canLookup {
-		return base, time.Time{}, false, nil
+		return base, priorAttestation{}, false, nil
 	}
 	for gen := 0; gen < attestMaxKeyGenerations; gen++ {
 		key := base
@@ -860,16 +918,16 @@ func (h *AttestHandler) resolveIdempotencyKey(ctx context.Context, tenantID, use
 		}
 		prior, found, err := lr.AttestationByIdempotencyKey(ctx, tenantID, controlID, key)
 		if err != nil {
-			return "", time.Time{}, false, err
+			return "", priorAttestation{}, false, err
 		}
 		if !found {
-			return key, time.Time{}, false, nil
+			return key, priorAttestation{}, false, nil
 		}
 		if !prior.superseded {
-			return key, prior.observedAt, true, nil
+			return key, prior, true, nil
 		}
 	}
-	return "", time.Time{}, false, errAttestKeyChainExhausted
+	return "", priorAttestation{}, false, errAttestKeyChainExhausted
 }
 
 func ingestErrorToStatus(err error) int {

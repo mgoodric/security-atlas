@@ -35,6 +35,7 @@ import { enumLabel } from "@/lib/labels/enum-labels";
 import { prettyJSON, scopeLabel } from "../format";
 import { SourceAttribution } from "../source-attribution";
 import {
+  attestationBasis,
   attestationFields,
   isManualAttestation,
   resultBadgeVariant,
@@ -147,6 +148,7 @@ export default function EvidenceDetailPage({
 function AttestationCard({ evidence }: { evidence: EvidenceDetail }) {
   const a = attestationFields(evidence.payload);
   const href = safeHttpUrl(a.supportingUri);
+  const basis = attestationBasis(evidence.payload, evidence.ingestion_path);
   return (
     <Card data-testid="evidence-detail-attestation">
       <CardHeader>
@@ -157,6 +159,16 @@ function AttestationCard({ evidence }: { evidence: EvidenceDetail }) {
           <Field label="Attestor" testId="evidence-detail-attestor">
             <Person id={a.attestor} freeText />
           </Field>
+          {basis ? (
+            <Field label="Allowed because" testId="evidence-detail-allowed-by">
+              {basis.allowedBy}
+            </Field>
+          ) : null}
+          {basis?.selfAssigned ? (
+            <Field label="Assignment" testId="evidence-detail-self-assigned">
+              The attestor assigned themselves as this control&apos;s owner.
+            </Field>
+          ) : null}
           <Field label="Statement" testId="evidence-detail-statement">
             {a.statement ? <Markdown source={a.statement} /> : "—"}
           </Field>
