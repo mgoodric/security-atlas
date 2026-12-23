@@ -141,6 +141,17 @@ const PurposeBootstrapRecovery = "bootstrap-recovery"
 // (PolicySyncOnly); only the policy sync endpoint will accept it.
 const PurposePolicySync = "policy-sync"
 
+// PurposeAPIAccess marks a key a person issued for themselves (#3223). Its
+// only use is the exchange at POST /oauth/token; every API surface refuses
+// the key itself (ExchangeOnly).
+const PurposeAPIAccess = "api-access"
+
+// ExchangeOnly reports whether c is a personal key that may only be
+// exchanged for an access token.
+func (c Credential) ExchangeOnly() bool {
+	return c.Purpose == PurposeAPIAccess
+}
+
 // PolicySyncOnly reports whether c is a policy-sync key, which every route
 // but the policy sync endpoint refuses.
 func (c Credential) PolicySyncOnly() bool {
@@ -546,6 +557,9 @@ func (s *Store) Rotate(id string) (successor Credential, bearer string, predeces
 	})
 }
 
+// ErrPersonalKeyNotRotatable is the refusal to rotate a personal key.
+var ErrPersonalKeyNotRotatable = errors.New("credstore: a personal API key cannot be rotated")
+
 // rotateLocked builds the successor of id and, when a Persister is
 // attached, hands it to persist before either key changes in memory.
 // Caller must hold s.mu.
@@ -557,6 +571,11 @@ func (s *Store) rotateLocked(id string, persist func(pc PersistedCredential, pre
 	}
 	if !pred.retiresAt.IsZero() {
 		err = ErrUnknownKey
+		return
+	}
+	// #3223: a personal key is revoked and recreated, never rotated.
+	if pred.cred.Purpose == PurposeAPIAccess {
+		err = ErrPersonalKeyNotRotatable
 		return
 	}
 

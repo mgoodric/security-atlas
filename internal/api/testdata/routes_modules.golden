@@ -11,6 +11,7 @@ DELETE /v1/admin/super-admins/{user_id} settings_admin
 DELETE /v1/audit-periods/{id}/auditors/{userID} audit_periods
 DELETE /v1/csf/profiles/{kind}/selections/{requirement_id} frameworks
 DELETE /v1/decisions/{id}/links/{kind}/{targetID} risk
+DELETE /v1/me/api-keys/{id} settings_admin
 DELETE /v1/me/sessions settings_admin
 DELETE /v1/me/sessions/{id} settings_admin
 DELETE /v1/org_units/{id} risk
@@ -364,6 +365,7 @@ POST /v1/mcp/write-proposals settings_admin
 POST /v1/mcp/write-proposals/{id}/confirm settings_admin
 POST /v1/mcp/write-proposals/{id}/reject settings_admin
 POST /v1/mcp/write-proposals/{id}/withdraw settings_admin
+POST /v1/me/api-keys settings_admin
 POST /v1/metrics/{id}/inputs dashboard
 POST /v1/org_units risk
 POST /v1/oscal/component-claims/{id}:accept third_party_risk/vendor_claims

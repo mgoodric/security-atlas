@@ -49,6 +49,17 @@ type AtlasClaims struct {
 	AvailableTenants []uuid.UUID            `json:"atlas:available_tenants,omitempty"`
 	Roles            map[uuid.UUID][]string `json:"atlas:roles,omitempty"`
 	SuperAdmin       bool                   `json:"atlas:super_admin,omitempty"`
+	// APIKey is set only on a token exchanged from a personal API key
+	// (#3223). Its presence is what tells such a token from an interactive
+	// sign-in.
+	APIKey *APIKeyClaim `json:"atlas:api_key,omitempty"`
+}
+
+// APIKeyClaim names the key a token was exchanged from and the role cap the
+// key carried. Empty Roles means the key was uncapped.
+type APIKeyClaim struct {
+	ID    string   `json:"id"`
+	Roles []string `json:"roles,omitempty"`
 }
 
 // ValidationParams supplies the values Validate compares claims
