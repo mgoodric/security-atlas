@@ -9,7 +9,7 @@
 //   - mandatory_tests  reject a bundle that carries no tests.
 //
 // This module holds ONLY pure logic (the mode set, the human labels +
-// one-line explanations, and a defensive parser). It is intentionally a
+// one-line explanations, and a type guard). It is intentionally a
 // `.ts` (not the page `.tsx`) so the vitest node tier can exercise every
 // branch — the page component itself is Playwright-covered (slice 069:
 // vitest is node-only, no JSX). No backend change: this drives the existing
@@ -27,13 +27,6 @@ export const GATE_MODES: readonly GateMode[] = [
   "advisory",
   "mandatory_tests",
 ] as const;
-
-// DEFAULT_GATE_MODE is the value the control pre-selects when the current
-// tenant value is unknown. Slice 608 D2: an absent tenants row (or any
-// unrecognised stored value) resolves to `strict` server-side, so `strict`
-// is the honest display default — it is exactly what the gate enforces for a
-// tenant that has never changed the policy.
-export const DEFAULT_GATE_MODE: GateMode = "strict";
 
 // GateModeOption is the rendered shape: the persisted value, a short human
 // label, and the AC-3 one-line explanation of the mode's effect.
@@ -70,15 +63,6 @@ export const GATE_MODE_OPTIONS: readonly GateModeOption[] = [
 // isGateMode is the type guard for an arbitrary string.
 export function isGateMode(v: unknown): v is GateMode {
   return v === "strict" || v === "advisory" || v === "mandatory_tests";
-}
-
-// parseGateMode maps an arbitrary wire value (e.g. from a PATCH response) to a
-// GateMode, falling back to the default for anything unrecognised, empty, or
-// missing. This mirrors the platform resolver's fail-safe-toward-strict read
-// (slice 608 D2): the display never claims a looser posture than the server
-// would actually enforce.
-export function parseGateMode(v: unknown): GateMode {
-  return isGateMode(v) ? v : DEFAULT_GATE_MODE;
 }
 
 // describeGateMode returns the AC-3 one-line explanation for a mode. Falls

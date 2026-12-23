@@ -7276,12 +7276,18 @@ paths:
           schema:
             type: string
       responses:
-        default:
-          description: Default response envelope.
+        "200":
+          description: OK.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Ack"
+                $ref: "#/components/schemas/TenantResponse"
+        default:
+          description: Error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
     patch:
       summary: PATCH /v1/tenants/{id} — rename a tenant and/or set its control-bundle gate policy, risk review cadence, Allow self-approval or vendor initial-review window (per-tenant admin or super_admin)
       tags: [tenants]
@@ -7295,12 +7301,18 @@ paths:
           schema:
             type: string
       responses:
-        default:
-          description: Default response envelope.
+        "200":
+          description: OK.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Ack"
+                $ref: "#/components/schemas/TenantResponse"
+        default:
+          description: Error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /v1/test/issue-jwt:
     post:
       summary: Mint a test JWT (env-gated by ATLAS_TEST_MODE; absent in production)
@@ -8130,3 +8142,45 @@ components:
           type: integer
         next_cursor:
           type: string
+    TenantResponse:
+      type: object
+      required:
+        - tenant
+      additionalProperties: false
+      properties:
+        tenant:
+          $ref: "#/components/schemas/TenantSettings"
+    TenantSettings:
+      type: object
+      required:
+        - id
+        - name
+        - is_bootstrap_tenant
+        - bundle_gate_mode
+        - risk_review_cadence_days
+        - allow_self_approval
+        - vendor_initial_review_days
+        - created_at
+        - updated_at
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        is_bootstrap_tenant:
+          type: boolean
+        bundle_gate_mode:
+          type: string
+        risk_review_cadence_days:
+          type: integer
+        allow_self_approval:
+          type: boolean
+        vendor_initial_review_days:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
