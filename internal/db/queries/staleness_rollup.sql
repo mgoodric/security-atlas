@@ -6,6 +6,12 @@
 -- writes `evidence.staleness` notifications into the slice-029 notifications
 -- store — one per-control alert on a threshold crossing, plus a weekly digest.
 --
+-- staleness_rollup_log dedup keys (#3306):
+--   'alert:<control_id>' the recipient has been told this control is stale;
+--                        deleted once the control is fresh again.
+--   'alert:baseline'     the recipient's first run is behind them.
+--   'digest:<YYYY-Www>'  that week's digest is settled.
+--
 -- All queries are tenant-scoped via the leading tenant_id; RLS under FORCE is
 -- the defense-in-depth boundary and the WHERE clause is the primary
 -- correctness guarantee (canvas invariant #6). The cross-tenant leak
@@ -54,3 +60,11 @@ SELECT COUNT(*) AS claim_count
 FROM staleness_rollup_log
 WHERE tenant_id         = $1
   AND recipient_user_id = $2;
+
+-- name: ReleaseStalenessAlertClaims :exec
+-- A control that is fresh again may alert again: drop every recipient's claim
+-- on it. The keys are 'alert:<control_id>'.
+DELETE FROM staleness_rollup_log
+WHERE tenant_id = $1
+  AND kind      = 'staleness_alert'
+  AND dedup_key = ANY(sqlc.arg(dedup_keys)::text[]);

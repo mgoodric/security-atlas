@@ -1979,6 +1979,12 @@ type Querier interface {
 	// writes `evidence.staleness` notifications into the slice-029 notifications
 	// store — one per-control alert on a threshold crossing, plus a weekly digest.
 	//
+	// staleness_rollup_log dedup keys (#3306):
+	//   'alert:<control_id>' the recipient has been told this control is stale;
+	//                        deleted once the control is fresh again.
+	//   'alert:baseline'     the recipient's first run is behind them.
+	//   'digest:<YYYY-Www>'  that week's digest is settled.
+	//
 	// All queries are tenant-scoped via the leading tenant_id; RLS under FORCE is
 	// the defense-in-depth boundary and the WHERE clause is the primary
 	// correctness guarantee (canvas invariant #6). The cross-tenant leak
@@ -4015,6 +4021,9 @@ type Querier interface {
 	// instead of applying a shipped manifest. One row per tenant and bundle;
 	// first_held_at restarts when a different shipped manifest is held back.
 	RecordStockControlHoldback(ctx context.Context, arg RecordStockControlHoldbackParams) error
+	// A control that is fresh again may alert again: drop every recipient's claim
+	// on it. The keys are 'alert:<control_id>'.
+	ReleaseStalenessAlertClaims(ctx context.Context, arg ReleaseStalenessAlertClaimsParams) error
 	// Clears every member of a group (Replace `members`, or Delete soft-disable).
 	// Returns affected-row count.
 	RemoveAllSCIMGroupMembers(ctx context.Context, arg RemoveAllSCIMGroupMembersParams) (int64, error)

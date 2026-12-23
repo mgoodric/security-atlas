@@ -1287,7 +1287,7 @@ func main() {
 			ss := stalenesssched.New(sPool, pool, logger)
 			run.fatal("staleness scheduler", func() error {
 				defer sPool.Close()
-				fmt.Fprintf(os.Stderr, "atlas: staleness scheduler ticking every %s (weekly digest Mondays 09:00 UTC)\n", interval.String())
+				fmt.Fprintf(os.Stderr, "atlas: staleness scheduler ticking every %s (weekly digest after Mondays 09:00 UTC)\n", interval.String())
 				return ss.Run(ctx, interval)
 			})
 		}

@@ -98,6 +98,10 @@ const (
 	// recipient, for the same reason (#3289). Key: hashtext(tenant uuid ||
 	// ':' || recipient user id).
 	PersonnelOverdue Namespace = 17
+	// StalenessRollup serialises one tenant's evidence-staleness rollup, so
+	// no replica acts on a freshness read older than another's writes
+	// (#3306). Key: hashtext(tenant uuid text).
+	StalenessRollup Namespace = 18
 )
 
 // Keys within IntegrationTestSeed. Distinct values; never reuse one.
@@ -136,6 +140,7 @@ func All() []Entry {
 		{PersonalKeyIssue, "personal_key_issue"},
 		{DecisionOverdue, "decision_overdue"},
 		{PersonnelOverdue, "personnel_overdue"},
+		{StalenessRollup, "staleness_rollup"},
 	}
 }
 

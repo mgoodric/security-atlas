@@ -3,6 +3,7 @@ package staleness
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/audit/notifications"
+	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/eval"
 	"github.com/mgoodric/security-atlas/internal/freshness"
@@ -67,55 +69,33 @@ type TenantReport struct {
 type classified struct {
 	band Band
 	item DigestItem
+	// hadEvidence is false for a control with no evidence at all. It is stale
+	// but never "went" stale, so it counts in the digest and does not alert.
+	hadEvidence bool
 }
 
 // RollupTenant runs the staleness rollup for the tenant currently in ctx. The
 // caller MUST have set the tenant GUC (the scheduler does this via
-// tenancy.WithTenant before calling). The pass:
+// tenancy.WithTenant before calling). In one transaction, under a per-tenant
+// advisory lock, the pass:
 //
-//  1. reads the freshness read model (every control's derived state),
-//  2. classifies each control into a band,
-//  3. enumerates the tenant's active users (recipients),
-//  4. for each recipient: writes one per-control alert per newly-stale control
-//     (idempotent on the recompute period) and one weekly digest (idempotent
-//     on the ISO-week), honoring the per-user in_app opt-out.
+//  1. reads the freshness read model and classifies each control into a band,
+//  2. releases the alert claims of every control that is fresh again,
+//  3. for each active user, writes one alert per control that newly went
+//     stale and, once per digest week, one digest.
 //
-// Every write happens under THIS tenant's GUC; a recipient is always one of
-// THIS tenant's users (threat-model I). `weekly` controls whether the digest
-// is attempted this pass (the scheduler only sets it on the weekly trigger).
-func (s *Store) RollupTenant(ctx context.Context, weekly bool) (TenantReport, error) {
+// A user's first pass writes no alerts: it claims the current stale controls
+// and leaves the digest as the one summary. A user who opted out of in_app is
+// claimed the same way and written nothing, so opting back in does not release
+// a backlog.
+//
+// Everything that decides "already sent" is in staleness_rollup_log, so it
+// holds across restarts and replicas. Every write happens under THIS tenant's
+// GUC; a recipient is always one of THIS tenant's users (threat-model I).
+func (s *Store) RollupTenant(ctx context.Context) (TenantReport, error) {
 	now := s.now()
 	rep := TenantReport{}
 
-	// 1+2: read freshness + classify. Pure read of the read model.
-	rows, err := s.freshness.List(ctx)
-	if err != nil {
-		return rep, fmt.Errorf("staleness: list freshness: %w", err)
-	}
-	classifiedRows := make([]classified, 0, len(rows))
-	for _, r := range rows {
-		band := Classify(Cell{ValidUntil: r.ValidUntil, IsStale: r.IsStale}, now, s.approachingWindow)
-		if band == BandFresh {
-			continue
-		}
-		if band == BandStale {
-			rep.StaleControls++
-		} else {
-			rep.ApprControls++
-		}
-		classifiedRows = append(classifiedRows, classified{
-			band: band,
-			item: DigestItem{
-				ControlID:      r.ControlID.String(),
-				FreshnessClass: r.FreshnessClass,
-				Band:           band.String(),
-			},
-		})
-	}
-
-	// 3+4 run in one tenant tx so the recipient enumeration, the dedup
-	// claims, and the notification writes all share the tenant GUC + commit
-	// atomically per tenant.
 	tenantID, err := tenantIDFromCtx(ctx)
 	if err != nil {
 		return rep, err
@@ -128,23 +108,63 @@ func (s *Store) RollupTenant(ctx context.Context, weekly bool) (TenantReport, er
 	if err := tenancy.ApplyTenant(ctx, tx); err != nil {
 		return rep, err
 	}
+	if err := advisorylock.LockText(ctx, tx, advisorylock.StalenessRollup, tenantID.String()); err != nil {
+		return rep, fmt.Errorf("staleness: lock: %w", err)
+	}
 	q := dbx.New(tx)
+
+	// Read AFTER the lock: an older read could re-claim a control another
+	// replica just saw go fresh.
+	rows, err := s.freshness.List(ctx)
+	if err != nil {
+		return rep, fmt.Errorf("staleness: list freshness: %w", err)
+	}
+	if len(rows) == 0 {
+		// The read model is not populated yet. This is not a run: claiming the
+		// first pass or the week now would swallow both.
+		return rep, tx.Commit(ctx)
+	}
+	classifiedRows := make([]classified, 0, len(rows))
+	var notStale []string
+	for _, r := range rows {
+		band := Classify(Cell{ValidUntil: r.ValidUntil, IsStale: r.IsStale}, now, s.approachingWindow)
+		if band != BandStale {
+			notStale = append(notStale, alertKey(r.ControlID.String()))
+		}
+		if band == BandFresh {
+			continue
+		}
+		if band == BandStale {
+			rep.StaleControls++
+		} else {
+			rep.ApprControls++
+		}
+		classifiedRows = append(classifiedRows, classified{
+			band:        band,
+			hadEvidence: r.ValidUntil != nil,
+			item: DigestItem{
+				ControlID:      r.ControlID.String(),
+				FreshnessClass: r.FreshnessClass,
+				Band:           band.String(),
+			},
+		})
+	}
+	if len(notStale) > 0 {
+		if err := q.ReleaseStalenessAlertClaims(ctx, dbx.ReleaseStalenessAlertClaimsParams{
+			TenantID:  pgUUID(tenantID),
+			DedupKeys: notStale,
+		}); err != nil {
+			return rep, fmt.Errorf("staleness: release claims: %w", err)
+		}
+	}
 
 	users, err := q.ListActiveUsersForTenant(ctx, pgUUID(tenantID))
 	if err != nil {
 		return rep, fmt.Errorf("staleness: list users: %w", err)
 	}
 	rep.Recipients = len(users)
-	if len(users) == 0 {
-		// Nothing to deliver; still commit (no-op) so the tx closes cleanly.
-		return rep, tx.Commit(ctx)
-	}
 
-	// Pull each user's in_app preference for the evidence_staleness event so
-	// an explicit opt-out suppresses delivery (AC-7). Default-on-missing-row.
-	period := recomputePeriodKey(now)
-	week := isoWeekKey(now)
-	periodStart, periodEnd := isoWeekBounds(now)
+	week, periodStart, periodEnd := digestPeriod(now)
 
 	for _, u := range users {
 		recipient := uuid.UUID(u.ID.Bytes).String()
@@ -152,50 +172,52 @@ func (s *Store) RollupTenant(ctx context.Context, weekly bool) (TenantReport, er
 		if err != nil {
 			return rep, err
 		}
-		if !optedIn {
-			continue // explicit in_app opt-out for evidence_staleness
+		firstRun, err := s.claim(ctx, q, tenantID, recipient, kindAlert, baselineKey)
+		if err != nil {
+			return rep, err
 		}
 
-		// Per-control alerts: only the stale band fires an alert (approaching
-		// is digest-only — the early-warning is summarized, not per-control
-		// pinged, to keep alert volume honest).
+		// Per-control alerts: only the stale band fires (approaching is
+		// digest-only, to keep alert volume honest).
 		for _, c := range classifiedRows {
-			if c.band != BandStale {
+			if c.band != BandStale || !c.hadEvidence {
 				continue
 			}
-			dedup := fmt.Sprintf("alert:%s:%s:%s", c.item.ControlID, c.band.String(), period)
-			wrote, err := s.writeIfClaimed(ctx, q, tenantID, recipient, "staleness_alert", dedup, s.alertPayload(c.item))
+			claimed, err := s.claim(ctx, q, tenantID, recipient, kindAlert, alertKey(c.item.ControlID))
 			if err != nil {
 				return rep, err
 			}
-			if wrote {
-				rep.AlertsWritten++
-			} else {
+			switch {
+			case !claimed:
 				rep.AlertsDeduped++
+			case optedIn && !firstRun:
+				if err := s.notify(ctx, q, tenantID, recipient, s.alertPayload(c.item)); err != nil {
+					return rep, err
+				}
+				rep.AlertsWritten++
 			}
 		}
 
-		// Weekly digest: one per recipient per ISO-week.
-		if weekly && (rep.StaleControls > 0 || rep.ApprControls > 0) {
-			dedup := fmt.Sprintf("digest:%s", week)
+		// Weekly digest: one per recipient per digest week. The week is
+		// claimed even with nothing to report, so a control going stale on
+		// Wednesday does not produce a Wednesday digest.
+		claimed, err := s.claim(ctx, q, tenantID, recipient, kindDigest, week)
+		if err != nil {
+			return rep, err
+		}
+		switch {
+		case !claimed:
+			rep.DigestsDeduped++
+		case optedIn && len(classifiedRows) > 0:
 			items := make([]DigestItem, 0, len(classifiedRows))
 			for _, c := range classifiedRows {
 				items = append(items, c.item)
 			}
 			payload := BuildDigestPayload(items, rep.StaleControls, rep.ApprControls, periodStart, periodEnd, FreshnessViewPath)
-			raw, err := json.Marshal(payload)
-			if err != nil {
-				return rep, fmt.Errorf("staleness: marshal digest: %w", err)
-			}
-			wrote, err := s.writeIfClaimedRaw(ctx, q, tenantID, recipient, "staleness_digest", dedup, raw)
-			if err != nil {
+			if err := s.notify(ctx, q, tenantID, recipient, payload); err != nil {
 				return rep, err
 			}
-			if wrote {
-				rep.DigestsWritten++
-			} else {
-				rep.DigestsDeduped++
-			}
+			rep.DigestsWritten++
 		}
 	}
 
@@ -224,36 +246,33 @@ func (s *Store) inAppEnabled(ctx context.Context, q *dbx.Queries, tenantID uuid.
 	return true, nil // default-on
 }
 
-// writeIfClaimed claims the dedup key, and on a fresh claim writes the
-// notification with the given typed payload. Returns whether a row was
-// written (false = deduped). Idempotency (AC-5/AC-12): the claim's ON CONFLICT
-// DO NOTHING makes a re-run a no-op.
-func (s *Store) writeIfClaimed(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID, recipient, kind, dedup string, payload any) (bool, error) {
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return false, fmt.Errorf("staleness: marshal payload: %w", err)
-	}
-	return s.writeIfClaimedRaw(ctx, q, tenantID, recipient, kind, dedup, raw)
-}
-
-func (s *Store) writeIfClaimedRaw(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID, recipient, kind, dedup string, raw []byte) (bool, error) {
-	claimID, err := q.ClaimStalenessRollup(ctx, dbx.ClaimStalenessRollupParams{
+// claim records dedup as delivered to recipient. It returns false when it
+// already was: the insert's ON CONFLICT DO NOTHING is the idempotency guard.
+func (s *Store) claim(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID, recipient, kind, dedup string) (bool, error) {
+	_, err := q.ClaimStalenessRollup(ctx, dbx.ClaimStalenessRollupParams{
 		ID:              pgUUID(uuid.New()),
 		TenantID:        pgUUID(tenantID),
 		RecipientUserID: recipient,
 		Kind:            kind,
 		DedupKey:        dedup,
-		NotificationID:  pgtype.UUID{}, // backfilled below on a fresh claim
+		NotificationID:  pgtype.UUID{},
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
-		if err == pgx.ErrNoRows {
-			return false, nil // already delivered this logical event — dedup
-		}
 		return false, fmt.Errorf("staleness: claim %s: %w", kind, err)
 	}
-	_ = claimID
-	// Fresh claim: write the notification row. The notification type is the
-	// load-bearing evidence.staleness string the delivery channels consume.
+	return true, nil
+}
+
+// notify writes one evidence.staleness notification, the type string the
+// delivery channels consume.
+func (s *Store) notify(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID, recipient string, payload any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("staleness: marshal payload: %w", err)
+	}
 	if _, err := q.CreateNotification(ctx, dbx.CreateNotificationParams{
 		ID:              pgUUID(uuid.New()),
 		TenantID:        pgUUID(tenantID),
@@ -261,9 +280,9 @@ func (s *Store) writeIfClaimedRaw(ctx context.Context, q *dbx.Queries, tenantID 
 		Type:            notifications.TypeEvidenceStaleness,
 		Payload:         raw,
 	}); err != nil {
-		return false, fmt.Errorf("staleness: write notification: %w", err)
+		return fmt.Errorf("staleness: write notification: %w", err)
 	}
-	return true, nil
+	return nil
 }
 
 func (s *Store) alertPayload(item DigestItem) AlertPayload {
@@ -278,12 +297,25 @@ func (s *Store) alertPayload(item DigestItem) AlertPayload {
 	}
 }
 
-// recomputePeriodKey buckets `now` into the recompute window so a control that
-// stays stale across multiple ticks within one window is alerted ONCE. The
-// bucket is the UTC truncation to DefaultRecomputeInterval.
-func recomputePeriodKey(now time.Time) string {
-	bucket := now.UTC().Truncate(DefaultRecomputeInterval)
-	return bucket.Format("20060102T1504Z")
+// Ledger kinds (the table's CHECK) and alert dedup keys.
+const (
+	kindAlert   = "staleness_alert"
+	kindDigest  = "staleness_digest"
+	baselineKey = "alert:baseline"
+)
+
+// digestHour is how far into Monday (UTC) the digest week starts.
+const digestHour = 9 * time.Hour
+
+func alertKey(controlID string) string { return "alert:" + controlID }
+
+// digestPeriod names the digest owed at `now`: its ledger key and the ISO week
+// it covers. Shifting by digestHour makes the week roll over at Monday 09:00
+// UTC, so any pass in the following seven days can still send it.
+func digestPeriod(now time.Time) (string, time.Time, time.Time) {
+	at := now.UTC().Add(-digestHour)
+	start, end := isoWeekBounds(at)
+	return "digest:" + isoWeekKey(at), start, end
 }
 
 // isoWeekKey is the digest idempotency bucket: one digest per ISO-week.

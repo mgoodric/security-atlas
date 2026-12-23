@@ -33,10 +33,9 @@ const DefaultRecomputeInterval = 6 * time.Hour
 //     Tenant A's stale evidence can NEVER reach Tenant B's notifications
 //     (canvas invariant #6 / threat-model I).
 //
-// The weekly digest is attempted only on a tick whose wall-clock falls in the
-// Monday-09:00-UTC window; the per-control alerts run every tick. Both writes
-// are idempotent, so an extra tick inside the digest window never
-// double-delivers (AC-5).
+// Every tick attempts both the alerts and the weekly digest; the claim ledger
+// decides what is still owed (see Store.RollupTenant), so the digest goes out
+// on the first tick after Monday 09:00 UTC whatever time the server started.
 type Scheduler struct {
 	migratorPool *pgxpool.Pool
 	appPool      *pgxpool.Pool
@@ -64,7 +63,6 @@ type SweepReport struct {
 	AlertsWritten  int
 	DigestsWritten int
 	TenantFailures int
-	Weekly         bool
 }
 
 // Run executes the cron until ctx is cancelled. Fires a sweep immediately on
@@ -102,13 +100,11 @@ func (s *Scheduler) Run(ctx context.Context, interval time.Duration) error {
 }
 
 // SweepOnce runs one cycle: enumerate tenants, run each tenant's rollup under
-// its own GUC, tally. The weekly digest is attempted iff `now` is in the
-// Monday-09:00-UTC window. Per-tenant try/log/continue — one failing tenant
+// its own GUC, tally. Per-tenant try/log/continue — one failing tenant
 // does not abort the others.
 func (s *Scheduler) SweepOnce(ctx context.Context) (SweepReport, error) {
 	now := s.now()
-	weekly := isWeeklyDigestWindow(now)
-	rep := SweepReport{Weekly: weekly}
+	rep := SweepReport{}
 
 	tenantIDs, err := dbx.New(s.migratorPool).ListTenantsForMetricsScheduler(ctx)
 	if err != nil {
@@ -116,6 +112,7 @@ func (s *Scheduler) SweepOnce(ctx context.Context) (SweepReport, error) {
 	}
 	fresh := freshness.NewStore(s.appPool)
 	store := NewStore(s.appPool, fresh)
+	store.now = func() time.Time { return now }
 
 	for _, t := range tenantIDs {
 		if !t.Valid {
@@ -128,7 +125,7 @@ func (s *Scheduler) SweepOnce(ctx context.Context) (SweepReport, error) {
 			rep.TenantFailures++
 			continue
 		}
-		tr, err := store.RollupTenant(tctx, weekly)
+		tr, err := store.RollupTenant(tctx)
 		if err != nil {
 			s.logger.Error("staleness scheduler: tenant rollup", "tenant", tenantID, "err", err.Error())
 			rep.TenantFailures++
@@ -142,19 +139,9 @@ func (s *Scheduler) SweepOnce(ctx context.Context) (SweepReport, error) {
 		"tenants", rep.TenantsSwept,
 		"alerts", rep.AlertsWritten,
 		"digests", rep.DigestsWritten,
-		"weekly", rep.Weekly,
 		"failures", rep.TenantFailures,
 	)
 	return rep, nil
-}
-
-// isWeeklyDigestWindow reports whether `now` is in the weekly digest trigger
-// window: Monday, hour 09 UTC. The window is one hour wide; the digest write
-// is idempotent on the ISO-week, so multiple ticks inside the window (e.g. a
-// 6-hour cadence lands at most one tick in the hour) never double-deliver.
-func isWeeklyDigestWindow(now time.Time) bool {
-	u := now.UTC()
-	return u.Weekday() == time.Monday && u.Hour() == 9
 }
 
 type discardWriter struct{}
