@@ -144,8 +144,11 @@ empty to turn that token off; the word `none` there would be the token. The
 pods read the Secret at boot, so after changing it run `kubectl rollout restart`
 on `deployment/security-atlas-atlas`, and on `deployment/security-atlas-minio`
 too if the MinIO credentials changed. With the inline Secret, changing a
-`secrets.*` value restarts them by itself. Editing that Secret with `kubectl`,
-or deleting it, restarts nothing: run `kubectl rollout restart` then too.
+`secrets.*` value restarts them by itself. After editing that Secret
+with `kubectl`, run `kubectl rollout restart` on both. If you deleted it, do not
+restart anything yet: run `helm upgrade` first, which creates it again with new
+generated values. That restarts both if `secrets.bearerHashKey` is unset; if you
+set it, run `kubectl rollout restart` afterwards.
 
 ### Default credentials
 
@@ -164,7 +167,8 @@ kubectl -n security-atlas get secret security-atlas-secrets \
 Any value you set inline must be long and random (`openssl rand -hex 32`).
 
 - **Rendering without the cluster** (Argo CD, `helm template`) generates new
-  values on every render: use `secrets.existingSecret` there.
+  values on every render and, without `bearerHashKey` set, restarts atlas and
+  MinIO each time: use `secrets.existingSecret` there.
 - **The password is seeded once.** A changed value does not change an existing
   account: change or reset it as the install guide describes.
 - **Reinstalling against the same database.** `helm uninstall` removes the
