@@ -57,8 +57,41 @@ spec:
                 name: {{ include "security-atlas.configMapName" . }}
             - secretRef:
                 name: {{ include "security-atlas.secretName" . }}
-          {{- if or .Values.oidc.secretKey.existingSecret .Values.atlas.extraEnv }}
+          {{- /*
+          #3289: the two DSNs are named here so a Secret without either key
+          stops the pod from starting. A name may appear only once in env (the
+          API refuses the upgrade otherwise), so an extraEnv entry replaces the
+          chart's.
+          */}}
+          {{- $extraEnvNames := list }}
+          {{- range .Values.atlas.extraEnv }}
+          {{- $extraEnvNames = append $extraEnvNames .name }}
+          {{- if and (eq .name "DATABASE_URL_APP") (not .valueFrom) (not .value) }}
+          {{- fail "atlas.extraEnv DATABASE_URL_APP is empty. Set it to the atlas_app connection string, or remove the entry to use the Secret's." }}
+          {{- end }}
+          {{- end }}
+          {{- $backup := include "security-atlas.backupFacts" . | fromYaml }}
+          {{- if and $backup.inRange (not (or $backup.askedOn $backup.ownDSN)) }}
+          {{- fail (printf "atlas image %v: images 1.18.0 to 2.1.0 ignore ATLAS_BACKUP_ENABLED and would start backups inside the pod. Use an image newer than 2.1.0 (image.tag), or set ATLAS_BACKUP_ENABLED=true in atlas.extraEnv to run backups on purpose." $imageTag) }}
+          {{- end }}
+          {{- $setAppURL := not (has "DATABASE_URL_APP" $extraEnvNames) }}
+          {{- $setDatabaseURL := not (has "DATABASE_URL" $extraEnvNames) }}
+          {{- if or $setAppURL $setDatabaseURL .Values.oidc.secretKey.existingSecret .Values.atlas.extraEnv }}
           env:
+            {{- if $setAppURL }}
+            - name: DATABASE_URL_APP
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "security-atlas.secretName" . }}
+                  key: DATABASE_URL_APP
+            {{- end }}
+            {{- if $setDatabaseURL }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "security-atlas.secretName" . }}
+                  key: DATABASE_URL_MIGRATE
+            {{- end }}
             {{- if .Values.oidc.secretKey.existingSecret }}
             # #2609: the OIDC client-secret key is read from a file, never
             # from an environment variable.

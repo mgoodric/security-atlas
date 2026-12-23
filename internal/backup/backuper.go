@@ -105,12 +105,20 @@ func (b *Backuper) BackupOnce(ctx context.Context) (RunResult, error) {
 		b.logger.Warn("backup rotation list", "err", errString(lerr))
 	}
 
+	detail := fmt.Sprintf("rotated %d", len(res.Rotated))
+	if et, ok := b.target.(ephemeralTarget); ok {
+		if warning := et.EphemeralWarning(); warning != "" {
+			b.logger.Warn("backup will not outlive this container", "name", name, "warning", warning)
+			detail = warning + "; " + detail
+		}
+	}
+
 	if _, err := dbx.New(b.pool).FinishBackupRunSucceeded(ctx, dbx.FinishBackupRunSucceededParams{
 		ID:           startRow.ID,
 		ArtifactName: &name,
 		SizeBytes:    res.Size,
 		ContentHash:  hash,
-		Detail:       boundDetail(fmt.Sprintf("rotated %d", len(res.Rotated))),
+		Detail:       boundDetail(detail),
 	}); err != nil {
 		return RunResult{}, fmt.Errorf("backup: finish run: %w", err)
 	}

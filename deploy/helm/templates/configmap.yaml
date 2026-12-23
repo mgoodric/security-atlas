@@ -17,6 +17,10 @@ data:
   {{- with .Values.atlas.trustedProxyCIDRs }}
   TRUSTED_PROXY_CIDRS: {{ . | quote }}
   {{- end }}
+  # #3289: the in-process backup is off on Kubernetes. It holds the whole
+  # dump in memory and this chart mounts no volume to keep it on. An
+  # atlas.extraEnv entry of the same name overrides this.
+  ATLAS_BACKUP_ENABLED: "false"
   # --- NATS ---
   NATS_URL: {{ include "security-atlas.natsUrl" . | quote }}
   # --- artifact store (slice 036) ---

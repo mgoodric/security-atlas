@@ -42,7 +42,9 @@ imagePullSecrets: []
 # ---------------------------------------------------------------------------
 atlas:
   # -- Number of atlas server replicas. The server is stateless (state lives
-  #    in Postgres / NATS / S3), so this scales horizontally.
+  #    in Postgres / NATS / S3), so this scales horizontally. Every replica
+  #    runs the scheduled jobs, which is safe; size Postgres max_connections
+  #    for them (README "Database connections and replicas").
   replicaCount: 1
   image:
     # -- Repository for the atlas server image (defaults to
@@ -73,7 +75,9 @@ atlas:
   nodeSelector: {}
   tolerations: []
   affinity: {}
-  # -- Extra environment variables (list of core-v1 EnvVar).
+  # -- Extra environment variables (list of core-v1 EnvVar). A DATABASE_URL
+  #    here replaces the chart's. ATLAS_BACKUP_ENABLED=true turns the
+  #    in-process backup on; mount storage for it or use its s3 target.
   extraEnv: []
 
 # ---------------------------------------------------------------------------
