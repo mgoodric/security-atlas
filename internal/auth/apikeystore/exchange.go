@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
+	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
@@ -29,7 +30,7 @@ func checkOwnedLimit(ctx context.Context, tx pgx.Tx, tenantID string, in IssueIn
 	if in.MaxOwnedLive <= 0 || in.IssuedBy == nil {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 3223))`,
+	if err := advisorylock.LockText(ctx, tx, advisorylock.PersonalKeyIssue,
 		tenantID+":"+in.IssuedBy.String()); err != nil {
 		return fmt.Errorf("apikeystore: lock owner: %w", err)
 	}
