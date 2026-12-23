@@ -55,6 +55,20 @@ export async function upstreamErrorMessage(
   return upstreamErrorText(res.status, body, generic);
 }
 
+// A PDF render the platform has no room or time for is a 503 with Retry-After
+// (#3271). It clears on its own, so the user is told to try again. The copy is
+// ours: a 5xx body never reaches the browser.
+export const PDF_BUSY_MESSAGE =
+  "PDF export is busy. Wait a few seconds, then try again.";
+
+export function isPdfBusy(res: Response): boolean {
+  return res.status === 503 && res.headers.has("Retry-After");
+}
+
+export async function pdfExportErrorMessage(res: Response): Promise<string> {
+  return isPdfBusy(res) ? PDF_BUSY_MESSAGE : upstreamErrorMessage(res);
+}
+
 // upstreamErrorText is the same rule for a body the caller has already
 // parsed (the AI-assist view-model parsers take `(ok, status, raw)`).
 export function upstreamErrorText(

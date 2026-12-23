@@ -37,7 +37,7 @@ func newControlsImportShowCmd() *cobra.Command {
 			"whose tested criteria no candidate reaches.",
 		Args: cobra.ExactArgs(1),
 		PreRunE: func(_ *cobra.Command, _ []string) error {
-			return resolveCommon()
+			return resolveHTTP()
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			q := url.Values{}

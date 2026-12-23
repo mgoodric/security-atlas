@@ -135,6 +135,7 @@ const ME_PHRASES: Record<string, string> = {
   "profile.update": "updated their profile",
   "preferences.update": "updated their preferences",
   "session.revoke": "revoked one of their sessions",
+  mcp_proposal_withdraw: "withdrew one of their AI proposals",
 };
 
 // risk_audit_log.action_type (CHECK in migrations/sql). An action added

@@ -5,6 +5,15 @@
 
 import { forwardJSON } from "@/lib/api/bff";
 
-export async function GET() {
-  return forwardJSON("/v1/me/notifications");
+// #3256: the page asks for further pages with limit and offset; only those
+// two are forwarded.
+export async function GET(req: Request) {
+  const asked = new URL(req.url).searchParams;
+  const q = new URLSearchParams();
+  for (const key of ["limit", "offset"]) {
+    const v = asked.get(key);
+    if (v !== null) q.set(key, v);
+  }
+  const query = q.toString();
+  return forwardJSON(`/v1/me/notifications${query ? `?${query}` : ""}`);
 }

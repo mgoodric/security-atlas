@@ -19,7 +19,7 @@
 //   2. The DB CHECK `mcp_wp_ai_assist_invariant` rejects any row that
 //      claims human approval without a human_approver UUID.
 //   3. The state CHECK rejects every state outside ai_proposed | applied
-//      | rejected; no "edited" state exists, so the LLM cannot mutate
+//      | rejected | withdrawn; no "edited" state exists, so the LLM cannot mutate
 //      a proposal after the operator has reviewed it.
 //
 // This package is a pure DB layer. Tool-level concerns (which write tools
@@ -40,9 +40,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/approval"
+	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
@@ -51,6 +53,7 @@ const (
 	StateAIProposed = "ai_proposed"
 	StateApplied    = "applied"
 	StateRejected   = "rejected"
+	StateWithdrawn  = "withdrawn"
 )
 
 // ToolName enum — must mirror migrations/sql/20260520030000_mcp_write_proposals.sql
@@ -94,6 +97,7 @@ var (
 	ErrUnknownTool        = errors.New("unknown mcp write tool")
 	ErrPendingCapExceeded = errors.New("pending mcp write proposal cap exceeded for caller")
 	ErrInvalidInput       = errors.New("invalid mcp write proposal input")
+	ErrNotOwner           = errors.New("only the person who filed a proposal can withdraw it")
 )
 
 // Proposal is the canonical row shape. Mirrors the DB column set 1:1.
@@ -121,6 +125,9 @@ type Proposal struct {
 	CreatedBy      string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	// CreatedByPrincipal is nil on rows filed before #3228.
+	CreatedByPrincipal *string
+	WithdrawnAt        *time.Time
 	// Confirmer is the person confirming the proposal, set only on the
 	// Proposal Confirm hands an Applier (not stored). An applier whose
 	// write is an approval applies the approval rule to it (#2105).
@@ -155,6 +162,26 @@ type CreateInput struct {
 	AIModelName    string
 	AIModelVersion string
 	CreatedBy      string
+	// Principal is credstore.PrincipalOf the filer, the same across that
+	// person's tokens. Empty falls back to CreatedBy.
+	Principal string
+}
+
+// Owner names the caller for the rules about a proposal being their own.
+type Owner struct {
+	CredentialID string
+	Principal    string
+	// UserID is the users(id) behind the credential, uuid.Nil for a machine.
+	UserID uuid.UUID
+}
+
+// owns reports whether o filed p: the same principal, or, for a row filed
+// before principals were recorded, the same credential.
+func (o Owner) owns(p Proposal) bool {
+	if p.CreatedByPrincipal != nil {
+		return *p.CreatedByPrincipal == o.Principal
+	}
+	return p.CreatedBy == o.CredentialID
 }
 
 // Applier executes the canonical platform write that a confirmed proposal
@@ -177,10 +204,40 @@ type CreateInput struct {
 // Stored in mcp_write_proposals.applied_subject for forensic traceback.
 type Applier func(ctx context.Context, tx pgx.Tx, p Proposal) (string, error)
 
+// proposalColumns is the column list scanProposal reads, in its order.
+const proposalColumns = `id, tenant_id, tool_name, tool_input, state,
+	ai_assisted, ai_model_name, ai_model_version,
+	human_approved, human_approver,
+	applied_at, applied_subject,
+	rejected_at, reject_reason,
+	created_by, created_at, updated_at,
+	created_by_principal, withdrawn_at`
+
+// Check refuses, when a proposal is filed, input its Applier would refuse.
+// It runs in a transaction that is always rolled back (#3228).
+type Check func(ctx context.Context, tx pgx.Tx, p Proposal) error
+
+// dryRun is the Check that runs apply itself, so filing and confirming
+// cannot disagree. Only for an applier whose every write is on tx. The
+// confirmer is not known when a proposal is filed, so a stand-in person
+// takes its place; rules about who confirms are applied at confirm.
+func dryRun(apply Applier) Check {
+	return func(ctx context.Context, tx pgx.Tx, p Proposal) error {
+		someone := uuid.NewString()
+		p.Confirmer = Confirmer{
+			Approver:  approval.Approver{UserID: someone, CredentialID: someone},
+			Principal: someone,
+		}
+		_, err := apply(ctx, tx, p)
+		return err
+	}
+}
+
 // Store is the DB layer for mcp_write_proposals.
 type Store struct {
 	pool       *pgxpool.Pool
 	appliers   map[string]Applier
+	checks     map[string]Check
 	pendingCap int
 	switches   Switches
 }
@@ -192,19 +249,27 @@ func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{
 		pool:       pool,
 		appliers:   make(map[string]Applier),
+		checks:     make(map[string]Check),
 		pendingCap: DefaultPendingCap,
 	}
 }
 
 // WithApplier registers an Applier for a given tool_name. Returns the
 // store for chaining. Calling WithApplier twice for the same tool_name
-// replaces the prior applier.
+// replaces the prior applier and drops its Check.
 func (s *Store) WithApplier(toolName string, fn Applier) *Store {
 	s.appliers[toolName] = fn
+	delete(s.checks, toolName)
 	return s
 }
 
-// WithPendingCap overrides the per-(tenant, created_by) pending-proposal
+// WithCheck registers the filing check of a tool_name.
+func (s *Store) WithCheck(toolName string, fn Check) *Store {
+	s.checks[toolName] = fn
+	return s
+}
+
+// WithPendingCap overrides the per-(tenant, person) pending-proposal
 // cap (default 5). Pass 0 or negative to disable the cap entirely
 // (NOT recommended outside test fixtures).
 func (s *Store) WithPendingCap(n int) *Store {
@@ -247,18 +312,28 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Proposal, error) {
 		return Proposal{}, err
 	}
 
+	principal := in.Principal
+	if principal == "" {
+		principal = in.CreatedBy
+	}
+	if err := s.check(ctx, in); err != nil {
+		return Proposal{}, err
+	}
+
 	var out Proposal
 	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantUUID uuid.UUID) error {
 		// Pending-cap check inside the transaction so we get a stable
 		// view of the count across the INSERT. The cap is per
-		// (tenant_id, created_by) — one operator hammering a tenant
-		// can't drown the approval queue. P0-A5.
+		// (tenant_id, person), so a renewed token does not reset it
+		// (#3228) — one operator hammering a tenant can't drown the
+		// approval queue. P0-A5.
 		if s.pendingCap > 0 {
 			var count int
 			if err := tx.QueryRow(ctx, `
 				SELECT COUNT(*) FROM mcp_write_proposals
-				WHERE tenant_id = $1 AND created_by = $2 AND state = 'ai_proposed'
-			`, tenantUUID, in.CreatedBy).Scan(&count); err != nil {
+				WHERE tenant_id = $1 AND state = 'ai_proposed'
+					AND (created_by_principal = $2 OR (created_by_principal IS NULL AND created_by = $3))
+			`, tenantUUID, principal, in.CreatedBy).Scan(&count); err != nil {
 				return fmt.Errorf("count pending: %w", err)
 			}
 			if count >= s.pendingCap {
@@ -269,29 +344,59 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Proposal, error) {
 			INSERT INTO mcp_write_proposals (
 				tenant_id, tool_name, tool_input,
 				ai_model_name, ai_model_version,
-				created_by
+				created_by, created_by_principal
 			)
-			VALUES ($1, $2, $3, $4, $5, $6)
-			RETURNING
-				id, tenant_id, tool_name, tool_input, state,
-				ai_assisted, ai_model_name, ai_model_version,
-				human_approved, human_approver,
-				applied_at, applied_subject,
-				rejected_at, reject_reason,
-				created_by, created_at, updated_at
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			RETURNING `+proposalColumns+`
 		`, tenantUUID, in.ToolName, []byte(in.ToolInput),
 			in.AIModelName, in.AIModelVersion,
-			in.CreatedBy)
+			in.CreatedBy, principal)
 		return scanProposal(row, &out)
 	})
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23514" {
-			return Proposal{}, fmt.Errorf("%w: DB CHECK violated: %s", ErrInvalidInput, pgErr.ConstraintName)
-		}
-		return Proposal{}, err
+		return Proposal{}, refusedValue(err)
 	}
 	return out, nil
+}
+
+// check runs the tool's filing check and rolls back whatever it wrote.
+func (s *Store) check(ctx context.Context, in CreateInput) error {
+	check, ok := s.checks[in.ToolName]
+	if !ok {
+		return nil
+	}
+	rollback := errors.New("filing check: roll back")
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantUUID uuid.UUID) error {
+		if err := check(ctx, tx, Proposal{
+			ID:        uuid.New(),
+			TenantID:  tenantUUID,
+			ToolName:  in.ToolName,
+			ToolInput: in.ToolInput,
+			CreatedBy: in.CreatedBy,
+		}); err != nil {
+			return err
+		}
+		return rollback
+	})
+	if errors.Is(err, rollback) {
+		return nil
+	}
+	return refusedValue(err)
+}
+
+// refusedValue reports a value the database refused (SQLSTATE class 22,
+// data exception, or 23, integrity constraint) as bad input rather than a
+// server fault. The database's message is not passed on.
+func refusedValue(err error) error {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || (!strings.HasPrefix(pgErr.Code, "22") && !strings.HasPrefix(pgErr.Code, "23")) {
+		return err
+	}
+	what := pgErr.ConstraintName
+	if what == "" {
+		what = "SQLSTATE " + pgErr.Code
+	}
+	return fmt.Errorf("%w: the database refused a value in tool_input (%s)", ErrInvalidInput, what)
 }
 
 // Get fetches one proposal by id. RLS scopes the lookup to the caller's
@@ -300,13 +405,7 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Proposal, error) {
 	var out Proposal
 	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, _ uuid.UUID) error {
 		row := tx.QueryRow(ctx, `
-			SELECT
-				id, tenant_id, tool_name, tool_input, state,
-				ai_assisted, ai_model_name, ai_model_version,
-				human_approved, human_approver,
-				applied_at, applied_subject,
-				rejected_at, reject_reason,
-				created_by, created_at, updated_at
+			SELECT `+proposalColumns+`
 			FROM mcp_write_proposals
 			WHERE id = $1
 		`, id)
@@ -325,6 +424,7 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Proposal, error) {
 type ListFilter struct {
 	State    string // optional; empty returns all states
 	ToolName string // optional; empty returns all tool names
+	Owner    *Owner // optional; nil returns everyone's
 }
 
 // List returns proposals scoped to the caller's tenant (via RLS), filtered
@@ -335,13 +435,7 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]Proposal, error) {
 		args := []any{}
 		var sb strings.Builder
 		sb.WriteString(`
-			SELECT
-				id, tenant_id, tool_name, tool_input, state,
-				ai_assisted, ai_model_name, ai_model_version,
-				human_approved, human_approver,
-				applied_at, applied_subject,
-				rejected_at, reject_reason,
-				created_by, created_at, updated_at
+			SELECT ` + proposalColumns + `
 			FROM mcp_write_proposals
 			WHERE 1=1`)
 		if f.State != "" {
@@ -351,6 +445,11 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]Proposal, error) {
 		if f.ToolName != "" {
 			args = append(args, f.ToolName)
 			fmt.Fprintf(&sb, " AND tool_name = $%d", len(args))
+		}
+		if f.Owner != nil {
+			args = append(args, f.Owner.Principal, f.Owner.CredentialID)
+			fmt.Fprintf(&sb, " AND (created_by_principal = $%d OR (created_by_principal IS NULL AND created_by = $%d))",
+				len(args)-1, len(args))
 		}
 		sb.WriteString(" ORDER BY created_at DESC LIMIT 500")
 		rows, err := tx.Query(ctx, sb.String(), args...)
@@ -417,13 +516,7 @@ func (s *Store) ConfirmAs(ctx context.Context, id uuid.UUID, approver string, by
 		// rare double-apply window.
 		var current Proposal
 		row := tx.QueryRow(ctx, `
-			SELECT
-				id, tenant_id, tool_name, tool_input, state,
-				ai_assisted, ai_model_name, ai_model_version,
-				human_approved, human_approver,
-				applied_at, applied_subject,
-				rejected_at, reject_reason,
-				created_by, created_at, updated_at
+			SELECT `+proposalColumns+`
 			FROM mcp_write_proposals
 			WHERE id = $1
 			FOR UPDATE
@@ -448,7 +541,7 @@ func (s *Store) ConfirmAs(ctx context.Context, id uuid.UUID, approver string, by
 		current.Confirmer = by
 		subject, applyErr := applier(ctx, tx, current)
 		if applyErr != nil {
-			return fmt.Errorf("apply: %w", applyErr)
+			return fmt.Errorf("apply: %w", refusedValue(applyErr))
 		}
 		row = tx.QueryRow(ctx, `
 			UPDATE mcp_write_proposals
@@ -460,13 +553,7 @@ func (s *Store) ConfirmAs(ctx context.Context, id uuid.UUID, approver string, by
 				applied_subject = $4,
 				updated_at = $3
 			WHERE id = $1
-			RETURNING
-				id, tenant_id, tool_name, tool_input, state,
-				ai_assisted, ai_model_name, ai_model_version,
-				human_approved, human_approver,
-				applied_at, applied_subject,
-				rejected_at, reject_reason,
-				created_by, created_at, updated_at
+			RETURNING `+proposalColumns+`
 		`, id, approver, now, nullableSubject(subject))
 		return scanProposal(row, &out)
 	})
@@ -480,13 +567,7 @@ func (s *Store) Reject(ctx context.Context, id uuid.UUID, reason string) (Propos
 	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, _ uuid.UUID) error {
 		var current Proposal
 		row := tx.QueryRow(ctx, `
-			SELECT
-				id, tenant_id, tool_name, tool_input, state,
-				ai_assisted, ai_model_name, ai_model_version,
-				human_approved, human_approver,
-				applied_at, applied_subject,
-				rejected_at, reject_reason,
-				created_by, created_at, updated_at
+			SELECT `+proposalColumns+`
 			FROM mcp_write_proposals
 			WHERE id = $1
 			FOR UPDATE
@@ -509,17 +590,79 @@ func (s *Store) Reject(ctx context.Context, id uuid.UUID, reason string) (Propos
 				reject_reason = $3,
 				updated_at = $2
 			WHERE id = $1
-			RETURNING
-				id, tenant_id, tool_name, tool_input, state,
-				ai_assisted, ai_model_name, ai_model_version,
-				human_approved, human_approver,
-				applied_at, applied_subject,
-				rejected_at, reject_reason,
-				created_by, created_at, updated_at
+			RETURNING `+proposalColumns+`
 		`, id, now, nullableString(reason))
 		return scanProposal(row, &out)
 	})
 	return out, err
+}
+
+// AuditActionWithdraw is the me_audit_log action of a withdrawal.
+const AuditActionWithdraw = "mcp_proposal_withdraw"
+
+// Withdraw flips the caller's own pending proposal to withdrawn and writes
+// the me_audit_log row in the same transaction. ErrNotOwner for someone
+// else's proposal, ErrWrongState for one no longer pending.
+func (s *Store) Withdraw(ctx context.Context, id uuid.UUID, by Owner) (Proposal, error) {
+	var out Proposal
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantUUID uuid.UUID) error {
+		var current Proposal
+		row := tx.QueryRow(ctx, `
+			SELECT `+proposalColumns+`
+			FROM mcp_write_proposals
+			WHERE id = $1
+			FOR UPDATE
+		`, id)
+		if err := scanProposal(row, &current); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if !by.owns(current) {
+			return ErrNotOwner
+		}
+		if current.State != StateAIProposed {
+			return ErrWrongState
+		}
+		row = tx.QueryRow(ctx, `
+			UPDATE mcp_write_proposals
+			SET state = 'withdrawn', withdrawn_at = now(), updated_at = now()
+			WHERE id = $1
+			RETURNING `+proposalColumns+`
+		`, id)
+		if err := scanProposal(row, &out); err != nil {
+			return err
+		}
+		return auditWithdraw(ctx, tx, tenantUUID, by, out)
+	})
+	return out, err
+}
+
+func auditWithdraw(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, by Owner, p Proposal) error {
+	blob := func(state string) ([]byte, error) {
+		return json.Marshal(map[string]any{"proposal_id": p.ID, "tool_name": p.ToolName, "state": state})
+	}
+	before, err := blob(StateAIProposed)
+	if err != nil {
+		return fmt.Errorf("audit before: %w", err)
+	}
+	after, err := blob(StateWithdrawn)
+	if err != nil {
+		return fmt.Errorf("audit after: %w", err)
+	}
+	principal := by.Principal
+	if err := dbx.New(tx).InsertMeAuditLog(ctx, dbx.InsertMeAuditLogParams{
+		TenantID:       pgtype.UUID{Bytes: tenantID, Valid: true},
+		UserID:         pgtype.UUID{Bytes: by.UserID, Valid: true},
+		Action:         AuditActionWithdraw,
+		Before:         before,
+		After:          after,
+		ActorPrincipal: &principal,
+	}); err != nil {
+		return fmt.Errorf("audit withdraw: %w", err)
+	}
+	return nil
 }
 
 // inTx mirrors the slice-021 / slice-019 store pattern. Opens a tx, sets
@@ -591,6 +734,8 @@ func scanProposal(row rowScanner, out *Proposal) error {
 		&out.CreatedBy,
 		&out.CreatedAt,
 		&out.UpdatedAt,
+		&out.CreatedByPrincipal,
+		&out.WithdrawnAt,
 	); err != nil {
 		return err
 	}

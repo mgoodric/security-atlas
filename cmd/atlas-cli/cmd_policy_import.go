@@ -72,7 +72,7 @@ the normal draft, review, approve and publish workflow.`,
 			if err != nil {
 				return err
 			}
-			token, err := featuresAdminToken()
+			token, err := featuresAdminToken(httpEndpoint)
 			if err != nil {
 				return err
 			}

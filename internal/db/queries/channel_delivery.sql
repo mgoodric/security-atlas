@@ -72,17 +72,23 @@ WHERE tenant_id = $1 AND id = $2;
 -- pool (all tenants in one pass); per-user delivery re-reads under the
 -- user's own tenant GUC (RLS). enabled = false / no-row excluded (default
 -- opted-OUT, P0-543-3). Returns only the (tenant, user) keys — no PII.
-SELECT tenant_id, user_id
-FROM slack_channel_optin
-WHERE enabled = true
-ORDER BY tenant_id, user_id;
+-- #3256: a deactivated user (disabled, or deprovisioned by SCIM) gets
+-- no digest; their opt-in row stays for reactivation.
+SELECT o.tenant_id, o.user_id
+FROM slack_channel_optin o
+JOIN users u ON u.tenant_id = o.tenant_id AND u.id = o.user_id
+WHERE o.enabled = true AND u.status = 'active' AND u.active
+ORDER BY o.tenant_id, o.user_id;
 
 -- name: ListWebhookOptInUsers :many
 -- Slice 582 — digest-scheduler enumeration for the webhook channel: every
 -- (tenant, user) pair that has OPTED IN. Same shape + guarantees as
 -- ListSlackOptInUsers. enabled = false / no-row excluded (default
 -- opted-OUT). Returns only the (tenant, user) keys — no PII.
-SELECT tenant_id, user_id
-FROM webhook_channel_optin
-WHERE enabled = true
-ORDER BY tenant_id, user_id;
+-- #3256: a deactivated user (disabled, or deprovisioned by SCIM) gets
+-- no digest; their opt-in row stays for reactivation.
+SELECT o.tenant_id, o.user_id
+FROM webhook_channel_optin o
+JOIN users u ON u.tenant_id = o.tenant_id AND u.id = o.user_id
+WHERE o.enabled = true AND u.status = 'active' AND u.active
+ORDER BY o.tenant_id, o.user_id;
