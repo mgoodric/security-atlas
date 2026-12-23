@@ -1,0 +1,9 @@
+# Removals that were on main before the check (#3265). Applied migrations are
+# not edited, so they are listed here instead of carrying a marker. A new
+# removal takes a marker in its own migration; do not add to this list.
+#
+# <file> <constraint>: 'a', 'b'
+20260519000010_risk_export_meta_audit.sql me_audit_log_action_check: 'audit_periods_export', 'vendors_export'
+20260524000000_dashboard_export_meta_audit.sql me_audit_log_action_check: 'demo_seed_apply', 'demo_seed_teardown'
+20260524000000_dashboard_export_meta_audit.down.sql me_audit_log_action_check: 'demo_seed_apply', 'demo_seed_teardown'
+20260525000000_demo_seed_button_meta_audit.down.sql super_admin_audit_log_action_chk: 'demo_seed_apply', 'demo_seed_teardown'
