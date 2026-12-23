@@ -56,13 +56,14 @@ helm install security-atlas ./deploy/helm \
   --set postgres.migrateUser=postgres \
   --set secrets.postgresMigratePassword=devpw \
   --set secrets.postgresAppPassword="$(openssl rand -hex 16)" \
-  --set secrets.bearerHashKey="$(openssl rand -hex 32)" \
-  --set secrets.bootstrapToken="$(openssl rand -hex 32)" \
-  --set secrets.defaultUserPassword="$(openssl rand -hex 16)" \
   --set secrets.minioRootUser=atlasminio \
   --set secrets.minioRootPassword="$(openssl rand -hex 16)"
 
-# 3. Reach the UI.
+# 3. Read the generated password of admin@example.com.
+kubectl -n security-atlas get secret security-atlas-secrets \
+  -o jsonpath='{.data.ATLAS_DEFAULT_USER_PASSWORD}' | base64 -d
+
+# 4. Reach the UI.
 kubectl -n security-atlas port-forward svc/security-atlas-web 3000:3000
 ```
 
@@ -107,7 +108,7 @@ high-traffic ones:
 | `bootstrap.controlsDir`                              | `/repo/controls/soc2`                                       | Stock control bundles to upload. A missing directory seeds none; empty = the default. A custom path must exist in the bootstrap image. |
 | `bootstrap.soc2Crosswalk`                            | `""`                                                        | SOC 2 crosswalk: empty = bundled file, a path = that file instead (it must exist in the bootstrap image), `none` = import none.        |
 | `secrets.existingSecret`                             | `""`                                                        | Name of a pre-created Secret. Set this for production.                                                                                 |
-| `secrets.*` (inline)                                 | `changeme`                                                  | Placeholder credentials — used only when `existingSecret` is unset.                                                                    |
+| `secrets.*` (inline)                                 | generated or `changeme`                                     | Used only when `existingSecret` is unset. See "Default credentials".                                                                   |
 | `ingress.enabled`                                    | `false`                                                     | Render an Ingress.                                                                                                                     |
 | `ingress.certManager.enabled`                        | `false`                                                     | Add the cert-manager cluster-issuer annotation + TLS block.                                                                            |
 
@@ -136,15 +137,31 @@ The Secret must carry these keys:
 | `ATLAS_OIDC_CLIENT_SECRET`                    | atlas            | Only when `oidc.issuer` is set.                                                   |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | atlas            | S3 credentials. Omit if using IRSA / workload identity.                           |
 
-`BEARER_HASH_KEY` must be at least 32 bytes or the server does not start. With
-the inline Secret and no `secrets.bearerHashKey`, the chart generates one and
-keeps it on upgrade. A tool that renders without reading the cluster (Argo CD,
-`helm template`) would generate a new one each time, and existing API keys
-would stop working: set the value, or use `secrets.existingSecret`.
+`BEARER_HASH_KEY` must be at least 32 bytes or the server does not start.
 
-`helm uninstall` removes the chart's Secret but not your database. Reinstalling
-against the same database generates a new key and existing API keys stop
-working, so save the key first, or set it yourself.
+### Default credentials
+
+With the inline Secret, `bearerHashKey`, `bootstrapToken` and
+`defaultUserPassword` under `secrets` are generated when unset and kept on
+upgrade; a value you set wins. The old placeholder `changeme` is refused: the
+upgrade fails and nothing in the cluster changes. Read a value from the Secret:
+
+```sh
+kubectl -n security-atlas get secret security-atlas-secrets \
+  -o jsonpath='{.data.ATLAS_DEFAULT_USER_PASSWORD}' | base64 -d
+```
+
+(`ATLAS_BOOTSTRAP_TOKEN` and `BEARER_HASH_KEY` likewise. The server writes the
+bootstrap token to its log at boot.)
+
+- **Rendering without the cluster** (Argo CD, `helm template`) generates new
+  values on every render: use `secrets.existingSecret` there.
+- **The password is seeded once.** A changed value does not change an existing
+  account: change or reset it as the install guide describes.
+- **Reinstalling against the same database.** `helm uninstall` removes the
+  Secret, not your database. The new install generates new values: existing API
+  keys stop working and the account keeps its old password. Save the Secret
+  first, or set the values yourself.
 
 A failed install or upgrade leaves the migration Job's Secret, which holds the
 `atlas_migrate` connection string, and `helm uninstall` does not remove it:
@@ -252,9 +269,10 @@ instead.
 ### Mode 2 — inline (dev convenience)
 
 Leave `secrets.existingSecret` empty and the chart renders a Secret named
-`<release>-security-atlas-secrets` from the `secrets.*` values. Every
-default is the literal placeholder `changeme` — override them all via
-`--set` or a private `-f` values file. **Throwaway clusters only.**
+`<fullname>-secrets` from the `secrets.*` values. The default credentials are
+generated (below). The Postgres and MinIO passwords default to the literal
+placeholder `changeme` — override them via `--set` or a private `-f` values
+file. **Throwaway clusters only.**
 
 ## External Postgres
 

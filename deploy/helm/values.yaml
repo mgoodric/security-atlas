@@ -7,7 +7,8 @@
 # IdP, pre-created Secret, Ingress + TLS) see `values-production.yaml`.
 #
 # IMPORTANT — every credential below is the literal placeholder string
-# `changeme`, except bearerHashKey, which is generated when empty. NOTHING here is a real secret. Override every `changeme`
+# `changeme`, except bearerHashKey, bootstrapToken and defaultUserPassword,
+# which are generated when empty. NOTHING here is a real secret. Override every `changeme`
 # before any non-throwaway install:
 #   helm install security-atlas ./deploy/helm \
 #     --set secrets.postgresAppPassword=$(openssl rand -hex 32) ...
@@ -359,18 +360,18 @@ secrets:
   #    as `changeme` and overridden, or set empty for trust auth on a
   #    dedicated cluster.
   postgresMigratePassword: changeme
-  # -- HMAC key for api_keys.token_hash (slice 034), 32 bytes or more
-  #    (openssl rand -hex 32). Empty: the chart keeps the key already in its
-  #    Secret, else generates one. Set it when a tool renders the chart without
-  #    reading the cluster (Argo CD, `helm template`), or each render replaces
-  #    the key and API keys stop working (#3295).
+  # -- The next three are default credentials (#3295). Empty: the chart keeps
+  #    the value already in its Secret, else generates one; a value set here
+  #    wins, and the old placeholder `changeme` is refused. A tool that renders
+  #    the chart without reading the cluster (Argo CD, `helm template`) would
+  #    change them on every render: use existingSecret there. See README
+  #    "Default credentials".
+  # -- HMAC key for api_keys.token_hash (slice 034), 32 bytes or more.
   bearerHashKey: ""
-  # -- Pre-shared admin bearer token the atlas server accepts at first boot.
-  #    Rotate / revoke after first boot. openssl rand -hex 32.
-  bootstrapToken: changeme
-  # -- Default local-mode user password seeded on first boot. Change it
-  #    immediately after first sign-in.
-  defaultUserPassword: changeme
+  # -- Pre-shared admin bearer token the atlas server accepts at boot.
+  bootstrapToken: ""
+  # -- Password of the default local-mode user, seeded once on first install.
+  defaultUserPassword: ""
   # -- OIDC client secret. Only used when oidc.issuer is set.
   oidcClientSecret: changeme
   # -- Inline ATLAS_OIDC_SECRET_KEY (dev convenience). Empty renders

@@ -193,18 +193,26 @@ pick the group too (OpenShift refuses one outside the namespace's range).
 {{- end -}}
 
 {{/*
-#3295: BEARER_HASH_KEY of the chart-rendered Secret. Without a value, the one
-already in the cluster is kept, else one is generated. `lookup` answers empty
-under `helm template` and --dry-run, so those render a new one each time.
+#3295: a default credential of the chart-rendered Secret. Pass a dict with
+`context`, `name` (under .Values.secrets), `key` (in the Secret), `length` and
+`keepMin`. An explicit value wins; else the one already in the cluster is kept
+if it has `keepMin` characters; else one is generated. A published placeholder
+is refused, not replaced: a failed render changes nothing, while a replacement
+would rotate a token in use and leave the Secret disagreeing with the account.
+`lookup` answers empty under `helm template` and --dry-run, so those render a
+new value each time.
 */}}
-{{- define "security-atlas.bearerHashKey" -}}
-{{- $key := .Values.secrets.bearerHashKey -}}
-{{- if not $key -}}
-{{- $have := lookup "v1" "Secret" .Release.Namespace (include "security-atlas.secretName" .) -}}
-{{- $old := dig "data" "BEARER_HASH_KEY" "" $have | b64dec -}}
-{{- $key = ternary $old (randAlphaNum 64) (ge (len $old) 32) -}}
+{{- define "security-atlas.credential" -}}
+{{- $val := get .context.Values.secrets .name | toString -}}
+{{- if not $val -}}
+{{- $have := lookup "v1" "Secret" .context.Release.Namespace (include "security-atlas.secretName" .context) -}}
+{{- $old := dig "data" .key "" $have | b64dec -}}
+{{- $val = ternary $old (randAlphaNum .length) (ge (len $old) .keepMin) -}}
 {{- end -}}
-{{- $key -}}
+{{- if has $val (list "changeme" "changeme-changeme-changeme-changeme") -}}
+{{- fail (printf "secrets.%s is the published placeholder, in your values or in the release's Secret. Set it to a value of your own, or remove it from your values if the Secret does not hold it. This does not change the password of an account that already exists. See the chart README, \"Default credentials\"." .name) -}}
+{{- end -}}
+{{- $val -}}
 {{- end -}}
 
 {{/* DSNs of the chart-rendered Secrets (not used with secrets.existingSecret). */}}

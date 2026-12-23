@@ -100,6 +100,31 @@ check "bearer key generated" "${#one}" 64
 check "bearer key differs between renders" "$([ "$one" != "$(key)" ] && echo yes)" yes
 check "bearer key set by the operator" "$(key --set secrets.bearerHashKey=0123456789abcdef0123456789abcdef)" \
   0123456789abcdef0123456789abcdef
+cred() { key=$1; shift; only secret.yaml "$@" | sed -n "s/^ *$key: \"\(.*\)\"/\1/p"; }
+for c in bootstrapToken:ATLAS_BOOTSTRAP_TOKEN:64 defaultUserPassword:ATLAS_DEFAULT_USER_PASSWORD:32; do
+  IFS=: read -r name k len <<<"$c"
+  one="$(cred "$k")"
+  check "$name generated" "${#one}" "$len"
+  check "$name differs between renders" "$([ "$one" != "$(cred "$k")" ] && echo yes)" yes
+  check "$name set by the operator" "$(cred "$k" --set "secrets.$name=chosen-by-the-operator")" chosen-by-the-operator
+done
+refused() { # values...
+  local out
+  if out="$(helm template atlas "$chart" "$@" 2>&1)"; then
+    echo rendered
+  else
+    grep -o 'secrets\.[A-Za-z]* is the published placeholder' <<<"$out"
+  fi
+}
+for name in bearerHashKey bootstrapToken defaultUserPassword; do
+  check "old values: $name=changeme refused" "$(refused --set "secrets.$name=changeme")" \
+    "secrets.$name is the published placeholder"
+done
+check "existingSecret: no Secret, inline values ignored" \
+  "$(refused --set secrets.existingSecret=mine --set secrets.bootstrapToken=changeme)" rendered
+check "existingSecret: nothing generated" \
+  "$(count "$(helm template atlas "$chart" --set secrets.existingSecret=mine)" 'ATLAS_DEFAULT_USER_PASSWORD: "')" 0
+
 for t in atlas:atlas-deployment nats:nats-statefulset minio:minio-deployment; do
   check "${t%:*}: no fsGroup when the platform picks the user" \
     "$(count "$(only "${t#*:}.yaml" --set "${t%:*}.securityContext=null")" 'fsGroup:')" 0

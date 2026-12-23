@@ -132,9 +132,15 @@ spec:
 YAML
 kubectl -n "$ns" rollout status deployment/postgres --timeout=180s
 
-# The generated BEARER_HASH_KEY, as a digest so that it is never printed.
-bearer_key() {
-  kubectl -n "$ns" get secret "$full-secrets" -o jsonpath='{.data.BEARER_HASH_KEY}' | cksum
+# One value of the chart's Secret. Never printed: compare digests.
+secret_value() {
+  kubectl -n "$ns" get secret "$full-secrets" -o "jsonpath={.data.$1}" | base64 -d
+}
+generated() {
+  local k
+  for k in BEARER_HASH_KEY ATLAS_BOOTSTRAP_TOKEN ATLAS_DEFAULT_USER_PASSWORD; do
+    secret_value "$k" | cksum
+  done
 }
 sql() {
   kubectl -n "$ns" exec deployment/postgres -- \
@@ -163,10 +169,14 @@ forward() {
   url="http://127.0.0.1:$port"
 }
 
-# The default sign-in of the default values.
+sign_in_status() { # url password
+  jq -n --arg p "$2" '{email: "admin@example.com", password: $p}' |
+    curl -sS -o /dev/null -w '%{http_code}' "$1/auth/local/login" -H 'Content-Type: application/json' --data-binary @-
+}
+# Sign-in of the default user, with the generated password.
 sign_in() {
-  curl -fsS "$1/auth/local/login" -H 'Content-Type: application/json' \
-    -d '{"email":"admin@example.com","password":"changeme"}' | jq -er .token
+  secret_value ATLAS_DEFAULT_USER_PASSWORD | jq -Rs '{email: "admin@example.com", password: .}' |
+    curl -fsS "$1/auth/local/login" -H 'Content-Type: application/json' --data-binary @- | jq -er .token
 }
 api_status() { # url token
   curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $2" "$1/v1/controls"
@@ -192,6 +202,7 @@ expect "signing key files (mode uid)" \
 forward atlas "deployment/$full-atlas" 8080
 token="$(sign_in "$url")"
 expect "API with a sign-in token" "$(api_status "$url" "$token")" 200
+expect "sign-in with the old placeholder" "$(sign_in_status "$url" changeme)" 401
 expect "API with a bad token" "$(api_status "$url" "$token.x")" 401
 forward web "deployment/$full-web" 3000
 expect "web answers" "$(curl -sS -o /dev/null -w '%{http_code}' "$url/login")" 200
@@ -199,7 +210,7 @@ expect "web redirects stay relative to the caller" \
   "$(curl -sS -o /dev/null -w '%{redirect_url}' "$url/dashboard" | cut -d/ -f1-3)" "$url"
 
 step "helm upgrade with a new migration"
-key_before="$(bearer_key)"
+before="$(generated)"
 mkdir "$work/next"
 echo 'CREATE TABLE kind_upgrade_probe (id int);' >"$work/next/99999999999999_kind_probe.sql"
 printf 'FROM %s\nCOPY 99999999999999_kind_probe.sql /repo/migrations/sql/\n' "${images[2]}" >"$work/next/Dockerfile"
@@ -214,7 +225,27 @@ expect "new migration recorded" \
   "$(sql "SELECT count(*) FROM schema_migrations WHERE filename = '99999999999999_kind_probe.sql'")" 1
 expect "new table exists" "$(sql "SELECT to_regclass('public.kind_upgrade_probe')")" kind_upgrade_probe
 forward atlas2 "deployment/$full-atlas" 8080
-expect "generated bearer key kept by the upgrade" "$(bearer_key)" "$key_before"
+expect "generated credentials kept by the upgrade" \
+  "$([ "$(generated)" = "$before" ] && echo yes)" yes
+forward atlas3 "deployment/$full-atlas" 8080
+expect "sign-in after the upgrade" "$([ -n "$(sign_in "$url")" ] && echo yes)" yes
+
+step "an install that holds the old placeholder is refused"
+password="$(secret_value ATLAS_DEFAULT_USER_PASSWORD)"
+set_password() { # value
+  jq -n --arg p "$1" '{stringData: {ATLAS_DEFAULT_USER_PASSWORD: $p}}' |
+    kubectl -n "$ns" patch secret "$full-secrets" --type merge --patch-file /dev/stdin >/dev/null
+}
+revision() { helm status "$release" -n "$ns" -o json | jq .version; }
+set_password changeme
+rev="$(revision)"
+if helm upgrade "$release" "$chart" -n "$ns" --set image.tag=kind-next >"$work/refused.log" 2>&1; then
+  fail "upgrade with the placeholder in the Secret was accepted"
+fi
+grep 'secrets.defaultUserPassword is the published placeholder' "$work/refused.log" >/dev/null ||
+  fail "unexpected refusal: $(cat "$work/refused.log")"
+expect "refused upgrade leaves the release alone" "$(revision)" "$rev"
+set_password "$password"
 expect "token from before the upgrade" "$(api_status "$url" "$token")" 200
 
 step "an autoscaler counts as several replicas"
