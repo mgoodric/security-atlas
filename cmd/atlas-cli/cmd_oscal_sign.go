@@ -18,8 +18,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -224,16 +222,12 @@ func embeddedSignerFromEnv() (*oscal.Signer, error) {
 	if raw == "" {
 		return oscal.NewEphemeralSigner()
 	}
-	key, err := hex.DecodeString(raw)
-	if err != nil {
-		return nil, fmt.Errorf("%s is not valid hex: %w", oscal.EnvSigningKey, err)
-	}
-	return oscal.NewSigner(ed25519.PrivateKey(key))
+	return oscal.NewSignerFromHex(raw)
 }
 
 func newOscalVerifyCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "verify <bundle-dir>",
+		Use:   "verify <bundle-dir | downloaded-bundle.json>",
 		Short: "verify an OSCAL bundle, dispatching on its recorded signing mode",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -259,6 +253,11 @@ func newOscalVerifyCmd() *cobra.Command {
 			mode := oscal.ResolveMode(b.Signature.Mode)
 			lw := &lineWriter{w: cmd.OutOrStdout()}
 			lw.printf("OK: %s verifies (mode=%s)\n", dir, mode)
+			// The key travels in the bundle, so OK alone does not say who
+			// signed it: the reader compares this with the operator's.
+			if mode == oscal.ModeEmbeddedEd25519 {
+				lw.printf("  public_key: %s\n  Compare it with the key the operator published.\n", b.Signature.PublicKey)
+			}
 			return lw.err
 		},
 	}

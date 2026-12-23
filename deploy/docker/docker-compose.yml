@@ -13,6 +13,8 @@
 #                    bundle upload, then exits 0 (slice 037)
 #   atlas            platform server — gRPC :50051 + HTTP :8080
 #                    (/health liveness, /ready readiness)
+#   oscal-bridge     OSCAL serialization for audit exports — gRPC, inside
+#                    the compose network only
 #   web              Next.js frontend — :3000
 #
 # Startup ordering (enforced by depends_on conditions):
@@ -412,6 +414,14 @@ services:
       # The `:-` default preserves the prior hardcoded behavior exactly
       # when the variable is unset, so the shipped bundle is unchanged.
       NATS_URL: ${NATS_URL:-nats://nats:4222}
+      # #3213: the bundled OSCAL bridge. Without this address the export
+      # route is not mounted at all.
+      OSCAL_BRIDGE_ADDR: oscal-bridge:50070
+      # The key that signs export bundles (hex ed25519, `openssl rand -hex
+      # 32`). Empty: atlas generates a new key on every restart, so an
+      # auditor cannot tie two bundles to one signer. See
+      # docs-site/docs/install.md "Set the export signing key".
+      OSCAL_SIGNING_KEY: ${OSCAL_SIGNING_KEY:-}
       # Slice 034: HMAC key for api_keys.token_hash. Refuse-to-boot if unset.
       BEARER_HASH_KEY: ${BEARER_HASH_KEY:?}
       # Slice 037: fixed-token admin credential for the bootstrap uploader.
@@ -548,6 +558,32 @@ services:
       # the target 4 vCPU / 16 GB VM while keeping the post-converge
       # healthcheck cadence tight.
       start_period: 120s
+    restart: unless-stopped
+
+  # --------------------------------------------------------------------
+  # oscal-bridge — compliance-trestle behind gRPC; atlas calls it to build
+  # a frozen audit period's OSCAL export. Stateless: no database, no
+  # secrets. It has no authentication, so it publishes NO host port: only
+  # containers on the compose network reach it.
+  #
+  # atlas deliberately has no depends_on entry for it (#3213): with the
+  # bridge down, atlas still starts and serves everything else, and only
+  # the export fails (HTTP 502) until it is back.
+  # --------------------------------------------------------------------
+  oscal-bridge:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/oscal-bridge.Dockerfile
+    healthcheck:
+      test:
+        - CMD
+        - /usr/bin/python3
+        - -c
+        - "import grpc; grpc.channel_ready_future(grpc.insecure_channel('127.0.0.1:50070')).result(timeout=4)"
+      interval: 10s
+      timeout: 8s
+      retries: 6
+      start_period: 30s
     restart: unless-stopped
 
   # --------------------------------------------------------------------

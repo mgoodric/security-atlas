@@ -40,7 +40,8 @@ Postgres 16 is the only service the platform needs. NATS, an
 S3-compatible store, the OSCAL bridge and an OTLP endpoint are optional;
 the
 [optional services table](https://github.com/mgoodric/security-atlas/blob/main/docs/SELF_HOSTING.md)
-says what you lose without each. The Docker bundle runs all of them.
+says what you lose without each. The Docker bundle runs NATS, MinIO and
+the OSCAL bridge; it does not include an OTLP collector.
 
 The commands below assume the Docker bundle on the same host: HTTP on
 `localhost:8080`, gRPC on `localhost:50051`, the web app on

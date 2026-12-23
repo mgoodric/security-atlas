@@ -52,8 +52,9 @@
 #                              the owner namespace (default:
 #                              "security-atlas,security-atlas-cli,
 #                              security-atlas-web,
-#                              security-atlas-bootstrap" — the four
-#                              images container-publish.yml builds).
+#                              security-atlas-bootstrap,
+#                              security-atlas-oscal-bridge" — the images
+#                              container-publish.yml builds).
 #   EDGE_DRY_RUN               If "true" (or the --dry-run flag is
 #                              passed), prints what would be deleted
 #                              and exits without calling DELETE.
@@ -108,7 +109,7 @@ done
 RETENTION_DAYS="${EDGE_RETENTION_DAYS:-30}"
 KEEP_LAST="${EDGE_RETENTION_KEEP_LAST:-50}"
 OWNER="${EDGE_REGISTRY_OWNER:-mgoodric}"
-PACKAGES="${EDGE_PACKAGES:-security-atlas,security-atlas-cli,security-atlas-web,security-atlas-bootstrap}"
+PACKAGES="${EDGE_PACKAGES:-security-atlas,security-atlas-cli,security-atlas-web,security-atlas-bootstrap,security-atlas-oscal-bridge}"
 
 # Validate numeric inputs early so a typo doesn't silently delete
 # everything (a passed `EDGE_RETENTION_DAYS=` would arithmetic-expand

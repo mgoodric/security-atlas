@@ -126,6 +126,23 @@ func NewSigner(priv ed25519.PrivateKey) (*Signer, error) {
 	return &Signer{priv: priv, pub: pub}, nil
 }
 
+// NewSignerFromHex builds a Signer from the OSCAL_SIGNING_KEY value: a
+// hex-encoded ed25519 key, either the 32-byte seed (what
+// `openssl rand -hex 32` prints) or the 64-byte private key.
+func NewSignerFromHex(raw string) (*Signer, error) {
+	key, err := hex.DecodeString(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s is not valid hex: %w", EnvSigningKey, err)
+	}
+	if len(key) == ed25519.SeedSize {
+		key = ed25519.NewKeyFromSeed(key)
+	}
+	if len(key) == ed25519.PrivateKeySize && !ed25519.NewKeyFromSeed(key[:ed25519.SeedSize]).Equal(ed25519.PrivateKey(key)) {
+		return nil, fmt.Errorf("%s: the second half is not the public key of the first; use a 32-byte seed", EnvSigningKey)
+	}
+	return NewSigner(ed25519.PrivateKey(key))
+}
+
 // NewEphemeralSigner generates a fresh ed25519 keypair. Used by the CLI
 // when no persistent signing key is configured and by tests. The public
 // key travels in the bundle manifest, so the signature is verifiable by
@@ -137,6 +154,18 @@ func NewEphemeralSigner() (*Signer, error) {
 		return nil, fmt.Errorf("oscal: generate ephemeral key: %w", err)
 	}
 	return &Signer{priv: priv, pub: pub}, nil
+}
+
+// digestMismatch is the error for a bundle whose members do not hash to
+// the signed digest. A download from a release that left the freeze
+// revision out of the file fails this way without having been altered.
+func digestMismatch(b *Bundle) error {
+	const msg = "oscal: bundle digest mismatch — members changed since signing"
+	if b.fromDownload && b.FreezeRevision == 0 {
+		return errors.New(msg + ", or this file was downloaded from an older release; " +
+			"either way, do not rely on this file: export the period again")
+	}
+	return errors.New(msg)
 }
 
 // bundleDigest computes the deterministic sha256 digest of a bundle: the
@@ -260,7 +289,7 @@ func verifyEmbedded(b *Bundle) error {
 	// (over the OLD digest) would not verify against the NEW one.
 	for i := range wantDigest {
 		if wantDigest[i] != gotDigest[i] {
-			return errors.New("oscal: bundle digest mismatch — members changed since signing")
+			return digestMismatch(b)
 		}
 	}
 	if !ed25519.Verify(ed25519.PublicKey(pub), wantDigest[:], sigBytes) {

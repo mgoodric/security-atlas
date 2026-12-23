@@ -142,7 +142,7 @@ func verifyCosignKMS(ctx context.Context, b *Bundle, verifier CosignVerifier) er
 	}
 	for i := range want {
 		if want[i] != gotDigest[i] {
-			return errors.New("oscal: bundle digest mismatch — members changed since signing")
+			return digestMismatch(b)
 		}
 	}
 	if err := verifier.VerifyBlob(ctx, sig.KeyRef, want[:], []byte(sig.Signature)); err != nil {

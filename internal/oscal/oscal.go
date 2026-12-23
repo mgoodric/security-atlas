@@ -120,6 +120,8 @@ type Bundle struct {
 	// Bundle is NEVER returned from Export with a zero Signature — see
 	// ErrSigningFailed.
 	Signature Signature
+	// fromDownload is set for a bundle read from a single downloaded file.
+	fromDownload bool
 }
 
 // Exporter wires the database pool and the bridge client. Construct one

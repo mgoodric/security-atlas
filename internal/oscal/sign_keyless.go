@@ -353,7 +353,7 @@ func verifyCosignKeyless(ctx context.Context, b *Bundle, verifier CosignKeylessV
 	}
 	for i := range want {
 		if want[i] != gotDigest[i] {
-			return errors.New("oscal: bundle digest mismatch — members changed since signing")
+			return digestMismatch(b)
 		}
 	}
 	if err := verifier.VerifyBlobKeyless(ctx, KeylessVerifyRequest{

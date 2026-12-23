@@ -105,17 +105,27 @@ the `atlas` binary, a Watchtower-driven image update advances the migrate
 step in lockstep and the backend waits for it — a binary can never end up
 newer than its schema.
 
+The compose bundle builds the security-atlas images from your checkout, so
+update the checkout first and pass `--build`: `pull` alone refreshes only
+the third-party images, and `up -d` without `--build` keeps the images it
+already built. Updating the checkout also updates the compose file, which is
+how you get a service a release adds (such as `oscal-bridge`, which makes
+audit export work on the bundle). Then set
+[the export signing key](install.md#set-the-export-signing-key).
+
 You can simply bring the stack up and let the migrate step run:
 
 ```sh
 COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
 
-# 1. Pull the new images at your pinned tag.
+# 1. Update the checkout to the release you are moving to, then pull the
+#    third-party images.
+git pull            # or: git fetch --tags && git checkout vX.Y.Z
 $COMPOSE pull
 
-# 2. Bring the stack up. atlas-migrate runs first (applies pending
-#    migrations); atlas waits for it to complete, then serves.
-$COMPOSE up -d
+# 2. Rebuild and bring the stack up. atlas-migrate runs first (applies
+#    pending migrations); atlas waits for it to complete, then serves.
+$COMPOSE up -d --build
 ```
 
 For a controlled production upgrade you may still apply migrations
@@ -125,8 +135,10 @@ just invoked on its own:
 ```sh
 COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
 
-# 1. Pull the new images at your pinned tag.
+# 1. Update the checkout, pull the third-party images, and rebuild.
+git pull            # or: git fetch --tags && git checkout vX.Y.Z
 $COMPOSE pull
+$COMPOSE build
 
 # 2. Stop the application so the schema is not changing under live traffic.
 $COMPOSE stop atlas web
@@ -137,7 +149,8 @@ $COMPOSE stop atlas web
 $COMPOSE run --rm atlas-migrate
 
 # 4. Bring the new server up. It reconnects as atlas_app (RLS-enforced).
-$COMPOSE up -d atlas web
+#    No service names: that would skip any service the release added.
+$COMPOSE up -d
 ```
 
 Run steps 3 and 4 back to back, and freeze no audit period between them.
@@ -183,8 +196,10 @@ $COMPOSE exec -T postgres psql -U atlas_migrate -d security_atlas \
 
 # A signed OSCAL export still verifies — proves the data behind an
 # export survived the migration intact (see Backup and restore, drill).
-atlas oscal-export --period <frozen-period-id> --out ./post-upgrade-bundle
-atlas oscal verify ./post-upgrade-bundle       # expect: signature OK
+# In the web app, click "Export OSCAL bundle" on a frozen period, then, from
+# the repo root with the saved file in it (chmod 644):
+$COMPOSE run --rm --no-deps -v "$PWD:/bundle:ro" \
+  --entrypoint atlas-cli atlas-bootstrap oscal verify /bundle/<file>.json   # expect: OK
 
 # Controls left on a previous SCF release's anchors (see below).
 $COMPOSE logs atlas-bootstrap | grep -e 'controls rebound=' -e 'control needs re-anchoring'
