@@ -177,6 +177,12 @@ func TestApprovals2119_ListMatchesApproveGate(t *testing.T) {
 	approver := seedPeriodUser(t, migrate, tenant, "active", "grc_engineer")
 	viewer := seedPeriodUser(t, migrate, tenant, "active", "viewer")
 	p := seed2119Pending(t, migrate, tenant, requester)
+	// #3216: the queue names a requested exception's control by its own ID.
+	if _, err := migrate.Exec(context.Background(), `UPDATE controls
+		SET external_refs = '[{"system":"organisation","kind":"reference","id":"ACME-21"}]'::jsonb
+		WHERE tenant_id = $1`, tenant); err != nil {
+		t.Fatalf("set own id: %v", err)
+	}
 
 	// Another tenant's pending records, requested by someone else: an
 	// approver here must never see or count them.
@@ -219,6 +225,9 @@ func TestApprovals2119_ListMatchesApproveGate(t *testing.T) {
 	got, out := list2119(t, asApprover)
 	if len(got) != 4 || out["total"] != float64(4) {
 		t.Fatalf("approver sees %d items, total %v; want 4: %v", len(got), out["total"], out)
+	}
+	if title := got["exception"]["title"]; title != "ACME-21 — #2119 control" {
+		t.Fatalf("exception title = %v", title)
 	}
 	counts, _ := out["counts"].(map[string]any)
 	for _, typ := range types {

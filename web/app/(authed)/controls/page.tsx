@@ -1110,7 +1110,11 @@ function ControlsPageInner() {
       id: "scf_id",
       // #3216: the column shows the organisation's own control ID first
       // when a row on the page has one.
-      header: rows.some((r) => r.orgControlId) ? "Control ID" : "SCF anchor",
+      // Tenant-wide, so it does not change from page to page.
+      header:
+        view === "mine" && myControlsQ.data?.has_org_control_ids
+          ? "Control ID"
+          : "SCF anchor",
       // Issue #1741 — links open the tenant control (by control id); a
       // catalog anchor with no control renders as plain text.
       cell: (row) => {

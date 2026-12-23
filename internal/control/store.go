@@ -675,6 +675,21 @@ func (s *Store) List(ctx context.Context) ([]ActiveControl, error) {
 	return out, nil
 }
 
+// HasOwnIDs reports whether any active control of the tenant has its own
+// control ID (#3216).
+func (s *Store) HasOwnIDs(ctx context.Context) (bool, error) {
+	var has bool
+	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+		var err error
+		has, err = q.TenantHasOwnControlID(ctx, pgUUID(tenantID))
+		if err != nil {
+			return fmt.Errorf("has own control ids: %w", err)
+		}
+		return nil
+	})
+	return has, err
+}
+
 // ListSortKey names one ordering of ListWithState (#2131). Each key maps
 // to a fixed SQL expression in ListActiveControlsWithState; the column is
 // never interpolated.

@@ -56,6 +56,21 @@ SELECT id, tenant_id, bundle_id, version, superseded_by, scf_id, scf_anchor_id,
 FROM controls
 WHERE tenant_id = $1 AND id = $2;
 
+-- name: GetControlName :one
+-- #3216: what names one control, superseded versions included: evidence
+-- stays on the version it was pushed against.
+SELECT id, title, scf_id, bundle_id, control_own_id(external_refs) AS org_control_id
+FROM controls
+WHERE tenant_id = $1 AND id = $2;
+
+-- name: TenantHasOwnControlID :one
+-- #3216: whether any active control has an own ID, so the list names its
+-- ID column the same on every page.
+SELECT EXISTS (
+    SELECT 1 FROM controls
+    WHERE tenant_id = $1 AND superseded_by IS NULL AND control_own_id(external_refs) <> ''
+);
+
 -- name: ListControlVersionsByBundle :many
 -- Newest first. Includes superseded rows so callers see the supersession chain.
 SELECT id, tenant_id, bundle_id, version, superseded_by, scf_id, scf_anchor_id,

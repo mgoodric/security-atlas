@@ -236,6 +236,8 @@ export type ControlsWithStateResponse = {
   // #2131 — every family of the tenant's active controls, unfiltered, for
   // the Family filter. Optional because hand-rolled fixtures predate it.
   families?: string[];
+  // #3216 — true when any active control has its own ID; omitted otherwise.
+  has_org_control_ids?: boolean;
 };
 
 /** The platform's page cap for `GET /v1/controls?include=state`. */
@@ -283,6 +285,7 @@ export async function fetchTenantControlsWithState(
     count: body.count ?? 0,
     total: body.total ?? 0,
     families: body.families ?? [],
+    ...(body.has_org_control_ids ? { has_org_control_ids: true } : {}),
   };
 }
 

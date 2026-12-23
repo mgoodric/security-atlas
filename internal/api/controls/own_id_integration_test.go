@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -125,5 +126,42 @@ func TestControlOwnID_ListSortSearchAndExports(t *testing.T) {
 				t.Errorf("%s %s: org_control_id = %q; want %q", path, row[0], row[col], want[row[0]])
 			}
 		}
+	}
+
+	// JSON and XLSX carry the values too, not only the column.
+	for _, format := range []string{"json", "xlsx"} {
+		for path, router := range map[string]http.Handler{
+			"/v1/controls/export":         newControlsExportRouter(t, tenantID, true, []string{"control-owner"}),
+			"/v1/controls/history/export": newControlsHistoryExportRouter(t, tenantID, true, []string{"control-owner"}),
+		} {
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path+"?format="+format, nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s %s: status %d", path, format, rec.Code)
+			}
+			body := extractControlsSearchableText(t, format, rec.Body.Bytes())
+			for _, own := range []string{"zz-90", "ACME-01"} {
+				if !strings.Contains(body, own) {
+					t.Errorf("%s %s: %q missing", path, format, own)
+				}
+			}
+		}
+	}
+
+	// The column name is tenant-wide: a page holding only the control with
+	// no own ID still reports that the tenant has own IDs.
+	page := callListWithState(t, app, tenant, "include=state&sort=scf_id&limit=1&offset=1")
+	if len(page.Controls) != 1 || page.Controls[0].ID != plain || !page.HasOrgControlIDs {
+		t.Errorf("middle page: rows %v, has_org_control_ids %v", page.Controls, page.HasOrgControlIDs)
+	}
+
+	// Two controls sharing one own ID are both listed and both found.
+	twin := seed("own-twin", code("IAC-37"), `[{"system":"organisation","kind":"reference","id":"ACME-01"}]`)
+	got := order("include=state&ref=ACME-01")
+	slices.Sort(got)
+	both := []string{unanchored, twin}
+	slices.Sort(both)
+	if !slices.Equal(got, both) {
+		t.Errorf("ref=ACME-01 with two holders: %v; want %v", got, both)
 	}
 }

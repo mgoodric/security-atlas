@@ -41,6 +41,7 @@ const FRESH_VIEW_FILTERS = {
   scope: ALL,
   anchor_fit: ALL,
   owner: ALL,
+  ref: ALL,
   sort: ALL,
 };
 

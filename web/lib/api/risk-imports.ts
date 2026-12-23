@@ -3,6 +3,9 @@
 // RejectedRow, RowDecision, ApproveResult); the helpers are node-testable
 // so the page stays a renderer.
 
+import type { TenantControl } from "./controls-list";
+import { ownControlLabel } from "../control-label";
+
 export type RowStatus = "pending" | "approved" | "rejected" | "duplicate";
 
 export const ROW_STATUSES: readonly RowStatus[] = [
@@ -343,7 +346,10 @@ export function unmappedEntries(row: BatchRow): [string, string][] {
 
 /** A row's mapped fields, labelled, in the order the page shows them.
  *  An unset optional field is left out. */
-export function mappedFields(row: BatchRow): [string, string][] {
+export function mappedFields(
+  row: BatchRow,
+  controls: readonly TenantControl[] = [],
+): [string, string][] {
   const out: [string, string][] = [];
   if (row.external_ref) out.push(["Risk ID", row.external_ref]);
   out.push(["Title", row.title]);
@@ -391,7 +397,11 @@ export function mappedFields(row: BatchRow): [string, string][] {
     out.push(["Instrument", row.instrument_reference]);
   }
   if (row.linked_control_ids?.length) {
-    out.push(["Linked controls", row.linked_control_ids.join(", ")]);
+    // #3216: a linked control with its own ID is named by it.
+    const named = row.linked_control_ids.map(
+      (id) => ownControlLabel(controls.find((c) => c.id === id)) ?? id,
+    );
+    out.push(["Linked controls", named.join(", ")]);
   }
   if (row.unresolved_controls?.length) {
     out.push(["Unresolved controls", row.unresolved_controls.join(", ")]);

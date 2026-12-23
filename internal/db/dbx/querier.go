@@ -957,6 +957,9 @@ type Querier interface {
 	// which the handler maps to 404; RLS and the explicit tenant id both bind.
 	GetControlBundleForDetail(ctx context.Context, arg GetControlBundleForDetailParams) (string, error)
 	GetControlByID(ctx context.Context, arg GetControlByIDParams) (GetControlByIDRow, error)
+	// #3216: what names one control, superseded versions included: evidence
+	// stays on the version it was pushed against.
+	GetControlName(ctx context.Context, arg GetControlNameParams) (GetControlNameRow, error)
 	// Slice 468: server-backed control owner-assignment + saved filter-views.
 	//
 	// Every query here is tenant-scoped on tenant_id ($1 or sqlc.arg) AND runs
@@ -4350,6 +4353,9 @@ type Querier interface {
 	// imported_by and imported_at are cleared, as policies_imported_fields_chk
 	// requires off imported rows.
 	TakeOverImportedPolicy(ctx context.Context, arg TakeOverImportedPolicyParams) (Policy, error)
+	// #3216: whether any active control has an own ID, so the list names its
+	// ID column the same on every page.
+	TenantHasOwnControlID(ctx context.Context, tenantID pgtype.UUID) (bool, error)
 	// Names are unique across the built-ins and the tenant's own themes; the
 	// two partial unique indexes only cover each namespace on its own.
 	ThemeNameTaken(ctx context.Context, arg ThemeNameTakenParams) (bool, error)

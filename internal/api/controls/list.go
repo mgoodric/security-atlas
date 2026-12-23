@@ -182,6 +182,9 @@ type listWithStateResp struct {
 	// and unpaged, so the page's Family filter offers the whole set while it
 	// holds one page of rows (#2131).
 	Families []string `json:"families"`
+	// HasOrgControlIDs is true when any active control has its own ID, on
+	// this page or not (#3216).
+	HasOrgControlIDs bool `json:"has_org_control_ids,omitempty"`
 }
 
 // ownerUnowned is the `?owner=` value that keeps only controls with no
@@ -284,6 +287,11 @@ func (h *ListHandler) listWithState(w http.ResponseWriter, r *http.Request) {
 	if families == nil {
 		families = []string{}
 	}
+	hasOwnIDs, err := h.store.HasOwnIDs(r.Context())
+	if err != nil {
+		httperr.WriteInternal(w, r, "list controls with state", err)
+		return
+	}
 	ids := make([]uuid.UUID, len(rows))
 	for i, row := range rows {
 		ids[i] = uuid.UUID(row.ID.Bytes)
@@ -298,7 +306,7 @@ func (h *ListHandler) listWithState(w http.ResponseWriter, r *http.Request) {
 		out[i] = controlWithStateWireFrom(row)
 		out[i].Demo = demo.Has(ids[i])
 	}
-	httpresp.WriteJSON(w, http.StatusOK, listWithStateResp{Controls: out, Count: len(out), Total: total, Families: families})
+	httpresp.WriteJSON(w, http.StatusOK, listWithStateResp{Controls: out, Count: len(out), Total: total, Families: families, HasOrgControlIDs: hasOwnIDs})
 }
 
 func controlWithStateWireFrom(row dbx.ListActiveControlsWithStateRow) controlWithStateWire {

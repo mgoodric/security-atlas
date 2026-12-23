@@ -456,6 +456,40 @@ func (q *Queries) GetControlByID(ctx context.Context, arg GetControlByIDParams) 
 	return i, err
 }
 
+const getControlName = `-- name: GetControlName :one
+SELECT id, title, scf_id, bundle_id, control_own_id(external_refs) AS org_control_id
+FROM controls
+WHERE tenant_id = $1 AND id = $2
+`
+
+type GetControlNameParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	ID       pgtype.UUID `json:"id"`
+}
+
+type GetControlNameRow struct {
+	ID           pgtype.UUID `json:"id"`
+	Title        string      `json:"title"`
+	ScfID        *string     `json:"scf_id"`
+	BundleID     string      `json:"bundle_id"`
+	OrgControlID string      `json:"org_control_id"`
+}
+
+// #3216: what names one control, superseded versions included: evidence
+// stays on the version it was pushed against.
+func (q *Queries) GetControlName(ctx context.Context, arg GetControlNameParams) (GetControlNameRow, error) {
+	row := q.db.QueryRow(ctx, getControlName, arg.TenantID, arg.ID)
+	var i GetControlNameRow
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.ScfID,
+		&i.BundleID,
+		&i.OrgControlID,
+	)
+	return i, err
+}
+
 const insertControlManifestRevision = `-- name: InsertControlManifestRevision :execrows
 INSERT INTO control_manifest_revisions (
     tenant_id, control_id, bundle_manifest_yaml, bundle_manifest_hash,
@@ -2135,6 +2169,22 @@ func (q *Queries) ResolveSupersededControlID(ctx context.Context, arg ResolveSup
 	var active_id pgtype.UUID
 	err := row.Scan(&active_id)
 	return active_id, err
+}
+
+const tenantHasOwnControlID = `-- name: TenantHasOwnControlID :one
+SELECT EXISTS (
+    SELECT 1 FROM controls
+    WHERE tenant_id = $1 AND superseded_by IS NULL AND control_own_id(external_refs) <> ''
+)
+`
+
+// #3216: whether any active control has an own ID, so the list names its
+// ID column the same on every page.
+func (q *Queries) TenantHasOwnControlID(ctx context.Context, tenantID pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, tenantHasOwnControlID, tenantID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const updateControlMetadataInPlace = `-- name: UpdateControlMetadataInPlace :execrows

@@ -41,7 +41,6 @@ import {
   resultBadgeVariant,
   safeHttpUrl,
 } from "./view";
-import { fetchTenantControlsList } from "@/lib/api/controls-list";
 import { ownControlLabel } from "@/lib/control-label";
 
 export default function EvidenceDetailPage({
@@ -195,13 +194,6 @@ function AttestationCard({ evidence }: { evidence: EvidenceDetail }) {
 }
 
 function RecordCard({ evidence: ev }: { evidence: EvidenceDetail }) {
-  // #3216: a control with its own ID is named by it.
-  const controls = useQuery({
-    queryKey: ["controls-list", "tenant"],
-    queryFn: fetchTenantControlsList,
-    staleTime: 30_000,
-    enabled: Boolean(ev.control_id),
-  });
   return (
     <Card>
       <CardHeader>
@@ -215,9 +207,7 @@ function RecordCard({ evidence: ev }: { evidence: EvidenceDetail }) {
                 href={`/controls/${encodeURIComponent(ev.control_id)}`}
                 className="font-mono underline hover:text-foreground"
               >
-                {ownControlLabel(
-                  controls.data?.find((c) => c.id === ev.control_id),
-                ) ??
+                {ownControlLabel(ev.control) ??
                   (ev.control_ref || ev.control_id)}
               </Link>
             ) : (
