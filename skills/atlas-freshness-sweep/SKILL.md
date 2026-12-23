@@ -50,7 +50,8 @@ Fresh: <count> controls.
 
 - Read-only. Do NOT push evidence or change control state here. If the operator
   wants to record fresh evidence, hand off to `push_evidence` — which files a
-  proposal for their approval, not an unattended write.
+  proposal for their approval in the web app, not an unattended write. You cannot
+  approve it, and must not ask for their browser session or password.
 - Freshness follows each control's own freshness class. If the operator wants a
   different threshold, say you are applying theirs to `last_observed_at`.
 - Report only what the tools return; do not assume a control is covered because it

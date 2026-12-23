@@ -51,7 +51,9 @@ Readiness: <GREEN / YELLOW / RED> — <one sentence why>
 ## Boundaries
 
 - Read-only. Do NOT freeze the period, push evidence, or change control state. Those
-  are deliberate operator actions; the write tools file proposals you approve.
+  are deliberate operator actions; the write tools file proposals that
+  only you can approve, in the web app (never hand over your browser session or
+  password to do it).
 - Be honest about the readiness color — a green light on a program with evidence
   gaps is worse than no snapshot. Under-claiming readiness is safer than over-claiming.
 - If the in-scope set for the period isn't clear from the data, say so rather than
