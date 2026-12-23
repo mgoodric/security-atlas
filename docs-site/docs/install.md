@@ -313,7 +313,7 @@ refuses them unless `atlas.extraEnv` sets `ATLAS_BACKUP_ENABLED=true` or
 in `atlas.extraEnv`). If you already set
 `DATABASE_URL` on this chart yourself, backups are running today and the
 upgrade turns them off; set `ATLAS_BACKUP_ENABLED=true` in `atlas.extraEnv` to
-keep them. Only an
+keep them, and only with `replicaCount: 1`. Only an
 `atlas.extraEnv` entry keeps your own DSN: the chart's entry overrides a
 `DATABASE_URL` key in your own Secret.
 

@@ -299,7 +299,8 @@ lists what turns on. Before you upgrade:
 - **If you already set `DATABASE_URL` yourself** (in `atlas.extraEnv`, or as a
   key in your own Secret), backups are running today and this turns them off.
   To keep them, add `ATLAS_BACKUP_ENABLED=true` to `atlas.extraEnv`, and give
-  them a mounted volume or the `s3` target. Only an `atlas.extraEnv` entry
+  them a mounted volume or the `s3` target. Use backups only with
+  `replicaCount: 1` ([Replicas](#database-connections-and-replicas)). Only an `atlas.extraEnv` entry
   keeps your own DSN: the chart's entry overrides a `DATABASE_URL` key in your
   own Secret.
 
