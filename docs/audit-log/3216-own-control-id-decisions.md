@@ -24,14 +24,19 @@ case-sensitively, unlike the SCF code and bundle ID.
   not, sorted by the ID each label leads with.
 - The list response carries `has_org_control_ids`, so the ID column header
   does not change between pages.
-- `detection_tier_actual` for the typecheck break: CI. Target: unit (run
-  `npm run typecheck`, which covers test files, not bare `tsc`).
+- The typecheck break (a test fixture without the new field) was caught by CI.
+  `npm run typecheck`, which covers test files, would have caught it locally;
+  bare `tsc` does not.
 
-## Not covered: scope decided by the dispatcher
+## Not covered
 
-The exception, evidence, sample and walkthrough exports, the walkthrough PDF,
-the audited-under report, the audit workspace's "Add a control by id" box,
-action plans, policy detail, dashboard drift and portfolio panels, checklist,
-activity log, notifications, board pack, remap and re-anchoring review pages,
-personnel checklists and MCP tool output still use the earlier names.
-Follow-up: #3344.
+Left out on the dispatcher's decision: the exception, evidence, sample and
+walkthrough exports, the walkthrough PDF and the audited-under report.
+
+Left out as this build's own reading of the ticket, which the review did not
+block on: the audit workspace's "Add a control by id" box, action plans,
+policy detail, dashboard drift and portfolio panels, checklist, activity log,
+notifications, board pack, remap and re-anchoring review pages, personnel
+checklists and MCP tool output.
+
+Follow-up for both: #3344.
