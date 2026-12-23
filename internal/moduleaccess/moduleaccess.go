@@ -212,7 +212,7 @@ func (s *Store) exempt(r *http.Request, cred credstore.Credential) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	for _, role := range append(roles, live...) {
+	for _, role := range append(roles, authz.CapRoles(cred, live)...) {
 		if role == authz.RoleAdmin || role == authz.RoleAuditor {
 			return true, nil
 		}

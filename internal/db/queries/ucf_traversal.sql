@@ -13,10 +13,11 @@
 --
 -- Tenant scoping: queries that touch the `controls` table run inside the
 -- request's `app.current_tenant` GUC set by tenancy.Middleware; RLS does
--- the filtering. Catalog tables (`framework_requirements`,
--- `fw_to_scf_edges`, `scf_anchors`, `framework_versions`) have no
--- tenant_id and no RLS — global, platform-bundled. These traversals take
--- no tenant parameter and rely on RLS alone for the controls reads
+-- the filtering. `framework_versions` and `framework_requirements` rows are
+-- bundled (NULL tenant_id) or one organisation's own, and `fw_to_scf_edges`
+-- rows follow their requirement; all three are under RLS (#3218, #3251).
+-- `scf_anchors` has no tenant_id and no RLS. These traversals take no tenant
+-- parameter and rely on RLS alone, for those rows and for the controls reads
 -- (constitutional invariant 6 per CLAUDE.md / canvas §5.4). An explicit
 -- `tenant_id = $n` predicate would be an allowed second leg that only
 -- narrows, never the boundary (ADR 0026).

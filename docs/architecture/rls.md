@@ -149,6 +149,13 @@ A `tenant_or_catalog` USING clause also serves as WITH CHECK and as the
 DELETE filter. On `frameworks` and `framework_versions` a RESTRICTIVE
 `own_tenant_delete` policy limits `atlas_app` deletes to its own rows,
 and its UPDATE grant covers only `latest_version_id` and `status`.
+A RESTRICTIVE `own_tenant_insert` policy (#3251) stops `atlas_app`
+inserting a NULL-tenant row; the catalog importers run as `atlas_migrate`.
+
+`fw_to_scf_edges` has no `tenant_id`. Its SELECT and UPDATE policies
+(#3251) admit an edge when its requirement is visible to the caller, so
+a private framework's edges are its organisation's alone. There is no
+INSERT or DELETE policy.
 
 The audit script considers this a valid pattern — the table has a
 `tenant_id` column and at least one policy, which is all it requires.

@@ -21,8 +21,9 @@ var ErrEdgeNotFound = errors.New("crosswalktier: edge not found")
 // Store performs tier transitions against the catalog tables. It runs as the
 // atlas_app role using the NARROW column-level UPDATE(mapping_tier) grant
 // (slice 483 D1) — it can flip the trust tier but not the STRM edge content.
-// No tenant GUC is applied: fw_to_scf_edges and the audit table are catalog
-// tables with no tenant_id and no RLS.
+// No tenant GUC is applied, so RLS on fw_to_scf_edges (#3251) shows it bundled
+// edges only: a private framework's edge is ErrEdgeNotFound. The audit table
+// has no tenant_id and no RLS.
 type Store struct {
 	pool *pgxpool.Pool
 }
@@ -161,8 +162,8 @@ func (s *Store) ListTransitions(ctx context.Context, edgeID uuid.UUID) ([]Transi
 	return out, nil
 }
 
-// inTx runs fn inside a transaction. No tenant GUC is applied — these are
-// catalog tables (no RLS).
+// inTx runs fn inside a transaction. No tenant GUC is applied: tier governance
+// covers bundled edges only.
 func (s *Store) inTx(ctx context.Context, fn func(context.Context, *dbx.Queries) error) error {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {

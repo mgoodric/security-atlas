@@ -134,7 +134,7 @@ func (h *Handler) ActivityList(w http.ResponseWriter, r *http.Request) {
 	// CallerIsPrivileged=true short-circuits the SQL row-visibility
 	// predicate; CallerIsPrivileged=false enables the predicate
 	// (hides feature_flag rows + restricts me-rows to the caller).
-	privileged, err := h.callerAllowedUnified(r.Context(), tenantID, cred.UserID, authz.IsTenantAdmin(cred))
+	privileged, err := h.callerAllowedUnified(r.Context(), tenantID, cred, authz.IsTenantAdmin(cred))
 	if err != nil {
 		httperr.WriteInternal(w, r, "role probe", err)
 		return

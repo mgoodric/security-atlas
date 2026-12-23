@@ -4,12 +4,15 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/mgoodric/security-atlas/internal/api/authctx"
+	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/auth/jwt"
 	"github.com/mgoodric/security-atlas/internal/auth/jwtmw"
 	"github.com/mgoodric/security-atlas/internal/auth/keystore/fsstore"
@@ -386,5 +389,34 @@ func TestFromContext_Nil(t *testing.T) {
 	t.Parallel()
 	if got := jwtmw.FromContext(context.Background()); got != nil {
 		t.Fatalf("FromContext on bare context = %v, want nil", got)
+	}
+}
+
+// #3223: a token exchanged from an API key becomes a user-bound key
+// credential, not a sign-in.
+func TestMiddleware_APIKeyClaimShapesCredential(t *testing.T) {
+	t.Parallel()
+	signer := newSigner(t)
+	now := time.Now().UTC()
+	claims := freshClaims(now)
+	claims.Subject = "user:11111111-1111-1111-1111-111111111111"
+	claims.APIKey = &jwt.APIKeyClaim{ID: "key_abc", Roles: []string{"viewer"}}
+	req := httptest.NewRequest(http.MethodGet, "/v1/me", nil)
+	req.Header.Set("Authorization", "Bearer "+mintToken(t, signer, claims))
+
+	var got credstore.Credential
+	jwtmw.Middleware(signer, nil, jwtmw.Options{
+		ExpectedIssuer:   claims.Issuer,
+		ExpectedAudience: claims.Audience[0],
+		Now:              nowAt(now),
+	})(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got, _ = authctx.CredentialFromContext(r.Context())
+	})).ServeHTTP(httptest.NewRecorder(), req)
+
+	if got.ID != "key_abc" || got.UserID != "11111111-1111-1111-1111-111111111111" {
+		t.Errorf("credential = id %q user %q; want the key id and the bare owner id", got.ID, got.UserID)
+	}
+	if !slices.Equal(got.OwnerRoles, []string{"viewer"}) || got.IsAdmin || got.IsApprover {
+		t.Errorf("roles = %v admin=%v approver=%v; want the key's cap only", got.OwnerRoles, got.IsAdmin, got.IsApprover)
 	}
 }

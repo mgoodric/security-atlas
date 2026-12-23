@@ -86,6 +86,10 @@ const (
 	// shared mode, so a freeze also waits for open ingests (#3038,
 	// LockTenantEvidenceFreezeShared). Key: hashtext(tenant uuid text).
 	TenantEvidenceFreeze Namespace = 14
+	// PersonalKeyIssue serialises one user's personal API key issues, so
+	// the live-key limit holds under concurrency (#3223). Key:
+	// hashtext(tenant uuid || ':' || user uuid).
+	PersonalKeyIssue Namespace = 15
 )
 
 // Keys within IntegrationTestSeed. Distinct values; never reuse one.
@@ -121,6 +125,7 @@ func All() []Entry {
 		{ExceptionIdempotencyKey, "exception_idempotency_key"},
 		{PolicySyncSource, "policy_sync_source"},
 		{TenantEvidenceFreeze, "tenant_evidence_freeze"},
+		{PersonalKeyIssue, "personal_key_issue"},
 	}
 }
 
