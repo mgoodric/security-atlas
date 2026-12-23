@@ -29,6 +29,8 @@ var common struct {
 	// allowInsecureHTTP is --allow-insecure-http: the opt-out from the
 	// REST commands' refusal to send to a non-loopback http:// URL.
 	allowInsecureHTTP bool
+	// tokenFromSignIn says token came from the saved sign-in, not the user.
+	tokenFromSignIn bool
 }
 
 // applyAllowInsecureHTTP hands --allow-insecure-http to cmdhttp, whose
@@ -70,6 +72,7 @@ func resolveHTTP() error {
 // useSavedSignIn fills an unset common.token from the saved sign-in, for
 // requests to targetURL.
 func useSavedSignIn(targetURL string) error {
+	common.tokenFromSignIn = false
 	if common.token != "" {
 		return nil
 	}
@@ -80,7 +83,7 @@ func useSavedSignIn(targetURL string) error {
 	if token == "" {
 		return errTokenRequired
 	}
-	common.token = token
+	common.token, common.tokenFromSignIn = token, true
 	return nil
 }
 

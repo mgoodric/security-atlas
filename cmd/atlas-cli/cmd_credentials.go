@@ -158,10 +158,14 @@ const jwtPrefix = "eyJ"
 // runResetBootstrap routes --reset-bootstrap by the shape of --token
 // (#2121). /v1 accepts only JWTs, so a super_admin JWT goes over HTTP; an
 // API key, such as ATLAS_BOOTSTRAP_TOKEN, goes over gRPC, where API keys
-// authenticate. Both reach the same reset on the server.
+// authenticate. Both reach the same reset on the server. A saved sign-in is
+// never sent over gRPC, so one that is not a JWT is refused.
 func runResetBootstrap(tenant string, force bool, httpEndpoint string, ttl time.Duration) error {
 	if strings.HasPrefix(common.token, jwtPrefix) {
 		return runResetBootstrapHTTP(tenant, force, httpEndpoint, ttl)
+	}
+	if common.tokenFromSignIn {
+		return fmt.Errorf("the saved sign-in does not hold a JWT and is not sent over gRPC: sign in again with %s, or pass --token", signInAgain(""))
 	}
 	return runResetBootstrapGRPC(tenant, force, ttl)
 }
