@@ -2,6 +2,7 @@ package cosign
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -15,7 +16,8 @@ import (
 // The argv is fixed and operator-controlled end to end:
 //
 //		cosign sign-blob --key <kmsRef> --yes \
-//		    --use-signing-config=false --tlog-upload=false -
+//		    --use-signing-config=false --tlog-upload=false \
+//		    --new-bundle-format=false -
 //
 //	  - --key <kmsRef>: the validated KMS provider URI.
 //	  - --yes: non-interactive (no confirmation prompt).
@@ -25,6 +27,9 @@ import (
 //	  - --tlog-upload=false: do NOT upload to a transparency log (P0-413-1
 //	    — no Rekor). Deprecated-but-honored in v3; kept to document intent
 //	    alongside --use-signing-config=false which is what enforces it.
+//	  - --new-bundle-format=false: keep the detached signature on stdout.
+//	    From cosign v3.1 the default refuses to sign without --bundle
+//	    (#3355). Deprecated; the integration tests fail if it goes away.
 //	  - the trailing "-": read the blob from stdin (no temp file, no path
 //	    interpolation). With no --bundle/--output-signature, cosign writes
 //	    the base64 detached signature to stdout.
@@ -48,6 +53,7 @@ func (c *Client) SignBlob(ctx context.Context, kmsRef string, blob []byte) ([]by
 		"--yes",
 		"--use-signing-config=false",
 		"--tlog-upload=false",
+		"--new-bundle-format=false",
 		"-",
 	}
 	stdout, stderr, err := c.run.run(ctx, c.bin, c.buildEnv(os.Getenv), blob, args...)
@@ -69,7 +75,12 @@ func (c *Client) SignBlob(ctx context.Context, kmsRef string, blob []byte) ([]by
 // argv (fixed, server-controlled):
 //
 //	cosign verify-blob --key <keyRef> --signature <tmpSigPath> \
-//	    --insecure-ignore-tlog=true -
+//	    --insecure-ignore-tlog=true --signature-digest-algorithm <hash> -
+//
+// A detached signature does not record its hash. cosign before v3.1 signed
+// with SHA-256 whatever the key; v3.1 signs with the hash that matches the
+// key (SHA-384 for P-384, SHA-512 for P-521). So each is tried in turn, and
+// the first that verifies wins. A failure reports the SHA-256 answer (#3355).
 //
 // The signature is written to a private temp file because cosign's
 // --signature flag takes a path (it does not read the signature from
@@ -106,16 +117,30 @@ func (c *Client) VerifyBlob(ctx context.Context, keyRef string, blob, signature 
 		return fmt.Errorf("%w: close temp signature file: %v", ErrVerifyFailed, err)
 	}
 
-	args := []string{
-		"verify-blob",
-		"--key", keyRef,
-		"--signature", sigPath,
-		"--insecure-ignore-tlog=true",
-		"-",
+	var first error
+	for _, hash := range verifyHashes {
+		args := []string{
+			"verify-blob",
+			"--key", keyRef,
+			"--signature", sigPath,
+			"--insecure-ignore-tlog=true",
+			"--signature-digest-algorithm", hash,
+			"-",
+		}
+		_, stderr, runErr := c.run.run(ctx, c.bin, c.buildEnv(os.Getenv), blob, args...)
+		err := classifyRunErr(ctx, ErrVerifyFailed, runErr, stderr)
+		if err == nil || !errors.Is(err, ErrVerifyFailed) {
+			return err
+		}
+		if first == nil {
+			first = err
+		}
 	}
-	_, stderr, runErr := c.run.run(ctx, c.bin, c.buildEnv(os.Getenv), blob, args...)
-	return classifyRunErr(ctx, ErrVerifyFailed, runErr, stderr)
+	return first
 }
+
+// verifyHashes are the hashes a KMS signature may have been made with.
+var verifyHashes = []string{"sha256", "sha384", "sha512"}
 
 // CheckKMSRef validates the KMS reference and probes whether cosign can
 // reach/use it, used by the CLI `config-check`. It runs a real cosign

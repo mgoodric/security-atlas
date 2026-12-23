@@ -111,14 +111,13 @@ jobs:
           cache: true
 
       - name: Install cosign
-        # cosign v3.0.6 pinned via cosign-installer@v4.1.2. The v3 stack is
+        # cosign v3.1.7 pinned via cosign-installer. The v3 stack is
         # the canonical Sigstore tooling as of 2026-Q2; the new Sigstore
         # protobuf-bundle format (single `.sigstore.json` file containing
         # cert + signature + transparency-log inclusion proof) is the
-        # default and only output mode. cosign v3.0.6 explicitly disallows
-        # `--new-bundle-format` and `--rfc3161-timestamp` flags (sigstore/
-        # cosign#4762) — the new bundle is mandatory; there is no v2-compat
-        # opt-out.
+        # default here: `sign-blob` is given `--bundle`. cosign v3.1 still takes
+        # `--new-bundle-format=false`, deprecated; release signing does not
+        # use it.
         #
         # Why cosign-installer pinned to v4.1.2 (not floating @v4): cosign-
         # installer does not publish a floating @v4 major tag (slice 080
@@ -142,7 +141,7 @@ jobs:
         # for the full args-shape rationale.
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
         with:
-          cosign-release: "v3.0.6"
+          cosign-release: "v3.1.7"
 
       - name: Install syft (SBOM)
         # Slice 451 reconciled the former best-effort posture: the SBOM is now
@@ -275,8 +274,7 @@ jobs:
         # Args migrated to cosign v3 in slice 084: single `.sigstore.json`
         # bundle replaces the legacy `.pem` + `.sig` pair. The
         # `cosign verify-blob --bundle <file>` invocation is the canonical
-        # v3 shape; `--new-bundle-format` is disallowed on v3.0.6 (sigstore/
-        # cosign#4762) because the new bundle is the only format.
+        # v3 shape; the new bundle is the default.
         run: |
           set -euo pipefail
           tag="${GITHUB_REF_NAME}"

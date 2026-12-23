@@ -73,7 +73,8 @@ func signWithKeyFile(ctx context.Context, t *testing.T, keyPath string, blob []b
 	env := append(os.Environ(), "COSIGN_PASSWORD=")
 	stdout, stderr, err := r.run(ctx, DefaultBinary, env, blob,
 		"sign-blob", "--key", keyPath, "--yes",
-		"--use-signing-config=false", "--tlog-upload=false", "-")
+		"--use-signing-config=false", "--tlog-upload=false",
+		"--new-bundle-format=false", "-")
 	if err != nil {
 		t.Logf("sign stderr: %s", stderr)
 		return nil, err

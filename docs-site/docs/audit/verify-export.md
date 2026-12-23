@@ -53,10 +53,10 @@ binary against a public key the operator publishes.
 
 ### What you need
 
-- The `cosign` binary. security-atlas is tested with cosign v3.0.6, so use
+- The `cosign` binary. security-atlas is tested with cosign v3.1.7, so use
   that version. `brew install cosign` installs the latest one instead: download
   the `cosign-<os>-<arch>` file for your machine and `cosign_checksums.txt`
-  from the [v3.0.6 release](https://github.com/sigstore/cosign/releases/tag/v3.0.6),
+  from the [v3.1.7 release](https://github.com/sigstore/cosign/releases/tag/v3.1.7),
   check the file's SHA-256 against its line there, then save it as `cosign` on
   your `PATH` and make it executable. `cosign version` shows which one runs.
 - The operator's **public key file** — ask the operator to publish it
@@ -126,6 +126,13 @@ those hashes plus the freeze revision in `manifest.json`, and asks `cosign`
 to check the signature over that digest. It writes nothing into the bundle. It
 refuses a manifest that does not list exactly those four documents.
 
+A signature does not record which hash it was made with, so the script asks
+`cosign` up to three times: with SHA-256, SHA-384 and SHA-512. One `OK` is
+enough. cosign older than v3.1 signed with SHA-256 whatever the key; from v3.1
+the hash follows the key, for example SHA-384 for a P-384 key. `cosign` prints
+deprecation warnings for some of the script's options; they do not change the
+result.
+
 The `OK:` line names the freeze revision and revision hash that the signature
 covers. Rely on those values: if `manifest.json` repeats a key, another program
 may show you a different one. For an export from before freeze revisions, the
@@ -169,26 +176,15 @@ covered at all.
     will not have KMS access, so the published public-key file is the usual
     path.
 
-!!! warning "Vault and Azure keys: a good bundle can get STOP"
+!!! warning "Some keys: a good bundle can get STOP"
 
-    The KMS code that cosign uses can refuse a good signature from a Vault or
-    Azure key. This affects `hashivault://` and `azurekms://` references, and
-    also the `.pub` file of an Azure P-384, P-521 or RSA key: without access to
-    the KMS you cannot check those bundles with the script. A refused bundle is
-    still not verified: rely on it only after a run ends in `OK:`.
+    In the cases below a good signature is refused. A refused bundle is still
+    not verified: rely on it only after a run ends in `OK:`.
 
-    **Use cosign v3.0.6 for these steps, for every key type.** Later versions
-    behave differently.
-
-    With only a `.pub` file, this shows the key type:
-
-    ```bash
-    openssl pkey -pubin -in atlas-oscal.pub -noout -text
-    ```
-
-    An elliptic-curve key prints `NIST CURVE: P-256`, `P-384` or `P-521`; an RSA
-    key prints a `Modulus`. If the operator's key is an Azure P-384, P-521 or
-    RSA key, ask them for read access to the KMS key.
+    **HashiCorp Vault RSA keys.** A `hashivault://` reference refuses every
+    signature from an RSA key, so use the `.pub` file.
+    [`atlas oscal verify`](#3-verify-with-atlas-oscal-verify-any-mode) uses the
+    reference, so it cannot verify these bundles.
 
     **HashiCorp Vault, after a key rotation**
     ([cosign#1351](https://github.com/sigstore/cosign/issues/1351)). cosign
@@ -216,20 +212,28 @@ covered at all.
     [`atlas oscal verify`](#3-verify-with-atlas-oscal-verify-any-mode) takes the
     reference from the manifest, so you cannot name a version there.
 
-    **Azure Key Vault, some signatures**
-    ([cosign#3709](https://github.com/sigstore/cosign/issues/3709)). This is a
-    bug in cosign v3.0.6 that is fixed upstream; the steps here work around it.
-    About 1 in 128 good signatures from a P-256 or P-384 key is refused, and
-    most from a P-521 key. The same bundle is refused on every run. These
-    figures, and the Azure behaviour described here, come from the source code;
-    they were not tried against a live Key Vault.
+<!-- older-cosign:start -->
 
-    - P-256 key: use the `.pub` file, which avoids this.
-    - P-384, P-521 or RSA key: the `.pub` file does not help, because the script
-      rejects every good signature from these keys when checked against it.
-      Use the KMS reference. It can still refuse a good signature; if it does,
-      ask the operator to export the period again. With a P-521 key this can
-      take several exports, and with an RSA key a new export may not help.
+!!! warning "Azure RSA bundles signed with cosign v3.1.3 or older"
+
+    Up to v3.1.3, cosign added an extra wrapper (ASN.1) around a signature
+    from an Azure RSA key. cosign v3.1.7 does not remove it, so a good bundle
+    signed that way does not verify: with a `.pub` file the script ends in
+    STOP. There are two ways to verify such a period:
+
+    - Ask the operator to export it again, with cosign v3.1.7 on their host
+      and an RSA-2048 key. The new signature verifies against the `.pub` file.
+    - Keep the old bundle and run the script with cosign v3.0.6
+      ([release](https://github.com/sigstore/cosign/releases/tag/v3.0.6)) and
+      the `azurekms://` reference, not a `.pub` file. This needs read access to
+      the key. v3.0.6 refuses a few good signatures for good
+      ([cosign#3709](https://github.com/sigstore/cosign/issues/3709)); for those
+      only a new export helps.
+
+    This comes from the source code of cosign; it was not tried against a live
+    Key Vault.
+
+<!-- older-cosign:end -->
 
 ## 3. Verify with `atlas oscal verify` (any mode)
 

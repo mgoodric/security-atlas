@@ -95,7 +95,8 @@ func validateKeylessEndpoints(fulcioURL, rekorURL string) error {
 //		    --fulcio-url <fulcio> --rekor-url <rekor> \
 //		    --identity-token <tokenFile> \
 //		    --output-signature <sigFile> --output-certificate <certFile> \
-//		    --use-signing-config=false --tlog-upload=true -
+//		    --use-signing-config=false --tlog-upload=true \
+//		    --new-bundle-format=false -
 //
 //	  - --fulcio-url / --rekor-url: the operator's PRIVATE endpoints. There is
 //	    no default; absent these the call is rejected offline.
@@ -109,6 +110,9 @@ func validateKeylessEndpoints(fulcioURL, rekorURL string) error {
 //	  - --tlog-upload=true: upload to the operator's Rekor (the transparency
 //	    log IS the keyless value). The Rekor log index is parsed from cosign's
 //	    stderr.
+//	  - --new-bundle-format=false: from cosign v3.1 the default refuses to
+//	    sign without --bundle and ignores --output-signature/-certificate
+//	    (#3355). Deprecated, and no live test covers the keyless path.
 //	  - trailing "-": read the blob from stdin.
 func (c *Client) SignBlobKeyless(ctx context.Context, p KeylessSignParams) (KeylessSignOutput, error) {
 	if err := validateKeylessEndpoints(p.FulcioURL, p.RekorURL); err != nil {
@@ -150,6 +154,7 @@ func (c *Client) SignBlobKeyless(ctx context.Context, p KeylessSignParams) (Keyl
 		"--output-certificate", certFile,
 		"--use-signing-config=false",
 		"--tlog-upload=true",
+		"--new-bundle-format=false",
 		"-",
 	}
 	_, stderr, runErr := c.run.run(ctx, c.bin, c.buildEnv(os.Getenv), p.Blob, args...)

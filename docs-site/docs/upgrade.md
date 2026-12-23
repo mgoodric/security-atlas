@@ -364,6 +364,30 @@ the [BCP/DR plan §10](https://github.com/mgoodric/security-atlas/blob/main/docs
 
 ---
 
+## Export signing with cosign v3.1
+
+This applies if you sign OSCAL exports with `cosign-kms` or `cosign-keyless`.
+security-atlas is now tested with cosign v3.1.7.
+
+1. **Upgrade security-atlas first, then cosign.** An older security-atlas
+   cannot sign with cosign v3.1 (`must specify --bundle`). The new release
+   works with v3.0.6 and v3.1.7.
+2. **Check your key before you rely on it:** run
+   `atlas oscal config-check --probe`. With an Azure RSA-3072 or RSA-4096 key,
+   or a GCP RSA-4096 SHA-512 key, stay on cosign v3.0.6: from the source code,
+   v3.1 cannot sign with them (not tried live).
+3. **Give auditors the new
+   [`verify-export.sh`](audit/verify-export.md).** With cosign v3.1, a P-384 or
+   P-521 key signs with SHA-384 or SHA-512. The old script, and an older
+   `atlas oscal verify`, can refuse those bundles. The new ones verify bundles
+   from before and after the upgrade.
+4. **Azure RSA keys only:** bundles signed with cosign v3.1.3 or older do not
+   verify with v3.1.7. Export those periods again, or keep cosign v3.0.6 to
+   check them with the KMS reference. See
+   [Verify a signed OSCAL export](audit/verify-export.md).
+
+---
+
 ## Major Postgres version upgrades
 
 A **minor** Postgres patch (e.g. `16.4` → `16.5`) is an image bump

@@ -82,7 +82,7 @@ func TestSignBlobKeyless_HappyPath(t *testing.T) {
 	// The blob is on stdin; the token must NOT appear on the argv (it is
 	// passed by file).
 	joined := strings.Join(fr.gotArgs, " ")
-	for _, want := range []string{"sign-blob", "--fulcio-url", testFulcio, "--rekor-url", testRekor, "--identity-token", "--tlog-upload=true"} {
+	for _, want := range []string{"sign-blob", "--fulcio-url", testFulcio, "--rekor-url", testRekor, "--identity-token", "--tlog-upload=true", "--new-bundle-format=false"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("argv %q missing %q", joined, want)
 		}

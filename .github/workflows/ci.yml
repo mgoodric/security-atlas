@@ -697,14 +697,14 @@ jobs:
         # Slice 413: the internal/oscal/cosign integration tests exercise
         # the real `cosign sign-blob`/`verify-blob` exec boundary (ADR-0010
         # Phase 1, Mode A). Pinned to the same cosign-installer + cosign
-        # v3.0.6 the release-signing job uses (.github/workflows/release.yml),
+        # v3.1.7 the release-signing job uses (.github/workflows/release.yml),
         # so the OSCAL-bundle signing tests and release signing track one
         # cosign version. Absent this step the cosign integration tests
         # self-skip (binary not on PATH) — installing it makes them run and
         # keeps the internal/oscal/cosign coverage floor honest.
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
         with:
-          cosign-release: "v3.0.6"
+          cosign-release: "v3.1.7"
       # Issue #1875: the bridge-dependent Go tests (internal/oscal on B5,
       # catalogimport + profileimport on B3, componentimport on B5) start the
       # Python oscal-bridge as a subprocess. Install it on those two legs and
@@ -4688,7 +4688,7 @@ jobs:
       - name: Install cosign
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
         with:
-          cosign-release: "v3.0.6"
+          cosign-release: "v3.1.7"
       # Issue #1875: same oscal-bridge install as the PR-time shard matrix.
       - name: Install uv (oscal-bridge — legs B3/B5 only)
         if: matrix.leg == 'B3' || matrix.leg == 'B5'

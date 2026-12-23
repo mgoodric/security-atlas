@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,7 +48,7 @@ func TestSignBlob_HappyPath(t *testing.T) {
 	// argv must be the fixed, non-shell form with the KMS ref as a
 	// discrete element and the blob on stdin.
 	joined := strings.Join(fr.gotArgs, " ")
-	for _, want := range []string{"sign-blob", "--key", "awskms:///alias/atlas-oscal", "--use-signing-config=false", "--tlog-upload=false"} {
+	for _, want := range []string{"sign-blob", "--key", "awskms:///alias/atlas-oscal", "--use-signing-config=false", "--tlog-upload=false", "--new-bundle-format=false"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("argv %q missing %q", joined, want)
 		}
@@ -298,5 +299,56 @@ func TestAvailable_ExplicitPath(t *testing.T) {
 	c := New(WithBinary("/nonexistent/cosign-xyz"))
 	if c.Available() {
 		t.Error("Available must be false for a missing explicit path")
+	}
+}
+
+// hashRunner answers verify-blob by the hash asked for; a hash with no
+// entry verifies.
+type hashRunner struct {
+	errs  map[string]error
+	tried []string
+}
+
+func (h *hashRunner) run(_ context.Context, _ string, _ []string, _ []byte, args ...string) ([]byte, []byte, error) {
+	hash := args[slices.Index(args, "--signature-digest-algorithm")+1]
+	h.tried = append(h.tried, hash)
+	if err := h.errs[hash]; err != nil {
+		return nil, []byte("refused with " + hash), err
+	}
+	return nil, nil, nil
+}
+
+// #3355: the hash depends on the key and on the cosign that signed.
+func TestVerifyBlob_TriesEachHash(t *testing.T) {
+	t.Parallel()
+	refused := errors.New("exit status 1")
+	cases := map[string]struct {
+		errs  map[string]error
+		tried []string
+		want  error
+	}{
+		"sha256": {nil, []string{"sha256"}, nil},
+		"sha384": {map[string]error{"sha256": refused}, []string{"sha256", "sha384"}, nil},
+		"sha512": {map[string]error{"sha256": refused, "sha384": refused}, []string{"sha256", "sha384", "sha512"}, nil},
+		"none": {map[string]error{"sha256": refused, "sha384": refused, "sha512": refused},
+			[]string{"sha256", "sha384", "sha512"}, ErrVerifyFailed},
+		"timeout stops":   {map[string]error{"sha256": context.DeadlineExceeded}, []string{"sha256"}, ErrTimeout},
+		"no binary stops": {map[string]error{"sha256": exec.ErrNotFound}, []string{"sha256"}, ErrCosignNotFound},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			hr := &hashRunner{errs: tc.errs}
+			err := New(withRunner(hr)).VerifyBlob(context.Background(), "awskms:///alias/k", []byte("b"), []byte("s"))
+			if !errors.Is(err, tc.want) {
+				t.Errorf("err = %v, want %v", err, tc.want)
+			}
+			if !slices.Equal(hr.tried, tc.tried) {
+				t.Errorf("tried %v, want %v", hr.tried, tc.tried)
+			}
+			if tc.want == ErrVerifyFailed && !strings.Contains(err.Error(), "sha256") {
+				t.Errorf("want the first answer, got %v", err)
+			}
+		})
 	}
 }

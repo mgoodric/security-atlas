@@ -132,19 +132,38 @@ for ((i = 0; i < 64; i += 2)); do
 done >"$work/digest"
 [ "$(wc -c <"$work/digest")" -eq 32 ] || cannot "could not write the digest"
 
-# The tlog flag: these bundles are never uploaded to a transparency log.
-cosign verify-blob --key "$key" --signature "$work/signature" \
-  --insecure-ignore-tlog=true "$work/digest" >"$work/cosign.log" 2>&1 || {
-  cat "$work/cosign.log" >&2 || true
+# A signature does not record its hash, and cosign takes one per run. Before
+# v3.1 cosign signed with SHA-256 whatever the key; from v3.1 it uses the hash
+# that matches the key (SHA-384 for P-384, SHA-512 for P-521). So each is
+# tried. One that verifies is enough. STOP needs every answer to be that the
+# signature does not match; any other answer leaves the bundle unchecked.
+verified=false
+refused=false
+unanswered=false
+for hash in sha256 sha384 sha512; do
+  # The tlog flag: these bundles are never uploaded to a transparency log.
+  if cosign verify-blob --key "$key" --signature "$work/signature" \
+    --insecure-ignore-tlog=true --signature-digest-algorithm "$hash" \
+    "$work/digest" >"$work/cosign.log" 2>&1; then
+    verified=true
+    break
+  fi
   # cosign exits 1 for every failure. Only the answers below, each a whole
   # "Error: " line, say that the signature does not match. They are those of
-  # sigstore v1.10.5, which cosign v3.0.6 uses: ECDSA (ASN.1 and IEEE P1363),
+  # sigstore v1.11.4, which cosign v3.1.7 uses: ECDSA (ASN.1 and IEEE P1363),
   # RSA and ed25519 keys, then Azure and Vault keys. A GCP key pinned to a
   # version puts its own words in front. An unreachable KMS, a bad key path or
   # an unsupported cosign says nothing about the bundle. Neither does an answer
   # that could also come from the service or the key, so some malformed
   # signatures sent to a KMS end there too (Azure's "parsing signature").
+  said=other
   while IFS= read -r line; do
+    # Vault's words for an ed25519 key asked to use a hash it cannot: that
+    # try says nothing either way, and the others stand.
+    if [ "$line" = "* failed to parse item: failed to parse batch item: only Pure Ed25519 signatures supported, prehashed must be false" ]; then
+      said=nothing
+      continue
+    fi
     answer=${line#"Error: "}
     [ "$answer" != "$line" ] || continue
     case ${answer#"failed to verify for fixed version: "} in
@@ -154,12 +173,30 @@ cosign verify-blob --key "$key" --signature "$work/signature" \
         "crypto/rsa: verification error" | \
         "failed to verify signature" | \
         "failed vault verification")
-        fail "cosign did not verify the signature with this key"
+        said=refused
         ;;
     esac
   done <"$work/cosign.log"
+  case $said in
+    refused)
+      refused=true
+      mv "$work/cosign.log" "$work/refused.log"
+      ;;
+    other)
+      unanswered=true
+      mv "$work/cosign.log" "$work/unanswered.log"
+      ;;
+  esac
+done
+
+if [ "$verified" != true ]; then
+  if [ "$unanswered" = false ] && [ "$refused" = true ]; then
+    cat "$work/refused.log" >&2 || true
+    fail "cosign did not verify the signature with this key"
+  fi
+  [ "$unanswered" = false ] || cat "$work/unanswered.log" >&2 || true
   cannot "cosign could not check the signature; its message is above"
-}
+fi
 
 # The freeze values are printed as signed: another reader of a manifest with a
 # repeated key may show different ones.

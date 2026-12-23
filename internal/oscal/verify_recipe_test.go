@@ -23,17 +23,21 @@ const (
 )
 
 // stubCosign stands in for cosign with one real signature: it succeeds only
-// for the key, signature and digest bytes named in its environment, and
-// otherwise answers as cosign does for a signature that does not match.
-// STUB_ERROR makes it fail with that message instead.
+// for the key, signature and digest bytes named in its environment, with the
+// hash in STUB_HASH (SHA-256 if unset), and otherwise answers as cosign does
+// for a signature that does not match. STUB_ERROR makes it fail with that
+// message instead, and STUB_ERROR_<hash> does so for that hash alone.
 const stubCosign = `#!/usr/bin/env bash
-if [ -n "${STUB_ERROR:-}" ]; then
-  echo "Error: $STUB_ERROR" >&2
+var=STUB_ERROR_${8:-}
+error=${!var:-${STUB_ERROR:-}}
+if [ -n "$error" ]; then
+  echo "Error: $error" >&2
   exit 1
 fi
 [ "$1" = verify-blob ] && [ "$2" = --key ] && [ "$3" = "$STUB_KEY" ] &&
   [ "$4" = --signature ] && [ "$(cat "$5")" = "$STUB_SIGNATURE" ] &&
-  [ "$6" = --insecure-ignore-tlog=true ] && cmp -s "$7" "$STUB_BLOB" || {
+  [ "$6" = --insecure-ignore-tlog=true ] && [ "$7" = --signature-digest-algorithm ] &&
+  [ "$8" = "${STUB_HASH:-sha256}" ] && cmp -s "$9" "$STUB_BLOB" || {
   echo "Error: invalid signature when validating ASN.1 encoded signature" >&2
   exit 1
 }
@@ -208,6 +212,16 @@ func TestVerifyExportScript_Honest(t *testing.T) {
 		"revision 1": {revision: 1, want: frozen("1")},
 		"amended":    {revision: 3, want: frozen("3")},
 		"pre-#1742":  {revision: 0, want: before},
+		// #3355: a P-384 or P-521 key signed with its own hash.
+		"signed with SHA-384": {revision: 1, want: frozen("1"), arrange: func(r *scriptRun) {
+			r.env = append(r.env, "STUB_HASH=sha384")
+		}},
+		"signed with SHA-512": {revision: 1, want: frozen("1"), arrange: func(r *scriptRun) {
+			r.env = append(r.env, "STUB_HASH=sha512")
+		}},
+		"an earlier hash gets no answer": {revision: 1, want: frozen("1"), arrange: func(r *scriptRun) {
+			r.env = append(r.env, "STUB_HASH=sha384", "STUB_ERROR_sha256=dial tcp: connection refused")
+		}},
 		// jq reads the last of a repeated key, so that is the value in the
 		// digest and the one printed, whatever another reader shows.
 		"decoy key ahead of the signed one": {revision: 1, want: frozen("1"), arrange: func(r *scriptRun) {
@@ -393,8 +407,13 @@ func TestVerifyExportScript_Refuses(t *testing.T) {
 		"ed25519 key refuses":        {noMatch, refusal("failed to verify signature")},
 		"pinned GCP key, ECDSA":      {noMatch, refusal(gcp + "invalid signature when validating ASN.1 encoded signature")},
 		"pinned GCP key, RSA":        {noMatch, refusal(gcp + "crypto/rsa: verification error")},
-		"cosign refuses":             {"cosign did not verify the signature", func(r *scriptRun) { r.env = append(r.env, "STUB_SIGNATURE=other") }},
-		"a different key":            {"cosign did not verify the signature", func(r *scriptRun) { r.args[2] = "other.pub" }},
+		// #3355: Vault cannot hash for an ed25519 key with SHA-512.
+		"ed25519 Vault key refuses": {noMatch, func(r *scriptRun) {
+			r.env = append(r.env, "STUB_ERROR=failed vault verification",
+				"STUB_ERROR_sha512=verify: Error making API request.\n\n* "+vaultNoPrehash)
+		}},
+		"cosign refuses":  {"cosign did not verify the signature", func(r *scriptRun) { r.env = append(r.env, "STUB_SIGNATURE=other") }},
+		"a different key": {"cosign did not verify the signature", func(r *scriptRun) { r.args[2] = "other.pub" }},
 		"a fifth document": {notFour, func(r *scriptRun) {
 			r.write("extra.json", "{}")
 			r.replace(`"members": [`, `"members": [{"filename": "extra.json", "sha256": "`+
@@ -442,6 +461,10 @@ func TestVerifyExportScript_Refuses(t *testing.T) {
 	}
 }
 
+// vaultNoPrehash is the line Vault adds when an ed25519 key is given a hash
+// it cannot use.
+const vaultNoPrehash = "failed to parse item: failed to parse batch item: only Pure Ed25519 signatures supported, prehashed must be false"
+
 const uncheckedLine = "could not check this bundle; do not rely on it until a run ends in OK"
 
 // exitCode is the status a run of the script ended with, or -1.
@@ -477,6 +500,12 @@ func TestVerifyExportScript_CouldNotCheck(t *testing.T) {
 			cosignSays("getting public key: dial tcp 127.0.0.1:1: connect: connection refused")},
 		"pinned GCP key, another failure": {"connection refused",
 			cosignSays("failed to verify for fixed version: dial tcp 127.0.0.1:1: connect: connection refused")},
+		// A refusal is not the answer while another hash has none.
+		"refused, then unreachable KMS": {"connection refused", func(r *scriptRun) {
+			r.env = append(r.env, "STUB_ERROR=failed vault verification",
+				"STUB_ERROR_sha384=dial tcp 127.0.0.1:1: connect: connection refused")
+		}},
+		"no hash can be used": {"cosign could not check the signature", cosignSays("verify: Error making API request.\n\n* " + vaultNoPrehash)},
 		"unsupported cosign": {"unknown flag",
 			cosignSays("unknown flag: --insecure-ignore-tlog")},
 		"embedded mode":   {"not a cosign-kms bundle", func(r *scriptRun) { r.replace(`"cosign-kms"`, `"embedded-ed25519"`) }},
@@ -553,25 +582,59 @@ func TestVerifyExportScript_CouldNotCheck(t *testing.T) {
 	}
 }
 
-// The page names the cosign version CI checks the script and signing with.
+// #3355: every workflow installs one cosign, and every version the guide and
+// its script name is that one. The exception is the guide's passage about
+// bundles signed with an older cosign, between its two markers.
 func TestVerifyExportPageNamesCIsCosign(t *testing.T) {
-	ci, err := os.ReadFile("../../.github/workflows/ci.yml")
+	workflows, err := filepath.Glob("../../.github/workflows/*.yml")
 	if err != nil {
-		t.Fatalf("read ci.yml: %v", err)
+		t.Fatalf("list workflows: %v", err)
 	}
-	pins := regexp.MustCompile(`cosign-release: "(v[0-9.]+)"`).FindAllStringSubmatch(string(ci), -1)
-	if len(pins) == 0 {
-		t.Fatal("ci.yml pins no cosign-release")
-	}
-	doc, err := os.ReadFile(verifyExportDoc)
-	if err != nil {
-		t.Fatalf("read %s: %v", verifyExportDoc, err)
-	}
-	for _, pin := range pins {
-		if !strings.Contains(string(doc), "cosign "+pin[1]) {
-			t.Errorf("%s does not name cosign %s", verifyExportDoc, pin[1])
+	release := regexp.MustCompile(`cosign-release: "(v[0-9.]+)"`)
+	pins := map[string]bool{}
+	for _, path := range workflows {
+		for _, m := range release.FindAllStringSubmatch(readText(t, path), -1) {
+			pins[m[1]] = true
 		}
 	}
+	if len(pins) != 1 {
+		t.Fatalf("workflows pin %v, want one cosign-release", pins)
+	}
+	var pin string
+	for p := range pins {
+		pin = p
+	}
+
+	doc := readText(t, verifyExportDoc)
+	before, rest, found := strings.Cut(doc, "<!-- older-cosign:start -->")
+	_, after, closed := strings.Cut(rest, "<!-- older-cosign:end -->")
+	if !found || !closed {
+		t.Fatalf("%s lacks the older-cosign markers", verifyExportDoc)
+	}
+	// sigstore is a library of cosign's, with versions of its own.
+	version := regexp.MustCompile(`(sigstore )?\bv[0-9]+\.[0-9]+\.[0-9]+`)
+	for name, text := range map[string]string{
+		verifyExportDoc:    before + after,
+		verifyExportScript: readText(t, verifyExportScript),
+	} {
+		if !strings.Contains(text, "cosign "+pin) {
+			t.Errorf("%s does not name cosign %s", name, pin)
+		}
+		for _, v := range version.FindAllString(text, -1) {
+			if !strings.HasPrefix(v, "sigstore ") && v != pin {
+				t.Errorf("%s names %s, CI pins %s", name, v, pin)
+			}
+		}
+	}
+}
+
+func readText(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path) //nolint:gosec // test-controlled path
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return string(raw)
 }
 
 // The page shows the script by including it, so there is one copy.
