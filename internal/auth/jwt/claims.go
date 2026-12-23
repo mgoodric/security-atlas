@@ -53,6 +53,12 @@ type AtlasClaims struct {
 	// (#3223). Its presence is what tells such a token from an interactive
 	// sign-in.
 	APIKey *APIKeyClaim `json:"atlas:api_key,omitempty"`
+	// WebSignIn is set only on a token minted for a person signing in to
+	// the web app: a local password login, or the authorization_code
+	// redemption of a browser session (#3230). A tenant switch copies it.
+	// Every other token, and every token minted before the claim existed,
+	// lacks it.
+	WebSignIn bool `json:"atlas:web_sign_in,omitempty"`
 }
 
 // APIKeyClaim names the key a token was exchanged from and the role cap the

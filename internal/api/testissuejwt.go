@@ -117,6 +117,8 @@ type issueTestJWTRequest struct {
 	SuperAdmin       *bool               `json:"super_admin,omitempty"`
 	AvailableTenants []string            `json:"available_tenants,omitempty"`
 	RolesByTenant    map[string][]string `json:"roles_by_tenant,omitempty"`
+	// WebSignIn marks the token as a web-app sign-in (#3230).
+	WebSignIn bool `json:"web_sign_in,omitempty"`
 }
 
 // issueTestJWTResponse is the JSON body returned on success. The
@@ -231,6 +233,7 @@ func (s *Server) handleIssueTestJWT(w http.ResponseWriter, r *http.Request) {
 		AvailableTenants: available,
 		Roles:            rolesByTenant,
 		SuperAdmin:       superAdmin,
+		WebSignIn:        body.WebSignIn,
 	}
 
 	if superAdmin {
