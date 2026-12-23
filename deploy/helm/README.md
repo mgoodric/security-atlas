@@ -151,8 +151,7 @@ kubectl -n security-atlas get secret security-atlas-secrets \
   -o jsonpath='{.data.ATLAS_DEFAULT_USER_PASSWORD}' | base64 -d
 ```
 
-(`ATLAS_BOOTSTRAP_TOKEN` and `BEARER_HASH_KEY` likewise. The server writes the
-bootstrap token to its log at boot.)
+(`ATLAS_BOOTSTRAP_TOKEN` and `BEARER_HASH_KEY` likewise.)
 
 - **Rendering without the cluster** (Argo CD, `helm template`) generates new
   values on every render: use `secrets.existingSecret` there.
