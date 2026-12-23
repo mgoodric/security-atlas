@@ -10,6 +10,7 @@
 
 import Link from "next/link";
 
+import { dueDateStyle } from "@/components/needs-attention/due-date-style";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Person } from "@/components/ui/person";
@@ -71,7 +72,8 @@ export function NeedsAttentionList({
           <span className="text-xs text-muted-foreground">
             {it.due_at ? (
               <>
-                Due <Timestamp value={it.due_at} style="date" />
+                Due{" "}
+                <Timestamp value={it.due_at} style={dueDateStyle(it.type)} />
               </>
             ) : it.since ? (
               <>
