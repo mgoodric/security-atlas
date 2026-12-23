@@ -58,6 +58,7 @@ func buildKindToEvent() map[string]string {
 		"control.drift",
 		"audit_note.reply",
 		"evidence.staleness",
+		"control.owner_assigned",
 	} {
 		if ev, ok := notify.KindToEvent(kind); ok {
 			out[kind] = ev

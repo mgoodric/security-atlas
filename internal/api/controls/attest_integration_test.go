@@ -249,6 +249,8 @@ type setupResult struct {
 	// scfRelease is the SCF release the seeded IAC-37 anchor is in; every
 	// fixture bundle declares it (#1774).
 	scfRelease string
+	// session issues a bearer for a new user holding the given live roles.
+	session func(roles ...string) (uuid.UUID, string)
 }
 
 // scfReleaseOf returns the label of the current SCF release that holds
@@ -356,6 +358,7 @@ func setupHTTP(t *testing.T) setupResult {
 		hasMinIO:   store != nil,
 		bucket:     bucket,
 		scfRelease: scfRelease,
+		session:    session,
 	}
 }
 

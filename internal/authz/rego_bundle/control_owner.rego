@@ -90,9 +90,9 @@ allow if {
 
 # #2523: Attest. A control_owner may submit a manual attestation through
 # POST /v1/controls/{uuid}/attestations, and gains no other controls write.
-# Whether they own that control (its owner_role among their live roles) is
-# the handler's check, authz.HasOwnerRole; rego admits the role at this one
-# path, as the evaluate rule above does.
+# Whether they own that control (its owner_role among their live roles, or
+# they are its assigned owner, #3231) is the handler's check; rego admits the
+# role at this one path, as the evaluate rule above does.
 allow if {
     has_role("control_owner")
     input.action == "write"

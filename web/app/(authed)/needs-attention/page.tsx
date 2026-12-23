@@ -22,6 +22,7 @@ import {
 import { PageShell } from "@/components/shell/page-shell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { EntityPicker } from "@/components/ui/entity-picker";
 import { APIError } from "@/lib/api/base";
 import { getMe } from "@/lib/api/me";
 import {
@@ -51,12 +52,14 @@ function NeedsAttentionPageInner() {
       "needs-attention",
       search.view ?? "default",
       search.types.join(","),
+      search.owner ?? "",
       search.offset,
     ],
     queryFn: () =>
       fetchNeedsAttention({
         view: search.view,
         types: search.types,
+        owner: search.owner,
         limit: NEEDS_ATTENTION_PAGE_SIZE,
         offset: search.offset,
       }),
@@ -89,11 +92,39 @@ function NeedsAttentionPageInner() {
         <ViewToggle
           view={view}
           canSeeEveryone={meQ.data?.is_approver ?? false}
-          onChange={(v) => go({ ...search, view: v, offset: 0 })}
+          onChange={(v) =>
+            go({ ...search, view: v, owner: undefined, offset: 0 })
+          }
         />
       }
       data-testid="needs-attention-page"
     >
+      {view === "all" && (meQ.data?.is_approver ?? false) ? (
+        <div className="max-w-xs space-y-1">
+          <label
+            htmlFor="needs-attention-owner-filter"
+            className="text-xs font-medium"
+          >
+            Owner
+          </label>
+          <EntityPicker
+            kinds={["user"]}
+            id="needs-attention-owner-filter"
+            value={search.owner ?? ""}
+            onChange={(owner) =>
+              go({
+                ...search,
+                view: "all",
+                owner: owner || undefined,
+                offset: 0,
+              })
+            }
+            testId="needs-attention-owner-filter"
+            placeholder="Anyone"
+          />
+        </div>
+      ) : null}
+
       <div
         role="group"
         aria-label="Filter by type"
@@ -147,9 +178,11 @@ function NeedsAttentionPageInner() {
             className="py-10 text-center text-sm text-muted-foreground"
             data-testid="needs-attention-empty"
           >
-            {search.types.length > 0
-              ? "Nothing of these types needs attention."
-              : needsAttentionEmptyText(view)}
+            {search.owner
+              ? "Nothing of this owner's needs attention."
+              : search.types.length > 0
+                ? "Nothing of these types needs attention."
+                : needsAttentionEmptyText(view)}
           </p>
         ) : (
           <NeedsAttentionList items={data.items} />
