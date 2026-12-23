@@ -235,10 +235,11 @@ replaces the chart's.
 ### Replicas
 
 Any number of atlas replicas may run. Every replica runs every scheduled job,
-and the jobs are safe to run at once: notices and digests are sent once. Two
+and the jobs are safe to run at once: notices and digests are sent once. Three
 things are repeated per replica: each metrics sweep (every 15 minutes) writes
-one observation per metric per replica, and each hourly control re-evaluation
-writes its evaluation rows once per replica.
+one observation per metric, each hourly control re-evaluation writes its
+evaluation rows, and each daily drift sweep writes a snapshot row (reports read
+the latest one for a day).
 
 The in-process backup is off (`ATLAS_BACKUP_ENABLED: "false"`). If you turn it
 on, every replica takes its own backup and runs its own restore check.
