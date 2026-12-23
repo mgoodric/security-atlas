@@ -30,8 +30,9 @@ var (
 // against the catalog tables. It runs as the atlas_app role using the NARROW
 // column-level grants (slice 484 D2): UPDATE(status) on framework_versions,
 // UPDATE(latest_version_id) on frameworks, and SELECT/INSERT/UPDATE on the
-// review queue + audit tables. No tenant GUC is applied: these are catalog
-// tables with no tenant_id and no RLS.
+// review queue + audit tables. No tenant GUC is applied, so RLS shows it
+// bundled frameworks, versions and requirements only; the review queue and
+// audit tables have no RLS.
 type Store struct {
 	pool *pgxpool.Pool
 }

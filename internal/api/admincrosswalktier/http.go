@@ -4,17 +4,17 @@
 //
 // The route requires a SUPER_ADMIN caller — the verified JWT's
 // `atlas:super_admin` claim, the same check the slice-142 super-admin surface
-// makes. fw_to_scf_edges rows are global catalog data shared by every tenant,
-// so a tenant-scoped admin (including a per-tenant admin API key, which sets
+// makes. The fw_to_scf_edges rows it governs are bundled catalog data shared by
+// every tenant, so a tenant-scoped admin (including a per-tenant admin API key, which sets
 // cred.IsAdmin) must not change them: that would be a cross-tenant write
 // (#1757). This narrows ADR 0018's original "any admin/maintainer role" choice.
 // On a single-tenant install the bootstrap admin holds super_admin (#1759), so
 // single-tenant operators keep the capability. A caller without the claim gets
 // 403; the integration test asserts it.
 //
-// fw_to_scf_edges is a CATALOG table (no tenant_id, no RLS): the trust gate is
-// this admin-role authz check plus the append-only audit trail the store writes
-// in the same transaction — NOT the tenant-RLS pattern.
+// The route governs CATALOG edges: the trust gate is this admin-role authz check
+// plus the append-only audit trail the store writes in the same transaction. RLS
+// on fw_to_scf_edges (#3251) keeps private frameworks' edges out of its reach.
 package admincrosswalktier
 
 import (

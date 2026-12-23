@@ -288,7 +288,7 @@ scf_anchors(id, scf_id, family, title)
 scf_release(id, version, published_at)
 
 -- The mapping graph
-fw_to_scf_edges(
+fw_to_scf_edges(                       -- RLS: visible with its requirement
   framework_requirement_id,
   scf_anchor_id,
   scf_release_id,

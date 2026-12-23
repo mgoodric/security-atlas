@@ -109,6 +109,9 @@ func (s *Service) Rotate(ctx context.Context, req *adminv1.RotateRequest) (*admi
 		if errors.Is(err, credstore.ErrUnknownKey) {
 			return nil, status.Errorf(codes.NotFound, "unknown key id %q", req.GetId())
 		}
+		if errors.Is(err, credstore.ErrPersonalKeyNotRotatable) {
+			return nil, status.Error(codes.FailedPrecondition, "a personal API key cannot be rotated; revoke it and create another")
+		}
 		return nil, status.Errorf(codes.Internal, "rotate: %v", err)
 	}
 	return &adminv1.RotateResponse{
