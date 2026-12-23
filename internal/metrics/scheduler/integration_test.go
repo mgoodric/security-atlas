@@ -43,6 +43,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/dbtest"
 	metricseval "github.com/mgoodric/security-atlas/internal/metrics/eval"
 	"github.com/mgoodric/security-atlas/internal/metrics/scheduler"
+	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
 // ----- harness -----
@@ -147,7 +148,7 @@ func countObservations(t *testing.T, admin *pgxpool.Pool, tenant uuid.UUID) int 
 // rep.EvaluatorFailures. The failure branch is now asserted on purpose in
 // TestSweepOnce_FailingEvaluatorDoesNotAbortTheSweep, and the "no
 // registered evaluator fails against the real schema" invariant is pinned
-// by that test's baseline sweep plus eval's
+// by that test's per-tenant observation count plus eval's
 // TestAllRegisteredEvaluators_NoSQLError.
 // =====
 
@@ -401,16 +402,24 @@ func TestRun_InlineSweepStress(t *testing.T) {
 //
 // So the contract now gets asserted on purpose: wrap the real registry with
 // one extra evaluator that always errors, and assert the sweep still writes
-// every healthy evaluator's observation while tallying exactly one failure.
+// every healthy evaluator's observation and calls the bad one once per
+// tenant. The sweep covers every tenant in the database, so the assertions
+// are on this test's own tenants, not on the report's totals (#3369).
 // A regression that turned try/log/continue into abort-the-tenant fails here.
 
-// failingEvaluator always returns an error from Compute. Its Name is not in
-// metrics_catalog on purpose — it never gets far enough to insert.
-type failingEvaluator struct{}
+// failingEvaluator always returns an error from Compute, and counts its calls
+// per tenant. Its Name is not in metrics_catalog on purpose — it never gets
+// far enough to insert.
+type failingEvaluator struct{ calls map[string]int }
 
 func (failingEvaluator) Name() string { return "oe550_always_fails" }
 
-func (failingEvaluator) Compute(context.Context) (metricseval.Result, error) {
+func (f failingEvaluator) Compute(ctx context.Context) (metricseval.Result, error) {
+	tenant, err := tenancy.TenantFromContext(ctx)
+	if err != nil {
+		return metricseval.Result{}, err
+	}
+	f.calls[tenant]++
 	return metricseval.Result{}, errors.New("oe550: deliberate evaluator failure")
 }
 
@@ -437,43 +446,35 @@ func TestSweepOnce_FailingEvaluatorDoesNotAbortTheSweep(t *testing.T) {
 	app := dbtest.NewAppPool(t)
 
 	seedCatalog(t, admin, app)
-	tenant := freshTenant(t, admin)
-	seedAnchorControl(t, admin, tenant)
+	// Two tenants, so a per-sweep total could not pass by luck.
+	tenants := []uuid.UUID{freshTenant(t, admin), freshTenant(t, admin)}
+	for _, tenant := range tenants {
+		seedAnchorControl(t, admin, tenant)
+	}
 
 	healthy := metricseval.NewRegistry(app)
+	bad := failingEvaluator{calls: map[string]int{}}
 
-	// Baseline: how many observations the healthy registry alone lands for
-	// this tenant. Every starter evaluator is schema-clean post-OE-550, so
-	// this is the full registered count.
-	base := scheduler.New(admin, app, healthy, nil)
-	baseRep, err := base.SweepOnce(context.Background())
-	if err != nil {
-		t.Fatalf("baseline SweepOnce: %v", err)
-	}
-	if baseRep.EvaluatorFailures != 0 {
-		t.Fatalf("baseline EvaluatorFailures = %d; want 0 — every registered evaluator must be schema-clean (OE-550)", baseRep.EvaluatorFailures)
-	}
-	if baseRep.ObservationsWritten < 1 {
-		t.Fatalf("baseline ObservationsWritten = %d; want >= 1", baseRep.ObservationsWritten)
-	}
-
-	// Now sweep with the failing evaluator spliced in.
-	s := scheduler.New(admin, app, registryWithFailure{inner: healthy}, nil)
+	s := scheduler.New(admin, app, registryWithFailure{inner: healthy, bad: bad}, nil)
 	rep, err := s.SweepOnce(context.Background())
 	if err != nil {
 		t.Fatalf("SweepOnce with a failing evaluator returned err=%v; want nil — a single evaluator failure must NOT abort the sweep (AC-13)", err)
 	}
-	if rep.EvaluatorFailures != 1 {
-		t.Errorf("EvaluatorFailures = %d; want exactly 1 (only the injected evaluator should fail)", rep.EvaluatorFailures)
+	if rep.EvaluatorFailures < len(tenants) {
+		t.Errorf("EvaluatorFailures = %d; want >= %d (one per tenant for the injected evaluator)", rep.EvaluatorFailures, len(tenants))
 	}
-	if rep.TenantsSwept < 1 {
-		t.Errorf("TenantsSwept = %d; want >= 1 — the tenant must still be marked swept despite the failure", rep.TenantsSwept)
+	if rep.TenantsSwept < len(tenants) {
+		t.Errorf("TenantsSwept = %d; want >= %d — a tenant must still be marked swept despite the failure", rep.TenantsSwept, len(tenants))
 	}
-	// The healthy evaluators must be entirely unaffected: the failure is
-	// logged and skipped, not propagated, and the tenant transaction still
-	// commits every successful observation.
-	if rep.ObservationsWritten != baseRep.ObservationsWritten {
-		t.Errorf("ObservationsWritten = %d; want %d (same as the baseline sweep — the failing evaluator must not cost a healthy one its row)",
-			rep.ObservationsWritten, baseRep.ObservationsWritten)
+	for _, tenant := range tenants {
+		if got := bad.calls[tenant.String()]; got != 1 {
+			t.Errorf("tenant %s: injected evaluator called %d times; want 1", tenant, got)
+		}
+		// The healthy evaluators must be entirely unaffected: the failure is
+		// logged and skipped, not propagated, and the tenant transaction
+		// still commits every successful observation.
+		if got, want := countObservations(t, admin, tenant), len(healthy.Names()); got != want {
+			t.Errorf("tenant %s: observations = %d; want %d, one per healthy evaluator", tenant, got, want)
+		}
 	}
 }

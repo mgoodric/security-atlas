@@ -3,8 +3,6 @@ package eval
 import (
 	"context"
 	"fmt"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // openRiskFinancialExposureEvaluator sums a unit-of-risk magnitude across
@@ -19,31 +17,40 @@ import (
 // in residual_score, a future evaluator slice will swap to `SUM(residual_score->>'annualized_loss')`.
 // The catalog metric's `unit: dollars_ale` is forward-looking; the v1
 // numeric is the magnitude proxy and the dimensions field labels it.
-type openRiskFinancialExposureEvaluator struct{ pool *pgxpool.Pool }
+type openRiskFinancialExposureEvaluator struct{ db tenantDB }
 
 func (e *openRiskFinancialExposureEvaluator) Name() string {
 	return "open_risk_financial_exposure"
 }
 
 func (e *openRiskFinancialExposureEvaluator) Compute(ctx context.Context) (Result, error) {
+	// Only JSON numbers are scores, as for every other reader of these fields
+	// (risk.ScoreValue): a string stored before #2490 is unscored, and casting
+	// it would fail the evaluator.
 	const query = `
+		WITH open_risks AS (
+			SELECT
+				residual_score,
+				COALESCE(
+					jsonb_typeof(residual_score->'likelihood') = 'number'
+					AND jsonb_typeof(residual_score->'impact') = 'number',
+					false
+				) AS scored
+			FROM risks
+			WHERE treatment <> 'accept'
+			   OR acceptance_status IS DISTINCT FROM 'approved'
+		)
 		SELECT
 			COALESCE(SUM(
-				COALESCE((residual_score->>'likelihood')::numeric, 0) *
-				COALESCE((residual_score->>'impact')::numeric, 0)
-			), 0) AS magnitude_sum,
+				(residual_score->>'likelihood')::numeric * (residual_score->>'impact')::numeric
+			) FILTER (WHERE scored), 0) AS magnitude_sum,
 			COUNT(*) AS open_risks_count,
-			COUNT(*) FILTER (
-				WHERE residual_score->>'likelihood' IS NOT NULL
-				  AND residual_score->>'impact' IS NOT NULL
-			) AS scored_risks_count
-		FROM risks
-		WHERE treatment <> 'accept'
-		   OR acceptance_status IS DISTINCT FROM 'approved'
+			COUNT(*) FILTER (WHERE scored) AS scored_risks_count
+		FROM open_risks
 	`
 	var magnitude float64
 	var count, scored int
-	if err := e.pool.QueryRow(ctx, query).Scan(&magnitude, &count, &scored); err != nil {
+	if err := e.db.scanRow(ctx, []any{&magnitude, &count, &scored}, query); err != nil {
 		return Result{}, fmt.Errorf("open_risk_financial_exposure: query: %w", err)
 	}
 	return openRiskFinancialExposureResult(magnitude, count, scored), nil

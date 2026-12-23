@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // policyAttestationRateEvaluator computes the fraction of currently-
@@ -26,7 +24,7 @@ import (
 // status = 'published' (the policies_status_chk vocabulary is
 // draft|under_review|approved|published|superseded).
 type policyAttestationRateEvaluator struct {
-	pool *pgxpool.Pool
+	db tenantDB
 	// asOf fixes the window's reference time for tests; nil is the database
 	// clock. Windows are written in hours so the session TimeZone cannot move
 	// them across a daylight saving change (#3278).
@@ -57,7 +55,7 @@ func (e *policyAttestationRateEvaluator) Compute(ctx context.Context) (Result, e
 		SELECT (SELECT expected FROM needed), (SELECT got FROM actual)
 	`
 	var expected, got int
-	if err := e.pool.QueryRow(ctx, query, e.asOf).Scan(&expected, &got); err != nil {
+	if err := e.db.scanRow(ctx, []any{&expected, &got}, query, e.asOf); err != nil {
 		return Result{}, fmt.Errorf("policy_attestation_rate: query: %w", err)
 	}
 	return policyAttestationRateResult(expected, got), nil

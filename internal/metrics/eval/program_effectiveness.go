@@ -3,8 +3,6 @@ package eval
 import (
 	"context"
 	"fmt"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // programEffectivenessEvaluator computes the program-effectiveness
@@ -13,14 +11,14 @@ import (
 // "weighted by risk linkage residual" extension lives in a follow-on
 // (the cross-table aggregation needs a sql query that doesn't exist
 // yet); the v1 numerator/denominator is the direct pass-rate read.
-type programEffectivenessEvaluator struct{ pool *pgxpool.Pool }
+type programEffectivenessEvaluator struct{ db tenantDB }
 
 func (e *programEffectivenessEvaluator) Name() string { return "program_effectiveness" }
 
 func (e *programEffectivenessEvaluator) Compute(ctx context.Context) (Result, error) {
 	// DISTINCT ON (control_id, scope_cell_id) picks the LATEST evaluation
 	// per (control, scope_cell). Aggregation then counts pass rate over
-	// that set. The query honors RLS via the caller's tenant GUC. A replay
+	// that set. RLS scopes the query to the caller's tenant (tenantDB). A replay
 	// of an earlier instant (evaluated_as_of set) is not live state (#3071).
 	const query = `
 		WITH latest AS (
@@ -36,7 +34,7 @@ func (e *programEffectivenessEvaluator) Compute(ctx context.Context) (Result, er
 		FROM latest
 	`
 	var total, passing int
-	if err := e.pool.QueryRow(ctx, query).Scan(&total, &passing); err != nil {
+	if err := e.db.scanRow(ctx, []any{&total, &passing}, query); err != nil {
 		return Result{}, fmt.Errorf("program_effectiveness: query: %w", err)
 	}
 	return programEffectivenessResult(total, passing), nil

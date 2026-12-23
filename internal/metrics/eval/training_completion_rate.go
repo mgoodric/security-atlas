@@ -3,11 +3,9 @@ package eval
 import (
 	"context"
 	"fmt"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type trainingCompletionRateEvaluator struct{ pool *pgxpool.Pool }
+type trainingCompletionRateEvaluator struct{ db tenantDB }
 
 func (e *trainingCompletionRateEvaluator) Name() string { return "training_completion_rate" }
 
@@ -17,7 +15,7 @@ SELECT COUNT(*)::bigint,
        COUNT(*) FILTER (WHERE completed_at IS NOT NULL)::bigint
 FROM security_training_assignments`
 	var assigned, completed int64
-	if err := e.pool.QueryRow(ctx, query).Scan(&assigned, &completed); err != nil {
+	if err := e.db.scanRow(ctx, []any{&assigned, &completed}, query); err != nil {
 		return Result{}, fmt.Errorf("training_completion_rate: query: %w", err)
 	}
 	return trainingCompletionRateResult(assigned, completed), nil

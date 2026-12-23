@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // criticalFindingsSLAEvaluator computes the fraction of P0/P1 audit
@@ -22,7 +20,7 @@ import (
 // is the load-bearing piece; the actual finding-severity query is a
 // follow-on with a tiny migration.
 type criticalFindingsSLAEvaluator struct {
-	pool *pgxpool.Pool
+	db tenantDB
 	// asOf fixes the window's reference time for tests; nil is the database
 	// clock. Windows are written in hours so the session TimeZone cannot move
 	// them across a daylight saving change (#3278).
@@ -39,7 +37,7 @@ func (e *criticalFindingsSLAEvaluator) Compute(ctx context.Context) (Result, err
 		  AND created_at >= COALESCE($1::timestamptz, now()) - INTERVAL '2160 hours'
 	`
 	var findings int
-	if err := e.pool.QueryRow(ctx, query, e.asOf).Scan(&findings); err != nil {
+	if err := e.db.scanRow(ctx, []any{&findings}, query, e.asOf); err != nil {
 		return Result{}, fmt.Errorf("critical_findings_sla: query: %w", err)
 	}
 	return criticalFindingsSLAResult(findings), nil

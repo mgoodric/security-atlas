@@ -2,8 +2,9 @@
 // Mirrors the eval / freshnessdrift schedulers (slice 012 / slice 016):
 //
 //   - A migrator-role pool (BYPASSRLS) enumerates tenants once per tick.
-//   - An app-role pool runs each tenant's evaluator under
-//     tenancy.WithTenant so the per-tenant SELECTs honor RLS.
+//   - Each tenant's evaluators run under tenancy.WithTenant; every evaluator
+//     read sets the tenant GUC in its own transaction on the app-role pool,
+//     so RLS applies.
 //   - Per-evaluator try/log/continue — one failing evaluator does NOT
 //     abort the run for the others (slice doc AC-13).
 package scheduler
@@ -73,8 +74,9 @@ func (s *Scheduler) setInlineSweepHook(fn func(SweepReport, error)) {
 
 // New constructs a Scheduler. migratorPool MUST be the migrator role
 // (BYPASSRLS) — it enumerates every tenant. appPool MUST be the
-// atlas_app role — every evaluator's read query runs through it with
-// tenancy.WithTenant applied so RLS is honored.
+// atlas_app role — observations are written through it, with the tenant GUC
+// set so RLS is honored. The registry's evaluators read through their own
+// app-role pool.
 func New(migratorPool *pgxpool.Pool, appPool *pgxpool.Pool, registry EvaluatorRegistry, logger *slog.Logger) *Scheduler {
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(discardWriter{}, nil))
@@ -158,9 +160,8 @@ func (s *Scheduler) SweepOnce(ctx context.Context) (SweepReport, error) {
 			s.logger.Error("metrics scheduler: tenant ctx", "tenant", tenantID, "err", err.Error())
 			continue
 		}
-		// One transaction per tenant: applies the tenant GUC then runs
-		// every evaluator's query through the same connection. The
-		// commit at the end is for the observation writes.
+		// One transaction per tenant for the observation writes. The
+		// evaluators read outside it, in their own transactions.
 		if err := s.sweepTenant(tctx, tenantID, &rep); err != nil {
 			s.logger.Error("metrics scheduler: tenant sweep", "tenant", tenantID, "err", err.Error())
 			continue
@@ -192,13 +193,8 @@ func (s *Scheduler) sweepTenant(ctx context.Context, tenantID uuid.UUID, rep *Sw
 	// the per-tenant observation series internally coherent.
 	for _, name := range s.registry.Names() {
 		evaluator, _ := s.registry.Get(name)
-		// Each evaluator's Compute method reads using its own pool
-		// (NewRegistry passed the app pool when registering); the
-		// tenancy GUC is applied via SET LOCAL on the transaction's
-		// session. Both paths land on the same RLS-bound app role.
-		//
-		// We pass the tenant-context-applied tx context through so
-		// nested SELECTs honor the GUC.
+		// Compute reads outside tx, taking the tenant from ctx, so a failed
+		// query cannot abort the transaction the observations are written in.
 		result, err := evaluator.Compute(ctx)
 		if err != nil {
 			s.logger.Error("metrics scheduler: evaluator failed",

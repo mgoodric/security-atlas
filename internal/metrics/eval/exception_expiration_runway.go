@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // exceptionExpirationRunwayEvaluator counts active exceptions whose
@@ -17,7 +15,7 @@ import (
 // No empty marker (#2064): this is a count, and zero exceptions expiring
 // in the window is a measured answer, not an absent one.
 type exceptionExpirationRunwayEvaluator struct {
-	pool *pgxpool.Pool
+	db tenantDB
 	// asOf fixes the window's reference time for tests; nil is the database
 	// clock. Windows are written in hours so the session TimeZone cannot move
 	// them across a daylight saving change (#3278).
@@ -37,7 +35,7 @@ func (e *exceptionExpirationRunwayEvaluator) Compute(ctx context.Context) (Resul
 		  AND expires_at <= COALESCE($1::timestamptz, now()) + INTERVAL '720 hours'
 	`
 	var count int
-	if err := e.pool.QueryRow(ctx, query, e.asOf).Scan(&count); err != nil {
+	if err := e.db.scanRow(ctx, []any{&count}, query, e.asOf); err != nil {
 		return Result{}, fmt.Errorf("exception_expiration_runway: query: %w", err)
 	}
 	return Result{
