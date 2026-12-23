@@ -2,6 +2,7 @@ package soc2import_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -287,8 +288,9 @@ mappings:
     rationale: "ok"
 `)
 		_, err := soc2import.Load(tmp)
-		if err == nil || !strings.Contains(err.Error(), `framework_slug "scf" is reserved`) {
-			t.Errorf("Load(framework_slug %q) = %v, want the reserved-slug refusal", slug, err)
+		want := fmt.Sprintf("framework_slug %q is reserved", slug)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Load(framework_slug %q) = %v, want an error containing %q", slug, err, want)
 		}
 	}
 }
