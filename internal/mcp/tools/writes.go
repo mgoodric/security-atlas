@@ -10,14 +10,13 @@
 //   - link_child_risks      — propose attaching risks under an existing
 //                             parent risk (#1748)
 //   - unlink_child_risk     — propose detaching a child risk (#1748)
-//   - confirm_write         — operator-driven approval of a pending proposal
 //
 // Each write tool dispatches to POST /v1/mcp/write-proposals; the platform
 // stores the proposal at state=ai_proposed with ai_assisted=true and
-// human_approved=false. A separate confirm_write tool (or the web-UI
-// approval button) flips the proposal to state=applied; the platform
-// runs the canonical Applier and records human_approver in the same
-// transaction.
+// human_approved=false. Only a person signed in to the web app can approve
+// it (#3230); no tool here does. The platform then runs the canonical
+// Applier and records human_approver in the same transaction. The filing
+// reply's approval_url links to the proposal in Approvals.
 //
 // All four write tools share the AI model name + version as constants so
 // the per-tool input schema can omit them; the LLM never picks the model
@@ -35,8 +34,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-
-	"github.com/google/uuid"
 
 	"github.com/mgoodric/security-atlas/internal/mcp"
 )
@@ -136,8 +133,8 @@ const createRiskInputSchema = `{
 }`
 
 // CreateRiskTool files a create_risk proposal. The proposal sits at
-// state=ai_proposed until a tenant admin invokes confirm_write or the
-// operator clicks Approve in the UI.
+// state=ai_proposed until a tenant admin approves or rejects it in the web
+// app.
 type CreateRiskTool struct {
 	client *mcp.Client
 }
@@ -150,9 +147,9 @@ func (t *CreateRiskTool) Definition() mcp.ToolDefinition {
 	return mcp.ToolDefinition{
 		Name: "create_risk",
 		Description: "Propose a new risk register entry. The proposal is staged at " +
-			"state='ai_proposed' until a tenant admin confirms or rejects it. " +
-			"Use confirm_write(proposal_id) to commit. No audit-binding artifact is " +
-			"published until a human approves.",
+			"state='ai_proposed' until a tenant admin confirms or rejects it in the " +
+			"web app; give the person the reply's approval_url. No audit-binding " +
+			"artifact is published until a human approves.",
 		InputSchema: json.RawMessage(createRiskInputSchema),
 	}
 }
@@ -206,7 +203,8 @@ func (t *UpdateControlStateTool) Definition() mcp.ToolDefinition {
 			"observes the override on the same pipeline as connector-pushed evidence. " +
 			"Approval records the override; it does not set the control's state, which " +
 			"is recalculated from all evidence and may not change. " +
-			"Proposal sits at state='ai_proposed' until confirmed.",
+			"Proposal sits at state='ai_proposed' until a tenant admin confirms it in " +
+			"the web app; give the person the reply's approval_url.",
 		InputSchema: json.RawMessage(updateControlStateInputSchema),
 	}
 }
@@ -268,7 +266,8 @@ func (t *PushEvidenceTool) Definition() mcp.ToolDefinition {
 		Name: "push_evidence",
 		Description: "Propose an evidence record append. Same wire shape as the push SDK " +
 			"(slice 003) but mediated by HITL approval because the LLM is the origin. " +
-			"Proposal sits at state='ai_proposed' until a tenant admin confirms. On confirm the " +
+			"Proposal sits at state='ai_proposed' until a tenant admin confirms it in the " +
+			"web app (give the person the reply's approval_url). On confirm the " +
 			"record goes through the same ingest checks as a push: observed_at within 24h, " +
 			"payload valid for the kind's schema.",
 		InputSchema: json.RawMessage(pushEvidenceInputSchema),
@@ -335,7 +334,8 @@ func (t *UpdateRiskTreatmentTool) Definition() mcp.ToolDefinition {
 	return mcp.ToolDefinition{
 		Name: "update_risk_treatment",
 		Description: "Propose a risk treatment change (and optionally an owner " +
-			"reassignment). Proposal sits at state='ai_proposed' until a tenant admin confirms.",
+			"reassignment). Proposal sits at state='ai_proposed' until a tenant admin " +
+			"confirms it in the web app; give the person the reply's approval_url.",
 		InputSchema: json.RawMessage(updateRiskTreatmentInputSchema),
 	}
 }
@@ -382,7 +382,8 @@ func (t *LinkChildRisksTool) Definition() mcp.ToolDefinition {
 		Name: "link_child_risks",
 		Description: "Propose attaching existing risks as children of an existing parent risk, " +
 			"so they roll up to it. The parent's own score and treatment are not changed. " +
-			"Proposal sits at state='ai_proposed' until a tenant admin confirms.",
+			"Proposal sits at state='ai_proposed' until a tenant admin confirms it in " +
+			"the web app; give the person the reply's approval_url.",
 		InputSchema: json.RawMessage(linkChildRisksInputSchema),
 	}
 }
@@ -425,7 +426,8 @@ func (t *UnlinkChildRiskTool) Definition() mcp.ToolDefinition {
 	return mcp.ToolDefinition{
 		Name: "unlink_child_risk",
 		Description: "Propose detaching a child risk from its parent risk. Neither risk is " +
-			"deleted. Proposal sits at state='ai_proposed' until a tenant admin confirms.",
+			"deleted. Proposal sits at state='ai_proposed' until a tenant admin confirms " +
+			"it in the web app; give the person the reply's approval_url.",
 		InputSchema: json.RawMessage(unlinkChildRiskInputSchema),
 	}
 }
@@ -433,64 +435,6 @@ func (t *UnlinkChildRiskTool) Definition() mcp.ToolDefinition {
 // Handle implements mcp.Tool.
 func (t *UnlinkChildRiskTool) Handle(ctx context.Context, args json.RawMessage) (any, error) {
 	return fileProposal(ctx, t.client, "unlink_child_risk", args)
-}
-
-// ===== confirm_write =====
-
-const confirmWriteInputSchema = `{
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["proposal_id"],
-  "properties": {
-    "proposal_id": {
-      "type": "string",
-      "description": "Proposal UUID to confirm. The caller's credential MUST be a tenant admin."
-    }
-  }
-}`
-
-type confirmWriteArgs struct {
-	ProposalID string `json:"proposal_id"`
-}
-
-// ConfirmWriteTool dispatches to POST /v1/mcp/write-proposals/{id}/confirm.
-// The platform requires a tenant admin server-side (#2428).
-type ConfirmWriteTool struct {
-	client *mcp.Client
-}
-
-// NewConfirmWrite constructs the tool.
-func NewConfirmWrite(c *mcp.Client) *ConfirmWriteTool {
-	return &ConfirmWriteTool{client: c}
-}
-
-// Definition implements mcp.Tool.
-func (t *ConfirmWriteTool) Definition() mcp.ToolDefinition {
-	return mcp.ToolDefinition{
-		Name: "confirm_write",
-		Description: "Confirm an ai_proposed write proposal. Requires the caller's credential " +
-			"to be a tenant admin; the platform runs the canonical Applier inside the " +
-			"same transaction as the state flip. Idempotent: a second call on an applied " +
-			"proposal returns a 409 conflict.",
-		InputSchema: json.RawMessage(confirmWriteInputSchema),
-	}
-}
-
-// Handle implements mcp.Tool.
-func (t *ConfirmWriteTool) Handle(ctx context.Context, args json.RawMessage) (any, error) {
-	var in confirmWriteArgs
-	if err := strictDecode(args, &in); err != nil {
-		return nil, err
-	}
-	if _, err := parseUUIDArg("proposal_id", in.ProposalID); err != nil {
-		return nil, err
-	}
-	var resp proposalEnvelope
-	if err := t.client.PostJSON(ctx,
-		"/v1/mcp/write-proposals/"+in.ProposalID+"/confirm", nil, &resp); err != nil {
-		return nil, err
-	}
-	return resp.Proposal, nil
 }
 
 // ===== list_my_proposals / withdraw_proposal (#3228) =====
@@ -583,7 +527,9 @@ func (t *WithdrawProposalTool) Definition() mcp.ToolDefinition {
 
 // Handle implements mcp.Tool.
 func (t *WithdrawProposalTool) Handle(ctx context.Context, args json.RawMessage) (any, error) {
-	var in confirmWriteArgs
+	var in struct {
+		ProposalID string `json:"proposal_id"`
+	}
 	if err := strictDecode(args, &in); err != nil {
 		return nil, err
 	}
@@ -602,7 +548,7 @@ func (t *WithdrawProposalTool) Handle(ctx context.Context, args json.RawMessage)
 // ===== shared file-proposal helper =====
 
 // fileProposal POSTs a draft proposal and returns the proposal envelope.
-// All four write tools share this helper; the tool-specific schema is
+// All the write tools share this helper; the tool-specific schema is
 // enforced via strictDecode + the per-tool inputSchema declaration the
 // MCP client consumes.
 func fileProposal(ctx context.Context, c *mcp.Client, toolName string, rawArgs json.RawMessage) (any, error) {
@@ -647,7 +593,6 @@ func AllWrites(client *mcp.Client) []mcp.Tool {
 		NewUpdateRiskTreatment(client),
 		NewLinkChildRisks(client),
 		NewUnlinkChildRisk(client),
-		NewConfirmWrite(client),
 		NewListMyProposals(client),
 		NewWithdrawProposal(client),
 	}
@@ -659,20 +604,4 @@ func AllWrites(client *mcp.Client) []mcp.Tool {
 // out-of-tree consumer.
 func AllWithWrites(client *mcp.Client) []mcp.Tool {
 	return append(All(client), AllWrites(client)...)
-}
-
-// parseProposalID is a tiny defensive helper used by confirm_write.
-// Kept as a package-level fn so the tool layer can grow a sibling
-// reject_write tool later without re-typing the same one-liner.
-//
-//nolint:unused // reserved for slice-174 reject_write
-func parseProposalID(id string) (uuid.UUID, error) {
-	if id == "" {
-		return uuid.Nil, fmt.Errorf("proposal_id is required")
-	}
-	u, err := uuid.Parse(id)
-	if err != nil {
-		return uuid.Nil, fmt.Errorf("proposal_id must be UUID: %w", err)
-	}
-	return u, nil
 }

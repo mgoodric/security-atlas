@@ -2,7 +2,7 @@
 
 Model Context Protocol (MCP) server for security-atlas — stdio transport,
 thirteen read-only tools (slice 172, widened since) plus
-nine write-proposal tools (slice 173, widened since) that wrap the platform's existing HTTP API.
+eight write-proposal tools (slice 173, widened since) that wrap the platform's existing HTTP API.
 
 **Status: EXPERIMENTAL (slices 172 + 173).** The tool surface, input
 schemas, and response shapes are subject to change while the surface is
@@ -12,11 +12,12 @@ stabilizes.
 
 **Write tools require HITL approval.** Every write tool files a proposal
 at `state='ai_proposed'`; no audit-binding artifact is published until
-a tenant admin calls `confirm_write` (or clicks Approve in the
-web UI). The schema-level CHECK constraint `mcp_wp_ai_assist_invariant`
-requires a named approver at the database layer. The exception, until #3230:
-an assistant holding an `admin` key can confirm its own proposals. See
-`docs/audit-log/173-mcp-write-tools-decisions.md` for the full design.
+a tenant admin clicks Approve in the web app. No tool confirms, and the server
+refuses confirmation from any token that is not a web sign-in (#3230). It can't
+detect a person handing an assistant their browser session or password, so
+don't. The schema-level CHECK constraint `mcp_wp_ai_assist_invariant` requires
+a named approver at the database layer. See
+`docs/audit-log/3230-web-sign-in-confirm-decisions.md`.
 
 ## What it does
 
@@ -26,7 +27,7 @@ client (Claude Desktop, Claude Code, or any other MCP-aware tool)
 launches it as a subprocess, passes credentials via env or a file, and consumes
 JSON-RPC responses from stdout.
 
-All twenty tools wrap existing security-atlas HTTP endpoints; nothing
+All twenty-one tools wrap existing security-atlas HTTP endpoints; nothing
 new is mutated at the platform layer without a corresponding handler.
 RLS-based tenant isolation is enforced by the platform; the MCP server
 is a 1-tenant-per-process veneer over that surface.
@@ -60,25 +61,24 @@ Defaults: list tools return up to 100 results; pass `limit=N`
 
 ### Write tools (slice 173 — HITL approval, Pattern A draft-then-confirm)
 
-| Tool                    | Wraps endpoint                               | Effect                                                                    |
-| ----------------------- | -------------------------------------------- | ------------------------------------------------------------------------- |
-| `create_risk`           | `POST /v1/mcp/write-proposals`               | Files a draft risk; state=`ai_proposed`                                   |
-| `update_control_state`  | `POST /v1/mcp/write-proposals`               | Files a draft control-state override (synthesised as evidence)            |
-| `push_evidence`         | `POST /v1/mcp/write-proposals`               | Files a draft evidence record append                                      |
-| `update_risk_treatment` | `POST /v1/mcp/write-proposals`               | Files a draft treatment + owner change                                    |
-| `link_child_risks`      | `POST /v1/mcp/write-proposals`               | Files a draft attach of existing risks under an existing parent risk      |
-| `unlink_child_risk`     | `POST /v1/mcp/write-proposals`               | Files a draft detach of one child risk from its parent                    |
-| `confirm_write`         | `POST /v1/mcp/write-proposals/{id}/confirm`  | Tenant-admin-only: flips state to `applied`; the Applier writes canonical |
-| `list_my_proposals`     | `GET /v1/mcp/write-proposals?mine=true`      | The proposals you filed, with their state                                 |
-| `withdraw_proposal`     | `POST /v1/mcp/write-proposals/{id}/withdraw` | Withdraws your own pending proposal; audit-logged                         |
+| Tool                    | Wraps endpoint                               | Effect                                                               |
+| ----------------------- | -------------------------------------------- | -------------------------------------------------------------------- |
+| `create_risk`           | `POST /v1/mcp/write-proposals`               | Files a draft risk; state=`ai_proposed`                              |
+| `update_control_state`  | `POST /v1/mcp/write-proposals`               | Files a draft control-state override (synthesised as evidence)       |
+| `push_evidence`         | `POST /v1/mcp/write-proposals`               | Files a draft evidence record append                                 |
+| `update_risk_treatment` | `POST /v1/mcp/write-proposals`               | Files a draft treatment + owner change                               |
+| `link_child_risks`      | `POST /v1/mcp/write-proposals`               | Files a draft attach of existing risks under an existing parent risk |
+| `unlink_child_risk`     | `POST /v1/mcp/write-proposals`               | Files a draft detach of one child risk from its parent               |
+| `list_my_proposals`     | `GET /v1/mcp/write-proposals?mine=true`      | The proposals you filed, with their state                            |
+| `withdraw_proposal`     | `POST /v1/mcp/write-proposals/{id}/withdraw` | Withdraws your own pending proposal; audit-logged                    |
 
 **HITL flow.** Write tools NEVER commit to the canonical tables directly.
 Each write inserts a row into `mcp_write_proposals` with `state=
 'ai_proposed', ai_assisted=true, human_approved=false, human_approver=
 NULL`. A tenant admin (`authz.IsTenantAdmin`, enforced at both the
-engine and the handler since #2428) confirms via either (a) the
-`confirm_write` MCP tool or (b) the web-UI Approve button. The platform then runs the canonical
-Applier inside the same transaction as the state flip; a failure rolls
+engine and the handler since #2428) confirms with the web app's Approve button;
+the reply's `approval_url` links to the proposal. The platform then runs the
+canonical Applier inside the same transaction as the state flip; a failure rolls
 the proposal back to `ai_proposed`.
 
 **Schema-level enforcement.** The CHECK constraint

@@ -124,15 +124,14 @@ func TestTransition_ProposeIsPeopleOnly(t *testing.T) {
 		t.Errorf("OAuth client: plain create: status %d, want 201: %v", code, body)
 	}
 
-	// MCP: the confirmer is the proposer, so an OAuth client confirming a
-	// proposal that proposes an acceptance is refused, and nothing is
+	// MCP: an OAuth client confirms nothing (#3230), and nothing is
 	// written; a person then confirms both.
 	id := env.newRisk(t)
 	treatment := env.fileTreatmentProposal(t, map[string]any{
 		"risk_id": id, "treatment": "accept", "acceptance_status": "proposed",
 		"justification": "Low exposure.", "accepted_until": future(90),
 	})
-	if body := env.confirm(t, treatment, oauthJWT, http.StatusForbidden); body["code"] != "approval_refused" {
+	if body := env.confirm(t, treatment, oauthJWT, http.StatusForbidden); body["code"] != "web_sign_in_required" {
 		t.Errorf("OAuth client confirm update_risk_treatment: code %v", body["code"])
 	}
 	raw, _ := json.Marshal(createProposed(nil))
@@ -145,7 +144,7 @@ func TestTransition_ProposeIsPeopleOnly(t *testing.T) {
 	}
 	createID := body["proposal"].(map[string]any)["id"].(string)
 	before := countRisks()
-	if body := env.confirm(t, createID, oauthJWT, http.StatusForbidden); body["code"] != "approval_refused" {
+	if body := env.confirm(t, createID, oauthJWT, http.StatusForbidden); body["code"] != "web_sign_in_required" {
 		t.Errorf("OAuth client confirm create_risk: code %v", body["code"])
 	}
 	if after := countRisks(); after != before {

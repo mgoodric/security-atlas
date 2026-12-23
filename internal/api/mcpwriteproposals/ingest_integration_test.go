@@ -40,7 +40,9 @@ func TestHTTP_ConfirmBackdatedPushEvidence_Returns400ObservedAtSkew(t *testing.T
 	srv := api.New(api.Config{RotationGrace: time.Hour, IngestService: ingest.New(app, reg)})
 	srv.AttachDB(app)
 	bearer := srv.IssueTestJWT(t, testjwt.ViewerFor(uuid.MustParse(tenant)))
-	approver := srv.IssueTestJWT(t, testjwt.ApproverFor(uuid.MustParse(tenant)))
+	web := testjwt.ApproverFor(uuid.MustParse(tenant))
+	web.WebSignIn = true
+	approver := srv.IssueTestJWT(t, web)
 	ts := httptest.NewServer(srv.HTTPHandlerForTests())
 	t.Cleanup(ts.Close)
 
