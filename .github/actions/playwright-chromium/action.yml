@@ -1,0 +1,38 @@
+name: Playwright chromium
+description: >-
+  Install Playwright's chromium from a cache, with a wall-clock limit and a
+  retry on the download and on the system packages (#3343). Needs sudo and an
+  `npm ci` already run at the repo root.
+
+runs:
+  using: composite
+  steps:
+    # The key holds the OS release, the arch and the INSTALLED Playwright
+    # version (not the package.json range). No restore-keys: a Playwright
+    # update must miss, never start from an older browser.
+    - name: Compute the browser cache key
+      id: key
+      shell: bash
+      run: |
+        version="$(node -p "require('playwright-core/package.json').version")"
+        . /etc/os-release
+        echo "key=playwright-chromium-${ID}${VERSION_ID}-${RUNNER_ARCH}-${version}" >>"$GITHUB_OUTPUT"
+    - name: Restore the browser cache
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      env:
+        # A stalled cache download gives up and counts as a miss.
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "3"
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ steps.key.outputs.key }}
+    - name: Install chromium and its system packages
+      shell: bash
+      run: bash scripts/install-playwright-chromium.sh
+    # Saved here, not in a post step, so a failing test run still fills it.
+    - name: Save the browser cache
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ steps.key.outputs.key }}
