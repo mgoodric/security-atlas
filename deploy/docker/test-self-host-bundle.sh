@@ -88,6 +88,9 @@
 #      and does not duplicate seed rows (slice 065 bug #3 idempotency,
 #      AC-7). The first boot printed the opt-in crosswalk commands and the
 #      re-run does not (security-atlas#1888).
+#   8d. (bundled mode, security-atlas#3232) `atlas-cli login` prints a link
+#      on the web app, Approve signs the CLI in, Deny is reported, and a
+#      cross-site approval is refused.
 #   8c. (bundled mode, security-atlas#1928) An artifact uploaded through
 #      POST /v1/artifacts:upload reads back byte-identical from the
 #      bundled MinIO via its presigned URL, served as an attachment.
@@ -788,6 +791,101 @@ if [ "${MODE}" = "bundled" ]; then
         || fail "presigned download is not served as application/octet-stream; headers: $(tr -d '\r' < "${ART_HDRS}")"
     rm -f "${ART_FILE}" "${ART_RESP}" "${ART_DL}" "${ART_HDRS}"
     log "artifact ${ART_ID} uploaded and read back byte-identical from MinIO, as an octet-stream attachment"
+fi
+
+# ---------------------------------------------------------------------
+# security-atlas#3232 — BUNDLED MODE: `atlas-cli login` from start to
+# finish. ATLAS_PUBLIC_BASE_URL is left unset, so the printed link is the
+# default an operator gets. The CLI runs in the bootstrap image; the
+# browser's half is curl against the web app's published port.
+# ---------------------------------------------------------------------
+if [ "${MODE}" = "bundled" ]; then
+    log "device login: waiting for web"
+    WEB_HOSTPORT="$("${COMPOSE[@]}" port web 3000 2>/dev/null | awk -F: 'NF{print $NF}')"
+    [ -n "${WEB_HOSTPORT}" ] || fail "could not resolve web's host-published :3000 port"
+    WEB="http://localhost:${WEB_HOSTPORT}"
+    WEB_UP=""
+    for i in $(seq 1 60); do
+        if curl -fsS -o /dev/null "${WEB}/login" 2>/dev/null; then
+            WEB_UP=1; break
+        fi
+        sleep 2
+    done
+    [ -n "${WEB_UP}" ] || fail "web /login never returned 200"
+
+    # The command docs-site/docs/cli.md gives for the client ID.
+    ISSUE_OUT="$("${COMPOSE[@]}" run --rm -T --entrypoint atlas-cli atlas-bootstrap \
+        oauth issue-client device-login-e2e --unbound)" || fail "oauth issue-client --unbound failed"
+    DEVICE_CLIENT_ID="$(sed -n 's/^client_id: //p' <<<"${ISSUE_OUT}")"
+    [ -n "${DEVICE_CLIENT_ID}" ] || fail "no client_id line in issue-client output"
+
+    LOGIN_OUT="$(mktemp)"
+    LOGIN_PID=""
+    USER_CODE=""
+    # start_device_login runs the CLI in the background and reads the code
+    # off the link it prints. On success the CLI's output ends with the
+    # credentials file it saved.
+    start_device_login() {
+        "${COMPOSE[@]}" run --rm -T --no-deps -e HOME=/tmp --entrypoint sh atlas-bootstrap -c \
+            'atlas-cli login --issuer http://atlas:8080 --allow-insecure-http --timeout 3m --client-id "$1" && cat /tmp/.config/atlas/credentials.json' \
+            sh "${DEVICE_CLIENT_ID}" </dev/null >"${LOGIN_OUT}" 2>&1 &
+        LOGIN_PID=$!
+        local link=""
+        for i in $(seq 1 60); do
+            link="$(sed -n 's/^Visit \(http[^ ]*\)$/\1/p' "${LOGIN_OUT}")"
+            [ -n "${link}" ] && break
+            sleep 1
+        done
+        USER_CODE="${link##*user_code=}"
+        [ "${link}" = "${WEB}/oauth/device?user_code=${USER_CODE}" ] \
+            || fail "atlas-cli login printed '${link}', want ${WEB}/oauth/device?user_code=…; output: $(cat "${LOGIN_OUT}")"
+    }
+    # decide <approve|deny> <origin> -> HTTP status of the page's POST.
+    decide() {
+        curl -sS -o /dev/null -w "%{http_code}" -X POST \
+            -H "Origin: $2" -H "Content-Type: application/json" \
+            -b "atlas_jwt=${TOKEN}" \
+            --data "{\"user_code\":\"${USER_CODE}\"}" \
+            "${WEB}/api/oauth/device/$1"
+    }
+
+    start_device_login
+    LINK="${WEB}/oauth/device?user_code=${USER_CODE}"
+    SIGNED_OUT="$(curl -sS -o /dev/null -w "%{http_code} %{redirect_url}" "${LINK}")"
+    case "${SIGNED_OUT}" in
+        "307 "*"/login?from=%2Foauth%2Fdevice%3Fuser_code%3D${USER_CODE}") ;;
+        *) fail "signed-out visit to the link: got '${SIGNED_OUT}', want a redirect to /login keeping the code" ;;
+    esac
+    CODE="$(curl -sS -o /dev/null -w "%{http_code}" -b "atlas_jwt=${TOKEN}" "${LINK}")"
+    [ "${CODE}" = "200" ] || fail "signed-in visit to the approval page: HTTP ${CODE}, want 200"
+    CODE="$(decide approve http://evil.example.test)"
+    [ "${CODE}" = "403" ] || fail "cross-site approval: HTTP ${CODE}, want 403"
+    PENDING="$(db_count "SELECT count(*) FROM oauth_device_codes WHERE user_code = '${USER_CODE}' AND approved_at IS NULL AND consumed_at IS NULL")"
+    [ "${PENDING}" = "1" ] || fail "code is no longer pending after a refused cross-site approval"
+    CODE="$(decide approve "${WEB}")"
+    [ "${CODE}" = "200" ] || fail "approve: HTTP ${CODE}, want 200"
+    wait "${LOGIN_PID}" || fail "atlas-cli login failed after Approve: $(cat "${LOGIN_OUT}")"
+    CLI_TOKEN="$(sed -n 's/.*"access_token": "\([^"]*\)".*/\1/p' "${LOGIN_OUT}")"
+    [ -n "${CLI_TOKEN}" ] || fail "atlas-cli login saved no access_token"
+    CODE="$(curl -sS -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${CLI_TOKEN}" \
+        "http://127.0.0.1:${ATLAS_HOSTPORT}/v1/controls")"
+    [ "${CODE}" = "200" ] || fail "GET /v1/controls with the CLI's token: HTTP ${CODE}, want 200"
+    log "device login: approve signed the CLI in"
+
+    start_device_login
+    CODE="$(decide deny "${WEB}")"
+    [ "${CODE}" = "200" ] || fail "deny: HTTP ${CODE}, want 200"
+    if wait "${LOGIN_PID}"; then
+        fail "atlas-cli login exited 0 after Deny"
+    fi
+    grep -qF -- "denied by user" "${LOGIN_OUT}" \
+        || fail "atlas-cli login did not report the denial: $(cat "${LOGIN_OUT}")"
+    log "device login: deny was reported by the CLI"
+
+    # Web forwards only the two decision paths.
+    CODE="$(curl -sS -o /dev/null -w "%{http_code}" -X POST -b "atlas_jwt=${TOKEN}" "${WEB}/oauth/token")"
+    [ "${CODE}" = "404" ] || fail "POST /oauth/token on web: HTTP ${CODE}, want 404 (not forwarded)"
+    rm -f "${LOGIN_OUT}"
 fi
 
 # ---------------------------------------------------------------------

@@ -29,6 +29,7 @@ package oauth_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -380,6 +381,11 @@ func TestIntegrationDeviceDeny_Success(t *testing.T) {
 	}
 	if row.ApprovedAt != nil {
 		t.Error("approved_at set on a denied code; deny must NOT write the snapshot")
+	}
+
+	// #3232: the CLI's poll learns the user denied it.
+	if _, err := h.devCodes.Consume(context.Background(), row.DeviceCode, base); !errors.Is(err, oauth.ErrDeviceCodeDenied) {
+		t.Errorf("Consume after deny: err = %v, want ErrDeviceCodeDenied", err)
 	}
 }
 

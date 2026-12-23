@@ -123,7 +123,8 @@ You do not need an identity provider to add a colleague or an auditor.
    choose **Create invite**.
 3. Copy the link and send it to them yourself. It is shown once. If SMTP
    and `ATLAS_PUBLIC_BASE_URL` are [configured](configuration.md#email-smtp-notification-channel),
-   you can also have it emailed.
+   you can also have it emailed. Set that URL to the address they reach,
+   not `localhost`.
 4. They open the link, choose a password of 12 to 128 characters that is
    not their email address, and are signed in with that role.
 
