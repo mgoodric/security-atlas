@@ -127,9 +127,10 @@ func main() {
 
 	grpcAddr := envOr("ATLAS_GRPC_ADDR", defaultGRPCAddr)
 	httpAddr := envOr("ATLAS_HTTP_ADDR", defaultHTTPAddr)
-	dbURL := os.Getenv("DATABASE_URL_APP")
-	if dbURL == "" {
-		dbURL = os.Getenv("DATABASE_URL")
+	dbURL, err := appDSN(os.Getenv)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "atlas: %v\n", err)
+		os.Exit(1)
 	}
 
 	// Slice 121 (AC-1/2/3/4): wire the OTel SDK BEFORE the pgx pool so
