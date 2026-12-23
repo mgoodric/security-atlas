@@ -13,8 +13,9 @@
 // Every create and retire writes one fw_to_scf_overlay_edge_audit_log row in
 // the same transaction, so a refused or rolled-back change leaves no trail.
 //
-// Coverage does not read overlay edges yet; that is #1735's coverage-union
-// step, a change to effective_fw_to_scf_edges.
+// Coverage counts active overlay edges through effective_fw_to_scf_edges.
+// A requirement of the organisation's own framework is mapped this way too
+// (#3220), so those mappings are never catalog edges.
 package mappingoverlay
 
 import (
@@ -44,8 +45,8 @@ const (
 
 // Overlay edge errors. The HTTP layer maps each to a status and message.
 var (
-	// ErrUnknownFrameworkVersion: no catalog framework has that slug and
-	// version (or, with no version named, no current version).
+	// ErrUnknownFrameworkVersion: no catalog or own framework has that slug
+	// and version (or, with no version named, no current version).
 	ErrUnknownFrameworkVersion = errors.New("mapping overlay: unknown framework version")
 	// ErrUnknownRequirement: the framework version has no requirement with
 	// that code.
@@ -216,7 +217,7 @@ func create(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID, in NewEdge,
 	if err := in.Validate(); err != nil {
 		return Edge{}, err
 	}
-	req, err := resolveRequirement(ctx, q, in.Framework, in.FrameworkVersion, in.RequirementCode)
+	req, err := resolveRequirement(ctx, q, tenantID, in.Framework, in.FrameworkVersion, in.RequirementCode)
 	if err != nil {
 		return Edge{}, err
 	}
@@ -319,9 +320,12 @@ func (s *Store) Retire(ctx context.Context, id uuid.UUID, reason, actor string) 
 }
 
 // resolveRequirement finds the requirement by framework slug, version label
-// (empty: the current version) and code, in the global catalog.
-func resolveRequirement(ctx context.Context, q *dbx.Queries, framework, version, code string) (dbx.FrameworkRequirement, error) {
-	versions, err := q.ListFrameworkVersionsBySlug(ctx, framework)
+// (empty: the current version) and code, in the global catalog or the
+// caller's own frameworks (#3220).
+func resolveRequirement(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID, framework, version, code string) (dbx.FrameworkRequirement, error) {
+	versions, err := q.ListVisibleFrameworkVersionsBySlug(ctx, dbx.ListVisibleFrameworkVersionsBySlugParams{
+		Slug: framework, TenantID: pgUUID(tenantID),
+	})
 	if err != nil {
 		return dbx.FrameworkRequirement{}, fmt.Errorf("mapping overlay: list framework versions: %w", err)
 	}

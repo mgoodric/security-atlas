@@ -224,7 +224,7 @@ export default function FrameworkImportPage() {
                     )}.`
                   : ""}
                 {preview.framework.exists
-                  ? ` You already have ${preview.framework.name}: ${preview.framework.version} becomes its current version, replacing ${preview.framework.current_version}.`
+                  ? ` You already have ${preview.framework.name}: ${preview.framework.version} becomes its current version, replacing ${preview.framework.current_version}. It starts with no mappings: those on ${preview.framework.current_version} are not carried over.`
                   : ""}
               </p>
               {addM.error ? (

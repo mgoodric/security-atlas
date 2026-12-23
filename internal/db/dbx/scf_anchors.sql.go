@@ -1091,6 +1091,53 @@ func (q *Queries) ListSCFAnchorsLatestWithState(ctx context.Context, arg ListSCF
 	return items, nil
 }
 
+const listVisibleFrameworkVersionsBySlug = `-- name: ListVisibleFrameworkVersionsBySlug :many
+SELECT fv.id, fv.tenant_id, fv.framework_id, fv.version, fv.effective_from, fv.effective_to, fv.status, fv.requirement_count, fv.oscal_catalog_uri, fv.created_at
+FROM framework_versions fv
+JOIN frameworks f ON f.id = fv.framework_id
+WHERE f.slug = $1 AND (fv.tenant_id IS NULL OR fv.tenant_id = $2)
+ORDER BY (fv.tenant_id IS NOT NULL), fv.effective_from DESC NULLS LAST, fv.version DESC
+`
+
+type ListVisibleFrameworkVersionsBySlugParams struct {
+	Slug     string      `json:"slug"`
+	TenantID pgtype.UUID `json:"tenant_id"`
+}
+
+// #3220: a slug's catalog versions plus the caller's own, for overlay edges.
+// Catalog rows sort first, so a bundled framework wins a shared slug. RLS is
+// the boundary; the tenant predicate is the ADR 0026 second leg.
+func (q *Queries) ListVisibleFrameworkVersionsBySlug(ctx context.Context, arg ListVisibleFrameworkVersionsBySlugParams) ([]FrameworkVersion, error) {
+	rows, err := q.db.Query(ctx, listVisibleFrameworkVersionsBySlug, arg.Slug, arg.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FrameworkVersion
+	for rows.Next() {
+		var i FrameworkVersion
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.FrameworkID,
+			&i.Version,
+			&i.EffectiveFrom,
+			&i.EffectiveTo,
+			&i.Status,
+			&i.RequirementCount,
+			&i.OscalCatalogUri,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setLatestVersion = `-- name: SetLatestVersion :exec
 UPDATE frameworks
 SET latest_version_id = $2
