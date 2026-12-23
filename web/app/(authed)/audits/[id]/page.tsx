@@ -90,6 +90,7 @@ import {
   summarizeControlState,
   toWorkspacePeriod,
 } from "./view";
+import { controlDisplayId } from "@/lib/control-label";
 
 // Rows shown before "Show more". Each row makes one horizon read.
 const CONTROLS_PAGE = 25;
@@ -614,7 +615,7 @@ function ControlStateRow({
     >
       <td className="py-2 pr-3">
         <span className="font-mono text-xs text-muted-foreground">
-          {control.scf_id}
+          {controlDisplayId(control)}
         </span>{" "}
         <span className="text-foreground">{control.title}</span>
       </td>

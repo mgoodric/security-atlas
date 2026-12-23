@@ -170,6 +170,8 @@ export type TenantControl = {
   scf_id: string;
   lifecycle_state: string;
   bundle_id: string;
+  /** #3216: the organisation's own control ID; absent when it has none. */
+  org_control_id?: string;
 };
 
 export type TenantControlsListResponse = {
@@ -251,6 +253,7 @@ export const CONTROLS_WITH_STATE_PARAMS = [
   "framework",
   "anchor_fit",
   "legacy_anchor",
+  "ref",
   "sort",
 ] as const;
 

@@ -33,6 +33,7 @@ import type { AnchorWithState } from "@/lib/api/anchors";
 import type { ScopeCell } from "@/lib/api/controls-list";
 import type { EvidenceResultEnum } from "@/lib/api/evidence";
 import { enumLabel } from "@/lib/labels/enum-labels";
+import type { TenantControl } from "@/lib/api/controls-list";
 
 /**
  * The "all values" sentinel. Used as the default filter value on the
@@ -146,16 +147,26 @@ export function clearFilters(): EvidenceFilters {
  */
 export function buildControlOptions(
   anchors: AnchorWithState[],
+  controls: readonly TenantControl[] = [],
 ): { value: string; label: string }[] {
+  // #3216: an option whose control has its own ID leads with it.
+  const own = new Map(
+    controls.filter((c) => c.org_control_id).map((c) => [c.id, c]),
+  );
   const sorted = anchors
     .filter((a) => typeof a.control_id === "string" && a.control_id !== "")
     .sort((a, b) => a.scf_id.localeCompare(b.scf_id));
   return [
     { value: NONE, label: "All controls" },
-    ...sorted.map((a) => ({
-      value: a.control_id as string,
-      label: `${a.scf_id} · ${a.name}`,
-    })),
+    ...sorted.map((a) => {
+      const c = own.get(a.control_id as string);
+      return {
+        value: a.control_id as string,
+        label: c
+          ? `${c.org_control_id} · ${c.title}`
+          : `${a.scf_id} · ${a.name}`,
+      };
+    }),
   ];
 }
 

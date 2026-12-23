@@ -71,7 +71,7 @@ import {
 import { DemoBadge } from "@/components/demo-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Person } from "@/components/ui/person";
 import {
@@ -176,6 +176,12 @@ import { enumLabel, enumOptions } from "@/lib/labels/enum-labels";
 import { pageTitle } from "@/lib/page-titles";
 import { Term } from "@/components/help/term";
 import { Timestamp } from "@/components/ui/timestamp";
+import {
+  controlDisplayId,
+  controlLabel,
+  controlSecondaryId,
+} from "@/lib/control-label";
+import { Input } from "@/components/ui/input";
 
 // #2131 — the filter keys (`FILTER_KEYS`, from ./filters) are the URL keys
 // and the `GET /v1/controls?include=state` parameters, one for one; the
@@ -191,6 +197,7 @@ const MINE_ONLY_KEYS: (keyof ControlFilters)[] = [
   "freshness",
   "anchor_fit",
   "owner",
+  "ref",
   "sort",
 ];
 
@@ -558,9 +565,11 @@ function ControlsPageInner() {
         const next = { ...prev };
         for (const row of rows) {
           if (row.controlId && ids.includes(row.controlId)) {
-            next[row.controlId] = row.anchor.scf_id
-              ? `${row.anchor.scf_id} ${row.anchor.name}`
-              : row.anchor.name;
+            next[row.controlId] = controlLabel({
+              org_control_id: row.orgControlId,
+              scf_id: row.anchor.scf_id,
+              title: row.anchor.name,
+            });
           }
         }
         return next;
@@ -1086,7 +1095,7 @@ function ControlsPageInner() {
           <span className="inline-flex" onClick={(e) => e.stopPropagation()}>
             <Checkbox
               aria-label={`Select control ${
-                row.anchor.scf_id || row.anchor.name
+                row.orgControlId || row.anchor.scf_id || row.anchor.name
               }`}
               data-testid="controls-row-select"
               checked={selected.has(controlId)}
@@ -1099,20 +1108,37 @@ function ControlsPageInner() {
     },
     {
       id: "scf_id",
-      header: "SCF anchor",
+      // #3216: the column shows the organisation's own control ID first
+      // when a row on the page has one.
+      header: rows.some((r) => r.orgControlId) ? "Control ID" : "SCF anchor",
       // Issue #1741 — links open the tenant control (by control id); a
       // catalog anchor with no control renders as plain text.
       cell: (row) => {
         const href = controlHref(row);
+        const ids = {
+          org_control_id: row.orgControlId,
+          scf_id: row.anchor.scf_id,
+        };
+        const secondary = controlSecondaryId(ids);
         return href ? (
-          <Link
-            href={href}
-            className="font-mono text-xs font-semibold text-primary hover:underline"
-            data-testid="controls-row-scf-id"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {row.anchor.scf_id || "—"}
-          </Link>
+          <>
+            <Link
+              href={href}
+              className="font-mono text-xs font-semibold text-primary hover:underline"
+              data-testid="controls-row-scf-id"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {controlDisplayId(ids) || "—"}
+            </Link>
+            {secondary ? (
+              <span
+                className="block font-mono text-[11px] text-muted-foreground"
+                data-testid="controls-row-scf-secondary"
+              >
+                {secondary}
+              </span>
+            ) : null}
+          </>
         ) : (
           <span
             className="font-mono text-xs text-muted-foreground"
@@ -1498,6 +1524,37 @@ function ControlsPageInner() {
         onSaveView={onSaveView}
         onDeleteView={onDeleteView}
       />
+      {view === "mine" ? (
+        <form
+          // Remounts when the URL's value changes, so Clear empties it.
+          key={filters.ref}
+          className="flex items-center gap-2"
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const v = new FormData(e.currentTarget).get("ref");
+            updateFilter("ref", String(v ?? "").trim() || ALL);
+          }}
+        >
+          <Input
+            name="ref"
+            type="search"
+            aria-label="Find a control by ID"
+            placeholder="Control ID"
+            defaultValue={filters.ref === ALL ? "" : filters.ref}
+            className="w-56"
+            data-testid="controls-ref-input"
+          />
+          <Button
+            type="submit"
+            size="sm"
+            variant="outline"
+            data-testid="controls-ref-submit"
+          >
+            Find
+          </Button>
+        </form>
+      ) : null}
       {selectable && selected.size > 0 ? (
         <SelectionBar
           selectedIds={Array.from(selected)}
