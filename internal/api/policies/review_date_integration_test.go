@@ -113,8 +113,11 @@ func reviewAuditRows(t *testing.T, s setupResult, policyID string) []reviewAudit
 
 func TestReviewDate_SetAtPublishAndUpdatedByApprover(t *testing.T) {
 	s := setup(t)
-	published := publishWithReview(t, s, "Access Control Policy", "1.0", "2027-01-15")
-	want := time.Date(2027, 1, 15, 0, 0, 0, 0, time.UTC)
+	// Relative to the current UTC day, so the published date stays beyond
+	// the due-soon window on any day the test runs.
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	want, newWant := today.AddDate(0, 0, 90), today.AddDate(0, 0, 180)
+	published := publishWithReview(t, s, "Access Control Policy", "1.0", want.Format("2006-01-02"))
 	if got := reviewAt(t, published); !got.Equal(want) {
 		t.Fatalf("publish next_review_at = %v, want %v", got, want)
 	}
@@ -130,11 +133,10 @@ func TestReviewDate_SetAtPublishAndUpdatedByApprover(t *testing.T) {
 	approverClaims := testjwt.ApproverFor(uuid.MustParse(s.tenant))
 	approverClaims.Subject = approverUser.String()
 	approver := s.apiServer.IssueTestJWT(t, approverClaims)
-	updated := decodePolicy(t, patchReviewDate(t, s, published.ID, "2027-06-30", approver, http.StatusOK))
+	updated := decodePolicy(t, patchReviewDate(t, s, published.ID, newWant.Format("2006-01-02"), approver, http.StatusOK))
 	if updated.ID != published.ID || updated.Version != "1.0" || updated.Status != "published" {
 		t.Fatalf("update made a new version: %+v", updated)
 	}
-	newWant := time.Date(2027, 6, 30, 0, 0, 0, 0, time.UTC)
 	if !reviewAt(t, updated).Equal(newWant) {
 		t.Fatalf("updated next_review_at = %v", updated.NextReviewAt)
 	}
