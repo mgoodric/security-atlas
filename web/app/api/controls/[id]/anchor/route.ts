@@ -17,6 +17,11 @@ export async function POST(
   if (body instanceof Response) return body;
   return forwardJSON(`/v1/controls/${id}/anchor`, {
     method: "POST",
-    jsonBody: pickBody(body, ["scf_id", "scf_release"]),
+    jsonBody: pickBody(body, [
+      "scf_id",
+      "scf_release",
+      "anchor_fit",
+      "anchor_fit_note",
+    ]),
   });
 }

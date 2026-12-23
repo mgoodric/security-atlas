@@ -125,7 +125,7 @@ func TestSettleUnmappedControls(t *testing.T) {
 
 	// Who may not choose: nobody without the role, no machine, no other tenant.
 	mapPath, noFitPath := "/v1/controls/"+mapID+"/anchor", "/v1/controls/"+noneID+"/no-fit"
-	mapBody := map[string]any{"scf_id": cat.anchors["mfa"], "scf_release": cat.scfRelease}
+	mapBody := map[string]any{"scf_id": cat.anchors["mfa"], "scf_release": cat.scfRelease, "anchor_fit": "exact"}
 	noFitBody := map[string]any{"note": "a lunch is not a security control"}
 	refused := map[string]string{
 		"viewer":        env.viewer,
@@ -157,9 +157,13 @@ func TestSettleUnmappedControls(t *testing.T) {
 		path string
 		body map[string]any
 	}{
-		{mapPath, map[string]any{"scf_id": cat.anchors["mfa"]}},
-		{mapPath, map[string]any{"scf_id": "NOPE-99", "scf_release": cat.scfRelease}},
-		{mapPath, map[string]any{"scf_id": cat.anchors["mfa"], "scf_release": "no-such-release"}},
+		{mapPath, map[string]any{"scf_id": cat.anchors["mfa"], "anchor_fit": "exact"}},
+		{mapPath, map[string]any{"scf_id": "NOPE-99", "scf_release": cat.scfRelease, "anchor_fit": "exact"}},
+		// No fit is assumed, and a partial one needs its note.
+		{mapPath, map[string]any{"scf_id": cat.anchors["mfa"], "scf_release": cat.scfRelease}},
+		{mapPath, map[string]any{"scf_id": cat.anchors["mfa"], "scf_release": cat.scfRelease, "anchor_fit": "none"}},
+		{mapPath, map[string]any{"scf_id": cat.anchors["mfa"], "scf_release": cat.scfRelease, "anchor_fit": "partial"}},
+		{mapPath, map[string]any{"scf_id": cat.anchors["mfa"], "scf_release": cat.scfRelease, "anchor_fit": "partial", "anchor_fit_note": "  "}},
 		{noFitPath, map[string]any{"note": "   "}},
 		{noFitPath, map[string]any{"note": strings.Repeat("x", 2001)}},
 	} {
@@ -242,7 +246,7 @@ func TestSettleUnmappedControls(t *testing.T) {
 	}
 	store := control.NewStore(app)
 	for id, want := range map[uuid.UUID]control.Manifest{
-		mapped.ControlID:  {SCFAnchorID: cat.anchors["mfa"], SCFRelease: cat.scfRelease},
+		mapped.ControlID:  {SCFAnchorID: cat.anchors["mfa"], SCFRelease: cat.scfRelease, AnchorFit: "exact"},
 		settled.ControlID: {AnchorFit: "none", AnchorFitNote: "a lunch is not a security control"},
 	} {
 		_, yamlBytes, err := store.BundleManifest(ctx, id)
@@ -329,7 +333,7 @@ func TestSettleUnmappedControlRace(t *testing.T) {
 		path string
 		body map[string]any
 	}{
-		{"/v1/controls/" + id + "/anchor", map[string]any{"scf_id": cat.anchors["mfa"], "scf_release": cat.scfRelease}},
+		{"/v1/controls/" + id + "/anchor", map[string]any{"scf_id": cat.anchors["mfa"], "scf_release": cat.scfRelease, "anchor_fit": "exact"}},
 		{"/v1/controls/" + id + "/no-fit", map[string]any{"note": "no fit"}},
 	}
 	statuses := make([]int, len(posts))

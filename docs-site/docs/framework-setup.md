@@ -149,20 +149,22 @@ there are. For each one, either:
 
 - pick an SCF anchor, from suggestions (the same crosswalk and keyword
   suggestions a control import gives, each showing how many of the control's
-  tested-under criteria it reaches) or from a search of the catalog. The
-  control is mapped as an `exact` fit in the SCF release shown; or
+  tested-under criteria it reaches) or from a search of the catalog, then say
+  how well it fits: **exact**, or **partial** with a note saying what the
+  anchor misses. Neither is preselected; or
 - confirm that no SCF control fits, with a note. The control becomes
   `anchor_fit: none`.
 
 Either choice needs a named person with the admin, GRC engineer or approver
-role, and creates a new version of the control, as any change of fit does.
-The control's **History** tab lists each version, who made it and when, and
-links to earlier versions, where their evidence stays. The downloaded bundle
-carries the choice. "Audited under" links an unanchored control to the same
-page, including one already confirmed as `none` that you now want to anchor.
-
-To record a `partial` fit instead, re-upload the bundle with
-`scf_anchor_id`, `scf_release`, `anchor_fit: partial` and a note.
+role, creates a new version of the control, as any change of fit does, and
+writes a **Control mapping** row in the activity log. The anchor has to come
+from the current SCF release: if a newer one was imported while the page was
+open, reload and pick again. The control's **History** tab lists each version,
+who made it and when, and each fit note with its author, and links to earlier
+versions, where their evidence stays. The downloaded bundle carries the
+choice. "Audited under" links an unanchored control to the same page,
+including one already confirmed as `none` that you now want to anchor, whose
+note is shown first.
 
 Owner, risk and exception links stay on the old version until a tenant
 admin moves them with `POST /v1/controls/{id}/carry-forward`, where `{id}`

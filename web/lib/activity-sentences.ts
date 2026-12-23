@@ -230,6 +230,12 @@ export const KIND_TEMPLATES: Record<AuditLogKind, Template | typeof GENERIC> = {
   // control, whose links moved to its successor.
   control_carry_forward: (row) =>
     sentence(row, "carried the links forward from", "control"),
+  control_anchor_choice: (row) =>
+    sentence(
+      row,
+      row.action === "no_fit" ? "confirmed no SCF fit for" : "mapped",
+      "control",
+    ),
 };
 
 function isKnownKind(kind: string): kind is AuditLogKind {

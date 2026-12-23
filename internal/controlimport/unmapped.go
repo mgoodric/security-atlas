@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -23,13 +24,16 @@ var ErrControlMapped = errors.New("controlimport: the control is already mapped"
 // criterion with an empty RequirementID names none in its framework's
 // current version.
 type UnmappedControl struct {
-	ID           string            `json:"id"`
-	BundleID     string            `json:"bundle_id"`
-	Version      int32             `json:"version"`
-	Title        string            `json:"title"`
-	OrgControlID string            `json:"org_control_id"`
-	AnchorFit    string            `json:"anchor_fit"`
-	TestedUnder  []TestedCriterion `json:"tested_under"`
+	ID           string `json:"id"`
+	BundleID     string `json:"bundle_id"`
+	Version      int32  `json:"version"`
+	Title        string `json:"title"`
+	OrgControlID string `json:"org_control_id"`
+	AnchorFit    string `json:"anchor_fit"`
+	// AnchorFitNote is what was written about the fit, such as why nothing
+	// fits; null when nothing was.
+	AnchorFitNote *string           `json:"anchor_fit_note"`
+	TestedUnder   []TestedCriterion `json:"tested_under"`
 
 	description string
 }
@@ -58,7 +62,10 @@ func (s *Store) ListUnmapped(ctx context.Context) ([]UnmappedControl, error) {
 			AND anchor_fit = $2 ORDER BY bundle_id, id`, tenantID, control.AnchorFitNotMapped)
 		return err
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return out, s.resolveTested(ctx, out)
 }
 
 // SuggestForControl returns the anchor candidates of one current unanchored
@@ -85,6 +92,9 @@ func (s *Store) SuggestForControl(ctx context.Context, id uuid.UUID) (ControlSug
 	if err != nil {
 		return ControlSuggestions{}, err
 	}
+	if err := s.resolveTested(ctx, found); err != nil {
+		return ControlSuggestions{}, err
+	}
 	c := found[0]
 	out := ControlSuggestions{Control: c, Candidates: []Candidate{}}
 	release, ok, err := s.ResolveSCFRelease(ctx)
@@ -109,7 +119,7 @@ func (s *Store) SuggestForControl(ctx context.Context, id uuid.UUID) (ControlSug
 // match where, which follows the query's WHERE clause.
 func readUnanchored(ctx context.Context, tx pgx.Tx, where string, args ...any) ([]UnmappedControl, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT id::text, bundle_id, version, title, description, anchor_fit, external_refs
+		SELECT id::text, bundle_id, version, title, description, anchor_fit, anchor_fit_note, external_refs
 		FROM controls
 		WHERE tenant_id = $1::uuid AND superseded_by IS NULL AND scf_anchor_id IS NULL `+where, args...)
 	if err != nil {
@@ -120,7 +130,7 @@ func readUnanchored(ctx context.Context, tx pgx.Tx, where string, args ...any) (
 	for rows.Next() {
 		c := UnmappedControl{TestedUnder: []TestedCriterion{}}
 		var raw []byte
-		if err := rows.Scan(&c.ID, &c.BundleID, &c.Version, &c.Title, &c.description, &c.AnchorFit, &raw); err != nil {
+		if err := rows.Scan(&c.ID, &c.BundleID, &c.Version, &c.Title, &c.description, &c.AnchorFit, &c.AnchorFitNote, &raw); err != nil {
 			return nil, fmt.Errorf("controlimport: scan unmapped control: %w", err)
 		}
 		var refs []control.ExternalRef
@@ -146,45 +156,36 @@ func readUnanchored(ctx context.Context, tx pgx.Tx, where string, args ...any) (
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("controlimport: list unmapped controls: %w", err)
 	}
-	rows.Close()
-	return out, resolveTested(ctx, tx, out)
+	return out, nil
 }
 
-// resolveTested fills each criterion's requirement id by the audited-under
-// report's rule: a global framework's current version.
-func resolveTested(ctx context.Context, tx pgx.Tx, controls []UnmappedControl) error {
-	var slugs, codes []string
+// resolveTested fills each criterion's requirement id as the control import
+// does: the framework's current version, the tenant's own taking precedence
+// over the global one, and codes matched case-insensitively.
+func (s *Store) resolveTested(ctx context.Context, controls []UnmappedControl) error {
+	codes := map[string][]string{}
 	for _, c := range controls {
 		for _, t := range c.TestedUnder {
-			slugs, codes = append(slugs, t.Framework), append(codes, t.Code)
+			codes[t.Framework] = append(codes[t.Framework], t.Code)
 		}
 	}
-	if len(slugs) == 0 {
-		return nil
-	}
-	rows, err := tx.Query(ctx, `
-		SELECT f.slug, r.code, r.id::text
-		FROM unnest($1::text[], $2::text[]) AS want(slug, code)
-		JOIN frameworks f             ON f.slug = want.slug AND f.tenant_id IS NULL
-		JOIN framework_versions fv    ON fv.framework_id = f.id AND fv.tenant_id IS NULL AND fv.status = 'current'
-		JOIN framework_requirements r ON r.framework_version_id = fv.id AND r.code = want.code
-	`, slugs, codes)
-	if err != nil {
-		return fmt.Errorf("controlimport: resolve tested-under criteria: %w", err)
-	}
-	defer rows.Close()
-	ids := map[[2]string]string{}
-	for rows.Next() {
-		var slug, code, id string
-		if err := rows.Scan(&slug, &code, &id); err != nil {
-			return fmt.Errorf("controlimport: scan criterion: %w", err)
+	found := map[string]map[string]Requirement{}
+	for slug, wanted := range codes {
+		fw, ok, err := s.ResolveFramework(ctx, slug)
+		if err != nil {
+			return err
 		}
-		ids[[2]string{slug, code}] = id
+		if !ok {
+			continue
+		}
+		if found[slug], err = s.ResolveRequirements(ctx, fw.VersionID, wanted); err != nil {
+			return err
+		}
 	}
 	for i := range controls {
 		for j, t := range controls[i].TestedUnder {
-			controls[i].TestedUnder[j].RequirementID = ids[[2]string{t.Framework, t.Code}]
+			controls[i].TestedUnder[j].RequirementID = found[t.Framework][strings.ToLower(t.Code)].RequirementID
 		}
 	}
-	return rows.Err()
+	return nil
 }

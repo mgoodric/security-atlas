@@ -37,6 +37,7 @@ function control(id: string, orgID: string, fit: string) {
     tested_under: [
       { framework: "soc2", code: "CC6.1", requirement_id: "q3215" },
     ],
+    anchor_fit_note: fit === "none" ? "Nothing covered ethics lunches." : null,
   };
 }
 
@@ -89,6 +90,12 @@ async function mock(page: Page, approver: boolean) {
     json(route, 200, {
       requirements: [
         { edge_id: "e3215", framework_name: "SOC 2", code: "CC6.1" },
+        {
+          edge_id: "e3215-2",
+          framework_name: "SOC 2",
+          code: "CC6.2",
+          exclusion: { justification: "Not offered." },
+        },
       ],
     }),
   );
@@ -112,9 +119,22 @@ test("pick an anchor, then confirm nothing fits", async ({
     "reaches 1 of 1: CC6.1",
   );
   await page.getByTestId("unmapped-pick").click();
+  // Picking writes nothing: the fit is asked, with neither preselected.
+  await expect(page.getByTestId("unmapped-stays-behind")).toContainText(
+    "stay on the old one",
+  );
+  await expect(page.getByTestId("anchor-fit-exact")).not.toBeChecked();
+  await expect(page.getByTestId("anchor-fit-partial")).not.toBeChecked();
+  await expect(page.getByTestId("anchor-fit-confirm")).toBeDisabled();
+  expect(captured).toEqual([]);
+  // A partial fit needs its note.
+  await page.getByTestId("anchor-fit-partial").check();
+  await expect(page.getByTestId("anchor-fit-confirm")).toBeDisabled();
+  await page.getByTestId("anchor-fit-note").fill("Misses hardware tokens.");
+  await page.getByTestId("anchor-fit-confirm").click();
   await expect(page.getByTestId("unmapped-count")).toHaveText("1 control left");
   await expect(page.getByTestId("unmapped-coverage")).toHaveText(
-    "Now covers SOC 2 CC6.1.",
+    "Now maps to SOC 2 CC6.1, SOC 2 CC6.2 (excluded by SoA).",
   );
 
   await rows.first().getByTestId("unmapped-open").click();
@@ -129,7 +149,12 @@ test("pick an anchor, then confirm nothing fits", async ({
   expect(captured).toEqual([
     {
       path: `/api/controls/${A}/anchor`,
-      body: { scf_id: "IAC-06", scf_release: "2026.1" },
+      body: {
+        scf_id: "IAC-06",
+        scf_release: "2026.1",
+        anchor_fit: "partial",
+        anchor_fit_note: "Misses hardware tokens.",
+      },
     },
     {
       path: `/api/controls/${B}/no-fit`,
@@ -146,6 +171,9 @@ test("a link opens a control confirmed as having no fit", async ({
   const linked = page.getByTestId("unmapped-linked");
   await expect(linked).toContainText("ORG-OLD-01");
   await expect(linked.getByTestId("unmapped-pick")).toBeVisible();
+  await expect(linked.getByTestId("unmapped-existing-note")).toContainText(
+    "Nothing covered ethics lunches.",
+  );
   await expect(linked.getByTestId("unmapped-no-fit")).toHaveCount(0);
 });
 
@@ -179,24 +207,31 @@ test("a catalog search result maps in the suggestions' release", async ({
           description: "",
         },
       ],
-      truncated: false,
+      truncated: true,
     });
   });
   await page.goto("/controls/unmapped");
   await page.getByTestId("unmapped-open").first().click();
   await page.getByTestId("unmapped-search").fill("employment");
   await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByTestId("unmapped-search-truncated")).toBeVisible();
   await page
     .getByTestId("unmapped-search-result")
     .getByTestId("unmapped-pick")
     .click();
+  await page.getByTestId("anchor-fit-exact").check();
+  await page.getByTestId("anchor-fit-confirm").click();
   await expect(page.getByTestId("unmapped-settled")).toHaveCount(1);
 
   expect(searches).toEqual(["?release=2026.1&q=employment"]);
   expect(captured).toEqual([
     {
       path: `/api/controls/${A}/anchor`,
-      body: { scf_id: "HRS-05", scf_release: "2026.1" },
+      body: {
+        scf_id: "HRS-05",
+        scf_release: "2026.1",
+        anchor_fit: "exact",
+      },
     },
   ]);
 });
@@ -234,6 +269,8 @@ test("the History tab lists each version, who made it and when", async ({
         scf_release: null,
         uploaded_by: WHO,
         uploaded_at: "2026-12-01T12:00:00Z",
+        note_by: null,
+        note_at: null,
       };
       return json(route, 200, {
         control_id: NEW_A,

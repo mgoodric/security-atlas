@@ -6436,6 +6436,8 @@ export interface components {
             scf_release: null | string;
             uploaded_by: null | string;
             uploaded_at: null | string;
+            note_by: null | string;
+            note_at: null | string;
         };
         ControlVersionsResponse: {
             control_id: string;
@@ -6560,6 +6562,7 @@ export interface components {
             title: string;
             org_control_id: string;
             anchor_fit: string;
+            anchor_fit_note: null | string;
             tested_under: components["schemas"]["TestedCriterion"][];
         };
         UnmappedResponse: {

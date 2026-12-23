@@ -16,6 +16,10 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useId, useState } from "react";
 
+import {
+  AnchorFitQuestion,
+  type AnchorFitAnswer,
+} from "@/components/control/anchor-fit-question";
 import { PageShell } from "@/components/shell/page-shell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -76,6 +80,10 @@ function UnmappedControls() {
       : false;
 
   const onSettled = (control: UnmappedControl, result: SettleResult) => {
+    // The linked ID is now an old version: drop it, so a reload shows the list.
+    if (linked === control.id) {
+      window.history.replaceState(null, "", "/controls/unmapped");
+    }
     setSettled((prev) => [...prev, { control, result }]);
     void qc.invalidateQueries({ queryKey: LIST_KEY });
   };
@@ -137,6 +145,9 @@ function UnmappedControls() {
                     onClick={() => setOpen(open === c.id ? null : c.id)}
                     aria-expanded={open === c.id}
                     data-testid="unmapped-open"
+                    aria-label={`${
+                      open === c.id ? "Close" : "Choose"
+                    } an anchor for ${c.org_control_id}`}
                   >
                     {open === c.id ? "Close" : "Choose"}
                   </Button>
@@ -204,7 +215,16 @@ function LinkedControl({
   if (q.isError) {
     return (
       <Alert data-testid="unmapped-linked-error">
-        <AlertDescription>{(q.error as Error).message}</AlertDescription>
+        <AlertDescription>
+          {(q.error as Error).message}. This link may name an earlier version.{" "}
+          <Link
+            href={`/controls/${encodeURIComponent(id)}?tab=history`}
+            className="underline underline-offset-3"
+          >
+            See the control&apos;s history
+          </Link>
+          .
+        </AlertDescription>
       </Alert>
     );
   }
@@ -238,6 +258,8 @@ function Choices({
   const [query, setQuery] = useState("");
   const [submitted, setSubmitted] = useState("");
   const [note, setNote] = useState("");
+  // The anchor picked and not yet confirmed.
+  const [picked, setPicked] = useState("");
 
   const sugQ = useQuery({
     queryKey: ["control", id, "anchor-suggestions"],
@@ -251,9 +273,11 @@ function Choices({
     enabled: release !== "" && submitted.length >= 2,
   });
   const choose = useMutation({
-    mutationFn: (pick: { scfID: string } | { note: string }) =>
+    mutationFn: (
+      pick: { scfID: string; answer: AnchorFitAnswer } | { note: string },
+    ) =>
       "scfID" in pick
-        ? mapControl(id, pick.scfID, release)
+        ? mapControl(id, pick.scfID, release, pick.answer)
         : confirmNoFit(id, pick.note),
     onSuccess: (result) => onSettled(sugQ.data!.control, result),
   });
@@ -273,16 +297,26 @@ function Choices({
       <Button
         type="button"
         size="sm"
+        variant={picked === scfID ? "default" : "outline"}
         disabled={choose.isPending}
-        onClick={() => choose.mutate({ scfID })}
+        onClick={() => {
+          choose.reset();
+          setPicked(scfID);
+        }}
         data-testid="unmapped-pick"
       >
-        Map to {scfID}
+        Pick {scfID}
       </Button>
     ) : null;
 
   return (
     <div className="space-y-4" data-testid="unmapped-choices">
+      {control.anchor_fit === "none" ? (
+        <p className="text-sm" data-testid="unmapped-existing-note">
+          Recorded as having no SCF fit
+          {control.anchor_fit_note ? `: ${control.anchor_fit_note}` : "."}
+        </p>
+      ) : null}
       <div className="space-y-2">
         <h3 className="text-sm font-medium">
           Suggested anchors{release ? ` · SCF ${release}` : ""}
@@ -353,6 +387,15 @@ function Choices({
               {(searchQ.error as Error).message}
             </p>
           ) : null}
+          {searchQ.data?.truncated ? (
+            <p
+              className="text-sm text-muted-foreground"
+              data-testid="unmapped-search-truncated"
+            >
+              Showing the first {searchQ.data.anchors.length} matches. Narrow
+              the search to see the rest.
+            </p>
+          ) : null}
           {searchQ.data ? (
             searchQ.data.anchors.length === 0 ? (
               <p className="text-sm text-muted-foreground">
@@ -376,6 +419,22 @@ function Choices({
             )
           ) : null}
         </form>
+      ) : null}
+
+      {canWrite && picked ? (
+        <AnchorFitQuestion
+          key={picked}
+          scfID={picked}
+          busy={choose.isPending}
+          onCancel={() => setPicked("")}
+          onConfirm={(answer) => choose.mutate({ scfID: picked, answer })}
+        >
+          <p className="text-sm" data-testid="unmapped-stays-behind">
+            This writes a new version: owners, risks, exceptions, evidence and
+            state stay on the old one until a tenant admin carries the links
+            forward.
+          </p>
+        </AnchorFitQuestion>
       ) : null}
 
       {canWrite && control.anchor_fit === "not_mapped_yet" ? (
@@ -450,8 +509,13 @@ function SettledNotice({ settled }: { settled: Settled }) {
                 ? "Could not read framework coverage."
                 : requirements.length === 0
                   ? "This anchor reaches no framework requirement."
-                  : `Now covers ${requirements
-                      .map((r) => `${r.framework_name} ${r.code}`)
+                  : `Now maps to ${requirements
+                      .map(
+                        (r) =>
+                          `${r.framework_name} ${r.code}${
+                            r.exclusion ? " (excluded by SoA)" : ""
+                          }`,
+                      )
                       .join(", ")}.`}
           </p>
         ) : null}

@@ -50,6 +50,7 @@ var kindSourceResource = map[unifiedlog.Kind]string{
 	// Carry-forward rows (#3179) are written by a tenant admin through
 	// /v1/controls/{id}/carry-forward and read with the controls.
 	unifiedlog.KindControlCarryForward: "controls",
+	unifiedlog.KindControlAnchorChoice: "controls",
 }
 
 // kindSourceAdminSegment names, for a kind whose source resource is

@@ -23,6 +23,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
+	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
 	"github.com/mgoodric/security-atlas/internal/authz"
@@ -39,7 +40,7 @@ type unmappedReader interface {
 
 // anchorSettler is the write seam; *control.Store satisfies it.
 type anchorSettler interface {
-	MapToAnchor(ctx context.Context, id uuid.UUID, scfID, scfRelease, decidedBy string) (control.SettleResult, error)
+	MapToAnchor(ctx context.Context, id uuid.UUID, scfID, scfRelease, fit, note, decidedBy string) (control.SettleResult, error)
 	ConfirmNoFit(ctx context.Context, id uuid.UUID, note, decidedBy string) (control.SettleResult, error)
 }
 
@@ -103,6 +104,9 @@ func (h *UnmappedHandler) Suggestions(w http.ResponseWriter, r *http.Request) {
 type mapAnchorBody struct {
 	SCFID      string `json:"scf_id"`
 	SCFRelease string `json:"scf_release"`
+	// AnchorFit is exact or partial; a partial fit needs AnchorFitNote.
+	AnchorFit     string `json:"anchor_fit"`
+	AnchorFitNote string `json:"anchor_fit_note"`
 }
 
 type noFitBody struct {
@@ -113,7 +117,8 @@ type noFitBody struct {
 func (h *UnmappedHandler) MapAnchor(w http.ResponseWriter, r *http.Request) {
 	var body mapAnchorBody
 	h.choose(w, r, &body, func(id uuid.UUID, by string) (control.SettleResult, error) {
-		return h.settle.MapToAnchor(r.Context(), id, body.SCFID, body.SCFRelease, by)
+		return h.settle.MapToAnchor(r.Context(), id, body.SCFID, body.SCFRelease,
+			body.AnchorFit, body.AnchorFitNote, by)
 	})
 }
 
@@ -128,11 +133,23 @@ func (h *UnmappedHandler) NoFit(w http.ResponseWriter, r *http.Request) {
 func (h *UnmappedHandler) choose(w http.ResponseWriter, r *http.Request, body any,
 	apply func(uuid.UUID, string) (control.SettleResult, error),
 ) {
-	by, ok := decidingPerson(w, r)
-	if !ok {
+	if _, err := tenancy.TenantFromContext(r.Context()); err != nil {
+		httpresp.WriteError(w, http.StatusUnauthorized, "tenant context missing")
 		return
 	}
-	if cred, _ := authctx.CredentialFromContext(r.Context()); !authz.IsTenantApprover(cred) {
+	cred, ok := authctx.CredentialFromContext(r.Context())
+	if !ok {
+		httpresp.WriteError(w, http.StatusUnauthorized, "missing credential")
+		return
+	}
+	user, ok := credstore.CallerUserID(cred)
+	if !ok {
+		httpresp.WriteError(w, http.StatusForbidden,
+			"a person must map a control: sign in as a user, or use an API key issued to one; a machine credential cannot")
+		return
+	}
+	by := user.String()
+	if !authz.IsTenantApprover(cred) {
 		httpresp.WriteError(w, http.StatusForbidden, "mapping a control needs the admin, grc_engineer or approver role")
 		return
 	}
@@ -159,6 +176,8 @@ func pathControlID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 
 func writeSettleError(w http.ResponseWriter, r *http.Request, err error) {
 	msg := strings.TrimPrefix(strings.TrimPrefix(err.Error(), "controlimport: "), "control: ")
+	msg = strings.TrimPrefix(msg, "rebuild manifest: control bundle: ")
+	var malformed control.ErrBundleMalformed
 	switch {
 	case errors.Is(err, control.ErrControlNotFound):
 		httpresp.WriteError(w, http.StatusNotFound, "control not found")
@@ -167,10 +186,13 @@ func writeSettleError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, controlimport.ErrControlMapped),
 		errors.Is(err, control.ErrAlreadyMapped),
 		errors.Is(err, control.ErrAlreadySettled),
+		errors.Is(err, control.ErrSCFReleaseNotCurrent),
 		errors.Is(err, control.ErrNoStoredBundle):
 		httpresp.WriteError(w, http.StatusConflict, msg)
 	case errors.Is(err, control.ErrAnchorChoiceRequired),
+		errors.Is(err, control.ErrFitRequired),
 		errors.Is(err, control.ErrFitNoteRequired),
+		errors.As(err, &malformed),
 		errors.Is(err, control.ErrFitNoteTooLong),
 		errors.Is(err, control.ErrSCFAnchorUnknown),
 		errors.Is(err, control.ErrSCFReleaseUnknown),

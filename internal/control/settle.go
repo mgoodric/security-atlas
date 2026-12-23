@@ -17,7 +17,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// maxAnchorFitNote caps the note confirming that nothing fits, in characters.
+// maxAnchorFitNote caps an anchor fit note, in characters.
 const maxAnchorFitNote = 2000
 
 var (
@@ -29,8 +29,13 @@ var (
 	// ErrAnchorChoiceRequired: an SCF code and its release were not both
 	// given.
 	ErrAnchorChoiceRequired = errors.New("control: scf_id (an SCF code) and scf_release are both required")
+	// ErrFitRequired: a picked anchor came without saying how well it fits.
+	ErrFitRequired = errors.New("control: anchor_fit is required: exact, or partial with a note saying what the anchor misses")
 	// ErrFitNoteRequired: nothing-fits needs a note.
 	ErrFitNoteRequired = errors.New("control: a note saying why no SCF control fits is required")
+	// ErrSCFReleaseNotCurrent: the anchor was picked from a release that is
+	// not the current one, so it would earn no framework credit.
+	ErrSCFReleaseNotCurrent = errors.New("control: that SCF release is no longer current; reload and pick again")
 	// ErrFitNoteTooLong: the note exceeds maxAnchorFitNote.
 	ErrFitNoteTooLong = fmt.Errorf("control: the note exceeds %d characters", maxAnchorFitNote)
 	// ErrNoStoredBundle: the row was never uploaded as a bundle, so there is
@@ -48,18 +53,28 @@ type SettleResult struct {
 	SCFRelease   string    `json:"scf_release,omitempty"`
 }
 
-// MapToAnchor anchors an unanchored control on the SCF code scfID of release
-// scfRelease, as an exact fit. decidedBy is recorded as the revision's
-// uploader.
-func (s *Store) MapToAnchor(ctx context.Context, id uuid.UUID, scfID, scfRelease, decidedBy string) (SettleResult, error) {
+// MapToAnchor anchors an unanchored control on the SCF code scfID of the
+// current release scfRelease, with the fit a person stated: exact, or partial
+// with a note saying what the anchor misses. There is no default. decidedBy is
+// recorded as the revision's uploader.
+func (s *Store) MapToAnchor(ctx context.Context, id uuid.UUID, scfID, scfRelease, fit, note, decidedBy string) (SettleResult, error) {
 	scfID, scfRelease = strings.TrimSpace(scfID), strings.TrimSpace(scfRelease)
+	note = strings.TrimSpace(note)
 	if _, err := uuid.Parse(scfID); err == nil || scfID == "" || scfRelease == "" {
 		return SettleResult{}, ErrAnchorChoiceRequired
 	}
-	return s.settle(ctx, id, decidedBy,
-		func(string) error { return nil },
-		map[string]string{"scf_anchor_id": scfID, "scf_release": scfRelease},
-		[]string{"anchor_fit", "anchor_fit_note"})
+	set := map[string]string{"scf_anchor_id": scfID, "scf_release": scfRelease, "anchor_fit": fit}
+	drop := []string{"anchor_fit_note"}
+	switch {
+	case fit != AnchorFitExact && fit != AnchorFitPartial:
+		return SettleResult{}, ErrFitRequired
+	case len([]rune(note)) > maxAnchorFitNote:
+		return SettleResult{}, ErrFitNoteTooLong
+	case fit == AnchorFitPartial:
+		// The manifest validation requires the note.
+		set["anchor_fit_note"], drop = note, nil
+	}
+	return s.settle(ctx, id, decidedBy, func(string) error { return nil }, set, drop)
 }
 
 // ConfirmNoFit records that no SCF control fits a not-mapped-yet control:
@@ -120,6 +135,11 @@ func (s *Store) settle(ctx context.Context, id uuid.UUID, decidedBy string,
 		if err := allowed(fit); err != nil {
 			return err
 		}
+		if release := set["scf_release"]; release != "" {
+			if err := requireCurrentSCFRelease(ctx, tx, release); err != nil {
+				return err
+			}
+		}
 		raw, err := rewriteManifest([]byte(manifest), set, drop)
 		if err != nil {
 			return err
@@ -143,9 +163,49 @@ func (s *Store) settle(ctx context.Context, id uuid.UUID, decidedBy string,
 			AnchorFit: bundle.Manifest.AnchorFitOrDefault(),
 			SCFID:     bundle.Manifest.SCFAnchorID, SCFRelease: res.SCFRelease,
 		}
-		return nil
+		return insertAnchorChoiceAudit(ctx, tx, tenantID, decidedBy, bundle.Manifest.AnchorFitNote, out)
 	})
 	return out, err
+}
+
+// requireCurrentSCFRelease refuses a release other than the newest current one,
+// the release the suggestions are drawn from.
+func requireCurrentSCFRelease(ctx context.Context, tx pgx.Tx, release string) error {
+	var current string
+	err := tx.QueryRow(ctx, `
+		SELECT fv.version
+		FROM framework_versions fv
+		JOIN frameworks f ON f.id = fv.framework_id
+		WHERE f.slug = 'scf' AND f.tenant_id IS NULL AND fv.status = 'current'
+		ORDER BY fv.created_at DESC
+		LIMIT 1`).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrSCFReleaseNotCurrent
+	}
+	if err != nil {
+		return fmt.Errorf("control: read current SCF release: %w", err)
+	}
+	if current != release {
+		return ErrSCFReleaseNotCurrent
+	}
+	return nil
+}
+
+// insertAnchorChoiceAudit appends the choice to the audit log, in the choice's
+// own transaction.
+func insertAnchorChoiceAudit(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, actor, note string, r SettleResult) error {
+	action := "mapped"
+	if r.AnchorFit == AnchorFitNone {
+		action = "no_fit"
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO control_anchor_choice_audit_log
+		  (tenant_id, actor, action, old_control_id, new_control_id, anchor_fit, anchor_fit_note, scf_id, scf_release)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, ''))`,
+		tenantID, actor, action, r.SupersededID, r.ControlID, r.AnchorFit, note, r.SCFID, r.SCFRelease); err != nil {
+		return fmt.Errorf("control: write anchor choice audit row: %w", err)
+	}
+	return nil
 }
 
 // rewriteManifest returns the control.yaml with the keys of set assigned as

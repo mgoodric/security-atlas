@@ -31,10 +31,13 @@ export function mapControl(
   id: string,
   scfID: string,
   scfRelease: string,
+  answer: { fit: "exact" } | { fit: "partial"; note: string },
 ): Promise<SettleResult> {
   return bffPostJSON<SettleResult>(`${controlPath(id)}/anchor`, {
     scf_id: scfID,
     scf_release: scfRelease,
+    anchor_fit: answer.fit,
+    ...(answer.fit === "partial" ? { anchor_fit_note: answer.note } : {}),
   });
 }
 

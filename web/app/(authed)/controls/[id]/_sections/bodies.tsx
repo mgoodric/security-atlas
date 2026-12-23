@@ -366,7 +366,29 @@ export function VersionHistoryBody({
             </>
           )}
           {v.anchor_fit_note ? (
-            <span className="block pl-4">{v.anchor_fit_note}</span>
+            <span className="block pl-4" data-testid="version-history-note">
+              {v.anchor_fit_note}
+              {v.note_by ? (
+                <>
+                  {" (note by "}
+                  <Person
+                    id={v.note_by}
+                    className="text-foreground"
+                    testId="version-history-note-by"
+                  />
+                  {v.note_at ? (
+                    <>
+                      {", "}
+                      <Timestamp
+                        value={v.note_at}
+                        className="text-muted-foreground"
+                      />
+                    </>
+                  ) : null}
+                  )
+                </>
+              ) : null}
+            </span>
           ) : null}
         </li>
       ))}

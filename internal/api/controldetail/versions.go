@@ -14,10 +14,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"gopkg.in/yaml.v3"
 
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
@@ -36,6 +38,11 @@ type ControlVersion struct {
 	SCFRelease    *string    `json:"scf_release"`
 	UploadedBy    *string    `json:"uploaded_by"`
 	UploadedAt    *time.Time `json:"uploaded_at"`
+	// NoteBy and NoteAt say who wrote AnchorFitNote as it reads now, which an
+	// in-place edit or an earlier version may make someone other than
+	// UploadedBy. Null when there is no note or its author is not recorded.
+	NoteBy *string    `json:"note_by"`
+	NoteAt *time.Time `json:"note_at"`
 }
 
 // ControlVersionsResponse is the body of GET /v1/controls/{id}/versions.
@@ -107,7 +114,82 @@ func (s *Store) VersionsForControl(ctx context.Context, controlID uuid.UUID) ([]
 	if len(out) == 0 {
 		return nil, errControlNotFound
 	}
-	return out, nil
+	rows.Close()
+	return out, attributeNotes(ctx, tx, tenantID, out)
+}
+
+// noteRevision is one stored manifest of one version.
+type noteRevision struct {
+	controlID string
+	manifest  string
+	by        *string
+	at        *time.Time
+}
+
+// attributeNotes fills each version's NoteBy and NoteAt from the manifests:
+// the author of a note is whoever uploaded the first manifest, in the unbroken
+// run ending at that version, that reads the same.
+func attributeNotes(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, versions []ControlVersion) error {
+	ids := make([]string, len(versions))
+	for i, v := range versions {
+		ids[i] = v.ControlID
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT id, manifest, by, at
+		FROM (
+			SELECT control_id::text AS id, bundle_manifest_yaml AS manifest,
+			       bundle_uploaded_by AS by, bundle_uploaded_at AS at, replaced_at
+			FROM control_manifest_revisions
+			WHERE tenant_id = $1 AND control_id = ANY($2::uuid[])
+			UNION ALL
+			SELECT id::text, bundle_manifest_yaml, bundle_uploaded_by, bundle_uploaded_at, 'infinity'
+			FROM controls
+			WHERE tenant_id = $1 AND id = ANY($2::uuid[])
+		) m
+		ORDER BY replaced_at`, tenantID, ids)
+	if err != nil {
+		return fmt.Errorf("controldetail: read version manifests: %w", err)
+	}
+	defer rows.Close()
+	manifests := map[string][]noteRevision{}
+	for rows.Next() {
+		var m noteRevision
+		if err := rows.Scan(&m.controlID, &m.manifest, &m.by, &m.at); err != nil {
+			return fmt.Errorf("controldetail: scan version manifest: %w", err)
+		}
+		manifests[m.controlID] = append(manifests[m.controlID], m)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("controldetail: read version manifests: %w", err)
+	}
+	var note string
+	var by *string
+	var at *time.Time
+	// versions is newest first; walk it oldest first.
+	for i := len(versions) - 1; i >= 0; i-- {
+		for _, m := range manifests[versions[i].ControlID] {
+			if next := manifestNote(m.manifest); next != note {
+				note, by, at = next, m.by, m.at
+			}
+		}
+		// The row's note must be the one the manifests explain.
+		if v := versions[i].AnchorFitNote; v != nil && note != "" && strings.TrimSpace(*v) == note {
+			versions[i].NoteBy, versions[i].NoteAt = by, at
+		}
+	}
+	return nil
+}
+
+// manifestNote is the anchor_fit_note of a control.yaml, empty when it has
+// none or does not parse.
+func manifestNote(raw string) string {
+	var m struct {
+		Note string `yaml:"anchor_fit_note"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &m); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(m.Note)
 }
 
 // Versions handles GET /v1/controls/{id}/versions.
