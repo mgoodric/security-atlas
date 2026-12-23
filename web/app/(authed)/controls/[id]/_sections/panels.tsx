@@ -156,14 +156,14 @@ export function OverviewPanel({
         <Card data-testid="coverage-section">
           <CardHeader className="border-b">
             <CardTitle>Frameworks and requirements</CardTitle>
-            <CardDescription>
-              Routed through{" "}
-              <span className="font-mono">
-                {anchor ? anchor.scf_id : "no anchor"}
-              </span>{" "}
-              · weighted by STRM strength × 30-day effectiveness, intersected
-              with FrameworkScope
-            </CardDescription>
+            {anchor ? (
+              <CardDescription>
+                Routed through{" "}
+                <span className="font-mono">{anchor.scf_id}</span> · weighted by
+                STRM strength × 30-day effectiveness, intersected with
+                FrameworkScope
+              </CardDescription>
+            ) : null}
           </CardHeader>
           <CardContent className="space-y-3">
             {excepted ? (
@@ -180,6 +180,7 @@ export function OverviewPanel({
               </div>
             ) : null}
             <CoverageTable
+              anchored={anchor !== null}
               requirements={requirements}
               outOfScopeFvIds={outOfScopeFvIds}
             />

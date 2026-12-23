@@ -65,16 +65,31 @@ import {
 import { bandStyle, classifyBand } from "@/components/control/confidence-band";
 
 export function CoverageTable({
+  anchored,
   requirements,
   outOfScopeFvIds,
 }: {
+  // False when the control has no SCF anchor (#3217).
+  anchored: boolean;
   requirements: CoverageRequirement[];
   outOfScopeFvIds: ReadonlySet<string>;
 }) {
+  if (!anchored) {
+    return (
+      <p
+        className="text-sm text-muted-foreground"
+        data-testid="coverage-unanchored"
+      >
+        This control is not mapped to an SCF anchor, so it earns no framework
+        credit until it is mapped.
+      </p>
+    );
+  }
+
   if (requirements.length === 0) {
     return (
       <p className="text-sm text-muted-foreground" data-testid="coverage-empty">
-        This control has no mapped framework requirements. It is anchored but
+        This control has no mapped framework requirements. It is anchored, but
         the SCF anchor has no STRM edges to framework requirements yet.
       </p>
     );
