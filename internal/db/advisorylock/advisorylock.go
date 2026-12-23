@@ -107,6 +107,11 @@ const (
 	// no replica acts on a freshness read older than another's writes
 	// (#3306). Key: hashtext(tenant uuid text).
 	StalenessRollup Namespace = 19
+	// ControlEvaluationFailure serialises recording one control's failed
+	// evaluation against the success that clears it, so a slow failure never
+	// reads "no newer run" while that run commits (#3263, eval.lockFailure).
+	// Key: hashtext(tenant uuid || '|' || control uuid).
+	ControlEvaluationFailure Namespace = 21
 )
 
 // Keys within IntegrationTestSeed. Distinct values; never reuse one.
@@ -147,6 +152,7 @@ func All() []Entry {
 		{PersonnelOverdue, "personnel_overdue"},
 		{UserEmail, "user_email"},
 		{StalenessRollup, "staleness_rollup"},
+		{ControlEvaluationFailure, "control_evaluation_failure"},
 	}
 }
 

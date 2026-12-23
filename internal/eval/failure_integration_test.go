@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/control"
+	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
 	"github.com/mgoodric/security-atlas/internal/dbtest"
 	"github.com/mgoodric/security-atlas/internal/eval"
 )
@@ -236,9 +238,48 @@ func TestEvaluationFailure_JSONPath(t *testing.T) {
 	}
 }
 
-// A run that fails after a newer evaluation landed records nothing: the
-// control's latest run did complete.
+// A run that fails records nothing when a newer evaluation landed while it
+// ran, and records when the last one is from just before it. The failing run
+// takes its full time limit, so the two dates tell the run's duration apart
+// from "now".
 func TestEvaluationFailure_SlowFailureDoesNotOverwriteNewerSuccess(t *testing.T) {
+	for name, c := range map[string]struct {
+		success string
+		want    bool
+	}{
+		"success inside the failed run": {"interval '2 seconds'", false},
+		"success just before it":        {"- interval '1 second'", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			admin := dbtest.NewMigratePool(t)
+			app := dbtest.NewAppPool(t)
+			tenant := freshTenant(t, admin)
+			ctx := ctxFor(t, tenant)
+			eng := newEngine(app)
+			ctrl := seedControl(t, admin, tenant, "automated", "monthly", queryJSON("rego", failurePassRego))
+			seedEvidence(t, admin, tenant, ctrl, "pass", time.Now().UTC().Add(-time.Hour))
+			if _, err := eng.EvaluateControl(ctx, ctrl, eval.TriggerManual, eval.FarFuture); err != nil {
+				t.Fatalf("first evaluation: %v", err)
+			}
+			setQueries(t, admin, ctrl, queryJSON("rego", eval.RunawayRegoForTest))
+			// Dated from here, the start of the run below.
+			if _, err := admin.Exec(context.Background(),
+				`UPDATE control_evaluations SET evaluated_at = clock_timestamp() + `+c.success+` WHERE control_id = $1`, ctrl); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := eng.EvaluateControl(ctx, ctrl, eval.TriggerManual, eval.FarFuture); !errors.Is(err, eval.ErrTimeout) {
+				t.Fatalf("err = %v; want a timeout", err)
+			}
+			if got := failureOf(ctx, t, eng, ctrl) != nil; got != c.want {
+				t.Fatalf("failure recorded = %v; want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// The two writers of a failure row take one lock per control, so a failure
+// cannot miss a success that is committing: it waits, then looks.
+func TestEvaluationFailure_WritersShareALock(t *testing.T) {
 	admin := dbtest.NewMigratePool(t)
 	app := dbtest.NewAppPool(t)
 	tenant := freshTenant(t, admin)
@@ -246,17 +287,55 @@ func TestEvaluationFailure_SlowFailureDoesNotOverwriteNewerSuccess(t *testing.T)
 	eng := newEngine(app)
 	ctrl := seedControl(t, admin, tenant, "automated", "monthly", queryJSON("jsonpath", "$.ok"))
 	seedEvidenceWithPayload(t, admin, tenant, ctrl, "pass", time.Now().UTC().Add(-time.Hour), `{"ok":true}`)
-	if _, err := eng.EvaluateControl(ctx, ctrl, eval.TriggerManual, eval.FarFuture); err != nil {
-		t.Fatalf("first evaluation: %v", err)
+
+	// run evaluates while tx holds the control's lock, waits until the run is
+	// queued on it, calls before, and commits.
+	run := func(before func(pgx.Tx)) error {
+		bg := context.Background()
+		tx, err := admin.Begin(bg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(bg) }()
+		if err := advisorylock.LockText(bg, tx, advisorylock.ControlEvaluationFailure, tenant+"|"+ctrl.String()); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := eng.EvaluateControl(ctx, ctrl, eval.TriggerManual, eval.FarFuture)
+			done <- err
+		}()
+		for start, waiting := time.Now(), 0; waiting == 0; time.Sleep(10 * time.Millisecond) {
+			if err := admin.QueryRow(bg, `SELECT count(*) FROM pg_locks
+				WHERE locktype = 'advisory' AND classid = $1 AND NOT granted`,
+				int32(advisorylock.ControlEvaluationFailure)).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			if time.Since(start) > 3*time.Second {
+				t.Fatal("the evaluation never waited for the lock")
+			}
+		}
+		before(tx)
+		if err := tx.Commit(bg); err != nil {
+			t.Fatal(err)
+		}
+		return <-done
 	}
-	// Stand in for a success that started after the run below did.
-	if _, err := admin.Exec(context.Background(),
-		`UPDATE control_evaluations SET evaluated_at = now() + interval '1 minute' WHERE control_id = $1`, ctrl); err != nil {
-		t.Fatal(err)
+
+	// The success path.
+	if err := run(func(pgx.Tx) {}); err != nil {
+		t.Fatalf("evaluate: %v", err)
 	}
+	// The failure path: the newer success commits while the failure waits.
 	setQueries(t, admin, ctrl, queryJSON("jsonpath", "$.["))
-	if _, err := eng.EvaluateControl(ctx, ctrl, eval.TriggerManual, eval.FarFuture); err == nil {
-		t.Fatal("want the evaluation to fail")
+	err := run(func(tx pgx.Tx) {
+		if _, err := tx.Exec(context.Background(),
+			`UPDATE control_evaluations SET evaluated_at = now() + interval '1 minute' WHERE control_id = $1`, ctrl); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !errors.Is(err, eval.ErrJSONPathQuery) {
+		t.Fatalf("err = %v; want a jsonpath failure", err)
 	}
 	if f := failureOf(ctx, t, eng, ctrl); f != nil {
 		t.Fatalf("recorded over a newer success: %+v", f)

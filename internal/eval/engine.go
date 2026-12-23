@@ -261,6 +261,9 @@ func (e *Engine) evaluate(ctx context.Context, controlID uuid.UUID, trigger, act
 			return nil
 		}
 		// #3263: this live run completed, so the control no longer fails.
+		if err := lockFailure(ctx, tx, tenantID, controlID); err != nil {
+			return err
+		}
 		if err := q.ClearControlEvaluationFailure(ctx, dbx.ClearControlEvaluationFailureParams{
 			TenantID:  pgUUID(tenantID),
 			ControlID: pgUUID(controlID),

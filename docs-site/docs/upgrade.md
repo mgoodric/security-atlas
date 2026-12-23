@@ -332,6 +332,12 @@ listed under **Evaluation failed** in needs-attention. The server log line that
 shows it contains `undefined function graph.reachable_paths`. Rewrite the
 module without it and upload the new bundle version.
 
+### Drift after upgrading to failed-evaluation marking
+
+Drift snapshots no longer count a control as passing once its evidence has
+expired. The first snapshot after the upgrade can therefore show such controls
+as flipped out. Earlier snapshots are not changed.
+
 ---
 
 ## 5. Roll back

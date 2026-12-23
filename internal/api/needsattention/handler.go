@@ -576,7 +576,7 @@ var dueActions = map[string]string{
 	"action_plan": "Update plan",
 }
 
-// DueItems turns calendar rows into band-3 and band-4 items. A row is
+// DueItems turns calendar rows into overdue and due-soon items. A row is
 // overdue exactly when the calendar marks it overdue; it is due soon when
 // the calendar marks it due soon and it falls within DueSoonDays (a policy
 // review's own due-soon window is longer). An exception's calendar status
@@ -855,7 +855,7 @@ func ControlItems(rows []dbx.ListActiveControlsWithStateRow, created, inconclusi
 }
 
 // MissingSourceItems lists the published synced policies whose source
-// page a sync run found absent as band-3 items (#2853), owned by the
+// page a sync run found absent as source-missing items (#2853), owned by the
 // policy's owner role and dated from when the page was first found
 // missing.
 func MissingSourceItems(rows []dbx.ListMissingSyncedPoliciesRow) []Item {
@@ -876,7 +876,7 @@ func MissingSourceItems(rows []dbx.ListMissingSyncedPoliciesRow) []Item {
 }
 
 // UnreadableSourceItems lists the published synced policies whose source
-// page the latest sync run carried as unreadable as band-4 items (#3000),
+// page the latest sync run carried as unreadable as source-unreadable items (#3000),
 // owned by the policy's owner role and dated from when a run first
 // carried the page unreadable.
 func UnreadableSourceItems(rows []dbx.ListUnreadableSyncedPoliciesRow) []Item {
@@ -896,7 +896,7 @@ func UnreadableSourceItems(rows []dbx.ListUnreadableSyncedPoliciesRow) []Item {
 	return out
 }
 
-// UnownedRisks lists the open risks with no owner user as band-5 items.
+// UnownedRisks lists the open risks with no owner user as ownership-gap items.
 func UnownedRisks(rows []dbx.Risk) []Item {
 	var out []Item
 	for _, r := range rows {

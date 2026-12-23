@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 )
 
@@ -68,6 +69,13 @@ func failureReason(err error) string {
 	return FailureInternal
 }
 
+// lockFailure serialises, until tx ends, the two writers of one control's
+// failure row. Both take it before writing: the recorder's check for a newer
+// run then sees any run whose clear went first.
+func lockFailure(ctx context.Context, tx pgx.Tx, tenantID, controlID uuid.UUID) error {
+	return advisorylock.LockText(ctx, tx, advisorylock.ControlEvaluationFailure, tenantID.String()+"|"+controlID.String())
+}
+
 // recordFailure marks the control as failing to evaluate. It records nothing
 // for a control that does not exist, for a caller that gave up, or for a
 // replay of a past instant, which says nothing about the control now, or for a
@@ -78,7 +86,10 @@ func (e *Engine) recordFailure(ctx context.Context, controlID uuid.UUID, trigger
 	}
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordFailureTimeout)
 	defer cancel()
-	err := e.store.inTx(wctx, func(ctx context.Context, q *dbx.Queries, _ pgx.Tx, tenantID uuid.UUID) error {
+	err := e.store.inTx(wctx, func(ctx context.Context, q *dbx.Queries, tx pgx.Tx, tenantID uuid.UUID) error {
+		if err := lockFailure(ctx, tx, tenantID, controlID); err != nil {
+			return err
+		}
 		return q.RecordControlEvaluationFailure(ctx, dbx.RecordControlEvaluationFailureParams{
 			TenantID:  pgUUID(tenantID),
 			ControlID: pgUUID(controlID),
