@@ -5,6 +5,7 @@
 
 import { APIError } from "./base";
 import { upstreamErrorMessage } from "./_shared";
+import { fetchDownload } from "./download";
 
 // ----- Slice 102: /audits list view (browser-side BFF call) -----
 //
@@ -142,15 +143,7 @@ export async function fetchPeriodControlState(
  *  APIError on a non-2xx so the caller can tell the bridge being absent
  *  (the platform route is not mounted) from a real refusal. */
 export async function fetchOscalBundle(id: string): Promise<Blob> {
-  const res = await fetch(`${periodPath(id)}/oscal-export`);
-  if (!res.ok) return throwAPIError(res);
-  // With the session cookie gone the web proxy redirects to /login, which
-  // fetch follows to a 200 HTML page. That is not a bundle.
-  const type = res.headers.get("Content-Type") ?? "";
-  if (res.redirected || !type.includes("application/json")) {
-    throw new APIError(401, "signed out");
-  }
-  return await res.blob();
+  return fetchDownload(`${periodPath(id)}/oscal-export`, "application/json");
 }
 
 // ----- #2118: the period's auditors (admin only) -----
