@@ -4,13 +4,19 @@
 package pdfrendertest
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
+	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/pdfrender"
 )
 
@@ -18,13 +24,15 @@ import (
 // cancellation can end the render in time.
 const wait = 30 * time.Second
 
-// AssertCancelStopsRender sends req, cancels it while the render is in
-// progress, and fails t unless the render drops its browser and gives its slot
-// back. The browser is a CHROME_DEBUG_URL that reads and never answers.
+// AssertCancelStopsRender serves h, sends it req, cancels the request while the
+// render is in progress, and fails t unless the render drops its browser and
+// gives its slot back, and the handler answers 499 without logging an error.
+// The browser is a CHROME_DEBUG_URL that reads and never answers. req's scheme
+// and host are replaced by those of the server it starts.
 //
-// It sets CHROME_DEBUG_URL and the default limiter, which are process-wide:
-// do not call it from a parallel test.
-func AssertCancelStopsRender(t *testing.T, req *http.Request) {
+// It sets CHROME_DEBUG_URL, the default limiter and the default logger, which
+// are process-wide: do not call it from a parallel test.
+func AssertCancelStopsRender(t *testing.T, h http.Handler, req *http.Request) {
 	t.Helper()
 
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -58,11 +66,22 @@ func AssertCancelStopsRender(t *testing.T, req *http.Request) {
 	lim := pdfrender.New(1, 10*wait, wait)
 	t.Cleanup(pdfrender.SetDefaultForTest(lim))
 
+	errorLog := captureErrors(t)
+	answered := make(chan int, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := &statusRecorder{ResponseWriter: w}
+		h.ServeHTTP(rec, r)
+		answered <- rec.status
+	}))
+	t.Cleanup(srv.Close)
+
 	ctx, cancel := context.WithCancel(req.Context())
 	defer cancel()
+	req = req.Clone(ctx)
+	req.URL.Scheme, req.URL.Host, req.Host = "http", srv.Listener.Addr().String(), ""
 	done := make(chan error, 1)
 	go func() {
-		resp, err := http.DefaultClient.Do(req.WithContext(ctx))
+		resp, err := http.DefaultClient.Do(req)
 		if err == nil {
 			_ = resp.Body.Close()
 			err = errors.New(resp.Status)
@@ -88,4 +107,58 @@ func AssertCancelStopsRender(t *testing.T, req *http.Request) {
 	}); err != nil {
 		t.Fatalf("the request was cancelled and the render kept its slot: %v", err)
 	}
+	select {
+	case status := <-answered:
+		if status != httperr.StatusClientClosedRequest {
+			t.Errorf("a cancelled request answered %d, want %d", status, httperr.StatusClientClosedRequest)
+		}
+	case <-time.After(wait):
+		t.Fatal("the handler never returned")
+	}
+	if logged := errorLog(); logged != "" {
+		t.Errorf("a cancelled request logged an error:\n%s", logged)
+	}
 }
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusRecorder) WriteHeader(code int) {
+	s.status = code
+	s.ResponseWriter.WriteHeader(code)
+}
+
+// captureErrors sends the default logger's ERROR records to a buffer until the
+// test ends, and returns a reader of it.
+func captureErrors(t *testing.T) func() string {
+	t.Helper()
+	var mu sync.Mutex
+	var buf bytes.Buffer
+	prev, out, flags := slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewTextHandler(
+		writerFunc(func(p []byte) (int, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return buf.Write(p)
+		}),
+		&slog.HandlerOptions{Level: slog.LevelError},
+	)))
+	t.Cleanup(func() {
+		slog.SetDefault(prev)
+		// SetDefault also points the log package at the new handler, and
+		// restoring the first default does not undo that.
+		log.SetOutput(out)
+		log.SetFlags(flags)
+	})
+	return func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return buf.String()
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

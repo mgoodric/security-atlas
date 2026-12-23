@@ -24,5 +24,5 @@ func TestExportPDF_CancelledRequestStopsRender(t *testing.T) {
 		t.Fatalf("new request: %v", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+env.bearer)
-	pdfrendertest.AssertCancelStopsRender(t, req)
+	pdfrendertest.AssertCancelStopsRender(t, env.server.Config.Handler, req)
 }

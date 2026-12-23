@@ -96,8 +96,9 @@ export function upstreamBody(status: number, text: string): string {
   return status >= 500 ? UPSTREAM_5XX_BODY : text;
 }
 
-// pdfBusyResponse answers a PDF export that opens in its own tab, where the
-// response body is the page the user reads. It returns null unless the
+// pdfBusyResponse answers a PDF export in plain text: for one that opens in
+// its own tab the response body is the page the user reads, and the
+// questionnaire page maps the status itself. It returns null unless the
 // platform's answer is a busy or timed-out render; the caller relays any
 // other answer as usual.
 export function pdfBusyResponse(upstream: Response): NextResponse | null {

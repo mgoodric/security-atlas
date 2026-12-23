@@ -395,6 +395,12 @@ or a negative `ATLAS_PDF_RENDER_TIMEOUT`. Where `0` is meaningful it is used:
 `ATLAS_PDF_RENDER_QUEUE_WAIT` at `0s` or less. A slot share above the number of
 slots counts as that number. An empty value is the same as unset.
 
+With the defaults an export can take up to 105 s (a 15 s queue wait and a
+90 s render) before atlas answers. Give a proxy in front of the web app a read
+timeout longer than that, and raise it if you raise either value. A shorter
+one ends the export with the proxy's own 504 page instead of the message
+telling the user to try again.
+
 ### Rate limits are per replica
 
 Every rate limit above, and the fixed local-login throttle (60 attempts

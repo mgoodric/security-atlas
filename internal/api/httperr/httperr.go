@@ -36,7 +36,9 @@
 package httperr
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -54,6 +56,23 @@ const genericInternalMessage = "internal error"
 // server-side. See package doc for invariants.
 func WriteInternal(w http.ResponseWriter, r *http.Request, op string, err error) {
 	WriteStatus(w, r, http.StatusInternalServerError, op, err)
+}
+
+// StatusClientClosedRequest is nginx's 499: the client left before the
+// answer. net/http has no name for it.
+const StatusClientClosedRequest = 499
+
+// ClientGone reports whether err is the request's own cancellation: the client
+// went away, which is not a server fault. If so it answers 499, for metrics
+// and traces only, and logs nothing. A context.Canceled while the request is
+// still live came from somewhere else, so it returns false and the caller
+// reports it as usual (#3281).
+func ClientGone(w http.ResponseWriter, r *http.Request, err error) bool {
+	if !errors.Is(err, context.Canceled) || !errors.Is(r.Context().Err(), context.Canceled) {
+		return false
+	}
+	w.WriteHeader(StatusClientClosedRequest)
+	return true
 }
 
 // WriteCodedStatus emits a generic 5xx response with a stable machine code.
