@@ -341,3 +341,90 @@ func TestEvaluationFailure_WritersShareALock(t *testing.T) {
 		t.Fatalf("recorded over a newer success: %+v", f)
 	}
 }
+
+// A control that ran past its time limit is not run again for each new record;
+// the sweep and Evaluate now still run it, and a success lets ingest back in.
+func TestEvaluationFailure_TimeoutIsNotRetriedOnIngest(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, admin)
+	ctx := ctxFor(t, tenant)
+	eng := newEngine(app)
+	ctrl := seedControl(t, admin, tenant, "automated", "monthly", queryJSON("rego", eval.RunawayRegoForTest))
+	seedEvidence(t, admin, tenant, ctrl, "pass", time.Now().UTC().Add(-time.Hour))
+
+	if _, err := eng.EvaluateOnIngest(ctx, ctrl); !errors.Is(err, eval.ErrTimeout) {
+		t.Fatalf("first ingest: err = %v; want a timeout", err)
+	}
+	first := failureOf(ctx, t, eng, ctrl)
+	if first == nil {
+		t.Fatal("no failure recorded")
+	}
+	start := time.Now()
+	if _, err := eng.EvaluateOnIngest(ctx, ctrl); !errors.Is(err, eval.ErrTimeout) {
+		t.Fatalf("second ingest: err = %v; want a timeout", err)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("second ingest ran the query again: %s", took)
+	}
+	if f := failureOf(ctx, t, eng, ctrl); f == nil || !f.FailedAt.Equal(first.FailedAt) {
+		t.Fatalf("a skip changed the recorded failure: %+v", f)
+	}
+
+	// Evaluate now and the sweep do run it: mended, both clear the failure.
+	setQueries(t, admin, ctrl, queryJSON("rego", failurePassRego))
+	if _, err := eng.EvaluateControl(ctx, ctrl, eval.TriggerScheduled, eval.FarFuture); err != nil {
+		t.Fatalf("scheduled: %v", err)
+	}
+	if n, err := eng.EvaluateOnIngest(ctx, ctrl); err != nil || n == 0 {
+		t.Fatalf("ingest after a success: n=%d err=%v", n, err)
+	}
+}
+
+// An explanation loads the window's rows, or the one older row that tells
+// stale from no evidence, never the history.
+func TestExplain_LoadsNoHistory(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, admin)
+	ctx := ctxFor(t, tenant)
+	eng := newEngine(app)
+	ctrl := seedControl(t, admin, tenant, "automated", "monthly", "[]")
+	now := time.Now().UTC()
+	old := now.Add(-200 * 24 * time.Hour)
+	for i := range 3 {
+		seedEvidence(t, admin, tenant, ctrl, "pass", old.Add(-time.Duration(i)*time.Hour))
+	}
+	rows := func() int {
+		n, err := eval.ExplainRowsForTest(ctx, eng, ctrl, now.Add(-90*24*time.Hour), time.Now().UTC().Add(time.Second))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	explain := func() eval.Explanation {
+		out, err := eng.Explain(ctx, ctrl, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	if got := explain(); rows() != 1 || got.Freshness != eval.FreshnessStale || got.LastStaleAt == nil ||
+		got.LastStaleAt.Sub(old).Abs() > time.Second {
+		t.Fatalf("old evidence only: rows=%d %+v", rows(), got)
+	}
+	// An older row ingested after the instant is not in the ledger then.
+	if _, err := admin.Exec(context.Background(),
+		`UPDATE evidence_records SET ingested_at = now() + interval '1 hour' WHERE control_id = $1`, ctrl); err != nil {
+		t.Fatal(err)
+	}
+	if got := explain(); rows() != 0 || got.Freshness != eval.FreshnessNoEvidence {
+		t.Fatalf("late-ingested rows only: rows=%d %+v", rows(), got)
+	}
+	// A record dated ahead is read, as the live run reads it.
+	seedEvidence(t, admin, tenant, ctrl, "pass", now.Add(time.Minute))
+	if got := explain(); rows() != 1 || got.Freshness != eval.FreshnessFresh || got.RecordTotal != 1 {
+		t.Fatalf("future-dated record: rows=%d %+v", rows(), got)
+	}
+}
