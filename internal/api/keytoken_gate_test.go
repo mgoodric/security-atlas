@@ -38,49 +38,18 @@ func TestRefuseKeyTokenMinting(t *testing.T) {
 	}
 }
 
-// Every /v1/admin write says whether a key-derived token may make it (true:
-// refused). A new route fails here until it is declared. Refuse one that
-// hands out a secret or changes who can sign in or what they may do.
-func TestKeyTokenGateDeclaresEveryAdminWrite(t *testing.T) {
-	declared := map[string]bool{
-		"DELETE /v1/admin/group-role-mappings/{id}":                       true,
-		"DELETE /v1/admin/llm-routing":                                    false,
-		"DELETE /v1/admin/scim-credentials/{id}":                          true,
-		"DELETE /v1/admin/sso":                                            true,
-		"DELETE /v1/admin/super-admins/{user_id}":                         true,
-		"PATCH /v1/admin/features/{key}":                                  false,
-		"PATCH /v1/admin/sso":                                             true,
-		"PATCH /v1/admin/users/{id}/roles":                                true,
-		"POST /v1/admin/authz-bundle/reload":                              false,
-		"POST /v1/admin/credentials":                                      true,
-		"POST /v1/admin/credentials/{id}/revoke":                          true,
-		"POST /v1/admin/credentials/{id}/rotate":                          true,
-		"POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged": false,
-		"POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve":      false,
-		"POST /v1/admin/crosswalk-edge-remap-proposals/{id}/keep-legacy":  false,
-		"POST /v1/admin/crosswalk-edge-remap-proposals/{id}/reject":       false,
-		"POST /v1/admin/crosswalk-edges/{id}/tier":                        false,
-		"POST /v1/admin/demo/seed":                                        false,
-		"POST /v1/admin/demo/teardown":                                    false,
-		"POST /v1/admin/framework-versions/migrations/{id}/decision":      false,
-		"POST /v1/admin/framework-versions/migrations:suggest":            false,
-		"POST /v1/admin/framework-versions/{id}/promote":                  false,
-		"POST /v1/admin/framework-versions/{id}/revert":                   false,
-		"POST /v1/admin/group-role-mappings":                              true,
-		"POST /v1/admin/install/reset-bootstrap":                          true,
-		"POST /v1/admin/policies/import":                                  false,
-		"POST /v1/admin/scim-credentials":                                 true,
-		"POST /v1/admin/sso/preflight":                                    true,
-		"POST /v1/admin/super-admins":                                     true,
-		"POST /v1/admin/tenants":                                          true,
-		"POST /v1/admin/users/assign":                                     true,
-		"POST /v1/admin/users/invites":                                    true,
-		"POST /v1/admin/users/invites/{id}/cancel":                        true,
-		"POST /v1/admin/users/invites/{id}/reissue":                       true,
-		"POST /v1/admin/users/revoke":                                     true,
-		"PUT /v1/admin/llm-routing":                                       false,
-		"PUT /v1/admin/users/invites/settings":                            true,
-		"PUT /v1/admin/users/{id}/module-access":                          true,
+// Every write route says whether a key-derived token may make it, in
+// testdata/keytoken_writes.golden. A new route fails here until it is added:
+// "refuse" if it hands out a secret or changes who can sign in, what they may
+// do or tenant policy (and then keytoken_gate.go must match it), else "allow".
+func TestKeyTokenGateDeclaresEveryWrite(t *testing.T) {
+	declared := map[string]bool{}
+	for _, line := range readGolden(t, "keytoken_writes.golden") {
+		verdict, route, _ := strings.Cut(line, " ")
+		if verdict != "allow" && verdict != "refuse" {
+			t.Fatalf("%q: want allow or refuse", line)
+		}
+		declared[strings.TrimSpace(route)] = verdict == "refuse"
 	}
 	t.Setenv("ATLAS_TEST_MODE", "1")
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
@@ -88,14 +57,13 @@ func TestKeyTokenGateDeclaresEveryAdminWrite(t *testing.T) {
 	seen := map[string]bool{}
 	for _, route := range walkRoutes(t, routeWalkServer(t)) {
 		method, path, _ := strings.Cut(route, " ")
-		if method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions ||
-			!strings.HasPrefix(path, "/v1/admin/") {
+		if method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions {
 			continue
 		}
 		seen[route] = true
 		refused, ok2 := declared[route]
 		if !ok2 {
-			t.Errorf("%s: declare whether a key-derived token may make this write", route)
+			t.Errorf("%s: declare it in testdata/keytoken_writes.golden", route)
 			continue
 		}
 		req := httptest.NewRequest(method, path, nil)

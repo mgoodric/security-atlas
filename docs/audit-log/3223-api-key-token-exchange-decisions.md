@@ -51,11 +51,13 @@ including approvals. Refusing AI-proposal confirmation is #3230, which can read
 the `atlas:api_key` claim.
 
 Added after review: the same refusal covers writes whose effect outlasts the
-key: `/v1/admin/users` (assign, revoke, roles, module access, invites),
-group role mappings, SSO settings, super-admins and tenants.
-`keytoken_gate_test.go` makes every `/v1/admin` write declare itself. Approvals
-and attestations stay allowed for now (dispatcher's call); #3230 covers
-confirming AI proposals.
+key or changes tenant policy: `/v1/admin/users` (assign, revoke, roles, module
+access, invites), group role mappings, SSO settings, super-admins, tenants,
+AI provider routing (it stores a cloud provider key), `PATCH /v1/tenants/{id}`
+(self-approval, gate mode) and audit-period auditor assignment.
+`testdata/keytoken_writes.golden` makes every write route declare itself.
+Approvals and attestations stay allowed for now (dispatcher's call); #3230
+covers confirming AI proposals.
 
 ## D7. Defaults
 

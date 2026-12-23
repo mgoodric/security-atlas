@@ -495,6 +495,10 @@ func TestAPIKeyExchange3223_TokenCannotOutgrowItsKey(t *testing.T) {
 		{http.MethodPatch, "/v1/admin/users/00000000-0000-0000-0000-000000000001/roles"},
 		{http.MethodPost, "/v1/admin/group-role-mappings"},
 		{http.MethodPatch, "/v1/admin/sso"},
+		{http.MethodPut, "/v1/admin/llm-routing"},
+		{http.MethodPatch, "/v1/tenants/00000000-0000-0000-0000-000000000001"},
+		{http.MethodPost, "/v1/audit-periods/00000000-0000-0000-0000-000000000001/auditors"},
+		{http.MethodDelete, "/v1/audit-periods/00000000-0000-0000-0000-000000000001/auditors/00000000-0000-0000-0000-000000000002"},
 		{http.MethodPost, "/v1/calendar/subscription"},
 		{http.MethodPost, "/oauth/device_authorization/approve"},
 	} {

@@ -61,8 +61,10 @@ exchange the key again.
   you stops working on tokens already issued.
 - It cannot create, rotate or revoke credentials, create a calendar feed
   URL, approve a device sign-in, or be exchanged again.
-- It cannot change who can sign in or what they may do: users, roles,
-  invites, group role mappings, SSO settings or tenants. Sign in for that.
+- It cannot change who can sign in, what they may do, or tenant policy:
+  users, roles, invites, audit-period auditors, group role mappings, SSO
+  settings, AI provider routing or tenant settings such as self-approval.
+  Sign in for that.
 - It never carries super-admin.
 
 ## 3. Revoke a key
