@@ -239,3 +239,28 @@ describe("GET /api/controls-list", () => {
     expect(body.families).toEqual(["IAC"]);
   });
 });
+
+// #3216 — the /controls "Control ID" lookup must reach the platform.
+describe("GET /api/controls-list?include=state&ref=", () => {
+  test("forwards ref to the platform", async () => {
+    process.env.ATLAS_HTTP_URL = "http://atlas:8080";
+    mockCookieGet.mockReturnValue({ value: "test-bearer-151" });
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ controls: [], count: 0, total: 0, families: [] }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+
+    const res = await GET(
+      makeReq(
+        "/api/controls-list?include=state&ref=ACME-01",
+      ) as unknown as Parameters<typeof GET>[0],
+    );
+    expect(res.status).toBe(200);
+    expect(String(fetchSpy.mock.calls[0][0])).toContain("ref=ACME-01");
+    vi.restoreAllMocks();
+  });
+});

@@ -77,6 +77,8 @@ import { statusPillClass } from "./lifecycle";
 import { pageTitle } from "@/lib/page-titles";
 import { Timestamp } from "@/components/ui/timestamp";
 import { Term } from "@/components/help/term";
+import { fetchTenantControlsList } from "@/lib/api/controls-list";
+import { ownControlLabel } from "@/lib/control-label";
 
 // #2150 — the header names the page's key term, so its definition is one
 // hover away.
@@ -178,6 +180,17 @@ function ExceptionsPageInner() {
   // the filter pill respond without a roundtrip.
   const visible = useMemo(() => applyFilters(rows, filters), [rows, filters]);
 
+  // #3216: a control with its own ID is named by it, not by UUID.
+  const controlsQ = useQuery({
+    queryKey: ["controls-list", "tenant"],
+    queryFn: fetchTenantControlsList,
+    staleTime: 30_000,
+  });
+  const tenantControls = useMemo(
+    () => new Map((controlsQ.data ?? []).map((c) => [c.id, c])),
+    [controlsQ.data],
+  );
+
   // Build the Control pill options from the rows that came back. We
   // intentionally derive these from the result set (not a global
   // anchor catalog) — that keeps the filter UX honest: "you can only
@@ -186,9 +199,12 @@ function ExceptionsPageInner() {
     const ids = uniqueControlIDs(rows);
     return [
       { value: ALL, label: "All controls" },
-      ...ids.map((id) => ({ value: id, label: id })),
+      ...ids.map((id) => ({
+        value: id,
+        label: ownControlLabel(tenantControls.get(id)) ?? id,
+      })),
     ];
-  }, [rows]);
+  }, [rows, tenantControls]);
 
   const pills: FilterPill[] = [
     {
@@ -238,7 +254,8 @@ function ExceptionsPageInner() {
           data-testid="exceptions-row-control-id"
           onClick={(e) => e.stopPropagation()}
         >
-          {row.control_id.slice(0, 8)}…
+          {tenantControls.get(row.control_id)?.org_control_id ||
+            `${row.control_id.slice(0, 8)}…`}
         </Link>
       ),
     },

@@ -361,7 +361,8 @@ func (h *Handler) pending(ctx context.Context, tenantID uuid.UUID, a approval.Ap
 	return items, tx.Commit(ctx)
 }
 
-// controlTitles names the controls the requested exceptions are on.
+// controlTitles names the controls the requested exceptions are on, with
+// the organisation's own control ID first when there is one (#3216).
 func controlTitles(ctx context.Context, tx dbx.DBTX, tenantID uuid.UUID, rows []dbx.Exception) (map[uuid.UUID]string, error) {
 	var ids []uuid.UUID
 	for _, e := range rows {
@@ -373,18 +374,21 @@ func controlTitles(ctx context.Context, tx dbx.DBTX, tenantID uuid.UUID, rows []
 	if len(ids) == 0 {
 		return titles, nil
 	}
-	rs, err := tx.Query(ctx, `SELECT id, title FROM controls WHERE tenant_id = $1 AND id = ANY($2)`, tenantID, ids)
+	rs, err := tx.Query(ctx, `SELECT id, title, control_own_id(external_refs) FROM controls WHERE tenant_id = $1 AND id = ANY($2)`, tenantID, ids)
 	if err != nil {
 		return nil, fmt.Errorf("control titles: %w", err)
 	}
 	defer rs.Close()
 	for rs.Next() {
 		var (
-			id    uuid.UUID
-			title string
+			id           uuid.UUID
+			title, ownID string
 		)
-		if err := rs.Scan(&id, &title); err != nil {
+		if err := rs.Scan(&id, &title, &ownID); err != nil {
 			return nil, fmt.Errorf("scan control title: %w", err)
+		}
+		if ownID != "" {
+			title = ownID + " — " + title
 		}
 		titles[id] = title
 	}

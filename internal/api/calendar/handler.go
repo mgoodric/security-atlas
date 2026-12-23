@@ -435,14 +435,18 @@ func calendarNameFor(c credstore.Credential) string {
 }
 
 // parseWindow extracts the AC-4 from/to query params and applies the
-// defaults. Both must be YYYY-MM-DD; missing values default to
-// `now` and `now + 90d`; the spread must be <= maxWindowDays.
+// defaults. Both must be YYYY-MM-DD; a missing `from` defaults to 00:00
+// UTC on now's date and a missing `to` to `now + 90d`; the spread must be
+// <= maxWindowDays. `from` is the start of the day because a calendar day
+// is stored as 00:00 UTC: from `now`, today's items would be left out
+// (#3326).
 func parseWindow(r *http.Request, now time.Time) (time.Time, time.Time, error) {
 	q := r.URL.Query()
 	fromStr := q.Get("from")
 	toStr := q.Get("to")
 
-	from := now
+	y, m, d := now.UTC().Date()
+	from := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 	if fromStr != "" {
 		t, err := time.Parse("2006-01-02", fromStr)
 		if err != nil {
