@@ -647,6 +647,29 @@ func (s *Store) TenantOf(id string) (string, bool) {
 	return r.cred.TenantID, true
 }
 
+// MemoryOnly reports whether id is a credential the store holds with no
+// api_keys row behind it: a bootstrap key, or any key on a store with no
+// Persister. For every other key the database is the record (#3245).
+func (s *Store) MemoryOnly(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.byID[id]
+	return ok && !r.persisted
+}
+
+// MarkRevokedInMemory drops id from the live keys after its revocation was
+// committed to api_keys by another path. No write-through.
+func (s *Store) MarkRevokedInMemory(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r, ok := s.byID[id]; ok {
+		r.state = stateRevoked
+	}
+}
+
+// RotationGrace is how long Rotate keeps a predecessor valid.
+func (s *Store) RotationGrace() time.Duration { return s.rotationGrace }
+
 // RevokePurpose revokes every live credential, in any tenant, marked with
 // purpose, except the one whose id is except (empty spares none). It
 // matches on the marker and the id only, never on a bearer. Returns the

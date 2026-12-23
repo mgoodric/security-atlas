@@ -169,6 +169,12 @@ func (s *Store) Issue(ctx context.Context, tenantID string, in IssueInput, by Ac
 // the same transaction (#2609): before is the predecessor, after is the
 // successor and the predecessor's retirement.
 func (s *Store) Rotate(ctx context.Context, tenantID string, predecessorID uuid.UUID, by Actor) (credstore.Credential, string, time.Time, error) {
+	return s.RotateWithGrace(ctx, tenantID, predecessorID, by, s.rotationGrace)
+}
+
+// RotateWithGrace is Rotate with the caller's grace window: the gRPC admin
+// service rotates with the credstore's, not this store's (#3245).
+func (s *Store) RotateWithGrace(ctx context.Context, tenantID string, predecessorID uuid.UUID, by Actor, grace time.Duration) (credstore.Credential, string, time.Time, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return credstore.Credential{}, "", time.Time{}, err
@@ -238,7 +244,7 @@ func (s *Store) Rotate(ctx context.Context, tenantID string, predecessorID uuid.
 		return credstore.Credential{}, "", time.Time{}, err
 	}
 
-	retiresAt := s.clock().Add(s.rotationGrace)
+	retiresAt := s.clock().Add(grace)
 	if err := q.SetAPIKeyRetiresAt(ctx, dbx.SetAPIKeyRetiresAtParams{
 		TenantID:  tIDU,
 		ID:        pred.ID,
@@ -351,6 +357,10 @@ func (s *Store) authenticate(ctx context.Context, token string, touch bool) (cre
 		return credstore.Credential{}, ErrUnknownKey
 	}
 	hash := s.hasher.Hash(token)
+	// Any caller, signed in or not, reaches this lookup: a slow database
+	// must not hold its request or its pool connection open (#3245).
+	ctx, cancel := context.WithTimeout(ctx, userGateTimeout)
+	defer cancel()
 	q := dbx.New(s.authPool)
 	row, err := q.GetAPIKeyByHash(ctx, hash)
 	if err != nil {
@@ -391,7 +401,7 @@ func (s *Store) authenticate(ctx context.Context, token string, touch bool) (cre
 	return credentialFromRow(row), nil
 }
 
-// userGateTimeout bounds the per-request owner-status lookup.
+// userGateTimeout bounds each per-request lookup made while authenticating.
 const userGateTimeout = 2 * time.Second
 
 // UserCanAuthenticate implements credstore.UserGate (#1915): the owner of a

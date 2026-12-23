@@ -5,6 +5,8 @@ package admin
 import (
 	"context"
 	"errors"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
@@ -16,14 +18,28 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/admincreds"
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
+	"github.com/mgoodric/security-atlas/internal/auth/apikeystore"
 	"github.com/mgoodric/security-atlas/internal/scope"
+	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
 // Service implements adminv1.AdminCredentialsServiceServer.
 type Service struct {
 	adminv1.UnimplementedAdminCredentialsServiceServer
 	store    *credstore.Store
+	keys     *apikeystore.Store
 	resetter BootstrapResetter
+}
+
+// keyStoreTimeout bounds each api_keys call an RPC makes.
+const keyStoreTimeout = 5 * time.Second
+
+// SetAPIKeyStore makes api_keys the record List, Rotate and Revoke read, so
+// they see keys issued, rotated or revoked through the HTTP admin API
+// without a restart (#3245). Memory-only keys stay with the credstore. Call
+// it before serving.
+func (s *Service) SetAPIKeyStore(keys *apikeystore.Store) {
+	s.keys = keys
 }
 
 // BootstrapResetter performs the first-login recovery reset for the
@@ -100,13 +116,28 @@ func (s *Service) Issue(ctx context.Context, req *adminv1.IssueRequest) (*adminv
 
 // Rotate issues a successor token and starts the predecessor's grace window.
 func (s *Service) Rotate(ctx context.Context, req *adminv1.RotateRequest) (*adminv1.RotateResponse, error) {
-	caller, err := s.requireOwnKey(ctx, req.GetId())
+	caller, err := requireKeyID(ctx, req.GetId())
 	if err != nil {
 		return nil, err
 	}
-	successor, bearer, predecessorExpiresAt, err := s.store.RotateAudited(ctx, caller, req.GetId())
+	var (
+		successor            credstore.Credential
+		bearer               string
+		predecessorExpiresAt time.Time
+	)
+	if s.inDatabase(req.GetId()) {
+		err = s.withKey(ctx, caller, req.GetId(), func(kctx context.Context, id uuid.UUID) (kerr error) {
+			successor, bearer, predecessorExpiresAt, kerr = s.keys.RotateWithGrace(
+				kctx, caller.TenantID, id, apikeystore.ActorOf(caller), s.store.RotationGrace())
+			return kerr
+		})
+	} else if err = s.requireOwnKey(caller, req.GetId()); err != nil {
+		return nil, err
+	} else {
+		successor, bearer, predecessorExpiresAt, err = s.store.RotateAudited(ctx, caller, req.GetId())
+	}
 	if err != nil {
-		if errors.Is(err, credstore.ErrUnknownKey) {
+		if unknownKey(err) {
 			return nil, status.Errorf(codes.NotFound, "unknown key id %q", req.GetId())
 		}
 		if errors.Is(err, credstore.ErrPersonalKeyNotRotatable) {
@@ -123,12 +154,24 @@ func (s *Service) Rotate(ctx context.Context, req *adminv1.RotateRequest) (*admi
 
 // Revoke invalidates the key immediately.
 func (s *Service) Revoke(ctx context.Context, req *adminv1.RevokeRequest) (*adminv1.RevokeResponse, error) {
-	caller, err := s.requireOwnKey(ctx, req.GetId())
+	caller, err := requireKeyID(ctx, req.GetId())
 	if err != nil {
 		return nil, err
 	}
-	if err := s.store.RevokeAudited(ctx, caller, req.GetId()); err != nil {
-		if errors.Is(err, credstore.ErrUnknownKey) {
+	if s.inDatabase(req.GetId()) {
+		err = s.withKey(ctx, caller, req.GetId(), func(kctx context.Context, id uuid.UUID) error {
+			return s.keys.Revoke(kctx, caller.TenantID, id, apikeystore.ActorOf(caller))
+		})
+		if err == nil {
+			s.store.MarkRevokedInMemory(req.GetId())
+		}
+	} else if err = s.requireOwnKey(caller, req.GetId()); err != nil {
+		return nil, err
+	} else {
+		err = s.store.RevokeAudited(ctx, caller, req.GetId())
+	}
+	if err != nil {
+		if unknownKey(err) {
 			return nil, status.Errorf(codes.NotFound, "unknown key id %q", req.GetId())
 		}
 		return nil, status.Errorf(codes.Internal, "revoke: %v", err)
@@ -146,7 +189,10 @@ func (s *Service) List(ctx context.Context, req *adminv1.ListRequest) (*adminv1.
 	if err != nil {
 		return nil, err
 	}
-	creds := s.store.List(tenant)
+	creds, err := s.listKeys(ctx, tenant)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list: %v", err)
+	}
 	handles := make([]*adminv1.ApiKeyHandle, 0, len(creds))
 	for _, c := range creds {
 		handles = append(handles, handleFromCred(c))
@@ -170,11 +216,8 @@ func RequireAdmin(ctx context.Context) (credstore.Credential, error) {
 	return caller, nil
 }
 
-// requireOwnKey gates Rotate and Revoke: an admin caller, acting on a key
-// in the caller's own tenant. A key in another tenant is NotFound, as on
-// the HTTP path, so a caller learns nothing about other tenants' ids. It
-// returns the caller, whom the audit row names.
-func (s *Service) requireOwnKey(ctx context.Context, id string) (credstore.Credential, error) {
+// requireKeyID gates Rotate and Revoke: an admin caller naming a key.
+func requireKeyID(ctx context.Context, id string) (credstore.Credential, error) {
 	caller, err := RequireAdmin(ctx)
 	if err != nil {
 		return credstore.Credential{}, err
@@ -182,10 +225,92 @@ func (s *Service) requireOwnKey(ctx context.Context, id string) (credstore.Crede
 	if id == "" {
 		return credstore.Credential{}, status.Error(codes.InvalidArgument, "id is required")
 	}
-	if tenant, ok := s.store.TenantOf(id); !ok || tenant != caller.TenantID {
-		return credstore.Credential{}, status.Errorf(codes.NotFound, "unknown key id %q", id)
-	}
 	return caller, nil
+}
+
+// requireOwnKey keeps a credstore Rotate or Revoke inside the caller's
+// tenant. A key in another tenant is NotFound, as on the HTTP path, so a
+// caller learns nothing about other tenants' ids.
+func (s *Service) requireOwnKey(caller credstore.Credential, id string) error {
+	if tenant, ok := s.store.TenantOf(id); !ok || tenant != caller.TenantID {
+		return status.Errorf(codes.NotFound, "unknown key id %q", id)
+	}
+	return nil
+}
+
+// inDatabase reports whether id is to be acted on in api_keys.
+func (s *Service) inDatabase(id string) bool {
+	return s.keys != nil && !s.store.MemoryOnly(id)
+}
+
+// withKey runs fn for the api_keys row id names, under the caller's tenant
+// context, which is what keeps it inside that tenant. An id or tenant that
+// cannot name a row is ErrUnknownKey.
+func (s *Service) withKey(ctx context.Context, caller credstore.Credential, id string, fn func(context.Context, uuid.UUID) error) error {
+	raw, ok := strings.CutPrefix(id, "key_")
+	if !ok {
+		return apikeystore.ErrUnknownKey
+	}
+	keyID, err := uuid.Parse(raw)
+	if err != nil {
+		return apikeystore.ErrUnknownKey
+	}
+	tctx, err := tenancy.WithTenant(ctx, caller.TenantID)
+	if err != nil {
+		return apikeystore.ErrUnknownKey
+	}
+	tctx, cancel := context.WithTimeout(tctx, keyStoreTimeout)
+	defer cancel()
+	return fn(tctx, keyID)
+}
+
+func unknownKey(err error) bool {
+	return errors.Is(err, credstore.ErrUnknownKey) || errors.Is(err, apikeystore.ErrUnknownKey)
+}
+
+// listKeys is the tenant's live keys: the api_keys rows, plus the memory-only
+// credstore keys that have none.
+func (s *Service) listKeys(ctx context.Context, tenant string) ([]credstore.Credential, error) {
+	mem := s.store.List(tenant)
+	if s.keys == nil {
+		return mem, nil
+	}
+	tctx, err := tenancy.WithTenant(ctx, tenant)
+	if err != nil {
+		return nil, err
+	}
+	tctx, cancel := context.WithTimeout(tctx, keyStoreTimeout)
+	defer cancel()
+	rows, err := s.keys.List(tctx, tenant)
+	if err != nil {
+		return nil, err
+	}
+	// The credstore's last-use time is in memory only, so it can be newer.
+	lastUsed := make(map[string]time.Time, len(mem))
+	for _, c := range mem {
+		lastUsed[c.ID] = c.LastUsedAt
+	}
+	now := time.Now().UTC()
+	out := make([]credstore.Credential, 0, len(rows)+len(mem))
+	for _, c := range rows {
+		// The row list drops only revoked keys.
+		if !c.RetiresAt.IsZero() && now.After(c.RetiresAt) {
+			continue
+		}
+		if exp := c.ExpiresAt(); !exp.IsZero() && now.After(exp) {
+			continue
+		}
+		if t := lastUsed[c.ID]; t.After(c.LastUsedAt) {
+			c.LastUsedAt = t
+		}
+		out = append(out, c)
+	}
+	for _, c := range mem {
+		if s.store.MemoryOnly(c.ID) {
+			out = append(out, c)
+		}
+	}
+	return out, nil
 }
 
 // requestTenant is the tenant an Issue or List acts in: the caller's own
