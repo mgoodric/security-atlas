@@ -47,7 +47,7 @@ func newCatalogRemapHeldBackCmd() *cobra.Command {
 			"the tenant is missing that change until a person uploads a bundle carrying it. " +
 			"Needs a tenant admin.",
 		Args:    cobra.NoArgs,
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			raw, err := getControlImport("/v1/admin/controls/held-back")
 			if err != nil {
@@ -123,7 +123,7 @@ func newCatalogRemapListCmd() *cobra.Command {
 			"--status rebound --class-not unchanged lists the controls the upgrade moved that " +
 			"may still want a look.",
 		Args:    cobra.NoArgs,
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			q := url.Values{}
 			if class != "" {
@@ -204,7 +204,7 @@ func newCatalogRemapApproveCmd() *cobra.Command {
 			"the successor; it is required for split and no_successor proposals, and otherwise " +
 			"defaults to the single proposed successor. The credential must belong to a person.",
 		Args:    cobra.ExactArgs(1),
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			body := map[string]any{}
 			if s := strings.TrimSpace(scfID); s != "" {
@@ -232,7 +232,7 @@ func newCatalogRemapCloseCmd(verb, short string) *cobra.Command {
 		Short:   short,
 		Long:    short + ". The credential must belong to a person.",
 		Args:    cobra.ExactArgs(1),
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			body := map[string]any{}
 			if reason != "" {
@@ -255,7 +255,7 @@ func newCatalogRemapApproveUnchangedCmd() *cobra.Command {
 			"title), re-anchoring each control as a new revision. Other classes, and proposals a " +
 			"person already rejected or kept legacy, are left alone. The credential must belong to a person.",
 		Args:    cobra.NoArgs,
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			raw, err := callPlatformAPI("POST", "/v1/controls/remap-proposals/approve-unchanged", []byte("{}"))
 			if err != nil {

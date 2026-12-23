@@ -52,7 +52,18 @@ func newCredentialsIssueCmd() *cobra.Command {
 		Use:   "issue",
 		Short: "issue a new API key (bearer returned once)",
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			return resolveCommon()
+			if !f.resetBootstrap {
+				return resolveCommon()
+			}
+			// A JWT resets over HTTP, so the saved sign-in can authorize it.
+			if err := resolveEndpointAndToken(); err != nil {
+				return err
+			}
+			target := f.httpEndpoint
+			if target == "" {
+				target = deriveHTTPEndpoint(common.endpoint)
+			}
+			return useSavedSignIn(target)
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ttl, err := parseDuration(f.ttl)
