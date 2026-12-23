@@ -345,18 +345,22 @@ export type Notification = {
 
 export const NOTIFICATIONS_PAGE_SIZE = 50;
 
-export async function listNotifications(offset = 0): Promise<{
+// cursor is the next_cursor of the page before; "" asks for the first page.
+export async function listNotifications(cursor = ""): Promise<{
   notifications: Notification[];
   unread_count: number;
+  next_cursor?: string;
 }> {
-  const res = (await bffFetch(
-    `/api/audit/notifications?limit=${NOTIFICATIONS_PAGE_SIZE}&offset=${offset}`,
-  )) as {
+  const q = new URLSearchParams({ limit: String(NOTIFICATIONS_PAGE_SIZE) });
+  if (cursor) q.set("cursor", cursor);
+  const res = (await bffFetch(`/api/audit/notifications?${q}`)) as {
     notifications: Notification[];
     unread_count: number;
+    next_cursor?: string;
   };
   return {
     notifications: res.notifications ?? [],
     unread_count: res.unread_count ?? 0,
+    next_cursor: res.next_cursor,
   };
 }

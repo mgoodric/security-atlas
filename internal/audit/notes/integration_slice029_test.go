@@ -323,7 +323,7 @@ func TestSlice029_NotificationDispatchedOnReply(t *testing.T) {
 		t.Fatalf("expected 1 dispatched notification, got %d", len(dispatched))
 	}
 
-	list, unread, err := notifStore.ListForRecipient(ctx, "auditor-A", 50, 0)
+	list, unread, err := notifStore.ListForRecipient(ctx, "auditor-A", 50, 0, nil)
 	if err != nil {
 		t.Fatalf("ListForRecipient: %v", err)
 	}
@@ -350,7 +350,7 @@ func TestSlice029_NotificationDispatchedOnReply(t *testing.T) {
 	}
 
 	// Verify unread count drops to zero.
-	_, unread, err = notifStore.ListForRecipient(ctx, "auditor-A", 50, 0)
+	_, unread, err = notifStore.ListForRecipient(ctx, "auditor-A", 50, 0, nil)
 	if err != nil {
 		t.Fatalf("ListForRecipient post-mark: %v", err)
 	}
