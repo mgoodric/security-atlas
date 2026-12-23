@@ -75,6 +75,9 @@ var routes2428 = []route2428{
 	{http.MethodPatch, "/v1/risks/" + id2428 + "/treatment", tenantApproverGate},
 	{http.MethodPatch, "/v1/risks/" + id2428 + "/acceptance/propose", tenantApproverGate},
 	{http.MethodPost, "/v1/framework-scopes", tenantApproverGate},
+	// #3219: add the organisation's own framework from a file.
+	{http.MethodPost, "/v1/frameworks/imports", tenantApproverGate},
+	{http.MethodPost, "/v1/frameworks/imports/preview", tenantApproverGate},
 	{http.MethodPatch, "/v1/framework-scopes/" + id2428, tenantApproverGate},
 	{http.MethodPatch, "/v1/framework-scopes/" + id2428 + "/submit", tenantApproverGate},
 	{http.MethodPatch, "/v1/framework-scopes/" + id2428 + "/activate", tenantApproverGate},

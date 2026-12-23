@@ -38,6 +38,7 @@ export const PAGE_TITLES = {
   "/vendors": "Vendors",
   "/personnel-security": "Personnel security",
   "/questionnaires": "Questionnaires",
+  "/catalog/frameworks": "Frameworks",
   "/catalog/scf": "SCF catalog",
   "/catalog/audited-under": "Audited under",
   "/controls/unmapped": "Controls not mapped yet",

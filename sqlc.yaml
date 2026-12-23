@@ -214,7 +214,8 @@ sql:
       - "migrations/sql/20261325000000_control_not_mapped_yet.sql"
       - "migrations/sql/20261336000000_local_password_resets.sql"
       - "migrations/sql/20261342000000_local_invite_ended.sql"
-      - "migrations/sql/20261344000000_session_versions.sql"
+      - "migrations/sql/20261344000000_tenant_framework_import.sql"
+      - "migrations/sql/20261345000000_session_versions.sql"
     queries: "internal/db/queries"
     gen:
       go:
