@@ -49,9 +49,10 @@ export default function ApprovalsPage() {
           Records waiting for your approval as an{" "}
           <Term id="approver">approver</Term>: requested exceptions, proposed
           risk acceptances, policies under review and framework scopes in
-          review. Each needs a{" "}
+          review. Each of those needs a{" "}
           <Term id="second-person-rule">second person</Term>, not the one who
-          asked. Open one to approve it.
+          asked. Admins also see changes an AI assistant has proposed. Open one
+          to decide it.
         </>
       }
       bodyClassName="space-y-6"
@@ -116,9 +117,19 @@ function ApprovalGroups({ data }: { data: ApprovalsResponse }) {
                   className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-sm hover:bg-foreground/5"
                   data-testid={`approvals-row-link-${item.id}`}
                 >
-                  <span className="font-medium text-foreground">
+                  <span className="font-medium break-words text-foreground">
                     {item.title}
                   </span>
+                  {item.type === "ai_proposal" ? (
+                    <>
+                      <Badge variant="outline" data-testid="approvals-row-ai">
+                        AI-assisted
+                      </Badge>
+                      <span className="text-xs text-muted-foreground">
+                        {item.ai_model_name} {item.ai_model_version}
+                      </span>
+                    </>
+                  ) : null}
                   {item.self_approval ? (
                     <Badge
                       variant="outline"

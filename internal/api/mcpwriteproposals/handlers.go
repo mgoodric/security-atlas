@@ -95,8 +95,11 @@ type proposalWire struct {
 	RejectReason   *string         `json:"reject_reason,omitempty"`
 	WithdrawnAt    *time.Time      `json:"withdrawn_at,omitempty"`
 	CreatedBy      string          `json:"created_by"`
-	CreatedAt      time.Time       `json:"created_at"`
-	UpdatedAt      time.Time       `json:"updated_at"`
+	// CreatedByPrincipal is who the assistant acted for (#3229); absent on
+	// rows filed before #3228.
+	CreatedByPrincipal *string   `json:"created_by_principal,omitempty"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
 }
 
 func proposalWireFrom(p writeproposals.Proposal) proposalWire {
@@ -118,7 +121,9 @@ func proposalWireFrom(p writeproposals.Proposal) proposalWire {
 		WithdrawnAt:    p.WithdrawnAt,
 		CreatedBy:      p.CreatedBy,
 		CreatedAt:      p.CreatedAt,
-		UpdatedAt:      p.UpdatedAt,
+
+		CreatedByPrincipal: p.CreatedByPrincipal,
+		UpdatedAt:          p.UpdatedAt,
 	}
 	if len(out.ToolInput) == 0 {
 		out.ToolInput = json.RawMessage("{}")
@@ -192,9 +197,12 @@ func (h *Handler) ListProposals(w http.ResponseWriter, r *http.Request) {
 	httpresp.WriteJSON(w, http.StatusOK, map[string]any{"proposals": out, "count": len(out)})
 }
 
-// GetProposal handles GET /v1/mcp/write-proposals/{id}.
+// GetProposal handles GET /v1/mcp/write-proposals/{id}. can_decide says
+// whether the caller may confirm or reject (#3229). review, the pending
+// proposal in plain words with the values it would replace, is for those
+// callers only: other roles may read a proposal but not the records it names.
 func (h *Handler) GetProposal(w http.ResponseWriter, r *http.Request) {
-	ctx, _, ok := h.tenantCredContext(r)
+	ctx, cred, ok := h.tenantCredContext(r)
 	if !ok {
 		httpresp.WriteError(w, http.StatusUnauthorized, "tenant context missing")
 		return
@@ -213,7 +221,17 @@ func (h *Handler) GetProposal(w http.ResponseWriter, r *http.Request) {
 		httperr.WriteInternal(w, r, "get proposal", err)
 		return
 	}
-	httpresp.WriteJSON(w, http.StatusOK, map[string]any{"proposal": proposalWireFrom(p)})
+	canDecide := authz.IsTenantAdmin(cred)
+	body := map[string]any{"proposal": proposalWireFrom(p), "can_decide": canDecide}
+	if canDecide && p.State == writeproposals.StateAIProposed {
+		review, err := h.store.Review(ctx, p)
+		if err != nil {
+			httperr.WriteInternal(w, r, "describe proposal", err)
+			return
+		}
+		body["review"] = review
+	}
+	httpresp.WriteJSON(w, http.StatusOK, body)
 }
 
 // ConfirmProposal handles POST /v1/mcp/write-proposals/{id}/confirm.
@@ -270,7 +288,7 @@ func (h *Handler) RejectProposal(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength > 0 {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 	}
-	rejected, err := h.store.Reject(ctx, id, req.Reason)
+	rejected, err := h.store.RejectAs(ctx, id, req.Reason, ownerOf(cred))
 	if err != nil {
 		h.writeTransitionErr(w, r, err)
 		return
@@ -347,7 +365,14 @@ func (h *Handler) writeTransitionErr(w http.ResponseWriter, r *http.Request, err
 	case errors.Is(err, writeproposals.ErrNotFound):
 		httpresp.WriteError(w, http.StatusNotFound, "proposal not found")
 	case errors.Is(err, writeproposals.ErrWrongState):
-		httpresp.WriteError(w, http.StatusConflict, "proposal not in ai_proposed state")
+		// #3229: the state it is in, so the second of two deciders is told
+		// what the first did. Other 409s here carry other codes.
+		body := transitionErrBody{Error: "proposal not in ai_proposed state", Code: CodeAlreadyDecided}
+		var ws *writeproposals.WrongStateError
+		if errors.As(err, &ws) {
+			body.State = ws.State
+		}
+		httpresp.WriteJSON(w, http.StatusConflict, body)
 	case errors.Is(err, writeproposals.ErrUnknownTool):
 		httpresp.WriteError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, writeproposals.ErrModuleOff):
@@ -386,7 +411,12 @@ type transitionErrBody struct {
 	Error  string `json:"error"`
 	Code   string `json:"code"`
 	Reason string `json:"reason,omitempty"`
+	State  string `json:"state,omitempty"`
 }
+
+// CodeAlreadyDecided is the code of a confirm, reject or withdraw of a
+// proposal that is no longer pending.
+const CodeAlreadyDecided = "already_decided"
 
 // applyErrStatus maps an applier refusal on confirm to a status and a
 // stable code. The evidence appliers return ingest's sentinels (#1751), so

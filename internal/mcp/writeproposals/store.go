@@ -184,6 +184,23 @@ func (o Owner) owns(p Proposal) bool {
 	return p.CreatedBy == o.CredentialID
 }
 
+// userUUID is the confirmer's users(id), uuid.Nil for a machine.
+func (c Confirmer) userUUID() uuid.UUID {
+	id, _ := uuid.Parse(c.UserID)
+	return id
+}
+
+// WrongStateError is the ErrWrongState of a proposal already decided or
+// withdrawn: State is what it is now.
+type WrongStateError struct{ State string }
+
+func (e *WrongStateError) Error() string { return ErrWrongState.Error() + ": " + e.State }
+
+// Unwrap lets errors.Is match ErrWrongState.
+func (e *WrongStateError) Unwrap() error { return ErrWrongState }
+
+func wrongState(state string) error { return &WrongStateError{State: state} }
+
 // Applier executes the canonical platform write that a confirmed proposal
 // implies. Implementations live alongside their respective domain stores;
 // the HTTP handler wires them up via Store.WithApplier.
@@ -509,7 +526,7 @@ func (s *Store) ConfirmAs(ctx context.Context, id uuid.UUID, approver string, by
 		}
 	}
 	var out Proposal
-	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, _ uuid.UUID) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantUUID uuid.UUID) error {
 		// Lock the row for update so concurrent confirms don't both
 		// claim the apply slot. The state machine + Applier idempotency
 		// guarantee final consistency, but locking eliminates the
@@ -528,7 +545,7 @@ func (s *Store) ConfirmAs(ctx context.Context, id uuid.UUID, approver string, by
 			return err
 		}
 		if current.State != StateAIProposed {
-			return ErrWrongState
+			return wrongState(current.State)
 		}
 		applier, ok := s.appliers[current.ToolName]
 		if !ok {
@@ -555,16 +572,25 @@ func (s *Store) ConfirmAs(ctx context.Context, id uuid.UUID, approver string, by
 			WHERE id = $1
 			RETURNING `+proposalColumns+`
 		`, id, approver, now, nullableSubject(subject))
-		return scanProposal(row, &out)
+		if err := scanProposal(row, &out); err != nil {
+			return err
+		}
+		return auditDecision(ctx, tx, tenantUUID, AuditActionApprove, by.userUUID(), by.Actor(), out)
 	})
 	return out, err
 }
 
-// Reject flips a proposal from ai_proposed to rejected. Terminal; the LLM
-// must file a fresh proposal to retry.
+// Reject is RejectAs with no person named.
 func (s *Store) Reject(ctx context.Context, id uuid.UUID, reason string) (Proposal, error) {
+	return s.RejectAs(ctx, id, reason, Owner{})
+}
+
+// RejectAs flips a proposal from ai_proposed to rejected and writes by's
+// me_audit_log row in the same transaction. Terminal; the LLM must file a
+// fresh proposal to retry.
+func (s *Store) RejectAs(ctx context.Context, id uuid.UUID, reason string, by Owner) (Proposal, error) {
 	var out Proposal
-	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, _ uuid.UUID) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantUUID uuid.UUID) error {
 		var current Proposal
 		row := tx.QueryRow(ctx, `
 			SELECT `+proposalColumns+`
@@ -579,7 +605,7 @@ func (s *Store) Reject(ctx context.Context, id uuid.UUID, reason string) (Propos
 			return err
 		}
 		if current.State != StateAIProposed {
-			return ErrWrongState
+			return wrongState(current.State)
 		}
 		now := time.Now().UTC()
 		row = tx.QueryRow(ctx, `
@@ -592,13 +618,20 @@ func (s *Store) Reject(ctx context.Context, id uuid.UUID, reason string) (Propos
 			WHERE id = $1
 			RETURNING `+proposalColumns+`
 		`, id, now, nullableString(reason))
-		return scanProposal(row, &out)
+		if err := scanProposal(row, &out); err != nil {
+			return err
+		}
+		return auditDecision(ctx, tx, tenantUUID, AuditActionReject, by.UserID, by.Principal, out)
 	})
 	return out, err
 }
 
-// AuditActionWithdraw is the me_audit_log action of a withdrawal.
-const AuditActionWithdraw = "mcp_proposal_withdraw"
+// The me_audit_log actions a proposal's end writes.
+const (
+	AuditActionWithdraw = "mcp_proposal_withdraw"
+	AuditActionApprove  = "mcp_proposal_approve"
+	AuditActionReject   = "mcp_proposal_reject"
+)
 
 // Withdraw flips the caller's own pending proposal to withdrawn and writes
 // the me_audit_log row in the same transaction. ErrNotOwner for someone
@@ -623,7 +656,7 @@ func (s *Store) Withdraw(ctx context.Context, id uuid.UUID, by Owner) (Proposal,
 			return ErrNotOwner
 		}
 		if current.State != StateAIProposed {
-			return ErrWrongState
+			return wrongState(current.State)
 		}
 		row = tx.QueryRow(ctx, `
 			UPDATE mcp_write_proposals
@@ -634,33 +667,43 @@ func (s *Store) Withdraw(ctx context.Context, id uuid.UUID, by Owner) (Proposal,
 		if err := scanProposal(row, &out); err != nil {
 			return err
 		}
-		return auditWithdraw(ctx, tx, tenantUUID, by, out)
+		return auditDecision(ctx, tx, tenantUUID, AuditActionWithdraw, by.UserID, by.Principal, out)
 	})
 	return out, err
 }
 
-func auditWithdraw(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, by Owner, p Proposal) error {
-	blob := func(state string) ([]byte, error) {
-		return json.Marshal(map[string]any{"proposal_id": p.ID, "tool_name": p.ToolName, "state": state})
+// auditDecision writes the me_audit_log row of a proposal leaving
+// ai_proposed. p is the row as it now is; userID is uuid.Nil for a machine.
+func auditDecision(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, action string,
+	userID uuid.UUID, principal string, p Proposal) error {
+	blob := func(state string, subject *string) ([]byte, error) {
+		m := map[string]any{"proposal_id": p.ID, "tool_name": p.ToolName, "state": state}
+		if subject != nil {
+			m["applied_subject"] = *subject
+		}
+		return json.Marshal(m)
 	}
-	before, err := blob(StateAIProposed)
+	before, err := blob(StateAIProposed, nil)
 	if err != nil {
 		return fmt.Errorf("audit before: %w", err)
 	}
-	after, err := blob(StateWithdrawn)
+	after, err := blob(p.State, p.AppliedSubject)
 	if err != nil {
 		return fmt.Errorf("audit after: %w", err)
 	}
-	principal := by.Principal
+	var actor *string
+	if principal != "" {
+		actor = &principal
+	}
 	if err := dbx.New(tx).InsertMeAuditLog(ctx, dbx.InsertMeAuditLogParams{
 		TenantID:       pgtype.UUID{Bytes: tenantID, Valid: true},
-		UserID:         pgtype.UUID{Bytes: by.UserID, Valid: true},
-		Action:         AuditActionWithdraw,
+		UserID:         pgtype.UUID{Bytes: userID, Valid: true},
+		Action:         action,
 		Before:         before,
 		After:          after,
-		ActorPrincipal: &principal,
+		ActorPrincipal: actor,
 	}); err != nil {
-		return fmt.Errorf("audit withdraw: %w", err)
+		return fmt.Errorf("audit %s: %w", action, err)
 	}
 	return nil
 }

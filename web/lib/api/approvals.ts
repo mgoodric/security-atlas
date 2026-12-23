@@ -23,7 +23,8 @@ export type ApprovalType =
   | "exception"
   | "risk_acceptance"
   | "policy"
-  | "framework_scope";
+  | "framework_scope"
+  | "ai_proposal";
 
 /** The page's group order, with each group's heading. */
 export const APPROVAL_GROUPS: readonly { type: ApprovalType; label: string }[] =
@@ -32,6 +33,7 @@ export const APPROVAL_GROUPS: readonly { type: ApprovalType; label: string }[] =
     { type: "risk_acceptance", label: "Risk acceptances" },
     { type: "policy", label: "Policies" },
     { type: "framework_scope", label: "Framework scopes" },
+    { type: "ai_proposal", label: "AI proposals" },
   ];
 
 export type ApprovalItem = {
@@ -44,6 +46,9 @@ export type ApprovalItem = {
   self_approval: boolean;
   /** Set on a framework scope: its page is keyed by framework version. */
   framework_version_id?: string;
+  /** Set on an AI proposal (#3229). */
+  ai_model_name?: string;
+  ai_model_version?: string;
 };
 
 export type ApprovalsResponse = {
@@ -79,7 +84,8 @@ export function invalidateApprovals(qc: QueryClient): Promise<void> {
 /**
  * approvalHref is where a row's approval action lives: the exception and
  * the policy approve inline on their pages, a risk acceptance on its own
- * approve form, a framework scope on its framework version's page.
+ * approve form, a framework scope on its framework version's page, an AI
+ * proposal on its review page.
  */
 export function approvalHref(item: ApprovalItem): string {
   const id = encodeURIComponent(item.id);
@@ -94,6 +100,8 @@ export function approvalHref(item: ApprovalItem): string {
       return item.framework_version_id
         ? `/framework-scopes/${encodeURIComponent(item.framework_version_id)}`
         : "/framework-scopes";
+    case "ai_proposal":
+      return `/approvals/proposals/${id}`;
   }
 }
 

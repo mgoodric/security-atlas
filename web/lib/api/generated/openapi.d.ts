@@ -1489,7 +1489,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/approvals — what the caller can approve now (requested exceptions, proposed risk acceptances, policies under review and framework scopes in review), each under its approve handler's gate; counts per type (#2119) */
+        /** GET /v1/approvals — what the caller can approve now (requested exceptions, proposed risk acceptances, policies under review and framework scopes in review), each under its approve handler's gate, plus the pending AI write proposals a tenant admin may decide; counts per type (#2119, #3229) */
         get: operations["get-v1-approvals"];
         put?: never;
         post?: never;

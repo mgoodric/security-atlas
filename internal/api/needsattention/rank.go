@@ -166,6 +166,7 @@ const TypePolicyAck = "policy_ack"
 var ItemTypes = []string{
 	"control", "policy", "risk", "vendor", "action_plan", "exception",
 	TypePolicyAck, "risk_acceptance", "framework_scope",
+	"ai_proposal",
 }
 
 // CountTypes counts ranked items by type.
