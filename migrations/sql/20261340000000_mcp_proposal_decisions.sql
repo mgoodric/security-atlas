@@ -1,12 +1,12 @@
 -- #3229: approving and rejecting an MCP write proposal are recorded in
--- me_audit_log, as withdrawing one is. The list is the newest definition on
--- main plus those two actions.
+-- me_audit_log, as withdrawing one is. The list is 20261336000000's plus
+-- those two actions.
 
 ALTER TABLE me_audit_log
     DROP CONSTRAINT IF EXISTS me_audit_log_action_check;
 
 ALTER TABLE me_audit_log
-        ADD CONSTRAINT me_audit_log_action_check
+    ADD CONSTRAINT me_audit_log_action_check
     CHECK (action IN (
         'profile.update',
         'preferences.update',
@@ -62,6 +62,10 @@ ALTER TABLE me_audit_log
         'tenant_local_invites_update',
         'api_key_exchange',
         'mcp_proposal_withdraw',
+        'local_password_change',
+        'local_password_reset_issue',
+        'local_password_reset_accept',
+        'local_password_reset_operator',
         'mcp_proposal_approve',
         'mcp_proposal_reject'
     ));

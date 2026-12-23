@@ -1,4 +1,4 @@
--- Restores the list 20261332000000 defined.
+-- Restores the list 20261336000000 defined.
 -- Refuses to drop the decisions' audit rows.
 
 DO $$
@@ -13,7 +13,7 @@ ALTER TABLE me_audit_log
     DROP CONSTRAINT IF EXISTS me_audit_log_action_check;
 
 ALTER TABLE me_audit_log
-        ADD CONSTRAINT me_audit_log_action_check
+    ADD CONSTRAINT me_audit_log_action_check
     CHECK (action IN (
         'profile.update',
         'preferences.update',
@@ -68,5 +68,9 @@ ALTER TABLE me_audit_log
         'local_invite_accept',
         'tenant_local_invites_update',
         'api_key_exchange',
-        'mcp_proposal_withdraw'
+        'mcp_proposal_withdraw',
+        'local_password_change',
+        'local_password_reset_issue',
+        'local_password_reset_accept',
+        'local_password_reset_operator'
     ));
