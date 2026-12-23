@@ -637,6 +637,8 @@ type ActiveControl struct {
 	SCFID          string
 	LifecycleState string
 	BundleID       string
+	// OrgControlID is the organisation's own control ID (#3216), or "".
+	OrgControlID string
 }
 
 // List returns every active (non-superseded) control for the active tenant.
@@ -662,6 +664,7 @@ func (s *Store) List(ctx context.Context) ([]ActiveControl, error) {
 				SCFID:          scfCode,
 				LifecycleState: string(r.LifecycleState),
 				BundleID:       r.BundleID,
+				OrgControlID:   r.OrgControlID,
 			})
 		}
 		return nil
@@ -670,6 +673,21 @@ func (s *Store) List(ctx context.Context) ([]ActiveControl, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// HasOwnIDs reports whether any active control of the tenant has its own
+// control ID (#3216).
+func (s *Store) HasOwnIDs(ctx context.Context) (bool, error) {
+	var has bool
+	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+		var err error
+		has, err = q.TenantHasOwnControlID(ctx, pgUUID(tenantID))
+		if err != nil {
+			return fmt.Errorf("has own control ids: %w", err)
+		}
+		return nil
+	})
+	return has, err
 }
 
 // ListSortKey names one ordering of ListWithState (#2131). Each key maps

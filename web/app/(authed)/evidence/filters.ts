@@ -33,6 +33,7 @@ import type { AnchorWithState } from "@/lib/api/anchors";
 import type { ScopeCell } from "@/lib/api/controls-list";
 import type { EvidenceResultEnum } from "@/lib/api/evidence";
 import { enumLabel } from "@/lib/labels/enum-labels";
+import type { TenantControl } from "@/lib/api/controls-list";
 
 /**
  * The "all values" sentinel. Used as the default filter value on the
@@ -146,16 +147,31 @@ export function clearFilters(): EvidenceFilters {
  */
 export function buildControlOptions(
   anchors: AnchorWithState[],
+  controls: readonly TenantControl[] = [],
 ): { value: string; label: string }[] {
-  const sorted = anchors
-    .filter((a) => typeof a.control_id === "string" && a.control_id !== "")
-    .sort((a, b) => a.scf_id.localeCompare(b.scf_id));
+  // #3216: an option whose control has its own ID leads with it, and every
+  // control with an own ID is offered, anchored or not.
+  const own = new Map(
+    controls.filter((c) => c.org_control_id).map((c) => [c.id, c]),
+  );
+  const options = new Map<string, { id: string; label: string }>();
+  for (const a of anchors) {
+    if (typeof a.control_id !== "string" || a.control_id === "") continue;
+    options.set(a.control_id, {
+      id: a.scf_id,
+      label: `${a.scf_id} · ${a.name}`,
+    });
+  }
+  for (const c of own.values()) {
+    const ownID = c.org_control_id as string;
+    options.set(c.id, { id: ownID, label: `${ownID} · ${c.title}` });
+  }
   return [
     { value: NONE, label: "All controls" },
-    ...sorted.map((a) => ({
-      value: a.control_id as string,
-      label: `${a.scf_id} · ${a.name}`,
-    })),
+    // Sorted by the ID each label leads with.
+    ...[...options]
+      .sort(([, a], [, b]) => a.id.localeCompare(b.id))
+      .map(([value, o]) => ({ value, label: o.label })),
   ];
 }
 
