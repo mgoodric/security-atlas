@@ -870,7 +870,7 @@ while a backup is running.** atlas checks when it starts and then every
 `ATLAS_BACKUP_INTERVAL`, and backs up unless the same target already has a
 backup from the last three quarters of that interval; restore checks follow
 `ATLAS_BACKUP_VERIFY_INTERVAL` the same way. So a restart does not by itself
-make a new backup. The log says `backup succeeded` or `backup failed` when one
+make a new backup: the next one comes one interval after the last. The log says `backup succeeded` or `backup failed` when one
 ends. A backup that cannot lock the tables, because a schema change holds
 one, gives way to it and keeps trying for about 45 seconds before it fails. It
 gives way only if Postgres's `deadlock_timeout` is above 500 ms (the default is
@@ -886,6 +886,13 @@ advisory lock: one at a time backs up, rotates or runs the restore check.
 - A replica that stops partway releases the lock. Postgres may take about two
   minutes to notice a lost node. The next backup at that target marks the
   stopped run failed; an artifact it had published stays until rotation.
+- A replica that hangs without stopping (a dead network mount) keeps the lock.
+  A replica that has waited for it longer than any backup or restore check may
+  take (four times `ATLAS_BACKUP_MAX_DURATION`, plus five minutes) records a
+  failed run, raises the backup alert and goes on waiting. Restart the hung one.
+- In a shared `s3` bucket, give each install (each database) its own
+  `ATLAS_BACKUP_S3_PREFIX`: installs do not take turns with one another, and
+  each would rotate the other's backups.
 - atlas tells targets apart by a small `.atlas-backup-location` file or object
   in each. Do not copy it from one target to another.
 - Releases up to 2.1.0 do not take the lock. With more than one replica, turn
@@ -895,8 +902,13 @@ advisory lock: one at a time backs up, rotates or runs the restore check.
 
 With the `s3` target:
 
-- the identity needs to list, get, put and delete objects under the prefix
-  (`s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`);
+- the identity needs to get, put and delete objects under the prefix
+  (`s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`), and to list it
+  (`s3:ListBucket`) for rotation. Without listing, backups still run where the
+  store supports conditional writes (AWS does) and nothing is rotated. Where it
+  does not, and it also refuses a read of a missing object, **backups fail**:
+  grant `s3:ListBucket`, or create the object
+  `<prefix>/.atlas-backup-location` by hand, holding any unique id;
 - uploads are multipart, so the identity also needs `s3:AbortMultipartUpload`
   to clean up a failed one. Add a lifecycle rule that expires incomplete
   multipart uploads, for the case where the process dies mid-upload;

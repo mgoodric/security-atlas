@@ -24,9 +24,10 @@ A lock alone would still give one backup per replica per interval. A scheduled
 run is skipped when the same location has a success younger than three quarters
 of the interval. Not the whole interval: a run that started late, after waiting
 for the lock, would push the next one a full tick away. The cost is that a
-restart no longer makes a backup, and that replicas sharing a target can leave
-up to one and three quarter intervals between backups if the one that made the
-last backup goes away.
+restart no longer makes a backup. A run that is not due says when one interval
+will have passed since the last success, and the scheduler comes back then, so
+neither a restart nor another replica's backup stretches the gap past an
+interval (plus the time a run waits for the lock).
 
 This reads "one copy makes the backup" per target: replicas with their own
 targets still each make their own, or their volumes would hold nothing.
@@ -52,10 +53,29 @@ its location. Its artifact is not deleted: each backup holds its own run as
 It now holds the lock, so a hung one would block every backup. The limit is four
 times `ATLAS_BACKUP_MAX_DURATION`. The factor is a judgment, not a measurement.
 
+## D6: a holder that hangs is reported, not broken
+
+Not every run that holds the lock is bounded: `LocalTarget` makes plain file
+calls, which ignore the context and on a dead mount do not return, while the
+ping keeps the session alive. So a replica that has waited on one holder for
+four times `ATLAS_BACKUP_MAX_DURATION` plus five minutes records a failed run,
+raises the alert and keeps waiting. It does not take the lock away: the hung
+call could still finish and delete. The restore check stops waiting for a first
+sweep after the same time, so that a lone replica hung in its first backup still
+gets the report. Until the hung replica is restarted, no replica backs up,
+including those with healthy targets of their own.
+
+## D7: the S3 marker is created with a conditional put
+
+An identity without `s3:ListBucket` is refused, not told "missing", when it
+reads an absent object. `If-None-Match: *` needs only `s3:PutObject` and cannot
+replace a marker. A store that answers `NotImplemented` falls back to a listing
+under the prefix rotation uses. A store that silently ignores the header and also
+refuses the read would have its marker overwritten; that needs an identity that
+cannot read its own backups, which could not restore them either.
+
 ## Left alone
 
 - An ephemeral `atlas_restore_verify_*` database left by a killed replica is not
   dropped: advisory locks are per database, so it could belong to another
   install on the same cluster.
-- A replica waiting for the lock raises no alert of its own. Every run that holds
-  the lock is time-limited.

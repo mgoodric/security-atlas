@@ -18,6 +18,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 	"github.com/google/uuid"
 )
 
@@ -297,43 +298,92 @@ func (t *S3Target) Location(ctx context.Context) (string, error) {
 			return "", fmt.Errorf("backup: s3 read location marker: %w", rerr)
 		}
 		id = strings.TrimSpace(string(raw))
+	case accessDenied(err):
+		// What a missing key reads as to an identity that may not list the
+		// bucket.
+		return t.createMarker(ctx, key, err)
 	case !errors.As(err, &missing):
 		// Not isS3NotFound: replacing the marker on a doubtful error would
-		// orphan every backup recorded under the old one. A missing key is
-		// refused rather than reported missing to an identity that may not
-		// list the bucket, so only a listing that works and lacks it counts.
-		if !t.absent(ctx, key) {
-			return "", fmt.Errorf("backup: s3 read location marker: %w", err)
-		}
+		// orphan every backup recorded under the old one.
+		return "", fmt.Errorf("backup: s3 read location marker: %w", err)
 	}
 	if id == "" {
 		id = uuid.NewString()
-		body := []byte(id + "\n")
-		if _, err := t.client.PutObject(ctx, &s3.PutObjectInput{
-			Bucket:        aws.String(t.bucket),
-			Key:           aws.String(key),
-			Body:          bytes.NewReader(body),
-			ContentLength: aws.Int64(int64(len(body))),
-			ContentType:   aws.String("text/plain"),
-		}); err != nil {
+		if err := t.putMarker(ctx, key, id, nil); err != nil {
 			return "", fmt.Errorf("backup: s3 write location marker: %w", err)
 		}
 	}
-	return "s3://" + t.bucket + "/" + t.prefix + "#" + id, nil
+	return t.location(id), nil
+}
+
+func (t *S3Target) location(id string) string { return "s3://" + t.bucket + "/" + t.prefix + "#" + id }
+
+func (t *S3Target) putMarker(ctx context.Context, key, id string, ifNoneMatch *string) error {
+	body := []byte(id + "\n")
+	_, err := t.client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:        aws.String(t.bucket),
+		Key:           aws.String(key),
+		Body:          bytes.NewReader(body),
+		ContentLength: aws.Int64(int64(len(body))),
+		ContentType:   aws.String("text/plain"),
+		IfNoneMatch:   ifNoneMatch,
+	})
+	return err
+}
+
+// createMarker writes the marker after reading it was refused. The write is
+// conditional on there being none, which needs no permission to list and cannot
+// replace one. A store without conditional writes has to show by listing that
+// there is none. readErr is returned when neither can tell.
+func (t *S3Target) createMarker(ctx context.Context, key string, readErr error) (string, error) {
+	id := uuid.NewString()
+	err := t.putMarker(ctx, key, id, aws.String("*"))
+	var api smithy.APIError
+	if errors.As(err, &api) && api.ErrorCode() == "NotImplemented" && t.absent(ctx, key) {
+		err = t.putMarker(ctx, key, id, nil)
+	}
+	if err != nil {
+		return "", fmt.Errorf("backup: s3 read location marker: %w (writing one: %w)", readErr, err)
+	}
+	return t.location(id), nil
+}
+
+func accessDenied(err error) bool {
+	var api smithy.APIError
+	return errors.As(err, &api) && api.ErrorCode() == "AccessDenied"
+}
+
+// listPrefix is the one prefix this target lists, so a policy that allows
+// rotation allows every listing.
+func (t *S3Target) listPrefix() *string {
+	if t.prefix == "" {
+		return nil
+	}
+	return aws.String(t.prefix + "/")
 }
 
 // absent reports whether a listing works and shows no object at key.
 func (t *S3Target) absent(ctx context.Context, key string) bool {
-	page, err := t.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: aws.String(t.bucket), Prefix: aws.String(key)})
-	if err != nil {
-		return false
-	}
-	for _, obj := range page.Contents {
-		if aws.ToString(obj.Key) == key {
+	var token *string
+	for {
+		page, err := t.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+			Bucket:            aws.String(t.bucket),
+			Prefix:            t.listPrefix(),
+			ContinuationToken: token,
+		})
+		if err != nil {
 			return false
 		}
+		for _, obj := range page.Contents {
+			if aws.ToString(obj.Key) == key {
+				return false
+			}
+		}
+		if !aws.ToBool(page.IsTruncated) {
+			return true
+		}
+		token = page.NextContinuationToken
 	}
-	return true
 }
 
 // Put streams the artifact as a multipart upload, then writes the sidecar.
@@ -406,10 +456,7 @@ func (t *S3Target) Get(ctx context.Context, name string) (io.ReadCloser, error) 
 
 // List enumerates backup artifacts under the prefix (sidecars excluded).
 func (t *S3Target) List(ctx context.Context) ([]BackupObject, error) {
-	var prefix *string
-	if t.prefix != "" {
-		prefix = aws.String(t.prefix + "/")
-	}
+	prefix := t.listPrefix()
 	var out []BackupObject
 	var token *string
 	for {

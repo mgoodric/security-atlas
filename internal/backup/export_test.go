@@ -32,3 +32,10 @@ func SetLockTimings(poll, ping time.Duration) func() {
 // SetClock fixes the time a backup is named for. Names carry whole seconds, so
 // two backups a test makes in one second would rotate in either order.
 func SetClock(b *Backuper, at time.Time) { b.now = func() time.Time { return at } }
+
+// SetStuckAfter and SetVerifyStuckAfter shorten the wait after which a held
+// lock is reported.
+func SetStuckAfter(b *Backuper, d time.Duration) { b.stuckAfter = d }
+
+// SetVerifyStuckAfter is SetStuckAfter for the restore check.
+func SetVerifyStuckAfter(v *Verifier, d time.Duration) { v.stuckAfter = d }

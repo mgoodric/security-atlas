@@ -34,6 +34,8 @@ type Verifier struct {
 	alert         func(ctx context.Context, summary string)
 	// limit bounds one restore check, which holds the backup lock.
 	limit time.Duration
+	// stuckAfter is as on Backuper. Zero derives it from limit.
+	stuckAfter time.Duration
 }
 
 // NewVerifier constructs a Verifier.
@@ -76,6 +78,8 @@ type VerifyResult struct {
 	Name    string
 	Tables  int
 	Outcome string
+	// NextIn, on a check that was not due, is when to look again.
+	NextIn time.Duration
 }
 
 // VerifyOnce waits for the backup lock, then restores + smoke-checks the
@@ -95,12 +99,24 @@ func (v *Verifier) VerifyIfDue(ctx context.Context, interval time.Duration) (Ver
 }
 
 func (v *Verifier) verify(ctx context.Context, interval time.Duration) (res VerifyResult, err error) {
-	err = withBackupLock(ctx, v.pool, v.logger, func(ctx context.Context, _ *lockHold) error {
+	waiter := lockWaiter{after: v.stuckAfter, report: v.reportStuck}
+	if waiter.after <= 0 {
+		waiter.after = stuckAfter(v.limit)
+	}
+	err = withBackupLock(ctx, v.pool, v.logger, waiter, func(ctx context.Context, _ *lockHold) error {
 		var werr error
 		res, werr = v.verifyLocked(ctx, interval)
 		return werr
 	})
 	return res, err
+}
+
+// reportStuck is Backuper.reportStuck for a restore check.
+func (v *Verifier) reportStuck(ctx context.Context, summary string) {
+	recordStuck(ctx, v.pool, v.logger, dbx.StartBackupRunParams{Kind: "verify"}, summary)
+	if v.alert != nil {
+		v.alert(ctx, "restore-verification failed: "+summary)
+	}
 }
 
 func (v *Verifier) verifyLocked(parent context.Context, interval time.Duration) (VerifyResult, error) {
@@ -115,15 +131,13 @@ func (v *Verifier) verifyLocked(parent context.Context, interval time.Duration) 
 	if lookupErr == nil {
 		at = &location
 		if interval > 0 {
-			recent, err := q.HasSucceededRunSince(ctx, dbx.HasSucceededRunSinceParams{
-				Kind: "verify", Location: location, WithinSeconds: dueAfter(interval).Seconds(),
-			})
+			wait, due, err := nextDue(ctx, q, "verify", location, interval)
 			if err != nil {
 				return VerifyResult{}, fmt.Errorf("verify: look for a recent check: %w", err)
 			}
-			if recent {
-				v.logger.Info("restore-verification not due: this target was checked recently")
-				return VerifyResult{Outcome: "skipped"}, nil
+			if !due {
+				v.logger.Info("restore-verification not due: this target was checked recently", "next_in", wait.Round(time.Second).String())
+				return VerifyResult{Outcome: "skipped", NextIn: wait}, nil
 			}
 		}
 		latest, lookupErr = q.LatestSucceededBackupAt(ctx, location)

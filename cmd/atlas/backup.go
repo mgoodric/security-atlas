@@ -60,9 +60,7 @@ func startBackups(ctx context.Context, run *runGroup, logger *slog.Logger, migra
 	}()
 	go func() {
 		defer bkWG.Done()
-		select {
-		case <-backuper.FirstSweep():
-		case <-ctx.Done():
+		if !backuper.AwaitFirstSweep(ctx) {
 			return
 		}
 		fmt.Fprintf(os.Stderr, "atlas: restore-verification scheduler ticking every %s\n",

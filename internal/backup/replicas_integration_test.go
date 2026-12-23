@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -41,7 +42,7 @@ type replica struct {
 type gatedTarget struct {
 	*backup.LocalTarget
 	onPut    func(ctx context.Context)
-	onGet    func()
+	onGet    func(ctx context.Context)
 	onDelete func(name string)
 }
 
@@ -54,7 +55,7 @@ func (h *gatedTarget) Put(ctx context.Context, name string, write func(io.Writer
 
 func (h *gatedTarget) Get(ctx context.Context, name string) (io.ReadCloser, error) {
 	if h.onGet != nil {
-		h.onGet()
+		h.onGet(ctx)
 	}
 	return h.LocalTarget.Get(ctx, name)
 }
@@ -233,7 +234,7 @@ func TestRotationWaitsForAnotherReplicasRestoreCheck(t *testing.T) {
 
 	hook, inGet, release := pauseFirst()
 	defer release()
-	a.target.onGet = hook
+	a.target.onGet = func(context.Context) { hook() }
 	verified := make(chan error, 1)
 	go func() {
 		_, err := a.vf.VerifyOnce(context.Background())
@@ -460,5 +461,101 @@ func TestLocationIgnoresTheMountPath(t *testing.T) {
 	a, b := newReplica(t, dir), newReplica(t, link)
 	if a.location(t) != b.location(t) {
 		t.Fatalf("one directory has two locations: %s, %s", a.location(t), b.location(t))
+	}
+}
+
+// A holder that hangs without dying (a file call on a dead mount) keeps the
+// lock. The replicas waiting for it say so, and go on waiting.
+func TestStuckHolderIsReported(t *testing.T) {
+	t.Cleanup(backup.SetLockTimings(20*time.Millisecond, time.Second))
+	a, b, c := newReplica(t, t.TempDir()), newReplica(t, t.TempDir()), newReplica(t, t.TempDir())
+	backup.SetStuckAfter(b.bk, 200*time.Millisecond)
+	backup.SetVerifyStuckAfter(c.vf, 200*time.Millisecond)
+
+	hook, inPut, release := pauseFirst()
+	defer release()
+	a.target.onPut = func(context.Context) { hook() } // ignores its context
+	aDone := goBackup(func() (backup.RunResult, error) { return a.bk.BackupOnce(context.Background()) })
+	await(t, inPut, "A's backup to start")
+
+	reported := make(chan string, 8)
+	b.bk.SetAlertHook(func(_ context.Context, summary string) { reported <- summary })
+	c.vf.SetAlertHook(func(_ context.Context, summary string) { reported <- summary })
+	bDone := goBackup(func() (backup.RunResult, error) { return b.bk.BackupOnce(context.Background()) })
+	verified := make(chan error, 1)
+	go func() {
+		_, err := c.vf.VerifyOnce(context.Background())
+		verified <- err
+	}()
+	got := []string{await(t, reported, "the first report"), await(t, reported, "the second report")}
+	sort.Strings(got)
+	if !strings.HasPrefix(got[0], "backup failed: the backup lock has been held") ||
+		!strings.HasPrefix(got[1], "restore-verification failed: the backup lock has been held") {
+		t.Fatalf("alerts = %q", got)
+	}
+	for _, kind := range []string{"backup", "verify"} {
+		if n := b.count(t, `kind = $1 AND outcome = 'failed' AND detail LIKE '%lock has been held%'`, kind); n != 1 {
+			t.Fatalf("%d failed %s runs recorded, want 1", n, kind)
+		}
+	}
+	// Reported once, however long the wait goes on.
+	select {
+	case again := <-reported:
+		t.Fatalf("reported again: %s", again)
+	case <-time.After(600 * time.Millisecond):
+	}
+
+	release()
+	if got := await(t, aDone, "A"); got.err != nil {
+		t.Fatalf("A: %v", got.err)
+	}
+	if got := await(t, bDone, "B"); got.err != nil || got.res.Outcome != "succeeded" {
+		t.Fatalf("B did not go on waiting: %+v, %v", got.res, got.err)
+	}
+	if err := await(t, verified, "C"); err != nil {
+		t.Fatalf("C: %v", err)
+	}
+}
+
+// The restore check holds the lock, so it is time-limited.
+func TestRestoreCheckPastItsTimeLimitFails(t *testing.T) {
+	a := newReplica(t, t.TempDir())
+	a.backUp(t)
+	a.vf.SetBackupLimit(250 * time.Millisecond)
+	a.target.onGet = func(ctx context.Context) { <-ctx.Done() }
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.vf.VerifyOnce(context.Background())
+		done <- err
+	}()
+	if err := await(t, done, "the restore check to give up"); err == nil {
+		t.Fatal("a restore check past its limit succeeded")
+	}
+	want := "restore-verification failed: exceeded the 1s time limit (4 times ATLAS_BACKUP_MAX_DURATION)"
+	if len(a.alerts) != 1 || a.alerts[0] != want {
+		t.Fatalf("alerts = %q, want %q", a.alerts, want)
+	}
+	assertLatestRun(t, a.pool, "verify", "failed")
+}
+
+// After a restart, a run that is not due yet is looked at again one interval
+// after the last success, and a success dated in the future does not count.
+func TestNotDueSaysWhenToLookAgain(t *testing.T) {
+	a := newReplica(t, t.TempDir())
+	ctx := context.Background()
+	a.backUp(t)
+	setAge := func(age string) {
+		if _, err := a.pool.Exec(ctx, `UPDATE backup_runs SET started_at = now() - $1::interval`, age); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setAge("17 hours")
+	res, err := a.bk.BackupIfDue(ctx, 24*time.Hour)
+	if err != nil || res.Outcome != "skipped" || res.NextIn > 7*time.Hour || res.NextIn < 7*time.Hour-time.Minute {
+		t.Fatalf("17h after a backup: %+v, %v; want to look again in 7h", res, err)
+	}
+	setAge("-2 days")
+	if res, err := a.bk.BackupIfDue(ctx, 24*time.Hour); err != nil || res.Outcome != "succeeded" {
+		t.Fatalf("with a success dated in the future: %+v, %v", res, err)
 	}
 }

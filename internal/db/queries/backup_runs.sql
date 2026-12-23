@@ -58,17 +58,18 @@ WHERE kind = 'backup' AND outcome = 'succeeded' AND location = sqlc.arg(location
 ORDER BY started_at DESC
 LIMIT 1;
 
--- name: HasSucceededRunSince :one
--- Whether a run of this kind succeeded at this location within the window, by
--- the database's clock, which every replica shares (#3323).
-SELECT EXISTS (
-    SELECT 1
-    FROM backup_runs
-    WHERE kind = sqlc.arg(kind)::text
-      AND outcome = 'succeeded'
-      AND location = sqlc.arg(location)::text
-      AND started_at > now() - make_interval(secs => sqlc.arg(within_seconds)::float8)
-);
+-- name: LastSucceededRun :one
+-- When a run of this kind last succeeded at this location, and the database's
+-- clock, which every replica shares. A success dated after now, left by a clock
+-- that was since set back, does not count (#3323).
+SELECT started_at, now()::timestamptz AS db_now
+FROM backup_runs
+WHERE kind = sqlc.arg(kind)::text
+  AND outcome = 'succeeded'
+  AND location = sqlc.arg(location)::text
+  AND started_at <= now()
+ORDER BY started_at DESC
+LIMIT 1;
 
 -- name: ListRunningBackupsAt :many
 -- Backups at this location still marked running. Read only while holding the

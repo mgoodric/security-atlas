@@ -91,30 +91,35 @@ func (q *Queries) FinishBackupRunSucceeded(ctx context.Context, arg FinishBackup
 	return i, err
 }
 
-const hasSucceededRunSince = `-- name: HasSucceededRunSince :one
-SELECT EXISTS (
-    SELECT 1
-    FROM backup_runs
-    WHERE kind = $1::text
-      AND outcome = 'succeeded'
-      AND location = $2::text
-      AND started_at > now() - make_interval(secs => $3::float8)
-)
+const lastSucceededRun = `-- name: LastSucceededRun :one
+SELECT started_at, now()::timestamptz AS db_now
+FROM backup_runs
+WHERE kind = $1::text
+  AND outcome = 'succeeded'
+  AND location = $2::text
+  AND started_at <= now()
+ORDER BY started_at DESC
+LIMIT 1
 `
 
-type HasSucceededRunSinceParams struct {
-	Kind          string  `json:"kind"`
-	Location      string  `json:"location"`
-	WithinSeconds float64 `json:"within_seconds"`
+type LastSucceededRunParams struct {
+	Kind     string `json:"kind"`
+	Location string `json:"location"`
 }
 
-// Whether a run of this kind succeeded at this location within the window, by
-// the database's clock, which every replica shares (#3323).
-func (q *Queries) HasSucceededRunSince(ctx context.Context, arg HasSucceededRunSinceParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasSucceededRunSince, arg.Kind, arg.Location, arg.WithinSeconds)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+type LastSucceededRunRow struct {
+	StartedAt pgtype.Timestamptz `json:"started_at"`
+	DbNow     pgtype.Timestamptz `json:"db_now"`
+}
+
+// When a run of this kind last succeeded at this location, and the database's
+// clock, which every replica shares. A success dated after now, left by a clock
+// that was since set back, does not count (#3323).
+func (q *Queries) LastSucceededRun(ctx context.Context, arg LastSucceededRunParams) (LastSucceededRunRow, error) {
+	row := q.db.QueryRow(ctx, lastSucceededRun, arg.Kind, arg.Location)
+	var i LastSucceededRunRow
+	err := row.Scan(&i.StartedAt, &i.DbNow)
+	return i, err
 }
 
 const latestSucceededBackup = `-- name: LatestSucceededBackup :one

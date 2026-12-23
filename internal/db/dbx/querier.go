@@ -1367,9 +1367,6 @@ type Querier interface {
 	// by the resolver so a group-derived grant does not duplicate a manual row, and
 	// so a revoke never deletes a role the user also holds manually.
 	HasManualRole(ctx context.Context, arg HasManualRoleParams) (bool, error)
-	// Whether a run of this kind succeeded at this location within the window, by
-	// the database's clock, which every replica shares (#3323).
-	HasSucceededRunSince(ctx context.Context, arg HasSucceededRunSinceParams) (bool, error)
 	// Slice 124 — defense-in-depth role probe for the unified audit-log endpoint.
 	//
 	// Returns TRUE when the caller holds 'auditor' OR 'grc_engineer' in user_roles
@@ -1755,6 +1752,10 @@ type Querier interface {
 	// is newer than it. Pending and failed claims do not count, so their rows are
 	// tried again.
 	LastSentEmailDigestAt(ctx context.Context, arg LastSentEmailDigestAtParams) (pgtype.Timestamptz, error)
+	// When a run of this kind last succeeded at this location, and the database's
+	// clock, which every replica shares. A success dated after now, left by a clock
+	// that was since set back, does not count (#3323).
+	LastSucceededRun(ctx context.Context, arg LastSucceededRunParams) (LastSucceededRunRow, error)
 	// The most recent successful backup run at any location.
 	LatestSucceededBackup(ctx context.Context) (BackupRun, error)
 	// The most recent successful backup at one location — what restore-verification

@@ -16,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 )
 
 func collect(r io.Reader) ([]string, error) {
@@ -162,6 +163,7 @@ func TestLocalPutRemovesOnlyStalePartials(t *testing.T) {
 type fakeS3 struct {
 	S3API
 	listErr     error
+	condErr     error
 	listed      []string
 	getErr      error
 	calls       []string
@@ -175,6 +177,10 @@ type fakeS3 struct {
 }
 
 func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
+	if aws.ToString(in.IfNoneMatch) == "*" {
+		f.calls = append(f.calls, "put-if-absent "+*in.Key)
+		return &s3.PutObjectOutput{}, f.condErr
+	}
 	f.calls = append(f.calls, "put "+*in.Key)
 	if f.failSidecar && strings.HasSuffix(*in.Key, sha256Suffix) {
 		return nil, errors.New("sidecar refused")
@@ -331,34 +337,36 @@ func TestLocalPutLeavesNoSidecarWhenItsWriteFails(t *testing.T) {
 	}
 }
 
-func (f *fakeS3) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
-	f.calls = append(f.calls, "get "+*in.Key)
-	return nil, f.getErr
-}
-
-// A marker is written only when the target says there is none. Replacing it on
-// any other error would orphan every backup recorded under the old one.
+// A marker is written only when the target says there is none, or when the
+// write itself can only succeed if there is none. Replacing it would orphan
+// every backup recorded under the old one.
 func TestS3LocationWritesTheMarkerOnlyWhenMissing(t *testing.T) {
 	t.Parallel()
 	const key = "p/.atlas-backup-location"
-	refused := errors.New("access denied, request id 404")
+	code := func(c string) error { return &smithy.GenericAPIError{Code: c} }
+	denied := code("AccessDenied")
+	get, put, cput, list := "get "+key, "put "+key, "put-if-absent "+key, "list p/"
 	cases := map[string]struct {
-		getErr, listErr error
-		listed          []string
-		want            string
-		fails           bool
+		getErr, condErr, listErr error
+		listed                   []string
+		want                     []string
+		fails                    bool
 	}{
-		"missing": {getErr: &types.NoSuchKey{}, want: "get " + key + ",put " + key},
-		// Without s3:ListBucket, or with a narrow one, a missing key reads as
-		// refused, so a listing decides. "404" must not read as not found.
-		"refused, listed absent":  {getErr: refused, want: "get " + key + ",list " + key + ",put " + key},
-		"refused, listed present": {getErr: refused, listed: []string{key}, want: "get " + key + ",list " + key, fails: true},
-		"refused, cannot list":    {getErr: refused, listErr: refused, want: "get " + key + ",list " + key, fails: true},
+		"missing": {getErr: &types.NoSuchKey{}, want: []string{get, put}},
+		// A transient error is not evidence, and "404" must not read as
+		// not found.
+		"other error": {getErr: errors.New("reset, request id 404"), want: []string{get}, fails: true},
+		// Without s3:ListBucket a missing key reads as refused.
+		"refused, absent":             {getErr: denied, want: []string{get, cput}},
+		"refused, present":            {getErr: denied, condErr: code("PreconditionFailed"), want: []string{get, cput}, fails: true},
+		"no conditional put, absent":  {getErr: denied, condErr: code("NotImplemented"), listed: []string{"p/a.sql"}, want: []string{get, cput, list, put}},
+		"no conditional put, present": {getErr: denied, condErr: code("NotImplemented"), listed: []string{key}, want: []string{get, cput, list}, fails: true},
+		"no conditional put or list":  {getErr: denied, condErr: code("NotImplemented"), listErr: denied, want: []string{get, cput, list}, fails: true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			fake := &fakeS3{getErr: tc.getErr, listErr: tc.listErr, listed: tc.listed}
+			fake := &fakeS3{getErr: tc.getErr, condErr: tc.condErr, listErr: tc.listErr, listed: tc.listed}
 			target, err := NewS3Target(fake, "b", "p")
 			if err != nil {
 				t.Fatal(err)
@@ -367,11 +375,16 @@ func TestS3LocationWritesTheMarkerOnlyWhenMissing(t *testing.T) {
 			if (err != nil) != tc.fails {
 				t.Fatalf("err = %v", err)
 			}
-			if got := strings.Join(fake.calls, ","); got != tc.want {
-				t.Fatalf("calls = %s, want %s", got, tc.want)
+			if got, want := strings.Join(fake.calls, ","), strings.Join(tc.want, ","); got != want {
+				t.Fatalf("calls = %s, want %s", got, want)
 			}
 		})
 	}
+}
+
+func (f *fakeS3) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+	f.calls = append(f.calls, "get "+*in.Key)
+	return nil, f.getErr
 }
 
 func (f *fakeS3) ListObjectsV2(_ context.Context, in *s3.ListObjectsV2Input, _ ...func(*s3.Options)) (*s3.ListObjectsV2Output, error) {

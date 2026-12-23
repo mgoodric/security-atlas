@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -29,6 +30,9 @@ type Backuper struct {
 	// alert is invoked on a failure so the scheduler can compose with the
 	// slice-445 notification/email path (D9). Optional.
 	alert func(ctx context.Context, summary string)
+	// stuckAfter is how long a holder of the lock may keep a backup waiting
+	// before that is reported. Zero derives it from the time limit.
+	stuckAfter time.Duration
 	// firstSweep is closed when RunBackup's first sweep has ended.
 	firstSweep     chan struct{}
 	firstSweepOnce sync.Once
@@ -53,6 +57,8 @@ type RunResult struct {
 	Hash    string
 	Rotated []string
 	Outcome string
+	// NextIn, on a skipped run, is when to look again.
+	NextIn time.Duration
 }
 
 // BackupOnce waits for the backup lock and performs a single backup. It
@@ -71,7 +77,8 @@ func (b *Backuper) BackupIfDue(ctx context.Context, interval time.Duration) (Run
 }
 
 func (b *Backuper) backup(ctx context.Context, interval time.Duration) (res RunResult, err error) {
-	err = withBackupLock(ctx, b.pool, b.logger, func(ctx context.Context, hold *lockHold) error {
+	waiter := lockWaiter{after: b.StuckAfter(), report: b.reportStuck}
+	err = withBackupLock(ctx, b.pool, b.logger, waiter, func(ctx context.Context, hold *lockHold) error {
 		var werr error
 		res, werr = b.backupLocked(ctx, hold, interval)
 		return werr
@@ -86,6 +93,36 @@ func (b *Backuper) limit() time.Duration {
 	return b.cfg.MaxDuration
 }
 
+// StuckAfter is how long this replica waits for one holder of the backup lock
+// before reporting it.
+func (b *Backuper) StuckAfter() time.Duration {
+	if b.stuckAfter > 0 {
+		return b.stuckAfter
+	}
+	return stuckAfter(verifyLimitFactor * b.limit())
+}
+
+// reportStuck records a failed backup and alerts, for a wait that outlasted any
+// legitimate hold.
+func (b *Backuper) reportStuck(ctx context.Context, summary string) {
+	tk := b.target.Kind()
+	recordStuck(ctx, b.pool, b.logger, dbx.StartBackupRunParams{Kind: "backup", TargetKind: &tk}, summary)
+	if b.alert != nil {
+		b.alert(ctx, "backup failed: "+summary)
+	}
+}
+
+func recordStuck(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger, run dbx.StartBackupRunParams, summary string) {
+	q := dbx.New(pool)
+	row, err := q.StartBackupRun(ctx, run)
+	if err == nil {
+		_, err = q.FinishBackupRunFailed(ctx, dbx.FinishBackupRunFailedParams{ID: row.ID, Detail: boundDetail(summary)})
+	}
+	if err != nil {
+		logger.Warn("backup: record the stuck lock", "err", errString(err))
+	}
+}
+
 func (b *Backuper) backupLocked(ctx context.Context, hold *lockHold, interval time.Duration) (RunResult, error) {
 	limit := b.limit()
 	tk := b.target.Kind()
@@ -98,15 +135,13 @@ func (b *Backuper) backupLocked(ctx context.Context, hold *lockHold, interval ti
 	if locErr == nil {
 		at = &location
 		if interval > 0 {
-			recent, err := q.HasSucceededRunSince(ctx, dbx.HasSucceededRunSinceParams{
-				Kind: "backup", Location: location, WithinSeconds: dueAfter(interval).Seconds(),
-			})
+			wait, due, err := nextDue(ctx, q, "backup", location, interval)
 			if err != nil {
 				return RunResult{}, fmt.Errorf("backup: look for a recent backup: %w", err)
 			}
-			if recent {
-				b.logger.Info("backup not due: this target has a recent one")
-				return RunResult{Outcome: "skipped"}, nil
+			if !due {
+				b.logger.Info("backup not due: this target has a recent one", "next_in", wait.Round(time.Second).String())
+				return RunResult{Outcome: "skipped", NextIn: wait}, nil
 			}
 		}
 		b.discardAbandoned(locCtx, location)
@@ -165,8 +200,9 @@ func (b *Backuper) backupLocked(ctx context.Context, hold *lockHold, interval ti
 	}
 	res.Size, res.Hash = size, hash
 
-	// Without the lock another replica may already have treated this run as
-	// abandoned and deleted its artifact.
+	// Without the lock another replica may already have marked this run
+	// failed, or be rotating. This run's own artifact is removed, so that a
+	// run not recorded as good leaves nothing behind.
 	if err := hold.check(); err != nil {
 		dctx, done := recordContext(ctx)
 		defer done()
@@ -235,6 +271,20 @@ func (b *Backuper) rotate(ctx context.Context, hold *lockHold, newest string, li
 		rotated = append(rotated, dead)
 	}
 	return rotated
+}
+
+// nextDue applies dueIn to the last successful run of a kind at location. With
+// none, a run is due.
+func nextDue(ctx context.Context, q *dbx.Queries, kind, location string, interval time.Duration) (time.Duration, bool, error) {
+	last, err := q.LastSucceededRun(ctx, dbx.LastSucceededRunParams{Kind: kind, Location: location})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, true, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	wait, due := dueIn(last.StartedAt.Time, last.DbNow.Time, interval)
+	return wait, due, nil
 }
 
 // discardAbandoned marks failed the runs left "running" by a replica that

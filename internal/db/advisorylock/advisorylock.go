@@ -106,7 +106,7 @@ const (
 	UserEmail Namespace = 18
 	// Backup lets one replica at a time make, rotate or restore-check a
 	// backup (#3323, internal/backup). Singleton: key 0.
-	Backup Namespace = 19
+	Backup Namespace = 20
 )
 
 // Keys within IntegrationTestSeed. Distinct values; never reuse one.
@@ -207,6 +207,22 @@ func TrySessionLock(ctx context.Context, q RowQueryer, ns Namespace, key int32) 
 		return false, fmt.Errorf("advisorylock: try session lock %d/%d: %w", ns, key, err)
 	}
 	return got, nil
+}
+
+// SessionHolder returns the backend holding the lock (ns, key) in this
+// database, or 0 when nothing does.
+func SessionHolder(ctx context.Context, q RowQueryer, ns Namespace, key int32) (int32, error) {
+	var pid int32
+	err := q.QueryRow(ctx, `
+		SELECT coalesce(max(pid), 0) FROM pg_locks
+		WHERE locktype = 'advisory' AND granted AND objsubid = 2
+		  AND classid = $1::int4::oid AND objid = $2::int4::oid
+		  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+		int32(ns), key).Scan(&pid)
+	if err != nil {
+		return 0, fmt.Errorf("advisorylock: holder of %d/%d: %w", ns, key, err)
+	}
+	return pid, nil
 }
 
 // SessionUnlock releases a lock SessionLock took on the same connection.
