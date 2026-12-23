@@ -334,6 +334,18 @@ func TestFailureRaisesNotification(t *testing.T) {
 
 // --- helpers ---
 
+// leftovers is what a target directory holds besides its identifier.
+func leftovers(dir string) []string {
+	entries, _ := os.ReadDir(dir)
+	var names []string
+	for _, e := range entries {
+		if e.Name() != backup.LocationMarker {
+			names = append(names, e.Name())
+		}
+	}
+	return names
+}
+
 func assertLatestRun(t *testing.T, pool *pgxpool.Pool, kind, wantOutcome string) {
 	t.Helper()
 	var outcome string
