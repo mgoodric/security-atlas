@@ -12,6 +12,13 @@
   `Limiter.Do` return the context error (a 500), not `ErrRenderDeadline`.
 - A deadline or a full queue answers 503 with `Retry-After`, matching the
   other exports.
-- The slow-start test stalls a `CHROME_DEBUG_URL` connection, so it needs no
-  Chrome. It covers the remote-browser path; a slow local launch ends at the
-  same render context.
+- `CHROME_DEBUG_URL` had a second fixed limit on every export: chromedp's 10s
+  websocket dial timeout, which answered 500. `PrintHTML` now sets
+  `remote.WithDialTimeout(0)`.
+- One limit remains: for a bare address such as `http://host:9222`, chromedp
+  asks `/json/version` for the websocket address under a fixed 20s limit with
+  no option to change it. It is a lookup against a running browser, so no
+  workaround.
+- The slow-start test stalls a `CHROME_DEBUG_URL` websocket dial for longer
+  than 10s, so it needs no Chrome. A slow local launch ends at the same render
+  context.

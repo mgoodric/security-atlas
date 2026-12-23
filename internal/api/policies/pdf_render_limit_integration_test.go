@@ -30,6 +30,10 @@ import (
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
+// slowStartDeadline is past chromedp's own 10s limit on dialling a remote
+// browser, so that limit cannot end the render first.
+const slowStartDeadline = 11 * time.Second
+
 // stalledBrowser is a CHROME_DEBUG_URL whose browser never finishes
 // starting: the kernel accepts the connection and nothing ever reads it.
 func stalledBrowser(t *testing.T) string {
@@ -46,7 +50,7 @@ func TestPolicyPDF_SlowBrowserStartDegradesTo503(t *testing.T) {
 	s := setup(t)
 	id := createDraftPolicy(t, s, "Slow Start", "1", []string{"everyone"})
 	t.Setenv("CHROME_DEBUG_URL", stalledBrowser(t))
-	restore := pdfrender.SetDefaultForTest(pdfrender.New(1, 500*time.Millisecond, time.Second))
+	restore := pdfrender.SetDefaultForTest(pdfrender.New(1, slowStartDeadline, time.Second))
 	defer restore()
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

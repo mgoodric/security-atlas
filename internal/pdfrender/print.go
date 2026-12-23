@@ -97,7 +97,10 @@ func (r renderer) print(ctx context.Context, htmlDoc string) ([]byte, error) {
 	var allocCtx context.Context
 	var cancelAlloc context.CancelFunc
 	if debugURL := os.Getenv("CHROME_DEBUG_URL"); debugURL != "" {
-		allocCtx, cancelAlloc = remote.NewAllocator(ctx, debugURL)
+		// #3257: no dial limit, for the reason allocatorOptions sets
+		// StartTimeout(0): chromedp's 10s default would cut short
+		// ATLAS_PDF_RENDER_TIMEOUT.
+		allocCtx, cancelAlloc = remote.NewAllocator(ctx, debugURL, remote.WithDialTimeout(0))
 	} else {
 		allocCtx, cancelAlloc = chromedp.NewExecAllocator(ctx, r.opts...)
 	}
