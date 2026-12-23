@@ -49,8 +49,8 @@ out="$(render)"
 check "default: one entry" "$(entries "$out")" 1
 check "default: from the chart Secret" "$(entry "$out")" "$(from_secret t-security-atlas-secrets)"
 
-job="$(helm template t "$chart" --show-only templates/migrate-job.yaml)"
-check "migrate Job reads the same key" \
+job="$(helm template t "$chart" --show-only templates/bootstrap-job.yaml)"
+check "bootstrap Job reads the same key" \
   "$(entry "$job" | grep -o 'name:t-security-atlas-secrets key:DATABASE_URL_MIGRATE' || true)" \
   "name:t-security-atlas-secrets key:DATABASE_URL_MIGRATE"
 
@@ -120,6 +120,22 @@ check "empty app DSN in extraEnv refused" \
   "$(renders --set 'atlas.extraEnv[0].name=DATABASE_URL_APP' --set-string 'atlas.extraEnv[0].value=')" no
 check "app DSN in extraEnv from a Secret" \
   "$(renders --set 'atlas.extraEnv[0].name=DATABASE_URL_APP' --set 'atlas.extraEnv[0].valueFrom.secretKeyRef.name=s' --set 'atlas.extraEnv[0].valueFrom.secretKeyRef.key=k')" yes
+
+# #3295: the chart's appVersion is rewritten at each release. Both a 2.x and a
+# 3.x successor of 2.1.0 must render by default and keep 2.1.0 refused.
+for next in 2.2.0 3.0.0; do
+  other="$(mktemp -d)"
+  cp -R "$chart/." "$other/"
+  sed "s/^appVersion: .*/appVersion: \"$next\"/" "$chart/Chart.yaml" >"$other/Chart.yaml"
+  as() { if helm template t "$other" "$@" >/dev/null 2>&1; then echo yes; else echo no; fi; }
+  check "appVersion $next: default renders" "$(as)" yes
+  check "appVersion $next: 2.1.0 refused" "$(as --set-string image.tag=2.1.0)" no
+  # "2" still points at 2.1.0 unless the next release is a 2.x.
+  want=no
+  [ "${next%%.*}" = 2 ] && want=yes
+  check "appVersion $next: tag 2" "$(as --set-string image.tag=2)" "$want"
+  rm -rf "$other"
+done
 
 # helm template skips NOTES.txt, and helm 3 wants a cluster even for a client
 # dry run, so render it as a value of a ConfigMap in a copy of the chart.
