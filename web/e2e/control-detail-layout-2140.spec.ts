@@ -609,3 +609,50 @@ test.describe("/controls/[id] layout (#2140)", () => {
     await expect(page.getByTestId("control-owner")).toHaveText("Olive Owner");
   });
 });
+
+// #3254 — a superseding upload says what stayed on the old version.
+test("#3254 an upload that supersedes says which links stayed behind", async ({
+  authedPage: page,
+}) => {
+  const NEW_ID = "00000000-0000-4000-8000-000000003254";
+  await mockPage(page, { approver: true });
+  await page.route("**/api/controls/upload-bundle", (route: Route) =>
+    route.fulfill(
+      json({
+        control_id: NEW_ID,
+        bundle_id: "access-review",
+        version: 2,
+        is_new_bundle: false,
+        superseded_id: CONTROL_ID,
+        links_left_behind: {
+          owners: 1,
+          risks: 2,
+          exceptions: 0,
+          carry_forward_path: `/v1/controls/${CONTROL_ID}/carry-forward`,
+        },
+      }),
+    ),
+  );
+  await page.route(`**/api/controls/${NEW_ID}/coverage`, (route: Route) =>
+    route.fulfill(
+      json({ ...coverage(), control: { ...coverage().control, id: NEW_ID } }),
+    ),
+  );
+
+  await page.goto(`/controls/${CONTROL_ID}`);
+  await page.getByTestId("control-action-upload-toggle").click();
+  await page.getByTestId("control-upload-file").setInputFiles({
+    name: "bundle.tar.gz",
+    mimeType: "application/gzip",
+    buffer: Buffer.from("x"),
+  });
+  await page.getByTestId("control-upload-submit").click();
+
+  await expect(page).toHaveURL(new RegExp(`/controls/${NEW_ID}$`));
+  const notice = page.getByTestId("control-upload-left-behind");
+  await expect(notice).toContainText("1 owner link, 2 risk links.");
+  await expect(notice).toContainText(`carry-forward ${CONTROL_ID}`);
+  await expect(
+    page.getByTestId("control-upload-carry-forward-link"),
+  ).toHaveAttribute("href", /\/cli\/#carry-a-superseded-controls-links/);
+});

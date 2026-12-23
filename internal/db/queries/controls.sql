@@ -27,6 +27,19 @@ LEFT JOIN controls a
  AND a.superseded_by IS NULL
 WHERE c.tenant_id = $1 AND c.id = $2 AND c.superseded_by IS NOT NULL;
 
+-- name: CountSupersededControlLinks :one
+-- Issue #3254: the owner, risk and exception rows still keyed on a
+-- superseded control, which the upload response reports. They are three of
+-- the tables CarryForward moves; exceptions count in every status, as it
+-- moves them.
+SELECT
+    (SELECT count(*) FROM control_owner_assignments o
+      WHERE o.tenant_id = @tenant_id AND o.control_id = @control_id)::bigint AS owners,
+    (SELECT count(*) FROM risk_control_links r
+      WHERE r.tenant_id = @tenant_id AND r.control_id = @control_id)::bigint AS risks,
+    (SELECT count(*) FROM exceptions e
+      WHERE e.tenant_id = @tenant_id AND e.control_id = @control_id)::bigint AS exceptions;
+
 -- name: LockActiveControlByBundleID :one
 -- Issue #1958: GetActiveControlByBundleID plus a row lock, for the upload
 -- path. Two concurrent uploads of one bundle serialise on the active row,
