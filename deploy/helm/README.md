@@ -369,7 +369,7 @@ upgrading to.
 ### Upgrading from chart 0.1.0
 
 - **`--reuse-values`** does not pick up this version's new values, and the
-  render fails. Use `--reset-then-reuse-values`, or pass your values with `-f`.
+  render fails. Use `--reset-then-reuse-values` (Helm 3.14 or later), or pass your values with `-f`.
 - **Several atlas replicas:** create the [signing-key Secret](#oauth-signing-key)
   and set `oauth.signingKey.existingSecret` first, or the upgrade is refused.
 - **One replica:** the chart adds a 64Mi PVC for the key. The cluster needs a

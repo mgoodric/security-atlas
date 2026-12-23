@@ -26,7 +26,8 @@ data:
   # control-bundle upload work. The signing key is in atlas-deployment.yaml.
   ATLAS_ISSUER_URL: {{ include "security-atlas.atlasUrl" . | quote }}
   # As in Compose: bootstrap takes one token per control bundle, more than the
-  # default 60 a minute. The limit is per OAuth client.
+  # default 60 a minute. The limit is per OAuth client, and twice it per source
+  # address for client_credentials and device_code.
   ATLAS_OAUTH_TOKEN_RATE_PER_MIN: "600"
   # --- NATS ---
   NATS_URL: {{ include "security-atlas.natsUrl" . | quote }}
