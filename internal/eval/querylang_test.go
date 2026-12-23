@@ -388,3 +388,17 @@ func TestEvalJSONPathQuery_SpentDeadlineIsATimeout(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// #3263: the limit is checked inside one record too, and what was matched by
+// then does not pass.
+func TestEvalJSONPathQuery_RunawayPathOnOneRecordTimesOut(t *testing.T) {
+	t.Parallel()
+	payload := []byte(strings.Repeat("[", 5000) + strings.Repeat("]", 5000))
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	got, err := evalJSONPathQuery(ctx, `$..*..*`, []inWindowRecord{{result: ResultPass, payload: payload}})
+	if took := time.Since(start); !errors.Is(err, ErrTimeout) || got != "" || took > 2*time.Second {
+		t.Fatalf("got %q, err %v after %s", got, err, took)
+	}
+}

@@ -68,6 +68,10 @@ func (p *ambiguousPath) evaluate(ctx context.Context, parameter interface{}) (in
 	p.visitMatchs(ctx, parameter, func(keys []interface{}, match interface{}) {
 		matchs = append(matchs, match)
 	})
+	// A walk cut short is an error, not a shorter result.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return matchs, nil
 }
 

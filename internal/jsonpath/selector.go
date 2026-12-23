@@ -43,7 +43,7 @@ func directSelector(key gval.Evaluable) plainSelector {
 // * / [*]
 func starSelector() ambiguousSelector {
 	return func(c context.Context, r, v interface{}, match ambiguousMatcher) {
-		visitAll(v, func(key string, val interface{}) { match(key, val) })
+		visitAll(c, v, func(key string, val interface{}) { match(key, val) })
 	}
 }
 
@@ -54,6 +54,9 @@ func multiSelector(keys []gval.Evaluable) ambiguousSelector {
 	}
 	return func(c context.Context, r, v interface{}, match ambiguousMatcher) {
 		for _, k := range keys {
+			if c.Err() != nil {
+				return
+			}
 			e, wildcard, err := selectValue(c, k, r, v)
 			if err != nil {
 				continue
@@ -98,22 +101,31 @@ func mapperSelector() ambiguousSelector {
 
 func mapper(c context.Context, r, v interface{}, match ambiguousMatcher) {
 	match([]interface{}{}, v)
-	visitAll(v, func(wildcard string, v interface{}) {
+	visitAll(c, v, func(wildcard string, v interface{}) {
 		mapper(c, r, v, func(key interface{}, v interface{}) {
 			match(append([]interface{}{wildcard}, key.([]interface{})...), v)
 		})
 	})
 }
 
-func visitAll(v interface{}, visit func(key string, v interface{})) {
+// visitAll calls visit for each element of v until c is done. Every wildcard,
+// filter and descent goes through it, which is where one large record meets the
+// caller's time limit.
+func visitAll(c context.Context, v interface{}, visit func(key string, v interface{})) {
 	switch v := v.(type) {
 	case []interface{}:
 		for i, e := range v {
+			if c.Err() != nil {
+				return
+			}
 			k := strconv.Itoa(i)
 			visit(k, e)
 		}
 	case map[string]interface{}:
 		for k, e := range v {
+			if c.Err() != nil {
+				return
+			}
 			visit(k, e)
 		}
 	}
@@ -123,7 +135,7 @@ func visitAll(v interface{}, visit func(key string, v interface{})) {
 // [? ]
 func filterSelector(filter gval.Evaluable) ambiguousSelector {
 	return func(c context.Context, r, v interface{}, match ambiguousMatcher) {
-		visitAll(v, func(wildcard string, v interface{}) {
+		visitAll(c, v, func(wildcard string, v interface{}) {
 			condition, err := filter.EvalBool(currentContext(c, v), r)
 			if err != nil {
 				return
@@ -171,11 +183,11 @@ func rangeSelector(min, max, step gval.Evaluable) ambiguousSelector {
 		}
 
 		if step > 0 {
-			for i := min; i < max; i += step {
+			for i := min; i < max && c.Err() == nil; i += step {
 				match(strconv.Itoa(i), cs[i])
 			}
 		} else {
-			for i := max - 1; i >= min; i += step {
+			for i := max - 1; i >= min && c.Err() == nil; i += step {
 				match(strconv.Itoa(i), cs[i])
 			}
 		}

@@ -10,3 +10,10 @@ It is here because upstream never looks at the context it is given, so a path
 such as `$..*..*` could run far past the evaluation time limit on one record
 (security-atlas#3263). Delete this package and go back to the module when a
 release upstream checks the context.
+
+## What was changed
+
+- The context is checked in `visitAll` (`..`, `*` and filters), the range and
+  multi-key loops, and after a walk: one that was cut short returns the
+  context's error, not a shorter result.
+- Imports and lint findings (spelling, one unused method).
