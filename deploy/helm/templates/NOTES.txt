@@ -16,9 +16,25 @@ Components deployed:
 {{- end }}
   - Postgres:      EXTERNAL at {{ .Values.postgres.host }}:{{ .Values.postgres.port }}/{{ .Values.postgres.database }}
 
-The pre-install Job "{{ include "security-atlas.fullname" . }}-migrate" has applied
-the database migrations, seeded the default tenant/scope/user, imported the SCF
-catalog, and uploaded the SOC 2 control bundles.
+The Job "{{ include "security-atlas.fullname" . }}-migrate" applied the database
+migrations, then "{{ include "security-atlas.fullname" . }}-bootstrap" seeded the default
+tenant/scope/user, imported the SCF catalog and uploaded the SOC 2 control
+bundles.
+
+This chart needs images newer than release 2.1.0, and its default tag is
+{{ .Chart.AppVersion }}. If that release is not published yet, set image.tag=edge (the
+build of the main branch).
+
+{{ if .Values.oauth.signingKey.existingSecret -}}
+Sign-in tokens are signed with the key in Secret "{{ .Values.oauth.signingKey.existingSecret }}".
+{{- else if .Values.oauth.signingKey.persistence.enabled -}}
+The atlas server keeps its sign-in token key on the PVC
+"{{ include "security-atlas.fullname" . }}-oauth-keys". More than one replica needs
+oauth.signingKey.existingSecret (chart README, "OAuth signing key").
+{{- else -}}
+WARNING: the sign-in token key is not persisted. Every restart of the atlas pod
+signs everyone out.
+{{- end }}
 
 {{ if .Values.ingress.enabled -}}
 Access the platform at:
@@ -34,7 +50,17 @@ then open http://localhost:3000
 {{ if not .Values.oidc.issuer -}}
 OIDC is not configured — the platform is in local-user mode. Sign in with:
   email:    {{ .Values.bootstrap.defaultUserEmail }}
-  password: (the value of secrets.defaultUserPassword)
+{{- if .Values.secrets.existingSecret }}
+  password: ATLAS_DEFAULT_USER_PASSWORD in the Secret {{ .Values.secrets.existingSecret }}. Read it with
+{{- else }}
+  password: the value in the release's Secret. Read it with
+{{- end }}
+
+  kubectl --namespace {{ .Release.Namespace }} get secret {{ include "security-atlas.secretName" . }} \
+    -o jsonpath='{.data.ATLAS_DEFAULT_USER_PASSWORD}' | base64 -d
+
+The account is seeded once: if this database already had it, its password is
+unchanged.
 Change this password immediately after first sign-in.
 {{- else -}}
 OIDC is configured against issuer {{ .Values.oidc.issuer }}.
@@ -77,8 +103,8 @@ see "Change, reset or recover a password" in the install guide for a way that
 keeps it off screen.
 
 {{ if not .Values.secrets.existingSecret -}}
-WARNING: this release rendered an inline Secret from values. Every credential
-defaults to the literal placeholder "changeme". For anything beyond a
+WARNING: this release rendered an inline Secret from values. The Postgres and
+MinIO passwords default to the literal placeholder "changeme". For anything beyond a
 throwaway cluster, pre-create a Kubernetes Secret and set
 `secrets.existingSecret` — see deploy/helm/README.md "Secrets".
 {{- end }}

@@ -7,7 +7,8 @@
 # IdP, pre-created Secret, Ingress + TLS) see `values-production.yaml`.
 #
 # IMPORTANT — every credential below is the literal placeholder string
-# `changeme`. NOTHING here is a real secret. Override every `changeme`
+# `changeme`, except bearerHashKey, bootstrapToken and defaultUserPassword,
+# which are generated when empty. NOTHING here is a real secret. Override every `changeme`
 # before any non-throwaway install:
 #   helm install security-atlas ./deploy/helm \
 #     --set secrets.postgresAppPassword=$(openssl rand -hex 32) ...
@@ -21,11 +22,11 @@ fullnameOverride: ""
 
 # ---------------------------------------------------------------------------
 # Images. Default tags track Chart.appVersion; override per release. The
-# atlas server + web frontend + bootstrap/migration images are published by
-# .github/workflows/container-publish.yml.
+# published names are <repository> (server), <repository>-web and
+# <repository>-bootstrap (.github/workflows/container-publish.yml).
 # ---------------------------------------------------------------------------
 image:
-  # -- Container registry + repository prefix for all first-party images.
+  # -- Container registry + repository of the first-party images.
   registry: ghcr.io
   repository: mgoodric/security-atlas
   # -- Global image pull policy.
@@ -41,14 +42,20 @@ imagePullSecrets: []
 # atlas — the platform server. gRPC :50051 + HTTP :8080 (/health).
 # ---------------------------------------------------------------------------
 atlas:
-  # -- Number of atlas server replicas. The server is stateless (state lives
-  #    in Postgres / NATS / S3), so this scales horizontally. Every replica
+  # -- Number of atlas server replicas. Data lives in Postgres / NATS / S3, so
+  #    this scales horizontally; several replicas also need
+  #    oauth.signingKey.existingSecret. Every replica
   #    runs the scheduled jobs, which is safe; size Postgres max_connections
   #    for them (README "Database connections and replicas").
   replicaCount: 1
+  # -- Container securityContext: the distroless image's `nonroot` user. Set null to leave the user to the
+  #    platform (OpenShift).
+  securityContext:
+    runAsUser: 65532
+    runAsGroup: 65532
   image:
     # -- Repository for the atlas server image (defaults to
-    #    `<image.repository>/atlas`).
+    #    `<image.repository>`).
     repository: ""
     # -- Tag override for just the atlas image.
     tag: ""
@@ -87,8 +94,13 @@ atlas:
 web:
   # -- Number of web frontend replicas. Stateless — scales horizontally.
   replicaCount: 1
+  # -- Container securityContext: the image's `node` user. Set null to leave the user to the
+  #    platform (OpenShift).
+  securityContext:
+    runAsUser: 1000
+    runAsGroup: 1000
   image:
-    # -- Repository for the web image (defaults to `<image.repository>/web`).
+    # -- Repository for the web image (defaults to `<image.repository>-web`).
     repository: ""
     # -- Tag override for just the web image.
     tag: ""
@@ -126,6 +138,11 @@ web:
 # volumeClaimTemplate persists JetStream stream state across restarts.
 # ---------------------------------------------------------------------------
 nats:
+  # -- Container securityContext: the image defaults to root; NATS needs only /data. Set null to leave the user to the
+  #    platform (OpenShift).
+  securityContext:
+    runAsUser: 1000
+    runAsGroup: 1000
   image:
     # -- NATS image repository.
     repository: nats
@@ -164,8 +181,8 @@ postgres:
   # -- The application role (RLS-enforced). The atlas server connects as
   #    this. Password comes from secrets.postgresAppPassword.
   appUser: atlas_app
-  # -- The migration role (BYPASSRLS CREATEROLE — slice 065). The pre-install
-  #    Job + boot-time schema import connect as this. On a shared cluster the
+  # -- The migration role (BYPASSRLS CREATEROLE — slice 065). Both Jobs
+  #    and the boot-time schema import connect as this. On a shared cluster the
   #    operator must pre-create this role with BYPASSRLS CREATEROLE and own
   #    schema public — see README "External Postgres". Password comes from
   #    secrets.postgresMigratePassword (may be empty for trust auth).
@@ -180,9 +197,14 @@ postgres:
 minio:
   # -- Bundle an in-cluster MinIO. Set false to use external S3.
   enabled: true
+  # -- Container securityContext: the image's `nonroot` user. Set null to leave the user to the
+  #    platform (OpenShift).
+  securityContext:
+    runAsUser: 65532
+    runAsGroup: 65532
   image:
     # Chainguard's MinIO build; `minio/minio` is no longer on Docker Hub.
-    # The bucket-bootstrap Job reuses this image for its bundled `mc`.
+    # The atlas pod's bucket init container reuses it for its bundled `mc`.
     repository: cgr.dev/chainguard/minio
     tag: latest@sha256:e7ca559d9f7c0b5f24f5f669bb92f40f3ca88d56273b808bf3a7c116c17d2ffa
   # -- Persistent volume for MinIO object data.
@@ -228,6 +250,25 @@ artifacts:
   region: us-east-1
 
 # ---------------------------------------------------------------------------
+# oauth — the key that signs sign-in and API tokens (ES256). See README
+# "OAuth signing key". The chart never generates or prints one.
+# ---------------------------------------------------------------------------
+oauth:
+  signingKey:
+    # -- Name of a pre-created Secret whose entries are PKCS#8 PEM P-256 keys
+    #    named <yyyymmddThhmmssZ>.key; the last name in order signs. REQUIRED
+    #    for more than one atlas replica (replicaCount or an autoscaler).
+    existingSecret: ""
+    # -- Without existingSecret, the single replica generates a key on first
+    #    boot and keeps it on this volume.
+    persistence:
+      # -- false keeps the key in an emptyDir: every restart signs everyone out.
+      enabled: true
+      size: 64Mi
+      # -- StorageClass for the key PVC. Empty = cluster default.
+      storageClass: ""
+
+# ---------------------------------------------------------------------------
 # oidc — authentication. The platform is an OIDC relying party only (never
 # an IdP). Leave issuer empty to run in local-user mode (the bootstrap seeds
 # a default local user — fine for solo deployments). Set issuer + clientId +
@@ -257,13 +298,24 @@ oidc:
     secretKey: oidc-secret-key
 
 # ---------------------------------------------------------------------------
-# bootstrap — first-boot seed configuration consumed by the migration Job.
-# The Job (pre-install / pre-upgrade hook) runs the slice-037/065
-# bootstrap.sh: applies roles + forward migrations (idempotent via the
-# schema_migrations ledger), seeds the default tenant / scope / user, imports
-# the SCF catalog, and uploads the SOC 2 control bundles.
+# bootstrap — the two Jobs. The migration Job (pre-install / pre-upgrade hook)
+# runs migrate.sh: roles + forward migrations (idempotent via the
+# schema_migrations ledger). The bootstrap Job (post-install / post-upgrade
+# hook) runs bootstrap.sh: seeds the default tenant / scope / user, imports the
+# SCF catalog, and uploads the SOC 2 control bundles.
 # ---------------------------------------------------------------------------
 bootstrap:
+  # -- Container securityContext: the image's `postgres` user, for both Jobs. Set null to leave the user to the
+  #    platform (OpenShift).
+  securityContext:
+    runAsUser: 70
+    runAsGroup: 70
+  image:
+    # -- Repository for the bootstrap image (defaults to
+    #    `<image.repository>-bootstrap`).
+    repository: ""
+    # -- Tag override for just the bootstrap image.
+    tag: ""
   # -- Default tenant UUID. The solo operator is a single-tenant deployment
   #    of the multi-tenant system. Leave default unless migrating data.
   tenantId: "00000000-0000-4000-8000-000000000001"
@@ -294,9 +346,9 @@ bootstrap:
 #
 #  (2) inline (DEV CONVENIENCE): leave existingSecret empty and the chart
 #      renders a Secret named "<release>-security-atlas-secrets" from the
-#      values below. Every value here is the literal placeholder `changeme`
-#      — override them all via --set / a private values file. This is for
-#      throwaway clusters only.
+#      values below. The default credentials are generated; the Postgres and
+#      MinIO passwords are the literal placeholder `changeme` — override them
+#      via --set / a private values file. This is for throwaway clusters only.
 # ---------------------------------------------------------------------------
 secrets:
   # -- Name of a pre-existing Secret to consume. When set, the inline values
@@ -309,15 +361,19 @@ secrets:
   #    as `changeme` and overridden, or set empty for trust auth on a
   #    dedicated cluster.
   postgresMigratePassword: changeme
-  # -- HMAC key for api_keys.token_hash (slice 034). The atlas server
-  #    refuses to boot without it. MUST be high-entropy: openssl rand -hex 32.
-  bearerHashKey: changeme
-  # -- Pre-shared admin bearer token used by the migration Job to upload
-  #    control bundles. Rotate / revoke after first boot. openssl rand -hex 32.
-  bootstrapToken: changeme
-  # -- Default local-mode user password seeded on first boot. Change it
-  #    immediately after first sign-in.
-  defaultUserPassword: changeme
+  # -- The next three are default credentials (#3295). Empty: the chart keeps
+  #    the value already in its Secret, else generates one; a value set here
+  #    wins, and the old placeholder `changeme` is refused. A tool that renders
+  #    the chart without reading the cluster (Argo CD, `helm template`) would
+  #    change them on every render: use existingSecret there. See README
+  #    "Default credentials".
+  # -- HMAC key for api_keys.token_hash (slice 034), 32 bytes or more.
+  bearerHashKey: ""
+  # -- Pre-shared admin bearer token the atlas server accepts at boot. `none`
+  #    turns it off, and it stays off on later upgrades.
+  bootstrapToken: ""
+  # -- Password of the default local-mode user, seeded once on first install.
+  defaultUserPassword: ""
   # -- OIDC client secret. Only used when oidc.issuer is set.
   oidcClientSecret: changeme
   # -- Inline ATLAS_OIDC_SECRET_KEY (dev convenience). Empty renders
