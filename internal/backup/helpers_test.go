@@ -141,7 +141,7 @@ func TestConfigFromLookupDefaults(t *testing.T) {
 	if cfg.Dir != DefaultDir {
 		t.Errorf("Dir default = %q, want %q", cfg.Dir, DefaultDir)
 	}
-	if cfg.Interval != DefaultInterval || cfg.VerifyInterval != DefaultVerifyInterval {
+	if cfg.Interval != DefaultInterval || cfg.VerifyInterval != DefaultVerifyInterval || cfg.MaxDuration != DefaultMaxDuration {
 		t.Errorf("interval defaults wrong: %v / %v", cfg.Interval, cfg.VerifyInterval)
 	}
 	if cfg.KeepDaily != DefaultKeepDaily || cfg.KeepWeekly != DefaultKeepWeekly {
@@ -162,6 +162,7 @@ func TestConfigFromLookupOverrides(t *testing.T) {
 		envBackupInterval:    "6h",
 		envVerifyInterval:    "12h",
 		envKeepDaily:         "14",
+		envMaxDuration:       "3h",
 		envKeepWeekly:        "8",
 		envVerifyMaintenance: "template1",
 	}

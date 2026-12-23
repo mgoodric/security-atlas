@@ -2,6 +2,7 @@ package backup
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -81,11 +82,25 @@ func (b *Backuper) BackupOnce(ctx context.Context) (RunResult, error) {
 	name := ArtifactName(b.now())
 	res.Name = name
 	// The dump streams straight into the target; a dump error reaches Put,
-	// which then publishes nothing.
-	size, hash, err := b.target.Put(ctx, name, func(w io.Writer) error {
-		return Dump(ctx, b.pool, w)
+	// which then publishes nothing. The time limit covers Put as well, so an
+	// upload that hangs cannot hold the dump's snapshot open.
+	limit := b.cfg.MaxDuration
+	if limit <= 0 {
+		limit = DefaultMaxDuration
+	}
+	dumpCtx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	size, hash, err := b.target.Put(dumpCtx, name, func(w io.Writer) error {
+		if err := Dump(dumpCtx, b.pool, w); err != nil {
+			return err
+		}
+		return dumpCtx.Err()
 	})
 	if err != nil {
+		// Recorded and alerted on ctx: dumpCtx has expired.
+		if ctx.Err() == nil && errors.Is(dumpCtx.Err(), context.DeadlineExceeded) {
+			return fail(fmt.Sprintf("exceeded the %s time limit (%s)", limit, envMaxDuration), err)
+		}
 		return fail("dump and write artifact", err)
 	}
 	res.Size, res.Hash = size, hash

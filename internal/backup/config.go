@@ -43,6 +43,7 @@ const (
 	envBackupInterval    = "ATLAS_BACKUP_INTERVAL"
 	envVerifyInterval    = "ATLAS_BACKUP_VERIFY_INTERVAL"
 	envKeepDaily         = "ATLAS_BACKUP_KEEP_DAILY"
+	envMaxDuration       = "ATLAS_BACKUP_MAX_DURATION"
 	envKeepWeekly        = "ATLAS_BACKUP_KEEP_WEEKLY"
 	envTargetKind        = "ATLAS_BACKUP_TARGET"    // local | s3
 	envS3Bucket          = "ATLAS_BACKUP_S3_BUCKET" // s3 target bucket
@@ -55,8 +56,10 @@ const (
 const (
 	DefaultInterval       = 24 * time.Hour
 	DefaultVerifyInterval = 24 * time.Hour
-	DefaultKeepDaily      = 7
-	DefaultKeepWeekly     = 4
+	// DefaultMaxDuration bounds one backup (#3303).
+	DefaultMaxDuration = time.Hour
+	DefaultKeepDaily   = 7
+	DefaultKeepWeekly  = 4
 	// DefaultMaintenanceDB is the cluster database the verifier connects to
 	// in order to CREATE/DROP the ephemeral verification database (D6). The
 	// standard Postgres maintenance database.
@@ -77,6 +80,9 @@ type Config struct {
 	// Interval / VerifyInterval are the two scheduler cadences.
 	Interval       time.Duration
 	VerifyInterval time.Duration
+	// MaxDuration bounds one backup, and so how long its snapshot holds back
+	// vacuum on the live database. Zero means DefaultMaxDuration.
+	MaxDuration time.Duration
 	// KeepDaily / KeepWeekly bound retention (P0-510-3).
 	KeepDaily  int
 	KeepWeekly int
@@ -103,6 +109,7 @@ func configFromLookup(lookup func(string) (string, bool)) Config {
 		Dir:            DefaultDir,
 		Interval:       DefaultInterval,
 		VerifyInterval: DefaultVerifyInterval,
+		MaxDuration:    DefaultMaxDuration,
 		KeepDaily:      DefaultKeepDaily,
 		KeepWeekly:     DefaultKeepWeekly,
 		MaintenanceDB:  DefaultMaintenanceDB,
@@ -130,6 +137,11 @@ func configFromLookup(lookup func(string) (string, bool)) Config {
 	if v, ok := lookup(envVerifyInterval); ok {
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
 			cfg.VerifyInterval = d
+		}
+	}
+	if v, ok := lookup(envMaxDuration); ok {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			cfg.MaxDuration = d
 		}
 	}
 	if v, ok := lookup(envKeepDaily); ok {

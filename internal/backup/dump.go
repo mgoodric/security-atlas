@@ -8,14 +8,17 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// querier is the narrow read surface the dumper needs. Both *pgxpool.Pool
-// and *pgx.Conn satisfy it.
+// txBeginner opens the dump's snapshot. Both *pgxpool.Pool and *pgx.Conn
+// satisfy it.
+type txBeginner interface {
+	BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error)
+}
+
+// querier is the narrow read surface the dumper needs.
 type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
 // Dump writes a pure-Go logical dump of the database reachable through q
@@ -38,10 +41,27 @@ type querier interface {
 // — the deliberate RLS-boundary crossing the slice doc names, contained at
 // the deployment privilege tier (the caller is the in-process scheduler).
 //
+// Everything is read in one read-only REPEATABLE READ transaction, so all
+// tables show the database at a single moment and a row never appears without
+// the row it refers to (#3303). The transaction stays open until the last row
+// is written, so the caller bounds it with ctx.
+//
 // The dump streams to w as rows arrive from the server, so memory is bounded
 // by the largest single row, not by the database size (#3293). On error, what
 // already reached w is an incomplete dump: the caller must discard it.
-func Dump(ctx context.Context, q querier, w io.Writer) error {
+func Dump(ctx context.Context, db txBeginner, w io.Writer) error {
+	tx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return fmt.Errorf("backup: begin snapshot: %w", err)
+	}
+	// Nothing was written to the database, so rollback ends it. Not on ctx:
+	// an expired deadline must not stop the snapshot being released.
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	return dumpSnapshot(ctx, tx, w)
+}
+
+// dumpSnapshot writes the dump from q, which must be a single snapshot.
+func dumpSnapshot(ctx context.Context, q querier, w io.Writer) error {
 	tables, err := listUserTables(ctx, q)
 	if err != nil {
 		return err
@@ -216,7 +236,11 @@ func dumpTableData(ctx context.Context, q querier, w io.Writer, table string) er
 	}
 	selectCols := strings.Join(colList, ", ")
 
-	rows, err := q.Query(ctx, fmt.Sprintf("SELECT %s FROM %s", selectCols, qt)) //nolint:gosec // idents quoted from pg_catalog
+	// rows.Close reads whatever the query has left. Cancelling first makes a
+	// failed write stop the query instead of reading the rest of the table.
+	qctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	rows, err := q.Query(qctx, fmt.Sprintf("SELECT %s FROM %s", selectCols, qt)) //nolint:gosec // idents quoted from pg_catalog
 	if err != nil {
 		return fmt.Errorf("select rows: %w", err)
 	}
@@ -226,6 +250,7 @@ func dumpTableData(ctx context.Context, q querier, w io.Writer, table string) er
 	for rows.Next() {
 		vals, err := rows.Values()
 		if err != nil {
+			cancel()
 			return fmt.Errorf("row values: %w", err)
 		}
 		lits := make([]string, len(vals))
@@ -236,6 +261,7 @@ func dumpTableData(ctx context.Context, q querier, w io.Writer, table string) er
 			lits[i] = sqlLiteralForType(v, cols[i].dataType)
 		}
 		if _, err := fmt.Fprintf(w, "%s(%s);\n", insertPrefix, strings.Join(lits, ", ")); err != nil {
+			cancel()
 			return fmt.Errorf("write row: %w", err)
 		}
 	}
