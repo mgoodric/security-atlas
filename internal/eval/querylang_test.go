@@ -9,8 +9,11 @@ package eval
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // ===== AC-12: JSON-path per-record classification + rollup =====
@@ -355,5 +358,33 @@ func TestSupportedQueryLanguages(t *testing.T) {
 		if SupportedQueryLanguages[lang] {
 			t.Fatalf("%q must NOT be supported (fail-loud language)", lang)
 		}
+	}
+}
+
+// #3263: the SQL query's context deadline and statement_timeout are the same
+// length, so either can report it. Both give the text the docs tell an
+// operator to look for, and both are ErrTimeout.
+func TestClassifySQLError_DeadlineIsATimeout(t *testing.T) {
+	t.Parallel()
+	for _, cause := range []error{
+		context.DeadlineExceeded,
+		fmt.Errorf("timeout: %w", context.DeadlineExceeded),
+		&fakeErr{"ERROR: canceling statement due to statement timeout (SQLSTATE 57014)"},
+	} {
+		err := classifySQLError(cause)
+		if !errors.Is(err, ErrTimeout) || !errors.Is(err, ErrSQLQuery) || errors.Is(err, ErrUnevaluable) ||
+			!strings.Contains(err.Error(), "statement timeout after 5s") {
+			t.Errorf("classifySQLError(%v) = %v", cause, err)
+		}
+	}
+}
+
+func TestEvalJSONPathQuery_SpentDeadlineIsATimeout(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	_, err := evalJSONPathQuery(ctx, "$.ok", []inWindowRecord{{payload: []byte(`{"ok":true}`)}})
+	if !errors.Is(err, ErrTimeout) || !strings.Contains(err.Error(), "timed out after 5s") {
+		t.Errorf("err = %v", err)
 	}
 }

@@ -17,7 +17,7 @@
 //     is `stale` today even though no new evidence arrived.
 //
 // Both paths are READ-ONLY against the evidence ledger and write ONLY
-// control_evaluations — constitutional invariant #2 holds in the background
+// control_evaluations and control_evaluation_failures — constitutional invariant #2 holds in the background
 // job exactly as it does in the synchronous engine.
 package eval
 

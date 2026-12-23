@@ -205,6 +205,7 @@ type Querier interface {
 	// WITH CHECK on tenant_write rejects a tenant_id that does not match the GUC,
 	// so a mis-scoped write fails closed rather than landing in another tenant.
 	ClaimStalenessRollup(ctx context.Context, arg ClaimStalenessRollupParams) (pgtype.UUID, error)
+	ClearControlEvaluationFailure(ctx context.Context, arg ClearControlEvaluationFailureParams) error
 	// First half of moving the default: the partial unique index allows one
 	// default per tenant, so the old one is cleared before the new one is set.
 	ClearRiskCategoryDefault(ctx context.Context, arg ClearRiskCategoryDefaultParams) error
@@ -970,6 +971,7 @@ type Querier interface {
 	// which the handler maps to 404; RLS and the explicit tenant id both bind.
 	GetControlBundleForDetail(ctx context.Context, arg GetControlBundleForDetailParams) (string, error)
 	GetControlByID(ctx context.Context, arg GetControlByIDParams) (GetControlByIDRow, error)
+	GetControlEvaluationFailure(ctx context.Context, arg GetControlEvaluationFailureParams) (ControlEvaluationFailure, error)
 	// #3216: what names one control, superseded versions included: evidence
 	// stays on the version it was pushed against.
 	GetControlName(ctx context.Context, arg GetControlNameParams) (GetControlNameRow, error)
@@ -1480,7 +1482,7 @@ type Querier interface {
 	// guarantee (canvas invariant #6). Every timestamp cutoff is computed in Go
 	// and passed as an explicit parameter — never a single-placeholder
 	// expression that would trip pgx type inference (SQLSTATE 42P08).
-	// Append one evaluation row. The ONLY write this slice performs. Note the
+	// Append one evaluation row. The only write of results. Note the
 	// absence of any INSERT into evidence_records — the engine has no
 	// evidence-write surface (constitutional invariant #2).
 	InsertControlEvaluation(ctx context.Context, arg InsertControlEvaluationParams) (ControlEvaluation, error)
@@ -3081,7 +3083,9 @@ type Querier interface {
 	// The inner DISTINCT ON collapses the append-only control_evaluations ledger
 	// to the latest row per (control_id, scope_cell_id). The outer aggregate
 	// keeps a control only when NO cell is non-(pass+fresh): bool_and over the
-	// per-cell pass+fresh predicate.
+	// per-cell pass+fresh predicate. The capture is a live read, so a stored
+	// 'fresh' past its window counts as stale (#3263). Stored snapshots are not
+	// rewritten.
 	ListPassingControlsForDay(ctx context.Context, arg ListPassingControlsForDayParams) ([]pgtype.UUID, error)
 	// One-shot query returning every published policy the user must
 	// acknowledge plus their most-recent ack timestamp (if any). Replaces
@@ -4095,6 +4099,12 @@ type Querier interface {
 	// system moves completed <-> verified for the plans linked to it. The
 	// function reads the tenant from app.current_tenant and refuses without it.
 	ReconcileActionPlanVerification(ctx context.Context, controlID pgtype.UUID) (int32, error)
+	// #3263: the control's latest live evaluation failed. first_failed_at keeps
+	// the start of the run of failures; a success deletes the row. Nothing is
+	// written when a live evaluation is newer than the failed run's start
+	// (database clock less the run's duration): a slow failure does not overwrite
+	// a success that landed meanwhile.
+	RecordControlEvaluationFailure(ctx context.Context, arg RecordControlEvaluationFailureParams) error
 	// Issue #2358: the boot seed kept a reviewed lineage (keepReviewedAnchor)
 	// instead of applying a shipped manifest. One row per tenant and bundle;
 	// first_held_at restarts when a different shipped manifest is held back.

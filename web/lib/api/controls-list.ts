@@ -1,6 +1,7 @@
 // Slice 370 — controls list view + scope cells + tenant controls,
 // extracted from the former `web/lib/api.ts` god-file.
 
+import type { EvaluationFailure } from "./control-detail";
 import { APIError } from "./base";
 import { apiFetch, upstreamErrorMessage } from "./_shared";
 import type { AnchorWithState } from "./anchors";
@@ -211,6 +212,8 @@ export async function fetchTenantControlsList(): Promise<TenantControl[]> {
 // This is the /controls page's default "My controls" view; the SCF
 // catalog stays available as a separate view over `/api/controls`.
 export type ControlWithState = TenantControl & {
+  // #3263: present while the latest evaluation failed or timed out.
+  evaluation_failure?: EvaluationFailure;
   scf_anchor_id: string | null;
   state: AnchorWithState["state"];
   frameworks: string[];

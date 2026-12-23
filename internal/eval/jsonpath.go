@@ -82,7 +82,7 @@ func evalJSONPathQuery(ctx context.Context, expr string, records []inWindowRecor
 	for _, r := range records {
 		select {
 		case <-ctx.Done():
-			return "", fmt.Errorf("%w: timed out after %s", ErrJSONPathQuery, jsonPathEvalTimeout)
+			return "", timedOut(fmt.Errorf("%w: timed out after %s", ErrJSONPathQuery, jsonPathEvalTimeout))
 		default:
 		}
 
@@ -113,6 +113,11 @@ func evalJSONPathQuery(ctx context.Context, expr string, records []inWindowRecor
 		} else {
 			perRecord = append(perRecord, inWindowRecord{result: ResultFail})
 		}
+	}
+
+	// The last record can spend the limit too.
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return "", timedOut(fmt.Errorf("%w: timed out after %s", ErrJSONPathQuery, jsonPathEvalTimeout))
 	}
 
 	return computeResult(perRecord), nil
