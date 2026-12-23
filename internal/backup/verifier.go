@@ -153,7 +153,7 @@ func (v *Verifier) hashArtifact(ctx context.Context, name string) (int64, string
 func (v *Verifier) restoreAndSmoke(ctx context.Context, name, wantHash string) (int, error) {
 	ephemeralName := fmt.Sprintf("atlas_restore_verify_%d", v.now().UnixNano())
 
-	admin, err := pgx.Connect(ctx, replaceDBName(v.migratorDSN, v.maintenanceDB))
+	admin, err := connect(ctx, replaceDBName(v.migratorDSN, v.maintenanceDB))
 	if err != nil {
 		return 0, fmt.Errorf("connect maintenance db: %w", err)
 	}
@@ -173,7 +173,7 @@ func (v *Verifier) restoreAndSmoke(ctx context.Context, name, wantHash string) (
 		}
 	}()
 
-	eph, err := pgx.Connect(ctx, replaceDBName(v.migratorDSN, ephemeralName))
+	eph, err := connect(ctx, replaceDBName(v.migratorDSN, ephemeralName))
 	if err != nil {
 		return 0, fmt.Errorf("connect ephemeral db: %w", err)
 	}

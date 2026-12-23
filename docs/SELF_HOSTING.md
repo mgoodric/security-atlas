@@ -528,7 +528,7 @@ curl -fsSL \
   https://raw.githubusercontent.com/mgoodric/security-atlas/main/deploy/watchtower/docker-compose.example.yml \
   -o docker-compose.yml
 
-# 3. Edit the Postgres password and DATABASE_URL.
+# 3. Edit the Postgres password and DATABASE_URL_APP.
 ${EDITOR:-vi} docker-compose.yml
 
 # 4. Bring it up.
@@ -626,7 +626,7 @@ curl -fsSL \
   https://raw.githubusercontent.com/mgoodric/security-atlas/main/deploy/watchtower/docker-compose.example.yml \
   -o docker-compose.yml
 
-# Edit DATABASE_URL password.
+# Edit DATABASE_URL_APP password.
 nano docker-compose.yml
 
 # Bring it up.

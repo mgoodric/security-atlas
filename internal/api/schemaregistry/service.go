@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -126,6 +127,12 @@ func (s *Service) ImportPlatformSchemas(ctx context.Context, root fs.FS) (insert
 			CreatedBy:         "platform-bundled",
 		})
 		if err != nil {
+			// Another replica booting at the same time inserted it between
+			// the read above and this insert. Carry on with the rest.
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation
+				continue
+			}
 			return inserted, 0, fmt.Errorf("insert %s/%s: %w", ps.Kind, ps.Semver, err)
 		}
 		inserted++
