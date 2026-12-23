@@ -24,7 +24,8 @@ export function isDecisionRecorded(
 
 // decisionErrorMessage turns a refused decision into words for the person at
 // the page. It never shows the response body (#3247). Approve answers
-// expired_token or invalid_grant; Deny answers 404 for a used code.
+// expired_token or invalid_grant; Deny answers expired_token, or 404 for a
+// used code.
 export function decisionErrorMessage(status: number, body: unknown): string {
   // RFC 8628 puts its code in `error`; a 5xx reads as none (#2433).
   const code = upstreamErrorText(status, body, "");

@@ -38,6 +38,10 @@ func TestValidatePublicURL(t *testing.T) {
 		" https://atlas.example.com",
 		"https://atlas.example.com/app ",
 		"https://user:secret@atlas example.com",
+		"https://user:secret@atlas.example.com",
+		"https://secret@atlas.example.com",
+		// The compose default when WEB_PORT holds an address.
+		"http://localhost:127.0.0.1:3000",
 	} {
 		err := oauth.ValidatePublicURL(raw)
 		if err == nil {

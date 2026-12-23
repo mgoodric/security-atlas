@@ -109,9 +109,18 @@ func main() {
 
 	// #3247: a public URL that is not one gives broken links with no other
 	// sign, so refuse to start.
-	publicURL := os.Getenv("ATLAS_PUBLIC_BASE_URL")
-	if err := oauthapi.ValidatePublicURL(publicURL); err != nil {
-		fmt.Fprintf(os.Stderr, "atlas: ATLAS_PUBLIC_BASE_URL %v\n", err)
+	publicURL, publicURLWarning, err := resolvePublicURL(
+		os.Getenv("ATLAS_PUBLIC_BASE_URL"), os.Getenv("ATLAS_PUBLIC_BASE_URL_DEFAULT"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "atlas: %v\n", err)
+		os.Exit(1)
+	}
+	if publicURLWarning != "" {
+		fmt.Fprintln(os.Stderr, "atlas: WARNING — "+publicURLWarning)
+	}
+	// The notification channels read this variable themselves.
+	if err := os.Setenv("ATLAS_PUBLIC_BASE_URL", publicURL); err != nil {
+		fmt.Fprintf(os.Stderr, "atlas: set ATLAS_PUBLIC_BASE_URL: %v\n", err)
 		os.Exit(1)
 	}
 
