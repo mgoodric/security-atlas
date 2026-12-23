@@ -112,8 +112,9 @@ Only which twin fires changes.
   `sqlc.yaml`, `proto/**`, `gen/**`, `buf*.yaml`, `policies/**`,
   `schemas/**`, `fixtures/**`, `deploy/**`, Dockerfiles, compose files,
   `.github/**`, `justfile`, `scripts/**`, `.golangci.yml`,
-  `.pre-commit-config.yaml`, `.nvmrc`, `codecov.yml`, and
-  `web/lib/contracts/**`.
+  `.pre-commit-config.yaml`, `.nvmrc`, `codecov.yml`,
+  `web/lib/contracts/**`, and `web/components/calendar/event-day.ts`
+  (parsed by `internal/api/calendar/event_day_sync_test.go`).
 - **A web file a Go test reads is shared.** The contract-tier goldens in
   `web/lib/contracts/*.golden.json` are recorded by Go provider tests
   under `internal/api/**` (e.g. `internal/api/version_contract_test.go`)

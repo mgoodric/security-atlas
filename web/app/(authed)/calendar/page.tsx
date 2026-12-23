@@ -208,7 +208,8 @@ function CalendarPageInner() {
             Your feed shows what your role can see each time it refreshes. An
             older feed URL leaves out risk, action-plan, vendor, exception and
             offboarding events: if yours is missing them, re-subscribe to
-            include them.
+            include them. &quot;Subscribe in calendar&quot; creates a new URL
+            each time, since the old one is shown only once.
           </p>
           {subscribeMsg && (
             <p
