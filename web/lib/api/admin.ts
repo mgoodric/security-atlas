@@ -79,8 +79,12 @@ export type AdminCredentialRotateResponse = {
 export async function listAdminCredentials(
   bearer: string,
   mintedBy?: string,
+  ownedBy?: string,
 ): Promise<AdminCredential[]> {
-  const qs = mintedBy ? `?minted_by=${encodeURIComponent(mintedBy)}` : "";
+  const query = new URLSearchParams();
+  if (mintedBy) query.set("minted_by", mintedBy);
+  if (ownedBy) query.set("owned_by", ownedBy);
+  const qs = query.size > 0 ? `?${query}` : "";
   const res = await apiFetch(`/v1/admin/credentials${qs}`, bearer);
   const body = (await res.json()) as AdminCredentialListResponse;
   return body.items;

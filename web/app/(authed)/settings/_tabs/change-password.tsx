@@ -65,7 +65,7 @@ export function ChangePasswordForm({
           API keys keep working: if your account was compromised,{" "}
           {canManageKeys
             ? "revoke them."
-            : "ask an administrator to revoke them."}
+            : "revoke any you created through the API (see Revoke a key in the API authentication guide), or ask an administrator."}
         </p>
         {fields.map(([id, label, value, set]) => (
           <div key={id} className="space-y-1">

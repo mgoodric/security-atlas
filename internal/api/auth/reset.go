@@ -14,6 +14,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/ratelimit"
 	"github.com/mgoodric/security-atlas/internal/auth/localpassword"
 	"github.com/mgoodric/security-atlas/internal/auth/password"
+	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
 )
 
 // AttachPasswordReset enables ResetPassword, with its own per-IP rate limit.
@@ -43,6 +44,9 @@ func (h *Handler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, http.StatusBadRequest, localpassword.ErrInvalidLink.Error())
 	case errors.Is(err, password.ErrPolicy):
 		writeAuthError(w, http.StatusUnprocessableEntity, password.PolicyText)
+	case errors.Is(err, superadmin.ErrNoPool):
+		slog.ErrorContext(r.Context(), "reset password", "err", err)
+		writeAuthError(w, http.StatusServiceUnavailable, localpassword.NoCheckerReason)
 	case err != nil:
 		slog.ErrorContext(r.Context(), "reset password", "err", err)
 		writeAuthError(w, http.StatusInternalServerError, "could not reset the password")

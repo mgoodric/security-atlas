@@ -14,6 +14,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
 	"github.com/mgoodric/security-atlas/internal/auth/localpassword"
+	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
 )
 
 // PasswordResetHandler serves the reset-link route.
@@ -55,6 +56,8 @@ func (h *PasswordResetHandler) Issue(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, localpassword.ErrNoLocalPassword):
 		httpresp.WriteError(w, http.StatusConflict,
 			"this person has no local password to reset. They sign in through single sign-on, or their account is not active")
+	case errors.Is(err, superadmin.ErrNoPool):
+		httpresp.WriteError(w, http.StatusServiceUnavailable, localpassword.NoCheckerReason)
 	case errors.Is(err, localpassword.ErrConflict):
 		httpresp.WriteError(w, http.StatusConflict, err.Error())
 	case err != nil:

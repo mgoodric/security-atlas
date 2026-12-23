@@ -187,6 +187,10 @@ Docker, run `atlas-cli users reset-password` with `DATABASE_URL` set to the
 (`docker compose ... build atlas-bootstrap`), so that the image has the
 command.
 
+Reset links need the server to have `DATABASE_URL` (the `atlas_migrate`
+connection) as well as `DATABASE_URL_APP`; the shipped compose file and chart
+set it. Without it, issuing or using a link answers 503.
+
 ## Bootstrap credentials — what gets created
 
 First boot creates **two distinct credentials** the operator should know

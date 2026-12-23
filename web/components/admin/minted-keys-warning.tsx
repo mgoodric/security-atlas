@@ -32,9 +32,12 @@ export function mintedKeysQueryKey(userId: string) {
   return ["admin-creds", "minted-by", userId];
 }
 
-async function fetchMintedKeys(userId: string): Promise<AdminCredential[]> {
+async function fetchMintedKeys(
+  userId: string,
+  filter: string,
+): Promise<AdminCredential[]> {
   const res = await fetch(
-    `/api/admin/credentials?minted_by=${encodeURIComponent(userId)}`,
+    `/api/admin/credentials?${filter}=${encodeURIComponent(userId)}`,
     { cache: "no-store" },
   );
   if (!res.ok) throw new Error(`list minted keys: ${res.status}`);
@@ -51,25 +54,29 @@ async function revokeKey(id: string): Promise<void> {
 }
 
 // #3226: the same panel serves a password reset, by an admin or by the
-// person themselves, where the keys also survive.
+// person themselves. There it lists every key that acts as the user, not only
+// the ones they minted: a calendar feed token has an owner and no minter.
 const COPY = {
   revoke: {
+    filter: "minted_by",
     one: "1 API key this user minted stays live",
     many: (n: number) => `${n} API keys this user minted stay live`,
     body: "Keys an admin mints are machine keys and keep working after that admin is revoked or disabled. Nothing here is revoked automatically. Revoke the ones that should not outlive this user.",
     none: "This user minted no API keys that are still live.",
   },
   "password-reset": {
-    one: "1 API key this user created stays live",
-    many: (n: number) => `${n} API keys this user created stay live`,
-    body: "A password reset does not revoke API keys, and a personal key can still act as this user. Revoke the ones you do not trust if the account was compromised.",
-    none: "This user created no API keys that are still live.",
+    filter: "owned_by",
+    one: "1 API key of this user stays live",
+    many: (n: number) => `${n} API keys of this user stay live`,
+    body: "A password reset does not revoke API keys or calendar feed links, and a personal key can still act as this user. Revoke the ones you do not trust if the account was compromised.",
+    none: "This user has no live API keys or calendar feed links.",
   },
   "own-password": {
-    one: "1 API key you created stays live",
-    many: (n: number) => `${n} API keys you created stay live`,
-    body: "Changing your password does not revoke API keys, and a personal key can still act as you. Revoke the ones you do not trust if your account was compromised.",
-    none: "You have no live API keys that you created.",
+    filter: "owned_by",
+    one: "1 API key of yours stays live",
+    many: (n: number) => `${n} API keys of yours stay live`,
+    body: "Changing your password does not revoke API keys or calendar feed links, and a personal key can still act as you. Revoke the ones you do not trust if your account was compromised.",
+    none: "You have no live API keys or calendar feed links.",
   },
 };
 
@@ -88,8 +95,8 @@ export function MintedKeysWarning({
   const otherTenant =
     !!userTenantId && !!sessionTenantId && userTenantId !== sessionTenantId;
   const list = useQuery({
-    queryKey: mintedKeysQueryKey(userId),
-    queryFn: () => fetchMintedKeys(userId),
+    queryKey: [...mintedKeysQueryKey(userId), COPY[context].filter],
+    queryFn: () => fetchMintedKeys(userId, COPY[context].filter),
     enabled: !otherTenant,
   });
   // The key id awaiting confirmation, or "all".
@@ -164,7 +171,7 @@ export function MintedKeysWarning({
             >
               <div className="flex items-center justify-between gap-2">
                 <code className="font-mono">
-                  {k.id} (…{k.last4})
+                  {k.id} (…{k.last4}){k.label ? ` ${k.label}` : ""}
                 </code>
                 {confirming === k.id ? (
                   <span className="flex gap-1">

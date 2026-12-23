@@ -95,8 +95,8 @@ test.describe("#3226 — change and reset a local password", () => {
     const form = page.getByTestId("settings-change-password");
     await expect(form).toBeVisible();
     await expect(form).toContainText("API keys keep working");
-    // Not an admin, so there is no key list here, only who can revoke.
-    await expect(form).toContainText("ask an administrator to revoke them");
+    // Not an admin, so there is no key list here, only how to revoke.
+    await expect(form).toContainText("revoke any you created through the API");
     await expect(profile).toContainText(
       "You sign in to this account with an email and password.",
     );

@@ -43,6 +43,10 @@ import (
 // link opens an account that already holds data.
 const TTL = 24 * time.Hour
 
+// NoCheckerReason is what a person is told when links cannot work because the
+// server was started without the pool the super-admin check reads through.
+const NoCheckerReason = "password reset links are unavailable: the server was started without DATABASE_URL"
+
 // me_audit_log actions (migration 20261336000000).
 const (
 	ActionChange        = "local_password_change"
@@ -75,6 +79,14 @@ var (
 	ErrConflict = errors.New("another reset link was just issued for this user. Try again")
 )
 
+// SuperAdmins answers both halves of the link guard. The issuer must hold the
+// power now; the target is protected if its person holds a grant at all, since
+// a tenant admin can disable a row and enable it again.
+type SuperAdmins interface {
+	superadmin.Checker
+	HasGrantAnyStatus(ctx context.Context, userID uuid.UUID) (bool, error)
+}
+
 // Store runs under RLS. Every query also names the tenant, so it is correct on
 // the BYPASSRLS pool atlas-cli uses.
 type Store struct {
@@ -82,14 +94,14 @@ type Store struct {
 	hasher *bearer.Hasher
 	// superAdmins answers for a person, not for one of their per-tenant
 	// rows, so it reads through the BYPASSRLS pool.
-	superAdmins superadmin.Checker
+	superAdmins SuperAdmins
 	now         func() time.Time
 }
 
 // NewStore returns a Store. hasher hashes link secrets and superAdmins guards
 // them; both may be nil for a caller that only uses OperatorSet. Without
 // superAdmins no link is issued or redeemed.
-func NewStore(pool *pgxpool.Pool, hasher *bearer.Hasher, superAdmins superadmin.Checker) *Store {
+func NewStore(pool *pgxpool.Pool, hasher *bearer.Hasher, superAdmins SuperAdmins) *Store {
 	return &Store{pool: pool, hasher: hasher, superAdmins: superAdmins, now: time.Now}
 }
 
@@ -299,10 +311,15 @@ func (s *Store) issuerMayReset(ctx context.Context, tx pgx.Tx, tenantID, issuer,
 	if !exists {
 		return ErrNotFound
 	}
+	// Also first: an account no link could open answers as such, and says
+	// nothing about who is a super admin.
+	if _, err := readAccount(ctx, tx, tenantID, target); err != nil {
+		return err
+	}
 	if s.superAdmins == nil {
 		return superadmin.ErrNoPool
 	}
-	targetSuper, err := s.superAdmins.IsSuperAdmin(ctx, target)
+	targetSuper, err := s.superAdmins.HasGrantAnyStatus(ctx, target)
 	if err != nil {
 		return fmt.Errorf("localpassword: check target: %w", err)
 	}
