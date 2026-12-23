@@ -136,21 +136,27 @@ stay verifiable but are not anchored to a long-lived identity.
    This was not tried against either service. On Azure, move to an EC P-256
    key (an RSA-2048 key is safe only once cosign is v3.1.7). Staying on v3.0.6 is only a stopgap there: bundles it signs
    with an Azure RSA key verify only with v3.0.6 and the KMS reference. On
-   GCP, move to such a key or stay on v3.0.6. Check any key with
+   GCP, move to an EC P-256 or RSA-2048 key, or stay on v3.0.6. Check any key with
    `atlas oscal config-check --probe`.
 2. **Create a KMS key** in your cloud and grant the atlas runtime
    identity `sign` + `verify` permission. cosign KMS references:
    - AWS: `awskms:///arn:aws:kms:<region>:<acct>:key/<id>` or `awskms:///alias/<name>`
    - GCP: `gcpkms://projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>`
-   - Azure: `azurekms://<vault>.vault.azure.net/keys/<key>`
-   - Vault: `hashivault://<transit-key>`
+   - Azure: `azurekms://<vault>.vault.azure.net/<key>`, or
+     `azurekms://<vault>.vault.azure.net/<key>/<version>` to name a version.
+     Leave out the `/keys/` of the key's Key Vault URL: cosign would read
+     `keys` as the key name.
+   - Vault: `hashivault://<transit-key>`. After a key rotation, set
+     `VAULT_KEY_PREFIX=vault:v<n>:` to verify a bundle that version `<n>`
+     signed; see
+     [the export guide](../../docs-site/docs/audit/verify-export.md).
 3. **Configure atlas:**
 
    ```bash
    export ATLAS_OSCAL_SIGNING_MODE=cosign-kms
    export ATLAS_COSIGN_KMS_REF="awskms:///alias/atlas-oscal"
-   # plus the cloud-SDK credential vars your provider needs (AWS_*, GOOGLE_*,
-   # AZURE_*, VAULT_*) — see the env allowlist note below.
+   # plus the credential variables your provider needs; see the env
+   # allowlist note below.
    ```
 
 4. **Verify the config:**
@@ -165,11 +171,12 @@ stay verifiable but are not anchored to a long-lived identity.
 > **Credential env allowlist (security note).** The cosign subprocess
 > does **not** inherit the atlas process's full environment. Only a
 > curated allowlist is forwarded: `PATH`, `HOME`, and the cloud-KMS
-> credential variables (`AWS_*`, `GOOGLE_*`/`CLOUDSDK_*`, `AZURE_*`,
-> `VAULT_*`). Anything else — your database DSN, OAuth signing keys — is
-> withheld from cosign. If your deployment uses a non-standard credential
-> variable, it can be added to the allowlist in code
-> (`internal/oscal/cosign/cosign.go`, `WithExtraEnvKeys`).
+> variables named in `envAllowlist` in `internal/oscal/cosign/cosign.go`.
+> These are exact names, not prefixes. For Vault they are `VAULT_ADDR`,
+> `VAULT_TOKEN` and `VAULT_KEY_PREFIX`, so `VAULT_NAMESPACE`, `BAO_*` and
+> `TRANSIT_SECRET_ENGINE_PATH` do not reach cosign. Anything else — your
+> database DSN, OAuth signing keys — is withheld. A variable that is not on
+> the list has to be added in code (`WithExtraEnvKeys`).
 
 ### `cosign-keyless` setup
 
