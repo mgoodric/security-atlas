@@ -534,9 +534,6 @@ func (h *Handler) requirementByID(ctx context.Context, id pgtype.UUID) (dbx.Fram
 	return row, err
 }
 
-// lookupRequirement resolves the {id} path segment to a framework_requirement
-// row, supporting all three forms documented on anchorsForRequirement.
-
 // versionRequirements handles GET /v1/frameworks/versions/{id}/requirements
 // (#3219): one framework version and its requirements, for browsing. A version
 // of another tenant reads as not found.
@@ -598,6 +595,8 @@ type versionRequirementWire struct {
 	Mapped bool `json:"mapped"`
 }
 
+// lookupRequirement resolves the {id} path segment to a framework_requirement
+// row, supporting all three forms documented on anchorsForRequirement.
 func (h *Handler) lookupRequirement(ctx context.Context, idOrCode string) (dbx.FrameworkRequirement, bool, error) {
 	if uid, err := uuid.Parse(idOrCode); err == nil {
 		row, err := h.requirementByID(ctx, pgtype.UUID{Bytes: uid, Valid: true})
