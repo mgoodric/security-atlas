@@ -40,6 +40,7 @@ import {
   formatFrozenEvidenceBound,
 } from "@/components/audit/period-evidence-summary-view";
 import { fetchPeriodEvidenceSummary } from "@/lib/api/control-detail";
+import { useOwnControlNames } from "@/lib/use-own-control-names";
 
 export function PeriodEvidenceSummaryCard({
   auditPeriodId,
@@ -98,6 +99,8 @@ function SummaryBody({
 }: {
   data: Parameters<typeof buildPeriodEvidenceSummaryView>[0];
 }) {
+  // #3344: a control with its own ID is named by it.
+  const { ownId } = useOwnControlNames();
   const view = buildPeriodEvidenceSummaryView(data);
   return (
     <div className="space-y-3" data-testid="period-evidence-summary-body">
@@ -140,7 +143,7 @@ function SummaryBody({
                   variant="outline"
                   className="font-mono text-xs"
                 >
-                  {c.kind}:{c.id.slice(0, 8)}
+                  {c.kind}:{ownId(c.id) ?? c.id.slice(0, 8)}
                 </Badge>
               ))}
             </div>

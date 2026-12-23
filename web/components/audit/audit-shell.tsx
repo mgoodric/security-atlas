@@ -30,16 +30,13 @@ import { useState } from "react";
 
 import { HelpScope } from "@/components/help/help-panel";
 import { OnboardingHint } from "@/components/help/onboarding-hint";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
 import type { AuditPeriod } from "@/lib/api/audit";
 import { AuditPeriodBar } from "@/components/audit/audit-period-bar";
 import { ControlNav, type NavControl } from "@/components/audit/control-nav";
 import { ControlWorkspace } from "@/components/audit/control-workspace";
 import { AnnotationDraftProvider } from "@/components/audit/annotation-draft-store";
-import { useQuery } from "@tanstack/react-query";
-import { fetchTenantControlsList } from "@/lib/api/controls-list";
-import { ownControlLabel } from "@/lib/control-label";
+import { useOwnControlNames } from "@/lib/use-own-control-names";
+import { AddControlById } from "@/components/audit/add-control-by-id";
 
 export function AuditShell({
   period,
@@ -55,13 +52,8 @@ export function AuditShell({
   const [controls, setControls] = useState<NavControl[]>(
     selectedControlId ? [{ controlId: selectedControlId }] : [],
   );
-  const [controlIdInput, setControlIdInput] = useState("");
   // #3216: a control with its own ID is named by it, not by UUID.
-  const tenantControls = useQuery({
-    queryKey: ["controls-list", "tenant"],
-    queryFn: fetchTenantControlsList,
-    staleTime: 30_000,
-  });
+  const { ownLabel } = useOwnControlNames();
 
   function addControl(id: string) {
     const trimmed = id.trim();
@@ -86,43 +78,11 @@ export function AuditShell({
             <ControlNav
               controls={controls.map((c) => ({
                 ...c,
-                label:
-                  ownControlLabel(
-                    tenantControls.data?.find((t) => t.id === c.controlId),
-                  ) ?? c.label,
+                label: ownLabel(c.controlId) ?? c.label,
               }))}
               selectedControlId={selectedControlId}
             />
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                addControl(controlIdInput);
-                setControlIdInput("");
-              }}
-              className="grid gap-1.5 border-t p-3"
-            >
-              <label className="text-xs text-muted-foreground">
-                Add a control by id
-              </label>
-              <div className="flex gap-1.5">
-                <Input
-                  type="text"
-                  value={controlIdInput}
-                  onChange={(e) => setControlIdInput(e.target.value)}
-                  placeholder="control UUID"
-                  data-testid="add-control-input"
-                  className="flex-1"
-                />
-                <Button
-                  type="submit"
-                  size="sm"
-                  variant="outline"
-                  data-testid="add-control-submit"
-                >
-                  Add
-                </Button>
-              </div>
-            </form>
+            <AddControlById onAdd={addControl} />
           </div>
           <section
             aria-label="Control workspace"

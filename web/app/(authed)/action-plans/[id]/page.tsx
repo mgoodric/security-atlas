@@ -45,8 +45,11 @@ import {
   type PlanTransition,
 } from "../lifecycle";
 import { planStatusLabel, statusLabel, statusPillClass } from "../status";
+import { useOwnControlNames } from "@/lib/use-own-control-names";
 
 export default function ActionPlanDetailPage() {
+  // #3344: a control with its own ID is named by it.
+  const { ownLabel } = useOwnControlNames();
   const params = useParams<{ id: string }>();
   const id = params.id;
   const qc = useQueryClient();
@@ -269,7 +272,7 @@ export default function ActionPlanDetailPage() {
                   href={`/controls/${encodeURIComponent(l.target_id)}`}
                   className="font-mono text-xs text-primary hover:underline"
                 >
-                  {l.target_id}
+                  {ownLabel(l.target_id) ?? l.target_id}
                 </Link>
               </li>
             ))}

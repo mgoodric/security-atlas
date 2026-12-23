@@ -24,9 +24,7 @@ import { SamplePanel } from "@/components/audit/sample-panel";
 import { WalkthroughRecorder } from "@/components/audit/walkthrough-recorder";
 import { CommentThread } from "@/components/audit/comment-thread";
 import { PeriodEvidenceSummaryCard } from "@/components/audit/period-evidence-summary";
-import { useQuery } from "@tanstack/react-query";
-import { fetchTenantControlsList } from "@/lib/api/controls-list";
-import { ownControlLabel } from "@/lib/control-label";
+import { useOwnControlNames } from "@/lib/use-own-control-names";
 
 type TabKey = "sampling" | "walkthrough" | "comments";
 
@@ -47,11 +45,7 @@ export function ControlWorkspace({
 }) {
   const [tab, setTab] = useState<TabKey>("sampling");
   // #3216: a control with its own ID is named by it, not by UUID.
-  const controls = useQuery({
-    queryKey: ["controls-list", "tenant"],
-    queryFn: fetchTenantControlsList,
-    staleTime: 30_000,
-  });
+  const { ownLabel } = useOwnControlNames();
 
   return (
     <div data-testid="control-workspace" className="grid gap-4">
@@ -60,8 +54,7 @@ export function ControlWorkspace({
           Control workspace
         </h1>
         <code className="text-xs text-muted-foreground">
-          {ownControlLabel(controls.data?.find((c) => c.id === controlId)) ??
-            controlId}
+          {ownLabel(controlId) ?? controlId}
         </code>
       </div>
 
