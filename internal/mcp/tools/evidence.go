@@ -50,13 +50,25 @@ const listEvidenceInputSchema = `{
     },
     "freshness": {
       "type": "string",
-      "description": "Freshness filter (NOT YET SUPPORTED in v1; the platform /v1/evidence endpoint does not accept a freshness filter). Filter results client-side using observed_at."
+      "description": "Freshness filter (NOT YET SUPPORTED on evidence rows — passing this returns a tool error). For stale or missing evidence use list_controls with freshness."
     },
     "limit": {
       "type": "integer",
       "minimum": 1,
       "maximum": 500,
-      "description": "Result cap; default 100, max 500."
+      "description": "Result cap; default 100. The platform pages at 200, so a larger value returns at most 200."
+    },
+    "since": {
+      "type": "string",
+      "description": "Oldest observed_at to include (RFC3339). Default is 30 days ago, so set this to see older (stale) evidence."
+    },
+    "until": {
+      "type": "string",
+      "description": "Newest observed_at to include (RFC3339). Default is now."
+    },
+    "cursor": {
+      "type": "string",
+      "description": "next_cursor from a capped result, to read the next page."
     }
   }
 }`
@@ -67,7 +79,13 @@ type listEvidenceArgs struct {
 	Result    string `json:"result"`
 	Freshness string `json:"freshness"`
 	Limit     int    `json:"limit"`
+	Since     string `json:"since"`
+	Until     string `json:"until"`
+	Cursor    string `json:"cursor"`
 }
+
+// evidencePageMax is the API's own page maximum.
+const evidencePageMax = 200
 
 // ListEvidenceTool wraps GET /v1/evidence.
 type ListEvidenceTool struct {
@@ -81,7 +99,7 @@ func NewListEvidence(c *mcp.Client) *ListEvidenceTool { return &ListEvidenceTool
 func (t *ListEvidenceTool) Definition() mcp.ToolDefinition {
 	return mcp.ToolDefinition{
 		Name:        "list_evidence",
-		Description: "List evidence records from the bearer tenant's ledger. payload_json is NEVER included in the response (P0-A5). Optional filters: control_id, kind, result.",
+		Description: "List evidence records from the bearer tenant's ledger, newest first, each naming its control. Covers the last 30 days unless since is set. payload_json is NEVER included in the response (P0-A5). Optional filters: control_id, kind, result, since, until. capped is true when more records match (page with cursor).",
 		InputSchema: json.RawMessage(listEvidenceInputSchema),
 	}
 }
@@ -93,14 +111,20 @@ func (t *ListEvidenceTool) Handle(ctx context.Context, args json.RawMessage) (an
 		return nil, err
 	}
 	if in.Freshness != "" {
-		return nil, fmt.Errorf("freshness filter not yet supported in v1: the platform /v1/evidence endpoint does not accept a freshness filter; filter client-side using observed_at, or call freshnessdrift endpoints separately (v2 follow-on)")
+		return nil, fmt.Errorf("freshness filter not yet supported on evidence rows: use list_controls with freshness=stale or no_evidence")
 	}
 	limit, err := clampLimit(in.Limit)
 	if err != nil {
 		return nil, err
 	}
+	limit = min(limit, evidencePageMax)
 
 	q := url.Values{}
+	for name, v := range map[string]string{"since": in.Since, "until": in.Until, "cursor": in.Cursor} {
+		if v != "" {
+			q.Set(name, v)
+		}
+	}
 	if in.ControlID != "" {
 		// Validate UUID format before round-trip.
 		if _, err := parseUUIDArg("control_id", in.ControlID); err != nil {
@@ -120,10 +144,6 @@ func (t *ListEvidenceTool) Handle(ctx context.Context, args json.RawMessage) (an
 			return nil, fmt.Errorf("result must be one of: pass, fail, na, inconclusive")
 		}
 	}
-	// The platform endpoint accepts ?limit=; we forward as the
-	// per-page cap. The platform also paginates via ?cursor=; v1 of
-	// the MCP tool exposes a single page only (slice-174 spillover
-	// can extend if LLM agents need cursor-following).
 	q.Set("limit", strconv.Itoa(limit))
 
 	var resp struct {
@@ -148,7 +168,7 @@ func (t *ListEvidenceTool) Handle(ctx context.Context, args json.RawMessage) (an
 		"evidence":    out,
 		"count":       len(out),
 		"limit":       limit,
-		"capped":      len(resp.Evidence) > limit,
+		"capped":      resp.NextCursor != "" || len(resp.Evidence) > limit,
 		"next_cursor": resp.NextCursor,
 	}, nil
 }
@@ -166,6 +186,18 @@ type evidenceRow struct {
 	ContentHash  string          `json:"content_hash"`
 	ScopeCell    *string         `json:"scope_cell"`
 	Result       string          `json:"result"`
+	// ControlID and ControlRef are the platform's binding of the record;
+	// Control is the control it is evidence of, null when it is none.
+	ControlID  *string       `json:"control_id"`
+	ControlRef string        `json:"control_ref,omitempty"`
+	Control    *namedControl `json:"control"`
+}
+
+type namedControl struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	SCFID    string `json:"scf_id"`
+	BundleID string `json:"bundle_id"`
 }
 
 // scrubEvidenceRows returns the input slice unchanged after re-marshal /

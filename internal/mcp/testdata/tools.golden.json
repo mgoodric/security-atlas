@@ -2,22 +2,47 @@
   "tools": [
     {
       "name": "list_controls",
-      "description": "List the bearer tenant's active controls (UCF anchors with framework satisfactions joined). Returns canonical control rows.",
+      "description": "List the tenant's active controls with current state (result), evidence freshness, when last evaluated, owner and mapped frameworks, failing first. Filter by state and freshness. total counts every match; capped is true when rows were left out (page with offset).",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "framework_id": {
-            "description": "Framework filter (NOT YET SUPPORTED in v1 — passing this returns a tool error so callers know the contract; v2 will land per-framework filtering).",
+            "description": "Framework filter (NOT YET SUPPORTED — passing this returns a tool error). Each row lists its mapped frameworks.",
+            "type": "string"
+          },
+          "freshness": {
+            "description": "Keep controls with this evidence freshness: \"stale\" (the newest evidence is too old) or \"no_evidence\". A never-evaluated control has no freshness and matches no value.",
+            "enum": [
+              "fresh",
+              "stale",
+              "no_evidence"
+            ],
             "type": "string"
           },
           "limit": {
-            "description": "Result cap; default 100, max 500. Server-side cap is the bigger of these and the platform's own ceiling.",
+            "description": "Result cap; default 100, max 500.",
             "maximum": 500,
             "minimum": 1,
             "type": "integer"
           },
+          "offset": {
+            "description": "Rows to skip, to read past a capped result.",
+            "minimum": 0,
+            "type": "integer"
+          },
           "scope": {
-            "description": "Scope cell filter (NOT YET SUPPORTED in v1 — same posture as framework_id).",
+            "description": "Scope cell filter (NOT YET SUPPORTED — passing this returns a tool error).",
+            "type": "string"
+          },
+          "state": {
+            "description": "Keep controls in this current state (worst across scope cells). Use \"fail\" for what is failing. A never-evaluated control has no state and matches no value.",
+            "enum": [
+              "pass",
+              "fail",
+              "inconclusive",
+              "excepted",
+              "na"
+            ],
             "type": "string"
           }
         },
@@ -26,18 +51,51 @@
     },
     {
       "name": "get_control",
-      "description": "Fetch a single control by UUID or SCF anchor short code. Returns the canonical control row plus its scope and current state.",
+      "description": "Fetch one control by SCF code, organisation control ID, bundle ID or UUID, and explain its current state: per scope cell states, each evidence query's outcome, evidence kinds that are missing, the last evidence date when all of it is too old, and the evidence records used (failures first). records_withheld is true when your role does not read evidence. The stored state wins over recomputed_result. They can differ because an exception is active (state excepted; see list_exceptions), the control bundle changed since it was evaluated, or a record was committed late. A query with result error could not be evaluated or ran out of time. When unevaluable is true and freshness_status is empty, nothing was loaded and the counts are unknown. Never returns evidence payloads.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "anchor_id": {
-            "description": "The control identifier. Accepts either the tenant control UUID OR the SCF anchor short code (e.g., \"IAC-37\"). Required.",
+            "description": "The control, named by its SCF code (e.g., \"IAC-37\"), the organisation's own control ID, its bundle ID or its internal UUID. A value that names no control, or more than one, is an error. Required.",
             "type": "string"
           }
         },
         "required": [
           "anchor_id"
         ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "list_needs_attention",
+      "description": "The ranked needs-attention list the dashboard shows: failing and long-inconclusive controls, approvals, policy source problems, overdue and due-soon work and ownership gaps. The \"me\" view holds only your own items; for every failing control use list_controls with state=fail. capped is true when items were left out.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "for": {
+            "description": "\"me\": items you own or must approve. \"all\": every item (admins and GRC leads only). Omit to let the platform choose.",
+            "enum": [
+              "me",
+              "all"
+            ],
+            "type": "string"
+          },
+          "limit": {
+            "description": "Result cap; default 100, max 100.",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Items to skip, to read past a capped result.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": {
+            "description": "Comma-separated item types: control, policy, risk, vendor, action_plan, exception, policy_ack, risk_acceptance, framework_scope.",
+            "type": "string"
+          }
+        },
         "type": "object"
       }
     },
@@ -106,7 +164,7 @@
     },
     {
       "name": "list_evidence",
-      "description": "List evidence records from the bearer tenant's ledger. payload_json is NEVER included in the response (P0-A5). Optional filters: control_id, kind, result.",
+      "description": "List evidence records from the bearer tenant's ledger, newest first, each naming its control. Covers the last 30 days unless since is set. payload_json is NEVER included in the response (P0-A5). Optional filters: control_id, kind, result, since, until. capped is true when more records match (page with cursor).",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -114,8 +172,12 @@
             "description": "Filter to evidence records for one control (UUID). Optional; when absent the tool returns the tenant-wide ledger window.",
             "type": "string"
           },
+          "cursor": {
+            "description": "next_cursor from a capped result, to read the next page.",
+            "type": "string"
+          },
           "freshness": {
-            "description": "Freshness filter (NOT YET SUPPORTED in v1; the platform /v1/evidence endpoint does not accept a freshness filter). Filter results client-side using observed_at.",
+            "description": "Freshness filter (NOT YET SUPPORTED on evidence rows — passing this returns a tool error). For stale or missing evidence use list_controls with freshness.",
             "type": "string"
           },
           "kind": {
@@ -123,7 +185,7 @@
             "type": "string"
           },
           "limit": {
-            "description": "Result cap; default 100, max 500.",
+            "description": "Result cap; default 100. The platform pages at 200, so a larger value returns at most 200.",
             "maximum": 500,
             "minimum": 1,
             "type": "integer"
@@ -136,6 +198,14 @@
               "na",
               "inconclusive"
             ],
+            "type": "string"
+          },
+          "since": {
+            "description": "Oldest observed_at to include (RFC3339). Default is 30 days ago, so set this to see older (stale) evidence.",
+            "type": "string"
+          },
+          "until": {
+            "description": "Newest observed_at to include (RFC3339). Default is now.",
             "type": "string"
           }
         },

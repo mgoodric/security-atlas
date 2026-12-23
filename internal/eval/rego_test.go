@@ -10,6 +10,7 @@ package eval
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -216,12 +217,28 @@ result := "pass" if {
 	}
 }
 
+// #3227 review: graph.reachable_paths recurses without checking for
+// cancellation, so it would outlive regoEvalTimeout.
+func TestEvalRegoQuery_ReachablePathsRejectedAtCompileTime(t *testing.T) {
+	t.Parallel()
+	policy := `
+package evidence.query
+result := "pass" if {
+	count(graph.reachable_paths({"a": ["b"], "b": []}, ["a"])) > 0
+}
+`
+	_, err := evalRegoQuery(context.Background(), policy, nil, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "compile") {
+		t.Fatalf("err = %v; want a compile-time rejection", err)
+	}
+}
+
 func TestSandboxCapabilities_StripsDeniedBuiltins(t *testing.T) {
 	t.Parallel()
 	caps := evalSandboxCapabilities()
 	for _, b := range caps.Builtins {
 		switch b.Name {
-		case "http.send", "net.lookup_ip_addr", "opa.runtime", "rego.parse_module":
+		case "http.send", "net.lookup_ip_addr", "opa.runtime", "rego.parse_module", "graph.reachable_paths":
 			t.Fatalf("sandbox capability set still contains denied builtin %q", b.Name)
 		}
 	}
@@ -295,5 +312,25 @@ func BenchmarkEvalRegoQueryRepeatedCompile_Uncached(b *testing.B) {
 		if _, err := q.Eval(ctx); err != nil {
 			b.Fatalf("eval: %v", err)
 		}
+	}
+}
+
+// #3227 review: a Rego query has the same 5s bound as SQL and JSONPath. An
+// empty-ledger dry run cannot catch a module that runs away on records.
+func TestEvalRegoQuery_RunawayOnOneRecordTimesOut(t *testing.T) {
+	t.Parallel()
+
+	got, err := evalRegoQuery(context.Background(), RunawayRegoForTest, nil, time.Now())
+	if err != nil || got != ResultPass {
+		t.Fatalf("empty ledger = %q, %v; want pass", got, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*regoEvalTimeout)
+	defer cancel()
+	_, err = evalRegoQuery(ctx, RunawayRegoForTest, []inWindowRecord{{result: ResultPass, observedAt: time.Now()}}, time.Now())
+	if !errors.Is(err, ErrRegoQuery) || errors.Is(err, ErrUnevaluable) || !strings.Contains(err.Error(), "timed out after") {
+		t.Fatalf("one record: err = %v; want an ErrRegoQuery timeout", err)
+	}
+	if ctx.Err() != nil {
+		t.Fatalf("only the caller's deadline stopped it")
 	}
 }

@@ -105,7 +105,11 @@ func (s *Store) loadControl(ctx context.Context, q *dbx.Queries, tenantID, contr
 // so a control whose evidence was pushed under an SCF anchor string is also
 // found, and so are the tenant's unbound records of the kinds the control's
 // queries declare (#2817, internal/evidence/unbound).
-func (s *Store) loadEvidence(ctx context.Context, q *dbx.Queries, tenantID, controlID uuid.UUID, controlRef string, asOf time.Time) ([]allRecord, error) {
+func (s *Store) loadEvidence(ctx context.Context, q *dbx.Queries, tenantID, controlID uuid.UUID, controlRef string, asOf, payloadSince time.Time) ([]allRecord, error) {
+	since := pgtype.Timestamptz{}
+	if !payloadSince.IsZero() {
+		since = pgTimestamptz(payloadSince)
+	}
 	rows, err := q.ListEvidenceForControlAsOf(ctx, dbx.ListEvidenceForControlAsOfParams{
 		TenantID:     pgUUID(tenantID),
 		ControlID:    pgUUID(controlID),
@@ -113,6 +117,7 @@ func (s *Store) loadEvidence(ctx context.Context, q *dbx.Queries, tenantID, cont
 		UnboundKinds: routed.ControlFreeKinds(),
 		RoutedKinds:  routed.Kinds(),
 		ObservedAt:   pgTimestamptz(asOf),
+		PayloadSince: since,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list evidence for control: %w", err)
