@@ -93,7 +93,12 @@ export const NAV_GROUPS: readonly {
 //
 //   * /risks/hierarchy — from the /risks page header (slice 100, audit
 //     F-3). #2081 listed it; #2774 took it back out.
-export const UNLISTED_ROUTES: readonly TitledRoute[] = ["/risks/hierarchy"];
+//   * /controls/unmapped — from the /controls page header and "Audited
+//     under" (#3215).
+export const UNLISTED_ROUTES: readonly TitledRoute[] = [
+  "/risks/hierarchy",
+  "/controls/unmapped",
+];
 
 export type NavFacts = {
   /** The caller's `/v1/me` body; decides the Admin entry. */

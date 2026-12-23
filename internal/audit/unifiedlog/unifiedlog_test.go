@@ -42,9 +42,10 @@ func TestAllKinds_SeventeenExactly(t *testing.T) {
 	// framework_posture_target_audit_log as the fifteenth, and #2172
 	// member_module_access_audit_log as the sixteenth, and #2450
 	// vendor_audit_log as the seventeenth, and #3179
-	// control_carry_forward_audit_log as the eighteenth. A change
+	// control_carry_forward_audit_log as the eighteenth, and #3215
+	// control_anchor_choice_audit_log as the nineteenth. A change
 	// to this count must come with a slice (extension or retirement).
-	if got, want := len(unifiedlog.AllKinds), 18; got != want {
+	if got, want := len(unifiedlog.AllKinds), 19; got != want {
 		t.Errorf("AllKinds len = %d; want %d", got, want)
 	}
 }

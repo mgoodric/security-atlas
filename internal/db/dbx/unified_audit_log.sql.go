@@ -348,6 +348,25 @@ WITH unified AS (
         (to_jsonb(cf) - 'tenant_id' - 'occurred_at' - 'actor'
             - 'old_control_id' - 'subject_module')::jsonb AS payload_json
     FROM control_carry_forward_audit_log cf
+
+    UNION ALL
+
+    -- 19. control_anchor_choice_audit_log (#3215): a person mapped an
+    -- unanchored control or confirmed no SCF control fits. The target is the
+    -- version chosen on; the payload holds the new version id, fit and anchor.
+    SELECT
+        occurred_at,
+        actor          AS actor_id,
+        tenant_id,
+        'control_anchor_choice'::text AS kind,
+        'control'::text AS target_type,
+        old_control_id::text AS target_id,
+        action,
+        id             AS row_id,
+        subject_module,
+        (to_jsonb(ac) - 'tenant_id' - 'occurred_at' - 'actor'
+            - 'action' - 'old_control_id' - 'subject_module')::jsonb AS payload_json
+    FROM control_anchor_choice_audit_log ac
 )
 SELECT
     unified.occurred_at,
@@ -643,6 +662,9 @@ WITH unified AS (
     UNION ALL
     SELECT occurred_at, actor, 'control_carry_forward', 'carry_forward', '', ''
     FROM control_carry_forward_audit_log
+    UNION ALL
+    SELECT occurred_at, actor, 'control_anchor_choice', action, '', ''
+    FROM control_anchor_choice_audit_log
 ),
 tuples AS (
     SELECT DISTINCT

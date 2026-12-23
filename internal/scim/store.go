@@ -274,6 +274,12 @@ func (s *Store) Replace(ctx context.Context, actorCredentialID uuid.UUID, tenant
 		if wErr != nil {
 			return wErr
 		}
+		// The address lock before the row lock, the order an SSO sign-in's
+		// upsert takes them in; the users triggers would take them the other
+		// way round and the two could deadlock (#3262).
+		if _, lErr := tx.Exec(ctx, `SELECT lock_user_email($1, $2)`, tIDU, in.UserName); lErr != nil {
+			return fmt.Errorf("scim: lock address: %w", lErr)
+		}
 		row, rErr := q.ReplaceSCIMUser(ctx, dbx.ReplaceSCIMUserParams{
 			TenantID:    tIDU,
 			ID:          pgtype.UUID{Bytes: id, Valid: true},

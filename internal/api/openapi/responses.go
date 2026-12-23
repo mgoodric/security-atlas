@@ -5,10 +5,13 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/api/adminauditlog"
 	"github.com/mgoodric/security-atlas/internal/api/admincrosswalkremap"
+	"github.com/mgoodric/security-atlas/internal/api/controldetail"
+	"github.com/mgoodric/security-atlas/internal/api/controlimports"
 	"github.com/mgoodric/security-atlas/internal/api/controls"
 	"github.com/mgoodric/security-atlas/internal/api/scfimport"
 	"github.com/mgoodric/security-atlas/internal/api/tenants"
 	"github.com/mgoodric/security-atlas/internal/control"
+	"github.com/mgoodric/security-atlas/internal/controlimport"
 	"github.com/mgoodric/security-atlas/internal/crosswalkremap"
 )
 
@@ -28,6 +31,11 @@ var ResponseSchemas = []ResponseSchema{
 	{Method: "POST", Path: "/v1/controls/remap-proposals/{id}/reject", Type: reflect.TypeOf(control.RemapDecision{})},
 	{Method: "POST", Path: "/v1/controls/remap-proposals/{id}/keep-legacy", Type: reflect.TypeOf(control.RemapDecision{})},
 	{Method: "GET", Path: "/v1/admin/crosswalk-edge-remap-proposals", Type: reflect.TypeOf(admincrosswalkremap.ListResponse{})},
+	{Method: "GET", Path: "/v1/controls/unmapped", Type: reflect.TypeOf(controlimports.UnmappedResponse{})},
+	{Method: "GET", Path: "/v1/controls/{id}/anchor-suggestions", Type: reflect.TypeOf(controlimport.ControlSuggestions{})},
+	{Method: "POST", Path: "/v1/controls/{id}/anchor", Type: reflect.TypeOf(control.SettleResult{})},
+	{Method: "POST", Path: "/v1/controls/{id}/no-fit", Type: reflect.TypeOf(control.SettleResult{})},
+	{Method: "GET", Path: "/v1/controls/{id}/versions", Type: reflect.TypeOf(controldetail.ControlVersionsResponse{})},
 	{Method: "GET", Path: "/v1/activity/actors", Type: reflect.TypeOf(adminauditlog.ActivityActorsResponse{})},
 	{Method: "GET", Path: "/v1/tenants/{id}", Type: reflect.TypeOf(tenants.TenantResponse{})},
 	{Method: "PATCH", Path: "/v1/tenants/{id}", Type: reflect.TypeOf(tenants.TenantResponse{})},
