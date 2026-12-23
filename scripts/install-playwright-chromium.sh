@@ -13,8 +13,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ATTEMPTS="${PW_ATTEMPTS:-3}"
-BROWSER_SECS="${PW_BROWSER_TIMEOUT:-120}"
-DEPS_SECS="${PW_DEPS_TIMEOUT:-150}"
+BROWSER_SECS="${PW_BROWSER_TIMEOUT:-90}"
+DEPS_SECS="${PW_DEPS_TIMEOUT:-120}"
 KILL_AFTER="${PW_KILL_AFTER:-10}"
 PW="${PLAYWRIGHT_BIN:-$ROOT/node_modules/.bin/playwright}"
 SUDO="${PW_SUDO-sudo}" # empty in the self-test

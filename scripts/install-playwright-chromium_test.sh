@@ -50,14 +50,19 @@ run() {
   : >"$STATE/calls"
   : >"$STATE/pids"
   env "$@" STATE="$STATE" PATH="$TMP/bin:$PATH" PW_SUDO="" PLAYWRIGHT_BIN="$TMP/bin/playwright" \
-    PW_BROWSER_TIMEOUT=1 PW_DEPS_TIMEOUT=1 PW_KILL_AFTER=1 \
+    PW_BROWSER_TIMEOUT=3 PW_DEPS_TIMEOUT=3 PW_KILL_AFTER=1 \
     bash "$SCRIPT" >"$STATE/out" 2>&1 || got=$?
   [[ "$got" == "$want" ]] || {
     fail "$name: exit $got, want $want"
     cat "$STATE/out"
   }
-  local pid
+  # A signalled child can take a moment to disappear.
+  local pid tries
   while read -r pid; do
+    for ((tries = 0; tries < 20; tries++)); do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.1
+    done
     if kill -0 "$pid" 2>/dev/null; then fail "$name: stalled child $pid survived"; fi
   done <"$STATE/pids"
 }

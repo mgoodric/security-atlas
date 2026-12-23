@@ -1862,7 +1862,7 @@ jobs:
     runs-on: ubuntu-latest
     # #3343 — 30 for the job plus the chromium step's 16-minute ceiling, so
     # a slow install does not eat the tests' time.
-    timeout-minutes: 45
+    timeout-minutes: 46
     # Slice 082 — un-quarantined. Slice 079's `continue-on-error: true`
     # is removed; the job again fails the PR on red. The seed-data
     # harness (`web/e2e/seed.ts`, `fixtures/e2e/*.sql`) supplies the
@@ -2100,7 +2100,7 @@ jobs:
     runs-on: ubuntu-latest
     # #3343 — 30 for the job plus the chromium step's 16-minute ceiling, so
     # a slow install does not eat the tests' time.
-    timeout-minutes: 45
+    timeout-minutes: 46
     # Slice 399 — BLOCKING. This leg builds + boots the Next.js
     # `output: "standalone"` server (slice 387 harness) and runs BOTH
     # prod-build-only regression specs against it with ATLAS_PROD_BUILD=1:
@@ -2338,7 +2338,7 @@ jobs:
     runs-on: ubuntu-latest
     # #3343 — 30 for the job plus the chromium step's 16-minute ceiling, so
     # a slow install does not eat the tests' time.
-    timeout-minutes: 45
+    timeout-minutes: 46
     continue-on-error: true
     permissions:
       contents: read
