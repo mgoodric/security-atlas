@@ -16,16 +16,17 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: nightly-report
-  cancel-in-progress: false
-
 jobs:
   report:
     name: Nightly report
     if: github.event.workflow_run.event == 'schedule' && github.event.workflow_run.conclusion != 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # On the job, so that a skipped run never takes the group's one pending
+    # slot from a waiting report.
+    concurrency:
+      group: nightly-report
+      cancel-in-progress: false
     permissions:
       contents: read
       actions: read

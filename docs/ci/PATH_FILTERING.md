@@ -145,6 +145,8 @@ both `pull_request`-only:
 
 The `resolve` step then sets `go` and `web`:
 
+- `schedule` and `workflow_dispatch` (full runs, [`NIGHTLY.md`](NIGHTLY.md)):
+  `code`, `go` and `web` are all true; the diff filter does not run.
 - `push` (to `main`) and `merge_group`: both tiers equal `code`, whatever
   the diff. `main` runs everything, so it backstops a misclassification.
 - `pull_request` with `code=false`: both false (the docs-only path,
