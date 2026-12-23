@@ -34,10 +34,14 @@ The agenda lists events by month. The month view puts them on a grid;
 pick a day to see its events. Filter by event type, and share the
 filtered view by its link. Open an event to go to its record.
 
-**Subscribe in your calendar** gives you a personal, read-only link that
+**Subscribe in calendar** gives you a personal, read-only link that
 Google, Apple or Outlook Calendar can follow, so the dates appear next to
 your meetings and update by themselves. Treat the link like a password:
 anyone who has it can read your calendar's events.
+
+The link is shown only once, so clicking the button again creates a new
+URL. To replace a subscription, remove the old one from your calendar app
+and add the new URL.
 
 ## Who can do what
 
