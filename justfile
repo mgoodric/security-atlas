@@ -35,9 +35,11 @@ test: test-go test-frontend
 test-go:
     go test ./...
 
-# Run integration tests (require Postgres reachable via DATABASE_URL_APP)
+# Run integration tests (require Postgres reachable via DATABASE_URL_APP).
+# -count=1: with -trimpath worktrees build identical test binaries, so a cached
+# pass could come from a worktree with other migrations (#3389).
 test-integration:
-    go test -tags=integration -race ./internal/db/...
+    go test -count=1 -tags=integration -race ./internal/db/...
 
 # Run frontend tests
 test-frontend:
