@@ -395,6 +395,9 @@ func (h *Handler) ExportPDF(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := h.store.ListQuestionsWithAnswers(ctx, id)
 	if err != nil {
+		if httperr.ClientGone(w, r, err) {
+			return
+		}
 		httperr.WriteInternal(w, r, "questionnaires", err)
 		return
 	}
@@ -410,7 +413,7 @@ func (h *Handler) ExportPDF(w http.ResponseWriter, r *http.Request) {
 	// NOT apply a second deadline here — the limiter owns it.
 	buf, err := questionnaire.RenderPDF(r.Context(), in)
 	if err != nil {
-		if writePDFDegradation(w, r, err) {
+		if writePDFDegradation(w, r, err) || httperr.ClientGone(w, r, err) {
 			return
 		}
 		httperr.WriteInternal(w, r, "questionnaires", err)

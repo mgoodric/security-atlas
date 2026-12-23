@@ -989,6 +989,9 @@ func (h *Handler) PDF(w http.ResponseWriter, r *http.Request) {
 			httpresp.WriteError(w, http.StatusNotFound, "policy not found")
 			return
 		}
+		if httperr.ClientGone(w, r, err) {
+			return
+		}
 		httperr.WriteInternal(w, r, "get policy", err)
 		return
 	}
@@ -1035,6 +1038,9 @@ func writePDFRenderErr(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, pdfrender.ErrQueueSaturated):
 		msg, reason = "PDF rendering busy: too many concurrent renders, retry shortly", "render_queue_saturated"
 	default:
+		if httperr.ClientGone(w, r, err) {
+			return
+		}
 		httperr.WriteInternal(w, r, "render pdf", err)
 		return
 	}
