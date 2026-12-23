@@ -9,20 +9,22 @@ token endpoint and nowhere else.
 
 ## 1. Create a personal API key
 
-Create it from a signed-in session. [Getting started](getting-started.md#3-sign-in-and-get-credentials)
+Create it from a signed-in web or password session; a command-line
+(`atlas-cli` device flow) login cannot create keys. [Getting started](getting-started.md#3-sign-in-and-get-credentials)
 shows how to get `$TOKEN` from a script.
 
 ```sh
 export ATLAS=http://localhost:8080
 umask 077
-curl -fsS -X POST "$ATLAS/v1/me/api-keys" \
+RESPONSE=$(curl -fsS -X POST "$ATLAS/v1/me/api-keys" \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"label": "reporting script", "ttl_seconds": 2592000, "roles": ["viewer"]}' \
-  | jq -r .bearer_token > ~/.atlas-api-key
+  -d '{"label": "reporting script", "ttl_seconds": 2592000, "roles": ["viewer"]}')
+printf '%s' "$RESPONSE" | jq -r .bearer_token > ~/.atlas-api-key
+KEY_ID=$(printf '%s' "$RESPONSE" | jq -r .id); echo "$KEY_ID"
+unset RESPONSE
 ```
 
-The key is shown once. The response also carries its `id`, which you need
-to revoke it.
+The key is shown once. Keep the printed id: you need it to revoke the key.
 
 | Field         | Rule                                                                                                                              |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------- |

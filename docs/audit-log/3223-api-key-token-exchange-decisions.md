@@ -56,8 +56,10 @@ roles named, the least powerful role held. 30 exchanges a minute per source IP,
 counted whether they succeed or not: the limiter has no failures-only mode, and
 a working client needs a few an hour.
 
-## D8. Command-line logins can issue keys
+## D8. Command-line logins cannot issue keys
 
-A device-flow token is a person's sign-in and carries no mark that separates it
-from a browser session, so it can create a key. #3230 adds token origin; if key
-creation should be web-only, that is where to decide it.
+A device-flow token carries `atlas:idp_issuer = atlas-oauth-client`, which the
+device approval stamps and a tenant switch keeps. `POST /v1/me/api-keys`
+refuses it, since it is what a tool holds. It may still revoke a key. A person
+who hands a tool their browser session is not detectable (the limit #3230
+documents).

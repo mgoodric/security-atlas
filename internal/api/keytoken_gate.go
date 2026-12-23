@@ -15,6 +15,7 @@ import (
 var credentialMintingPaths = []string{
 	"/v1/admin/credentials",
 	"/v1/admin/scim-credentials",
+	"/v1/admin/install/reset-bootstrap",
 	"/v1/calendar/subscription",
 	"/v1/me/api-keys",
 	"/oauth/device_authorization/",

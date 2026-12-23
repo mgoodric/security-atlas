@@ -30,6 +30,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api"
 	"github.com/mgoodric/security-atlas/internal/api/liveroletest"
 	"github.com/mgoodric/security-atlas/internal/api/oauth"
+	"github.com/mgoodric/security-atlas/internal/api/testjwt"
 	"github.com/mgoodric/security-atlas/internal/auth/apikeystore"
 	"github.com/mgoodric/security-atlas/internal/auth/bearer"
 	"github.com/mgoodric/security-atlas/internal/auth/keystore/fsstore"
@@ -268,6 +269,20 @@ func TestAPIKeyExchange3223_IssueRules(t *testing.T) {
 	e.issue(t, capped, hour3223)
 }
 
+// A command-line login's token is stamped by the device grant; it cannot
+// create a key.
+func TestAPIKeyExchange3223_DeviceFlowTokenCannotIssue(t *testing.T) {
+	e := newEnv3223(t)
+	user := liveroletest.Seed(t, e.tenant, "admin")
+	claims := testjwt.OwnerFor(uuid.MustParse(e.tenant), []string{"admin"})
+	claims.Subject = "user:" + user.String()
+	claims.IDPIssuer = oauth.MachineIDPIssuer
+	cli := e.srv.IssueTestJWT(t, claims)
+	if got, out := e.call(t, http.MethodPost, "/v1/me/api-keys", cli, "application/json", hour3223); got != http.StatusForbidden {
+		t.Errorf("device-flow token issue = %d %v; want 403", got, out)
+	}
+}
+
 func TestAPIKeyExchange3223_Refusals(t *testing.T) {
 	e := newEnv3223(t)
 	user, session := e.person(t, e.tenant, "admin")
@@ -411,6 +426,7 @@ func TestAPIKeyExchange3223_TokenCannotOutgrowItsKey(t *testing.T) {
 		{http.MethodPost, "/v1/admin/credentials"},
 		{http.MethodPost, "/v1/admin/credentials/" + id + "/rotate"},
 		{http.MethodPost, "/v1/admin/scim-credentials"},
+		{http.MethodPost, "/v1/admin/install/reset-bootstrap"},
 		{http.MethodPost, "/v1/calendar/subscription"},
 		{http.MethodPost, "/oauth/device_authorization/approve"},
 	} {

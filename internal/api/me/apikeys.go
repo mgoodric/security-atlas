@@ -22,6 +22,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
+	"github.com/mgoodric/security-atlas/internal/api/oauth"
 	"github.com/mgoodric/security-atlas/internal/auth/apikeystore"
 	"github.com/mgoodric/security-atlas/internal/auth/jwtmw"
 	"github.com/mgoodric/security-atlas/internal/authz"
@@ -122,6 +123,13 @@ func keyRoles(requested []string, live []authz.Role) ([]string, string) {
 func (h *APIKeyHandler) Issue(w http.ResponseWriter, r *http.Request) {
 	cred, user, ok := h.session(w, r)
 	if !ok {
+		return
+	}
+	// A command-line (device flow) sign-in is what a tool holds; it may
+	// revoke a key but not create one. The token endpoint stamps it, and a
+	// tenant switch carries the stamp forward.
+	if jwtmw.FromContext(r.Context()).IDPIssuer == oauth.MachineIDPIssuer {
+		httpresp.WriteError(w, http.StatusForbidden, "sign in to the web app to create an API key")
 		return
 	}
 	var req issueAPIKeyRequest
