@@ -65,6 +65,12 @@ import { expect, test } from "./fixtures";
 
 import { seedFromFixture } from "./seed";
 
+// The whole file runs in one worker. `beforeAll` runs once per worker and the
+// seed puts AC-3's preference back to off, so under `fullyParallel` a second
+// worker starting this file could reset it between AC-3's save and its reload
+// (#3261).
+test.describe.configure({ mode: "default" });
+
 test.beforeAll(() => {
   seedFromFixture("settings");
 });

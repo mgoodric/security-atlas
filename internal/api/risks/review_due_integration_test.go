@@ -104,7 +104,9 @@ func createdAtOf(t *testing.T, admin *pgxpool.Pool, id string) time.Time {
 		`SELECT created_at FROM risks WHERE id = $1`, id).Scan(&created); err != nil {
 		t.Fatalf("read created_at: %v", err)
 	}
-	return created
+	// UTC, as the column default counts days: AddDate in the local zone would
+	// be an hour off when the period crosses a daylight saving change (#3261).
+	return created.UTC()
 }
 
 func TestCreateRisk_ReviewDueDefaultsToCreatedPlusCadence(t *testing.T) {
