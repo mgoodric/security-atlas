@@ -17,9 +17,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mgoodric/security-atlas/internal/auth/grouprole"
 	"github.com/mgoodric/security-atlas/internal/auth/invites"
 	"github.com/mgoodric/security-atlas/internal/auth/jwt"
 	"github.com/mgoodric/security-atlas/internal/authz"
+	"github.com/mgoodric/security-atlas/internal/scim"
+	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
 // session signs an admin token for user in tenant; mutate shapes it.
@@ -84,16 +87,16 @@ func TestRemovingTheSenderDuringAcceptDoesNotDeadlock(t *testing.T) {
 			t.Fatalf("%q: %v", sql, err)
 		}
 	}
+	var pid int
+	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
 	// users.LockAdmins.
 	step(`SELECT id FROM tenants WHERE id = $1 FOR NO KEY UPDATE`, tenant)
 	step(`DELETE FROM user_roles WHERE tenant_id = $1 AND user_id = $2`, tenant, sender.String())
 	done := make(chan int, 1)
 	go func() { done <- s.accept(got.Token, goodPass).Code }()
-	select {
-	case code := <-done:
-		t.Fatalf("accept answered %d without waiting for the removal", code)
-	case <-time.After(1500 * time.Millisecond):
-	}
+	waitUntilBlockedBy(t, pid, done)
 	step(`UPDATE users SET status = 'disabled' WHERE tenant_id = $1 AND id = $2`, tenant, sender)
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatalf("commit removal: %v", err)
@@ -321,5 +324,118 @@ func TestReissueEmailsOnlyWhenAsked(t *testing.T) {
 	}
 	if !strings.Contains(s.mail.sent[0].HTMLBody, issuer+"/login/invite#"+out.Token) {
 		t.Errorf("body lacks the new link: %s", s.mail.sent[0].HTMLBody)
+	}
+}
+
+// The sender loses admin and gets it back through the product's own SCIM,
+// group mapping, super admin and hard-delete writes.
+func TestRealRemovalPathsEndTheInvite(t *testing.T) {
+	// ended asserts the link is dead after the sender has admin again.
+	ended := func(t *testing.T, s stack, tenant uuid.UUID, token string) {
+		t.Helper()
+		if n := str(t, `SELECT count(*)::text FROM local_invites WHERE tenant_id = $1 AND ended_at IS NOT NULL`, tenant); n != "1" {
+			t.Errorf("ended invites = %s, want 1", n)
+		}
+		if rr := s.accept(token, goodPass); rr.Code != http.StatusBadRequest {
+			t.Errorf("accept = %d %s, want 400", rr.Code, rr.Body.String())
+		}
+	}
+	tenantCtx := func(t *testing.T, tenant uuid.UUID) context.Context {
+		t.Helper()
+		ctx, err := tenancy.WithTenant(context.Background(), tenant.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ctx
+	}
+	setup := func(t *testing.T) (stack, uuid.UUID, issued, uuid.UUID) {
+		t.Helper()
+		s, tenant := newStack(t), seedTenant(t)
+		boss := s.member(t, tenant, authz.RoleAdmin)
+		s.member(t, tenant, authz.RoleAdmin) // never the last admin
+		got := s.invite(t, boss, "heir@example.test", authz.RoleAdmin)
+		return s, tenant, got, issuerOf(t, got.Invite.ID)
+	}
+
+	t.Run("scim patch", func(t *testing.T) {
+		s, tenant, got, sender := setup(t)
+		store := scim.NewStore(app)
+		for _, active := range []string{"false", "true"} {
+			if _, err := store.Patch(tenantCtx(t, tenant), uuid.New(), tenant.String(), sender,
+				[]scim.PatchOperation{{Op: "replace", Path: "active", Value: json.RawMessage(active)}}); err != nil {
+				t.Fatalf("patch active=%s: %v", active, err)
+			}
+		}
+		ended(t, s, tenant, got.Token)
+	})
+
+	t.Run("group mapping", func(t *testing.T) {
+		s, tenant := newStack(t), seedTenant(t)
+		s.member(t, tenant, authz.RoleAdmin) // never the last admin
+		s.member(t, tenant, authz.RoleViewer)
+		sender := uuid.MustParse(str(t,
+			`SELECT user_id FROM user_roles WHERE tenant_id = $1 AND role = 'viewer'`, tenant))
+		exec(t, `INSERT INTO oidc_idp_group_mappings (tenant_id, idp_config_id, group_ref, role)
+		         VALUES ($1, NULL, 'ops', 'admin')`, tenant)
+		derive := func(groups ...string) {
+			t.Helper()
+			if _, err := grouprole.NewResolver(app).Derive(tenantCtx(t, tenant), grouprole.DeriveInput{
+				UserID: sender.String(), Groups: groups, Source: grouprole.SourceSCIM,
+			}); err != nil {
+				t.Fatalf("derive %v: %v", groups, err)
+			}
+		}
+		derive("ops")
+		got := s.invite(t, s.session(t, tenant, "user:"+sender.String(), nil), "heir@example.test", authz.RoleAdmin)
+		derive()
+		derive("ops")
+		ended(t, s, tenant, got.Token)
+	})
+
+	t.Run("super admin from another organisation", func(t *testing.T) {
+		s, tenant, got, sender := setup(t)
+		home := seedTenant(t)
+		s.member(t, home, authz.RoleAdmin)
+		superID := str(t, `SELECT user_id FROM user_roles WHERE tenant_id = $1`, home)
+		super := s.session(t, home, "user:"+superID, func(c *jwt.AtlasClaims) { c.SuperAdmin = true })
+		for path, body := range map[string]map[string]any{
+			"/v1/admin/users/revoke": {"tenant_id": tenant, "user_id": sender, "remove_membership": true},
+		} {
+			if rr := s.do(super, http.MethodPost, path, body); rr.Code != http.StatusNoContent && rr.Code != http.StatusOK {
+				t.Fatalf("%s = %d %s", path, rr.Code, rr.Body.String())
+			}
+		}
+		exec(t, `UPDATE users SET status = 'active' WHERE tenant_id = $1 AND id = $2`, tenant, sender)
+		exec(t, `INSERT INTO user_roles (tenant_id, user_id, role) VALUES ($1, $2, 'admin')`, tenant, sender.String())
+		ended(t, s, tenant, got.Token)
+	})
+
+	t.Run("sender deleted", func(t *testing.T) {
+		s, tenant, got, sender := setup(t)
+		exec(t, `DELETE FROM local_credentials WHERE tenant_id = $1 AND user_id = $2`, tenant, sender)
+		exec(t, `DELETE FROM users WHERE tenant_id = $1 AND id = $2`, tenant, sender)
+		ended(t, s, tenant, got.Token)
+	})
+}
+
+// A reissue clears the date an invite ended, so its audit row keeps it.
+func TestReissueRecordsWhatItReplaces(t *testing.T) {
+	s, tenant := newStack(t), seedTenant(t)
+	boss := s.member(t, tenant, authz.RoleAdmin)
+	other := s.member(t, tenant, authz.RoleAdmin)
+	got := s.invite(t, boss, "trace@example.test", authz.RoleViewer)
+	sender := issuerOf(t, got.Invite.ID)
+	exec(t, `DELETE FROM user_roles WHERE tenant_id = $1 AND user_id = $2`, tenant, sender.String())
+	if rr := s.do(other, http.MethodPost, "/v1/admin/users/invites/"+got.Invite.ID.String()+"/reissue", map[string]any{}); rr.Code != http.StatusOK {
+		t.Fatalf("reissue = %d %s", rr.Code, rr.Body.String())
+	}
+	before := str(t, `SELECT before::text FROM me_audit_log WHERE tenant_id = $1 AND action = $2`,
+		tenant, invites.ActionReissue)
+	var was struct {
+		Sender  uuid.UUID  `json:"sender"`
+		EndedAt *time.Time `json:"ended_at"`
+	}
+	if err := json.Unmarshal([]byte(before), &was); err != nil || was.Sender != sender || was.EndedAt == nil {
+		t.Errorf("before = %s, want the sender %s and an ended_at", before, sender)
 	}
 }

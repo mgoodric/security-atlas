@@ -62,6 +62,14 @@ CREATE CONSTRAINT TRIGGER users_end_local_invites
                        AND NOT (NEW.status = 'active' AND NEW.active))
     EXECUTE FUNCTION end_local_invites_of_non_admin();
 
+-- A hard delete takes the standing too. A DELETE trigger's condition cannot
+-- name NEW, so it is its own trigger.
+CREATE CONSTRAINT TRIGGER users_delete_end_local_invites
+    AFTER DELETE ON users
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW
+    EXECUTE FUNCTION end_local_invites_of_non_admin();
+
 CREATE FUNCTION lock_user_email(tenant UUID, email TEXT) RETURNS void
     LANGUAGE sql AS $$
     -- Namespace 16 is advisorylock.UserEmail.

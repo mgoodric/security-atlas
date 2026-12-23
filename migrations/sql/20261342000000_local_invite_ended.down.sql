@@ -5,6 +5,7 @@ DROP TRIGGER IF EXISTS users_lock_email_on_change ON users;
 DROP TRIGGER IF EXISTS users_lock_email_on_insert ON users;
 DROP FUNCTION IF EXISTS users_lock_email();
 DROP FUNCTION IF EXISTS lock_user_email(UUID, TEXT);
+DROP TRIGGER IF EXISTS users_delete_end_local_invites ON users;
 DROP TRIGGER IF EXISTS users_end_local_invites ON users;
 DROP TRIGGER IF EXISTS user_roles_end_local_invites ON user_roles;
 DROP FUNCTION IF EXISTS end_local_invites_of_non_admin();

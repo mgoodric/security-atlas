@@ -321,6 +321,9 @@ type auditState struct {
 	Email     string    `json:"email"`
 	Role      string    `json:"role"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// Sender and EndedAt are what a reissue replaces, in its before row.
+	Sender  *uuid.UUID `json:"sender,omitempty"`
+	EndedAt *time.Time `json:"ended_at,omitempty"`
 }
 
 func stateOf(i Invite) auditState {
@@ -434,6 +437,25 @@ func (s *Store) Reissue(ctx context.Context, tenantID uuid.UUID, actor Actor, id
 		if err := requireAdminActor(ctx, tx, tenantID, actor); err != nil {
 			return err
 		}
+		// What the reissue replaces, the sender and the date it ended
+		// included: both are cleared from the row.
+		var (
+			was     auditState
+			sender  uuid.UUID
+			endedAt *time.Time
+		)
+		err := tx.QueryRow(ctx,
+			`SELECT id, email, role, expires_at, created_by, ended_at FROM local_invites
+			  WHERE tenant_id = $1 AND id = $2 AND accepted_at IS NULL AND cancelled_at IS NULL
+			    FOR UPDATE`,
+			tenantID, id).Scan(&was.InviteID, &was.Email, &was.Role, &was.ExpiresAt, &sender, &endedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("invites: reissue: %w", err)
+		}
+		was.Sender, was.EndedAt = &sender, endedAt
 		out, err = scanInvite(tx.QueryRow(ctx,
 			`UPDATE local_invites
 			    SET token_hash = $3, expires_at = now() + make_interval(secs => $4), created_by = $5,
@@ -454,7 +476,7 @@ func (s *Store) Reissue(ctx context.Context, tenantID uuid.UUID, actor Actor, id
 		if taken {
 			return ErrAccountExists
 		}
-		return audit(ctx, tx, tenantID, actor, ActionReissue, nil, stateOf(out))
+		return audit(ctx, tx, tenantID, actor, ActionReissue, was, stateOf(out))
 	})
 	if err != nil {
 		return Invite{}, "", err

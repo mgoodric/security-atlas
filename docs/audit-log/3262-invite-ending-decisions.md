@@ -18,7 +18,9 @@ The admin API, SCIM, the group-role reconciler, SSO config removal and
 operator SQL all write `user_roles` or `users`. A trigger covers each, and any
 later one. It runs at commit, so a role replacement that deletes and re-adds
 admin ends nothing. Ending writes no audit row of its own: the role or status
-change that caused it is audited where it is made, and `ended_at` dates it.
+change that caused it is audited where it is made, and `ended_at` dates it. A
+reissue clears `ended_at`, so its audit row carries the old date and sender in
+`before`. A hard delete of the sender ends their invites too.
 
 ## D3 — Lock order
 
@@ -27,6 +29,11 @@ before anything else, as every admin removal does. Accept takes it before it
 claims the invite row, because the trigger updates that row while the remover
 holds the roster lock. A writer that changes admin standing without the roster
 lock (hand-run SQL) can still deadlock with an accept; Postgres aborts one.
+
+The address lock (D5) comes after the roster lock and before the user row. An
+SSO sign-in's upsert takes it that way by itself (the insert trigger runs
+before the conflicting row is locked). A SCIM replace would lock the row
+first, so it takes the address lock itself before it updates.
 
 A tenant with no `tenants` row can no longer create or accept an invite. Every
 real creation path inserts that row, and role changes already refuse without
