@@ -46,6 +46,8 @@ var Events = []string{
 	// internal/notify/email/kindfilter.go (kindToEvent).
 	"audit_note_reply",
 	"evidence_staleness",
+	// #3231: told when made a control's owner.
+	"control_owner_assigned",
 }
 
 // Channels is the canonical channel whitelist. Mirrors the migration's CHECK constraint.

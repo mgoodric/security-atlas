@@ -24,6 +24,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
 	"github.com/mgoodric/security-atlas/internal/api/policyacks"
 	"github.com/mgoodric/security-atlas/internal/authz"
+	"github.com/mgoodric/security-atlas/internal/control/attestation"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/duedate"
 	"github.com/mgoodric/security-atlas/internal/moduleaccess"
@@ -172,11 +173,15 @@ func (h *Handler) WithNow(fn func() time.Time) *Handler {
 	return h
 }
 
-// List handles GET /v1/needs-attention?for=me|all&type=&limit=&offset=.
+// List handles GET /v1/needs-attention?for=me|all&type=&owner=&limit=&offset=.
 //
 // `type` is a comma-separated list of item types (ItemTypes); the page,
 // total and band counts then cover those types only, while type_counts
 // still counts every type in the view (#2135).
+//
+// `owner` is a user id that narrows the everyone view to that person's
+// items, type_counts included (#3231). Like for=all it is limited to admins
+// and GRC leads, and it is refused with for=me.
 //
 // With `for` omitted the view is "me", unless the caller owns nothing and
 // may see everyone, in which case it is "all" (#2072 user story 4). The
@@ -202,6 +207,23 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	if view == ForAll && !everyone {
 		httpresp.WriteError(w, http.StatusForbidden, "for=all is limited to admins and GRC leads")
 		return
+	}
+	var owner string
+	if raw := q.Get("owner"); raw != "" {
+		id, perr := uuid.Parse(raw)
+		if perr != nil {
+			httpresp.WriteError(w, http.StatusBadRequest, "owner must be a user id")
+			return
+		}
+		if !everyone {
+			httpresp.WriteError(w, http.StatusForbidden, "owner is limited to admins and GRC leads")
+			return
+		}
+		if view == ForMe {
+			httpresp.WriteError(w, http.StatusBadRequest, "owner applies to for=all")
+			return
+		}
+		view, owner = ForAll, id.String()
 	}
 	limit, offset, err := parsePage(q.Get("limit"), q.Get("offset"))
 	if err != nil {
@@ -238,6 +260,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 			ranked = Rank(items, ForAll, mine)
 		}
 	}
+	ranked = FilterOwner(ranked, owner)
 	resp := Page(FilterTypes(ranked, types), view, limit, offset)
 	resp.TypeCounts = CountTypes(ranked)
 	httpresp.WriteJSON(w, http.StatusOK, resp)
@@ -416,12 +439,12 @@ func (h *Handler) collect(r *http.Request, cred credstore.Credential, tenantID u
 			items = append(items, UnreadableSourceItems(unreadable)...)
 		}
 		if visible["control"] {
-			ctl, n, err := controlItems(ctx, tx, q, tid, now)
+			ctl, pending, n, err := controlItems(ctx, tx, q, tid, now)
 			if err != nil {
 				return err
 			}
 			h.warnLarge(ctx, tenantID, "controls", []string{BandFailing, BandInconclusive, BandOwnershipGap}, n)
-			items = append(items, ctl...)
+			items = append(withoutReviewRows(items, pending), ctl...)
 		}
 		if visible["risk"] {
 			rows, err := q.ListRisks(ctx, tid)
@@ -591,12 +614,12 @@ func DueItems(rows []dbx.ListCalendarEventsRow, now time.Time) []Item {
 // own query (active, not superseded, worst state per control) and returns
 // the failing ones (band 1), the long-inconclusive ones (band 4) and the
 // unowned ones (band 7), with the number of rows read.
-func controlItems(ctx context.Context, tx pgx.Tx, q *dbx.Queries, tid pgtype.UUID, now time.Time) ([]Item, int, error) {
+func controlItems(ctx context.Context, tx pgx.Tx, q *dbx.Queries, tid pgtype.UUID, now time.Time) ([]Item, map[uuid.UUID]OwnedUnevidenced, int, error) {
 	rows, err := q.ListActiveControlsWithState(ctx, dbx.ListActiveControlsWithStateParams{
 		TenantID: tid, SortKey: "default", RowLimit: math.MaxInt32,
 	})
 	if err != nil {
-		return nil, 0, fmt.Errorf("list controls: %w", err)
+		return nil, nil, 0, fmt.Errorf("list controls: %w", err)
 	}
 	var unowned []uuid.UUID
 	var inconclusive []pgtype.UUID
@@ -613,13 +636,105 @@ func controlItems(ctx context.Context, tx pgx.Tx, q *dbx.Queries, tid pgtype.UUI
 	}
 	created, err := createdAt(ctx, tx, tid.Bytes, unowned)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
 	since, err := inconclusiveSince(ctx, q, tid, inconclusive, now)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
-	return ControlItems(rows, created, since, now), len(rows), nil
+	pending, err := neverEvidenced(ctx, tx, tid.Bytes, rows)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	return ControlItems(rows, created, since, pending, now), pending, len(rows), nil
+}
+
+// OwnedUnevidenced is an owned control that has never had evidence: what
+// kind it is, and when its owner was last set.
+type OwnedUnevidenced struct {
+	ImplementationType string
+	AssignedAt         time.Time
+}
+
+// neverHadEvidence reports whether a list row has an owner and a current
+// state with no evidence behind it: there is no evaluation yet, or the latest
+// ones saw no record (freshness no_evidence, no last_observed_at). Lapsed
+// evidence keeps its last_observed_at. An excepted or not-applicable control
+// owes nothing. neverEvidenced then checks the control's history.
+func neverHadEvidence(c dbx.ListActiveControlsWithStateRow) bool {
+	if !c.OwnerUserID.Valid || c.StateLastObservedAt.Valid {
+		return false
+	}
+	return c.StateResult == nil ||
+		(*c.StateResult == dbx.EvidenceResultInconclusive &&
+			c.StateFreshnessStatus != nil && *c.StateFreshnessStatus == "no_evidence")
+}
+
+// neverEvidenced reads, for the owned controls with no evidence ever, what
+// each asks of its owner and when they were given it (#3231). "Ever" covers
+// every version of the control's bundle: a record in the ledger, or an
+// earlier evaluation that saw one or reached pass or fail. A control with
+// such history has lapsed and still waits InconclusiveDays.
+func neverEvidenced(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, rows []dbx.ListActiveControlsWithStateRow) (map[uuid.UUID]OwnedUnevidenced, error) {
+	var ids []uuid.UUID
+	for _, c := range rows {
+		if c.LifecycleState == dbx.ControlLifecycleStateActive && neverHadEvidence(c) {
+			ids = append(ids, c.ID.Bytes)
+		}
+	}
+	out := map[uuid.UUID]OwnedUnevidenced{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	res, err := tx.Query(ctx,
+		`SELECT c.id, c.implementation_type::text, coa.updated_at
+		   FROM controls c
+		   JOIN control_owner_assignments coa ON coa.tenant_id = c.tenant_id AND coa.control_id = c.id
+		  WHERE c.tenant_id = $1 AND c.id = ANY($2::uuid[])
+		    AND NOT EXISTS (
+		        SELECT 1 FROM controls v
+		         WHERE v.tenant_id = c.tenant_id AND (v.id = c.id OR v.bundle_id = c.bundle_id)
+		           AND (EXISTS (SELECT 1 FROM evidence_records e
+		                         WHERE e.tenant_id = v.tenant_id AND e.control_id = v.id)
+		             OR EXISTS (SELECT 1 FROM evidence_records e
+		                         WHERE e.tenant_id = v.tenant_id AND e.control_ref = v.id::text)
+		             OR EXISTS (SELECT 1 FROM control_evaluations ev
+		                         WHERE ev.tenant_id = v.tenant_id AND ev.control_id = v.id AND ev.evaluated_as_of IS NULL
+		                           AND (ev.last_observed_at IS NOT NULL OR ev.result IN ('pass', 'fail')))))`, tenantID, ids)
+	if err != nil {
+		return nil, fmt.Errorf("unevidenced owned controls: %w", err)
+	}
+	defer res.Close()
+	for res.Next() {
+		var (
+			id uuid.UUID
+			v  OwnedUnevidenced
+		)
+		if err := res.Scan(&id, &v.ImplementationType, &v.AssignedAt); err != nil {
+			return nil, fmt.Errorf("scan unevidenced owned control: %w", err)
+		}
+		v.AssignedAt = v.AssignedAt.UTC()
+		out[id] = v
+	}
+	return out, res.Err()
+}
+
+// withoutReviewRows drops the calendar's "control review" row of each
+// control in pending. The calendar rates a never-evaluated control with a
+// cadence as due at once, which is the same work the control's own row asks
+// for, so it is listed once (#3231).
+func withoutReviewRows(items []Item, pending map[uuid.UUID]OwnedUnevidenced) []Item {
+	return slices.DeleteFunc(items, func(it Item) bool {
+		if it.Type != "control" || (it.Band != BandOverdue && it.Band != BandDueSoon) {
+			return false
+		}
+		id, err := uuid.Parse(it.ID)
+		if err != nil {
+			return false
+		}
+		_, ok := pending[id]
+		return ok
+	})
 }
 
 // inconclusiveSince returns, per control, when its rolled-up state went
@@ -658,8 +773,10 @@ func EarliestInconclusive(rows []dbx.ListInconclusiveStreaksRow) map[uuid.UUID]t
 // ControlItems maps the controls list's rows to band-1, band-4 and band-7
 // items. created holds the unowned controls' creation times; inconclusive
 // holds when each inconclusive control's run began, and one that began at
-// least InconclusiveDays before now is listed.
-func ControlItems(rows []dbx.ListActiveControlsWithStateRow, created, inconclusive map[uuid.UUID]time.Time, now time.Time) []Item {
+// least InconclusiveDays before now is listed. pending holds the owned
+// controls that never had evidence: each is listed at once, as its owner's
+// first piece of work (#3231), with no wait.
+func ControlItems(rows []dbx.ListActiveControlsWithStateRow, created, inconclusive map[uuid.UUID]time.Time, pending map[uuid.UUID]OwnedUnevidenced, now time.Time) []Item {
 	cutoff := now.AddDate(0, 0, -InconclusiveDays)
 	var out []Item
 	for _, c := range rows {
@@ -682,7 +799,18 @@ func ControlItems(rows []dbx.ListActiveControlsWithStateRow, created, inconclusi
 				Since: timePtr(c.StateEvaluatedAt), Owner: owner,
 			})
 		}
-		if c.StateResult != nil && *c.StateResult == dbx.EvidenceResultInconclusive {
+		if p, ok := pending[c.ID.Bytes]; ok && neverHadEvidence(c) {
+			action, link := attestation.Need(id, p.ImplementationType)
+			// A run already past the wait keeps its own start.
+			since := p.AssignedAt
+			if t, ok := inconclusive[c.ID.Bytes]; ok && !t.After(cutoff) {
+				since = t
+			}
+			out = append(out, Item{
+				Band: BandInconclusive, Type: "control", ID: id, Title: title,
+				Link: link, Action: action, Since: &since, Owner: owner,
+			})
+		} else if c.StateResult != nil && *c.StateResult == dbx.EvidenceResultInconclusive {
 			if t, ok := inconclusive[c.ID.Bytes]; ok && !t.After(cutoff) {
 				out = append(out, Item{
 					Band: BandInconclusive, Type: "control", ID: id, Title: title,

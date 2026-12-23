@@ -72,7 +72,14 @@ describe("buildNav — groups", () => {
     expect(nav.map((g) => [g.label, g.items.map((i) => i.label)])).toEqual([
       [
         "Program",
-        ["Dashboard", "Approvals", "Calendar", "Metrics", "Activity"],
+        [
+          "Dashboard",
+          "Approvals",
+          "Notifications",
+          "Calendar",
+          "Metrics",
+          "Activity",
+        ],
       ],
       [
         "Controls",
@@ -190,6 +197,7 @@ describe("buildNav — gates", () => {
       expect(labels(facts({ me: ME[role], modules: DEFAULTS }))).toEqual([
         "Dashboard",
         "Approvals",
+        "Notifications",
         "Calendar",
         "Metrics",
         "Activity",

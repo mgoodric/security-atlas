@@ -41,7 +41,7 @@ package notify
 // The slice-108 event whitelist (internal/auth/userprefs.Events) is:
 //
 //	audit_period_assignment, policy_ack_due, risk_review_overdue, control_drift,
-//	audit_note_reply, evidence_staleness
+//	audit_note_reply, evidence_staleness, control_owner_assigned
 var kindToEvent = map[string]string{
 	"audit_period_assignment": "audit_period_assignment",
 	"policy_ack_due":          "policy_ack_due",
@@ -49,6 +49,7 @@ var kindToEvent = map[string]string{
 	"control.drift":           "control_drift",
 	"audit_note.reply":        "audit_note_reply",
 	"evidence.staleness":      "evidence_staleness",
+	"control.owner_assigned":  "control_owner_assigned",
 }
 
 // KindToEvent exposes the canonical kind→event mapping for callers (e.g. the

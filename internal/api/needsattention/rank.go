@@ -19,7 +19,8 @@
 //  5. inconclusive: in-scope controls whose rolled-up state has been
 //     inconclusive for at least InconclusiveDays (#2915), so a control
 //     with no evidence it can read is not left silent. Since is when the
-//     run began;
+//     run began. An owned control that has never had evidence is listed
+//     here at once, without the wait, dated from the assignment (#3231);
 //  6. overdue: policy, risk and vendor reviews, action plans and periodic
 //     control reviews the compliance calendar marks overdue;
 //  7. due_soon: the same calendar items, plus expiring exceptions, due
@@ -189,6 +190,21 @@ func FilterTypes(ranked []Item, types []string) []Item {
 	out := make([]Item, 0, len(ranked))
 	for _, it := range ranked {
 		if keep[it.Type] {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// FilterOwner keeps the items owned by the user ownerID. An empty ownerID
+// keeps everything.
+func FilterOwner(ranked []Item, ownerID string) []Item {
+	if ownerID == "" {
+		return ranked
+	}
+	out := make([]Item, 0, len(ranked))
+	for _, it := range ranked {
+		if it.Owner != nil && it.Owner.UserID == ownerID {
 			out = append(out, it)
 		}
 	}

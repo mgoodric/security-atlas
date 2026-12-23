@@ -42,7 +42,31 @@ const (
 	// kindToEvent ("evidence.staleness" -> "evidence_staleness") and
 	// typeLabels. Do NOT rename without moving those maps in the same change.
 	TypeEvidenceStaleness = "evidence.staleness"
+	// TypeControlOwnerAssigned tells a user they were made the owner of one
+	// or more controls (#3231). Written by the owner-assign routes.
+	TypeControlOwnerAssigned = "control.owner_assigned"
+	// EventControlOwnerAssigned is that type's preference event key
+	// (userprefs.Events, notify.kindToEvent).
+	EventControlOwnerAssigned = "control_owner_assigned"
 )
+
+// ControlOwnerPayload is the payload of TypeControlOwnerAssigned.
+type ControlOwnerPayload struct {
+	Controls   []OwnedControl `json:"controls"`
+	AssignedBy string         `json:"assigned_by"`
+	// Link is the one control's page, or the recipient's list when the
+	// notification covers several.
+	Link string `json:"link"`
+}
+
+// OwnedControl is one control in a ControlOwnerPayload: what it is, what is
+// needed from its owner, and where to do it.
+type OwnedControl struct {
+	ControlID string `json:"control_id"`
+	Title     string `json:"title"`
+	Action    string `json:"action"`
+	Link      string `json:"link"`
+}
 
 // ErrNotFound is returned for cross-recipient, cross-tenant, or absent
 // lookups (mark-read).
