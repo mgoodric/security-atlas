@@ -92,7 +92,7 @@ func TestSignBlob_AcceptsAllKnownSchemes(t *testing.T) {
 	refs := []string{
 		"awskms:///arn:aws:kms:us-east-1:111122223333:key/abcd",
 		"gcpkms://projects/p/locations/l/keyRings/r/cryptoKeys/k",
-		"azurekms://vault.vault.azure.net/keys/key",
+		"azurekms://vault.vault.azure.net/key",
 		"hashivault://transit-key",
 	}
 	for _, ref := range refs {
@@ -222,6 +222,20 @@ func TestBuildEnv_AllowlistOnly(t *testing.T) {
 		if strings.Contains(joined, leak) {
 			t.Errorf("env LEAKED non-allowlisted %q; got:\n%s", leak, joined)
 		}
+	}
+}
+
+// #3356: after a Vault key rotation, cosign verifies against key version 1
+// unless VAULT_KEY_PREFIX names the version, so it has to reach cosign.
+func TestVerifyBlob_ForwardsVaultKeyPrefix(t *testing.T) {
+	t.Setenv("VAULT_KEY_PREFIX", "vault:v2:")
+	fr := &fakeRunner{}
+	c := New(withRunner(fr))
+	if err := c.VerifyBlob(context.Background(), "hashivault://k", []byte("b"), []byte("s")); err != nil {
+		t.Fatalf("VerifyBlob: %v", err)
+	}
+	if !slices.Contains(fr.gotEnv, "VAULT_KEY_PREFIX=vault:v2:") {
+		t.Errorf("cosign env lacks VAULT_KEY_PREFIX; got %d entries", len(fr.gotEnv))
 	}
 }
 
