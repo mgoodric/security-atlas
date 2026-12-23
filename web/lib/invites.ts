@@ -14,6 +14,8 @@ export type Invite = {
   expires_at: string;
   created_at: string;
   expired: boolean;
+  // Why the link no longer works, apart from expiry.
+  unusable?: "sender_not_admin" | "account_exists";
 };
 
 export type InviteList = {

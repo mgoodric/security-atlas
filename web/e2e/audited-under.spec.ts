@@ -236,6 +236,26 @@ test.describe("Audited under report", () => {
     );
   });
 
+  // #3215 — a control with no anchor links to the page that settles it.
+  test("an unanchored control links to the mapping page", async ({
+    authedPage: page,
+  }) => {
+    await page.route(REPORT, async (route: Route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(
+          report([{ ...GAP, anchor_id: null, anchor_code: undefined }]),
+        ),
+      });
+    });
+    await page.goto("/catalog/audited-under");
+    await expect(page.getByTestId("audited-under-map-control")).toHaveAttribute(
+      "href",
+      `/controls/unmapped?control=${GAP.control_id}`,
+    );
+  });
+
   test("unresolved references show as a data-quality note; a cut report says so", async ({
     authedPage: page,
   }) => {

@@ -87,6 +87,7 @@ import { anchorFitLabel } from "../filters";
 import { useSeesPage } from "@/components/modules-context";
 
 import { CONTROL_TABS, isTabKey, type TabKey } from "./tabs";
+import { fetchControlVersions } from "@/lib/api/unmapped";
 import {
   activeExceptions,
   exceptionsForControl,
@@ -210,6 +211,13 @@ function ControlDetailPageInner() {
     queryFn: ({ pageParam }) => fetchControlAnchorHistory(id, pageParam),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor || undefined,
+    enabled: Boolean(id) && activeTab === "history",
+  });
+
+  // #3215 — every version of the control, on the History tab.
+  const versionsQ = useQuery({
+    queryKey: ["control", id, "versions"],
+    queryFn: () => fetchControlVersions(id),
     enabled: Boolean(id) && activeTab === "history",
   });
 
@@ -610,6 +618,7 @@ function ControlDetailPageInner() {
           <HistoryPanel
             historyQ={historyQ}
             anchorHistoryQ={anchorHistoryQ}
+            versionsQ={versionsQ}
             stateQ={stateQ}
           />
         ) : null}

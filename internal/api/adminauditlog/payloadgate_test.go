@@ -87,6 +87,7 @@ var kindSourcePath = map[unifiedlog.Kind]string{
 	unifiedlog.KindModuleAccess:        "/v1/admin/users/00000000-0000-0000-0000-000000000001/module-access",
 	unifiedlog.KindVendor:              "/v1/vendors/00000000-0000-0000-0000-000000000001",
 	unifiedlog.KindControlCarryForward: "/v1/controls/00000000-0000-0000-0000-000000000001/carry-forward",
+	unifiedlog.KindControlAnchorChoice: "/v1/controls/00000000-0000-0000-0000-000000000001/anchor",
 }
 
 type grcRoles struct{}

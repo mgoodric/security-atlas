@@ -257,25 +257,37 @@ func (s *Stager) markFailed(ctx context.Context, batchID string, err error) erro
 }
 
 func (s *Stager) computeSuggestions(ctx context.Context, b Batch) ([]RowSuggestions, error) {
+	return computeSuggestions(ctx, s.store, b.SCFRelease.VersionID, b.Staged)
+}
+
+// anchorSource is the two reads candidates are built from.
+type anchorSource interface {
+	CrosswalkAnchors(ctx context.Context, scfVersionID string, requirementIDs []string) ([]CrosswalkEdge, error)
+	KeywordAnchors(ctx context.Context, scfVersionID string, keywords []string) ([]AnchorCandidate, error)
+}
+
+// computeSuggestions ranks each row's candidates from one SCF release. A
+// tested criterion with no requirement id still counts toward "N of M".
+func computeSuggestions(ctx context.Context, src anchorSource, versionID string, staged []BatchControl) ([]RowSuggestions, error) {
 	var reqIDs []string
 	seen := map[string]bool{}
-	for _, c := range b.Staged {
+	for _, c := range staged {
 		for _, r := range c.TestedUnder {
-			if !seen[r.RequirementID] {
+			if r.RequirementID != "" && !seen[r.RequirementID] {
 				seen[r.RequirementID] = true
 				reqIDs = append(reqIDs, r.RequirementID)
 			}
 		}
 	}
-	edges, err := s.store.CrosswalkAnchors(ctx, b.SCFRelease.VersionID, reqIDs)
+	edges, err := src.CrosswalkAnchors(ctx, versionID, reqIDs)
 	if err != nil {
 		return nil, fmt.Errorf("controlimport: crosswalk anchors: %w", err)
 	}
-	out := make([]RowSuggestions, 0, len(b.Staged))
-	for _, c := range b.Staged {
+	out := make([]RowSuggestions, 0, len(staged))
+	for _, c := range staged {
 		sc := StagedControl{ExternalID: c.ExternalID, Title: c.Title, Description: c.Description}
 		keywords := keywordsFrom(sc.ExternalID + " " + sc.Title + " " + sc.Description)
-		retrieved, err := s.store.KeywordAnchors(ctx, b.SCFRelease.VersionID, keywords)
+		retrieved, err := src.KeywordAnchors(ctx, versionID, keywords)
 		if err != nil {
 			return nil, fmt.Errorf("controlimport: keyword anchors for row %d: %w", c.RowNumber, err)
 		}
