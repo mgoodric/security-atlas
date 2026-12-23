@@ -167,9 +167,11 @@ covered at all.
 
 !!! warning "Vault and Azure keys: a good bundle can get STOP"
 
-    Two limits in the KMS code that cosign uses can refuse a good signature
-    when the key is a `hashivault://` or `azurekms://` reference. A refused
-    bundle is still not verified: rely on it only after a run ends in `OK:`.
+    The KMS code that cosign uses can refuse a good signature from a Vault or
+    Azure key. This affects `hashivault://` and `azurekms://` references, and
+    also the `.pub` file of an Azure P-384, P-521 or RSA key: without access to
+    the KMS you cannot check those bundles with the script. A refused bundle is
+    still not verified: rely on it only after a run ends in `OK:`.
 
     **HashiCorp Vault, after a key rotation**
     ([cosign#1351](https://github.com/sigstore/cosign/issues/1351)). cosign
@@ -189,11 +191,19 @@ covered at all.
     [`atlas oscal verify`](#3-verify-with-atlas-oscal-verify-any-mode), which
     does not pass it to `cosign`. Use the script.
 
+    **Azure Key Vault, after a key rotation.** An `azurekms://` reference with
+    no version checks against the latest key version, so an older bundle gets
+    STOP on every run. Ask the operator which version signed the bundle and
+    name it: `azurekms://<vault-host>/<key>/<version>`. A `.pub` file must also
+    be for the version that signed.
+
     **Azure Key Vault, some signatures**
-    ([sigstore#2409](https://github.com/sigstore/sigstore/issues/2409)). With
-    the tested cosign v3.0.6, about 1 in 128 good signatures from a P-256 or
-    P-384 key is refused, and most from a P-521 key. The same bundle is
-    refused on every run.
+    ([cosign#3709](https://github.com/sigstore/cosign/issues/3709)). This is a
+    bug in cosign v3.0.6 that is fixed upstream; the steps here work around it.
+    About 1 in 128 good signatures from a P-256 or P-384 key is refused, and
+    most from a P-521 key. The same bundle is refused on every run. These
+    figures, and the Azure behaviour described here, come from the source code;
+    they were not tried against a live Key Vault.
 
     - P-256 key: use the `.pub` file, which avoids this.
     - P-384, P-521 or RSA key: the `.pub` file does not help, because the script
@@ -201,6 +211,8 @@ covered at all.
       Use the KMS reference. It can still refuse a good signature; if it does,
       ask the operator to export the period again. With a P-521 key this can
       take several exports, and with an RSA key a new export may not help.
+    - RSA key: check with cosign v3.0.6. v3.1.4 and later refuse these
+      signatures every time, even through the KMS reference.
 
 ## 3. Verify with `atlas oscal verify` (any mode)
 
