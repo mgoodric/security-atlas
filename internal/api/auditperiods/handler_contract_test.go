@@ -123,6 +123,7 @@ func TestContract_AuditPeriods(t *testing.T) {
 		// empty, pinning the omitempty absence (e.g. an unresolved
 		// framework version).
 		FrameworkLabel: "SCF 2025.2",
+		FrameworkSlug:  "scf",
 		PeriodStart:    start,
 		PeriodEnd:      end,
 		Status:         period.StatusOpen,

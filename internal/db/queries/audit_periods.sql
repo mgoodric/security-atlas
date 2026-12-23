@@ -44,6 +44,7 @@ ORDER BY created_at DESC, id ASC;
 SELECT
     ap.*,
     f.name        AS framework_name,
+    f.slug        AS framework_slug,
     fv.version    AS framework_version
 FROM audit_periods ap
 LEFT JOIN framework_versions fv ON fv.id = ap.framework_version_id

@@ -74,12 +74,7 @@ export function uniqueYears(periods: AuditPeriod[]): string[] {
  * Narrow a period list against the active filter set.
  *
  * Framework filter:
- *   periodWire has no friendly framework label — only `framework_version_id`
- *   (a UUID). When a framework label endpoint lands (spillover candidate),
- *   the page will map UUID -> framework name client-side and this filter
- *   becomes meaningful. Until then, the framework pill is a no-op (it
- *   still renders so the UI shape stays stable across slices, matching
- *   the slice-098 controls framework pill pattern).
+ *   Direct string compare against periodWire.framework_slug (#3221).
  *
  * Status filter:
  *   Direct string compare against periodWire.status. The platform's
@@ -102,7 +97,9 @@ export function applyFilters(
     if (filters.year !== ALL && yearOf(p) !== filters.year) {
       return false;
     }
-    // framework filter is a no-op for v1 (no framework label endpoint).
+    if (filters.framework !== ALL && p.framework_slug !== filters.framework) {
+      return false;
+    }
     return true;
   });
 }

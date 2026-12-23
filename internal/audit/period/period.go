@@ -80,6 +80,9 @@ type Period struct {
 	// framework version no longer resolves; the wire then omits it and
 	// the frontend falls back to the UUID.
 	FrameworkLabel string
+	// FrameworkSlug is the framework's slug, on the LIST path only (#3221):
+	// the /audits framework filter matches on it.
+	FrameworkSlug string
 	// FreezeRevision is the latest freeze revision of a frozen period: 1
 	// for the original freeze, higher once an import amended it (#1742).
 	// 0 while the period is open.
@@ -724,6 +727,9 @@ func periodFromListRow(r dbx.ListAuditPeriodsWithFrameworkByTenantRow) Period {
 		Status:             Status(r.Status),
 		CreatedBy:          r.CreatedBy,
 		FrameworkLabel:     frameworkLabel(r.FrameworkName, r.FrameworkVersion),
+	}
+	if r.FrameworkSlug != nil {
+		p.FrameworkSlug = *r.FrameworkSlug
 	}
 	if r.PeriodStart.Valid {
 		p.PeriodStart = r.PeriodStart.Time
