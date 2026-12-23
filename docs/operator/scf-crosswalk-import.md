@@ -212,7 +212,7 @@ SELECT f.id, f.slug, f.name, f.created_at, count(a.id) AS anchors
 FROM frameworks f
 LEFT JOIN framework_versions v ON v.framework_id = f.id
 LEFT JOIN scf_anchors a ON a.framework_version_id = v.id
-WHERE lower(btrim(f.slug, E' \t\r\n')) = 'scf' AND f.tenant_id IS NULL
+WHERE lower(btrim(f.slug, E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000')) = 'scf' AND f.tenant_id IS NULL
 GROUP BY f.id;
 ```
 
@@ -224,7 +224,7 @@ refuses, so give the stray its own slug first:
 ```sql
 UPDATE frameworks f SET slug = 'scf-duplicate'
 WHERE f.id = '<stray id from the check>' AND f.tenant_id IS NULL
-  AND lower(btrim(f.slug, E' \t\r\n')) = 'scf'
+  AND lower(btrim(f.slug, E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000')) = 'scf'
   AND NOT EXISTS (
     SELECT 1 FROM framework_versions v
     JOIN scf_anchors a ON a.framework_version_id = v.id
@@ -240,6 +240,12 @@ If the check shows more than one stray, give each its own new slug
 (`scf-duplicate-2`, and so on) and delete them one at a time. For a stray
 with the exact slug `scf`, the rename alone stops the wrong release lookup,
 so the delete can wait.
+
+A variant row such as `SCF` doesn't affect the release lookup, so deleting it
+can wait too. It may be a crosswalk the organisation uses. Importing that
+crosswalk again, under another framework slug, brings back its catalog rows,
+but not the organisation data removed with `--delete-tenant-data`.
+
 To delete, run `atlas-cli catalog delete-framework scf-duplicate`. It is a
 dry run that lists every row it would remove, including any organisation
 data that hangs off the stray. Two kinds of organisation data block the
