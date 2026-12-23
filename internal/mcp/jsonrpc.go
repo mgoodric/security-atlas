@@ -337,6 +337,7 @@ var CanonicalToolOrder = []string{
 	// Slice 172 — read tools
 	"list_controls",
 	"get_control",
+	"list_needs_attention",
 	"list_risks",
 	"get_risk",
 	"list_risk_categories", // #1815
