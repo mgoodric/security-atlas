@@ -92,6 +92,10 @@ func (t *TokenEndpoint) handleDeviceCode(w http.ResponseWriter, r *http.Request)
 			writeOAuthError(w, http.StatusBadRequest, "authorization_pending",
 				"the user has not yet approved the device code")
 			return
+		case errors.Is(err, ErrDeviceCodeDenied):
+			writeOAuthError(w, http.StatusBadRequest, "access_denied",
+				"the device code was denied")
+			return
 		case errors.Is(err, ErrDeviceCodeExpired):
 			writeOAuthError(w, http.StatusBadRequest, "expired_token",
 				"the device code has expired")
