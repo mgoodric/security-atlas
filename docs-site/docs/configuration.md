@@ -226,8 +226,9 @@ back into the authenticated app — never the notification details. A kind the
 user has turned off **in-app** but not for this channel is still counted (the
 same for Slack and webhook), though the page the link opens does not list it.
 It is not repeated every day; it can be counted a second time when it was
-created within an hour before a digest, or when the user changes that channel's
-switch for the kind. Control-owner assignments and stale evidence are not created while in-app
+created within an hour before a digest. When the user changes that channel's
+switch for the kind, it counts all unread ones of that kind again, after each
+change. Control-owner assignments and stale evidence are not created while in-app
 is off for them, so no digest has them. When
 `ATLAS_SMTP_HOST` is unset (the default) the channel is **inert**: no mail is
 ever sent. The channel sends only; it never receives mail. `ATLAS_SMTP_PASSWORD`

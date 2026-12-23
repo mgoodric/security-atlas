@@ -30,10 +30,12 @@ the first version of the mark, which could lose rows.
   next one.
 - A row whose transaction runs longer than the overlap past the digest's start
   can still be missed by that channel.
-- A kind whose preference for the channel changed since the mark counts again,
-  so a row the channel left out while the kind was off is sent once it is on.
-  A row the channel had already sent may be sent once more. `updated_at` on a
-  preference moves only when its value changes.
+- A kind whose preference for the channel changed since the mark counts again:
+  all unread ones of that kind, after each change, however old and whether or
+  not the channel already sent them. So a row the channel left out while the
+  kind was off is sent once it is on. A change within the hour before a digest
+  counts them in the digest after it too. `updated_at` on a preference moves
+  only when its value changes.
 - Pending and failed claims do not count, so a failed send is tried again.
 - With no sent claim, every unread hidden row counts.
 - The digest counts by type in one query with no row limit, so old, read or

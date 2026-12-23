@@ -34,8 +34,9 @@ hides it from this page and from your unread count; email, Slack and webhook
 still send it where they are on. Such a digest links to this page, which does
 not list the kind until you turn in-app on again. Because you cannot mark a
 hidden notification read, each channel does not keep counting it. It can count
-it a second time if it was created shortly before a digest, or if you change
-that channel's switch for the kind.
+it a second time if it was created shortly before a digest. If you change that
+channel's switch for the kind, it counts all unread ones of that kind again,
+after each change.
 
 For most kinds, turning the app on again shows what was sent while it was off.
 **Control owner assignments** and **stale evidence** are different: they are
