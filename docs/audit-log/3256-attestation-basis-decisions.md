@@ -41,11 +41,20 @@ control, which was never affected.
 
 ## D5. Index
 
-A hash index on `control_ref`. A btree on `(tenant_id, control_ref)` was
-tried first and rejects a long ref (`index row requires 12832 bytes, maximum
+A btree on `(tenant_id, control_ref) WHERE length(control_ref) <= 36`, with
+that predicate repeated in the needs-attention query. A UUID's text is 36
+characters, so the predicate changes no result.
+
+Two other forms were rejected:
+
+- A full btree rejects a long ref (`index row requires 12832 bytes, maximum
 size is 8191`); `control_ref` is uncapped pusher text.
+- A hash index takes any length but degrades when many records share a ref,
+  as a busy control's do. On 200,000 rows with one ref: build 3 to 8 s
+  against 70 ms, and 20,000 inserts 0.6 to 1.1 s against about 50 ms (23 ms
+  with no index).
 
 Measured on Postgres 16, 1,000,000 records and 500 owned, never-evidenced
 controls, as `atlas_app`: 93,782 ms without an index (a sequential scan per
-control), 6.8 ms with it. Plain `CREATE INDEX`, as the repo's other
+control), 5.5 ms with it. Plain `CREATE INDEX`, as the repo's other
 migrations do, so evidence writes wait while it builds.
