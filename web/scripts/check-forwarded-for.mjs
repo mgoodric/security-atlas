@@ -75,6 +75,7 @@ function startWeb(env) {
         PORT: String(WEB_PORT),
         HOSTNAME: "127.0.0.1",
         ATLAS_HTTP_URL: `http://127.0.0.1:${ATLAS_PORT}`,
+        WEB_FORWARD_METRICS: "",
         ...env,
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -183,6 +184,12 @@ const forged = {
   "X-Atlas-Peer-Chain": "198.51.100.67",
 };
 
+// #3224: /metrics is forwarded only when the running server is told to.
+const metrics = async () => {
+  const before = seen.length;
+  const res = await fetch(`${WEB}/metrics`, { redirect: "manual" });
+  return [res.status, seen.length - before];
+};
 try {
   // 1. Browsers connect to web directly: a forged header is replaced by
   //    the socket peer on every path.
@@ -195,6 +202,12 @@ try {
     "forwarded response withholds the atlas address",
     forwardedResponse.headers.get("x-middleware-rewrite"),
     null,
+  );
+
+  check(
+    "/metrics unset: sign-in redirect, not forwarded",
+    await metrics(),
+    [307, 0],
   );
 
   check("rewrite, direct browser, forged XFF", await viaRewrite(forged), [
@@ -240,6 +253,12 @@ try {
     await viaRewrite({ "X-Forwarded-For": "6.6.6.6, 198.51.100.1" }),
     ["198.51.100.1"],
   );
+  await stopWeb(web);
+
+  web = await launch({ WEB_FORWARD_METRICS: "true" });
+  if (!(await waitReady(web)))
+    throw new Error(`web did not start:\n${web.log()}`);
+  check("/metrics true: forwarded", await metrics(), [401, 1]);
   await stopWeb(web);
 
   // 3. A malformed allowlist stops web at boot instead of trusting the

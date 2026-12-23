@@ -27,10 +27,9 @@
 //     reading any claim from the supplied subject_token. An
 //     unverified token cannot influence the allowlist check.
 //   - P0-188-9 (per-client rate limit): the client_credentials bucket
-//     is keyed on `client_id`. #3224 adds, and does not replace it with,
-//     a per-source-address bucket on every grant, at twice the per-client
-//     rate, checked before any grant does its work: client_id is
-//     whatever the caller says it is.
+//     is keyed on `client_id`. #3224 adds a per-source-address bucket on
+//     every grant, at twice the per-client rate, checked before the grant
+//     does its work.
 //   - P0-188-10 (signing goes through tokensign): every JWT minted
 //     by this handler goes through tokensign.Signer.Sign — there is
 //     no direct keystore access.
