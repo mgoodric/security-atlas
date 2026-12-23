@@ -89,13 +89,15 @@ that convert or compare `date`, `timestamp` and `timestamptz` in the session
 zone. A text search misses the implicit ones. Public functions, views and column
 defaults, and inline SQL in non-test Go, were searched by text.
 
-| Site                                                                  | Session zone matters                                     |
-| --------------------------------------------------------------------- | -------------------------------------------------------- |
-| `ListCalendarEvents`, audit period end and vendor renewal             | yes; fixed                                               |
-| `MinFrozenAtOverlappingWindow`, both period bounds                    | yes; fixed                                               |
-| `ListCalendarEvents`, `to_char(acks.lapse_day, ...)` in the ack title | no; the date is converted and formatted in the same zone |
-| `::timestamptz` on `expires_at`, `next_review_at` and other columns   | no; the column is already `timestamptz`                  |
-| `framework_scopes.effective_from` against the as-of time              | no; `timestamptz` since 20260511000007                   |
-| `vendor_review_due_date()`                                            | no; takes `created_at`'s date in UTC                     |
+| Site                                                                  | Session zone matters                                                       |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `ListCalendarEvents`, audit period end and vendor renewal             | yes; fixed                                                                 |
+| `MinFrozenAtOverlappingWindow`, both period bounds                    | yes; fixed                                                                 |
+| `ListCalendarEvents`, `to_char(acks.lapse_day, ...)` in the ack title | no; the date is converted and formatted in the same zone                   |
+| `::timestamptz` on `expires_at`, `next_review_at` and other columns   | no; the column is already `timestamptz`                                    |
+| `framework_scopes.effective_from` against the as-of time              | no; `timestamptz` since 20260511000007                                     |
+| `vendor_review_due_date()`                                            | no; takes `created_at`'s date in UTC                                       |
+| `vendor_review_due_date()` callers                                    | no; `date` results are compared with `date`, and no inline Go SQL calls it |
+| `audit_periods_freeze_immutable`                                      | no; compares `OLD` and `NEW` values only                                   |
 
 No other hit was found.
