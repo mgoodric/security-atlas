@@ -267,9 +267,10 @@ func writeTemp(t *testing.T, body string) string {
 // 'scf' framework row.
 func TestLoad_RejectsTheSCFSlug(t *testing.T) {
 	t.Parallel()
-	tmp := writeTemp(t, `
+	for _, slug := range []string{"scf", "SCF", " Scf "} {
+		tmp := writeTemp(t, `
 schema_version: "1.0"
-framework_slug: "scf"
+framework_slug: "`+slug+`"
 framework_name: "Not the SCF importer"
 framework_issuer: "Test"
 framework_version: "1"
@@ -285,8 +286,9 @@ mappings:
     strength: 1.0
     rationale: "ok"
 `)
-	_, err := soc2import.Load(tmp)
-	if err == nil || !strings.Contains(err.Error(), `framework_slug "scf" is reserved`) {
-		t.Fatalf("Load = %v, want the reserved-slug refusal", err)
+		_, err := soc2import.Load(tmp)
+		if err == nil || !strings.Contains(err.Error(), `framework_slug "scf" is reserved`) {
+			t.Errorf("Load(framework_slug %q) = %v, want the reserved-slug refusal", slug, err)
+		}
 	}
 }

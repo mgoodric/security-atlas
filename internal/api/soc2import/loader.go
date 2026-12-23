@@ -204,7 +204,7 @@ func validate(cw *Crosswalk) error {
 	// #3333: the SCF importer owns this slug. A crosswalk import derives its
 	// framework id its own way, so it would add a second global 'scf' row
 	// (UNIQUE (tenant_id, slug) treats NULL tenants as distinct).
-	if cw.FrameworkSlug == scfSlug {
+	if strings.EqualFold(strings.TrimSpace(cw.FrameworkSlug), scfSlug) {
 		return fmt.Errorf("crosswalk: framework_slug %q is reserved for the Secure Controls Framework; load an SCF catalog with `atlas-cli catalog import-scf`, or give the crosswalk its own framework slug", scfSlug)
 	}
 	if cw.FrameworkVersion == "" {

@@ -37,7 +37,7 @@ func SCFFrameworkID(t testing.TB, admin *pgxpool.Pool) uuid.UUID {
 	if _, err := admin.Exec(ctx, `
 		INSERT INTO frameworks (id, tenant_id, slug, name, issuer)
 		VALUES ($1, NULL, 'scf', 'Secure Controls Framework', 'Secure Controls Framework Council')
-		ON CONFLICT (id) DO NOTHING`, scfImporterFrameworkID()); err != nil {
+		ON CONFLICT (id) DO NOTHING`, SCFImporterFrameworkID()); err != nil {
 		t.Fatalf("insert SCF framework: %v", err)
 	}
 	if err := admin.QueryRow(ctx, find).Scan(&id); err != nil {
@@ -46,8 +46,9 @@ func SCFFrameworkID(t testing.TB, admin *pgxpool.Pool) uuid.UUID {
 	return id
 }
 
-// scfImporterFrameworkID mirrors the deterministic id in
-// internal/api/scfimport, which this leaf package does not import.
-func scfImporterFrameworkID() uuid.UUID {
+// SCFImporterFrameworkID mirrors the deterministic id in
+// internal/api/scfimport, which this leaf package does not import. A test
+// there holds the two equal.
+func SCFImporterFrameworkID() uuid.UUID {
 	return uuid.NewSHA1(uuid.NameSpaceDNS, []byte("security-atlas/scfimport/scf"))
 }

@@ -193,6 +193,12 @@ atlas-cli catalog import-crosswalk ./scf-olir-strm-nist-800-53-r5-1-1.xlsx \
 SCF catalog that `catalog import-scf` loads. Before #3333 such an import
 added a second global `scf` framework beside the real one.
 
+A `SOC2_CROSSWALK` file with that slug now fails the bootstrap, and the
+steps after the import (crosswalk converge, control upload) are skipped.
+Give the file its own `framework_slug` (`soc2` if it is your SOC 2
+crosswalk), or unset `SOC2_CROSSWALK` to import the bundled one, and run
+the bootstrap again.
+
 The upgrade does not repair an install that already has one, and there is
 no migration. While it is there, a lookup of the current SCF release can
 land on the stray row's version, which holds no anchors. To check, as
@@ -208,7 +214,8 @@ GROUP BY f.id;
 ```
 
 One row is healthy. With more than one, a row with no anchors, named after
-the imported crosswalk, is the stray. `catalog delete-framework scf`
+the imported crosswalk, is the stray. Back up the database before changing
+it: the delete below cannot be undone. `catalog delete-framework scf`
 refuses, so give the stray its own slug first:
 
 ```sql
@@ -225,10 +232,17 @@ WHERE f.slug = 'scf' AND f.tenant_id IS NULL
     WHERE r.slug = 'scf' AND r.tenant_id IS NULL);
 ```
 
-Then run `atlas-cli catalog delete-framework scf-duplicate`. It is a dry
-run that lists every row it would remove, including any organisation data
-that hangs off the stray, and prints the command that deletes them. To
-keep that crosswalk, import it again under its own framework slug.
+The rename alone stops the wrong release lookup, so the delete can wait.
+To delete, run `atlas-cli catalog delete-framework scf-duplicate`. It is a
+dry run that lists every row it would remove, including any organisation
+data that hangs off the stray. Active overlay edges, audit periods and
+posture targets block the delete, and no flag overrides that. Other
+organisation data needs `--delete-tenant-data`, which also deletes control
+import batches staged against the stray. When nothing blocks it, the dry
+run prints the command that deletes. See
+[Removing a stray framework](../SELF_HOSTING.md#removing-a-stray-framework).
+
+To keep that crosswalk, import it again under its own framework slug.
 
 ## SCF release
 
