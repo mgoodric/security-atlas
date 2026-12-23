@@ -26,9 +26,11 @@
 //     ALWAYS calls tokensign.Verify (signature validation) BEFORE
 //     reading any claim from the supplied subject_token. An
 //     unverified token cannot influence the allowlist check.
-//   - P0-188-9 (per-client rate limit): the token-bucket limiter is
-//     keyed on `client_id`, NEVER on the source IP. IP-based limits
-//     are bypassable behind NAT.
+//   - P0-188-9 (per-client rate limit): the client_credentials bucket
+//     is keyed on `client_id`. #3224 adds, and does not replace it with,
+//     a per-source-address bucket on every grant, at twice the per-client
+//     rate, checked before any grant does its work: client_id is
+//     whatever the caller says it is.
 //   - P0-188-10 (signing goes through tokensign): every JWT minted
 //     by this handler goes through tokensign.Signer.Sign — there is
 //     no direct keystore access.
@@ -47,6 +49,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/mgoodric/security-atlas/internal/api/ratekey"
 	"github.com/mgoodric/security-atlas/internal/api/ratelimit"
 	"github.com/mgoodric/security-atlas/internal/auth/jwt"
 	"github.com/mgoodric/security-atlas/internal/auth/oauthclient"
@@ -105,6 +108,8 @@ type TokenEndpoint struct {
 	issuer      string
 	auditPool   *pgxpool.Pool
 	limiter     *perMinuteLimiter
+	// addrLimiter bounds each grant per source address (#3224).
+	addrLimiter *perMinuteLimiter
 	now         func() time.Time
 	// superAdmins re-reads super_admins on token exchange (#1850).
 	// Nil fails closed: no exchanged token carries super_admin.
@@ -213,6 +218,7 @@ func NewTokenEndpoint(signer *tokensign.Signer, clients *oauthclient.Store, cfg 
 		limiter:   newPerMinuteLimiter(rate, nowFn),
 		now:       nowFn,
 
+		addrLimiter: newPerMinuteLimiter(2*rate, nowFn),
 		keyLimiter:  newPerMinuteLimiter(APIKeyExchangeRatePerMin, nowFn),
 		keyLifetime: keyLifetime,
 		clientIP:    clientIP,
@@ -237,21 +243,31 @@ func (t *TokenEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	switch r.FormValue("grant_type") {
+	var handle http.HandlerFunc
+	grant := r.FormValue("grant_type")
+	switch grant {
 	case GrantTypeClientCredentials:
-		t.handleClientCredentials(w, r)
+		handle = t.handleClientCredentials
 	case GrantTypeTokenExchange:
-		t.handleTokenExchange(w, r)
+		handle = t.handleTokenExchange
 	case GrantTypeAuthorizationCode:
-		t.handleAuthorizationCode(w, r)
+		handle = t.handleAuthorizationCode
 	case GrantTypeDeviceCode:
-		t.handleDeviceCode(w, r)
+		handle = t.handleDeviceCode
 	case "":
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "grant_type is required")
+		return
 	default:
 		writeOAuthError(w, http.StatusBadRequest, "unsupported_grant_type",
 			"the requested grant_type is not supported")
+		return
 	}
+	// Per grant, so that one grant's traffic does not use up another's.
+	if !t.addrLimiter.Allow(grant + " " + ratekey.IP(t.clientIP(r))) {
+		writeRateLimited(w, t.addrLimiter.WindowSeconds())
+		return
+	}
+	handle(w, r)
 }
 
 // ===== client_credentials =====

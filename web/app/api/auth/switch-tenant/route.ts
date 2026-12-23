@@ -31,6 +31,7 @@ import { NextResponse } from "next/server";
 
 import { apiBaseURL } from "@/lib/api/base";
 import { upstreamBody } from "@/lib/api/bff";
+import { forwardedForHeaders } from "@/lib/client-ip";
 import {
   ATLAS_JWT_COOKIE,
   ATLAS_JWT_COOKIE_LIFETIME_SECONDS,
@@ -84,7 +85,12 @@ export async function POST(req: Request): Promise<Response> {
   try {
     upstream = await fetch(`${apiBaseURL()}/oauth/token`, {
       method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      // #3224: the token endpoint limits per client address; without the
+      // browser's, every person would share this server's.
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        ...forwardedForHeaders(req.headers),
+      },
       body: form.toString(),
       cache: "no-store",
     });
