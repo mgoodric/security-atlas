@@ -255,6 +255,45 @@ The fit shows on the control detail page, controls with a fit other than
 columns, and `GET /v1/controls?include=state&anchor_fit=none` filters
 the API list.
 
+## Add your own framework
+
+An admin or GRC engineer can add a framework that isn't bundled, such as a
+customer's security schedule or an internal standard. Only your
+organisation sees it. SCF stays the hub: this adds a framework beside
+SOC 2 and ISO 27001, and its requirements need no SCF mapping.
+
+1. Prepare a CSV or XLSX file with one requirement per row: a code, a
+   title and, optionally, a description. Only the first sheet of a
+   workbook is read. Formulas are not evaluated; the value saved in the
+   file is used.
+2. Open **Frameworks** and choose **Add framework**. Give the framework a
+   name and a version, choose the file and select **Preview**.
+3. Check the columns. Common headers such as `Code`, `Requirement ID`,
+   `Title`, `Name` and `Description` are recognised. Choose any other by
+   hand. If a column was wrongly taken as the description, choose **None**.
+4. Read the preview. Every row is accepted or rejected with the reason: no
+   code, no title, a code already used on an earlier row, text that is too
+   long or not UTF-8, or a row above the header row. Blank rows are
+   counted. Nothing is saved yet.
+5. Confirm. The accepted rows are saved and each requirement reads **Not
+   mapped**. The addition is written to the audit log.
+
+| Limit       | Value             |
+| ----------- | ----------------- |
+| File size   | 5 MiB             |
+| Rows        | 5,000             |
+| Columns     | 100               |
+| Code        | 100 characters    |
+| Title       | 500 characters    |
+| Description | 10,000 characters |
+
+A workbook that unpacks to more than 64 MiB is refused.
+
+The name can't be that of a bundled framework. A version is never edited:
+to correct one, upload the whole list again under the same name with a new
+version. The new version becomes current and the earlier one stays
+readable.
+
 ## Where SOC 2 v2017 came from
 
 The crosswalk at `data/crosswalks/soc2-tsc-2017.yaml` is a

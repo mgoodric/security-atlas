@@ -64,9 +64,9 @@ func (t TableRef) String() string {
 
 // notLedger is the one table the first two signals below would misread and a
 // purge deletes from anyway. atlas_app holds no DELETE on
-// framework_requirements because it has no write grant there at all (#3218
-// D2), not because the rows are history: they are an organisation's own
-// requirements. Its BEFORE DELETE trigger (#2240) refuses only a requirement
+// framework_requirements (#3219 grants INSERT only) because a version is
+// corrected by adding a new one, not because the rows are history: they are
+// an organisation's own requirements. Its BEFORE DELETE trigger (#2240) refuses only a requirement
 // with an active overlay edge: the unbound-row purge removes those edges first,
 // and the framework delete refuses while one exists. Name a table here only
 // with the same facts; an unnamed one stays retained.

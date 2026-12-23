@@ -148,6 +148,7 @@ GET /v1/framework-scopes/{id}/applicability/diff scopes
 GET /v1/frameworks frameworks
 GET /v1/frameworks/posture frameworks
 GET /v1/frameworks/scf/versions frameworks
+GET /v1/frameworks/versions/{id}/requirements frameworks
 GET /v1/incidents incidents
 GET /v1/incidents/{id} incidents
 GET /v1/install-state settings_admin
@@ -360,6 +361,8 @@ POST /v1/framework-scopes scopes
 POST /v1/framework-scopes/{id}/applicability/bulk scopes
 POST /v1/framework-scopes/{id}/applicability/import scopes
 POST /v1/framework-scopes/{id}/applicability:carry-over scopes
+POST /v1/frameworks/imports frameworks
+POST /v1/frameworks/imports/preview frameworks
 POST /v1/incidents incidents
 POST /v1/incidents/{id}/close incidents
 POST /v1/install/mark-first-signin settings_admin
