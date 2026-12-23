@@ -23,7 +23,7 @@ definer functions, which bypass the RLS the queue's list relies on.
    carry-forward, so a private edge would otherwise abort the import.
    Consequence: a private mapping is no longer carried to a new SCF release,
    and stops counting in default (current release) coverage after the upgrade.
-   Today only the demo seed creates such edges. #3219, or a follow-up, has to
+   Today only the demo seed creates such edges. #3220 (where it is an acceptance criterion) has to
    give private mappings their own carry-forward, as #1804 did for overlays.
 6. **Rows already queued or decided are hidden, not deleted.** Edges an earlier
    bulk approval or import copied onto private requirements also stay.

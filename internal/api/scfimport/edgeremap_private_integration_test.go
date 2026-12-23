@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/mgoodric/security-atlas/internal/api/scfimport"
 	"github.com/mgoodric/security-atlas/internal/crosswalkremap"
 )
 
@@ -102,6 +103,10 @@ func TestEdgeRemapPrivate_ImportNeitherQueuesNorCarriesAPrivateEdge(t *testing.T
 
 	if got := edgeProposals(t, admin)["R-01"].status; got != "approved" {
 		t.Fatalf("catalog edge R-01 status = %s; want approved (carried)", got)
+	}
+	report, err := scfimport.QueueEdgeRemapProposals(context.Background(), admin)
+	if err != nil || report.PrivateLeftOut != len(private) {
+		t.Errorf("private edges left out = %d, %v; want %d", report.PrivateLeftOut, err, len(private))
 	}
 	for code, e := range private {
 		if n := countRowsOf(t, admin, `SELECT count(*) FROM scf_edge_remap_proposals WHERE edge_id = $1`, e.edge); n != 0 {

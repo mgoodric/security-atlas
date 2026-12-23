@@ -35,7 +35,8 @@ import (
 // legacyEdgesSQL lists every live catalog edge on an anchor of an SCF
 // release that is no longer current, with the lineage the current release
 // gives that anchor. An organisation's private requirement is not catalog
-// (#3264): its edges are never queued or carried forward. The lineage columns match ListControlsOnLegacySCFAnchors.
+// (#3264): its edges are never queued or carried forward. The lineage columns
+// match ListControlsOnLegacySCFAnchors.
 const legacyEdgesSQL = `
 SELECT
     e.id,
@@ -67,6 +68,19 @@ WHERE e.retired_at IS NULL
   AND lfv.id <> cfv.id
   AND e.id IN (SELECT scf_edge_remap_catalog_edge_ids())
 ORDER BY la.scf_id, e.id`
+
+// privateEdgesLeftOutSQL counts the live edges on an older release's anchor
+// that legacyEdgesSQL leaves out because their requirement is private.
+const privateEdgesLeftOutSQL = `
+SELECT count(*)
+FROM fw_to_scf_edges e
+JOIN scf_anchors la         ON la.id = e.scf_anchor_id
+JOIN framework_versions lfv ON lfv.id = la.framework_version_id
+JOIN frameworks f           ON f.id = lfv.framework_id AND f.slug = 'scf' AND f.tenant_id IS NULL
+JOIN framework_versions cfv ON cfv.framework_id = f.id AND cfv.status = 'current'
+WHERE e.retired_at IS NULL
+  AND lfv.id <> cfv.id
+  AND NOT EXISTS (SELECT 1 FROM scf_edge_remap_catalog_edge_ids() AS c(id) WHERE c.id = e.id)`
 
 const insertEdgeProposalSQL = `
 INSERT INTO scf_edge_remap_proposals (
@@ -116,6 +130,9 @@ type EdgeRemapReport struct {
 	// requirement already maps to that anchor, so no approval could succeed
 	// (#2554).
 	Closed int
+	// PrivateLeftOut counts the live edges of private requirements still on
+	// an older release, which this queue does not cover (#3264).
+	PrivateLeftOut int
 }
 
 // QueueEdgeRemapProposals queues one proposal per live catalog edge on an
@@ -165,6 +182,9 @@ func QueueEdgeRemapProposals(ctx context.Context, db DBTX) (EdgeRemapReport, err
 	}
 
 	report := EdgeRemapReport{Queued: map[RemapClass]int{}}
+	if err := tx.QueryRow(ctx, privateEdgesLeftOutSQL).Scan(&report.PrivateLeftOut); err != nil {
+		return EdgeRemapReport{}, fmt.Errorf("scfimport: count private edges left out: %w", err)
+	}
 	for _, r := range edges {
 		class, successors := ClassifyLineage(r.lineage)
 		tag, err := tx.Exec(ctx, insertEdgeProposalSQL, r.edgeID, r.legacyAnchorID,

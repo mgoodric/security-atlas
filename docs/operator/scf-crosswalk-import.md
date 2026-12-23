@@ -239,7 +239,9 @@ current. The import carries them forward instead:
 - The original edge is never changed, so a read pinned to the old release is
   the same as before.
 
-The import prints `crosswalk_edges carried_forward=<n>`. Re-running it carries
+The import prints `crosswalk_edges carried_forward=<n>`, and
+`private_left_out=<n>` for edges of an organisation's private requirements
+that are still on an older release and are not carried. Re-running it carries
 nothing twice. Re-importing a crosswalk that still declares the old release
 leaves the carried edges alone, so you do not need to re-import each crosswalk
 after an SCF upgrade.

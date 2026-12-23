@@ -73,7 +73,9 @@ BEGIN
     END IF;
     -- A private requirement's proposal does not exist here (#3264): the same
     -- error as an unknown id, before the status could say otherwise.
-    IF p.edge_id NOT IN (SELECT scf_edge_remap_catalog_edge_ids()) THEN
+    -- NOT EXISTS, not NOT IN: it inlines the function and looks up one edge.
+    IF NOT EXISTS (SELECT 1 FROM scf_edge_remap_catalog_edge_ids() AS c(id)
+                   WHERE c.id = p.edge_id) THEN
         RAISE EXCEPTION 'edge-remap: not found' USING ERRCODE = 'no_data_found';
     END IF;
     -- open and rejected may still be decided; a reject needs an open one.
