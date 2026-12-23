@@ -212,6 +212,9 @@ func TestSavedSignInIsNotUsedOverGRPC(t *testing.T) {
 	for _, args := range [][]string{
 		{"credentials", "list"},
 		{"credentials", "issue"},
+		{"evidence", "push", "--kind", "k.v1", "--control", "c", "--scope", "env=prod",
+			"--observed-at", "2026-01-01T00:00:00Z", "--result", "pass", "--payload", "{}",
+			"--idempotency-key", "i", "--actor-id", "a"},
 	} {
 		cleanSignIn(t)
 		saveSignIn(t, "http://localhost:8080", time.Now().Add(time.Hour))
@@ -221,6 +224,26 @@ func TestSavedSignInIsNotUsedOverGRPC(t *testing.T) {
 		}
 		if common.token != "" {
 			t.Fatalf("%v: a gRPC command took a token from the saved sign-in", args)
+		}
+	}
+}
+
+// The hint points at the saved issuer first, and offers `login` against the
+// target only when the target is an http(s) URL.
+func TestSavedSignInMismatchHint(t *testing.T) {
+	const issuer = "https://atlas.example.test"
+	for target, offersLogin := range map[string]bool{
+		"http://localhost:8080": true,
+		"localhost:50051":       false,
+	} {
+		cleanSignIn(t)
+		saveSignIn(t, issuer, time.Now().Add(time.Hour))
+		_, err := savedSignInToken(target)
+		if err == nil || !strings.Contains(err.Error(), "at "+issuer+":443") {
+			t.Fatalf("%s: err = %v, want it to point at the saved issuer", target, err)
+		}
+		if got := strings.Contains(err.Error(), "login --issuer"); got != offersLogin {
+			t.Fatalf("%s: offers login = %v, want %v: %v", target, got, offersLogin, err)
 		}
 	}
 }

@@ -80,12 +80,15 @@ func savedSignInToken(targetURL string) (string, error) {
 		return "", fmt.Errorf("saved sign-in %s has no valid issuer: sign in again with %s", path, signInAgain(""))
 	}
 	target, ok := urlOrigin(targetURL)
-	if !ok {
-		target = fmt.Sprintf("%q", targetURL)
-	}
 	if target != issuer {
-		return "", fmt.Errorf("saved sign-in is for %s and is not sent to %s: pass --token, or sign in there with %s",
-			issuer, target, signInAgain(target))
+		// Signing in elsewhere is only an option for an http(s) target:
+		// `login` cannot use a gRPC host:port.
+		shown, elsewhere := target, ", or sign in there with "+signInAgain(target)
+		if !ok {
+			shown, elsewhere = fmt.Sprintf("%q", targetURL), ""
+		}
+		return "", fmt.Errorf("saved sign-in is for %s and is not sent to %s: point --endpoint or --http-endpoint at %s, pass --token%s",
+			issuer, shown, issuer, elsewhere)
 	}
 	return saved.AccessToken, nil
 }

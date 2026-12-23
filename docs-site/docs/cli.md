@@ -29,7 +29,7 @@ literal and never consults DNS: a name that resolves to loopback, such as
 Every connector applies the same rule to its own `--insecure`, on the
 registry dial as well as the push path.
 
-## Which token is used
+### Which token is used
 
 A command that calls the HTTP API takes the first of these that is set:
 

@@ -5,7 +5,9 @@
 
 Ticket: security-atlas#3248. Slice 191 AC-23 said later commands read
 `credentials.json`, and the `login` help said the same; no command did. No ADR
-or decisions log chose otherwise, so the code was fixed, not the help text.
+or decisions log chose otherwise: the #3232 log is silent on it, and its PR
+(#3241) reported the gap as outside that ticket. So the code was fixed, not the
+help text.
 
 ## D1 — Precedence
 
