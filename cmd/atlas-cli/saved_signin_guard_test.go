@@ -56,7 +56,7 @@ func TestSavedSignInRefusesCrossOriginRedirect(t *testing.T) {
 			saveSignIn(t, issuer.URL, time.Now().Add(time.Hour))
 
 			_, err := runCLI(everyHTTPClient(t, issuer.URL)[name]...)
-			if err == nil || !strings.Contains(err.Error(), "saved sign-in") {
+			if err == nil || !strings.Contains(err.Error(), "saved sign-in") || !strings.Contains(err.Error(), "login --issuer "+other.URL) {
 				t.Fatalf("err = %v, want the saved sign-in redirect refusal", err)
 			}
 			if g := got(); len(g) != 0 {

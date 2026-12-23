@@ -50,7 +50,7 @@ func resolveCommon() error {
 	if common.token == "" {
 		if path, ok := savedSignInPath(); ok {
 			if _, err := os.Stat(path); err == nil {
-				return fmt.Errorf("--token or SECURITY_ATLAS_TOKEN is required: this command needs an API key from `security-atlas-cli credentials issue` (a personal API key, and the sign-in saved by `login`, work only over HTTP)")
+				return fmt.Errorf("--token or SECURITY_ATLAS_TOKEN is required: this command needs an API key from `security-atlas-cli credentials issue`; personal API keys and the sign-in saved by `login` are not accepted over gRPC")
 			}
 		}
 		return errTokenRequired

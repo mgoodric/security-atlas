@@ -58,8 +58,8 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 			if req.Body != nil {
 				_ = req.Body.Close()
 			}
-			return nil, fmt.Errorf("%w: it is for %s, not %q (a redirect?): point --endpoint or --http-endpoint at the server's final URL, or pass --token",
-				ErrOtherOrigin, *want, req.URL.Host)
+			return nil, fmt.Errorf("%w: it is for %s, not %q (a redirect?): pass --token, or run `security-atlas-cli login --issuer %s --client-id <client id>` and use that as the endpoint",
+				ErrOtherOrigin, *want, got, got)
 		}
 	}
 	return g.next.RoundTrip(req)

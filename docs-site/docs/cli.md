@@ -44,7 +44,8 @@ instead.
 The saved sign-in is used only when:
 
 - **the command calls the HTTP API.** `evidence push` and the `credentials`
-  commands use gRPC, which accepts API keys only. `credentials issue
+  commands use gRPC, which accepts API keys from `credentials issue`, not
+  [personal API keys](api-authentication.md). `credentials issue
 --reset-bootstrap` is the exception, because a signed-in reset goes over HTTP.
 - **the target is the server that issued it.** The scheme, host and port of
   `--endpoint` (or `--http-endpoint`) must match the `--issuer` given to
