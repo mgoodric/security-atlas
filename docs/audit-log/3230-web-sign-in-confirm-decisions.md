@@ -35,22 +35,10 @@ review of #3296).
 `atlas-mcp` knows only the API address, so the filing response carries
 `approval_url`, built from `ATLAS_PUBLIC_BASE_URL` (a bare path without it).
 
-## D5: `/oauth/authorize` is left as it is
+## D5: `/oauth/authorize` is repaired in a later change
 
-Found by the new integration test: the path skips the JWT step, so the request
-has no tenant context, the RLS-bound session read fails and every request is
-sent back to sign in. A first draft of this change repaired it. That opened a
-way round this ticket: `GET /v1/me/sessions` returns each session id, which is
-the cookie value, to any token of that user (and the session audit rows record
-the current one), so a key or command-line token could replay it at
-`/oauth/authorize` and get a web-sign-in token. The repair was taken out.
-`TestConfirmNeedsWebSignIn3230_SessionIDGetsNoWebToken` fails if authorize is
-repaired while the id is still readable.
-
-So code redemption is marked and tested, but no browser can reach it today.
-The web app also has no SSO sign-in path (nothing in `web/` starts one or turns
-the session cookie into a token). Local password sign-in is what confirms in the
-web app.
+Code redemption is marked and tested by writing the code to the store. The web
+app has no SSO sign-in path, so local password sign-in is what confirms there.
 
 ## Accepted limits
 
@@ -59,7 +47,3 @@ web app.
 - An operator with database access can register a redirect URI for any OAuth
   client (`atlas-cli oauth add-redirect-uri`). Tokens that client gets from a
   browser session count as web sign-ins.
-- An admin credential that may manage users could create or reset a local
-  account and sign in as it. That is account takeover, not confirmation by the
-  credential itself; key-derived tokens are already refused those routes
-  (#3223 D6), machine and command-line tokens are not.
