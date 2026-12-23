@@ -413,6 +413,10 @@ upgrading to.
 
 - **`--reuse-values`** does not pick up this version's new values, and the
   render fails. Use `--reset-then-reuse-values` (Helm 3.14 or later), or pass your values with `-f`.
+- **The old `changeme` value** for `bootstrapToken` or `defaultUserPassword`,
+  in your values or in the release's Secret, is refused. Set both to values of
+  your own. If the default account still has the old password, change it in the
+  app too: the new value does not change an account that already exists.
 - **Several atlas replicas:** create the [signing-key Secret](#oauth-signing-key)
   and set `oauth.signingKey.existingSecret` first, or the upgrade is refused.
 - **One replica:** the chart adds a 64Mi PVC for the key. The cluster needs a
