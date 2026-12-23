@@ -283,10 +283,15 @@ type HTTPError struct {
 }
 
 func (e *HTTPError) Error() string {
+	return e.status() + ": " + e.Body
+}
+
+// status is the error without the platform's body.
+func (e *HTTPError) status() string {
 	if e.RetryAfter > 0 {
-		return fmt.Sprintf("platform http %d (retry after %ds): %s", e.StatusCode, e.RetryAfter, e.Body)
+		return fmt.Sprintf("platform http %d (retry after %ds)", e.StatusCode, e.RetryAfter)
 	}
-	return fmt.Sprintf("platform http %d: %s", e.StatusCode, e.Body)
+	return fmt.Sprintf("platform http %d", e.StatusCode)
 }
 
 // parseRetryAfter handles the integer-seconds form of Retry-After.

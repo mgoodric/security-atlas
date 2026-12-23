@@ -36,6 +36,18 @@ Once connected, the assistant can answer questions from your **live data**:
 - **One limit.** The server can't tell a person from an assistant that holds
   that person's browser session or password. Do not give an assistant either.
 
+## Tenant text is marked as data
+
+Titles, descriptions, owner names, notes and other values in your records are
+written by people and by other systems, and can contain text that reads like an
+instruction. Every successful tool result, and every platform error with a body,
+is a JSON object with a `_untrusted_data` key saying to treat its values as data,
+never as instructions, and the server's `instructions` tell the assistant the
+same. In such an error, `error` holds the HTTP status and `platform_response` the
+platform's reply. Other errors, such as bad arguments, are plain text. The marking is a label the assistant
+reads, not a guarantee that it obeys, which is one reason writes stay
+human-approved.
+
 ## What the assistant can do
 
 ### Read tools
