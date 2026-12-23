@@ -204,6 +204,13 @@ export const KIND_TEMPLATES: Record<AuditLogKind, Template | typeof GENERIC> = {
   taxonomy: lifecycle((row) => nounOf(row.target_type) || "taxonomy entry"),
   mapping_overlay: lifecycle("mapping overlay edge"),
   control_import: lifecycle("imported control row"),
+  // The target is the framework version.
+  framework_import: (row) =>
+    sentence(
+      row,
+      row.action === "add_version" ? "added a new version of" : "added",
+      "framework",
+    ),
   risk: (row) => sentence(row, RISK_PHRASES[row.action] ?? "changed", "risk"),
   // #2136: `set`; #2406: `carry_over`, the prior version's target brought
   // forward on activation. The target is the framework version.

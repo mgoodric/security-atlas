@@ -62,6 +62,7 @@ cross-references slice 050 sanitization rules and slice 057 P0-A2):
 | `exceptions-list.sql`               | `web/e2e/exceptions-list.spec.ts`                               |
 | `metrics-dashboard.sql`             | `web/e2e/metrics-dashboard.spec.ts`                             |
 | `policies-list.sql`                 | `web/e2e/policies-list.spec.ts`                                 |
+| `framework-import-3219.sql`         | `web/e2e/framework-import-3219.spec.ts`                         |
 | `risks-list.sql`                    | `web/e2e/risks-list.spec.ts`                                    |
 
 Each file builds on `fixtures/walkthroughs/00-seed.sql` (the harness

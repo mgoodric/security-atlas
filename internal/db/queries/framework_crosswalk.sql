@@ -216,3 +216,28 @@ SELECT *
 FROM fw_to_scf_edge_tier_transitions
 WHERE edge_id = $1
 ORDER BY created_at DESC;
+
+-- name: GetFrameworkVersionWithFramework :one
+-- #3219: one version the caller may see, with its framework. RLS hides other
+-- tenants' rows; the tenant predicate is the ADR 0026 second leg.
+SELECT fv.id, fv.version, fv.status, fv.tenant_id,
+       f.id AS framework_id, f.name AS framework_name, f.slug AS framework_slug, f.issuer
+FROM framework_versions fv
+JOIN frameworks f ON f.id = fv.framework_id
+WHERE fv.id = sqlc.arg('version_id')
+  AND (fv.tenant_id IS NULL OR fv.tenant_id = sqlc.arg('tenant_id'));
+
+-- name: ListVersionRequirements :many
+-- #3219: a version's requirements, each marked mapped when an edge the caller
+-- can see ties it to an SCF control.
+SELECT r.id, r.code, r.title, r.body,
+       EXISTS (
+           SELECT 1 FROM effective_fw_to_scf_edges e
+           WHERE e.framework_requirement_id = r.id
+             AND e.relationship_type <> 'no_relationship'
+             AND e.mapping_tier <> 'rejected'
+       ) AS mapped
+FROM framework_requirements r
+WHERE r.framework_version_id = sqlc.arg('version_id')
+  AND (r.tenant_id IS NULL OR r.tenant_id = sqlc.arg('tenant_id'))
+ORDER BY r.code;

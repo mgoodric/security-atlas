@@ -1086,6 +1086,9 @@ type Querier interface {
 	// Row-lock one queue entry inside the approve/reject tx. Returns ErrNoRows for
 	// an unknown id.
 	GetFrameworkVersionMigrationForUpdate(ctx context.Context, id pgtype.UUID) (FrameworkVersionMigration, error)
+	// #3219: one version the caller may see, with its framework. RLS hides other
+	// tenants' rows; the tenant predicate is the ADR 0026 second leg.
+	GetFrameworkVersionWithFramework(ctx context.Context, arg GetFrameworkVersionWithFrameworkParams) (GetFrameworkVersionWithFrameworkRow, error)
 	// #3066: the control set recorded for a frozen period. No row means the
 	// period cannot be replayed (period.ErrNoControlSnapshot).
 	GetFrozenControlIDs(ctx context.Context, arg GetFrozenControlIDsParams) ([]pgtype.UUID, error)
@@ -3777,6 +3780,9 @@ type Querier interface {
 	// pattern keeps the query plan stable and lets sqlc emit a *VendorCriticality
 	// parameter so callers can pass nil for "no filter".
 	ListVendors(ctx context.Context, arg ListVendorsParams) ([]Vendor, error)
+	// #3219: a version's requirements, each marked mapped when an edge the caller
+	// can see ties it to an SCF control.
+	ListVersionRequirements(ctx context.Context, arg ListVersionRequirementsParams) ([]ListVersionRequirementsRow, error)
 	// The visible vocabulary (defaults + the tenant's own) with each theme's
 	// usage (#1818): how many of the tenant's risks carry it, and how many of
 	// its aggregation rules target it. Same counts as ThemeUsage.
