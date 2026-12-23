@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import {
+  attestationBasis,
   attestationFields,
   isManualAttestation,
   resultBadgeVariant,
@@ -48,6 +49,34 @@ describe("attestationFields", () => {
       supportingUri: null,
     });
     expect(attestationFields(null).statement).toBeNull();
+  });
+});
+
+describe("attestationBasis", () => {
+  test("says what admitted the attestor and any self-assignment", () => {
+    expect(
+      attestationBasis(
+        { authorized_by: "assigned_owner", self_assigned_owner: true },
+        "manual_upload",
+      ),
+    ).toEqual({
+      allowedBy: "Is the control's assigned owner",
+      selfAssigned: true,
+    });
+    expect(
+      attestationBasis({ authorized_by: "owner_role" }, "manual_upload")
+        ?.selfAssigned,
+    ).toBe(false);
+  });
+  test("shows nothing for older, unknown or pushed records", () => {
+    expect(attestationBasis({ statement: "s" }, "manual_upload")).toBeNull();
+    expect(
+      attestationBasis({ authorized_by: "toString" }, "manual_upload"),
+    ).toBeNull();
+    expect(
+      attestationBasis({ authorized_by: "owner_role" }, "push"),
+    ).toBeNull();
+    expect(attestationBasis(null, "manual_upload")).toBeNull();
   });
 });
 

@@ -58,62 +58,50 @@ binary against a public key the operator publishes.
   This is the key you trust; see [Trusting the key](#trusting-the-key)
   below. Do **not** trust a key that arrives only inside the bundle.
 
-### Step 1 — recompute the bundle digest
+### Get the script
 
-The signature is over a **deterministic digest** of the bundle: the
-sha256 over the sorted `filename:memberhash` lines of every member listed
-in `manifest.json`, plus one `freeze_revision:<n>:<revision_hash>` line
-when the manifest carries `freeze_revision`. Every bundle exported since
-freeze revisions were added (#1742) carries it: `1` for the original
-freeze, higher when a historical import amended the frozen period. That
-line binds the bundle to the exact frozen population it was drawn from.
-Recompute the digest with stock tools and confirm it matches the digest
-the manifest records:
+Save [`verify-export.sh`](verify-export.sh) from this page. Do not use a
+copy that arrived with the bundle. It needs `bash`, `jq`, `sha256sum` and
+`cosign`, and none of security-atlas. The whole script:
 
 ```bash
-# Rebuild the signed digest from the manifest's member list, plus the
-# freeze-revision line when the manifest has one.
-jq -r '(.members[] | "\(.filename):\(.sha256)"),
-       (select(.freeze_revision) | "freeze_revision:\(.freeze_revision):\(.revision_hash)")' \
-    manifest.json \
-  | LC_ALL=C sort \
-  | tr -d '\r' > lines.txt
-# Append the trailing newline each line is hashed with, then sha256 it.
-recomputed=$(sha256sum lines.txt | cut -d' ' -f1)
-
-echo "recomputed: $recomputed"
-echo "manifest:   $(jq -r .signature.digest manifest.json)"
+--8<-- "audit/verify-export.sh"
 ```
 
-The two values **must** match. `amend_reason` and `amended_by_import` in
-the manifest are informational: they are not part of the signed digest.
-The revision number and its hash are what the signature binds. (You may
-also re-hash each member file and
-confirm its sha256 equals the `sha256` recorded for it in the manifest —
-that is what makes the digest a tamper check: change any member's bytes
-and the recomputed digest diverges.)
+### Run it
 
-### Step 2 — verify the signature over that digest
-
-Extract the signature from the manifest, write the **raw digest bytes** to
-a file, and run `cosign verify-blob`:
+Run it with `bash`, naming the bundle directory and the operator's public
+key (a `.pub` file or a KMS reference):
 
 ```bash
-# The signature, written to a file (cosign --signature takes a path).
-jq -r .signature.signature manifest.json > bundle.sig
-# The blob cosign verifies is the RAW digest bytes (hex-decoded).
-jq -r .signature.digest manifest.json | xxd -r -p > bundle.digest
-
-cosign verify-blob \
-  --key atlas-oscal.pub \
-  --signature bundle.sig \
-  --insecure-ignore-tlog=true \
-  bundle.digest
+bash verify-export.sh ./bundle-directory atlas-oscal.pub
 ```
 
-A successful run prints `Verified OK`. A tampered bundle fails: either the
-recomputed digest in Step 1 no longer matches the manifest, or
-`cosign verify-blob` rejects the signature with a non-zero exit.
+The bundle is verified only if the last line starts with `OK:` and the exit
+status is 0. Anything else ends in `STOP, do not trust this bundle`.
+
+The script hashes the four documents itself, builds the signed digest from
+those hashes plus the freeze revision in `manifest.json`, and asks `cosign`
+to check the signature over that digest. It writes nothing into the bundle.
+
+### What is signed
+
+The signature is over the sha256 of the sorted `filename:sha256` lines of
+the four documents, plus one `freeze_revision:<n>:<revision_hash>` line.
+Every bundle exported since freeze revisions were added (#1742) has that
+line: `1` for the original freeze, higher when a historical import amended
+the frozen period. It binds the bundle to the frozen population it was
+drawn from.
+
+These envelope fields are **not signed**, so they can be edited without
+verification failing: `schema_version`, `audit_period_id`, `frozen_at`,
+`oscal_version`, `generated_at`, `requested_by`, `amended_by_import`,
+`amend_reason`, and each member's `model_type`, `size_bytes` and `sha256`.
+Treat them as labels and confirm any you rely on with the operator.
+(`atlas oscal verify` recomputes each `sha256` and ignores the recorded one;
+the script also refuses one that does not match its file.) Files in the
+bundle directory other than the four documents and `manifest.json` are not
+covered at all.
 
 !!! info "Why `--insecure-ignore-tlog=true`?"
 
@@ -126,11 +114,13 @@ recomputed digest in Step 1 no longer matches the manifest, or
 
 !!! tip "Using the KMS reference directly"
 
-    The manifest's `signature.key_ref` records the operator's KMS key
-    reference (e.g. `awskms:///alias/<operator-key>`). If you have your
-    own read access to that KMS key, you may pass `--key "<key_ref>"`
-    instead of the exported `.pub` file. Most external auditors will not
-    have KMS access, so the published public-key file is the usual path.
+    If the operator **gave you** their KMS key reference (e.g.
+    `awskms:///alias/<operator-key>`) and you can read that key, pass it as
+    the script's second argument instead of a `.pub` file. Never copy it
+    from `manifest.json`: whoever altered a bundle could have re-signed it
+    with their own key and recorded that reference. Most external auditors
+    will not have KMS access, so the published public-key file is the usual
+    path.
 
 ## 3. Verify with `atlas oscal verify` (either mode)
 
@@ -142,11 +132,26 @@ digest, and validates the signature for you:
 atlas oscal verify <bundle-dir>
 ```
 
+It also takes the single `.json` file that the web app's **Export OSCAL bundle**
+button saves, which holds the manifest fields and every member:
+
+```bash
+atlas oscal verify oscal-bundle-<period-id>-<date>.json
+```
+
+Do not reformat that file first: the signature covers each member's exact
+bytes.
+
 A successful run prints, for example:
 
 ```
 OK: <bundle-dir> verifies (mode=embedded-ed25519)
+  public_key: <64 hex characters>
+  Compare it with the key the operator published.
 ```
+
+For `embedded-ed25519`, `OK` means the bundle matches the key it carries.
+It does not say whose key that is; see [Trusting the key](#trusting-the-key).
 
 For an `embedded-ed25519` bundle this is fully in-process: the manifest
 carries the ed25519 public key and the signature over the digest, and
@@ -154,13 +159,26 @@ verification needs no external tool. For a `cosign-kms` bundle, `atlas
 oscal verify` shells out to `cosign` and resolves the key from the
 manifest's `key_ref`, so it requires `cosign` on `PATH` and read access to
 that KMS key — if you lack KMS access, use the stock public-key path in §2
-instead.
+instead. Its `OK` line does not print that reference, so compare
+`signature.key_ref` with the one the operator gave you:
+`jq -r .signature.key_ref manifest.json`.
+
+A download saved by an older release, one with no `freeze_revision`, does
+not verify: it left out signed values. It has not necessarily been altered,
+but nothing shows that it was not. Do not rely on it; ask the operator to
+export the period again.
+
+`atlas oscal verify` also refuses a file with a duplicate, unknown or
+differently-capitalised key, and a bundle that does not hold exactly
+`ssp.json`, `assessment-plan.json`, `assessment-results.json` and
+`poam.json`.
 
 ## What verification proves (and what it does not)
 
 | Property                                       | Covered?                                        |
 | ---------------------------------------------- | ----------------------------------------------- |
 | No member file altered since signing           | Yes — the digest is over every member's hash    |
+| Envelope labels (period id, dates, requester)  | No — see [What is signed](#what-is-signed)      |
 | Signed by the holder of the operator's key     | Yes — the signature validates against that key  |
 | The key is genuinely the operator's            | Only if you obtained it out-of-band (see below) |
 | An independent timestamp / non-repudiation log | No — these modes do not use a transparency log  |
@@ -176,6 +194,15 @@ only inside the same bundle proves nothing about who produced it: a
 tamperer who could rewrite a member could also swap in their own key. The
 operator establishes that out-of-band link; this page is the verifier's
 half of it.
+
+The same applies to `embedded-ed25519`, the mode the self-host bundle uses.
+Ask the operator for their public key, the 64 hex characters in
+`signature.public_key`, through a channel independent of the bundle, and
+compare it with the `public_key` that `atlas oscal verify` prints (or
+`jq -r .signature.public_key <file>`). If they differ, or the operator has
+no lasting key to give you, the bundle is not shown to be theirs. An
+operator gets a lasting key by
+[setting the export signing key](../install.md#set-the-export-signing-key).
 
 ## Where to read more
 

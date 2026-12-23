@@ -402,6 +402,8 @@ type Service struct {
 	// transaction (#3060). Both are nil outside tests.
 	afterBegin   func(attempt int)
 	beforeCommit func(attempt int)
+	// noAudit makes writeAudit a no-op; set only on Check's copy.
+	noAudit bool
 }
 
 // New constructs a Service over the supplied pool and validator. Pass
@@ -727,6 +729,20 @@ func (s *Service) ProcessInTx(ctx context.Context, tx pgx.Tx, rec *evidencev1.Ev
 	}
 	outbox.add(entry)
 	return receiptFor(cred, newRecord, deduped), decision, nil
+}
+
+// Check runs every pre-write check Process runs on rec's content (required
+// fields, owner-only kind, observed_at skew, size, registered kind, schema)
+// and writes nothing, not even a rejected_* audit row. It applies no
+// credential kind scope or scope predicate: those bind whoever later pushes
+// the record. The MCP proposal store uses it to refuse, when a proposal is
+// filed, a record that could never be ingested (#3228). rec may be changed
+// by redaction, so pass one built for the check.
+func (s *Service) Check(ctx context.Context, tenantID string, rec *evidencev1.EvidenceRecord) error {
+	quiet := *s
+	quiet.noAudit = true
+	_, _, err := quiet.prepare(ctx, rec, credstore.Credential{TenantID: tenantID}, pgtype.UUID{})
+	return err
 }
 
 // prepared is a record that passed every pre-write check, with the
@@ -1202,6 +1218,9 @@ func receiptFor(cred credstore.Credential, rec dbx.EvidenceRecord, deduped bool)
 // silently dropped (callers of Process always have a tenant; the
 // belt-and-braces "no tenant" branch returns before writeAudit fires).
 func (s *Service) writeAudit(ctx context.Context, cred credstore.Credential, idem, kind string, decision Decision, reason string, recordID pgtype.UUID) {
+	if s.noAudit {
+		return
+	}
 	if cred.TenantID == "" {
 		return
 	}

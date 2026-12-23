@@ -116,7 +116,7 @@ func TestApplyUpdateControlState_RejectsMissingControlID(t *testing.T) {
 		ToolInput: json.RawMessage(`{"control_id":"","state":"pass"}`),
 	}
 	if _, err := NewUpdateControlStateApplier(nil)(context.Background(), nil, p); err == nil ||
-		!strings.Contains(err.Error(), "control_id and state are required") {
+		!strings.Contains(err.Error(), "control_id is required") {
 		t.Fatalf("err = %v, want control_id+state-required", err)
 	}
 }
@@ -128,7 +128,7 @@ func TestApplyUpdateControlState_RejectsMissingState(t *testing.T) {
 		ToolInput: json.RawMessage(`{"control_id":"a","state":""}`),
 	}
 	if _, err := NewUpdateControlStateApplier(nil)(context.Background(), nil, p); err == nil ||
-		!strings.Contains(err.Error(), "control_id and state are required") {
+		!strings.Contains(err.Error(), "state is required") {
 		t.Fatalf("err = %v, want control_id+state-required", err)
 	}
 }
@@ -178,7 +178,7 @@ func TestApplyPushEvidence_RejectsMissingRequiredFields(t *testing.T) {
 	for i, body := range cases {
 		p := Proposal{ToolName: ToolPushEvidence, ToolInput: json.RawMessage(body)}
 		if _, err := NewPushEvidenceApplier(nil)(context.Background(), nil, p); err == nil ||
-			!strings.Contains(err.Error(), "control_id, kind, result are required") {
+			!strings.Contains(err.Error(), "is required") {
 			t.Fatalf("case %d: err = %v, want required-fields err", i, err)
 		}
 	}
@@ -214,7 +214,7 @@ func TestApplyUpdateRiskTreatment_RejectsInvalidJSON(t *testing.T) {
 	t.Parallel()
 	p := Proposal{ToolName: ToolUpdateRiskTreatment, ToolInput: json.RawMessage(`null`)}
 	if _, err := ApplyUpdateRiskTreatment(context.Background(), nil, p); err == nil ||
-		!strings.Contains(err.Error(), "risk_id and treatment are required") {
+		!strings.Contains(err.Error(), "risk_id is required") {
 		// `null` unmarshals to zero-value struct (not parse error), so
 		// the next branch — required-fields — should fire.
 		t.Fatalf("err = %v, want required-fields err for null body", err)
@@ -237,7 +237,7 @@ func TestApplyUpdateRiskTreatment_RejectsMissingRiskID(t *testing.T) {
 		ToolInput: json.RawMessage(`{"risk_id":"","treatment":"mitigate"}`),
 	}
 	if _, err := ApplyUpdateRiskTreatment(context.Background(), nil, p); err == nil ||
-		!strings.Contains(err.Error(), "risk_id and treatment are required") {
+		!strings.Contains(err.Error(), "risk_id is required") {
 		t.Fatalf("err = %v, want required-fields err", err)
 	}
 }
@@ -249,7 +249,7 @@ func TestApplyUpdateRiskTreatment_RejectsMissingTreatment(t *testing.T) {
 		ToolInput: json.RawMessage(`{"risk_id":"11111111-1111-1111-1111-111111111111","treatment":""}`),
 	}
 	if _, err := ApplyUpdateRiskTreatment(context.Background(), nil, p); err == nil ||
-		!strings.Contains(err.Error(), "risk_id and treatment are required") {
+		!strings.Contains(err.Error(), "treatment is required") {
 		t.Fatalf("err = %v, want required-fields err", err)
 	}
 }

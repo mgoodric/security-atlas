@@ -95,10 +95,11 @@ func (q *Queries) GetEmailOptIn(ctx context.Context, arg GetEmailOptInParams) (b
 }
 
 const listEmailOptInUsers = `-- name: ListEmailOptInUsers :many
-SELECT tenant_id, user_id
-FROM email_channel_optin
-WHERE enabled = true
-ORDER BY tenant_id, user_id
+SELECT o.tenant_id, o.user_id
+FROM email_channel_optin o
+JOIN users u ON u.tenant_id = o.tenant_id AND u.id = o.user_id
+WHERE o.enabled = true AND u.status = 'active' AND u.active
+ORDER BY o.tenant_id, o.user_id
 `
 
 type ListEmailOptInUsersRow struct {
@@ -113,6 +114,8 @@ type ListEmailOptInUsersRow struct {
 // tenant GUC (RLS). enabled = false / no-row are excluded (default
 // opted-OUT, P0-445-7). No PII is returned — only the (tenant, user) keys
 // the driver needs to call DeliverDigest.
+// #3256: a deactivated user (disabled, or deprovisioned by SCIM) gets
+// no digest; their opt-in row stays for reactivation.
 func (q *Queries) ListEmailOptInUsers(ctx context.Context) ([]ListEmailOptInUsersRow, error) {
 	rows, err := q.db.Query(ctx, listEmailOptInUsers)
 	if err != nil {

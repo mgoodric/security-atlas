@@ -369,6 +369,7 @@ POST /v1/mapping-overlays/{id}/retire frameworks
 POST /v1/mcp/write-proposals settings_admin
 POST /v1/mcp/write-proposals/{id}/confirm settings_admin
 POST /v1/mcp/write-proposals/{id}/reject settings_admin
+POST /v1/mcp/write-proposals/{id}/withdraw settings_admin
 POST /v1/me/api-keys settings_admin
 POST /v1/metrics/{id}/inputs dashboard
 POST /v1/org_units risk

@@ -103,7 +103,7 @@ func TestHTTP_RiskLinkProposals_ApplyOnlyAfterApproval(t *testing.T) {
 	}
 
 	// Same level: refused with the API's 400, nothing written, still pending.
-	sameLevelID := propose("link_child_risks",
+	sameLevelID := seedProposal(t, admin, tenant, "link_child_risks",
 		fmt.Sprintf(`{"parent_risk_id": %q, "child_risk_ids": [%q]}`, org, seedLinkRisk(t, admin, tenant, "org")))
 	if status, code := confirm(sameLevelID); status != http.StatusBadRequest || code != "hierarchy_validation_failed" {
 		t.Fatalf("same-level confirm: %d %q, want 400 hierarchy_validation_failed", status, code)
@@ -122,7 +122,7 @@ func TestHTTP_RiskLinkProposals_ApplyOnlyAfterApproval(t *testing.T) {
 	if _, err := admin.Exec(ctx, `UPDATE risks SET level = 'team' WHERE id = $1`, company); err != nil {
 		t.Fatalf("drop company: %v", err)
 	}
-	cycleID := propose("link_child_risks",
+	cycleID := seedProposal(t, admin, tenant, "link_child_risks",
 		fmt.Sprintf(`{"parent_risk_id": %q, "child_risk_ids": [%q]}`, team, company))
 	if status, code := confirm(cycleID); status != http.StatusConflict || code != "hierarchy_cycle" {
 		t.Fatalf("cycle confirm: %d %q, want 409 hierarchy_cycle", status, code)
@@ -144,7 +144,7 @@ func TestHTTP_RiskLinkProposals_ApplyOnlyAfterApproval(t *testing.T) {
 	if n := links(company); n != 1 {
 		t.Fatalf("links after unlink approval = %d, want 1", n)
 	}
-	againID := propose("unlink_child_risk",
+	againID := seedProposal(t, admin, tenant, "unlink_child_risk",
 		fmt.Sprintf(`{"parent_risk_id": %q, "child_risk_id": %q}`, company, org))
 	if status, code := confirm(againID); status != http.StatusNotFound || code != "link_not_found" {
 		t.Fatalf("second unlink confirm: %d %q, want 404 link_not_found", status, code)

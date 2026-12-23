@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -32,6 +33,8 @@ func writeUnsignedBundle(t *testing.T) string {
 	}
 	mustWrite("ssp.json", `{"system-security-plan":{"uuid":"x"}}`)
 	mustWrite("poam.json", `{"plan-of-action-and-milestones":{}}`)
+	mustWrite("assessment-plan.json", `{"assessment-plan":{}}`)
+	mustWrite("assessment-results.json", `{"assessment-results":{}}`)
 	mustWrite("manifest.json", `{
       "schema_version": "oscal-export-bundle/v1",
       "audit_period_id": "11111111-1111-1111-1111-111111111111",
@@ -41,6 +44,8 @@ func writeUnsignedBundle(t *testing.T) string {
       "requested_by": "test",
       "members": [
         {"filename": "ssp.json", "model_type": "system-security-plan", "sha256": "x", "size_bytes": 1},
+        {"filename": "assessment-plan.json", "model_type": "assessment-plan", "sha256": "x", "size_bytes": 1},
+        {"filename": "assessment-results.json", "model_type": "assessment-results", "sha256": "x", "size_bytes": 1},
         {"filename": "poam.json", "model_type": "plan-of-action-and-milestones", "sha256": "x", "size_bytes": 1}
       ],
       "signature": {"algorithm": "", "digest": "", "signature": ""}
@@ -68,6 +73,9 @@ func TestOscalCLI_SignVerifyEmbeddedRoundTrip(t *testing.T) {
 	}
 	if !strings.Contains(verifyOut, "verifies") {
 		t.Errorf("verify output should confirm, got:\n%s", verifyOut)
+	}
+	if !regexp.MustCompile(`public_key: [0-9a-f]{64}\n`).MatchString(verifyOut) {
+		t.Errorf("verify output should print the key to compare, got:\n%s", verifyOut)
 	}
 }
 

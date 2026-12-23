@@ -369,6 +369,7 @@ POST /v1/mapping-overlays/{id}/retire
 POST /v1/mcp/write-proposals
 POST /v1/mcp/write-proposals/{id}/confirm
 POST /v1/mcp/write-proposals/{id}/reject
+POST /v1/mcp/write-proposals/{id}/withdraw
 POST /v1/me/api-keys
 POST /v1/metrics/{id}/inputs
 POST /v1/org_units

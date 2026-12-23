@@ -116,8 +116,8 @@ func resolveControlsAuth() error {
 		return nil
 	}
 	// AC-4 transitional: --token still drives the legacy slice-037 path.
-	// resolveCommon enforces --endpoint + --token presence.
-	return resolveCommon()
+	// resolveHTTP enforces --endpoint and a bearer.
+	return resolveHTTP()
 }
 
 // newControlsCmd registers `security-atlas-cli controls {validate,upload}`.

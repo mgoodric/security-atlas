@@ -34,7 +34,7 @@ func newControlsCarryForwardCmd() *cobra.Command {
 			"new evidence lands on the current version automatically (#1910). --dry-run prints what would move and changes nothing. Tenant admin only. " +
 			"Refused with 409 when <control-id> is already the current version.",
 		Args:    cobra.ExactArgs(1),
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveCommon() },
+		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path := "/v1/controls/" + url.PathEscape(args[0]) + "/carry-forward"
 			if dryRun {

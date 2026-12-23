@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS idx_evidence_records_tenant_control_ref;

@@ -142,6 +142,24 @@ allow if {
     input.request.path == "/v1/mcp/write-proposals"
 }
 
+# #3228: and withdraws the proposal they filed (POST
+# /v1/mcp/write-proposals/{id}/withdraw). The handler admits only the
+# person who filed it.
+allow if {
+    has_role("grc_engineer")
+    input.action == "write"
+    input.resource.type == "mcp"
+    input.request.method == "POST"
+    parts := split(input.request.path, "/")
+    count(parts) == 6
+    parts[0] == ""
+    parts[1] == "v1"
+    parts[2] == "mcp"
+    parts[3] == "write-proposals"
+    parts[4] != ""
+    parts[5] == "withdraw"
+}
+
 # #2572: grc_engineer sets a metric's target (PUT /v1/metrics/{id}/target),
 # as it sets a framework posture target (#2136); the handler gate is the
 # same IsTenantApprover. Bound to that one path: "metrics" is not in

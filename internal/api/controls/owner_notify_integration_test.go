@@ -238,7 +238,7 @@ func TestOwnerAssigned_BulkSelfAndMute(t *testing.T) {
 	for _, n := range notes {
 		if len(n.Payload.Controls) == 2 {
 			bulk++
-			if n.Payload.Link != "/needs-attention?for=me&type=control" {
+			if n.Payload.Link != "/controls?owner="+ownerID.String() {
 				t.Fatalf("bulk link = %q", n.Payload.Link)
 			}
 			for _, c := range n.Payload.Controls {

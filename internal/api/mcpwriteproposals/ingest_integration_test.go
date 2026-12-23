@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,19 +64,22 @@ func TestHTTP_ConfirmBackdatedPushEvidence_Returns400ObservedAtSkew(t *testing.T
 		},
 		"ai_model_name": "m", "ai_model_version": "v"
 	}`, controlID.String(), observed)
+	// #3228: refused when filed, writing nothing.
 	resp, raw := doJSON(t, http.MethodPost, ts.URL+"/v1/mcp/write-proposals", bearer, body)
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create: %d %s", resp.StatusCode, raw)
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(raw), "observed_at") {
+		t.Fatalf("create: %d %s; want 400 naming observed_at", resp.StatusCode, raw)
 	}
-	var env struct {
-		Proposal struct {
-			ID string `json:"id"`
-		} `json:"proposal"`
+	var filed struct {
+		ToolInput json.RawMessage `json:"tool_input"`
 	}
-	_ = json.Unmarshal(raw, &env)
+	if err := json.Unmarshal([]byte(body), &filed); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	// A proposal filed before that check still gets ingest's refusal.
+	proposalID := seedProposal(t, admin, tenant, "push_evidence", string(filed.ToolInput))
 
 	resp, raw = doJSON(t, http.MethodPost,
-		ts.URL+"/v1/mcp/write-proposals/"+env.Proposal.ID+"/confirm", approver, "")
+		ts.URL+"/v1/mcp/write-proposals/"+proposalID+"/confirm", approver, "")
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("confirm: status %d, want 400; body %s", resp.StatusCode, raw)
 	}
@@ -93,7 +97,7 @@ func TestHTTP_ConfirmBackdatedPushEvidence_Returns400ObservedAtSkew(t *testing.T
 	if err := admin.QueryRow(ctx, `
 		SELECT count(*) FROM evidence_audit_log
 		WHERE tenant_id = $1 AND idempotency_key = $2 AND decision = 'rejected_observed_at_skew'
-	`, tenant, "mcp-proposal:"+env.Proposal.ID).Scan(&rejected); err != nil {
+	`, tenant, "mcp-proposal:"+proposalID).Scan(&rejected); err != nil {
 		t.Fatalf("count audit rows: %v", err)
 	}
 	if rejected != 1 {

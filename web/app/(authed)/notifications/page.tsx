@@ -3,7 +3,11 @@
 // #3231 — the caller's in-app notifications (GET /v1/me/notifications),
 // unread first. Every digest (email, Slack, webhook) links here.
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
@@ -14,9 +18,13 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Timestamp } from "@/components/ui/timestamp";
-import { listNotifications } from "@/lib/api/audit";
+import { listNotifications, NOTIFICATIONS_PAGE_SIZE } from "@/lib/api/audit";
 import { APIError } from "@/lib/api/base";
-import { notificationView } from "@/lib/notification-view";
+import {
+  mergeNotificationPages,
+  nextNotificationsOffset,
+  notificationView,
+} from "@/lib/notification-view";
 import { PAGE_TITLES } from "@/lib/page-titles";
 
 async function markRead(id: string): Promise<void> {
@@ -29,9 +37,12 @@ async function markRead(id: string): Promise<void> {
 export default function NotificationsPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const q = useQuery({
+  const q = useInfiniteQuery({
     queryKey: ["notifications"],
-    queryFn: listNotifications,
+    queryFn: ({ pageParam }) => listNotifications(pageParam),
+    initialPageParam: 0,
+    getNextPageParam: (_last, pages) =>
+      nextNotificationsOffset(pages, NOTIFICATIONS_PAGE_SIZE),
   });
   const read = useMutation({
     mutationFn: markRead,
@@ -45,7 +56,7 @@ export default function NotificationsPage() {
     }
   }, [q.error, router]);
 
-  const rows = q.data?.notifications ?? [];
+  const rows = mergeNotificationPages(q.data?.pages ?? []);
 
   return (
     <PageShell
@@ -61,7 +72,7 @@ export default function NotificationsPage() {
       <div className="rounded-xl border bg-card px-4 py-2">
         {q.isLoading ? (
           <ListLoadingSkeleton />
-        ) : q.isError ? (
+        ) : q.isError && rows.length === 0 ? (
           <Alert variant="destructive">
             <AlertTitle>Could not load notifications</AlertTitle>
             <AlertDescription>{(q.error as Error).message}</AlertDescription>
@@ -124,6 +135,22 @@ export default function NotificationsPage() {
           </ul>
         )}
       </div>
+      {q.isFetchNextPageError ? (
+        <p role="alert" className="text-xs text-destructive">
+          Could not load more notifications.
+        </p>
+      ) : null}
+      {q.hasNextPage ? (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={q.isFetchingNextPage}
+          onClick={() => q.fetchNextPage()}
+          data-testid="notifications-load-more"
+        >
+          {q.isFetchingNextPage ? "Loading…" : "Load more"}
+        </Button>
+      ) : null}
     </PageShell>
   );
 }

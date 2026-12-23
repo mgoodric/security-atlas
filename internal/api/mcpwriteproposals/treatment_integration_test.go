@@ -66,7 +66,7 @@ func TestHTTP_ConfirmInvalidRiskTreatment_Returns400AndWritesNothing(t *testing.
 	beforeTreatment, beforeUpdated := riskRow(riskID)
 
 	// transfer requires instrument_reference, which the risk lacks.
-	updateID := propose("update_risk_treatment", fmt.Sprintf(`{"risk_id": %q, "treatment": "transfer"}`, riskID))
+	updateID := seedProposal(t, admin, tenant, "update_risk_treatment", fmt.Sprintf(`{"risk_id": %q, "treatment": "transfer"}`, riskID))
 	resp, raw = confirm(updateID)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("confirm invalid treatment: status %d, want 400; body %s", resp.StatusCode, raw)

@@ -428,15 +428,15 @@ func TestWriteCreateErr_PendingCapExceeded(t *testing.T) {
 	}
 }
 
-// #2502: a create_risk score refused when the proposal is filed takes the
-// status POST /v1/risks gives it, and the refusal's message.
+// #2502: a create_risk score refused when the proposal is filed keeps the
+// refusal's code and message. #3228: every bad field at filing is a 400.
 func TestWriteCreateErr_ScoreRefusals(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		err    error
 		status int
 	}{
-		{risk.ErrScoreNotNumeric, http.StatusUnprocessableEntity},
+		{risk.ErrScoreNotNumeric, http.StatusBadRequest},
 		{risk.ErrInherentScoreInvalid, http.StatusBadRequest},
 		{risk.ErrInvalidMethodology, http.StatusBadRequest},
 	}

@@ -26,6 +26,8 @@ func TestMCPProposals3031_GRCEngineerFilesOnly(t *testing.T) {
 		create  = "/v1/mcp/write-proposals"
 		confirm = "/v1/mcp/write-proposals/" + id + "/confirm"
 		reject  = "/v1/mcp/write-proposals/" + id + "/reject"
+		// #3228: the filer's roles may withdraw; the handler checks ownership.
+		withdraw = "/v1/mcp/write-proposals/" + id + "/withdraw"
 	)
 	cases := []struct {
 		role authz.Role
@@ -41,6 +43,9 @@ func TestMCPProposals3031_GRCEngineerFilesOnly(t *testing.T) {
 		{authz.RoleAdmin, create, true},
 		{authz.RoleAdmin, confirm, true},
 		{authz.RoleAdmin, reject, true},
+		{authz.RoleGRCEngineer, withdraw, true},
+		{authz.RoleAdmin, withdraw, true},
+		{authz.RoleViewer, withdraw, false},
 	}
 	for _, c := range cases {
 		r := httptest.NewRequest(http.MethodPost, c.path, nil)

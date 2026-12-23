@@ -103,3 +103,41 @@ func TestManualAttestation130_PeriodFields(t *testing.T) {
 		}
 	}
 }
+
+// #3256: manual.attestation 1.4.0 adds authorized_by and
+// self_assigned_owner, additive over 1.3.0.
+func TestManualAttestation140_Basis(t *testing.T) {
+	t.Parallel()
+	read := func(v string) []byte {
+		t.Helper()
+		b, err := fs.ReadFile(PlatformSchemasFS(), "manual.attestation/"+v+".json")
+		if err != nil {
+			t.Fatalf("read %s: %v", v, err)
+		}
+		return b
+	}
+	v140 := read("1.4.0")
+	if err := CheckAdditiveOver(read("1.3.0"), v140); err != nil {
+		t.Fatalf("1.4.0 is not additive over 1.3.0: %v", err)
+	}
+	compiled, err := compileSchema(v140)
+	if err != nil {
+		t.Fatalf("compile 1.4.0: %v", err)
+	}
+	for payload, ok := range map[string]bool{
+		`{"attestor":"u","statement":"s"}`:                                                             true,
+		`{"attestor":"u","statement":"s","authorized_by":"owner_role"}`:                                true,
+		`{"attestor":"u","statement":"s","authorized_by":"assigned_owner","self_assigned_owner":true}`: true,
+		`{"attestor":"u","statement":"s","authorized_by":"admin"}`:                                     true,
+		`{"attestor":"u","statement":"s","authorized_by":"friend"}`:                                    false,
+		`{"attestor":"u","statement":"s","self_assigned_owner":"yes"}`:                                 false,
+	} {
+		var doc any
+		if err := json.Unmarshal([]byte(payload), &doc); err != nil {
+			t.Fatalf("%s: %v", payload, err)
+		}
+		if err := compiled.Validate(doc); (err == nil) != ok {
+			t.Errorf("%s: err = %v, want ok=%v", payload, err, ok)
+		}
+	}
+}

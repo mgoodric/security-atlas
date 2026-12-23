@@ -545,15 +545,15 @@ func TestAll_WiresReadTools(t *testing.T) {
 	}
 }
 
-// TestAllWithWrites_WiresAllTools — the full surface is 20 tools
-// (13 reads + 7 writes). Order is fixed by mcp.CanonicalToolOrder.
+// TestAllWithWrites_WiresAllTools — the full surface is 22 tools
+// (13 reads + 9 writes). Order is fixed by mcp.CanonicalToolOrder.
 func TestAllWithWrites_WiresAllTools(t *testing.T) {
 	t.Parallel()
 
 	client, _ := mcp.NewClient("http://localhost:8080", "test-bearer", "v0.0.0-test")
 	all := tools.AllWithWrites(client)
-	if len(all) != 20 {
-		t.Fatalf("AllWithWrites() = %d tools, want 20 (13 reads + 7 writes)", len(all))
+	if len(all) != 22 {
+		t.Fatalf("AllWithWrites() = %d tools, want 22 (13 reads + 9 writes)", len(all))
 	}
 	for i, want := range mcp.CanonicalToolOrder {
 		if got := all[i].Definition().Name; got != want {
@@ -696,4 +696,33 @@ func readAll(r *http.Request) ([]byte, error) {
 	}
 	_, err := r.Body.Read(buf)
 	return buf, err
+}
+
+// #3228: list_my_proposals asks only for the caller's own, and
+// withdraw_proposal POSTs to the withdraw route.
+func TestOwnProposalTools_Dispatch(t *testing.T) {
+	t.Parallel()
+	var got []string
+	client, srv := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Method+" "+r.URL.RequestURI())
+		_, _ = fmt.Fprint(w, `{"proposals":[],"proposal":{}}`)
+	})
+	defer srv.Close()
+	id := "11111111-1111-1111-1111-111111111111"
+	if _, err := tools.NewListMyProposals(client).Handle(context.Background(), json.RawMessage(`{"state":"ai_proposed"}`)); err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if _, err := tools.NewWithdrawProposal(client).Handle(context.Background(), json.RawMessage(`{"proposal_id":"`+id+`"}`)); err != nil {
+		t.Fatalf("withdraw: %v", err)
+	}
+	if _, err := tools.NewWithdrawProposal(client).Handle(context.Background(), json.RawMessage(`{"proposal_id":"x"}`)); err == nil {
+		t.Fatal("withdraw(non-UUID) = nil err")
+	}
+	want := []string{
+		"GET /v1/mcp/write-proposals?mine=true&state=ai_proposed",
+		"POST /v1/mcp/write-proposals/" + id + "/withdraw",
+	}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("requests = %v, want %v", got, want)
+	}
 }
