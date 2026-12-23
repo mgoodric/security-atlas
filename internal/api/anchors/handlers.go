@@ -518,8 +518,6 @@ func (h *Handler) anchorsForRequirement(w http.ResponseWriter, r *http.Request) 
 
 }
 
-// lookupRequirement resolves the {id} path segment to a framework_requirement
-// row, supporting all three forms documented on anchorsForRequirement.
 // requirementByID reads in a tenant transaction when one can be opened: an
 // organisation's own requirements (#3219) are invisible without it. The unit
 // servers built without a pool read the catalog directly.
@@ -535,6 +533,9 @@ func (h *Handler) requirementByID(ctx context.Context, id pgtype.UUID) (dbx.Fram
 	})
 	return row, err
 }
+
+// lookupRequirement resolves the {id} path segment to a framework_requirement
+// row, supporting all three forms documented on anchorsForRequirement.
 
 // versionRequirements handles GET /v1/frameworks/versions/{id}/requirements
 // (#3219): one framework version and its requirements, for browsing. A version

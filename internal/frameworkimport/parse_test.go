@@ -96,6 +96,27 @@ func TestParse_ColumnsMatchedByHand(t *testing.T) {
 	}
 }
 
+// An empty header says the file has no column for the field, so a wrongly
+// recognised one can be removed.
+func TestParse_ColumnMatchedToNone(t *testing.T) {
+	t.Parallel()
+	raw := []byte("Code,Title,Details\nA,One,not a description\n")
+	p, err := Parse("r.csv", raw, map[string]string{FieldDescription: ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := p.Mapping[FieldDescription]; ok || p.Accepted != 1 || p.Rows[0].Description != "" {
+		t.Fatalf("%+v", p)
+	}
+	p, err = Parse("r.csv", raw, map[string]string{FieldCode: ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(p.Missing, ",") != FieldCode {
+		t.Fatalf("missing=%v", p.Missing)
+	}
+}
+
 func TestParse_XLSX(t *testing.T) {
 	t.Parallel()
 	raw := workbook(t, [][]any{{"ID", "Name", "Description"}, {"1", "One", "d"}, {}, {"2", "Two"}}, "Notes")

@@ -1,9 +1,19 @@
 // #3219 — add the organisation's own framework from a CSV, then browse it.
 //
-// Runs against the real platform. Each run uses its own framework name, so
-// a rerun on the same database adds a new framework.
+// Runs against the real platform, in a tenant of its own
+// (fixtures/e2e/framework-import-3219.sql). Each run uses its own framework
+// name, so a rerun on the same database adds a new framework.
 
 import { expect, test } from "./fixtures";
+import { seedFromFixture } from "./seed";
+import { signInToTenant } from "./tenant-session";
+
+const TENANT = "00000000-0000-0000-0000-3219a0000001";
+const ADMIN = "44444444-4444-4444-4444-3219a0000101";
+
+test.beforeAll(() => {
+  seedFromFixture("framework-import-3219");
+});
 
 const SHEET = [
   "Requirement ID,Name,Notes",
@@ -17,6 +27,11 @@ test("upload, preview, confirm and browse a framework with no mappings", async (
   authedPage: page,
 }) => {
   const name = `House rules ${Date.now()}`;
+  await signInToTenant(page, {
+    tenantId: TENANT,
+    userId: ADMIN,
+    roles: ["admin"],
+  });
 
   await page.goto("/catalog/frameworks");
   await page.getByRole("link", { name: "Add framework" }).click();

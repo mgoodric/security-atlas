@@ -4,7 +4,8 @@
 //
 // Preview reads the file and saves nothing: every row comes back accepted or
 // rejected with the reason, and columns the platform did not recognise are
-// matched by hand. Confirm re-sends the same file with the preview's hash.
+// matched by hand. Confirm re-sends the same file with the preview's hash,
+// which covers the file, name, version and columns.
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -62,7 +63,7 @@ export default function FrameworkImportPage() {
     onSuccess: setPreview,
   });
   const addM = useMutation({
-    mutationFn: () => addFramework(upload(mapping), preview!.file_sha256),
+    mutationFn: () => addFramework(upload(mapping), preview!.preview_sha256),
     onSuccess: (added) => {
       void queryClient.invalidateQueries({ queryKey: ["frameworks"] });
       toast(`Framework added: ${added.requirements} requirements`);
@@ -109,61 +110,65 @@ export default function FrameworkImportPage() {
           previewM.mutate({});
         }}
       >
-        <div className="space-y-1.5">
-          <label htmlFor={`${ids}-name`} className="text-sm font-medium">
-            Framework name
-          </label>
-          <Input
-            id={`${ids}-name`}
-            value={name}
-            maxLength={200}
-            onChange={(e) => {
-              setName(e.target.value);
-              reset();
-            }}
-            required
-          />
-        </div>
-        <div className="space-y-1.5">
-          <label htmlFor={`${ids}-version`} className="text-sm font-medium">
-            Version
-          </label>
-          <Input
-            id={`${ids}-version`}
-            value={version}
-            maxLength={64}
-            onChange={(e) => {
-              setVersion(e.target.value);
-              reset();
-            }}
-            required
-          />
-        </div>
-        <div className="space-y-1.5">
-          <label htmlFor={`${ids}-file`} className="text-sm font-medium">
-            Requirements file
-          </label>
-          <input
-            id={`${ids}-file`}
-            type="file"
-            accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            className="block w-full text-sm"
-            onChange={(e) => {
-              setFile(e.target.files?.[0] ?? null);
-              setMapping({});
-              reset();
-            }}
-            required
-          />
-          <p className="text-xs text-muted-foreground">
-            A code and a title per requirement, and an optional description. The
-            first sheet of a workbook is read. Capped at 5 MiB, 5000 rows and
-            100 columns.
-          </p>
-        </div>
-        <Button type="submit" disabled={!file || busy}>
-          {previewM.isPending ? "Reading…" : "Preview"}
-        </Button>
+        {/* Locked while a request is in flight, so an answer can't land
+            beside inputs it wasn't made from. */}
+        <fieldset className="space-y-4" disabled={busy}>
+          <div className="space-y-1.5">
+            <label htmlFor={`${ids}-name`} className="text-sm font-medium">
+              Framework name
+            </label>
+            <Input
+              id={`${ids}-name`}
+              value={name}
+              maxLength={200}
+              onChange={(e) => {
+                setName(e.target.value);
+                reset();
+              }}
+              required
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor={`${ids}-version`} className="text-sm font-medium">
+              Version
+            </label>
+            <Input
+              id={`${ids}-version`}
+              value={version}
+              maxLength={64}
+              onChange={(e) => {
+                setVersion(e.target.value);
+                reset();
+              }}
+              required
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor={`${ids}-file`} className="text-sm font-medium">
+              Requirements file
+            </label>
+            <input
+              id={`${ids}-file`}
+              type="file"
+              accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              className="block w-full text-sm"
+              onChange={(e) => {
+                setFile(e.target.files?.[0] ?? null);
+                setMapping({});
+                reset();
+              }}
+              required
+            />
+            <p className="text-xs text-muted-foreground">
+              A code and a title per requirement, and an optional description.
+              The first sheet of a workbook is read. Capped at 5 MiB, 5000 rows
+              and 100 columns.
+            </p>
+          </div>
+          <Button type="submit" disabled={!file}>
+            {previewM.isPending ? "Reading…" : "Preview"}
+          </Button>
+        </fieldset>
       </form>
 
       {previewM.error ? (
@@ -186,7 +191,9 @@ export default function FrameworkImportPage() {
                   value={preview.mapping[field] ?? ""}
                   onChange={(e) => rematch(field, e.target.value)}
                 >
-                  <option value="">Choose a column</option>
+                  <option value="">
+                    {field === "description" ? "None" : "Choose a column"}
+                  </option>
                   {[...new Set(preview.headers.filter(Boolean))].map((h) => (
                     <option key={h} value={h}>
                       {h}

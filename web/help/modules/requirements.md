@@ -32,6 +32,9 @@ rationale, source, author and date; they count toward your coverage
 only. A control credited only through an org mapping is marked, so you
 can see how much of the coverage rests on your own claims.
 
+The controls listed are yours on those anchors. Open one to see its
+evidence.
+
 ## Frameworks
 
 The **Frameworks** page lists the bundled frameworks and any your
@@ -45,9 +48,6 @@ recognised can be chosen by hand, and nothing is saved until you confirm.
 Only your organisation sees the framework, and it can't take a bundled
 framework's name. A version is never edited: to correct one, upload the
 whole list again under the same name with a new version.
-
-The controls listed are yours on those anchors. Open one to see its
-evidence.
 
 ## Who can do what
 

@@ -53,7 +53,7 @@ export type ImportPreview = {
   rejected: number;
   blank_rows: number;
   ignored_sheets: string[];
-  file_sha256: string;
+  preview_sha256: string;
   framework: {
     name: string;
     version: string;
@@ -72,7 +72,8 @@ export type ImportUpload = {
   file: File;
   name: string;
   version: string;
-  // Hand-matched columns; a field left out is recognised by the platform.
+  // Hand-matched columns; a field left out is recognised by the platform and
+  // an empty header means the file has no column for it.
   mapping: Partial<Record<ImportField, string>>;
 };
 
@@ -100,15 +101,18 @@ export async function getVersionRequirements(
   );
 }
 
-export function importForm(upload: ImportUpload, sha256?: string): FormData {
+export function importForm(
+  upload: ImportUpload,
+  previewSha256?: string,
+): FormData {
   const form = new FormData();
   form.set("file", upload.file);
   form.set("name", upload.name);
   form.set("version", upload.version);
   for (const [field, header] of Object.entries(upload.mapping)) {
-    if (header) form.append("column_map", `${field}=${header}`);
+    if (header !== undefined) form.append("column_map", `${field}=${header}`);
   }
-  if (sha256) form.set("sha256", sha256);
+  if (previewSha256) form.set("preview_sha256", previewSha256);
   return form;
 }
 
@@ -125,12 +129,12 @@ export async function previewFramework(
 
 export async function addFramework(
   upload: ImportUpload,
-  sha256: string,
+  previewSha256: string,
 ): Promise<ImportedFramework> {
   return json(
     await fetch("/api/frameworks/imports", {
       method: "POST",
-      body: importForm(upload, sha256),
+      body: importForm(upload, previewSha256),
     }),
   );
 }

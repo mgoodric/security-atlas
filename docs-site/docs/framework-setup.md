@@ -253,7 +253,7 @@ SOC 2 and ISO 27001, and its requirements need no SCF mapping.
    name and a version, choose the file and select **Preview**.
 3. Check the columns. Common headers such as `Code`, `Requirement ID`,
    `Title`, `Name` and `Description` are recognised. Choose any other by
-   hand.
+   hand. If a column was wrongly taken as the description, choose **None**.
 4. Read the preview. Every row is accepted or rejected with the reason: no
    code, no title, a code already used on an earlier row, text that is too
    long or not UTF-8, or a row above the header row. Blank rows are

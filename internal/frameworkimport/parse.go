@@ -61,9 +61,9 @@ var aliases = map[string][]string{
 }
 
 var (
-	ErrUploadTooLarge   = fmt.Errorf("the file is larger than the %d MiB limit; split it into smaller files", MaxUploadBytes>>20)
+	ErrUploadTooLarge   = fmt.Errorf("the file is larger than the %d MiB limit", MaxUploadBytes>>20)
 	ErrWorkbookTooLarge = fmt.Errorf("the workbook unpacks to more than the %d MiB limit", maxUnzipBytes>>20)
-	ErrTooManyRows      = fmt.Errorf("the file has more than the %d row limit; split it into smaller files", MaxRows)
+	ErrTooManyRows      = fmt.Errorf("the file has more than the %d row limit", MaxRows)
 	ErrTooManyColumns   = fmt.Errorf("a row has more than the %d column limit", MaxColumns)
 	ErrEmptyFile        = errors.New("the file has no rows")
 	ErrUnsupported      = errors.New("the file must be .csv or .xlsx")
@@ -111,7 +111,7 @@ type line struct {
 	cells []string
 }
 
-// Parse reads the upload. columnMap (field -> header text) overrides header
+// Parse reads the upload. columnMap (field -> header text, empty for none) overrides header
 // recognition for the fields it names.
 func Parse(filename string, raw []byte, columnMap map[string]string) (*Parsed, error) {
 	if len(raw) > MaxUploadBytes {
@@ -244,7 +244,8 @@ func normalizeColumnMap(m map[string]string) (map[string]string, error) {
 		}
 		n := normalizeHeader(header)
 		if n == "" {
-			return nil, fmt.Errorf("%w: %s is matched to an empty header", ErrColumnMap, field)
+			out[field] = "" // the user says the file has no column for it
+			continue
 		}
 		if other, dup := used[n]; dup {
 			return nil, fmt.Errorf("%w: column %q is matched to both %s and %s", ErrColumnMap, header, other, field)
@@ -291,8 +292,8 @@ func matchColumns(cells []string, wanted map[string]string) map[string]int {
 // user can match its columns by hand.
 func findHeader(content []line, wanted map[string]string) (int, map[string]int, error) {
 	complete := func(cols map[string]int) bool {
-		for field := range wanted {
-			if _, ok := cols[field]; !ok {
+		for field, header := range wanted {
+			if _, ok := cols[field]; !ok && header != "" {
 				return false
 			}
 		}
@@ -306,8 +307,8 @@ func findHeader(content []line, wanted map[string]string) (int, map[string]int, 
 		}
 	}
 	cols := matchColumns(content[0].cells, wanted)
-	for field := range wanted {
-		if _, ok := cols[field]; !ok {
+	for field, header := range wanted {
+		if _, ok := cols[field]; !ok && header != "" {
 			return 0, nil, fmt.Errorf("%w: the file has no column %q for %s", ErrColumnMap, wanted[field], field)
 		}
 	}

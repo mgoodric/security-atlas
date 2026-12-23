@@ -68,6 +68,7 @@ const PARAM_VALUES: Record<string, string> = {
   "/action-plans/[id]": NO_ROW_ID,
   "/audits/[id]": seeded.auditPeriodId,
   "/board-packs/[id]": NO_ROW_ID,
+  "/catalog/frameworks/[versionId]": seeded.frameworkVersionId,
   "/catalog/scf/[id]": NO_ROW_ID,
   "/controls/[id]": seeded.controlId,
   "/controls/imports/[id]": NO_ROW_ID,

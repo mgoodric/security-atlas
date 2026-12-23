@@ -169,7 +169,7 @@ func (e env) add(t *testing.T, bearer, name, version string) response {
 	if p.status != http.StatusOK {
 		return p
 	}
-	fields["sha256"], _ = p.body["file_sha256"].(string)
+	fields["preview_sha256"], _ = p.body["preview_sha256"].(string)
 	return e.upload(t, confirmPath, bearer, "r.csv", sheet, fields)
 }
 
@@ -203,6 +203,17 @@ func TestFrameworkImport_PreviewConfirmBrowseAndIsolation(t *testing.T) {
 	unpreviewed := e.upload(t, confirmPath, a.grc, "r.csv", sheet, fields)
 	if unpreviewed.status != http.StatusConflict || e.count(t, a.id, "frameworks") != 0 {
 		t.Fatalf("confirm without the previewed hash: %d %s", unpreviewed.status, unpreviewed.raw)
+	}
+
+	// Confirm must send the name, version and columns that were previewed.
+	digest, _ := p.body["preview_sha256"].(string)
+	for field, value := range map[string]string{"name": "Other Rules", "version": "2027", "column_map": "description="} {
+		changed := map[string]string{"name": "House Rules", "version": "2026", "preview_sha256": digest}
+		changed[field] = value
+		res := e.upload(t, confirmPath, a.grc, "r.csv", sheet, changed)
+		if res.status != http.StatusConflict || e.count(t, a.id, "frameworks") != 0 {
+			t.Fatalf("confirm with another %s: %d %s", field, res.status, res.raw)
+		}
 	}
 
 	added := e.add(t, a.grc, "House Rules", "2026")

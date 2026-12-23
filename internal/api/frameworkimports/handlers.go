@@ -11,13 +11,15 @@
 //	name        framework name (required)
 //	version     framework version (required)
 //	column_map  optional, repeatable "field=Header" (code, title, description)
-//	sha256      confirm only: the file_sha256 the preview returned
+//	preview_sha256  confirm only: the value the preview returned; it covers
+//	                the file, name, version and matched columns
 //
 // Admin or GRC engineer only. The framework is private to the caller's tenant.
 package frameworkimports
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -129,10 +131,19 @@ func (h *Handler) read(w http.ResponseWriter, r *http.Request) (upload, bool) {
 	}, true
 }
 
+// previewDigest identifies what a preview showed. Confirm refuses when the
+// file, name, version or matched columns no longer give the same value.
+func (up upload) previewDigest() string {
+	raw, _ := json.Marshal([]any{ // strings and a string map: cannot fail
+		up.sha256, strings.TrimSpace(up.name), strings.TrimSpace(up.version), up.parsed.Mapping,
+	})
+	return frameworkimport.Digest(raw)
+}
+
 type previewResponse struct {
 	*frameworkimport.Parsed
-	FileSHA256 string                 `json:"file_sha256"`
-	Framework  frameworkimport.Target `json:"framework"`
+	PreviewSHA256 string                 `json:"preview_sha256"`
+	Framework     frameworkimport.Target `json:"framework"`
 }
 
 // Preview lists every row as accepted or rejected. It writes nothing.
@@ -146,12 +157,13 @@ func (h *Handler) Preview(w http.ResponseWriter, r *http.Request) {
 		refuse(w, r, err)
 		return
 	}
+	digest := up.previewDigest()
 	for i := range up.parsed.Rows {
 		if d := []rune(up.parsed.Rows[i].Description); len(d) > previewDescriptionRunes {
 			up.parsed.Rows[i].Description = string(d[:previewDescriptionRunes]) + "…"
 		}
 	}
-	httpresp.WriteJSON(w, http.StatusOK, previewResponse{Parsed: up.parsed, FileSHA256: up.sha256, Framework: target})
+	httpresp.WriteJSON(w, http.StatusOK, previewResponse{Parsed: up.parsed, PreviewSHA256: digest, Framework: target})
 }
 
 // Create saves the accepted rows of the file the user previewed.
@@ -160,8 +172,8 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if r.FormValue("sha256") != up.sha256 {
-		httpresp.WriteError(w, http.StatusConflict, "preview this file before confirming it")
+	if r.FormValue("preview_sha256") != up.previewDigest() {
+		httpresp.WriteError(w, http.StatusConflict, "preview this file, name, version and columns before confirming")
 		return
 	}
 	if len(up.parsed.Missing) > 0 {
