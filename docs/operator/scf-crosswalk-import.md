@@ -189,9 +189,12 @@ atlas-cli catalog import-crosswalk ./scf-olir-strm-nist-800-53-r5-1-1.xlsx \
 ## The `scf` slug is reserved
 
 `import-crosswalk` refuses a crosswalk whose framework slug is `scf`
-(YAML `framework_slug`, or `--framework-slug`). That slug belongs to the
-SCF catalog that `catalog import-scf` loads. Before #3333 such an import
-added a second global `scf` framework beside the real one.
+(YAML `framework_slug`, or `--framework-slug`). The check ignores case and
+surrounding spaces, so `SCF` and `" scf "` are refused too, including a
+file with such a slug that imported before. That slug belongs to the SCF
+catalog that `catalog import-scf` loads. Before #3333 an import under `scf`
+added a second global `scf` framework beside the real one, and one under a
+variant such as `SCF` added a look-alike framework.
 
 A `SOC2_CROSSWALK` file with that slug now fails the bootstrap, and the
 steps after the import (crosswalk converge, control upload) are skipped.
@@ -200,16 +203,16 @@ crosswalk), or unset `SOC2_CROSSWALK` to import the bundled one, and run
 the bootstrap again.
 
 The upgrade does not repair an install that already has one, and there is
-no migration. While it is there, a lookup of the current SCF release can
-land on the stray row's version, which holds no anchors. To check, as
-`atlas_migrate`:
+no migration. While a second row with the exact slug `scf` is there, a
+lookup of the current SCF release can land on its version, which holds no
+anchors. To check for both kinds, as `atlas_migrate`:
 
 ```sql
-SELECT f.id, f.name, f.created_at, count(a.id) AS anchors
+SELECT f.id, f.slug, f.name, f.created_at, count(a.id) AS anchors
 FROM frameworks f
 LEFT JOIN framework_versions v ON v.framework_id = f.id
 LEFT JOIN scf_anchors a ON a.framework_version_id = v.id
-WHERE f.slug = 'scf' AND f.tenant_id IS NULL
+WHERE lower(btrim(f.slug, E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000')) = 'scf' AND f.tenant_id IS NULL
 GROUP BY f.id;
 ```
 
@@ -220,7 +223,8 @@ refuses, so give the stray its own slug first:
 
 ```sql
 UPDATE frameworks f SET slug = 'scf-duplicate'
-WHERE f.slug = 'scf' AND f.tenant_id IS NULL
+WHERE f.id = '<stray id from the check>' AND f.tenant_id IS NULL
+  AND lower(btrim(f.slug, E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000')) = 'scf'
   AND NOT EXISTS (
     SELECT 1 FROM framework_versions v
     JOIN scf_anchors a ON a.framework_version_id = v.id
@@ -232,14 +236,30 @@ WHERE f.slug = 'scf' AND f.tenant_id IS NULL
     WHERE r.slug = 'scf' AND r.tenant_id IS NULL);
 ```
 
-The rename alone stops the wrong release lookup, so the delete can wait.
+If the check shows more than one stray, give each its own new slug
+(`scf-duplicate-2`, and so on) and delete them one at a time. For a stray
+with the exact slug `scf`, the rename alone stops the wrong release lookup,
+so the delete can wait.
+
+A variant row such as `SCF` doesn't affect the release lookup, so deleting it
+can wait too. It may be a crosswalk the organisation uses. Importing that
+crosswalk again, under another framework slug, brings back its catalog rows,
+but not the organisation data removed with `--delete-tenant-data`.
+
 To delete, run `atlas-cli catalog delete-framework scf-duplicate`. It is a
 dry run that lists every row it would remove, including any organisation
-data that hangs off the stray. Active overlay edges, audit periods and
-posture targets block the delete, and no flag overrides that. Other
-organisation data needs `--delete-tenant-data`, which also deletes control
-import batches staged against the stray. When nothing blocks it, the dry
-run prints the command that deletes. See
+data that hangs off the stray. Two kinds of organisation data block the
+delete, and no flag overrides that:
+
+- active overlay edges on the stray's requirements;
+- rows in append-only or delete-guarded tables (audit periods, posture
+  targets, overlay remap proposals), including rows there whose reference to
+  the stray would only be cleared.
+
+Organisation data in other tables, whether it would be deleted or only have
+its reference cleared, needs `--delete-tenant-data`. That flag also deletes
+control import batches staged against the stray. When nothing blocks the
+delete, the dry run prints the command that deletes. See
 [Removing a stray framework](../SELF_HOSTING.md#removing-a-stray-framework).
 
 To keep that crosswalk, import it again under its own framework slug.

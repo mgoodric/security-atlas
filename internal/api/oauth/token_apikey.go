@@ -122,6 +122,15 @@ func (t *TokenEndpoint) handleAPIKeyExchange(w http.ResponseWriter, r *http.Requ
 		refuseKey(w)
 		return
 	}
+	// A password change or reset leaves API keys alone (ADR-0030), so the
+	// token takes the owner's current version: it works until the next one.
+	var sessionVersion int64
+	if t.revoked != nil {
+		if sessionVersion, err = t.revoked.SessionVersion(ctx, owner); err != nil {
+			t.keyExchangeFailed(ctx, w, "read session version", err)
+			return
+		}
+	}
 	claims := jwt.AtlasClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    t.issuer,
@@ -137,6 +146,7 @@ func (t *TokenEndpoint) handleAPIKeyExchange(w http.ResponseWriter, r *http.Requ
 		AvailableTenants: []uuid.UUID{tenant},
 		Roles:            map[uuid.UUID][]string{},
 		APIKey:           &jwt.APIKeyClaim{ID: key.ID, Roles: key.OwnerRoles},
+		SessionVersion:   sessionVersion,
 	}
 	tok, err := t.signer.Sign(ctx, claims)
 	if err != nil {

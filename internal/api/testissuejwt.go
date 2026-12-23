@@ -55,6 +55,7 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/api/testjwt"
 	"github.com/mgoodric/security-atlas/internal/auth/jwt"
+	"github.com/mgoodric/security-atlas/internal/auth/jwtmw"
 )
 
 // testModeEnvVar is the environment variable that gates the
@@ -234,6 +235,15 @@ func (s *Server) handleIssueTestJWT(w http.ResponseWriter, r *http.Request) {
 		Roles:            rolesByTenant,
 		SuperAdmin:       superAdmin,
 		WebSignIn:        body.WebSignIn,
+	}
+
+	// A subject whose password was changed or reset has a session version
+	// (#3285); a token without it would be refused.
+	if id, err := uuid.Parse(jwtmw.SubjectUserID(subject)); err == nil && s.jwtRevoked != nil {
+		if claims.SessionVersion, err = s.jwtRevoked.SessionVersion(r.Context(), id); err != nil {
+			http.Error(w, `{"error":"session version read failure"}`, http.StatusInternalServerError)
+			return
+		}
 	}
 
 	if superAdmin {
