@@ -1,4 +1,4 @@
--- Reverse of 20261326000000_risk_review_due_utc.sql: the #2059 function body.
+-- Reverse of 20261328000000_risk_review_due_utc.sql: the #2059 function body.
 CREATE OR REPLACE FUNCTION risks_review_due_default()
 RETURNS TRIGGER AS $$
 DECLARE
