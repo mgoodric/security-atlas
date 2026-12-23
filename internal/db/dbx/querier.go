@@ -709,9 +709,8 @@ type Querier interface {
 	DeleteTenantTheme(ctx context.Context, arg DeleteTenantThemeParams) error
 	// Clears every role assignment for a (tenant, user). Paired with one or
 	// more InsertUserRole calls in the same transaction to implement
-	// "replace the role set" semantics for PATCH .../roles. Returns the roles
-	// removed, which the audit row records as "before" (#3311).
-	DeleteUserRoles(ctx context.Context, arg DeleteUserRolesParams) ([]string, error)
+	// "replace the role set" semantics for PATCH .../roles.
+	DeleteUserRoles(ctx context.Context, arg DeleteUserRolesParams) error
 	DeleteVendor(ctx context.Context, arg DeleteVendorParams) error
 	// #2043 demo provenance: returns the subset of ids that the in-place demo
 	// seed (#1765) added to table_name, for the caller's tenant. Read

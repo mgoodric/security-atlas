@@ -38,6 +38,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -325,11 +326,6 @@ func (h *Handler) PatchRoles(w http.ResponseWriter, r *http.Request) {
 	}
 
 	actorID := actorFromContext(r.Context())
-	var roles []string
-	for role := range seen {
-		roles = append(roles, role)
-	}
-	slices.Sort(roles)
 	changed := false
 
 	// Apply the replacement in one transaction so the user is never
@@ -355,11 +351,23 @@ func (h *Handler) PatchRoles(w http.ResponseWriter, r *http.Request) {
 		if gErr != nil {
 			return gErr
 		}
-		before, dErr := q.DeleteUserRoles(ctx, dbx.DeleteUserRolesParams{
+		// The audit row's before and after are both read back, so it does
+		// not depend on how the replacement is written (#3311).
+		readRoles := func() ([]string, error) {
+			row, rErr := q.GetAdminUser(ctx, dbx.GetAdminUserParams{
+				TenantID: pgtype.UUID{Bytes: tenantID, Valid: true},
+				ID:       pgtype.UUID{Bytes: targetID, Valid: true},
+			})
+			return row.Roles, rErr
+		}
+		before, bErr := readRoles()
+		if bErr != nil {
+			return fmt.Errorf("read roles before: %w", bErr)
+		}
+		if dErr := q.DeleteUserRoles(ctx, dbx.DeleteUserRolesParams{
 			TenantID: pgtype.UUID{Bytes: tenantID, Valid: true},
 			UserID:   targetID.String(),
-		})
-		if dErr != nil {
+		}); dErr != nil {
 			return fmt.Errorf("delete: %w", dErr)
 		}
 		for role := range seen {
@@ -379,12 +387,15 @@ func (h *Handler) PatchRoles(w http.ResponseWriter, r *http.Request) {
 		if cErr := guard.Check(ctx, q); cErr != nil {
 			return cErr
 		}
-		slices.Sort(before)
-		if slices.Equal(before, roles) {
+		after, aErr := readRoles()
+		if aErr != nil {
+			return fmt.Errorf("read roles after: %w", aErr)
+		}
+		if slices.Equal(before, after) {
 			return nil
 		}
 		changed = true
-		return writeRolesReplacedAudit(ctx, q, cred, actorID, tenantID, targetID, before, roles)
+		return writeRolesReplacedAudit(ctx, q, cred, actorID, tenantID, targetID, before, after)
 	})
 	if errors.Is(err, errTargetNotMember) {
 		httpresp.WriteError(w, http.StatusNotFound, "user not found")
@@ -404,7 +415,7 @@ func (h *Handler) PatchRoles(w http.ResponseWriter, r *http.Request) {
 			actorID:       actorID,
 			sessionTenant: tenantID,
 			destTenant:    tenantID,
-			roles:         roles,
+			roles:         slices.Sorted(maps.Keys(seen)),
 		}, targetID, "")
 	}
 
