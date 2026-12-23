@@ -17,19 +17,14 @@ import { PanelCard, type PanelState } from "@/components/dashboard/panel-card";
 import { Badge } from "@/components/ui/badge";
 import type { CalendarResponse } from "@/lib/api/calendar";
 import { COMING_UP_DAYS } from "@/lib/api/dashboard";
+import { useHydrated } from "@/lib/use-hydrated";
+
+import { upcomingRows } from "./upcoming-rows";
 
 function daysUntil(iso: string): number {
   const then = new Date(iso).getTime();
   const now = Date.now();
   return Math.ceil((then - now) / (1000 * 60 * 60 * 24));
-}
-
-function dateParts(iso: string): { month: string; day: string } {
-  const d = new Date(iso);
-  return {
-    month: d.toLocaleString("en-US", { month: "short", timeZone: "UTC" }),
-    day: String(d.getUTCDate()).padStart(2, "0"),
-  };
 }
 
 // typeVariant maps a calendar event onto the shadcn Badge variants. An
@@ -80,6 +75,8 @@ export function UpcomingPanel({
   report: CalendarResponse | undefined;
   state: PanelState;
 }) {
+  // The layout prefetches this panel, so the server renders it too.
+  const hydrated = useHydrated();
   return (
     <PanelCard
       title={`Coming up · next ${COMING_UP_DAYS} days`}
@@ -100,51 +97,52 @@ export function UpcomingPanel({
           className="divide-y divide-foreground/5"
           data-testid="upcoming-list"
         >
-          {report.events.map((ev, idx) => {
-            const { month, day } = dateParts(ev.starts_at);
-            const left = daysUntil(ev.starts_at);
-            return (
-              <li
-                key={`${ev.type}:${ev.id}:${idx}`}
-                data-testid="upcoming-row"
-                className="flex items-center gap-3 py-3 text-sm"
-              >
-                <div className="w-10 shrink-0 text-center">
-                  <div className="text-[10px] font-medium tracking-wider text-muted-foreground uppercase">
-                    {month}
+          {upcomingRows(report.events, hydrated).map(
+            ({ ev, month, day }, idx) => {
+              const left = daysUntil(ev.starts_at);
+              return (
+                <li
+                  key={`${ev.type}:${ev.id}:${idx}`}
+                  data-testid="upcoming-row"
+                  className="flex items-center gap-3 py-3 text-sm"
+                >
+                  <div className="w-10 shrink-0 text-center">
+                    <div className="text-[10px] font-medium tracking-wider text-muted-foreground uppercase">
+                      {month}
+                    </div>
+                    <div className="text-lg leading-none font-semibold">
+                      {day}
+                    </div>
                   </div>
-                  <div className="text-lg leading-none font-semibold">
-                    {day}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <Badge
+                        variant={typeVariant(ev.type, ev.status)}
+                        data-testid="upcoming-row-category"
+                      >
+                        {typeLabel(ev.type)}
+                      </Badge>
+                      <span
+                        className="truncate font-medium"
+                        data-testid="upcoming-row-title"
+                      >
+                        {ev.title}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
+                      {ev.related_entity_kind}
+                      {ev.related_entity_id
+                        ? ` · ${ev.related_entity_id.slice(0, 12)}`
+                        : ""}
+                    </div>
                   </div>
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <Badge
-                      variant={typeVariant(ev.type, ev.status)}
-                      data-testid="upcoming-row-category"
-                    >
-                      {typeLabel(ev.type)}
-                    </Badge>
-                    <span
-                      className="truncate font-medium"
-                      data-testid="upcoming-row-title"
-                    >
-                      {ev.title}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
-                    {ev.related_entity_kind}
-                    {ev.related_entity_id
-                      ? ` · ${ev.related_entity_id.slice(0, 12)}`
-                      : ""}
-                  </div>
-                </div>
-                <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                  {left}d
-                </span>
-              </li>
-            );
-          })}
+                  <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                    {left}d
+                  </span>
+                </li>
+              );
+            },
+          )}
         </ul>
       )}
     </PanelCard>
