@@ -352,12 +352,14 @@ async function mockImport(
     return route.fallback();
   });
 
-  await page.route("**/api/frameworks", (route) =>
-    json(route, 200, {
-      frameworks: [
-        { id: "f1785", name: "SOC 2", slug: "soc2", issuer: "AICPA" },
-      ],
-    }),
+  await page.route(
+    (url) => url.pathname === "/api/frameworks",
+    (route) =>
+      json(route, 200, {
+        frameworks: [
+          { id: "f1785", name: "SOC 2", slug: "soc2", issuer: "AICPA" },
+        ],
+      }),
   );
   await page.route("**/api/anchors", (route) =>
     json(route, 200, { anchors: ANCHORS }),

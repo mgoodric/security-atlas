@@ -2231,8 +2231,8 @@ type Querier interface {
 	// One row per (active control, tested-under criterion) pair the control's
 	// anchor does not reach. A tested-under reference is an external_refs
 	// element with kind 'tested_under': system is the framework slug, id the
-	// requirement code, resolved in the framework's CURRENT version of the
-	// global catalog. A reference that resolves to no requirement there is not
+	// requirement code, resolved in the framework's CURRENT version, bundled
+	// or the organisation's own (#3221). A reference that resolves to no requirement there is not
 	// a row (it names no criterion the report could close).
 	//
 	// "Reaches" is coverage's rule: a live edge in effective_fw_to_scf_edges
@@ -2245,6 +2245,8 @@ type Querier interface {
 	// (#2324); their distinct non-empty notes join with "; ". row_limit caps
 	// the rows; total counts every row before the cap, so the caller knows
 	// whether the report was truncated.
+	// #3221: the organisation's own framework wins over a bundled one with the
+	// same slug, as control import resolves it.
 	ListAuditedUnderGaps(ctx context.Context, arg ListAuditedUnderGapsParams) ([]ListAuditedUnderGapsRow, error)
 	// Returns every assignment the user holds in the current tenant, joined with
 	// the period metadata so the /v1/me/audit-period(s) endpoint can render the
@@ -3783,7 +3785,7 @@ type Querier interface {
 	// carried as unreadable, for GET /v1/needs-attention.
 	ListUnreadableSyncedPolicies(ctx context.Context, tenantID pgtype.UUID) ([]ListUnreadableSyncedPoliciesRow, error)
 	// The tested-under references ListAuditedUnderGaps cannot resolve (#2324):
-	// the system names no global framework with a current version, or the id
+	// the system names no visible framework with a current version, or the id
 	// names no requirement in that version. Typos and withdrawn codes land
 	// here, so an auditor sees the broken reference rather than a silently
 	// shorter report. One row per (control, system, id); notes fold as in the

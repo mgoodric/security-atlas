@@ -66,6 +66,11 @@ import {
   type AuditPeriod,
   type AuditPeriodsListResponse,
 } from "@/lib/api/audit-periods";
+import { listFrameworksWithVersions } from "@/lib/api/framework-import";
+import {
+  frameworkFilterOptions,
+  resolveFrameworkFilter,
+} from "@/lib/framework-filter";
 
 import {
   ALL,
@@ -123,19 +128,6 @@ const STATUS_OPTIONS: { value: string; label: string }[] = [
   })),
 ];
 
-// Framework pill is a no-op in v1 (periodWire has only the UUID — no
-// label endpoint exists yet). The pill still renders so the UI shape
-// stays stable across slices.
-const FRAMEWORK_OPTIONS: { value: string; label: string }[] = [
-  { value: ALL, label: "All frameworks" },
-  { value: "soc2", label: "SOC 2" },
-  { value: "iso27001", label: "ISO 27001" },
-  { value: "nist_csf", label: "NIST CSF" },
-  { value: "pci_dss", label: "PCI DSS" },
-  { value: "hipaa", label: "HIPAA" },
-  { value: "gdpr", label: "GDPR" },
-];
-
 // Small lock SVG. Heroicons mini lock-closed. Inlined to avoid pulling
 // a new dependency for one icon.
 function LockIcon({ className }: { className?: string }) {
@@ -166,14 +158,28 @@ function AuditsPageInner() {
   // URL-driven filter state — mirrors the slice 098 controls pattern so
   // the filter set is shareable / bookmarkable. Default = ALL on every
   // pill.
+  // #3221: the framework options are the loaded frameworks plus the
+  // organisation's own.
+  const frameworksQ = useQuery({
+    queryKey: ["frameworks", "versions"],
+    queryFn: listFrameworksWithVersions,
+  });
+  const frameworkOptions = useMemo(
+    () => frameworkFilterOptions(frameworksQ.data ?? []),
+    [frameworksQ.data],
+  );
   const filters: AuditFilters = useMemo(() => {
     const out = { ...DEFAULT_FILTERS };
     for (const k of FILTER_KEYS) {
       const v = search.get(k);
       if (v) out[k] = v;
     }
+    out.framework = resolveFrameworkFilter(
+      out.framework,
+      frameworksQ.data && frameworkOptions,
+    );
     return out;
-  }, [search]);
+  }, [search, frameworksQ.data, frameworkOptions]);
 
   const updateFilter = (key: keyof AuditFilters, value: string) => {
     const next = setFilter(filters, key, value);
@@ -241,7 +247,7 @@ function AuditsPageInner() {
       id: "framework",
       label: "Framework",
       value: filters.framework,
-      options: FRAMEWORK_OPTIONS,
+      options: frameworkOptions,
     },
     {
       id: "status",
