@@ -1,6 +1,6 @@
 // Package pdfrender provides a process-wide governor for the headless-Chrome
-// (chromedp) PDF render path shared by internal/board and
-// internal/questionnaire.
+// (chromedp) PDF render path shared by every PDF export (board,
+// questionnaire, walkthrough and policy).
 //
 // Slice 475 — the PDF endpoints render via headless chromium. Under sustained
 // load the render previously neither completed (200) within its deadline nor
@@ -126,7 +126,7 @@ var (
 var defaultMu sync.RWMutex
 
 // Default returns the process-wide shared Limiter, constructed once from the
-// environment. Board and questionnaire renders share this single instance so
+// environment. Every PDF export shares this single instance so
 // the concurrency cap governs TOTAL chrome usage, not per-package usage
 // (decisions log D1).
 func Default() *Limiter {

@@ -29,7 +29,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,14 +46,11 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
 	"github.com/mgoodric/security-atlas/internal/authz"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
+	"github.com/mgoodric/security-atlas/internal/pdfrender"
 	"github.com/mgoodric/security-atlas/internal/policy"
 	policypdf "github.com/mgoodric/security-atlas/internal/policy/pdf"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
-
-// pdfRenderTimeout caps chromedp boot + PrintToPDF for one request. Headless
-// Chrome on a 1-page policy is typically <2s; 30s is generous but bounded.
-const pdfRenderTimeout = 30 * time.Second
 
 // Handler bundles the slice-022 routes over a single policy.Store.
 //
@@ -1004,9 +1003,9 @@ func (h *Handler) PDF(w http.ResponseWriter, r *http.Request) {
 	if p.EffectiveDate != nil {
 		doc.EffectiveDate = p.EffectiveDate.Format("2006-01-02")
 	}
-	renderCtx, cancel := context.WithTimeout(r.Context(), pdfRenderTimeout)
-	defer cancel()
-	pdfBytes, err := h.renderPDF(renderCtx, doc)
+	// No deadline here: policypdf.Render applies the shared limiter's
+	// (ATLAS_PDF_RENDER_TIMEOUT), and a shorter one would cap it.
+	pdfBytes, err := h.renderPDF(r.Context(), doc)
 	if err != nil {
 		writePDFRenderErr(w, r, err)
 		return
@@ -1022,13 +1021,36 @@ func (h *Handler) PDF(w http.ResponseWriter, r *http.Request) {
 // writePDFRenderErr answers a failed policy PDF render. A deployment with no
 // chrome installed gets 409 feature_not_enabled: retrying cannot install
 // chrome, so it is a refusal about the deployment, not a server failure
-// (#2786). Anything else is a 500.
+// (#2786). A render deadline or a full render queue clears on its own, so
+// each is a 503 with Retry-After. Anything else is a 500.
 func writePDFRenderErr(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, policypdf.ErrChromeUnavailable) {
+	var msg, reason string
+	switch {
+	case errors.Is(err, policypdf.ErrChromeUnavailable):
+		logPDFDegradation(r, "chrome_absent")
 		httpresp.WriteFeatureNotEnabled(w, "PDF export is not enabled on this deployment: chrome is not installed")
 		return
+	case errors.Is(err, pdfrender.ErrRenderDeadline):
+		msg, reason = "PDF rendering unavailable: render deadline exceeded, retry shortly", "render_deadline_exceeded"
+	case errors.Is(err, pdfrender.ErrQueueSaturated):
+		msg, reason = "PDF rendering busy: too many concurrent renders, retry shortly", "render_queue_saturated"
+	default:
+		httperr.WriteInternal(w, r, "render pdf", err)
+		return
 	}
-	httperr.WriteInternal(w, r, "render pdf", err)
+	logPDFDegradation(r, reason)
+	w.Header().Set("Retry-After", strconv.Itoa(pdfrender.RetryAfterSeconds))
+	httpresp.WriteError(w, http.StatusServiceUnavailable, msg)
+}
+
+// logPDFDegradation emits the same WARN as the other PDF exports, so the
+// degradation modes are searchable in logs.
+func logPDFDegradation(r *http.Request, reason string) {
+	slog.WarnContext(r.Context(), "pdf render degraded",
+		"artifact", "policy",
+		"reason", reason,
+		"path", r.URL.Path,
+	)
 }
 
 // managedBySyncMsg answers an in-tool edit of a synced policy (#2852),

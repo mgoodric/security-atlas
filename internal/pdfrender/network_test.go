@@ -45,8 +45,10 @@ var lnaOff = chromedp.Flag("disable-features",
 var noResolverBlock = chromedp.Flag("host-resolver-rules", false)
 
 // testLaunchLimit bounds only the wait for a cold Chrome to answer (#3239).
-// The first launch on a CI runner has taken up to 90s; this leaves room for a
-// slower one and stays well inside go test's 10m package timeout.
+// On a CI runner a whole first render has taken up to 90s and twice been cut
+// off there (#2743); the launch alone was not measured. One slow launch fits
+// inside go test's 10m package timeout, but four tests here launch Chrome, so
+// if every launch hung the package timeout would fire first.
 const testLaunchLimit = 3 * time.Minute
 
 func printOrSkip(t *testing.T, htmlDoc string, r renderer) []byte {
