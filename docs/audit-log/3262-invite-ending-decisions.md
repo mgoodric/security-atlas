@@ -1,0 +1,48 @@
+# 3262: invites end for good — build-time decisions
+
+detection_tier_actual: manual_review
+detection_tier_target: integration
+
+The deadlock, the reviving link and the unmarked dead links were found by
+reading the #3240 diff. All three are testable against real Postgres.
+
+## D1 — `ended_at`, not `cancelled_at`
+
+A cancelled invite leaves the pending list and cannot be reissued. An ended
+one stays listed, marked, so another admin can reissue it. Reissue is the only
+thing that clears `ended_at`, and it replaces the secret.
+
+## D2 — Deferred triggers, not a call at each removal site
+
+The admin API, SCIM, the group-role reconciler, SSO config removal and
+operator SQL all write `user_roles` or `users`. A trigger covers each, and any
+later one. It runs at commit, so a role replacement that deletes and re-adds
+admin ends nothing. Ending writes no audit row of its own: the role or status
+change that caused it is audited where it is made, and `ended_at` dates it.
+
+## D3 — Lock order
+
+Create, reissue and accept take the admin-roster lock (`users.LockAdmins`)
+before anything else, as every admin removal does. Accept takes it before it
+claims the invite row, because the trigger updates that row while the remover
+holds the roster lock. A writer that changes admin standing without the roster
+lock (hand-run SQL) can still deadlock with an accept; Postgres aborts one.
+
+A tenant with no `tenants` row can no longer create or accept an invite. Every
+real creation path inserts that row, and role changes already refuse without
+it.
+
+## D4 — Who may issue
+
+`invites.Actor.SignedIn` is set only for a person's own sign-in, so the store
+refuses a key bound to an admin even if a route ever accepted one. The
+server's key-token gate still refuses the request first.
+
+## D5 — Letter-case email race (3225 D9): closed
+
+Every `users` insert, and every change of address beyond letter case, takes a
+transaction advisory lock on (tenant, lower(email)). Accept takes the same
+lock before it looks for an account, so an uncommitted SSO or SCIM insert is
+waited for and then seen. A case-insensitive unique index was not added: it
+can fail on existing rows. An SSO or SCIM insert that starts after the accept
+behaves as it does against any existing account, which this does not change.

@@ -105,6 +105,9 @@ func newStack(t *testing.T) stack {
 	r.Put("/v1/admin/users/invites/settings", h.PutSettings)
 	r.Post("/v1/admin/users/invites/{id}/reissue", h.Reissue)
 	r.Post("/v1/admin/users/invites/{id}/cancel", h.Cancel)
+	members := adminusers.New(app)
+	r.Patch("/v1/admin/users/{id}/roles", members.PatchRoles)
+	r.Post("/v1/admin/users/revoke", members.Revoke)
 
 	public := authapi.New(nil, users.NewStore(app), sessions.NewStore(app, time.Hour), false, nil)
 	public.AttachInvites(invites.NewStore(app, hasher(t)))

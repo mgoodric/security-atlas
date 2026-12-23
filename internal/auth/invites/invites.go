@@ -7,10 +7,15 @@
 // the secret is 256 random bits, and only its keyed HMAC (bearer.Hasher,
 // ADR-0002) is stored. Nothing here logs a token.
 //
-// A link carries its issuer's authority: it works only while that person is
-// still an active admin of the tenant.
+// A link carries its issuer's authority. When that person stops being an
+// active admin of the tenant, their open invites end for good: a database
+// trigger sets ended_at (migration 20261342000000), and only a reissue by a
+// current admin gives a new link.
 //
-// Every write adds its me_audit_log row in the same transaction.
+// Create, Reissue and Accept take the tenant's admin-roster lock first, as
+// every path that removes an admin does (users.LockAdmins).
+//
+// Every write made here adds its me_audit_log row in the same transaction.
 package invites
 
 import (
@@ -32,6 +37,7 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/auth/bearer"
 	"github.com/mgoodric/security-atlas/internal/auth/password"
+	"github.com/mgoodric/security-atlas/internal/auth/users"
 	"github.com/mgoodric/security-atlas/internal/authz"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
@@ -66,6 +72,9 @@ var (
 	// An API key or machine client has no standing that could be re-checked
 	// when the link is used, so it cannot issue one.
 	ErrNotAdmin = errors.New("only a signed-in admin can issue an invite")
+	// ErrNotMember means the caller has no account in this tenant, as when a
+	// super admin has switched into it.
+	ErrNotMember = errors.New("you cannot invite people here: your account belongs to another organisation, and a link works only while its sender is an admin of this one. Ask an admin of this organisation to send the invite")
 	// ErrNotFound means no open invite has this id in the tenant.
 	ErrNotFound = errors.New("pending invite not found")
 	// ErrInvalidInput wraps a message about the request's fields.
@@ -88,7 +97,17 @@ func NewStore(pool *pgxpool.Pool, hasher *bearer.Hasher) *Store {
 type Actor struct {
 	UserID    uuid.UUID
 	Principal string
+	// SignedIn is true only for a person's own sign-in, never for an API key,
+	// a token exchanged from one or a machine token. Create and Reissue
+	// refuse an actor without it.
+	SignedIn bool
 }
+
+// Why an open invite's link no longer works, apart from its expiry.
+const (
+	UnusableSenderNotAdmin = "sender_not_admin"
+	UnusableAccountExists  = "account_exists"
+)
 
 // Invite is an open invite, without any secret.
 type Invite struct {
@@ -102,6 +121,8 @@ type Invite struct {
 	// InvitedBy is the email of the admin who created or last reissued the
 	// link, and so holds it.
 	InvitedBy string `json:"invited_by"`
+	// Unusable is one of the Unusable reasons, or empty.
+	Unusable string `json:"unusable,omitempty"`
 }
 
 // NewInput is a requested invite.
@@ -210,11 +231,12 @@ func emailTaken(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, email string
 // activeAdmin reports whether userID is an active user of the tenant holding
 // the admin role, which may assign every role an invite can carry. With lock,
 // the rows are held to the end of the transaction, so a demotion, removal or
-// deactivation either commits first and is seen, or waits.
+// deactivation either commits first and is seen, or waits. "Active" is the
+// same test the migration's trigger and users.LockAdmins apply.
 func activeAdmin(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID, lock bool) (bool, error) {
 	q := `SELECT 1 FROM users u
 		JOIN user_roles ur ON ur.tenant_id = u.tenant_id AND ur.user_id = u.id::text
-		WHERE u.tenant_id = $1 AND u.id = $2 AND u.status = 'active' AND ur.role = $3`
+		WHERE u.tenant_id = $1 AND u.id = $2 AND u.status = 'active' AND u.active AND ur.role = $3`
 	if lock {
 		q += ` FOR SHARE`
 	}
@@ -229,15 +251,29 @@ func activeAdmin(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID, loc
 	return true, nil
 }
 
+// requireAdminActor takes the tenant's admin-roster lock and checks the
+// caller against it, so a demotion either commits first and is seen, or waits
+// and then ends the invite this transaction writes.
 func requireAdminActor(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, actor Actor) error {
-	ok, err := activeAdmin(ctx, tx, tenantID, actor.UserID, false)
-	if err != nil {
-		return err
-	}
-	if !ok {
+	if !actor.SignedIn || actor.UserID == uuid.Nil {
 		return ErrNotAdmin
 	}
-	return nil
+	if _, err := users.LockAdmins(ctx, dbx.New(tx), tenantID); err != nil {
+		return fmt.Errorf("invites: %w", err)
+	}
+	ok, err := activeAdmin(ctx, tx, tenantID, actor.UserID, false)
+	if err != nil || ok {
+		return err
+	}
+	var member bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE tenant_id = $1 AND id = $2)`,
+		tenantID, actor.UserID).Scan(&member); err != nil {
+		return fmt.Errorf("invites: look up caller: %w", err)
+	}
+	if !member {
+		return ErrNotMember
+	}
+	return ErrNotAdmin
 }
 
 func audit(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, actor Actor, action string, before, after any) error {
@@ -287,11 +323,16 @@ func stateOf(i Invite) auditState {
 
 const inviteColumns = `id, email, display_name, role, expires_at, created_at, expires_at <= now(),
 	COALESCE((SELECT u.email FROM users u
-		WHERE u.tenant_id = local_invites.tenant_id AND u.id = local_invites.created_by), '')`
+		WHERE u.tenant_id = local_invites.tenant_id AND u.id = local_invites.created_by), ''),
+	CASE WHEN ended_at IS NOT NULL THEN '` + UnusableSenderNotAdmin + `'
+		WHEN EXISTS (SELECT 1 FROM users u
+			WHERE u.tenant_id = local_invites.tenant_id AND lower(u.email) = lower(local_invites.email))
+		THEN '` + UnusableAccountExists + `'
+		ELSE '' END`
 
 func scanInvite(row pgx.Row) (Invite, error) {
 	var i Invite
-	err := row.Scan(&i.ID, &i.Email, &i.DisplayName, &i.Role, &i.ExpiresAt, &i.CreatedAt, &i.Expired, &i.InvitedBy)
+	err := row.Scan(&i.ID, &i.Email, &i.DisplayName, &i.Role, &i.ExpiresAt, &i.CreatedAt, &i.Expired, &i.InvitedBy, &i.Unusable)
 	return i, err
 }
 
@@ -383,7 +424,8 @@ func (s *Store) Reissue(ctx context.Context, tenantID uuid.UUID, actor Actor, id
 		}
 		out, err = scanInvite(tx.QueryRow(ctx,
 			`UPDATE local_invites
-			    SET token_hash = $3, expires_at = now() + make_interval(secs => $4), created_by = $5
+			    SET token_hash = $3, expires_at = now() + make_interval(secs => $4), created_by = $5,
+			        ended_at = NULL
 			  WHERE tenant_id = $1 AND id = $2 AND accepted_at IS NULL AND cancelled_at IS NULL
 			 RETURNING `+inviteColumns,
 			tenantID, id, s.hasher.Hash(secret), TTL.Seconds(), actor.UserID))
@@ -468,7 +510,7 @@ type Accepted struct {
 }
 
 const usableInvite = `tenant_id = $1 AND token_hash = $2 AND accepted_at IS NULL
-	AND cancelled_at IS NULL AND expires_at > now()`
+	AND cancelled_at IS NULL AND ended_at IS NULL AND expires_at > now()`
 
 // grantable refuses a link whose issuer may no longer grant its role, and one
 // whose email has since gained an account, which is left alone.
@@ -546,6 +588,18 @@ func (s *Store) Accept(ctx context.Context, token, plaintext string) (Accepted, 
 		}
 		if !on {
 			return ErrInvalidLink
+		}
+		// Locks first, in the order every admin removal uses: the roster, so
+		// accept cannot deadlock with the sender's removal, then the address,
+		// so an account being created for it is waited for.
+		if _, err := users.LockAdmins(ctx, dbx.New(tx), tenantID); err != nil {
+			if errors.Is(err, users.ErrTenantNotLockable) {
+				return ErrInvalidLink
+			}
+			return fmt.Errorf("invites: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `SELECT lock_user_email($1, $2)`, tenantID, email); err != nil {
+			return fmt.Errorf("invites: lock address: %w", err)
 		}
 		// The claim: of two concurrent accepts, the second matches no row.
 		var (

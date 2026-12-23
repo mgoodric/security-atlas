@@ -136,18 +136,6 @@ func (s stack) acceptDuring(t *testing.T, token, sql string, args ...any) int {
 	return <-done
 }
 
-func TestDemotionInFlightIsSeenByAccept(t *testing.T) {
-	s, tenant := newStack(t), seedTenant(t)
-	boss := s.member(t, tenant, authz.RoleAdmin)
-	got := s.invite(t, boss, "inflight@example.test", authz.RoleAdmin)
-	code := s.acceptDuring(t, got.Token,
-		`DELETE FROM user_roles WHERE tenant_id = $1 AND user_id = $2`,
-		tenant, issuerOf(t, got.Invite.ID).String())
-	if code != http.StatusBadRequest {
-		t.Errorf("accept = %d, want 400", code)
-	}
-}
-
 // SSO or SCIM committing the same address while a link is being accepted is
 // a dead link, not a server error.
 func TestAccountAppearingDuringAcceptIsADeadLink(t *testing.T) {

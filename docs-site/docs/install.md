@@ -181,13 +181,18 @@ You do not need an identity provider to add a colleague or an auditor.
 If your install has more than one tenant, give them the tenant ID too:
 they need it to sign in again after the first time.
 
-A link works once and expires after seven days. It also stops working if
-the admin who created or last reissued it is no longer an active admin;
-another admin can reissue it. Only a signed-in admin can invite, not an API
-key. Pending invites are listed
-on the same page, where you can cancel one or reissue it; reissuing stops
-the old link. Inviting an email that already has an account is refused and
-changes nothing on that account.
+A link works once and expires after seven days. It also ends for good if the
+admin who created or last reissued it stops being an active admin: making
+them an admin again does not bring it back, but a current admin can reissue
+it, which makes a new link. Pending invites are listed on the same page,
+where you can cancel one or reissue it; reissuing stops the old link. The
+list marks an invite whose link no longer works. Inviting an email that
+already has an account is refused and changes nothing on that account.
+
+Only a signed-in admin of the organisation can invite, not an API key or a
+machine client. A super admin who has switched into another organisation has
+no account there and cannot invite people to it; an admin of that
+organisation has to.
 
 The link is built from the address in your browser, so open the web app at
 the address your colleague can reach before you create it. If your

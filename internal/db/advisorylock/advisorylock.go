@@ -90,6 +90,11 @@ const (
 	// the live-key limit holds under concurrency (#3223). Key:
 	// hashtext(tenant uuid || ':' || user uuid).
 	PersonalKeyIssue Namespace = 15
+	// UserEmail serialises invite accept against any write of the same
+	// address, so an uncommitted account in another letter case is waited for
+	// (#3262, lock_user_email in migration 20261342000000). Key:
+	// hashtext(tenant uuid || ':' || lower(email)).
+	UserEmail Namespace = 16
 )
 
 // Keys within IntegrationTestSeed. Distinct values; never reuse one.
@@ -126,6 +131,7 @@ func All() []Entry {
 		{PolicySyncSource, "policy_sync_source"},
 		{TenantEvidenceFreeze, "tenant_evidence_freeze"},
 		{PersonalKeyIssue, "personal_key_issue"},
+		{UserEmail, "user_email"},
 	}
 }
 
