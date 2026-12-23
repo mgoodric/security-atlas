@@ -370,6 +370,8 @@ If `gh release view v0.0.0-slice080-test --repo mgoodric/security-atlas` returns
 
 > Added by slice 080 after the diagnosis that v1.4.0 / v1.5.0 / v1.5.1 all tagged without releasing binaries or docs deploys. This subsection is a runbook for the maintainer to confirm — within ~5 minutes of a release-please PR merging — that the release-tag CI actually delivered the artifacts and docs-site update.
 
+**First, the release is refused until the tagged commit has a green full CI run.** Start it and re-run the refused release as in [`ci/NIGHTLY.md`](ci/NIGHTLY.md#releases); the checks below apply after that.
+
 After release-please merges a `chore(main): release X.Y.Z` PR to main, the tag `vX.Y.Z` is created and two tag-triggered workflows run:
 
 - `Release` → `GoReleaser · build · sign · publish` → publishes binaries + cosign-signed checksums to the GitHub Release.
