@@ -1,36 +1,12 @@
--- security-atlas -- #3264: the crosswalk remap queue never writes or shows an
--- organisation's private requirements.
---
--- scf_edge_remap_decide and scf_edge_remap_lock_open_unchanged are SECURITY
--- DEFINER, so the RLS that hides private edges from the queue's list
--- (20261327000000) did not bind them: bulk approval could approve a private
--- edge's proposal and return its ids. Neither queue table had RLS.
---
--- Constitutional invariant 6: isolation is enforced by the database.
---
--- Reversible via 20261337000000_scf_edge_remap_catalog_only.down.sql.
+-- Reverses 20261339000000_scf_edge_remap_catalog_only.sql.
 
--- ===== one definition of a catalog edge =====
---
--- Bundled at every level the queue's list joins: requirement, version and
--- framework. The tenant_id tests are explicit, so the answer is the same for
--- a caller that bypasses RLS and for one in the owning tenant's context.
-CREATE OR REPLACE FUNCTION scf_edge_remap_catalog_edge_ids()
-RETURNS SETOF UUID
-LANGUAGE sql
-STABLE
-AS $$
-    SELECT e.id
-    FROM public.fw_to_scf_edges e
-    JOIN public.framework_requirements r ON r.id = e.framework_requirement_id
-    JOIN public.framework_versions fv    ON fv.id = r.framework_version_id
-    JOIN public.frameworks f             ON f.id = fv.framework_id
-    WHERE r.tenant_id IS NULL AND fv.tenant_id IS NULL AND f.tenant_id IS NULL
-$$;
+DROP POLICY IF EXISTS proposal_read ON scf_edge_remap_decisions;
+ALTER TABLE scf_edge_remap_decisions NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE scf_edge_remap_decisions DISABLE ROW LEVEL SECURITY;
 
--- ===== the functions =====
---
--- As 20261208000000 wrote them, plus the catalog test.
+DROP POLICY IF EXISTS catalog_read ON scf_edge_remap_proposals;
+ALTER TABLE scf_edge_remap_proposals NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE scf_edge_remap_proposals DISABLE ROW LEVEL SECURITY;
 
 CREATE OR REPLACE FUNCTION scf_edge_remap_decide(
     p_proposal_id UUID,
@@ -69,11 +45,6 @@ BEGIN
 
     SELECT * INTO p FROM scf_edge_remap_proposals WHERE id = p_proposal_id FOR UPDATE;
     IF NOT FOUND THEN
-        RAISE EXCEPTION 'edge-remap: not found' USING ERRCODE = 'no_data_found';
-    END IF;
-    -- A private requirement's proposal does not exist here (#3264): the same
-    -- error as an unknown id, before the status could say otherwise.
-    IF p.edge_id NOT IN (SELECT scf_edge_remap_catalog_edge_ids()) THEN
         RAISE EXCEPTION 'edge-remap: not found' USING ERRCODE = 'no_data_found';
     END IF;
     -- open and rejected may still be decided; a reject needs an open one.
@@ -154,31 +125,9 @@ BEGIN
     RETURN QUERY
         SELECT p.id FROM scf_edge_remap_proposals p
         WHERE p.class = 'unchanged' AND p.status = 'open'
-          AND p.edge_id IN (SELECT scf_edge_remap_catalog_edge_ids())
         ORDER BY p.legacy_scf_id, p.id
         FOR UPDATE NOWAIT;
 END;
 $$;
 
--- ===== RLS =====
---
--- SELECT only: atlas_app holds no write grant on either table, and RLS refuses
--- a write if it ever does. The importer and the functions above run as
--- atlas_migrate, which bypasses RLS. IN, not EXISTS: see 20261327000000.
-
-ALTER TABLE scf_edge_remap_proposals ENABLE ROW LEVEL SECURITY;
-ALTER TABLE scf_edge_remap_proposals FORCE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS catalog_read ON scf_edge_remap_proposals;
-CREATE POLICY catalog_read ON scf_edge_remap_proposals
-    FOR SELECT
-    USING (edge_id IN (SELECT scf_edge_remap_catalog_edge_ids()));
-
--- A decision repeats the edge ids and SCF codes, so it follows its proposal.
-ALTER TABLE scf_edge_remap_decisions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE scf_edge_remap_decisions FORCE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS proposal_read ON scf_edge_remap_decisions;
-CREATE POLICY proposal_read ON scf_edge_remap_decisions
-    FOR SELECT
-    USING (proposal_id IN (SELECT p.id FROM scf_edge_remap_proposals p));
+DROP FUNCTION IF EXISTS scf_edge_remap_catalog_edge_ids();
