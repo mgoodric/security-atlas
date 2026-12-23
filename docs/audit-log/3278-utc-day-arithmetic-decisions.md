@@ -59,12 +59,12 @@ tenant-admin-users, settings-theme.
 
 **Safe, shared tenant:**
 
-| Specs                                                                                             | Why                                                                                                  |
-| ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| control-detail, action-plans-verified-2109, control-detail-tabs, controls-anchor-fit, enum-labels | the reset upserts the same IDs in one transaction; tests only read or mock the data                  |
-| dashboard, dashboard-server-component, page-shell                                                 | rewrites the same values; no spec writes those rows                                                  |
-| framework-scope-diff, framework-scope-soa, framework-scope-wizard, posture-targets                | resets only the spec's own framework version; serial; `allow_self_approval` is only ever set to true |
-| settings                                                                                          | already one worker (#3261)                                                                           |
+| Specs                                                                                             | Why                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| control-detail, action-plans-verified-2109, control-detail-tabs, controls-anchor-fit, enum-labels | the reset upserts the same IDs in one transaction; tests only read or mock the data                                                                 |
+| dashboard, dashboard-server-component, page-shell                                                 | rewrites the same values; no spec writes those rows                                                                                                 |
+| framework-scope-diff, framework-scope-soa, framework-scope-wizard, posture-targets                | resets only the spec's own framework version; serial; `allow_self_approval` is set to true and no unmocked demo-tenant spec depends on it being off |
+| settings                                                                                          | already one worker (#3261)                                                                                                                          |
 
 `fixtures/walkthroughs/00-seed.sql` only inserts (`ON CONFLICT DO NOTHING`).
 
