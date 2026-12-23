@@ -228,6 +228,8 @@ test.describe("#3210 — the Allow self-approval switch", () => {
     await expectRefusal(page);
 
     await page.goto(`/risks/${riskID}/acceptance/approve`);
+    // The date is prefilled once the risk loads; submitting first sends nothing.
+    await expect(page.getByTestId("risk-acceptance-until")).not.toHaveValue("");
     await page.getByTestId("risk-acceptance-submit").click();
     await expectRefusal(page);
 
