@@ -160,6 +160,9 @@ export type FixtureName =
   // a framework version with no scope (reset each run), for
   // framework-scope-self-approval.spec.ts.
   | "framework-scope-self-approval"
+  // #3225 — a tenant with one admin, who invites a second person, for
+  // local-invite.spec.ts.
+  | "local-invite"
   // #2116 — an admin approver user, for policy-lifecycle.spec.ts.
   | "policy-lifecycle"
   // #2172 — a tenant with one grc_engineer member whose module access
