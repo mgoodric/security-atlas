@@ -266,6 +266,12 @@ func writeExportError(w http.ResponseWriter, r *http.Request, err error) {
 			"code":  CodePeriodNotFound,
 		})
 	case errors.Is(err, oscal.ErrBridgeUnavailable):
+		// The bridge error does not wrap its cause, so ask the request: a
+		// client that left is not a bridge failure.
+		if httperr.ClientGone(w, r, r.Context().Err()) {
+			return
+		}
+		httperr.LogCause(r, http.StatusBadGateway, "oscal export", err)
 		httpresp.WriteError(w, http.StatusBadGateway, "oscal-bridge service unavailable")
 	case errors.Is(err, oscal.ErrRoundTripFailed):
 		// AC-6/AC-7: the bundle failed compliance-trestle round-trip and
@@ -275,6 +281,7 @@ func writeExportError(w http.ResponseWriter, r *http.Request, err error) {
 
 	case errors.Is(err, oscal.ErrSigningFailed):
 		// AC-5: signing failed and no unsigned bundle was produced.
+		httperr.LogCause(r, http.StatusInternalServerError, "oscal export", err)
 		httpresp.WriteError(w, http.StatusInternalServerError,
 			"bundle signing failed; no bundle was produced")
 

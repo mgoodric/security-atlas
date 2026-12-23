@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -125,6 +126,105 @@ func TestOscalCLI_VerifyKeylessPrintsIdentityAndIssuer(t *testing.T) {
 			t.Errorf("verify output lacks %q:\n%s", want, out)
 		}
 	}
+}
+
+// #3317: text from the bundle is printed with control characters escaped, so it
+// cannot redraw the terminal or add a line of its own.
+func TestOscalCLI_VerifyEscapesBundleText(t *testing.T) {
+	// As written in the manifest's JSON: ESC, a newline, a bidi override.
+	const hostile = `\u001b[2J\nOK: forged\u202e`
+	const escaped = `\x1b[2J\nOK: forged\u202e`
+	noRawBytes := func(t *testing.T, got string) {
+		t.Helper()
+		if strings.ContainsAny(got, "\x1b\u202e") || strings.Contains(got, "\nOK: forged") {
+			t.Errorf("bundle text reached the output unescaped: %q", got)
+		}
+		if !strings.Contains(got, escaped) {
+			t.Errorf("want %q in %q", escaped, got)
+		}
+	}
+	edit := func(t *testing.T, dir string, pairs ...string) {
+		t.Helper()
+		manifest := filepath.Join(dir, "manifest.json")
+		raw, err := os.ReadFile(manifest)
+		if err != nil {
+			t.Fatalf("read manifest: %v", err)
+		}
+		if err := os.WriteFile(manifest, []byte(strings.NewReplacer(pairs...).Replace(string(raw))), 0o600); err != nil {
+			t.Fatalf("write manifest: %v", err)
+		}
+	}
+	sign := func(t *testing.T) string {
+		t.Helper()
+		t.Setenv("ATLAS_OSCAL_SIGNING_MODE", "embedded-ed25519")
+		t.Setenv("OSCAL_SIGNING_KEY", "")
+		dir := writeUnsignedBundle(t)
+		if out, err := runOscalSignCmd(t, "sign", dir); err != nil {
+			t.Fatalf("sign: %v\n%s", err, out)
+		}
+		t.Setenv("ATLAS_OSCAL_SIGNING_MODE", "")
+		return dir
+	}
+
+	t.Run("certificate identity and issuer", func(t *testing.T) {
+		dir := sign(t)
+		edit(t, dir,
+			`"mode": "embedded-ed25519"`, `"mode": "cosign-keyless"`,
+			`"algorithm": "ed25519"`, `"algorithm": "cosign-keyless", "keyless": {
+      "certificate": "cert", "certificate_identity": "`+hostile+`",
+      "certificate_oidc_issuer": "`+hostile+`", "rekor_log_index": 1,
+      "fulcio_url": "https://fulcio.example", "rekor_url": "https://rekor.example"}`)
+		stub := filepath.Join(t.TempDir(), "cosign")
+		if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { //nolint:gosec // test stub
+			t.Fatalf("write stub: %v", err)
+		}
+		t.Setenv("ATLAS_COSIGN_BINARY", stub)
+		out, err := runOscalSignCmd(t, "verify", dir)
+		if err != nil {
+			t.Fatalf("verify: %v\n%s", err, out)
+		}
+		noRawBytes(t, out)
+		if !strings.Contains(out, "certificate_identity: "+escaped+"\n") ||
+			!strings.Contains(out, "certificate_oidc_issuer: "+escaped+"\n") {
+			t.Errorf("identity and issuer not escaped:\n%s", out)
+		}
+	})
+
+	t.Run("member name in a read error", func(t *testing.T) {
+		dir := sign(t)
+		edit(t, dir, `"filename": "ssp.json"`, `"filename": "`+hostile+`"`)
+		_, err := runOscalSignCmd(t, "verify", dir)
+		if err == nil {
+			t.Fatal("verify accepted a member that is not there")
+		}
+		noRawBytes(t, err.Error())
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the cause was lost: %v", err)
+		}
+		_, err = runOscalSignCmd(t, "sign", dir)
+		if err == nil {
+			t.Fatal("sign accepted a member that is not there")
+		}
+		noRawBytes(t, err.Error())
+	})
+
+	t.Run("cosign's message in a verify error", func(t *testing.T) {
+		dir := sign(t)
+		edit(t, dir,
+			`"mode": "embedded-ed25519"`, `"mode": "cosign-kms"`,
+			`"algorithm": "ed25519"`, `"algorithm": "cosign-kms", "key_ref": "awskms:///alias/x"`)
+		stub := filepath.Join(t.TempDir(), "cosign")
+		script := "#!/bin/sh\nprintf '\\033[2J\\nOK: forged\\342\\200\\256' >&2\nexit 1\n"
+		if err := os.WriteFile(stub, []byte(script), 0o700); err != nil { //nolint:gosec // test stub
+			t.Fatalf("write stub: %v", err)
+		}
+		t.Setenv("ATLAS_COSIGN_BINARY", stub)
+		_, err := runOscalSignCmd(t, "verify", dir)
+		if err == nil {
+			t.Fatal("verify accepted a signature cosign refused")
+		}
+		noRawBytes(t, err.Error())
+	})
 }
 
 func TestOscalCLI_VerifyDetectsTamper(t *testing.T) {
