@@ -27,9 +27,10 @@ assembles a bundle (`ssp.json`, `assessment-plan.json`,
   Each line is hashed with a trailing newline. The digest changes if
   **any** member's bytes change, or if the bundle is relabelled with
   another freeze revision, so a post-export tamper is detected on
-  verification. `amend_reason` and `amended_by_import` are informational
-  and not signed. The stock-tools recipe is in
-  `docs-site/docs/audit/verify-export.md` (Step 1).
+  verification. Envelope labels (`audit_period_id`, `frozen_at`,
+  `generated_at`, `requested_by`, `amend_reason` and others) are not
+  signed. The full list and the stock-tools script are in
+  `docs-site/docs/audit/verify-export.md`.
 - The signature is recorded in `manifest.json` under `signature`, which
   now carries a **`mode`** field (`embedded-ed25519` or `cosign-kms`) so
   a verifier knows which validation path to run.
@@ -77,12 +78,12 @@ whether your deployment can reach a KMS, stay on `embedded-ed25519`.
 The mode is selected by environment variables, resolved identically by
 the server, the CLI, and `config-check`:
 
-| Variable                   | Purpose                                                                 |
-| -------------------------- | ----------------------------------------------------------------------- |
-| `ATLAS_OSCAL_SIGNING_MODE` | Explicit mode: `embedded-ed25519` or `cosign-kms`. If unset, see below. |
-| `ATLAS_COSIGN_KMS_REF`     | The cosign KMS key reference. A set value **infers** `cosign-kms`.      |
-| `ATLAS_COSIGN_BINARY`      | Override the cosign binary path (default: resolve `cosign` on PATH).    |
-| `OSCAL_SIGNING_KEY`        | Hex ed25519 private key for `embedded-ed25519` (else an ephemeral key). |
+| Variable                   | Purpose                                                                  |
+| -------------------------- | ------------------------------------------------------------------------ |
+| `ATLAS_OSCAL_SIGNING_MODE` | Explicit mode: `embedded-ed25519` or `cosign-kms`. If unset, see below.  |
+| `ATLAS_COSIGN_KMS_REF`     | The cosign KMS key reference. A set value **infers** `cosign-kms`.       |
+| `ATLAS_COSIGN_BINARY`      | Override the cosign binary path (default: resolve `cosign` on PATH).     |
+| `OSCAL_SIGNING_KEY`        | Hex ed25519 seed or private key for `embedded-ed25519` (else ephemeral). |
 
 **Resolution rules:**
 
@@ -98,9 +99,9 @@ Nothing to install. For a stable identity across exports, set a
 persistent key:
 
 ```bash
-# Generate a 64-byte ed25519 private key, hex-encoded.
-export OSCAL_SIGNING_KEY="$(openssl genpkey -algorithm ed25519 -outform DER \
-  | tail -c 32 | xxd -p -c 64)"   # illustrative — keep this secret
+# A 32-byte ed25519 seed, hex-encoded. A 64-byte private key (seed then
+# public key, 128 hex characters) is accepted too.
+export OSCAL_SIGNING_KEY="$(openssl rand -hex 32)"   # keep this secret
 ```
 
 Without `OSCAL_SIGNING_KEY`, atlas generates a fresh ephemeral keypair
@@ -170,18 +171,10 @@ atlas oscal verify <bundle-dir>
 ### `cosign-kms` bundles — stock cosign
 
 This is the value Phase 1 delivers: an auditor verifies with **stock
-cosign**, no atlas-specific tooling. Recompute the bundle digest (sorted
-`filename:memberhash` lines plus the `freeze_revision:<n>:<revision_hash>`
-line when present, sha256; see `docs-site/docs/audit/verify-export.md`
-Step 1) — or use `atlas oscal verify` — then:
-
-```bash
-cosign verify-blob \
-  --key "awskms:///alias/atlas-oscal" \   # the manifest's signature.key_ref
-  --signature <signature-from-manifest> \
-  --insecure-ignore-tlog=true \           # no Rekor entry by design (Phase 1)
-  <digest-blob>
-```
+cosign**, no atlas-specific tooling. Point them at
+`docs-site/docs/audit/verify-export.md`, which carries the script
+(`verify-export.sh`), or use `atlas oscal verify`. Give them your public key
+(`cosign public-key --key <kms-ref>`) separately from the bundle.
 
 The operator can also publish the KMS public key (`cosign public-key
 --key <kms-ref> > atlas-oscal.pub`) so verifiers use a plain key file.

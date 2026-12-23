@@ -66,6 +66,13 @@ markdown_extensions:
   - pymdownx.highlight:
       anchor_linenums: true
   - pymdownx.superfences
+  # Lets a page show a file that is also tested and downloadable
+  # (audit/verify-export.sh), so there is one copy.
+  - pymdownx.snippets:
+      # Resolved against the working directory: the repo root (CI and
+      # `just docs-build`) or docs-site/.
+      base_path: [docs-site/docs, docs]
+      check_paths: true
   - pymdownx.tabbed:
       alternate_style: true
 

@@ -452,7 +452,10 @@ security-atlas-cli oscal verify ./bundle-dir
 ```
 
 `oscal-export` is a separate top-level command; it refuses to run against a
-period that has not been frozen and needs the `oscal-bridge` sidecar:
+period that has not been frozen and needs the `oscal-bridge` sidecar. The
+Docker bundle's bridge is not reachable from the host; there, use the web
+app's **Export OSCAL bundle** button. This command signs with a one-off key,
+not `OSCAL_SIGNING_KEY`.
 
 ```sh
 security-atlas-cli oscal-export \
