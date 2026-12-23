@@ -87,6 +87,7 @@ func newTransitionEnv(t *testing.T) transitionEnv {
 			t.Fatalf("grant admin: %v", err)
 		}
 		claims := testjwt.OwnerFor(uuid.MustParse(tenant), []string{"admin"})
+		claims.WebSignIn = true
 		claims.Subject = "user:" + u.String()
 		return srv.IssueTestJWT(t, claims)
 	}
@@ -630,7 +631,15 @@ func (env transitionEnv) fileTreatmentProposal(t *testing.T, input map[string]an
 
 func (env transitionEnv) confirm(t *testing.T, proposalID, bearer string, want int) map[string]any {
 	t.Helper()
-	code, body := env.do(t, http.MethodPost, "/v1/mcp/write-proposals/"+proposalID+"/confirm", bearer, nil)
+	// The version of the review, as the web app sends it (#3230).
+	_, shown := env.do(t, http.MethodGet, "/v1/mcp/write-proposals/"+proposalID, bearer, nil)
+	review, _ := shown["review"].(map[string]any)
+	version, _ := review["version"].(string)
+	if version == "" {
+		version = "no-review"
+	}
+	code, body := env.do(t, http.MethodPost, "/v1/mcp/write-proposals/"+proposalID+"/confirm", bearer,
+		map[string]any{"review_version": version})
 	if code != want {
 		t.Fatalf("confirm: status %d, want %d: %v", code, want, body)
 	}

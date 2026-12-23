@@ -86,6 +86,9 @@ export async function issueTestJWT(
     // suite touches.
     roles: ["admin", "grc_engineer"],
     super_admin: true,
+    // #3230: the specs use this as the browser's signed-in user, who may
+    // approve AI proposals.
+    web_sign_in: true,
   };
 
   let res: Response;

@@ -194,10 +194,15 @@ func (s *Server) buildRouter() *chi.Mux {
 		// MUST be bearer-exempt because its purpose is to issue the
 		// first JWT — a circular dependency would prevent the Playwright
 		// global-setup from ever obtaining a token.
-		root.Use(requireCredential("/auth/", "/health", "/ready", "/metrics", "/v1/version", "/v1/install-state",
+		signedIn := requireCredential("/auth/", "/health", "/ready", "/metrics", "/v1/version", "/v1/install-state",
 			"/v1/calendar.ics", "/.well-known/", "/oauth/token",
 			"/oauth/authorize", "/oauth/revoke", "/oauth/introspect",
-			"/oauth/device_authorization", "/v1/test/issue-jwt", "/scim/"))
+			"/oauth/device_authorization", "/v1/test/issue-jwt", "/scim/")
+		// #3230: confirming an AI proposal takes a web sign-in. Composed
+		// inside the credential gate, so an anonymous request is still a 401.
+		root.Use(func(next http.Handler) http.Handler {
+			return signedIn(requireWebSignIn(next))
+		})
 	}
 	// Slice 033: lift the authenticated credential's tenant id onto the
 	// request context so every downstream handler — and every database
@@ -554,7 +559,8 @@ func jwtBypass(mw func(http.Handler) http.Handler, exempt ...string) func(http.H
 	}
 }
 
-// httpAuthMiddlewareWithExemptions is the HTTP auth middleware that:
+// httpAuthMiddlewareWithExemptions is mounted only in tests: the server
+// RunHTTP starts authenticates with jwtmw (ADR 0003). It:
 //  1. Skips bearer auth for request paths whose prefix matches any exempt.
 //     The /auth/* routes need this because the user has no bearer yet at
 //     the moment of sign-in.

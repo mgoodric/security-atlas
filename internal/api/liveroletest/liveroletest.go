@@ -79,6 +79,7 @@ func Session(t *testing.T, srv *api.Server, tenant string, user uuid.UUID, roles
 	t.Helper()
 	claims := testjwt.OwnerFor(uuid.MustParse(tenant), roles)
 	claims.Subject = "user:" + user.String()
+	claims.WebSignIn = true
 	return srv.IssueTestJWT(t, claims)
 }
 

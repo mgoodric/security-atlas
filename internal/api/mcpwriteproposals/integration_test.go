@@ -78,6 +78,22 @@ func setupHTTPServer(t *testing.T, tenant string) harness {
 
 func doJSON(t *testing.T, method, url, bearer, body string) (*http.Response, []byte) {
 	t.Helper()
+	// A confirm with no body sends the review's version, as the web app
+	// does (#3230). A caller shown no review sends a placeholder, so its
+	// own refusal is what comes back.
+	if base, ok := strings.CutSuffix(url, "/confirm"); ok && method == http.MethodPost && body == "" {
+		_, raw := doJSON(t, http.MethodGet, base, bearer, "")
+		var shown struct {
+			Review struct {
+				Version string `json:"version"`
+			} `json:"review"`
+		}
+		_ = json.Unmarshal(raw, &shown)
+		if shown.Review.Version == "" {
+			shown.Review.Version = "no-review"
+		}
+		body = `{"review_version":"` + shown.Review.Version + `"}`
+	}
 	var reqBody io.Reader
 	if body != "" {
 		reqBody = strings.NewReader(body)

@@ -545,15 +545,15 @@ func TestAll_WiresReadTools(t *testing.T) {
 	}
 }
 
-// TestAllWithWrites_WiresAllTools — the full surface is 22 tools
-// (13 reads + 9 writes). Order is fixed by mcp.CanonicalToolOrder.
+// TestAllWithWrites_WiresAllTools — the full surface is 21 tools
+// (13 reads + 8 writes). Order is fixed by mcp.CanonicalToolOrder.
 func TestAllWithWrites_WiresAllTools(t *testing.T) {
 	t.Parallel()
 
 	client, _ := mcp.NewClient("http://localhost:8080", "test-bearer", "v0.0.0-test")
 	all := tools.AllWithWrites(client)
-	if len(all) != 22 {
-		t.Fatalf("AllWithWrites() = %d tools, want 22 (13 reads + 9 writes)", len(all))
+	if len(all) != 21 {
+		t.Fatalf("AllWithWrites() = %d tools, want 21 (13 reads + 8 writes)", len(all))
 	}
 	for i, want := range mcp.CanonicalToolOrder {
 		if got := all[i].Definition().Name; got != want {
@@ -625,49 +625,38 @@ func TestWriteTools_UseWriteUserAgent(t *testing.T) {
 	}
 }
 
-// TestConfirmWriteTool_PathParam — confirm_write builds the
-// /v1/mcp/write-proposals/{id}/confirm path correctly.
-func TestConfirmWriteTool_PathParam(t *testing.T) {
+// #3230: no tool confirms a proposal; a person does, in the web app.
+func TestNoConfirmTool(t *testing.T) {
 	t.Parallel()
 
-	id := "550e8400-e29b-41d4-a716-446655440000"
-	gotPath := ""
-	client, srv := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-		_, _ = fmt.Fprint(w, `{"proposal":{"id":"`+id+`","state":"applied"}}`)
-	})
+	client, srv := newTestClient(t, func(http.ResponseWriter, *http.Request) {})
 	defer srv.Close()
 
-	tool := tools.NewConfirmWrite(client)
-	out, err := tool.Handle(context.Background(),
-		json.RawMessage(`{"proposal_id":"`+id+`"}`))
-	if err != nil {
-		t.Fatalf("Handle: %v", err)
-	}
-	wantPath := "/v1/mcp/write-proposals/" + id + "/confirm"
-	if gotPath != wantPath {
-		t.Errorf("path = %q, want %q", gotPath, wantPath)
-	}
-	p := out.(map[string]any)
-	if p["state"] != "applied" {
-		t.Errorf("state = %v, want applied", p["state"])
+	for _, tool := range tools.AllWithWrites(client) {
+		def := tool.Definition()
+		if strings.Contains(def.Name, "confirm") || strings.Contains(def.Description, "confirm_write") {
+			t.Errorf("%s offers confirmation", def.Name)
+		}
 	}
 }
 
-// TestConfirmWriteTool_RequiresUUID — defense-in-depth: a non-UUID
-// proposal_id is rejected before round-tripping.
-func TestConfirmWriteTool_RequiresUUID(t *testing.T) {
+// #3230: the filing reply carries the platform's link into Approvals.
+func TestWriteTool_ReplyCarriesApprovalURL(t *testing.T) {
 	t.Parallel()
 
-	client, srv := newTestClient(t, func(http.ResponseWriter, *http.Request) {
-		t.Errorf("HTTP should not be hit on bad UUID")
+	const link = "https://atlas.example/approvals/proposals/p1"
+	client, srv := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `{"proposal":{"id":"p1","approval_url":"`+link+`"}}`)
 	})
 	defer srv.Close()
 
-	tool := tools.NewConfirmWrite(client)
-	_, err := tool.Handle(context.Background(), json.RawMessage(`{"proposal_id":"not-uuid"}`))
-	if err == nil || !strings.Contains(err.Error(), "must be a UUID") {
-		t.Errorf("expected UUID error, got: %v", err)
+	out, err := tools.NewCreateRisk(client).Handle(context.Background(),
+		json.RawMessage(`{"title":"T","category":"c"}`))
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if got := out.(map[string]any)["approval_url"]; got != link {
+		t.Errorf("approval_url = %v, want %q", got, link)
 	}
 }
 
