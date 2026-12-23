@@ -196,8 +196,10 @@ $COMPOSE exec -T postgres psql -U atlas_migrate -d security_atlas \
 
 # A signed OSCAL export still verifies — proves the data behind an
 # export survived the migration intact (see Backup and restore, drill).
-atlas oscal-export --period <frozen-period-id> --out ./post-upgrade-bundle
-atlas oscal verify ./post-upgrade-bundle       # expect: signature OK
+# In the web app, click "Export OSCAL bundle" on a frozen period, then, from
+# the repo root with the saved file in it (chmod 644):
+$COMPOSE run --rm --no-deps -v "$PWD:/bundle:ro" \
+  --entrypoint atlas-cli atlas-bootstrap oscal verify /bundle/<file>.json   # expect: OK
 
 # Controls left on a previous SCF release's anchors (see below).
 $COMPOSE logs atlas-bootstrap | grep -e 'controls rebound=' -e 'control needs re-anchoring'

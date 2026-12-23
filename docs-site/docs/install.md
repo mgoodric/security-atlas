@@ -120,8 +120,8 @@ sign-in. OIDC is a later configuration step, not a prerequisite.
 ## Set the export signing key
 
 A frozen audit period exports as a signed OSCAL bundle, with nothing else
-to set up. The **OSCAL export** button on the audit periods page saves one
-`.json` file. The `oscal-bridge` service builds the documents; it is
+to set up. The **Export OSCAL bundle** button on the audit periods page
+saves one `.json` file. The `oscal-bridge` service builds the documents; it is
 reachable only inside the compose network.
 
 `OSCAL_SIGNING_KEY` in `.env` is the ed25519 key that signs each bundle:
@@ -145,7 +145,9 @@ This matters for bundles you hand to an auditor:
   the two apart.
 - Bundles exported before and after a restart carry different keys.
 
-**With it set**, every export carries the same public key. Give that key to
+**With it set**, every export from the web app or the HTTP API carries the
+same public key. (`atlas-cli oscal-export` ignores this variable and signs
+with a one-off key.) Give that key to
 your auditor separately from the bundle (read it from any export with
 `jq -r .signature.public_key <file>`), and have them compare the two.
 Setting a key later does not re-sign earlier bundles; export them again.

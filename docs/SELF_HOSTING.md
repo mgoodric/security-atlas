@@ -16,8 +16,8 @@ The target is the same primary persona as the platform itself — the solo secur
 
 Only Postgres is required. The `atlas` server starts and serves without
 every other backing service; each one it lacks switches a feature off
-rather than stopping the boot. The full bundle below runs Postgres, NATS
-and MinIO for you. A pilot on the slim server-only bundle can start with
+rather than stopping the boot. The full bundle below runs Postgres, NATS,
+MinIO and the OSCAL bridge for you. A pilot on the slim server-only bundle can start with
 Postgres alone.
 
 | Service                                      | Needed?                | Turned on by                                    | Without it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |

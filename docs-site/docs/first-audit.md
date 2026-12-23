@@ -156,9 +156,16 @@ without leaving the bundle.
 
 Export the full bundle:
 
-The export runs against a **frozen** period only, and needs the
-`oscal-bridge` sidecar running (see
-[`oscal-bridge/README.md`](https://github.com/mgoodric/security-atlas/blob/main/oscal-bridge/README.md)):
+The export runs against a **frozen** period only. On the Docker bundle,
+click **Export OSCAL bundle** on the audit periods page: it saves one signed
+`.json` file. [Set the export signing key](install.md#set-the-export-signing-key)
+before you hand one to an auditor.
+
+On a native install, start the
+[`oscal-bridge`](https://github.com/mgoodric/security-atlas/blob/main/oscal-bridge/README.md)
+sidecar first. With `OSCAL_BRIDGE_ADDR` set on `atlas`, the same button
+works. The CLI can also write the bundle as a directory, signed with a
+one-off key:
 
 ```sh
 security-atlas-cli oscal-export \

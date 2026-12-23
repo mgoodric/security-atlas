@@ -571,9 +571,6 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/oscal-bridge.Dockerfile
-    labels:
-      # Speaks atlas's gRPC contract, so it moves forward with atlas.
-      com.centurylinklabs.watchtower.enable: "true"
     healthcheck:
       test:
         - CMD
