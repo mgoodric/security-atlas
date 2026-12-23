@@ -298,7 +298,9 @@ Use an atlas image newer than 2.1.0 (`image.tag`). Images 1.18.0 to 2.1.0
 ignore the backup switch and start backing up into the pod. If you already set
 `DATABASE_URL` on this chart yourself, backups are running today and the
 upgrade turns them off; set `ATLAS_BACKUP_ENABLED=true` in `atlas.extraEnv` to
-keep them.
+keep them. Only an
+`atlas.extraEnv` entry keeps your own DSN: the chart's entry overrides a
+`DATABASE_URL` key in your own Secret.
 
 The chart's [README](https://github.com/mgoodric/security-atlas/blob/main/deploy/helm/README.md#database-connections-and-replicas)
 gives the number of database connections per replica.
