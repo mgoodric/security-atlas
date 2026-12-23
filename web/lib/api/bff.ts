@@ -98,16 +98,34 @@ export function upstreamBody(status: number, text: string): string {
 
 // pdfBusyResponse answers a PDF export that opens in its own tab, where the
 // response body is the page the user reads. It returns null unless the
-// platform's answer is a busy render, which the caller relays as usual.
+// platform's answer is a busy or timed-out render; the caller relays any
+// other answer as usual.
 export function pdfBusyResponse(upstream: Response): NextResponse | null {
   if (!isPdfBusy(upstream)) return null;
+  const headers: Record<string, string> = {
+    "Content-Type": "text/plain; charset=utf-8",
+  };
+  const retryAfter = upstream.headers.get("Retry-After");
+  if (retryAfter) headers["Retry-After"] = retryAfter;
   return new NextResponse(PDF_BUSY_MESSAGE, {
-    status: 503,
-    headers: {
-      "Content-Type": "text/plain; charset=utf-8",
-      "Retry-After": upstream.headers.get("Retry-After") ?? "",
-    },
+    status: upstream.status,
+    headers,
   });
+}
+
+// unlessCancelled runs a relay that passes `req.signal` upstream. Closing the
+// tab aborts that fetch (#3281); nobody is left to read an answer, so it is not
+// reported as a route error. Any other failure still throws.
+export async function unlessCancelled(
+  req: Request,
+  relay: () => Promise<Response>,
+): Promise<Response> {
+  try {
+    return await relay();
+  } catch (err) {
+    if (req.signal?.aborted) return new Response(null, { status: 499 });
+    throw err;
+  }
 }
 
 // noStore returns a copy of `res` with `Cache-Control: no-store` (and a

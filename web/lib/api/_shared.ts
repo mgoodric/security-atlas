@@ -55,14 +55,15 @@ export async function upstreamErrorMessage(
   return upstreamErrorText(res.status, body, generic);
 }
 
-// A PDF render the platform has no room or time for is a 503 with Retry-After
-// (#3271). It clears on its own, so the user is told to try again. The copy is
+// A PDF render the platform has no room or time for is a 503 with Retry-After,
+// or a 504 from a gateway (#3271, #3281). The user is told to try again; the copy is
 // ours: a 5xx body never reaches the browser.
 export const PDF_BUSY_MESSAGE =
   "PDF export is busy. Wait a few seconds, then try again.";
 
 export function isPdfBusy(res: Response): boolean {
-  return res.status === 503 && res.headers.has("Retry-After");
+  // 504 is a gateway that gave up waiting for the render (#3281).
+  return res.status === 503 || res.status === 504;
 }
 
 export async function pdfExportErrorMessage(res: Response): Promise<string> {

@@ -17,8 +17,12 @@ describe("pdfExportErrorMessage", () => {
     expect(await pdfExportErrorMessage(res)).toBe(PDF_BUSY_MESSAGE);
   });
 
-  test("keeps the status line on a 503 with no hint", async () => {
-    expect(await pdfExportErrorMessage(answer(503))).toBe("503 Nope");
+  test.each([503, 504])("says to try again on a %i with no hint", async (s) => {
+    expect(await pdfExportErrorMessage(answer(s))).toBe(PDF_BUSY_MESSAGE);
+  });
+
+  test("keeps the status line on any other 5xx", async () => {
+    expect(await pdfExportErrorMessage(answer(500))).toBe("500 Nope");
   });
 
   test("keeps the platform's refusal on a 4xx", async () => {

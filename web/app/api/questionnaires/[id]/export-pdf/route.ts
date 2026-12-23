@@ -18,10 +18,15 @@ import { type NextRequest, NextResponse } from "next/server";
 
 import { apiBaseURL } from "@/lib/api/base";
 import { ATLAS_JWT_COOKIE } from "@/lib/auth";
-import { rejectNonUUID, upstreamBody } from "@/lib/api/bff";
+import {
+  pdfBusyResponse,
+  rejectNonUUID,
+  unlessCancelled,
+  upstreamBody,
+} from "@/lib/api/bff";
 
 export async function POST(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ): Promise<Response> {
   const { id } = await params;
@@ -32,36 +37,41 @@ export async function POST(
   if (!bearer) {
     return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
   }
-  const upstream = await fetch(
-    `${apiBaseURL()}/v1/questionnaires/${encodeURIComponent(id)}/export-pdf`,
-    {
-      method: "POST",
-      headers: { Authorization: `Bearer ${bearer}` },
-      cache: "no-store",
-    },
-  );
-  // Preserve the upstream content-type so binary PDF bytes pass through
-  // without re-encoding. Error responses are JSON; success is
-  // application/pdf — the upstream sets the right header.
-  const contentType =
-    upstream.headers.get("Content-Type") ?? "application/octet-stream";
-  if (!upstream.ok) {
-    // A busy or timed-out render is a 503 with Retry-After (#2786); pass
-    // the hint through.
-    const headers: Record<string, string> = { "Content-Type": contentType };
-    const ra = upstream.headers.get("Retry-After");
-    if (ra) headers["Retry-After"] = ra;
-    return new NextResponse(
-      upstreamBody(upstream.status, await upstream.text()),
+  return unlessCancelled(req, async () => {
+    const upstream = await fetch(
+      `${apiBaseURL()}/v1/questionnaires/${encodeURIComponent(id)}/export-pdf`,
       {
-        status: upstream.status,
-        headers,
+        method: "POST",
+        headers: { Authorization: `Bearer ${bearer}` },
+        cache: "no-store",
+        // #3281 — a closed tab cancels the render and frees its slot.
+        signal: req.signal,
       },
     );
-  }
-  const buf = await upstream.arrayBuffer();
-  return new NextResponse(buf, {
-    status: upstream.status,
-    headers: { "Content-Type": contentType },
+    const busy = pdfBusyResponse(upstream);
+    if (busy) return busy;
+    // Preserve the upstream content-type so binary PDF bytes pass through
+    // without re-encoding. Error responses are JSON; success is
+    // application/pdf — the upstream sets the right header.
+    const contentType =
+      upstream.headers.get("Content-Type") ?? "application/octet-stream";
+    if (!upstream.ok) {
+      const headers: Record<string, string> = { "Content-Type": contentType };
+      // A 429 names when to retry.
+      const ra = upstream.headers.get("Retry-After");
+      if (ra) headers["Retry-After"] = ra;
+      return new NextResponse(
+        upstreamBody(upstream.status, await upstream.text()),
+        {
+          status: upstream.status,
+          headers,
+        },
+      );
+    }
+    const buf = await upstream.arrayBuffer();
+    return new NextResponse(buf, {
+      status: upstream.status,
+      headers: { "Content-Type": contentType },
+    });
   });
 }
