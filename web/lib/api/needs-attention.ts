@@ -10,6 +10,7 @@ export type NeedsAttentionView = "me" | "all";
 
 export type NeedsAttentionBand =
   | "failing"
+  | "evaluation_failed"
   | "approval"
   | "source_missing"
   | "source_unreadable"
@@ -85,6 +86,7 @@ const TYPE_LABELS: Record<string, string> = {
 
 const BAND_LABELS: Record<NeedsAttentionBand, string> = {
   failing: "Failing",
+  evaluation_failed: "Evaluation failed",
   approval: "Approval",
   source_missing: "Source missing",
   source_unreadable: "Unreadable at source",

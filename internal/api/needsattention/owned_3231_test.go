@@ -1,6 +1,7 @@
 package needsattention
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -74,5 +75,45 @@ func TestFilterOwner(t *testing.T) {
 	}
 	if got := FilterOwner(items, ""); len(got) != 3 {
 		t.Fatalf("no filter = %+v", got)
+	}
+}
+
+// #3263: a control whose evaluation is failing is listed at once, dated from
+// the first failure, and not also as inconclusive. A failing state still
+// stands beside it.
+func TestControlItems_EvaluationFailed(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	since := now.Add(-time.Hour)
+	reason := "timeout"
+	for _, c := range []struct {
+		result dbx.EvidenceResult
+		want   []string
+	}{
+		{dbx.EvidenceResultPass, []string{BandEvaluationFailed}},
+		{dbx.EvidenceResultFail, []string{BandFailing, BandEvaluationFailed}},
+		{dbx.EvidenceResultInconclusive, []string{BandEvaluationFailed}},
+	} {
+		id := uuid.New()
+		row := dbx.ListActiveControlsWithStateRow{
+			ID:             pgtype.UUID{Bytes: id, Valid: true},
+			LifecycleState: dbx.ControlLifecycleStateActive,
+			StateResult:    &c.result,
+			OwnerUserID:    pgtype.UUID{Bytes: uuid.New(), Valid: true},
+			FailureReason:  &reason,
+			FailureSince:   pgtype.Timestamptz{Time: since, Valid: true},
+		}
+		long := map[uuid.UUID]time.Time{id: now.AddDate(0, -1, 0)}
+		items := ControlItems([]dbx.ListActiveControlsWithStateRow{row}, nil, long, nil, now)
+		var bands []string
+		for _, it := range items {
+			bands = append(bands, it.Band)
+			if it.Band == BandEvaluationFailed && (it.Since == nil || !it.Since.Equal(since) || it.Action != "Fix evaluation") {
+				t.Errorf("%s: item %+v", c.result, it)
+			}
+		}
+		if !slices.Equal(bands, c.want) {
+			t.Errorf("%s: bands = %v; want %v", c.result, bands, c.want)
+		}
 	}
 }

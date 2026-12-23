@@ -59,7 +59,10 @@ export async function evaluateControl(
     `/api/controls/${encodeURIComponent(controlID)}/evaluate`,
     { method: "POST" },
   );
-  if (!res.ok) return errorFrom(res, "Evaluation failed");
+  // #3263: the BFF drops 5xx bodies, so the timeout's words are ours.
+  const fallback =
+    res.status === 504 ? "evaluation timed out" : "Evaluation failed";
+  if (!res.ok) return errorFrom(res, fallback);
   return (await res.json()) as ControlStateResponse;
 }
 

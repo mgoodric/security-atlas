@@ -849,6 +849,24 @@ role can trigger or read a backup. The dump is a full cross-tenant copy; treat
 the backup destination as crown-jewel-sensitive and encrypt it at rest (S3 SSE
 or volume encryption) exactly as the runbook describes.
 
+#### The restore check needs `CREATEDB`
+
+The restore check creates a scratch database, so the `DATABASE_URL` role
+(`atlas_migrate`) needs `CREATEDB`. A new bundle gets it. An install created
+before this change does not: its restore checks fail, and the failed run in
+`backup_runs.detail` names this statement. Run it once as a superuser, or an
+admin role with `CREATEDB` that may alter `atlas_migrate`:
+
+```sh
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
+  exec postgres psql -U postgres -c 'ALTER ROLE atlas_migrate CREATEDB;'
+```
+
+On your own Postgres, run the `ALTER ROLE` statement there. Then restart atlas
+to run the check now rather than at the next interval. A recent backup taken by
+a build of `main` from before this change is in the old format: a check of it
+fails with `restore+smoke` until the next backup replaces it.
+
 Configuration (all optional; sensible defaults for the single-VM bundle):
 
 | Env var                        | Default                   | Meaning                                                                                               |
@@ -960,7 +978,7 @@ The server log names it `staleness scheduler: freshness refresh`; a refresh
 that keeps failing means no staleness notifications, so watch for that line.
 
 The bootstrap refreshes freshness once when it finishes, and so does approving
-all clear rows of a control import (`controls import approve-clear`). After any
+clear rows of a control import (`controls import approve-clear`). After any
 other upload or import, until the next refresh (the next evidence push,
 staleness run or daily sweep, so at most about 6 hours while refreshes succeed)
 the dashboard counts the new version as stale even when its evidence is already

@@ -2738,7 +2738,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/controls/imports/{id}/approve-clear:
     post:
-      summary: POST /v1/controls/imports/{id}/approve-clear — approve every pending row whose top candidate is crosswalk-derived and reaches all of its tested criteria, with that candidate; a person must approve (#1783)
+      summary: "POST /v1/controls/imports/{id}/approve-clear — approve the answered rows among those whose top candidate is crosswalk-derived and reaches all of its tested criteria, each with the fit the person states for that candidate; a person must approve (#1783, #3319)"
       tags: [controls]
       operationId: post-v1-controls-imports-id-approve-clear
       security:
@@ -2749,6 +2749,34 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answers]
+              properties:
+                answers:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items:
+                    type: object
+                    required: [row_id, scf_id, anchor_fit]
+                    properties:
+                      row_id:
+                        type: string
+                      scf_id:
+                        type: string
+                        description: The row's top candidate, as shown to the person.
+                      anchor_fit:
+                        type: string
+                        enum: [exact, partial]
+                      anchor_fit_note:
+                        type: string
+                        maxLength: 2000
+                        description: What the anchor misses. Required with partial, refused with exact.
       responses:
         default:
           description: Default response envelope.
@@ -2798,7 +2826,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/controls/imports/{id}/rows/{row}/approve:
     post:
-      summary: "POST /v1/controls/imports/{id}/rows/{row}/approve — approve a staged row with a candidate (candidate_rank), any anchor of the batch's SCF release (scf_id) or as not mapped yet with no anchor (not_mapped), exactly one of the three, creating a control; a person must approve (#1782, #3214)"
+      summary: "POST /v1/controls/imports/{id}/rows/{row}/approve — approve a staged row with a candidate (candidate_rank), any anchor of the batch's SCF release (scf_id) or as not mapped yet with no anchor (not_mapped), exactly one of the three, creating a control; an anchor needs its fit (anchor_fit exact, or partial with anchor_fit_note); a person must approve (#1782, #3214, #3319)"
       tags: [controls]
       operationId: post-v1-controls-imports-id-rows-row-approve
       security:
@@ -2814,6 +2842,41 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Exactly one of candidate_rank, scf_id or not_mapped.
+              properties:
+                candidate_rank:
+                  type: integer
+                  minimum: 1
+                expected_scf_id:
+                  type: string
+                  description: The SCF code the candidate at candidate_rank showed. Required with it; a mismatch is a 409.
+                scf_id:
+                  type: string
+                not_mapped:
+                  type: boolean
+                anchor_fit:
+                  type: string
+                  enum: [exact, partial]
+                  description: Required with candidate_rank or scf_id, refused with not_mapped. No default.
+                anchor_fit_note:
+                  type: string
+                  maxLength: 2000
+                  description: What the anchor misses. Required with partial, refused with exact.
+                implementation_type:
+                  type: string
+                  enum:
+                    - automated
+                    - semi_automated
+                    - manual_attested
+                    - manual_periodic
+                applicability_expr:
+                  type: object
       responses:
         default:
           description: Default response envelope.
@@ -3020,7 +3083,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/controls/{id}/anchor:
     post:
-      summary: POST /v1/controls/{id}/anchor — anchor an unanchored control on an SCF code of the named release, as a new revision; a person with the approver role (#3215)
+      summary: POST /v1/controls/{id}/anchor — anchor an unanchored control on an SCF code of the named release, as a new revision, stating how well it fits; a person with the approver role (#3215)
       tags: [controls]
       operationId: post-v1-controls-id-anchor
       security:
@@ -3031,6 +3094,27 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scf_id, scf_release, anchor_fit]
+              properties:
+                scf_id:
+                  type: string
+                  description: An SCF code of the current release.
+                scf_release:
+                  type: string
+                anchor_fit:
+                  type: string
+                  enum: [exact, partial]
+                  description: How well the anchor covers the control. No default.
+                anchor_fit_note:
+                  type: string
+                  maxLength: 2000
+                  description: What the anchor misses. Required with partial, refused with exact.
       responses:
         "200":
           description: OK.
@@ -3418,7 +3502,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/controls/{id}/state:
     get:
-      summary: "GET /v1/controls/{id}/state — the control's latest state per scope cell; ?scope, ?as-of, and ?include=explanation (why: each query's outcome, missing evidence kinds and, for a role that reads evidence, the record ids; 429 past 2 concurrent per caller; #3227)"
+      summary: "GET /v1/controls/{id}/state — the control's latest state per scope cell, with evaluation_failure while the latest evaluation failed or timed out; ?scope, ?as-of, and ?include=explanation (why: each query's outcome, missing evidence kinds and, for a role that reads evidence, the record ids; 429 past 2 concurrent per caller; #3227)"
       tags: [controls]
       operationId: get-v1-controls-id-state
       security:
@@ -5471,7 +5555,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/needs-attention:
     get:
-      summary: GET /v1/needs-attention — the ranked needs-attention list (failing controls, approvals, synced policies whose source page is missing, synced policies whose source page the latest sync carried unreadable, controls inconclusive for 7 days or more, overdue, due within 14 days, ownership gaps); for=me or for=all (admins and GRC leads), owner=<user id> narrows the all view (#3231), an owned control that never had evidence is listed at once, paged (#2134)
+      summary: GET /v1/needs-attention — the ranked needs-attention list (failing controls, controls whose latest evaluation failed or timed out, approvals, synced policies whose source page is missing, synced policies whose source page the latest sync carried unreadable, controls inconclusive for 7 days or more, overdue, due within 14 days, ownership gaps); for=me or for=all (admins and GRC leads), owner=<user id> narrows the all view (#3231), an owned control that never had evidence is listed at once, paged (#2134)
       tags: [dashboard]
       operationId: get-v1-needs-attention
       security:

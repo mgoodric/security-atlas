@@ -14,7 +14,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useId, useState } from "react";
+import { Suspense, useId, useRef, useState } from "react";
 
 import {
   AnchorFitQuestion,
@@ -260,6 +260,10 @@ function Choices({
   const [note, setNote] = useState("");
   // The anchor picked and not yet confirmed.
   const [picked, setPicked] = useState("");
+  // Counts picks, so picking the open anchor again moves focus to it too.
+  const [picks, setPicks] = useState(0);
+  // The button that picked, to hand focus back to on cancel.
+  const pickedFrom = useRef<HTMLButtonElement | null>(null);
 
   const sugQ = useQuery({
     queryKey: ["control", id, "anchor-suggestions"],
@@ -299,9 +303,11 @@ function Choices({
         size="sm"
         variant={picked === scfID ? "default" : "outline"}
         disabled={choose.isPending}
-        onClick={() => {
+        onClick={(e) => {
           choose.reset();
+          pickedFrom.current = e.currentTarget;
           setPicked(scfID);
+          setPicks((n) => n + 1);
         }}
         data-testid="unmapped-pick"
       >
@@ -425,10 +431,19 @@ function Choices({
         <AnchorFitQuestion
           key={picked}
           scfID={picked}
+          focusKey={picks}
           busy={choose.isPending}
-          onCancel={() => setPicked("")}
+          onCancel={() => {
+            setPicked("");
+            pickedFrom.current?.focus();
+          }}
           onConfirm={(answer) => choose.mutate({ scfID: picked, answer })}
         >
+          {control.anchor_fit === "none" && control.anchor_fit_note ? (
+            <p className="text-sm" data-testid="unmapped-question-note">
+              Recorded as having no SCF fit: {control.anchor_fit_note}
+            </p>
+          ) : null}
           <p className="text-sm" data-testid="unmapped-stays-behind">
             This writes a new version. Owner, risk, exception and other links
             stay on the old version until a tenant admin carries them forward.

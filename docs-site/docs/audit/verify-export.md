@@ -54,15 +54,49 @@ binary against a public key the operator publishes.
 ### What you need
 
 - The `cosign` binary. security-atlas is tested with cosign v3.1.7, so use
-  that version. `brew install cosign` installs the latest one instead: download
-  the `cosign-<os>-<arch>` file for your machine and `cosign_checksums.txt`
-  from the [v3.1.7 release](https://github.com/sigstore/cosign/releases/tag/v3.1.7),
-  check the file's SHA-256 against its line there, then save it as `cosign` on
-  your `PATH` and make it executable. `cosign version` shows which one runs.
+  that version. `brew install cosign` installs the latest one instead, so
+  [download it from the release](#download-cosign).
 - The operator's **public key file** — ask the operator to publish it
   with `cosign public-key`, giving you a file such as `atlas-oscal.pub`.
   This is the key you trust; see [Trusting the key](#trusting-the-key)
   below. Do **not** trust a key that arrives only inside the bundle.
+
+### Download cosign
+
+The files are on the
+[v3.1.7 release](https://github.com/sigstore/cosign/releases/tag/v3.1.7):
+`cosign-darwin-arm64` for macOS on Apple silicon, `cosign-linux-amd64` for
+Linux on x86-64. For another machine, take its file from that page. On Linux,
+make the first line `file=cosign-linux-amd64`:
+
+```bash
+file=cosign-darwin-arm64
+base=https://github.com/sigstore/cosign/releases/download/v3.1.7
+curl -LO "$base/$file"
+curl -LO "$base/cosign_checksums.txt"
+grep " $file\$" cosign_checksums.txt | shasum -a 256 -c -
+```
+
+Go on only if the last command prints the file name followed by `OK`. A
+minimal Linux may lack `shasum`; there, end that line with `sha256sum -c -`
+instead. The checksum file comes from the same release as `cosign`, so this
+catches a damaged download, not a replaced release. If you already have a
+`cosign` you trust, the release also has `cosign_checksums.txt.sigstore.json`,
+a signature of the checksum file.
+
+Then put the file in a directory you own, as `cosign`, ahead of the rest of
+your `PATH`:
+
+```bash
+mkdir -p "$HOME/.local/bin"
+install -m 0755 "$file" "$HOME/.local/bin/cosign"
+export PATH="$HOME/.local/bin:$PATH"
+cosign version
+```
+
+`cosign version` must show v3.1.7. If it does not, another `cosign` comes first,
+such as one from Homebrew. The `export` lasts for this shell only, so run the
+check in it.
 
 ### Get the script
 
@@ -129,7 +163,7 @@ refuses a manifest that does not list exactly those four documents.
 A signature does not record which hash it was made with, so the script asks
 `cosign` up to three times: with SHA-256, SHA-384 and SHA-512. One `OK` is
 enough. Older cosign releases let the key service choose the hash (Vault:
-SHA-256; AWS and Azure: the key's own); cosign v3.1.7 chooses it from the key,
+SHA-256; AWS, Azure and GCP: the key's own); cosign v3.1.7 chooses it from the key,
 for example SHA-384 for a P-384 key. `cosign` prints
 deprecation warnings for some of the script's options; they do not change the
 result.
@@ -196,16 +230,17 @@ covered at all.
     bundle; the bundle does not record it. Then do one of these:
 
     - Use the `.pub` file the operator published **for that version**.
-    - Name the version when you run the script, keeping the last colon. For
-      version 2:
+    - Name the version when you run the check, keeping the last colon. For
+      version 2, with the script or with
+      [`atlas oscal verify`](#3-verify-with-atlas-oscal-verify-any-mode):
 
         ```bash
         VAULT_KEY_PREFIX=vault:v2: bash verify-export.sh ./bundle-directory hashivault://<transit-key>
+        VAULT_KEY_PREFIX=vault:v2: atlas oscal verify ./bundle-directory
         ```
 
-    `VAULT_KEY_PREFIX` does not work with
-    [`atlas oscal verify`](#3-verify-with-atlas-oscal-verify-any-mode), which
-    does not pass it to `cosign`. Use the script.
+    An older `atlas` does not pass `VAULT_KEY_PREFIX` to `cosign`. If it still
+    fails with the right version named, use the script.
 
     **Azure Key Vault, after a key rotation.** An `azurekms://` reference with
     no version checks against the latest key version, so an older bundle gets
@@ -225,7 +260,8 @@ covered at all.
     STOP. There are two ways to verify such a period:
 
     - Ask the operator to export it again, with cosign v3.1.7 on their host
-      and an RSA-2048 key. The new signature verifies against the `.pub` file.
+      and an EC P-256 or RSA-2048 key. The new signature verifies against the
+      `.pub` file of the key that made it.
     - Keep the old bundle and run the script with cosign v3.0.6
       ([release](https://github.com/sigstore/cosign/releases/tag/v3.0.6)) and
       the `azurekms://` reference, not a `.pub` file. This needs the Key Vault

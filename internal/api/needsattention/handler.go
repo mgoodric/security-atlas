@@ -32,11 +32,11 @@ import (
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
-// DueSoonDays is band 6's window, the calendar's and "Coming up"'s.
+// DueSoonDays is the due-soon band's window, the calendar's and "Coming up"'s.
 const DueSoonDays = calendar.DueSoonDays
 
 // InconclusiveDays is how long a control's rolled-up state must have been
-// inconclusive before band 4 lists it (#2915). A shorter run is a
+// inconclusive before the inconclusive band lists it (#2915). A shorter run is a
 // connector between pulls or a freshness window rolling over; a week of
 // inconclusive is a control with no signal. See
 // docs/audit-log/2915-okta-pagination-inconclusive-decisions.md.
@@ -86,7 +86,7 @@ type warnKey struct {
 	source string
 }
 
-// New builds a Handler on the app pool. approvals lists band 2, cal the
+// New builds a Handler on the app pool. approvals lists the approval band, cal the
 // due-based bands.
 func New(pool *pgxpool.Pool, cal *calendar.Store, approvalsH *approvals.Handler) *Handler {
 	return &Handler{
@@ -383,7 +383,7 @@ func (h *Handler) collect(r *http.Request, cred credstore.Credential, tenantID u
 	}
 
 	var items []Item
-	// Band 2, approvals.
+	// The approval band.
 	pending, err := h.approvals.Pending(r, cred, tenantID)
 	if err != nil {
 		return nil, err
@@ -393,7 +393,7 @@ func (h *Handler) collect(r *http.Request, cred credstore.Credential, tenantID u
 		items = append(items, approvalItem(p, caller))
 	}
 
-	// Bands 3 and 4, from the calendar.
+	// Overdue and due soon, from the calendar.
 	if filter := typesCSV(visible); filter != "" {
 		end := duedate.UTCDay(now).AddDate(0, 0, DueSoonDays+1)
 		rows, err := h.calendar.ListEvents(ctx, time.Unix(0, 0).UTC(), end, now, filter, math.MaxInt32)
@@ -404,7 +404,7 @@ func (h *Handler) collect(r *http.Request, cred credstore.Credential, tenantID u
 		items = append(items, DueItems(rows, now)...)
 	}
 
-	// Bands 3 and 4, the caller's own policy acknowledgements: the Policies
+	// Overdue and due soon, the caller's own policy acknowledgements: the Policies
 	// module and its acknowledgements feature both on (#2175).
 	if visible["policy"] {
 		on, err := h.views.SwitchedOnStrict(ctx, tenantID, "policy_acknowledgments")
@@ -443,7 +443,7 @@ func (h *Handler) collect(r *http.Request, cred credstore.Credential, tenantID u
 			if err != nil {
 				return err
 			}
-			h.warnLarge(ctx, tenantID, "controls", []string{BandFailing, BandInconclusive, BandOwnershipGap}, n)
+			h.warnLarge(ctx, tenantID, "controls", []string{BandFailing, BandEvaluationFailed, BandInconclusive, BandOwnershipGap}, n)
 			items = append(withoutReviewRows(items, pending), ctl...)
 		}
 		if visible["risk"] {
@@ -532,7 +532,7 @@ func (h *Handler) inTx(ctx context.Context, tenantID uuid.UUID, fn func(pgx.Tx) 
 	return tx.Commit(ctx)
 }
 
-// approvalItem is one approvals row as a band-2 item, linked where
+// approvalItem is one approvals row as an approval-band item, linked where
 // GET /v1/approvals' page links it. The caller is the one who must act.
 func approvalItem(p approvals.Item, caller string) Item {
 	it := Item{
@@ -576,7 +576,7 @@ var dueActions = map[string]string{
 	"action_plan": "Update plan",
 }
 
-// DueItems turns calendar rows into band-3 and band-4 items. A row is
+// DueItems turns calendar rows into overdue and due-soon items. A row is
 // overdue exactly when the calendar marks it overdue; it is due soon when
 // the calendar marks it due soon and it falls within DueSoonDays (a policy
 // review's own due-soon window is longer). An exception's calendar status
@@ -614,8 +614,9 @@ func DueItems(rows []dbx.ListCalendarEventsRow, now time.Time) []Item {
 
 // controlItems reads the in-scope controls through the controls list's
 // own query (active, not superseded, worst state per control) and returns
-// the failing ones (band 1), the long-inconclusive ones (band 4) and the
-// unowned ones (band 7), with the number of rows read.
+// the failing ones, the ones whose evaluation is failing, the
+// long-inconclusive or never-evidenced ones and the unowned ones, with the
+// number of rows read.
 func controlItems(ctx context.Context, tx pgx.Tx, q *dbx.Queries, tid pgtype.UUID, now time.Time) ([]Item, map[uuid.UUID]OwnedUnevidenced, int, error) {
 	rows, err := q.ListActiveControlsWithState(ctx, dbx.ListActiveControlsWithStateParams{
 		TenantID: tid, SortKey: "default", RowLimit: math.MaxInt32,
@@ -777,8 +778,11 @@ func EarliestInconclusive(rows []dbx.ListInconclusiveStreaksRow) map[uuid.UUID]t
 	return out
 }
 
-// ControlItems maps the controls list's rows to band-1, band-4 and band-7
-// items. created holds the unowned controls' creation times; inconclusive
+// ControlItems maps the controls list's rows to failing, evaluation_failed,
+// inconclusive and ownership_gap items. A control whose latest evaluation
+// failed or timed out is listed at once, from the first failure (#3263), and
+// not also for a long inconclusive state. An owned control that never had
+// evidence keeps its own item: that is separate work. created holds the unowned controls' creation times; inconclusive
 // holds when each inconclusive control's run began, and one that began at
 // least InconclusiveDays before now is listed. pending holds the owned
 // controls that never had evidence: each is listed at once, as its owner's
@@ -809,6 +813,13 @@ func ControlItems(rows []dbx.ListActiveControlsWithStateRow, created, inconclusi
 				Since: timePtr(c.StateEvaluatedAt), Owner: owner,
 			})
 		}
+		if c.FailureReason != nil {
+			out = append(out, Item{
+				Band: BandEvaluationFailed, Type: "control", ID: id, Title: title,
+				Link: links["control"] + id, Action: "Fix evaluation",
+				Since: timePtr(c.FailureSince), Owner: owner,
+			})
+		}
 		if p, ok := pending[c.ID.Bytes]; ok && neverHadEvidence(c) {
 			action, link := attestation.Need(id, p.ImplementationType)
 			// A run already past the wait keeps its own start.
@@ -820,7 +831,7 @@ func ControlItems(rows []dbx.ListActiveControlsWithStateRow, created, inconclusi
 				Band: BandInconclusive, Type: "control", ID: id, Title: title,
 				Link: link, Action: action, Since: &since, Owner: owner,
 			})
-		} else if c.StateResult != nil && *c.StateResult == dbx.EvidenceResultInconclusive {
+		} else if c.FailureReason == nil && c.StateResult != nil && *c.StateResult == dbx.EvidenceResultInconclusive {
 			if t, ok := inconclusive[c.ID.Bytes]; ok && !t.After(cutoff) {
 				out = append(out, Item{
 					Band: BandInconclusive, Type: "control", ID: id, Title: title,
@@ -844,7 +855,7 @@ func ControlItems(rows []dbx.ListActiveControlsWithStateRow, created, inconclusi
 }
 
 // MissingSourceItems lists the published synced policies whose source
-// page a sync run found absent as band-3 items (#2853), owned by the
+// page a sync run found absent as source-missing items (#2853), owned by the
 // policy's owner role and dated from when the page was first found
 // missing.
 func MissingSourceItems(rows []dbx.ListMissingSyncedPoliciesRow) []Item {
@@ -865,7 +876,7 @@ func MissingSourceItems(rows []dbx.ListMissingSyncedPoliciesRow) []Item {
 }
 
 // UnreadableSourceItems lists the published synced policies whose source
-// page the latest sync run carried as unreadable as band-4 items (#3000),
+// page the latest sync run carried as unreadable as source-unreadable items (#3000),
 // owned by the policy's owner role and dated from when a run first
 // carried the page unreadable.
 func UnreadableSourceItems(rows []dbx.ListUnreadableSyncedPoliciesRow) []Item {
@@ -885,7 +896,7 @@ func UnreadableSourceItems(rows []dbx.ListUnreadableSyncedPoliciesRow) []Item {
 	return out
 }
 
-// UnownedRisks lists the open risks with no owner user as band-5 items.
+// UnownedRisks lists the open risks with no owner user as ownership-gap items.
 func UnownedRisks(rows []dbx.Risk) []Item {
 	var out []Item
 	for _, r := range rows {

@@ -8,6 +8,7 @@
 // Constitutional commitment: this module knows nothing about React,
 // useSearchParams, or the BFF. It is data-in, data-out.
 
+import type { EvaluationFailure } from "@/lib/api/control-detail";
 import type { Anchor } from "@/lib/api/anchors";
 
 /**
@@ -139,6 +140,8 @@ export type AnchorRow = {
   controlId: string | null;
   anchor: Anchor;
   state: AnchorRowState | null;
+  /** #3263: the latest evaluation failed or timed out; state is the last good one. */
+  evaluationFailure?: EvaluationFailure;
   frameworks: string[];
   /**
    * Issue #1736 — the control's anchor fit and its note. Set on "My

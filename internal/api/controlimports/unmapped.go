@@ -2,7 +2,9 @@
 //
 //	GET  /v1/controls/unmapped
 //	GET  /v1/controls/{id}/anchor-suggestions
-//	POST /v1/controls/{id}/anchor  {"scf_id", "scf_release"}
+//	POST /v1/controls/{id}/anchor  {"scf_id", "scf_release", "anchor_fit",
+//	                               "anchor_fit_note"} (the note only, and
+//	                               always, with a partial fit)
 //	POST /v1/controls/{id}/no-fit  {"note"}
 //
 // Authz: resource "controls". The reads admit every role that reads
@@ -191,6 +193,8 @@ func writeSettleError(w http.ResponseWriter, r *http.Request, err error) {
 		httpresp.WriteError(w, http.StatusConflict, msg)
 	case errors.Is(err, control.ErrAnchorChoiceRequired),
 		errors.Is(err, control.ErrFitRequired),
+		errors.Is(err, control.ErrPartialNoteRequired),
+		errors.Is(err, control.ErrFitNoteWithExact),
 		errors.Is(err, control.ErrFitNoteRequired),
 		errors.As(err, &malformed),
 		errors.Is(err, control.ErrFitNoteTooLong),

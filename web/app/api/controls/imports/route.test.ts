@@ -85,7 +85,7 @@ describe("control import BFF routes", () => {
     for (const res of [
       await getBatch(req, dotID),
       await listRows(req, dotID),
-      await approveClear(req, dotID),
+      await approveClear(jsonReq("{}"), dotID),
       await exportBatch(req, dotID),
       await approve(jsonReq("{}"), {
         params: Promise.resolve({ id: B, row: ".." }),
@@ -194,7 +194,7 @@ describe("control import BFF routes", () => {
     const spy = upstream(409, { error: "already decided" });
     const res = await approve(
       jsonReq(
-        '{"candidate_rank":2,"implementation_type":"automated","applicability_expr":{"op":"true"},"approver":"someone-else"}',
+        '{"candidate_rank":2,"anchor_fit":"partial","anchor_fit_note":"no MFA","implementation_type":"automated","applicability_expr":{"op":"true"},"approver":"someone-else"}',
       ),
       batchRow(),
     );
@@ -204,6 +204,8 @@ describe("control import BFF routes", () => {
     expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual({
       candidate_rank: 2,
+      anchor_fit: "partial",
+      anchor_fit_note: "no MFA",
       implementation_type: "automated",
       applicability_expr: { op: "true" },
     });
@@ -233,14 +235,18 @@ describe("control import BFF routes", () => {
     expect(JSON.parse(String(init.body))).toEqual({ reason: "not ours" });
   });
 
-  test("approve-clear posts without a body", async () => {
+  test("approve-clear forwards only the answers", async () => {
     const spy = upstream(409, { error: "approve-clear already running" });
-    const res = await approveClear(new Request("http://t/"), batch());
+    const answers = [{ row_id: R, scf_id: "IAC-06", anchor_fit: "exact" }];
+    const res = await approveClear(
+      jsonReq(JSON.stringify({ answers, approver: "someone-else" })),
+      batch(),
+    );
     expect(res.status).toBe(409);
     const { url, init } = call(spy);
     expect(url).toBe(`${UP}/approve-clear`);
     expect(init.method).toBe("POST");
-    expect(init.body).toBeUndefined();
+    expect(JSON.parse(String(init.body))).toEqual({ answers });
   });
 
   test("export streams the archive with the platform's filename", async () => {

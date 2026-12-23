@@ -2,35 +2,38 @@
 // ranked list of what needs someone's attention, for the dashboard's
 // front door (#2072).
 //
-// Items come in eight bands, in this order:
+// Items come in nine bands, in this order:
 //
 //  1. failing: in-scope controls whose rolled-up state is fail;
-//  2. approval: records waiting for the caller's approval, read through
+//  2. evaluation_failed: in-scope controls whose latest evaluation failed
+//     or timed out (#3263), so the state shown is the last good one. Since
+//     is the first failure since the last success;
+//  3. approval: records waiting for the caller's approval, read through
 //     the approvals handler (#2119), so the band lists exactly what
 //     GET /v1/approvals lists;
-//  3. source_missing: published synced policies whose page a policy sync
+//  4. source_missing: published synced policies whose page a policy sync
 //     run found absent, because it lost its label or was deleted (#2853).
 //     The policy stays in force; the item says the source has gone;
-//  4. source_unreadable: published synced policies whose page the latest
+//  5. source_unreadable: published synced policies whose page the latest
 //     policy sync run carried as unreadable, because the connector could
 //     not read its body (#3000). The page is still in its source and the
 //     policy unchanged; the item says the page needs fixing at source.
 //     Since is when a run first carried it so;
-//  5. inconclusive: in-scope controls whose rolled-up state has been
+//  6. inconclusive: in-scope controls whose rolled-up state has been
 //     inconclusive for at least InconclusiveDays (#2915), so a control
 //     with no evidence it can read is not left silent. Since is when the
 //     run began. An owned control that has never had evidence is listed
 //     here at once, without the wait, dated from the assignment (#3231);
-//  6. overdue: policy, risk and vendor reviews, action plans and periodic
+//  7. overdue: policy, risk and vendor reviews, action plans and periodic
 //     control reviews the compliance calendar marks overdue;
-//  7. due_soon: the same calendar items, plus expiring exceptions, due
+//  8. due_soon: the same calendar items, plus expiring exceptions, due
 //     within DueSoonDays, and the caller's own policy acknowledgements
 //     (TypePolicyAck, #2587): a lapsed one is overdue, one never made is
 //     due soon until policy.AckGraceDays after the policy took effect and
 //     overdue after (#2736). They come from the ack store, not the
 //     calendar, whose ack lapse events are one per policy and day for
 //     many people;
-//  8. ownership_gap: in-scope controls with no assigned owner and open
+//  9. ownership_gap: in-scope controls with no assigned owner and open
 //     risks with no owner, listed for `for=all` only.
 //
 // Within a band the oldest item comes first (earliest due date, else
@@ -47,9 +50,10 @@ import (
 	"time"
 )
 
-// The eight bands, in rank order.
+// The nine bands, in rank order.
 const (
 	BandFailing          = "failing"
+	BandEvaluationFailed = "evaluation_failed"
 	BandApproval         = "approval"
 	BandSourceMissing    = "source_missing"
 	BandSourceUnreadable = "source_unreadable"
@@ -60,11 +64,11 @@ const (
 )
 
 // Bands lists the bands in rank order.
-var Bands = []string{BandFailing, BandApproval, BandSourceMissing, BandSourceUnreadable, BandInconclusive, BandOverdue, BandDueSoon, BandOwnershipGap}
+var Bands = []string{BandFailing, BandEvaluationFailed, BandApproval, BandSourceMissing, BandSourceUnreadable, BandInconclusive, BandOverdue, BandDueSoon, BandOwnershipGap}
 
 var bandRank = map[string]int{
-	BandFailing: 1, BandApproval: 2, BandSourceMissing: 3, BandSourceUnreadable: 4,
-	BandInconclusive: 5, BandOverdue: 6, BandDueSoon: 7, BandOwnershipGap: 8,
+	BandFailing: 1, BandEvaluationFailed: 2, BandApproval: 3, BandSourceMissing: 4,
+	BandSourceUnreadable: 5, BandInconclusive: 6, BandOverdue: 7, BandDueSoon: 8, BandOwnershipGap: 9,
 }
 
 // The two views.

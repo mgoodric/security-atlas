@@ -54,8 +54,15 @@ type controlEvaluator interface {
 type Handler struct {
 	evaluator controlEvaluator
 	explainer controlExplainer
+	// failures reads whether the latest live evaluation failed (#3263).
+	failures failureReader
 	// explaining caps concurrent ?include=explanation reads per principal.
 	explaining inFlight
+}
+
+// failureReader is the read seam of evaluation_failure (#3263).
+type failureReader interface {
+	EvaluationFailure(ctx context.Context, controlID uuid.UUID) (*eval.Failure, error)
 }
 
 // controlExplainer is the read seam of ?include=explanation (#3227).
@@ -65,7 +72,9 @@ type controlExplainer interface {
 
 // New constructs a Handler. The slice-412 read seam (evaluator) is wired to
 // the engine — the public signature is unchanged (P0-409-2).
-func New(engine *eval.Engine) *Handler { return &Handler{evaluator: engine, explainer: engine} }
+func New(engine *eval.Engine) *Handler {
+	return &Handler{evaluator: engine, explainer: engine, failures: engine}
+}
 
 // newHandlerWithEvaluator constructs a Handler whose State/Effectiveness paths
 // read through an arbitrary read seam. It exists ONLY for the slice-412
@@ -127,6 +136,10 @@ func stateWireFrom(s eval.State) stateWire {
 //     does: the queries, what is missing and, for a caller who may read a
 //     control's evidence, the records used.
 //
+// evaluation_failure ({reason, message, failed_at, failing_since}) is present
+// while the control's latest live evaluation failed or timed out (#3263);
+// states then still hold the last good ones.
+//
 // The AC-1 contract: the response carries {result, evidence_count_in_window,
 // freshness_status, last_observed_at} per scope cell.
 func (h *Handler) State(w http.ResponseWriter, r *http.Request) {
@@ -166,6 +179,19 @@ func (h *Handler) State(w http.ResponseWriter, r *http.Request) {
 		"control_id": controlID.String(),
 		"states":     out,
 		"count":      len(out),
+	}
+	// #3263: the failure sits beside states, not in them: a control whose
+	// every evaluation failed has no state. It is about now, so an as-of
+	// read omits it.
+	if h.failures != nil && asOf.Equal(eval.FarFuture) {
+		failure, err := h.failures.EvaluationFailure(ctx, controlID)
+		if err != nil {
+			writeStateErr(w, r, err)
+			return
+		}
+		if failure != nil {
+			body["evaluation_failure"] = failure
+		}
 	}
 	if r.URL.Query().Get("include") == "explanation" && h.explainer != nil {
 		var evaluatedAt time.Time

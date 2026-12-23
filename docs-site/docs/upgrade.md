@@ -97,6 +97,19 @@ a checkpoint.
 
 ---
 
+**Restore checks need `CREATEDB`.** An install created before this was added
+has an `atlas_migrate` role without it, and its restore checks fail. Grant it
+once, as a superuser or an admin role with `CREATEDB` that may alter it. A
+recent backup taken by a build of `main` from before this change is in the old
+format: a check of it fails with `restore+smoke` until the next backup replaces
+it.
+
+```sh
+$COMPOSE exec postgres psql -U postgres -c 'ALTER ROLE atlas_migrate CREATEDB;'
+```
+
+---
+
 ## 3. Apply the new release
 
 **Migrations run automatically, fail-closed, on every bring-up (slice
@@ -323,6 +336,20 @@ history, and re-importing your file restores it.
 
 If `/health` reports `db` not-ok, or the version is wrong, or a verify
 fails, treat the upgrade as failed and roll back.
+
+### Rego modules that use `graph.reachable_paths`
+
+That built-in is no longer available to Rego evidence queries. A control whose
+module uses it can no longer be evaluated: it keeps its last state and is
+listed under **Evaluation failed** in needs-attention. The server log line that
+shows it contains `undefined function graph.reachable_paths`. Rewrite the
+module without it and upload the new bundle version.
+
+### Drift after upgrading to failed-evaluation marking
+
+Drift snapshots no longer count a control as passing once its evidence has
+expired. The first snapshot after the upgrade can therefore show such controls
+as flipped out. Earlier snapshots are not changed.
 
 ---
 

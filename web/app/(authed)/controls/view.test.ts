@@ -78,6 +78,21 @@ describe("rowsFromControls", () => {
     expect(row.anchor.family).toBe("Identity & Access Management");
     expect(row.frameworks).toEqual(["SOC2"]);
   });
+  test("carries a failing evaluation beside the last good state (#3263)", () => {
+    const failure = {
+      reason: "timeout",
+      message: "The evaluation ran past its time limit.",
+      failed_at: "2026-12-23T10:00:00Z",
+      failing_since: "2026-12-23T09:00:00Z",
+    };
+    const [failing, ok] = rowsFromControls([
+      control({ evaluation_failure: failure }),
+      control(),
+    ]);
+    expect(failing.evaluationFailure).toEqual(failure);
+    expect(ok.evaluationFailure).toBeUndefined();
+  });
+
   test("carries the assigned owner, or null when unassigned (#2128)", () => {
     const owner = "u0000000-0000-4000-8000-000000000001";
     const [assigned, unassigned] = rowsFromControls([

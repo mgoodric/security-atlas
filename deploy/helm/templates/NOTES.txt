@@ -80,7 +80,8 @@ The in-process database backup is OFF: back up Postgres yourself (see the backup
 and restore guide).
 {{- else -}}
 The in-process database backup is ON, because of what atlas.extraEnv sets. Give
-it a mounted volume or the s3 target (see the backup and restore guide).
+it a volume (atlas.backup.existingClaim) or the s3 target. The restore check
+needs CREATEDB on the atlas_migrate role (deploy/helm/README.md "Backups").
 {{- end }}
 {{- if not $backup.version }}
 

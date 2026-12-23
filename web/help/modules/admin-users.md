@@ -31,6 +31,11 @@ security-atlas who someone is; this page decides what they may do.
   left without one. Revoking roles doesn't revoke API keys the person
   issued; the dialog lists them so you can revoke them on the API keys
   page.
+- **Also remove their membership**, a checkbox in the **Revoke roles**
+  dialog, disables their account in the tenant as well. If that account
+  holds a super admin grant, removing the membership ends the grant, even
+  when a tenant admin does it. Adding the person again does not bring it
+  back. The membership of the last active super admin can't be removed.
 
 ## Who can do this
 

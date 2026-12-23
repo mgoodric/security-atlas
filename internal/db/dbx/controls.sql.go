@@ -112,7 +112,7 @@ latest_eval AS (
     CROSS JOIN LATERAL (
         SELECT
         ce.result,
-        ce.freshness_status,
+        control_current_freshness(ce.freshness_status, ce.freshness_class, ce.last_observed_at)::text AS freshness_status,
         ce.last_observed_at,
         ce.evaluated_at
         FROM control_evaluations ce
@@ -130,7 +130,7 @@ latest_eval AS (
     CROSS JOIN LATERAL (
         SELECT
         ce.result,
-        ce.freshness_status,
+        control_current_freshness(ce.freshness_status, ce.freshness_class, ce.last_observed_at)::text AS freshness_status,
         ce.last_observed_at,
         ce.evaluated_at
         FROM control_evaluations ce
@@ -1207,7 +1207,7 @@ latest_eval AS (
     CROSS JOIN LATERAL (
         SELECT
         ce.result,
-        ce.freshness_status,
+        control_current_freshness(ce.freshness_status, ce.freshness_class, ce.last_observed_at)::text AS freshness_status,
         ce.last_observed_at,
         ce.evaluated_at
         FROM control_evaluations ce
@@ -1225,7 +1225,7 @@ latest_eval AS (
     CROSS JOIN LATERAL (
         SELECT
         ce.result,
-        ce.freshness_status,
+        control_current_freshness(ce.freshness_status, ce.freshness_class, ce.last_observed_at)::text AS freshness_status,
         ce.last_observed_at,
         ce.evaluated_at
         FROM control_evaluations ce
@@ -1319,7 +1319,11 @@ SELECT
     -- pending proposal names; a proposal on a superseded row is stale.
     EXISTS (SELECT 1 FROM scf_remap_proposals rp
             WHERE rp.tenant_id = c.tenant_id AND rp.control_id = c.id
-              AND rp.status IN ('open', 'rejected')) AS legacy_anchor
+              AND rp.status IN ('open', 'rejected')) AS legacy_anchor,
+    -- #3263: set while the latest live evaluation failed.
+    ef.reason                         AS failure_reason,
+    ef.failed_at                      AS failure_at,
+    ef.first_failed_at                AS failure_since
 FROM controls c
 LEFT JOIN worst_per_control wpc ON wpc.control_id = c.id
 LEFT JOIN anchor_frameworks af  ON af.anchor_id = c.scf_anchor_id
@@ -1327,6 +1331,8 @@ LEFT JOIN control_owner_assignments coa
        ON coa.tenant_id = c.tenant_id AND coa.control_id = c.id
 LEFT JOIN users ou
        ON ou.tenant_id = c.tenant_id AND ou.id = coa.owner_user_id
+LEFT JOIN control_evaluation_failures ef
+       ON ef.tenant_id = c.tenant_id AND ef.control_id = c.id
 WHERE c.tenant_id = $1 AND c.superseded_by IS NULL
   AND ($2::text IS NULL OR c.anchor_fit = $2::text)
   AND ($3::uuid IS NULL OR coa.owner_user_id = $3::uuid)
@@ -1411,6 +1417,9 @@ type ListActiveControlsWithStateRow struct {
 	OwnerDisplayName     *string               `json:"owner_display_name"`
 	OwnerEmail           *string               `json:"owner_email"`
 	LegacyAnchor         bool                  `json:"legacy_anchor"`
+	FailureReason        *string               `json:"failure_reason"`
+	FailureAt            pgtype.Timestamptz    `json:"failure_at"`
+	FailureSince         pgtype.Timestamptz    `json:"failure_since"`
 }
 
 // NOTE: SCF anchor lookups reuse GetSCFAnchorByID and GetSCFAnchorBySCFID
@@ -1498,6 +1507,9 @@ func (q *Queries) ListActiveControlsWithState(ctx context.Context, arg ListActiv
 			&i.OwnerDisplayName,
 			&i.OwnerEmail,
 			&i.LegacyAnchor,
+			&i.FailureReason,
+			&i.FailureAt,
+			&i.FailureSince,
 		); err != nil {
 			return nil, err
 		}

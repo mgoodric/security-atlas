@@ -78,10 +78,10 @@ cannot read its own backups, which could not restore them either.
 
 A marker written after a refused read is read back, and what is stored there is
 the identifier. That covers a write whose answer was lost and whose retry gets
-`PreconditionFailed` from the first one. It also means an identity without
-`s3:GetObject` fails, with a failed run and an alert, where it would otherwise
-write a new marker each run on such a store and skip the restore check without a
-word.
+`PreconditionFailed` from the first one. On a store that ignores the condition,
+an identity without `s3:GetObject` still overwrites the marker on each run. The
+read-back changes only that the run then fails and alerts, where it would
+otherwise skip the restore check without a word (corrected in #3362).
 
 ## Left alone
 

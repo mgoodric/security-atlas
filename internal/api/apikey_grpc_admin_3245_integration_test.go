@@ -265,6 +265,15 @@ func TestGRPCAdmin3245_RotateRefusesAnotherUsersKey(t *testing.T) {
 	e.untouched(t, id)
 	e.requirePush(t, codes.OK, "owned key after refused rotate", token)
 
+	// Nor may another user, though an admin (#3336).
+	_, otherAdmin := e.ownedKey(t, e.seedUser(t), apikeystore.IssueInput{IsAdmin: true})
+	other, closeOther := e.h.adminClient(t)
+	defer closeOther()
+	if _, err := other.Rotate(bearerCtx(otherAdmin), &adminv1.RotateRequest{Id: id}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("another user's Rotate of the key = %v; want PermissionDenied", err)
+	}
+	e.untouched(t, id)
+
 	// The owner's own admin key may rotate it.
 	_, ownerAdmin := e.ownedKey(t, user, apikeystore.IssueInput{IsAdmin: true})
 	stub, done := e.h.adminClient(t)
@@ -293,8 +302,9 @@ func TestGRPCAdmin3245_RotateRefusesCalendarToken(t *testing.T) {
 			t.Fatalf("issue: %v", err)
 		}
 		_, err = e.rotate(t, c.ID)
-		if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "calendar") {
-			t.Fatalf("Rotate of kinds %v = %v; want FailedPrecondition naming the calendar", kinds, err)
+		const want = "a calendar feed token cannot be rotated; revoke it and subscribe to the calendar again"
+		if status.Code(err) != codes.FailedPrecondition || status.Convert(err).Message() != want {
+			t.Fatalf("Rotate of kinds %v = %v; want FailedPrecondition %q", kinds, err, want)
 		}
 		e.untouched(t, c.ID)
 		if err := e.revoke(t, c.ID); err != nil {

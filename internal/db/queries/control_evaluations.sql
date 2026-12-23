@@ -14,7 +14,7 @@
 -- expression that would trip pgx type inference (SQLSTATE 42P08).
 
 -- name: InsertControlEvaluation :one
--- Append one evaluation row. The ONLY write this slice performs. Note the
+-- Append one evaluation row. The only write of results. Note the
 -- absence of any INSERT into evidence_records — the engine has no
 -- evidence-write surface (constitutional invariant #2).
 INSERT INTO control_evaluations (
@@ -200,3 +200,32 @@ CROSS JOIN LATERAL (
     ORDER BY ce.scope_cell_id DESC, ce.evaluated_at
     LIMIT 1
 ) s;
+
+-- name: RecordControlEvaluationFailure :exec
+-- #3263: the control's latest live evaluation failed. first_failed_at keeps
+-- the start of the run of failures; a success deletes the row. Nothing is
+-- written when a live evaluation is newer than the failed run's start
+-- (database clock less the run's duration): a slow failure does not overwrite
+-- a success that landed meanwhile.
+INSERT INTO control_evaluation_failures AS f (
+    tenant_id, control_id, reason, trigger, failed_at, first_failed_at
+) SELECT
+    sqlc.arg(tenant_id), sqlc.arg(control_id), sqlc.arg(reason), sqlc.arg(trigger),
+    clock_timestamp(), clock_timestamp()
+WHERE NOT EXISTS (
+    SELECT 1 FROM control_evaluations ce
+    WHERE ce.tenant_id = sqlc.arg(tenant_id)
+      AND ce.control_id = sqlc.arg(control_id)
+      AND ce.evaluated_as_of IS NULL
+      AND ce.evaluated_at >= clock_timestamp() - sqlc.arg(run_seconds)::double precision * INTERVAL '1 second'
+)
+ON CONFLICT (tenant_id, control_id) DO UPDATE
+SET reason = EXCLUDED.reason, trigger = EXCLUDED.trigger, failed_at = EXCLUDED.failed_at;
+
+-- name: ClearControlEvaluationFailure :exec
+DELETE FROM control_evaluation_failures
+WHERE tenant_id = $1 AND control_id = $2;
+
+-- name: GetControlEvaluationFailure :one
+SELECT * FROM control_evaluation_failures
+WHERE tenant_id = $1 AND control_id = $2;
