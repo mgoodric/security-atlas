@@ -1,8 +1,7 @@
 // #3288: what removing and restoring a membership does to a super_admin
 // grant held on that account. Removal ends the grant, so re-adding the
-// account cannot revive it. An account disabled with a grant still on it
-// (removed before this, or disabled by SCIM) is restored only by a
-// super_admin (doAssign).
+// account cannot revive it. Assigning an account that is disabled and still
+// holds a grant takes a super_admin (doAssign).
 package adminusers
 
 import (

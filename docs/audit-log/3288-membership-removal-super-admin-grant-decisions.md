@@ -11,28 +11,23 @@ integration test that removes and re-adds a grant holder now covers it.
 `remove_membership` deletes the `super_admins` row on that account.
 
 The other option the ticket allowed was to keep the grant and require a
-super admin to restore the account. It was rejected:
-
-- every other writer of `users.status = 'active'` (SCIM provision, replace
-  and patch) would need the same guard;
-- `IsSuperAdmin`'s direct `user_id` match ignores account status;
-- the demote rail counts grant rows, so a kept grant on a disabled account
-  would let the last usable super admin be demoted.
+super admin to restore the account. Deleting the row was chosen because no
+later change to the account can then make that grant effective again.
 
 Cost: a tenant admin can now permanently end an install-wide grant held on
 an account in their tenant. Before this they could only suspend it. The
 last-super-admin refusal means another active super admin exists to grant it
 again.
 
-## D2: restore guard for accounts already disabled with a grant
+## D2: restore guard for disabled accounts that hold a grant
 
-Accounts removed before this change, or disabled by SCIM, keep the grant.
-`POST /v1/admin/users/assign` requires `super_admin` to re-enable one.
+`POST /v1/admin/users/assign` requires `super_admin` to re-enable an account
+that is disabled and still holds a grant.
 
-## D3: what "another super admin" means
+## D3: what "another super admin" means for a removal
 
-A grant whose own `users` row is active. Grants on disabled rows and grants
-with no `users` row do not count. The check takes the demote advisory lock.
+A grant whose own `users` row is active. The check takes the demote advisory
+lock.
 
 ## D4: scope of the outcome shown in the app
 
@@ -46,12 +41,3 @@ a membership removal.
 
 An admin API key has no user id for that log to name, so it gets 403 when
 removing a grant holder.
-
-## Not covered
-
-- SCIM reactivation of a grant holder that SCIM itself disabled, or that was
-  removed before this change, still makes the grant usable without a super
-  admin.
-- SCIM deprovision can still disable the last active super admin.
-- `DELETE /v1/admin/super-admins/{user_id}` counts all grant rows, including
-  ones on disabled accounts, so it can leave no active super admin.

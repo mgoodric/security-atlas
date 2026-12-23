@@ -238,8 +238,8 @@ func TestRemoveMembership_GrantHolderByAPIKeyRefused_3288(t *testing.T) {
 	}
 }
 
-// An account disabled with its grant still on it (removed before #3288, or
-// SCIM-disabled) is restored only by a super_admin.
+// Assigning an account that is disabled and still holds a grant takes a
+// super_admin.
 func TestAssign_DisabledGrantHolder_NeedsSuperAdmin_3288(t *testing.T) {
 	skipIfNoAdminPool(t)
 	isolateSuperAdmins(t)
