@@ -67,27 +67,36 @@ The files are on the
 [v3.1.7 release](https://github.com/sigstore/cosign/releases/tag/v3.1.7):
 `cosign-darwin-arm64` for macOS on Apple silicon, `cosign-linux-amd64` for
 Linux on x86-64. For another machine, take its file from that page. On Linux,
-change the first line:
+make the first line `file=cosign-linux-amd64`:
 
 ```bash
-file=cosign-darwin-arm64   # Linux: file=cosign-linux-amd64
+file=cosign-darwin-arm64
 base=https://github.com/sigstore/cosign/releases/download/v3.1.7
 curl -LO "$base/$file"
 curl -LO "$base/cosign_checksums.txt"
 grep " $file\$" cosign_checksums.txt | shasum -a 256 -c -
 ```
 
-Go on only if the last command prints the file name followed by `OK`. Then
-make the file executable and save it as `cosign` in a directory on your `PATH`:
+Go on only if the last command prints the file name followed by `OK`. A
+minimal Linux may lack `shasum`; there, end that line with `sha256sum -c -`
+instead. The checksum file comes from the same release as `cosign`, so this
+catches a damaged download, not a replaced release. If you already have a
+`cosign` you trust, the release also has `cosign_checksums.txt.sigstore.json`,
+a signature of the checksum file.
+
+Then put the file in a directory you own, as `cosign`, ahead of the rest of
+your `PATH`:
 
 ```bash
-chmod +x "$file"
-sudo mkdir -p /usr/local/bin
-sudo mv "$file" /usr/local/bin/cosign
+mkdir -p "$HOME/.local/bin"
+install -m 0755 "$file" "$HOME/.local/bin/cosign"
+export PATH="$HOME/.local/bin:$PATH"
 cosign version
 ```
 
-`cosign version` shows which one runs.
+`cosign version` must show v3.1.7. If it does not, another `cosign` comes first,
+such as one from Homebrew. The `export` lasts for this shell only, so run the
+check in it.
 
 ### Get the script
 

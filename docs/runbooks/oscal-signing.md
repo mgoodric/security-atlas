@@ -136,7 +136,8 @@ stay verifiable but are not anchored to a long-lived identity.
    This was not tried against either service. On Azure, move to an EC P-256
    key (an RSA-2048 key is safe only once cosign is v3.1.7). Staying on v3.0.6 is only a stopgap there: bundles it signs
    with an Azure RSA key verify only with v3.0.6 and the KMS reference. On
-   GCP, move to an EC P-256 or RSA-2048 key, or stay on v3.0.6. Check any key with
+   GCP, move to an EC P-256 or RSA-2048 (PKCS#1 v1.5) key, or stay on v3.0.6.
+   Check any key with
    `atlas oscal config-check --probe`.
 2. **Create a KMS key** in your cloud and grant the atlas runtime
    identity `sign` + `verify` permission. cosign KMS references:
@@ -145,7 +146,7 @@ stay verifiable but are not anchored to a long-lived identity.
    - Azure: `azurekms://<vault>.vault.azure.net/<key>`, or
      `azurekms://<vault>.vault.azure.net/<key>/<version>` to name a version.
      Leave out the `/keys/` of the key's Key Vault URL: cosign would read
-     `keys` as the key name.
+     `keys` as the key name, or reject the reference.
    - Vault: `hashivault://<transit-key>`. After a key rotation, set
      `VAULT_KEY_PREFIX=vault:v<n>:` to verify a bundle that version `<n>`
      signed; see
