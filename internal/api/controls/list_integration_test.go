@@ -42,24 +42,10 @@ func insertAnchor(t *testing.T, admin *pgxpool.Pool, code, family string) uuid.U
 	t.Helper()
 	ctx := context.Background()
 
-	var frameworkID uuid.UUID
-	err := admin.QueryRow(ctx, `
-		SELECT id FROM frameworks WHERE slug = 'scf' AND tenant_id IS NULL
-	`).Scan(&frameworkID)
-	if err != nil {
-		frameworkID = uuid.New()
-		if _, err := admin.Exec(ctx, `
-			INSERT INTO frameworks (id, tenant_id, slug, name, issuer, description)
-			VALUES ($1, NULL, 'scf', 'Secure Controls Framework', 'SCF Council', '')
-			ON CONFLICT DO NOTHING
-		`, frameworkID); err != nil {
-			t.Fatalf("insert framework: %v", err)
-		}
-		_ = admin.QueryRow(ctx, `SELECT id FROM frameworks WHERE slug='scf' AND tenant_id IS NULL`).Scan(&frameworkID)
-	}
+	frameworkID := dbtest.SCFFrameworkID(t, admin)
 
 	var versionID uuid.UUID
-	err = admin.QueryRow(ctx, `
+	err := admin.QueryRow(ctx, `
 		SELECT id FROM framework_versions
 		WHERE framework_id = $1 AND status = 'current'
 	`, frameworkID).Scan(&versionID)

@@ -186,6 +186,50 @@ atlas-cli catalog import-crosswalk ./scf-olir-strm-nist-800-53-r5-1-1.xlsx \
   --scf-release 2026.2
 ```
 
+## The `scf` slug is reserved
+
+`import-crosswalk` refuses a crosswalk whose framework slug is `scf`
+(YAML `framework_slug`, or `--framework-slug`). That slug belongs to the
+SCF catalog that `catalog import-scf` loads. Before #3333 such an import
+added a second global `scf` framework beside the real one.
+
+The upgrade does not repair an install that already has one, and there is
+no migration. While it is there, a lookup of the current SCF release can
+land on the stray row's version, which holds no anchors. To check, as
+`atlas_migrate`:
+
+```sql
+SELECT f.id, f.name, f.created_at, count(a.id) AS anchors
+FROM frameworks f
+LEFT JOIN framework_versions v ON v.framework_id = f.id
+LEFT JOIN scf_anchors a ON a.framework_version_id = v.id
+WHERE f.slug = 'scf' AND f.tenant_id IS NULL
+GROUP BY f.id;
+```
+
+One row is healthy. With more than one, a row with no anchors, named after
+the imported crosswalk, is the stray. `catalog delete-framework scf`
+refuses, so give the stray its own slug first:
+
+```sql
+UPDATE frameworks f SET slug = 'scf-duplicate'
+WHERE f.slug = 'scf' AND f.tenant_id IS NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM framework_versions v
+    JOIN scf_anchors a ON a.framework_version_id = v.id
+    WHERE v.framework_id = f.id)
+  AND EXISTS (
+    SELECT 1 FROM frameworks r
+    JOIN framework_versions v ON v.framework_id = r.id
+    JOIN scf_anchors a ON a.framework_version_id = v.id
+    WHERE r.slug = 'scf' AND r.tenant_id IS NULL);
+```
+
+Then run `atlas-cli catalog delete-framework scf-duplicate`. It is a dry
+run that lists every row it would remove, including any organisation data
+that hangs off the stray, and prints the command that deletes them. To
+keep that crosswalk, import it again under its own framework slug.
+
 ## SCF release
 
 The SCF reuses control codes between releases, sometimes for a different
