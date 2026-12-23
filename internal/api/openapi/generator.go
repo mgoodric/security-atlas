@@ -686,15 +686,13 @@ const soaExportOperationDetails = `      parameters:
 `
 
 // pdfExportOperationDetails documents the PDF export routes' refusals
-// (#2786): 409 feature_not_enabled when the deployment has no Chrome, and,
-// for the routes behind the shared render limiter, a retryable 503 with
-// Retry-After when the render times out or the queue is full. The policy PDF
-// does not go through the limiter, so it has no 503.
+// (#2786): 409 feature_not_enabled when the deployment has no Chrome, and a
+// retryable 503 with Retry-After when the render times out or the render
+// queue is full (#3257).
 func pdfExportOperationDetails(r RouteSpec) (string, bool) {
 	switch {
-	case r.Method == "GET" && r.Path == "/v1/policies/{id}/pdf":
-		return pdfOKResponse + pdfChromeAbsentResponse + pdfDefaultResponse, true
-	case r.Method == "GET" && r.Path == "/v1/board-briefs/{id}/pdf",
+	case r.Method == "GET" && r.Path == "/v1/policies/{id}/pdf",
+		r.Method == "GET" && r.Path == "/v1/board-briefs/{id}/pdf",
 		r.Method == "GET" && r.Path == "/v1/board-packs/{id}/pdf",
 		r.Method == "POST" && r.Path == "/v1/questionnaires/{id}/export-pdf":
 		return pdfOKResponse + pdfChromeAbsentResponse + pdfRenderBusyResponse + pdfDefaultResponse, true
