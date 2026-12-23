@@ -7,18 +7,15 @@
 // the user_code (pre-filled from `?user_code=` when present) plus
 // Approve/Deny buttons.
 //
-// Approve POSTs to `/oauth/device_authorization/approve`; Deny
-// POSTs to `/oauth/device_authorization/deny`. The Go handlers
-// (internal/api/oauth/device_approve.go) read the OIDC session
-// from the request context, write the approving user's identity
-// snapshot onto the `oauth_device_codes` row, and the CLI's next
-// poll succeeds.
+// Approve and Deny POST to `/api/oauth/device/{approve,deny}`, which
+// forward the session to the platform (#3232). The Go handlers
+// (internal/api/oauth/device_approve.go) write the approving user's
+// identity snapshot onto the `oauth_device_codes` row, and the CLI's
+// next poll succeeds.
 //
-// AUTHENTICATION: requires an authenticated session. The route is
-// NOT in the JWT-bypass list (see internal/api/httpserver.go
-// `jwtBypass` narrowing in slice 191) — unauthenticated visits
-// return 401 from the underlying approve/deny endpoints and the
-// page surfaces that as a sign-in CTA.
+// AUTHENTICATION: web/proxy.ts sends a visitor with no session to
+// /login and back. A stale cookie passes the proxy, so a 401 from
+// Approve/Deny shows a sign-in link that keeps the code.
 //
 // SECURITY NOTES:
 //   - The user_code is short (8 chars, alphabet ABCDEFGHJKLMNPQRSTUVWXYZ23456789);
@@ -34,8 +31,19 @@
 import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
+import {
+  deviceSignInURL,
+  isDecisionRecorded,
+} from "@/lib/auth/device-decision";
+
 interface ApprovalState {
-  status: "idle" | "submitting" | "approved" | "denied" | "error";
+  status:
+    | "idle"
+    | "submitting"
+    | "approved"
+    | "denied"
+    | "signed-out"
+    | "error";
   message: string;
 }
 
@@ -77,17 +85,28 @@ function DeviceApprovalForm() {
     }
     setState({ status: "submitting", message: "" });
     try {
-      const resp = await fetch(`/oauth/device_authorization/${action}`, {
+      const resp = await fetch(`/api/oauth/device/${action}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({ user_code: userCode }),
       });
+      if (resp.status === 401) {
+        setState({ status: "signed-out", message: "Your session has ended." });
+        return;
+      }
       if (!resp.ok) {
         const text = await resp.text();
         setState({
           status: "error",
           message: `Server returned ${resp.status}: ${text.slice(0, 200)}`,
+        });
+        return;
+      }
+      if (!isDecisionRecorded(action, await resp.json().catch(() => null))) {
+        setState({
+          status: "error",
+          message: "The server did not confirm the decision. Try again.",
         });
         return;
       }
@@ -112,6 +131,7 @@ function DeviceApprovalForm() {
     state.status === "submitting" ||
     state.status === "approved" ||
     state.status === "denied";
+  const failed = state.status === "error" || state.status === "signed-out";
 
   return (
     <main
@@ -200,15 +220,24 @@ function DeviceApprovalForm() {
           style={{
             marginTop: "1.5rem",
             padding: "0.75rem",
-            background: state.status === "error" ? "#fef2f2" : "#f0fdf4",
-            border: `1px solid ${
-              state.status === "error" ? "#fecaca" : "#bbf7d0"
-            }`,
+            background: failed ? "#fef2f2" : "#f0fdf4",
+            border: `1px solid ${failed ? "#fecaca" : "#bbf7d0"}`,
             borderRadius: "0.375rem",
-            color: state.status === "error" ? "#991b1b" : "#166534",
+            color: failed ? "#991b1b" : "#166534",
           }}
         >
           {state.message}
+          {state.status === "signed-out" ? (
+            <>
+              {" "}
+              <a
+                href={deviceSignInURL(userCode)}
+                style={{ textDecoration: "underline" }}
+              >
+                Sign in again
+              </a>
+            </>
+          ) : null}
         </p>
       ) : null}
     </main>

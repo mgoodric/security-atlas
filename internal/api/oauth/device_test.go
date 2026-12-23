@@ -468,3 +468,19 @@ func TestDeviceDeny_MissingUserCode(t *testing.T) {
 }
 
 var _ = context.Background
+
+// #3232: approve and deny accept the session cookie, so a form-encoded
+// cross-origin POST must not reach them.
+func TestDeviceApprove_RejectsNonJSONContentType(t *testing.T) {
+	srv := mountApproval(t, &credstore.Credential{UserID: "user:11111111-1111-1111-1111-111111111111"})
+	for _, path := range []string{oauth.PathDeviceApprove, oauth.PathDeviceDeny} {
+		resp, err := http.Post(srv.URL+path, "text/plain", strings.NewReader(`{"user_code":"ABCD-EFGH"}`))
+		if err != nil {
+			t.Fatalf("Post: %v", err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusUnsupportedMediaType {
+			t.Errorf("%s status = %d, want 415", path, resp.StatusCode)
+		}
+	}
+}
