@@ -52,6 +52,7 @@ The same command applies to the other release images:
 ghcr.io/mgoodric/security-atlas-cli:vX.Y.Z
 ghcr.io/mgoodric/security-atlas-web:vX.Y.Z
 ghcr.io/mgoodric/security-atlas-bootstrap:vX.Y.Z
+ghcr.io/mgoodric/security-atlas-oscal-bridge:vX.Y.Z
 ```
 
 Edge images (`:edge` and `:main-<sha7>`) are deliberately unsigned. They

@@ -91,6 +91,11 @@
 #   8d. (bundled mode, security-atlas#3232) `atlas-cli login` prints a link
 #      on the web app, Approve signs the CLI in, Deny is reported, and a
 #      cross-site approval is refused.
+#   8e. (bundled mode, security-atlas#3213) A frozen audit period exports
+#      through the web app's download with no extra setup, and the saved
+#      file's signature verifies (and fails once edited). The OSCAL bridge
+#      publishes no host port, atlas serves with it stopped, and a set
+#      OSCAL_SIGNING_KEY signs with the same key across restarts.
 #   8c. (bundled mode, security-atlas#1928) An artifact uploaded through
 #      POST /v1/artifacts:upload reads back byte-identical from the
 #      bundled MinIO via its presigned URL, served as an attachment.
@@ -920,6 +925,105 @@ if [ "${MODE}" = "bundled" ]; then
         [ "${CODE}" = "404" ] || fail "POST ${p} on web: HTTP ${CODE}, want 404 (not forwarded)"
     done
     rm -f "${LOGIN_OUT}"
+fi
+
+# ---------------------------------------------------------------------
+# security-atlas#3213 — BUNDLED MODE: the stock bundle ships the OSCAL
+# bridge, so a frozen period exports with no extra setup. .env.test sets
+# neither OSCAL_BRIDGE_ADDR nor OSCAL_SIGNING_KEY: the compose file alone
+# must wire the first, and the second starts unset (ephemeral key).
+# ---------------------------------------------------------------------
+if [ "${MODE}" = "bundled" ]; then
+    log "oscal export: create and freeze an audit period"
+    BRIDGE_CID="$("${COMPOSE[@]}" ps -q oscal-bridge)"
+    [ -n "${BRIDGE_CID}" ] || fail "oscal-bridge container is not running"
+    BRIDGE_PORTS="$(docker inspect -f '{{len .HostConfig.PortBindings}}' "${BRIDGE_CID}")"
+    [ "${BRIDGE_PORTS}" = "0" ] || fail "oscal-bridge publishes ${BRIDGE_PORTS} host port(s), want none"
+
+    FV_ID="$(db_count "SELECT fv.id FROM framework_versions fv
+        JOIN frameworks f ON f.id = fv.framework_id WHERE f.slug = 'soc2' LIMIT 1")"
+    PERIOD_RESP="$(mktemp)"
+    CODE="$(curl -sS -o "${PERIOD_RESP}" -w "%{http_code}" -X POST \
+        -H "Authorization: Bearer ${TOKEN}" -H "Content-Type: application/json" \
+        --data "{\"name\":\"bundle e2e\",\"framework_version_id\":\"${FV_ID}\",\"period_start\":\"2026-01-01T00:00:00Z\",\"period_end\":\"2026-12-31T23:59:59Z\"}" \
+        "http://127.0.0.1:${ATLAS_HOSTPORT}/v1/audit-periods")"
+    [ "${CODE}" = "201" ] \
+        || fail "POST /v1/audit-periods: HTTP ${CODE} (want 201); body: $(head -c 400 "${PERIOD_RESP}")"
+    PERIOD_ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["audit_period"]["id"])' "${PERIOD_RESP}")"
+    rm -f "${PERIOD_RESP}"
+    CODE="$(curl -sS -o /dev/null -w "%{http_code}" -X POST -H "Authorization: Bearer ${TOKEN}" \
+        "http://127.0.0.1:${ATLAS_HOSTPORT}/v1/audit-periods/${PERIOD_ID}/freeze")"
+    [ "${CODE}" = "200" ] || fail "freeze audit period: HTTP ${CODE}, want 200"
+
+    OSCAL_DIR="$(mktemp -d)"
+    chmod 755 "${OSCAL_DIR}"   # read by the bootstrap image's non-root user
+    # oscal_download <file> -> HTTP status of the download an operator
+    # clicks on the audit periods page.
+    oscal_download() {
+        curl -sS -o "${OSCAL_DIR}/$1" -w "%{http_code}" -b "atlas_jwt=${TOKEN}" \
+            "${WEB}/api/audits/${PERIOD_ID}/oscal-export"
+    }
+    # oscal_verify <file> runs the shipped verifier on a saved download.
+    oscal_verify() {
+        chmod 644 "${OSCAL_DIR}/$1"
+        "${COMPOSE[@]}" run --rm -T --no-deps -v "${OSCAL_DIR}:/bundle:ro" \
+            --entrypoint atlas-cli atlas-bootstrap oscal verify "/bundle/$1"
+    }
+    public_key() {
+        python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["signature"]["public_key"])' "${OSCAL_DIR}/$1"
+    }
+
+    CODE="$(oscal_download stock.json)"
+    [ "${CODE}" = "200" ] \
+        || fail "oscal export: HTTP ${CODE} (want 200); body: $(head -c 400 "${OSCAL_DIR}/stock.json")"
+    oscal_verify stock.json || fail "the downloaded bundle's signature does not verify"
+    sed 's/"version":"1.0"/"version":"1.1"/' "${OSCAL_DIR}/stock.json" > "${OSCAL_DIR}/edited.json"
+    cmp -s "${OSCAL_DIR}/stock.json" "${OSCAL_DIR}/edited.json" && fail "tamper step changed nothing"
+    if oscal_verify edited.json; then
+        fail "an edited bundle verified"
+    fi
+    log "oscal export: frozen period downloaded and verified; an edited copy is refused"
+
+    log "oscal export: bridge stopped, signing key set, atlas recreated"
+    "${COMPOSE[@]}" stop oscal-bridge
+    echo "OSCAL_SIGNING_KEY=$(openssl rand -hex 32)" >> "${ENV_FILE}"
+    # restart_atlas recreates atlas alone and waits for /health.
+    restart_atlas() {
+        "${COMPOSE[@]}" up -d --no-deps --force-recreate atlas
+        for i in $(seq 1 60); do
+            curl -fsS -o /dev/null "http://127.0.0.1:${ATLAS_HOSTPORT}/health" 2>/dev/null && return 0
+            sleep 2
+        done
+        fail "atlas /health never returned 200 after a recreate"
+    }
+    restart_atlas
+    CODE="$(curl -sS -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${TOKEN}" \
+        "http://127.0.0.1:${ATLAS_HOSTPORT}/v1/controls")"
+    [ "${CODE}" = "200" ] || fail "bridge down: GET /v1/controls: HTTP ${CODE}, want 200"
+    CODE="$(oscal_download down.json)"
+    [ "${CODE}" = "502" ] || fail "bridge down: oscal export: HTTP ${CODE}, want 502"
+    log "oscal export: atlas serves with the bridge down; only the export fails"
+
+    # export_when_ready <file> polls: the bridge and atlas's gRPC
+    # reconnect take a few seconds after a start.
+    export_when_ready() {
+        for i in $(seq 1 60); do
+            [ "$(oscal_download "$1")" = "200" ] && return 0
+            sleep 2
+        done
+        fail "oscal export never returned 200: $(head -c 400 "${OSCAL_DIR}/$1")"
+    }
+    "${COMPOSE[@]}" start oscal-bridge
+    export_when_ready keyed1.json
+    oscal_verify keyed1.json || fail "the bundle signed with OSCAL_SIGNING_KEY does not verify"
+    restart_atlas
+    export_when_ready keyed2.json
+    [ "$(public_key keyed1.json)" = "$(public_key keyed2.json)" ] \
+        || fail "OSCAL_SIGNING_KEY set, but the signing key changed across a restart"
+    [ "$(public_key keyed1.json)" != "$(public_key stock.json)" ] \
+        || fail "OSCAL_SIGNING_KEY did not change the signing key"
+    rm -rf "${OSCAL_DIR}"
+    log "oscal export: the configured key signs across restarts"
 fi
 
 # ---------------------------------------------------------------------

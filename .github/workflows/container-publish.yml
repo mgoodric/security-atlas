@@ -195,6 +195,9 @@ jobs:
           - name: bootstrap
             dockerfile: deploy/docker/bootstrap.Dockerfile
             target: ghcr.io/mgoodric/security-atlas-bootstrap
+          - name: oscal-bridge
+            dockerfile: deploy/docker/oscal-bridge.Dockerfile
+            target: ghcr.io/mgoodric/security-atlas-oscal-bridge
         platform:
           - arch: amd64
             os: linux/amd64
@@ -305,6 +308,8 @@ jobs:
             target: ghcr.io/mgoodric/security-atlas-web
           - name: bootstrap
             target: ghcr.io/mgoodric/security-atlas-bootstrap
+          - name: oscal-bridge
+            target: ghcr.io/mgoodric/security-atlas-oscal-bridge
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0

@@ -31,6 +31,12 @@ client.
 | `scripts/gen_proto.sh`             | regenerate the stubs from `proto/oscal/v1/oscal.proto` |
 | `tests/`                           | pytest unit + in-process gRPC server tests             |
 
+## Deploy
+
+The compose bundle runs this as the `oscal-bridge` service
+(`deploy/docker/oscal-bridge.Dockerfile`), with no published port: the gRPC
+endpoint has no authentication.
+
 ## Develop
 
 ```sh

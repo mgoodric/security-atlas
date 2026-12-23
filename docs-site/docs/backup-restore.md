@@ -340,8 +340,11 @@ atlas evidence verify --all-tenants            # expect: mismatches=0, exit 0
 #     verify the bundle's signature. This exercises the cosign/ed25519
 #     verification path end-to-end and proves the evidence behind the
 #     export is intact.
-atlas oscal-export --period <frozen-period-id> --out ./drill-bundle
-atlas oscal verify ./drill-bundle             # expect: signature OK
+#     In the web app, click "Export OSCAL bundle" on a frozen period, then,
+#     from the repo root with the saved file in it (chmod 644):
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
+  run --rm --no-deps -v "$PWD:/bundle:ro" \
+  --entrypoint atlas-cli atlas-bootstrap oscal verify /bundle/<file>.json   # expect: OK
 ```
 
 Steps (4) and (5) are the load-bearing assertions: **integrity, not just
