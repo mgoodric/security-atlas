@@ -23,6 +23,9 @@
 --                            pure DDL only as far as managing atlas_app's
 --                            password, and the only role it holds ADMIN
 --                            OPTION on is atlas_app.
+--                            It also has CREATEDB (security-atlas#3362):
+--                            the backup restore check creates a scratch
+--                            database.
 --   atlas_app              — used by application + integration tests.
 --                            NOSUPERUSER and NOBYPASSRLS so the RLS policies
 --                            are actually enforced.
@@ -71,13 +74,14 @@
 -- cluster as a non-superuser, you (the cluster admin) must, up front, run
 -- these two one-time statements as a superuser:
 --
---   ALTER ROLE atlas_migrate BYPASSRLS CREATEROLE;
+--   ALTER ROLE atlas_migrate BYPASSRLS CREATEROLE CREATEDB;
 --   ALTER SCHEMA public OWNER TO atlas_migrate;
 --
 -- The second one (schema ownership) is the slice-065 bug #6 fix — see the
 -- bug #6 note further down, just above the GRANT USAGE line.
 --
--- Both are required:
+-- BYPASSRLS and CREATEROLE are required (CREATEDB only by the restore check;
+-- this script warns and continues without it):
 --   - BYPASSRLS — PG16 only permits a role that itself has BYPASSRLS to
 --     CREATE another BYPASSRLS role, and the DO block below creates
 --     atlas_service_account WITH BYPASSRLS. Without it, this script dies at
@@ -143,6 +147,18 @@ BEGIN
     -- BYPASSRLS + CREATEROLE out-of-band first (see the header comment).
     IF NOT (SELECT rolcreaterole FROM pg_roles WHERE rolname = 'atlas_migrate') THEN
         ALTER ROLE atlas_migrate CREATEROLE;
+    END IF;
+
+    -- security-atlas#3362: the restore check runs CREATE DATABASE. Only a
+    -- role that may grant CREATEDB can add it, so on an existing install,
+    -- where this file runs as atlas_migrate itself, warn and carry on: the
+    -- migrations must not fail for want of it.
+    IF NOT (SELECT rolcreatedb FROM pg_roles WHERE rolname = 'atlas_migrate') THEN
+        BEGIN
+            ALTER ROLE atlas_migrate CREATEDB;
+        EXCEPTION WHEN insufficient_privilege THEN
+            RAISE WARNING 'atlas_migrate lacks CREATEDB, so backup restore checks will fail. As a superuser, or an admin role with CREATEDB that may alter atlas_migrate, run: ALTER ROLE atlas_migrate CREATEDB;';
+        END;
     END IF;
 
     -- Grant atlas_app membership TO atlas_migrate WITH ADMIN OPTION so

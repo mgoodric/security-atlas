@@ -312,11 +312,46 @@ where you pre-create `atlas_migrate` as a non-superuser, the cluster admin
 must first run, as a superuser (slice 065 bug #4 / #6):
 
 ```sql
-ALTER ROLE atlas_migrate BYPASSRLS CREATEROLE;
+ALTER ROLE atlas_migrate BYPASSRLS CREATEROLE CREATEDB;
 ALTER SCHEMA public OWNER TO atlas_migrate;
 ```
 
+`CREATEDB` is only for the backup restore check (see "Backups").
+
 See `migrations/bootstrap/01-roles.sql` for the full rationale.
+
+## Backups
+
+The in-process backup is off. To keep backups on a volume, create a
+PersistentVolumeClaim and set:
+
+```yaml
+atlas:
+  backup:
+    existingClaim: atlas-backups
+  extraEnv:
+    - name: ATLAS_BACKUP_ENABLED
+      value: "true"
+```
+
+The chart mounts the claim at `/var/lib/atlas/backups`; it does not create or
+delete it. The volume must be writable by group 65532 (the pod's `fsGroup`). A
+`ReadWriteOnce` claim can be attached on one node only, so several replicas need
+a `ReadWriteMany` claim, or must all run on that node. To use an S3 bucket
+instead, set `ATLAS_BACKUP_TARGET=s3` and `ATLAS_BACKUP_S3_BUCKET` in
+`atlas.extraEnv`; see [Self-hosting](../../docs/SELF_HOSTING.md) for the rest.
+
+The restore check creates a scratch database, so `atlas_migrate` needs
+`CREATEDB`. A role that `01-roles.sql` creates as a superuser has it. For a role
+you created yourself, or an install from before this change, run once as a
+superuser, or an admin role with `CREATEDB` that may alter `atlas_migrate`:
+
+```sql
+ALTER ROLE atlas_migrate CREATEDB;
+```
+
+Without it each restore check fails, raises the backup alert, and records this
+statement in `backup_runs.detail`.
 
 ## Ingress and cert-manager
 
