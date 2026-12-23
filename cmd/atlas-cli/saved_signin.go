@@ -5,17 +5,19 @@ package main
 // (gRPC accepts API keys only), and only for the server that issued it.
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
-	"net"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/mgoodric/security-atlas/cmd/atlas-cli/cmdhttp"
 )
 
 // savedSignInPath is where `login` writes. ok is false with no home
@@ -38,7 +40,8 @@ func signInAgain(issuer string) string {
 
 // savedSignInToken returns the saved access token for a request to
 // targetURL, or "" when nothing is saved. A saved sign-in that cannot be
-// used is an error. No error carries any of the file's token.
+// used is an error. No error carries any of the file's token. When it returns
+// a token it says whose it is, and pins every later request to the issuer.
 func savedSignInToken(targetURL string) (string, error) {
 	path, ok := savedSignInPath()
 	if !ok {
@@ -75,11 +78,11 @@ func savedSignInToken(targetURL string) (string, error) {
 		return "", fmt.Errorf("saved sign-in expired at %s: sign in again with %s", saved.ExpiresAt, signInAgain(saved.Issuer))
 	}
 
-	issuer, ok := urlOrigin(saved.Issuer)
+	issuer, ok := cmdhttp.Origin(saved.Issuer)
 	if !ok {
 		return "", fmt.Errorf("saved sign-in %s has no valid issuer: sign in again with %s", path, signInAgain(""))
 	}
-	target, ok := urlOrigin(targetURL)
+	target, ok := cmdhttp.Origin(targetURL)
 	if target != issuer {
 		// Signing in elsewhere is only an option for an http(s) target:
 		// `login` cannot use a gRPC host:port.
@@ -90,26 +93,35 @@ func savedSignInToken(targetURL string) (string, error) {
 		return "", fmt.Errorf("saved sign-in is for %s and is not sent to %s: point --endpoint or --http-endpoint at %s, pass --token%s",
 			issuer, shown, issuer, elsewhere)
 	}
+	cmdhttp.PinOrigin(issuer)
+	_, _ = fmt.Fprintf(noticeOut, "using the saved sign-in: %s\n", signInIdentity(saved.AccessToken, saved.Issuer))
 	return saved.AccessToken, nil
 }
 
-// urlOrigin is raw's scheme, host and port, with the default port filled in.
-func urlOrigin(raw string) (string, bool) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" {
-		return "", false
+// noticeOut takes the lines that say whose sign-in is in use. They never go
+// to stdout, which scripts parse.
+var noticeOut io.Writer = os.Stderr
+
+// signInIdentity is who token signs in as. The claims are read unverified,
+// for display only; the server is what checks the token.
+func signInIdentity(token, issuer string) string {
+	var claims struct {
+		Subject string `json:"sub"`
+		Tenant  string `json:"atlas:current_tenant_id"`
 	}
-	scheme := strings.ToLower(u.Scheme)
-	port := u.Port()
-	switch {
-	case scheme != "http" && scheme != "https":
-		return "", false
-	case port == "" && scheme == "http":
-		port = "80"
-	case port == "":
-		port = "443"
+	if parts := strings.Split(token, "."); len(parts) == 3 {
+		if raw, err := base64.RawURLEncoding.DecodeString(parts[1]); err != nil || json.Unmarshal(raw, &claims) != nil {
+			claims.Subject, claims.Tenant = "", ""
+		}
 	}
-	return scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port), true
+	quoted := func(claim string) string {
+		if claim == "" {
+			claim = "unknown"
+		}
+		// %q keeps a claim from writing control characters to the terminal.
+		return fmt.Sprintf("%q", claim)
+	}
+	return fmt.Sprintf("user %s, tenant %s, issuer %s", quoted(claims.Subject), quoted(claims.Tenant), issuer)
 }
 
 // writeSavedSignIn replaces path with body, readable by its owner only. It

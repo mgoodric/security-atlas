@@ -50,7 +50,7 @@ func resolveCommon() error {
 	if common.token == "" {
 		if path, ok := savedSignInPath(); ok {
 			if _, err := os.Stat(path); err == nil {
-				return fmt.Errorf("--token or SECURITY_ATLAS_TOKEN is required: this command needs an API key, and the sign-in saved by `login` works only with commands that call the HTTP API")
+				return fmt.Errorf("--token or SECURITY_ATLAS_TOKEN is required: this command needs an API key from `security-atlas-cli credentials issue` (a personal API key, and the sign-in saved by `login`, work only over HTTP)")
 			}
 		}
 		return errTokenRequired
@@ -182,6 +182,8 @@ func newRootCmd() *cobra.Command {
 		"send REST requests, and the bearer they carry, over plain http:// to a non-loopback host (unsafe)")
 	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
 		applyAllowInsecureHTTP(cmd.ErrOrStderr())
+		noticeOut = cmd.ErrOrStderr()
+		cmdhttp.PinOrigin("")
 	}
 
 	root.AddCommand(newEvidenceCmd())

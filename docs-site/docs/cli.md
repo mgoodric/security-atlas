@@ -48,11 +48,15 @@ The saved sign-in is used only when:
 --reset-bootstrap` is the exception, because a signed-in reset goes over HTTP.
 - **the target is the server that issued it.** The scheme, host and port of
   `--endpoint` (or `--http-endpoint`) must match the `--issuer` given to
-  `login`. `localhost` and `127.0.0.1` count as different hosts.
+  `login`. `localhost` and `127.0.0.1` count as different hosts. A redirect
+  to another scheme, host or port is refused too.
 - **it has not expired.** An expired sign-in stops the command with the
   `login` command to run again.
 - **only you can read the file.** On macOS and Linux a file open to other
   users is refused until you `chmod 600` it.
+
+A command that uses the saved sign-in says so on stderr, with the user, tenant
+and issuer, and `login` prints the same when it succeeds. Stdout is unchanged.
 
 ### Plain `http://` for REST commands
 
@@ -83,8 +87,9 @@ tenant flags (`--tenant` on `credentials`, `evidence verify` and the `oauth`
 client commands; `--tenant-id` on `policy seed-stock` and `oscal-export`) are
 optional there:
 
-- Commands that call the API default to the tenant of the `--token`
-  credential.
+- Commands that call the API default to the tenant of the credential in use:
+  `--token`, `SECURITY_ATLAS_TOKEN` or the
+  [saved sign-in](#which-token-is-used).
 - Commands that connect straight to Postgres use the install's only tenant
   and print its name on stderr.
 
@@ -547,4 +552,5 @@ who approves.
 
 The token is saved to `~/.config/atlas/credentials.json` (mode `0600`).
 Commands that call the HTTP API use it when no token is given; see
-[Which token is used](#which-token-is-used).
+[Which token is used](#which-token-is-used). `login` replaces the file. If it
+was a symlink, the link is replaced and its old target keeps the old token.

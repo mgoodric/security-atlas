@@ -53,5 +53,14 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		return nil, fmt.Errorf("%w %q: use https://, a loopback endpoint, or --allow-insecure-http", ErrInsecureHTTP, req.URL.Host)
 	}
+	if want := pinnedOrigin.Load(); want != nil && *want != "" {
+		if got, _ := Origin(req.URL.String()); got != *want {
+			if req.Body != nil {
+				_ = req.Body.Close()
+			}
+			return nil, fmt.Errorf("%w: it is for %s, not %q (a redirect?): point --endpoint or --http-endpoint at the server's final URL, or pass --token",
+				ErrOtherOrigin, *want, req.URL.Host)
+		}
+	}
 	return g.next.RoundTrip(req)
 }

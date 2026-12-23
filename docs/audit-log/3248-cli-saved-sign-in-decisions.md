@@ -24,6 +24,13 @@ JWT, and the user would not have typed the token to notice. Cost: an install
 whose issuer URL differs from the URL used for API calls (for example
 `localhost` and `127.0.0.1`) has to use one spelling or pass `--token`.
 
+The pin is in `cmdhttp.Guard`, which every CLI client wraps, so redirect hops
+are checked too: Go's client keeps `Authorization` on a redirect to another
+port or a subdomain. An explicit token keeps Go's redirect behaviour. A
+command using the saved sign-in also says on stderr whose it is, because the
+tenant is the one current for whoever approved the code, and nothing else
+shows it. The claims in that line are read unverified, for display only.
+
 ## D3 — gRPC commands never use it
 
 The gRPC auth interceptor resolves a bearer against the API-key stores only

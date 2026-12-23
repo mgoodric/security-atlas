@@ -16,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/mgoodric/security-atlas/cmd/atlas-cli/cmdhttp"
 )
 
 // TestMain points HOME at an empty directory, so no test in this package
@@ -70,7 +72,10 @@ func cleanSignIn(t *testing.T) string {
 	}
 	prev := common
 	common.endpoint, common.token, common.insecure, common.allowInsecureHTTP = "", "", false, false
-	t.Cleanup(func() { common = prev })
+	t.Cleanup(func() {
+		common = prev
+		cmdhttp.PinOrigin("")
+	})
 	return filepath.Join(home, loginCredentialsDir, loginCredentialsFile)
 }
 
@@ -219,7 +224,7 @@ func TestSavedSignInIsNotUsedOverGRPC(t *testing.T) {
 		cleanSignIn(t)
 		saveSignIn(t, "http://localhost:8080", time.Now().Add(time.Hour))
 		_, err := runCLI(append(args, "--endpoint", "localhost:50051")...)
-		if err == nil || !strings.Contains(err.Error(), "needs an API key") {
+		if err == nil || !strings.Contains(err.Error(), "needs an API key") || !strings.Contains(err.Error(), "credentials issue") {
 			t.Fatalf("%v: err = %v, want the API-key refusal", args, err)
 		}
 		if common.token != "" {
@@ -288,25 +293,5 @@ func TestLoginTightensAnExistingCredentialsFile(t *testing.T) {
 	}
 	if len(entries) != 1 {
 		t.Fatalf("%d entries left in the credentials directory, want 1", len(entries))
-	}
-}
-
-func TestURLOrigin(t *testing.T) {
-	same := [][2]string{
-		{"https://Atlas.example.test", "https://atlas.example.test:443/v1"},
-		{"HTTP://localhost/", "http://localhost:80"},
-		{"http://[::1]:8080", "http://[::1]:8080/x"},
-	}
-	for _, p := range same {
-		a, aok := urlOrigin(p[0])
-		b, bok := urlOrigin(p[1])
-		if !aok || !bok || a != b {
-			t.Errorf("urlOrigin(%q) = %q, urlOrigin(%q) = %q; want equal", p[0], a, p[1], b)
-		}
-	}
-	for _, raw := range []string{"", "localhost:8080", "ftp://atlas.example.test", "https://"} {
-		if got, ok := urlOrigin(raw); ok {
-			t.Errorf("urlOrigin(%q) = %q, want refusal", raw, got)
-		}
 	}
 }
