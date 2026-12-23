@@ -107,6 +107,14 @@ func main() {
 			"and remove TRUST_FORWARDED_HEADERS. See deploy/docker/.env.example.")
 	}
 
+	// #3247: a public URL that is not one gives broken links with no other
+	// sign, so refuse to start.
+	publicURL := os.Getenv("ATLAS_PUBLIC_BASE_URL")
+	if err := oauthapi.ValidatePublicURL(publicURL); err != nil {
+		fmt.Fprintf(os.Stderr, "atlas: ATLAS_PUBLIC_BASE_URL %v\n", err)
+		os.Exit(1)
+	}
+
 	grpcAddr := envOr("ATLAS_GRPC_ADDR", defaultGRPCAddr)
 	httpAddr := envOr("ATLAS_HTTP_ADDR", defaultHTTPAddr)
 	dbURL := os.Getenv("DATABASE_URL_APP")
@@ -526,7 +534,7 @@ func main() {
 			deviceCodes := oauthapi.NewDeviceCodeStore(pool)
 			deviceAuthEP := oauthapi.NewDeviceAuthorizationEndpoint(clients, deviceCodes, oauthapi.DeviceAuthorizationConfig{
 				Issuer:    issuer,
-				PublicURL: os.Getenv("ATLAS_PUBLIC_BASE_URL"),
+				PublicURL: publicURL,
 			})
 			deviceApprovalEP := oauthapi.NewDeviceApprovalEndpoint(deviceCodes, oauthapi.DeviceApprovalConfig{
 				SuperAdmins: superAdmins,

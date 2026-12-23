@@ -515,7 +515,7 @@ func (s *DeviceCodeStore) Approve(ctx context.Context, in ApproveInput, now time
 }
 
 // Deny marks a code as consumed without setting the approval
-// snapshot. The redemption path will then return invalid_grant on
+// snapshot. The redemption path will then return access_denied on
 // the next CLI poll.
 func (s *DeviceCodeStore) Deny(ctx context.Context, userCode string, now time.Time) error {
 	const q = `
