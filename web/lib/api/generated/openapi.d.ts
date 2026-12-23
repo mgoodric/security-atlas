@@ -2279,7 +2279,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/controls/imports/{id}/approve-clear — approve every pending row whose top candidate is crosswalk-derived and reaches all of its tested criteria, with that candidate; a person must approve (#1783) */
+        /** POST /v1/controls/imports/{id}/approve-clear — approve the answered rows among those whose top candidate is crosswalk-derived and reaches all of its tested criteria, each with the fit the person states for that candidate; a person must approve (#1783, #3319) */
         post: operations["post-v1-controls-imports-id-approve-clear"];
         delete?: never;
         options?: never;
@@ -2330,7 +2330,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/controls/imports/{id}/rows/{row}/approve — approve a staged row with a candidate (candidate_rank), any anchor of the batch's SCF release (scf_id) or as not mapped yet with no anchor (not_mapped), exactly one of the three, creating a control; a person must approve (#1782, #3214) */
+        /** POST /v1/controls/imports/{id}/rows/{row}/approve — approve a staged row with a candidate (candidate_rank), any anchor of the batch's SCF release (scf_id) or as not mapped yet with no anchor (not_mapped), exactly one of the three, creating a control; an anchor needs its fit (anchor_fit exact, or partial with anchor_fit_note); a person must approve (#1782, #3214, #3319) */
         post: operations["post-v1-controls-imports-id-rows-row-approve"];
         delete?: never;
         options?: never;
@@ -2500,7 +2500,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/controls/{id}/anchor — anchor an unanchored control on an SCF code of the named release, as a new revision; a person with the approver role (#3215) */
+        /** POST /v1/controls/{id}/anchor — anchor an unanchored control on an SCF code of the named release, as a new revision, stating how well it fits; a person with the approver role (#3215) */
         post: operations["post-v1-controls-id-anchor"];
         delete?: never;
         options?: never;
@@ -2821,7 +2821,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/controls/{id}/state — the control's latest state per scope cell, with evaluation_failure while the latest evaluation failed or timed out; ?scope, ?as-of, and ?include=explanation (why: each query's outcome, missing evidence kinds and, for a role that reads evidence, the record ids; 429 past 2 concurrent per caller; #3227) */
+        /** GET /v1/controls/{id}/state — the control's latest state per scope cell, with evaluation_failure while the latest evaluation failed or timed out; ?scope, ?as-of, and ?include=explanation (why: each query's outcome, missing evidence kinds and, for a role that reads evidence, the record ids; 429 past half the database pool in all, or past 2 concurrent per caller (1 with a small pool); #3227, #3263) */
         get: operations["get-v1-controls-id-state"];
         put?: never;
         post?: never;
@@ -10002,7 +10002,21 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    answers: {
+                        row_id: string;
+                        /** @description The row's top candidate, as shown to the person. */
+                        scf_id: string;
+                        /** @enum {string} */
+                        anchor_fit: "exact" | "partial";
+                        /** @description What the anchor misses. Required with partial, refused with exact. */
+                        anchor_fit_note?: string;
+                    }[];
+                };
+            };
+        };
         responses: {
             /** @description Default response envelope. */
             default: {
@@ -10069,7 +10083,27 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    candidate_rank?: number;
+                    /** @description The SCF code the candidate at candidate_rank showed. Required with it; a mismatch is a 409. */
+                    expected_scf_id?: string;
+                    scf_id?: string;
+                    not_mapped?: boolean;
+                    /**
+                     * @description Required with candidate_rank or scf_id, refused with not_mapped. No default.
+                     * @enum {string}
+                     */
+                    anchor_fit?: "exact" | "partial";
+                    /** @description What the anchor misses. Required with partial, refused with exact. */
+                    anchor_fit_note?: string;
+                    /** @enum {string} */
+                    implementation_type?: "automated" | "semi_automated" | "manual_attested" | "manual_periodic";
+                    applicability_expr?: Record<string, never>;
+                };
+            };
+        };
         responses: {
             /** @description Default response envelope. */
             default: {
@@ -10336,7 +10370,22 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description An SCF code of the current release. */
+                    scf_id: string;
+                    scf_release: string;
+                    /**
+                     * @description How well the anchor covers the control. No default.
+                     * @enum {string}
+                     */
+                    anchor_fit: "exact" | "partial";
+                    /** @description What the anchor misses. Required with partial, refused with exact. */
+                    anchor_fit_note?: string;
+                };
+            };
+        };
         responses: {
             /** @description OK. */
             200: {

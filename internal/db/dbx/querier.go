@@ -205,7 +205,7 @@ type Querier interface {
 	// WITH CHECK on tenant_write rejects a tenant_id that does not match the GUC,
 	// so a mis-scoped write fails closed rather than landing in another tenant.
 	ClaimStalenessRollup(ctx context.Context, arg ClaimStalenessRollupParams) (pgtype.UUID, error)
-	ClearControlEvaluationFailure(ctx context.Context, arg ClearControlEvaluationFailureParams) error
+	ClearControlEvaluationFailure(ctx context.Context, arg ClearControlEvaluationFailureParams) (int64, error)
 	// First half of moving the default: the partial unique index allows one
 	// default per tenant, so the old one is cleared before the new one is set.
 	ClearRiskCategoryDefault(ctx context.Context, arg ClearRiskCategoryDefaultParams) error
@@ -1096,7 +1096,8 @@ type Querier interface {
 	// Resolves "?framework_version=slug:version" into a framework_versions
 	// row. Used by both the anchor->requirements and control->coverage
 	// handlers to translate the URL param into a stable id for the pinned
-	// traversal. NULL tenant_id constraint scopes to the global catalog.
+	// traversal. Resolves a bundled framework or the caller's own (#3221); own
+	// wins a shared slug. Run in a tenant transaction, or RLS hides own rows.
 	GetFrameworkVersionBySlugAndVersion(ctx context.Context, arg GetFrameworkVersionBySlugAndVersionParams) (FrameworkVersion, error)
 	// The framework name, slug and version string that title an SoA export
 	// (#1791). Global catalog rows and the caller tenant's own rows are visible.
@@ -2238,8 +2239,8 @@ type Querier interface {
 	// One row per (active control, tested-under criterion) pair the control's
 	// anchor does not reach. A tested-under reference is an external_refs
 	// element with kind 'tested_under': system is the framework slug, id the
-	// requirement code, resolved in the framework's CURRENT version of the
-	// global catalog. A reference that resolves to no requirement there is not
+	// requirement code, resolved in the framework's CURRENT version, bundled
+	// or the organisation's own (#3221). A reference that resolves to no requirement there is not
 	// a row (it names no criterion the report could close).
 	//
 	// "Reaches" is coverage's rule: a live edge in effective_fw_to_scf_edges
@@ -2252,6 +2253,8 @@ type Querier interface {
 	// (#2324); their distinct non-empty notes join with "; ". row_limit caps
 	// the rows; total counts every row before the cap, so the caller knows
 	// whether the report was truncated.
+	// #3221: the organisation's own framework wins over a bundled one with the
+	// same slug, as control import resolves it.
 	ListAuditedUnderGaps(ctx context.Context, arg ListAuditedUnderGapsParams) ([]ListAuditedUnderGapsRow, error)
 	// Returns every assignment the user holds in the current tenant, joined with
 	// the period metadata so the /v1/me/audit-period(s) endpoint can render the
@@ -2572,6 +2575,8 @@ type Querier interface {
 	// replay of T sees only the rows that were in the ledger at T, so a record
 	// backdated to before T but written after it is not counted.
 	// This is a pure SELECT — the engine never mutates the ledger.
+	// observed_since, ingested_by and max_rows (#3263) narrow the read for an
+	// explanation; NULL, as evaluation passes, reads everything.
 	ListEvidenceForControlAsOf(ctx context.Context, arg ListEvidenceForControlAsOfParams) ([]ListEvidenceForControlAsOfRow, error)
 	// Slice 064 — control-detail backend read endpoints.
 	//
@@ -3796,7 +3801,7 @@ type Querier interface {
 	// carried as unreadable, for GET /v1/needs-attention.
 	ListUnreadableSyncedPolicies(ctx context.Context, tenantID pgtype.UUID) ([]ListUnreadableSyncedPoliciesRow, error)
 	// The tested-under references ListAuditedUnderGaps cannot resolve (#2324):
-	// the system names no global framework with a current version, or the id
+	// the system names no visible framework with a current version, or the id
 	// names no requirement in that version. Typos and withdrawn codes land
 	// here, so an auditor sees the broken reference rather than a silently
 	// shorter report. One row per (control, system, id); notes fold as in the

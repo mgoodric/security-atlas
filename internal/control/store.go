@@ -451,6 +451,13 @@ func upload(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID, b *Bundle, 
 			return nil
 		}
 
+		// #3319: a note this upload introduces is capped. A longer one already
+		// stored is carried, so rebuilding a stored manifest never fails on it.
+		if note := b.Manifest.AnchorFitNotePtr(); note != nil && len([]rune(*note)) > maxAnchorFitNote &&
+			(isNew || manifestAnchorFitNote([]byte(prior.BundleManifestYaml)) != *note) {
+			return ErrBundleMalformed{Detail: fmt.Sprintf("anchor_fit_note exceeds %d characters", maxAnchorFitNote)}
+		}
+
 		var uploader *string
 		if uploadedBy != "" {
 			u := uploadedBy

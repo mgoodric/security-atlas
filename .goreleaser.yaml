@@ -100,6 +100,9 @@ archives:
       - LICENSE*
       - README*
       - CHANGELOG*
+      # The notice of the code copied into the binaries (#3263); syft does
+      # not list it, so it travels here.
+      - internal/jsonpath/LICENSE
   - id: cli-only
     ids: [atlas-cli]
     name_template: >-
@@ -111,6 +114,7 @@ archives:
     files:
       - LICENSE*
       - README*
+      - internal/jsonpath/LICENSE
   - id: mcp-only
     ids: [atlas-mcp]
     name_template: >-

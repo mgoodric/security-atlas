@@ -113,8 +113,9 @@ var ErrActorNotManual = errors.New("eval: an actor is recorded only on a manual 
 // compile or pass the SQL guard, or a query whose result is not a valid
 // result value. Evaluating again reads the same rows and fails the same way,
 // so the ingest subscriber terms the message instead of redelivering it
-// (#3005). Connection errors, statement timeouts and query runtime errors are
-// never wrapped with it: they may pass on a retry.
+// (#3005). Connection errors, timeouts and query runtime errors are never
+// wrapped with it: they may pass on a retry. A timeout is ErrTimeout, which
+// ingest leaves to the scheduled sweep to retry (#3263).
 var ErrUnevaluable = errors.New("eval: control cannot be evaluated as stored")
 
 // unevaluableError marks err as ErrUnevaluable without changing its message.
@@ -126,6 +127,23 @@ func (e unevaluableError) Unwrap() []error { return []error{e.err, ErrUnevaluabl
 // unevaluable wraps err so errors.Is(err, ErrUnevaluable) holds and every
 // sentinel err already wraps still matches.
 func unevaluable(err error) error { return unevaluableError{err: err} }
+
+// EvaluateOnIngest is EvaluateControl for the ingest subscribers. A control
+// whose last evaluation ran past its time limit is not run again for each new
+// record (#3263): the call returns ErrTimeout without evaluating and without
+// touching the recorded failure. The scheduled sweep and Evaluate now still
+// run it, and a success there lets ingest evaluate it again. Evaluations a
+// person is waiting on use EvaluateControl.
+func (e *Engine) EvaluateOnIngest(ctx context.Context, controlID uuid.UUID) (int, error) {
+	f, err := e.EvaluationFailure(ctx, controlID)
+	if err != nil {
+		return 0, fmt.Errorf("read evaluation failure: %w", err)
+	}
+	if f != nil && f.Reason == FailureTimeout {
+		return 0, fmt.Errorf("%w: control %s not run since %s", ErrTimeout, controlID, f.FailedAt.Format(time.RFC3339))
+	}
+	return e.EvaluateControl(ctx, controlID, TriggerIngest, FarFuture)
+}
 
 // EvaluateControlBy is EvaluateControl recording who started the run: actor
 // is stamped as triggered_by on every row the run appends (#2479). It is the
@@ -164,6 +182,7 @@ func (e *Engine) evaluate(ctx context.Context, controlID uuid.UUID, trigger, act
 
 	evalRunID := uuid.New()
 	written := 0
+	cleared := int64(0)
 
 	err = e.store.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tx pgx.Tx, tenantID uuid.UUID) error {
 		// #3038: evaluated_at is read from the database clock, the clock
@@ -188,7 +207,7 @@ func (e *Engine) evaluate(ctx context.Context, controlID uuid.UUID, trigger, act
 		// found alongside them (#2817, internal/evidence/unbound). A routed
 		// kind never matches by control_ref (#2931, internal/evidence/routed).
 		controlRef := controlID.String()
-		records, err := e.store.loadEvidence(ctx, q, tenantID, controlID, controlRef, asOf, time.Time{})
+		records, err := e.store.loadEvidence(ctx, q, tenantID, controlID, controlRef, asOf)
 		if err != nil {
 			return err
 		}
@@ -264,7 +283,7 @@ func (e *Engine) evaluate(ctx context.Context, controlID uuid.UUID, trigger, act
 		if err := lockFailure(ctx, tx, tenantID, controlID); err != nil {
 			return err
 		}
-		if err := q.ClearControlEvaluationFailure(ctx, dbx.ClearControlEvaluationFailureParams{
+		if cleared, err = q.ClearControlEvaluationFailure(ctx, dbx.ClearControlEvaluationFailureParams{
 			TenantID:  pgUUID(tenantID),
 			ControlID: pgUUID(controlID),
 		}); err != nil {
@@ -277,6 +296,9 @@ func (e *Engine) evaluate(ctx context.Context, controlID uuid.UUID, trigger, act
 	})
 	if err != nil {
 		return 0, err
+	}
+	if cleared > 0 {
+		e.recovered(ctx, controlID)
 	}
 	return written, nil
 }

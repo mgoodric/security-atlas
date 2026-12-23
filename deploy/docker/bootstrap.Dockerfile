@@ -54,6 +54,8 @@ FROM postgres:19-alpine
 
 # postgres:18-alpine ships psql, sh, and wget. No extra packages needed.
 COPY --from=builder /out/atlas-cli /usr/local/bin/atlas-cli
+# BSD notice of the code copied into the binary (internal/jsonpath, #3263).
+COPY internal/jsonpath/LICENSE /licenses/jsonpath/LICENSE
 
 # bootstrap.sh + migrate.sh + seed.sql land in /bootstrap. migrations/,
 # controls/ and data/crosswalks/ get baked into /repo so the image is self-contained — no host

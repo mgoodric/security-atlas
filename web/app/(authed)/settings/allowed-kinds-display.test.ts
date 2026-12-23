@@ -17,6 +17,8 @@ import { describe, expect, test } from "vitest";
 
 import {
   ALLOWED_KINDS_ANY,
+  CALENDAR_ROTATE_REASON,
+  calendarRotateReason,
   isAnyKind,
   kindsLabel,
 } from "./allowed-kinds-display";
@@ -83,5 +85,23 @@ describe("ALLOWED_KINDS_ANY", () => {
     // span; changing this value is a visible UX change and must be
     // intentional.
     expect(ALLOWED_KINDS_ANY).toBe("any");
+  });
+});
+
+describe("calendarRotateReason (#3384)", () => {
+  test("a key that may read the calendar gets the reason", () => {
+    expect(calendarRotateReason(["calendar.read.v1"])).toBe(
+      CALENDAR_ROTATE_REASON,
+    );
+    expect(calendarRotateReason(["sast.scan.v1", "calendar.read.v1"])).toBe(
+      CALENDAR_ROTATE_REASON,
+    );
+  });
+
+  test("any other key stays rotatable", () => {
+    expect(calendarRotateReason(null)).toBeUndefined();
+    expect(calendarRotateReason(undefined)).toBeUndefined();
+    expect(calendarRotateReason([])).toBeUndefined();
+    expect(calendarRotateReason(["sast.scan.v1"])).toBeUndefined();
   });
 });

@@ -530,6 +530,7 @@ const listAuditPeriodsWithFrameworkByTenant = `-- name: ListAuditPeriodsWithFram
 SELECT
     ap.id, ap.tenant_id, ap.name, ap.framework_version_id, ap.period_start, ap.period_end, ap.status, ap.frozen_at, ap.frozen_hash, ap.frozen_by, ap.created_by, ap.created_at, ap.updated_at,
     f.name        AS framework_name,
+    f.slug        AS framework_slug,
     fv.version    AS framework_version
 FROM audit_periods ap
 LEFT JOIN framework_versions fv ON fv.id = ap.framework_version_id
@@ -553,6 +554,7 @@ type ListAuditPeriodsWithFrameworkByTenantRow struct {
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
 	FrameworkName      *string            `json:"framework_name"`
+	FrameworkSlug      *string            `json:"framework_slug"`
 	FrameworkVersion   *string            `json:"framework_version"`
 }
 
@@ -590,6 +592,7 @@ func (q *Queries) ListAuditPeriodsWithFrameworkByTenant(ctx context.Context, ten
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.FrameworkName,
+			&i.FrameworkSlug,
 			&i.FrameworkVersion,
 		); err != nil {
 			return nil, err

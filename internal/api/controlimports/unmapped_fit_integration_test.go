@@ -163,6 +163,41 @@ func TestMapControlConfirmedAsNoFit(t *testing.T) {
 	if str(v.Versions[0].NoteBy) != "someone-else" || str(v.Versions[0].UploadedBy) != me {
 		t.Errorf("after edit = %+v", v.Versions[0])
 	}
+
+	// #3319 — a later version someone else writes with the same note leaves
+	// the note credited to its author.
+	doc["anchor_fit_note"] = "reworded by someone else"
+	doc["title"] = "Retitled by a third person"
+	retitled, err := yaml.Marshal(doc)
+	if err != nil {
+		t.Fatalf("write bundle: %v", err)
+	}
+	next, err := control.FinalizeBundleForHTTP(retitled)
+	if err != nil {
+		t.Fatalf("next bundle: %v", err)
+	}
+	res, err := store.Upload(ctx, next, "a-third-person")
+	if err != nil || res.UpdatedInPlace || res.Version != 4 {
+		t.Fatalf("superseding upload = %+v, %v", res, err)
+	}
+	getJSON(t, env.testEnv, "/v1/controls/"+res.ControlID.String()+"/versions", &v)
+	if str(v.Versions[0].UploadedBy) != "a-third-person" || str(v.Versions[0].NoteBy) != "someone-else" {
+		t.Errorf("carried note = %+v", v.Versions[0])
+	}
+
+	// #3319 — a bundle upload may not introduce a note past the cap.
+	doc["anchor_fit_note"] = strings.Repeat("x", 2001)
+	long, err := yaml.Marshal(doc)
+	if err != nil {
+		t.Fatalf("write bundle: %v", err)
+	}
+	tooLong, err := control.FinalizeBundleForHTTP(long)
+	if err != nil {
+		t.Fatalf("long bundle: %v", err)
+	}
+	if _, err := store.Upload(ctx, tooLong, me); err == nil || !strings.Contains(err.Error(), "exceeds 2000") {
+		t.Errorf("long note upload = %v, want it refused", err)
+	}
 }
 
 func TestUnmappedControlsReadTheTenantsOwnFramework(t *testing.T) {

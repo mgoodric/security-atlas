@@ -178,6 +178,7 @@ type Captured = {
   approvals: { row: string; body: Record<string, unknown> }[];
   rejections: { row: string; body: Record<string, unknown> }[];
   clears: number;
+  answers: unknown[];
 };
 
 function json(route: Route, status: number, body: unknown) {
@@ -190,10 +191,15 @@ function json(route: Route, status: number, body: unknown) {
 
 async function mockImport(
   page: Page,
-  opts: { clearStatus?: number } = {},
+  opts: { clearStatus?: number; skipReason?: string } = {},
 ): Promise<Captured> {
   const rows = freshRows();
-  const captured: Captured = { approvals: [], rejections: [], clears: 0 };
+  const captured: Captured = {
+    approvals: [],
+    rejections: [],
+    clears: 0,
+    answers: [],
+  };
 
   function batch() {
     return {
@@ -302,11 +308,35 @@ async function mockImport(
           top.reaches.length === r.tested_under.length
         );
       });
-      clear.forEach((r) => approve(r, r.candidates[0].scf_id));
+      const { answers } = req.postDataJSON() as {
+        answers: { row_id: string; scf_id: string }[];
+      };
+      captured.answers.push(...answers);
+      if (opts.skipReason) {
+        return json(route, 200, {
+          batch_id: BATCH_ID,
+          qualifying: clear.length,
+          approved_count: 0,
+          approved: [],
+          duplicates: [],
+          skipped: [
+            {
+              row_number: 2,
+              external_id: "ORG-AC-01",
+              reason: opts.skipReason,
+            },
+          ],
+        });
+      }
+      const answered = clear.filter((r) =>
+        answers.some((a) => a.row_id === r.id),
+      );
+      const qualifying = clear.length;
+      answered.forEach((r) => approve(r, r.candidates[0].scf_id));
       return json(route, 200, {
         batch_id: BATCH_ID,
-        qualifying: clear.length,
-        approved_count: clear.length,
+        qualifying,
+        approved_count: answered.length,
         approved: [],
         duplicates: [],
         skipped: [],
@@ -352,12 +382,14 @@ async function mockImport(
     return route.fallback();
   });
 
-  await page.route("**/api/frameworks", (route) =>
-    json(route, 200, {
-      frameworks: [
-        { id: "f1785", name: "SOC 2", slug: "soc2", issuer: "AICPA" },
-      ],
-    }),
+  await page.route(
+    (url) => url.pathname === "/api/frameworks",
+    (route) =>
+      json(route, 200, {
+        frameworks: [
+          { id: "f1785", name: "SOC 2", slug: "soc2", issuer: "AICPA" },
+        ],
+      }),
   );
   await page.route("**/api/anchors", (route) =>
     json(route, 200, { anchors: ANCHORS }),
@@ -461,12 +493,30 @@ test.describe("control import review (#1785)", () => {
         .getByTestId("control-import-candidate-fit"),
     ).toHaveText("reaches 0 of 2");
 
-    // Approve ORG-AC-02 with its second candidate.
+    // Approve ORG-AC-02 with its second candidate. #3319: the pick writes
+    // nothing; the question takes focus with neither fit preselected.
     const review = rowCard(page, "ORG-AC-02");
-    await review
+    const pickSecond = review
       .locator('[data-testid="control-import-candidate"][data-scf-id="IAC-17"]')
-      .getByTestId("control-import-approve-candidate")
-      .click();
+      .getByTestId("control-import-approve-candidate");
+    await pickSecond.click();
+    const question = review.getByTestId("anchor-fit-question");
+    await expect(question).toBeFocused();
+    await expect(review.getByTestId("anchor-fit-exact")).not.toBeChecked();
+    await expect(review.getByTestId("anchor-fit-partial")).not.toBeChecked();
+    await expect(review.getByTestId("anchor-fit-confirm")).toBeDisabled();
+    await question.getByRole("button", { name: "Cancel" }).click();
+    await expect(pickSecond).toBeFocused();
+    expect(captured.approvals).toEqual([]);
+    await pickSecond.click();
+    // Picking the open anchor again takes focus back to the question.
+    await pickSecond.focus();
+    await pickSecond.click();
+    await expect(question).toBeFocused();
+    await review.getByTestId("anchor-fit-partial").check();
+    await expect(review.getByTestId("anchor-fit-confirm")).toBeDisabled();
+    await review.getByTestId("anchor-fit-note").fill("No quarterly cadence.");
+    await review.getByTestId("anchor-fit-confirm").click();
     await expect(review).toHaveAttribute("data-status", "approved");
     await expect(
       review.getByTestId("control-import-row-decision"),
@@ -483,6 +533,8 @@ test.describe("control import review (#1785)", () => {
     await monitoring
       .locator('[data-testid="scf-anchor-option"][data-scf-id="MON-01"]')
       .click();
+    await monitoring.getByTestId("anchor-fit-exact").check();
+    await monitoring.getByTestId("anchor-fit-confirm").click();
     await expect(monitoring).toHaveAttribute("data-status", "approved");
 
     // Reject ORG-HR-01: the confirm stays disabled until a reason is given.
@@ -506,28 +558,54 @@ test.describe("control import review (#1785)", () => {
       "Rejected: Covered by the vendor's SOC 2",
     );
 
-    // Approve-clear asks first, then approves the clear row.
+    // Approve-clear asks about each clear row, with nothing preselected,
+    // and approves the answered ones.
     await page.getByTestId("control-import-approve-clear").click();
+    const panel = page.getByTestId("control-import-clear-panel");
+    await expect(panel).toBeFocused();
+    await expect(panel.getByTestId("control-import-clear-row")).toHaveCount(1);
+    const submit = panel.getByTestId("control-import-clear-submit");
+    await expect(submit).toBeDisabled();
+    await expect(panel.getByTestId("anchor-fit-exact")).not.toBeChecked();
+    await panel.getByTestId("anchor-fit-partial").check();
+    await expect(submit).toBeDisabled();
+    await panel.getByTestId("control-import-clear-unanswer").click();
+    await expect(submit).toHaveText("Approve 0 answered rows");
+    await panel.getByTestId("anchor-fit-exact").check();
     expect(captured.clears).toBe(0);
-    await page.getByTestId("control-import-approve-clear-confirm-ok").click();
+    await submit.click();
     await expect(mfa).toHaveAttribute("data-status", "approved");
     await expect(
       page
         .getByTestId("toast")
-        .filter({ hasText: "Approved 1 of 1 clear row" }),
+        .filter({ hasText: "Approved 1 of 1 answered row" }),
     ).toHaveCount(1);
 
     expect(captured.approvals).toEqual([
-      { row: "r1785-2", body: { candidate_rank: 2 } },
+      {
+        row: "r1785-2",
+        body: {
+          scf_id: "IAC-17",
+          anchor_fit: "partial",
+          anchor_fit_note: "No quarterly cadence.",
+        },
+      },
       {
         row: "r1785-3",
-        body: { scf_id: "MON-01", implementation_type: "automated" },
+        body: {
+          scf_id: "MON-01",
+          anchor_fit: "exact",
+          implementation_type: "automated",
+        },
       },
     ]);
     expect(captured.rejections).toEqual([
       { row: "r1785-4", body: { reason: "Covered by the vendor's SOC 2" } },
     ]);
     expect(captured.clears).toBe(1);
+    expect(captured.answers).toEqual([
+      { row_id: "r1785-1", scf_id: "IAC-06", anchor_fit: "exact" },
+    ]);
 
     await expect(
       page.getByTestId("control-import-progress-approved"),
@@ -591,15 +669,41 @@ test.describe("control import review (#1785)", () => {
       timeout: 30_000,
     });
     await page.getByTestId("control-import-approve-clear").click();
-    await page.getByTestId("control-import-approve-clear-confirm-ok").click();
+    const panel = page.getByTestId("control-import-clear-panel");
+    await panel.getByTestId("anchor-fit-exact").check();
+    await panel.getByTestId("control-import-clear-submit").click();
     await expect(page.getByTestId("toast")).toContainText(
       "an approve-clear of this batch is already running",
     );
     await expect(page.getByTestId("control-import-clear-error")).toHaveCount(0);
+    await expect(panel.getByTestId("anchor-fit-exact")).toBeChecked();
     await expect(rowCard(page, "ORG-AC-01")).toHaveAttribute(
       "data-status",
       "pending",
     );
+  });
+  test("a skipped answer keeps the panel open with the reason", async ({
+    authedPage: page,
+  }) => {
+    const reason = "the top candidate is now IAC-17, not IAC-06";
+    await mockImport(page, { skipReason: reason });
+    await page.goto(`/controls/imports/${BATCH_ID}`);
+    await expect(page.getByTestId("control-import-row")).toHaveCount(4, {
+      timeout: 30_000,
+    });
+    await page.getByTestId("control-import-approve-clear").click();
+    const panel = page.getByTestId("control-import-clear-panel");
+    await panel.getByTestId("anchor-fit-exact").check();
+    await panel.getByTestId("control-import-clear-submit").click();
+    await expect(
+      panel.getByTestId("control-import-clear-skipped"),
+    ).toContainText(`ORG-AC-01: ${reason}`);
+    await expect(panel.getByTestId("anchor-fit-exact")).toBeChecked();
+    await expect(
+      page
+        .getByTestId("toast")
+        .filter({ hasText: "Approved 0 of 1 answered row; 1 skipped" }),
+    ).toHaveCount(1);
   });
   test("approve as not mapped yet sends the explicit choice (#3214)", async ({
     authedPage: page,
@@ -643,6 +747,8 @@ test.describe("control import review (#1785)", () => {
       .getByTestId("control-import-approve-candidate")
       .first()
       .click();
+    await review.getByTestId("anchor-fit-exact").check();
+    await review.getByTestId("anchor-fit-confirm").click();
     await expect(review).toHaveAttribute("data-status", "approved");
 
     // (c) An unparseable sheet value shows Everything and is approvable
@@ -656,17 +762,18 @@ test.describe("control import review (#1785)", () => {
       .getByTestId("control-import-approve-candidate")
       .first()
       .click();
+    await monitoring.getByTestId("anchor-fit-exact").check();
+    await monitoring.getByTestId("anchor-fit-confirm").click();
     await expect(monitoring).toHaveAttribute("data-status", "approved");
 
-    expect(captured.approvals).toEqual([
-      {
-        row: "r1785-2",
-        body: { candidate_rank: 1, applicability_expr: { op: "true" } },
-      },
-      {
-        row: "r1785-3",
-        body: { candidate_rank: 1, applicability_expr: { op: "true" } },
-      },
+    const sent = captured.approvals.map((a) => [
+      a.row,
+      a.body.anchor_fit,
+      a.body.applicability_expr,
+    ]);
+    expect(sent).toEqual([
+      ["r1785-2", "exact", { op: "true" }],
+      ["r1785-3", "exact", { op: "true" }],
     ]);
   });
 });

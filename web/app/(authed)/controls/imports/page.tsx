@@ -34,20 +34,13 @@ import {
   stageUpload,
   uploadForm,
 } from "@/lib/api/control-import-upload";
+import { listFrameworksWithVersions } from "@/lib/api/framework-import";
 import {
   type Assignments,
   initialAssignments,
   missingRequired,
   uploadMapping,
 } from "@/lib/import/column-mapping";
-
-type Framework = { id: string; name: string; slug: string };
-
-async function fetchFrameworks(): Promise<Framework[]> {
-  const res = await fetch("/api/frameworks");
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-  return ((await res.json()) as { frameworks: Framework[] }).frameworks;
-}
 
 export default function ControlImportUploadPage() {
   const router = useRouter();
@@ -60,8 +53,9 @@ export default function ControlImportUploadPage() {
   const [assignments, setAssignments] = useState<Assignments>({});
 
   const frameworksQ = useQuery({
-    queryKey: ["frameworks"],
-    queryFn: fetchFrameworks,
+    // #3221: the organisation's own frameworks come with `include=versions`.
+    queryKey: ["frameworks", "versions"],
+    queryFn: listFrameworksWithVersions,
   });
 
   const fields = preview ? controlMappingFields(preview) : [];
@@ -158,6 +152,16 @@ export default function ControlImportUploadPage() {
                 </option>
               ))}
             </Select>
+            {frameworksQ.isError ? (
+              <Alert
+                variant="destructive"
+                data-testid="control-import-frameworks-error"
+              >
+                <AlertDescription>
+                  Could not load frameworks: {frameworksQ.error.message}
+                </AlertDescription>
+              </Alert>
+            ) : null}
           </div>
           <div className="space-y-1.5">
             <label htmlFor={fileId} className="text-sm font-medium">

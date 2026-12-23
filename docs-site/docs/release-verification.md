@@ -59,6 +59,11 @@ Edge images (`:edge` and `:main-<sha7>`) are deliberately unsigned. They
 carry build provenance and SBOM attestations, but cosign signatures are
 reserved for promoted release tags.
 
+The SBOMs, for release archives and container images alike, are built from Go
+module data and so do not list code copied into this repository:
+`internal/jsonpath` is a modified copy of `github.com/PaesslerAG/jsonpath`
+v0.1.1 (BSD 3-clause), in the server and CLI binaries.
+
 ## Verify Provenance
 
 Binary archives and stable container images also carry GitHub

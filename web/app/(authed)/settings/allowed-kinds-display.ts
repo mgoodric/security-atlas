@@ -44,3 +44,17 @@ export function kindsLabel(kinds: string[] | null | undefined): string {
 export function isAnyKind(kinds: string[] | null | undefined): boolean {
   return !kinds || kinds.length === 0;
 }
+
+export const CALENDAR_ROTATE_REASON =
+  "A calendar feed token cannot be rotated; revoke it and subscribe to the calendar again.";
+
+/** #3384: why Rotate is unavailable for a key, or undefined when it is not.
+ *  The platform refuses to rotate a calendar feed token (#3336).
+ */
+export function calendarRotateReason(
+  kinds: string[] | null | undefined,
+): string | undefined {
+  return kinds?.includes("calendar.read.v1")
+    ? CALENDAR_ROTATE_REASON
+    : undefined;
+}

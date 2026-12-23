@@ -12,6 +12,7 @@ import {
   effectiveImplementationType,
   fitLabel,
   initialApplicability,
+  isClearRow,
   parseApplicability,
   rowPath,
   rowsQuery,
@@ -101,6 +102,31 @@ describe("topCandidates", () => {
   });
 });
 
+describe("isClearRow", () => {
+  const tested = [{ code: "CC6.1", requirement_id: "r1" }];
+  const top = (over: Partial<Candidate>) =>
+    row({
+      tested_under: tested,
+      candidates: [cand({ reaches: tested, ...over })],
+    });
+
+  it("is a pending row whose top crosswalk candidate reaches all", () => {
+    expect(isClearRow(top({}))).toBe(true);
+  });
+
+  it("is not clear otherwise", () => {
+    for (const r of [
+      top({ source: "keyword" }),
+      top({ reaches: [] }),
+      { ...top({}), status: "approved" },
+      { ...top({}), tested_under: [] },
+      { ...top({}), candidates: [] },
+    ]) {
+      expect(isClearRow(r)).toBe(false);
+    }
+  });
+});
+
 describe("batchProgress", () => {
   it("tallies staged rows by status and keeps upload refusals apart", () => {
     const batch = {
@@ -146,18 +172,21 @@ describe("approveClearMessage", () => {
     skipped: null,
   };
   it("reports approved, duplicates and skips", () => {
-    expect(approveClearMessage(base)).toBe(
-      "Approved 2 of 3 clear rows; 1 marked duplicate",
+    expect(approveClearMessage(base, 3)).toBe(
+      "Approved 2 of 3 answered rows; 1 marked duplicate",
     );
     expect(
-      approveClearMessage({
-        ...base,
-        qualifying: 1,
-        approved_count: 0,
-        duplicates: null,
-        skipped: [{ row_number: 2, external_id: "X", reason: "decided" }],
-      }),
-    ).toBe("Approved 0 of 1 clear row; 1 skipped");
+      approveClearMessage(
+        {
+          ...base,
+          qualifying: 4,
+          approved_count: 0,
+          duplicates: null,
+          skipped: [{ row_number: 2, external_id: "X", reason: "decided" }],
+        },
+        1,
+      ),
+    ).toBe("Approved 0 of 1 answered row; 1 skipped");
   });
 });
 

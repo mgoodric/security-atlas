@@ -131,13 +131,16 @@ type periodWire struct {
 	// join the catalog, and a period whose framework version no longer
 	// resolves has an empty label — in both cases the field is omitted
 	// and the frontend falls back to the framework_version_id.
-	FrameworkLabel string     `json:"framework_label,omitempty"`
-	PeriodStart    time.Time  `json:"period_start"`
-	PeriodEnd      time.Time  `json:"period_end"`
-	Status         string     `json:"status"`
-	FrozenAt       *time.Time `json:"frozen_at,omitempty"`
-	FrozenHashHex  string     `json:"frozen_hash,omitempty"`
-	FrozenBy       string     `json:"frozen_by,omitempty"`
+	FrameworkLabel string `json:"framework_label,omitempty"`
+	// FrameworkSlug is on the LIST path only (#3221), for the framework
+	// filter.
+	FrameworkSlug string     `json:"framework_slug,omitempty"`
+	PeriodStart   time.Time  `json:"period_start"`
+	PeriodEnd     time.Time  `json:"period_end"`
+	Status        string     `json:"status"`
+	FrozenAt      *time.Time `json:"frozen_at,omitempty"`
+	FrozenHashHex string     `json:"frozen_hash,omitempty"`
+	FrozenBy      string     `json:"frozen_by,omitempty"`
 	// FreezeRevision is the latest freeze revision, RevisionHashHex its
 	// hash; frozen_hash stays the original freeze's (#1742). A revision
 	// above 1 means a historical import amended the frozen period, which
@@ -428,6 +431,7 @@ func periodWireFrom(p period.Period) periodWire {
 		PeriodEnd:          p.PeriodEnd,
 		Status:             string(p.Status),
 		FrameworkLabel:     p.FrameworkLabel,
+		FrameworkSlug:      p.FrameworkSlug,
 		CreatedBy:          p.CreatedBy,
 		CreatedAt:          p.CreatedAt,
 		UpdatedAt:          p.UpdatedAt,

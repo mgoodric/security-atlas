@@ -163,15 +163,17 @@ describe("applyFilters", () => {
     expect(out).toEqual([]);
   });
 
-  test("framework filter is a no-op for v1 (no label endpoint)", () => {
-    // Even with framework narrowed, every row stays — until the label
-    // endpoint lands. The pill still renders so the UI shape stays
-    // stable across slices.
-    const out = applyFilters(allRows, {
+  test("framework filter narrows on framework_slug (#3221)", () => {
+    const rows = [
+      period("01", { framework_slug: "soc2" }),
+      period("02", { framework_slug: "org-house-rules" }),
+      period("03"),
+    ];
+    const out = applyFilters(rows, {
       ...DEFAULT_FILTERS,
-      framework: "soc2",
+      framework: "org-house-rules",
     });
-    expect(out).toHaveLength(4);
+    expect(out.map((p) => p.id)).toEqual([rows[1]?.id]);
   });
 
   test("combining status + year narrows on every active predicate", () => {

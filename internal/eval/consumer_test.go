@@ -152,10 +152,10 @@ type evaluatorCall struct {
 	asOf      time.Time
 }
 
-func (e *fakeEvaluator) EvaluateControl(_ context.Context, controlID uuid.UUID, trigger string, asOf time.Time) (int, error) {
+func (e *fakeEvaluator) EvaluateOnIngest(_ context.Context, controlID uuid.UUID) (int, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.calls = append(e.calls, evaluatorCall{controlID, trigger, asOf})
+	e.calls = append(e.calls, evaluatorCall{controlID, TriggerIngest, FarFuture})
 	return e.result, e.err
 }
 
@@ -436,5 +436,20 @@ func TestDiscardWriter_WriteReturnsLenNilError(t *testing.T) {
 	}
 	if n0 != 0 {
 		t.Fatalf("discardWriter.Write(nil) n=%d, want 0", n0)
+	}
+}
+
+// #3263: a redelivery of a timed-out evaluation would spend the whole time
+// limit again, so the message is termed.
+func TestHandle_TimeoutIsTerminated(t *testing.T) {
+	t.Parallel()
+	eval := &fakeEvaluator{err: fmt.Errorf("eval: %w", ErrTimeout)}
+	s := newSubscriberWithEvaluator(eval)
+
+	msg := newFakeMsg(validProtoRecord(t, uuid.NewString()), validTenantHeader())
+	s.handle(context.Background(), msg)
+
+	if msg.terms != 1 || msg.acks != 0 || msg.naks != 0 {
+		t.Fatalf("timeout: terms=%d acks=%d naks=%d, want only a Term", msg.terms, msg.acks, msg.naks)
 	}
 }

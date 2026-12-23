@@ -4,6 +4,11 @@ How security-atlas binaries are built, signed, and distributed.
 
 Slice 039 wires the pipeline. This doc is the operator-facing reference.
 
+## Before anything is published
+
+The tagged commit needs a green full CI run, or the release is refused. See
+[`ci/NIGHTLY.md`](ci/NIGHTLY.md#releases).
+
 ## Distribution channels
 
 | Channel               | Audience               | URL pattern                                                     |
