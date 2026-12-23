@@ -358,4 +358,7 @@ var CanonicalToolOrder = []string{
 	"link_child_risks",
 	"unlink_child_risk",
 	"confirm_write",
+	// #3228 — the caller's own proposals
+	"list_my_proposals",
+	"withdraw_proposal",
 }

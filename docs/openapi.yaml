@@ -4713,6 +4713,26 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Ack"
+  /v1/mcp/write-proposals/{id}/withdraw:
+    post:
+      summary: POST /v1/mcp/write-proposals/{id}/withdraw
+      tags: [mcp]
+      operationId: post-v1-mcp-write-proposals-id-withdraw
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
   /v1/me:
     get:
       summary: GET /v1/me

@@ -201,7 +201,7 @@ func TestHTTP_RejectProposal(t *testing.T) {
 
 	body := `{
 		"tool_name": "create_risk",
-		"tool_input": {"title": "T", "category": "c"},
+		"tool_input": {"title": "T", "category": "operational"},
 		"ai_model_name": "m", "ai_model_version": "v"
 	}`
 	resp, raw := doJSON(t, http.MethodPost, h.ts.URL+"/v1/mcp/write-proposals", h.bearer, body)
@@ -223,6 +223,19 @@ func TestHTTP_RejectProposal(t *testing.T) {
 	}
 }
 
+// seedProposal inserts a pending row directly, as one filed before the
+// filing check (#3228) or one that has gone stale since.
+func seedProposal(t *testing.T, admin *pgxpool.Pool, tenant, tool, input string) string {
+	t.Helper()
+	var id string
+	if err := admin.QueryRow(context.Background(), `
+		INSERT INTO mcp_write_proposals (tenant_id, tool_name, tool_input, ai_model_name, ai_model_version, created_by)
+		VALUES ($1, $2, $3::jsonb, 'm', 'v', 'key_test') RETURNING id`, tenant, tool, input).Scan(&id); err != nil {
+		t.Fatalf("seed %s proposal: %v", tool, err)
+	}
+	return id
+}
+
 // ----- ISC-45 + ISC-55: non-admin gets 403 on confirm -----
 
 // #3016: the engine refuses a viewer both the create and the confirm,
@@ -238,7 +251,7 @@ func TestHTTP_ConfirmRequiresApprover(t *testing.T) {
 
 	body := `{
 		"tool_name": "create_risk",
-		"tool_input": {"title": "T", "category": "c"},
+		"tool_input": {"title": "T", "category": "operational"},
 		"ai_model_name": "m", "ai_model_version": "v"
 	}`
 	if resp, raw := doJSON(t, http.MethodPost, h.ts.URL+"/v1/mcp/write-proposals", h.viewerBearer, body); resp.StatusCode != http.StatusForbidden || !isEngineForbidden(raw) {
@@ -349,7 +362,7 @@ func TestHTTP_CrossTenantIsolation(t *testing.T) {
 
 	body := `{
 		"tool_name": "create_risk",
-		"tool_input": {"title": "secret-A", "category": "c"},
+		"tool_input": {"title": "secret-A", "category": "operational"},
 		"ai_model_name": "m", "ai_model_version": "v"
 	}`
 	resp, raw := doJSON(t, http.MethodPost, hA.ts.URL+"/v1/mcp/write-proposals", hA.bearer, body)

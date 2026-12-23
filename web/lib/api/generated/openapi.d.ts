@@ -3879,6 +3879,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/mcp/write-proposals/{id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /v1/mcp/write-proposals/{id}/withdraw */
+        post: operations["post-v1-mcp-write-proposals-id-withdraw"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me": {
         parameters: {
             query?: never;
@@ -12020,6 +12037,28 @@ export interface operations {
         };
     };
     "post-v1-mcp-write-proposals-id-reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "post-v1-mcp-write-proposals-id-withdraw": {
         parameters: {
             query?: never;
             header?: never;
