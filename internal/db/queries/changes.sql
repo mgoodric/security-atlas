@@ -105,6 +105,6 @@ SELECT
     count(*) FILTER (WHERE status = 'implemented')::bigint AS implemented,
     count(*) FILTER (WHERE status = 'verified')::bigint AS verified,
     count(*) FILTER (WHERE status <> 'verified')::bigint AS backlog,
-    count(*) FILTER (WHERE verified_at >= now() - interval '30 days')::bigint AS verified_last_30_days
+    count(*) FILTER (WHERE verified_at >= COALESCE(sqlc.narg('as_of')::timestamptz, now()) - interval '720 hours')::bigint AS verified_last_30_days
 FROM changes
 WHERE tenant_id = $1;

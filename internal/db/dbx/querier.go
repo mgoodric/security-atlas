@@ -184,7 +184,7 @@ type Querier interface {
 	// migration for why it is SECURITY DEFINER.
 	CarryOverOverlayEdges(ctx context.Context, arg CarryOverOverlayEdgesParams) (int32, error)
 	ChangeControlExistsInTenant(ctx context.Context, arg ChangeControlExistsInTenantParams) (bool, error)
-	ChangeRollup(ctx context.Context, tenantID pgtype.UUID) (ChangeRollupRow, error)
+	ChangeRollup(ctx context.Context, arg ChangeRollupParams) (ChangeRollupRow, error)
 	ChangeUserExistsInTenant(ctx context.Context, arg ChangeUserExistsInTenantParams) (bool, error)
 	// Idempotency claim: insert a pending delivery-log row for
 	// (tenant, channel, recipient, digest_key). ON CONFLICT DO NOTHING means a
@@ -2282,6 +2282,11 @@ type Querier interface {
 	//     (the periodic-review IN-vs-OUT filter from the slice narrative).
 	//   - Controls with NULL freshness_class are excluded (no cadence ->
 	//     no scheduled review).
+	//
+	// Time zones (#3278): adding days to a TIMESTAMPTZ keeps the session zone's
+	// wall clock, so across a daylight saving change the result is an hour off.
+	// Days are added in UTC: the cadence CASE is added to the UTC timestamp, and
+	// fixed periods are written in hours.
 	//
 	// Result is ordered by starts_at ascending, then by event_id ascending for
 	// a deterministic order.
