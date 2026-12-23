@@ -267,11 +267,15 @@ control bundles. This takes ~2–3 min on a 4 vCPU box.
 ## Migration safety
 
 A schema-breaking commit on `main` will run its migrations against
-the edge Postgres on the next Watchtower pull. **This is by design**
+the edge Postgres on the next `up -d` with the new images; a Watchtower pull
+alone does not run them. **This is by design**
 — edge is the canary for migration breakage. The workflow is:
 
 1. Merge a feature branch to `main`.
-2. Edge auto-updates within ~5–10 min.
+2. Edge auto-updates within ~5–10 min. The operator then runs the `pull` and
+   `up -d` commands under
+   [Upgrading](#upgrading-pull-the-compose-not-just-the-image), which run the
+   migrations.
 3. The operator opens `atlas-edge.home.gmoney.sh`. If the UI loads
    and the smoke tests pass, the migration succeeded and the change
    is safe for the next release-please cut.
@@ -319,8 +323,8 @@ docker pull ghcr.io/mgoodric/security-atlas-oscal-bridge:edge
 A newly published GHCR package can be private. If the pull is refused, make
 the package public (or `docker login ghcr.io` with read access) first.
 
-**Why.** Watchtower advances the `atlas-edge`, `web-edge`,
-`atlas-migrate-edge` and `oscal-bridge-edge` container **images**; it never re-pulls the compose
+**Why.** Watchtower advances the running `atlas-edge`, `web-edge` and
+`oscal-bridge-edge` container **images**; it never re-pulls the compose
 **file**. Services, labels, and gating are operator-managed. Slice 473
 added the always-run, backend-gating `atlas-migrate-edge` service (the
 `atlas-edge` backend is gated on it via `service_completed_successfully`),
