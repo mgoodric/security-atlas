@@ -170,8 +170,14 @@ func TestReadBundle_WantsTheFourDocumentsOnceEach(t *testing.T) {
 	} {
 		b := signedFourMember(t)
 		b.Members = members
-		if err := verifyDownload(t, downloadJSON(t, b)); err == nil {
-			t.Errorf("%s: accepted", name)
+		// The reader itself must refuse: the stale signature would fail
+		// verification whatever the reader did.
+		path := filepath.Join(t.TempDir(), "bundle.json")
+		if err := os.WriteFile(path, []byte(downloadJSON(t, b)), 0o600); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		if _, err := ReadBundle(path); err == nil {
+			t.Errorf("%s: read", name)
 		}
 	}
 }
@@ -194,7 +200,12 @@ func TestVerifyBundle_NoFreezeRevisionSuggestsReExport(t *testing.T) {
 	}
 	b.Members[0] = newMember("ssp.json", "system-security-plan", []byte(`{"ssp":2}`))
 	err = verifyDownload(t, downloadJSON(t, b))
-	if err == nil || !strings.Contains(err.Error(), "export it again") {
+	if err == nil || !strings.Contains(err.Error(), "older release") || !strings.Contains(err.Error(), "do not rely on this file") {
 		t.Errorf("error = %v, want the older-release hint", err)
+	}
+	// A directory bundle never came from the download route.
+	err = verifyDirectory(t, b)
+	if err == nil || strings.Contains(err.Error(), "older release") {
+		t.Errorf("directory error = %v, want a plain digest mismatch", err)
 	}
 }

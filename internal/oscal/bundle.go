@@ -181,7 +181,12 @@ func readDownloadedBundle(path string) (*Bundle, error) {
 	for _, m := range d.Members {
 		members = append(members, newMember(m.Filename, m.ModelType, m.OSCAL))
 	}
-	return bundleFromManifest(d.Manifest, members)
+	b, err := bundleFromManifest(d.Manifest, members)
+	if err != nil {
+		return nil, err
+	}
+	b.fromDownload = true
+	return b, nil
 }
 
 // memberFilenames are the documents every export holds.

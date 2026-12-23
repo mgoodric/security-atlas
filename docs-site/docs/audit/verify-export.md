@@ -62,15 +62,19 @@ binary against a public key the operator publishes.
 
 The digest is built from the names and hashes `manifest.json` states, so
 check both first. Run this in the bundle directory and stop unless it
-prints `members: OK` and every file reports `OK`:
+prints four lines ending `.json: OK` followed by `members: OK`:
 
 ```bash
-# Exactly the four documents, once each.
-[ "$(jq -c '[.members[].filename] | sort' manifest.json)" = \
-  '["assessment-plan.json","assessment-results.json","poam.json","ssp.json"]' ] \
-  && echo "members: OK" || echo "members: STOP, do not trust this bundle"
-# Each file matches the hash recorded for it.
-jq -r '.members[] | "\(.sha256)  \(.filename)"' manifest.json | sha256sum -c -
+# Exactly the four documents, once each, each with a plain 64-hex hash,
+# and each file matching it. Any failure ends in STOP and a non-zero status.
+jq -e '([.members[].filename] | sort) ==
+         ["assessment-plan.json","assessment-results.json","poam.json","ssp.json"]
+       and all(.members[].sha256; length == 64 and (test("[^0-9a-f]") | not))' \
+    manifest.json > /dev/null \
+  && jq -r '.members[] | "\(.sha256)  \(.filename)"' manifest.json \
+     | tr -d '\r' | sha256sum --strict -c - \
+  && echo "members: OK" \
+  || { echo "members: STOP, do not trust this bundle"; false; }
 ```
 
 The signature is over a **deterministic digest** of the bundle: the
@@ -174,7 +178,12 @@ A successful run prints, for example:
 
 ```
 OK: <bundle-dir> verifies (mode=embedded-ed25519)
+  public_key: <64 hex characters>
+  Compare it with the key the operator published.
 ```
+
+For `embedded-ed25519`, `OK` means the bundle matches the key it carries.
+It does not say whose key that is; see [Trusting the key](#trusting-the-key).
 
 For an `embedded-ed25519` bundle this is fully in-process: the manifest
 carries the ed25519 public key and the signature over the digest, and
@@ -185,8 +194,9 @@ that KMS key — if you lack KMS access, use the stock public-key path in §2
 instead.
 
 A download saved by an older release, one with no `freeze_revision`, does
-not verify: it left out signed values. It has not necessarily been altered.
-Ask the operator to export the period again.
+not verify: it left out signed values. It has not necessarily been altered,
+but nothing shows that it was not. Do not rely on it; ask the operator to
+export the period again.
 
 `atlas oscal verify` also refuses a file with a duplicate, unknown or
 differently-capitalised key, and a bundle that does not hold exactly
@@ -214,6 +224,15 @@ only inside the same bundle proves nothing about who produced it: a
 tamperer who could rewrite a member could also swap in their own key. The
 operator establishes that out-of-band link; this page is the verifier's
 half of it.
+
+The same applies to `embedded-ed25519`, the mode the self-host bundle uses.
+Ask the operator for their public key, the 64 hex characters in
+`signature.public_key`, through a channel independent of the bundle, and
+compare it with the `public_key` that `atlas oscal verify` prints (or
+`jq -r .signature.public_key <file>`). If they differ, or the operator has
+no lasting key to give you, the bundle is not shown to be theirs. An
+operator gets a lasting key by
+[setting the export signing key](../install.md#set-the-export-signing-key).
 
 ## Where to read more
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -72,6 +73,9 @@ func TestOscalCLI_SignVerifyEmbeddedRoundTrip(t *testing.T) {
 	}
 	if !strings.Contains(verifyOut, "verifies") {
 		t.Errorf("verify output should confirm, got:\n%s", verifyOut)
+	}
+	if !regexp.MustCompile(`public_key: [0-9a-f]{64}\n`).MatchString(verifyOut) {
+		t.Errorf("verify output should print the key to compare, got:\n%s", verifyOut)
 	}
 }
 

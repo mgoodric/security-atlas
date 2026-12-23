@@ -253,6 +253,11 @@ func newOscalVerifyCmd() *cobra.Command {
 			mode := oscal.ResolveMode(b.Signature.Mode)
 			lw := &lineWriter{w: cmd.OutOrStdout()}
 			lw.printf("OK: %s verifies (mode=%s)\n", dir, mode)
+			// The key travels in the bundle, so OK alone does not say who
+			// signed it: the reader compares this with the operator's.
+			if mode == oscal.ModeEmbeddedEd25519 {
+				lw.printf("  public_key: %s\n  Compare it with the key the operator published.\n", b.Signature.PublicKey)
+			}
 			return lw.err
 		},
 	}

@@ -157,12 +157,13 @@ func NewEphemeralSigner() (*Signer, error) {
 }
 
 // digestMismatch is the error for a bundle whose members do not hash to
-// the signed digest. Downloads from releases before the freeze revision
-// was included in them fail this way without having been altered.
+// the signed digest. A download from a release that left the freeze
+// revision out of the file fails this way without having been altered.
 func digestMismatch(b *Bundle) error {
 	const msg = "oscal: bundle digest mismatch — members changed since signing"
-	if b.FreezeRevision == 0 {
-		return errors.New(msg + ", or this file was downloaded from an older release: export it again")
+	if b.fromDownload && b.FreezeRevision == 0 {
+		return errors.New(msg + ", or this file was downloaded from an older release; " +
+			"either way, do not rely on this file: export the period again")
 	}
 	return errors.New(msg)
 }

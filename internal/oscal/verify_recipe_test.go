@@ -156,7 +156,7 @@ func TestVerifyExportRecipeChecksMembers(t *testing.T) {
 	if script == "" {
 		t.Fatalf("%s: no bash block echoing members:", verifyExportDoc)
 	}
-	run := func(b *Bundle, edit string) (string, error) {
+	run := func(b *Bundle, edit string, doctor ...func(man map[string]any)) (string, error) {
 		b.Signature = Signature{Algorithm: "ed25519", Signature: "00"}
 		dir := t.TempDir()
 		if _, err := b.WriteBundle(dir); err != nil {
@@ -167,6 +167,24 @@ func TestVerifyExportRecipeChecksMembers(t *testing.T) {
 				t.Fatalf("edit: %v", err)
 			}
 		}
+		for _, f := range doctor {
+			path := filepath.Join(dir, ManifestFilename)
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read manifest: %v", err)
+			}
+			var man map[string]any
+			if err := json.Unmarshal(raw, &man); err != nil {
+				t.Fatalf("parse manifest: %v", err)
+			}
+			f(man)
+			if raw, err = json.Marshal(man); err != nil {
+				t.Fatalf("marshal manifest: %v", err)
+			}
+			if err := os.WriteFile(path, raw, 0o600); err != nil {
+				t.Fatalf("write manifest: %v", err)
+			}
+		}
 		cmd := exec.Command("bash", "-c", script)
 		cmd.Dir = dir
 		out, err := cmd.CombinedOutput()
@@ -174,15 +192,35 @@ func TestVerifyExportRecipeChecksMembers(t *testing.T) {
 	}
 
 	m := fourDocuments()
-	if out, err := run(&Bundle{Members: m}, ""); err != nil || !strings.Contains(out, "members: OK") {
+	if out, err := run(&Bundle{Members: m}, ""); err != nil || !strings.Contains(out, "members: OK") || strings.Count(out, ".json: OK") != 4 {
 		t.Errorf("intact bundle: err=%v\n%s", err, out)
 	}
 	if out, err := run(&Bundle{Members: m}, "ssp.json"); err == nil {
 		t.Errorf("an edited member passed:\n%s", out)
 	}
+	// sha256sum skips a line it cannot parse, so a doctored hash must not
+	// let its edited file go unchecked. Neither edit moves the digest.
+	ssp := func(man map[string]any) map[string]any {
+		return man["members"].([]any)[0].(map[string]any)
+	}
+	for name, doctor := range map[string]func(map[string]any){
+		"carriage return on the hash": func(man map[string]any) {
+			ssp(man)["sha256"] = m[0].SHA256 + "\r"
+		},
+		"freeze line inside the hash": func(man map[string]any) {
+			ssp(man)["sha256"] = m[0].SHA256 + "\nfreeze_revision:1:abcd"
+			delete(man, "freeze_revision")
+			delete(man, "revision_hash")
+		},
+	} {
+		b := &Bundle{Members: m, FreezeRevision: 1, RevisionHash: "abcd"}
+		if out, err := run(b, "ssp.json", doctor); err == nil || strings.Contains(out, "members: OK") {
+			t.Errorf("%s: an edited member passed:\n%s", name, out)
+		}
+	}
 	poam := m[3]
 	poam.Filename = "assessment-results.json:" + m[2].SHA256 + "\npoam.json"
-	if out, _ := run(&Bundle{Members: []BundleMember{m[0], m[1], poam}}, ""); !strings.Contains(out, "members: STOP") {
+	if out, err := run(&Bundle{Members: []BundleMember{m[0], m[1], poam}}, ""); err == nil || !strings.Contains(out, "members: STOP") {
 		t.Errorf("a dropped member was not flagged:\n%s", out)
 	}
 }
