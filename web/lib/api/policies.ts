@@ -7,6 +7,7 @@ import {
   bffControlFetch,
   bffPostJSON,
   upstreamErrorMessage,
+  upstreamAPIError,
 } from "./_shared";
 
 // ----- Slice 101: /policies list view -----
@@ -257,8 +258,7 @@ export type PublishPolicyInput = {
 
 async function parsePolicy(res: Response): Promise<Policy> {
   if (!res.ok) {
-    const msg = await upstreamErrorMessage(res);
-    throw new APIError(res.status, msg);
+    throw await upstreamAPIError(res);
   }
   return ((await res.json()) as { policy: Policy }).policy;
 }

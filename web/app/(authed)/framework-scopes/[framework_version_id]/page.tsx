@@ -33,6 +33,10 @@ import { useParams } from "next/navigation";
 
 import { DetailHeader } from "@/components/detail/detail-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  isSelfApprovalRefusal,
+  SelfApprovalRefusal,
+} from "@/components/self-approval-refusal";
 import { SelfApprovedBadge } from "@/components/self-approved-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -55,6 +59,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { invalidateApprovals } from "@/lib/api/approvals";
+import { upstreamAPIError } from "@/lib/api/_shared";
 import { APIError } from "@/lib/api/base";
 import {
   FrameworkScope,
@@ -126,7 +131,7 @@ async function transition(
     },
   );
   if (!res.ok) {
-    throw new APIError(res.status, await errorMessage(res));
+    throw await upstreamAPIError(res);
   }
   return (await res.json()) as { framework_scope: FrameworkScope };
 }
@@ -156,6 +161,7 @@ export default function FrameworkScopesPage() {
     mutationFn: (id: string) => transition(id, "submit"),
     onSuccess: () => {
       setBanner(null);
+      approveMut.reset();
       reset();
     },
     onError: onTransitionError,
@@ -168,7 +174,11 @@ export default function FrameworkScopesPage() {
       setBanner(null);
       reset();
     },
-    onError: onTransitionError,
+    // A self-approval refusal has its own notice (#3210).
+    onError: (e: unknown) => {
+      if (isSelfApprovalRefusal(e)) setBanner(null);
+      else onTransitionError(e);
+    },
   });
   const activateMut = useMutation({
     mutationFn: ({
@@ -189,6 +199,7 @@ export default function FrameworkScopesPage() {
     mutationFn: ({ id, predicate }: { id: string; predicate: unknown }) =>
       patchPredicate(id, predicate),
     onSuccess: (data) => {
+      approveMut.reset();
       if (data.approval_invalidated) {
         setBanner(
           "Approval invalidated — predicate changed, resubmit for review.",
@@ -246,6 +257,11 @@ export default function FrameworkScopesPage() {
         </p>
       }
     >
+      {action?.kind === "approve" &&
+        isSelfApprovalRefusal(approveMut.error) && (
+          <SelfApprovalRefusal message={approveMut.error.message} />
+        )}
+
       {banner && (
         <Alert variant="destructive">
           <AlertTitle>Heads up</AlertTitle>

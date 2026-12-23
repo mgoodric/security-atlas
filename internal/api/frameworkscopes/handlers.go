@@ -326,7 +326,7 @@ func (h *Handler) Approve(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, frameworkscope.ErrNotFound):
 			httpresp.WriteError(w, http.StatusNotFound, "framework_scope not found")
 		case errors.Is(err, frameworkscope.ErrSelfApproval):
-			httpresp.WriteError(w, http.StatusForbidden, frameworkscope.ErrSelfApproval.Error())
+			httpresp.WriteSelfApproval(w, frameworkscope.ErrSelfApproval.Error())
 		case errors.Is(err, frameworkscope.ErrApproverNotPerson):
 			httpresp.WriteError(w, http.StatusForbidden, frameworkscope.ErrApproverNotPerson.Error())
 		case errors.Is(err, frameworkscope.ErrSubmitterUnknown):
