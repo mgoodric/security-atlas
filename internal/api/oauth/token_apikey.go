@@ -112,7 +112,7 @@ func (t *TokenEndpoint) handleAPIKeyExchange(w http.ResponseWriter, r *http.Requ
 	}
 
 	now := t.now()
-	expires := now.Add(AccessTokenLifetime)
+	expires := now.Add(t.keyLifetime)
 	for _, end := range []time.Time{key.ExpiresAt(), key.RetiresAt} {
 		if !end.IsZero() && end.Before(expires) {
 			expires = end
