@@ -525,6 +525,10 @@ func TestIssueRefusals(t *testing.T) {
 	expect(t, "super admin target", s.issue(tok, super.id), http.StatusForbidden)
 	expect(t, "self", s.issue(tok, boss.id), http.StatusBadRequest)
 	expect(t, "other tenant", s.issue(tok, stranger.id), http.StatusNotFound)
+	// Answering 403 here would tell a tenant admin who is a super admin.
+	foreign := member(t, elsewhere, authz.RoleViewer)
+	grantSuperAdmin(t, foreign)
+	expect(t, "other tenant's super admin", s.issue(tok, foreign.id), http.StatusNotFound)
 	expect(t, "viewer issuer", s.issue(s.token(t, p), sso.id), http.StatusForbidden)
 	expect(t, "super admin issuer", s.issue(s.token(t, super), boss.id), http.StatusCreated)
 	if n := str(t, `SELECT count(*)::text FROM local_password_resets WHERE tenant_id = $1 AND user_id <> $2`, tenant, boss.id); n != "0" {
@@ -713,30 +717,39 @@ func grantSuperAdmin(t *testing.T, p person) {
 // The super-admin grant sits on one row of a person who has one per tenant. It
 // protects every row, and empowers every row, at issue and at redemption.
 func TestSuperAdminGrantOnASiblingRow(t *testing.T) {
-	s, a, b := newStack(t), seedTenant(t), seedTenant(t)
-	boss := member(t, a, authz.RoleAdmin)
-	bossTok := s.token(t, boss)
-
-	p := member(t, a, authz.RoleViewer)
-	grantSuperAdmin(t, sibling(t, p, b, authz.RoleViewer))
-	expect(t, "issue for a sibling-row super admin", s.issue(bossTok, p.id), http.StatusForbidden)
-
-	later := member(t, a, authz.RoleViewer)
-	laterB := sibling(t, later, b, authz.RoleViewer)
-	link := s.link(t, bossTok, later.id)
-	before := str(t, `SELECT password_hash FROM local_credentials WHERE user_id = $1`, later.id)
-	grantSuperAdmin(t, laterB)
-	expect(t, "redeem after a sibling-row grant", s.reset(link, newPass), http.StatusBadRequest)
-	if after := str(t, `SELECT password_hash FROM local_credentials WHERE user_id = $1`, later.id); after != before {
-		t.Error("the super admin's password changed")
+	setup := func(t *testing.T) (stack, uuid.UUID, uuid.UUID, string) {
+		s, a, b := newStack(t), seedTenant(t), seedTenant(t)
+		return s, a, b, s.token(t, member(t, a, authz.RoleAdmin))
 	}
 
-	root := member(t, a, authz.RoleAdmin)
-	grantSuperAdmin(t, sibling(t, root, b, authz.RoleViewer))
-	target := member(t, a, authz.RoleAdmin)
-	grantSuperAdmin(t, target)
-	rootTok := s.token(t, root)
-	expect(t, "redeem for a sibling-row super-admin issuer", s.reset(s.link(t, rootTok, target.id), newPass), http.StatusNoContent)
+	t.Run("issue for the target", func(t *testing.T) {
+		s, a, b, bossTok := setup(t)
+		p := member(t, a, authz.RoleViewer)
+		grantSuperAdmin(t, sibling(t, p, b, authz.RoleViewer))
+		expect(t, "issue", s.issue(bossTok, p.id), http.StatusForbidden)
+	})
+
+	t.Run("redeem after the target was granted", func(t *testing.T) {
+		s, a, b, bossTok := setup(t)
+		p := member(t, a, authz.RoleViewer)
+		inB := sibling(t, p, b, authz.RoleViewer)
+		link := s.link(t, bossTok, p.id)
+		before := str(t, `SELECT password_hash FROM local_credentials WHERE user_id = $1`, p.id)
+		grantSuperAdmin(t, inB)
+		expect(t, "redeem", s.reset(link, newPass), http.StatusBadRequest)
+		if after := str(t, `SELECT password_hash FROM local_credentials WHERE user_id = $1`, p.id); after != before {
+			t.Error("the super admin's password changed")
+		}
+	})
+
+	t.Run("issue and redeem by the issuer", func(t *testing.T) {
+		s, a, b, _ := setup(t)
+		root := member(t, a, authz.RoleAdmin)
+		grantSuperAdmin(t, sibling(t, root, b, authz.RoleViewer))
+		target := member(t, a, authz.RoleAdmin)
+		grantSuperAdmin(t, target)
+		expect(t, "redeem", s.reset(s.link(t, s.token(t, root), target.id), newPass), http.StatusNoContent)
+	})
 }
 
 // A machine client's token is no person's sign-in: it can neither change a
@@ -802,5 +815,22 @@ func TestCutoffIsNeverLowered(t *testing.T) {
 	}
 	if after := str(t, `SELECT not_before::text FROM user_session_cutoffs WHERE user_id = $1`, p.id); after != before {
 		t.Errorf("not_before = %s, was %s", after, before)
+	}
+}
+
+// Without a super-admin checker the guard cannot run, so no link is issued.
+func TestIssueFailsClosedWithoutASuperAdminChecker(t *testing.T) {
+	newStack(t) // opens the pools
+	tenant := seedTenant(t)
+	boss := member(t, tenant, authz.RoleAdmin)
+	p := member(t, tenant, authz.RoleViewer)
+	store := localpassword.NewStore(app, hasher(t), nil)
+	_, token, err := store.Issue(context.Background(), tenant,
+		localpassword.Actor{UserID: boss.id, Principal: "user:" + boss.id.String()}, p.id)
+	if !errors.Is(err, superadmin.ErrNoPool) || token != "" {
+		t.Errorf("Issue = %q, %v; want ErrNoPool and no token", token, err)
+	}
+	if n := str(t, `SELECT count(*)::text FROM local_password_resets WHERE tenant_id = $1`, tenant); n != "0" {
+		t.Errorf("%s link(s) stored", n)
 	}
 }

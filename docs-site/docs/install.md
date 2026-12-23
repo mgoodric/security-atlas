@@ -164,7 +164,7 @@ admin never sees the new password. Only an admin of the same tenant can do
 this, not for their own account, and only a super-admin can do it for a
 super-admin.
 
-A change or reset signs the person out everywhere else. API keys they hold
+A change or reset ends the person's other signed-in sessions. API keys they hold
 keep working, and can still be exchanged for tokens that act as that person.
 If the account was compromised, revoke the keys too.
 

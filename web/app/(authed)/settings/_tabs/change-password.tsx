@@ -50,58 +50,61 @@ export function ChangePasswordForm({
   ] as const;
 
   return (
-    <form
-      className="max-w-sm space-y-3 border-t pt-4"
-      data-testid="settings-change-password"
-      onSubmit={(e) => {
-        e.preventDefault();
-        change.mutate();
-      }}
-    >
-      <h3 className="text-sm font-medium">Change password</h3>
-      <p id="password-rules" className="text-xs text-muted-foreground">
-        It {PASSWORD_RULES}. Changing it ends your other signed-in sessions. API
-        keys keep working: if your account was compromised,{" "}
-        {canManageKeys
-          ? "revoke them."
-          : "ask an administrator to revoke them."}
-      </p>
+    <div className="max-w-sm space-y-3 border-t pt-4">
+      <form
+        className="space-y-3"
+        data-testid="settings-change-password"
+        onSubmit={(e) => {
+          e.preventDefault();
+          change.mutate();
+        }}
+      >
+        <h3 className="text-sm font-medium">Change password</h3>
+        <p id="password-rules" className="text-xs text-muted-foreground">
+          It {PASSWORD_RULES}. Changing it ends your other signed-in sessions.
+          API keys keep working: if your account was compromised,{" "}
+          {canManageKeys
+            ? "revoke them."
+            : "ask an administrator to revoke them."}
+        </p>
+        {fields.map(([id, label, value, set]) => (
+          <div key={id} className="space-y-1">
+            <label htmlFor={id} className="text-sm font-medium">
+              {label}
+            </label>
+            <Input
+              id={id}
+              type="password"
+              required
+              minLength={id === "new-password" ? PASSWORD_MIN : undefined}
+              maxLength={PASSWORD_MAX}
+              autoComplete={
+                id === "current-password" ? "current-password" : "new-password"
+              }
+              aria-describedby="password-rules"
+              value={value}
+              onChange={(e) => set(e.target.value)}
+            />
+          </div>
+        ))}
+        {change.error ? (
+          <p className="text-xs text-destructive" role="alert">
+            {change.error.message}
+          </p>
+        ) : null}
+        {change.isSuccess ? (
+          <p className="text-xs" role="status">
+            Password changed.
+          </p>
+        ) : null}
+        <Button type="submit" disabled={change.isPending}>
+          Change password
+        </Button>
+      </form>
+      {/* Outside the form, so its buttons can never submit it. */}
       {canManageKeys ? (
         <MintedKeysWarning userId={userId} context="own-password" />
       ) : null}
-      {fields.map(([id, label, value, set]) => (
-        <div key={id} className="space-y-1">
-          <label htmlFor={id} className="text-sm font-medium">
-            {label}
-          </label>
-          <Input
-            id={id}
-            type="password"
-            required
-            minLength={id === "new-password" ? PASSWORD_MIN : undefined}
-            maxLength={PASSWORD_MAX}
-            autoComplete={
-              id === "current-password" ? "current-password" : "new-password"
-            }
-            aria-describedby="password-rules"
-            value={value}
-            onChange={(e) => set(e.target.value)}
-          />
-        </div>
-      ))}
-      {change.error ? (
-        <p className="text-xs text-destructive" role="alert">
-          {change.error.message}
-        </p>
-      ) : null}
-      {change.isSuccess ? (
-        <p className="text-xs" role="status">
-          Password changed.
-        </p>
-      ) : null}
-      <Button type="submit" disabled={change.isPending}>
-        Change password
-      </Button>
-    </form>
+    </div>
   );
 }

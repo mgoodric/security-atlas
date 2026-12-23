@@ -289,6 +289,16 @@ func (s *Store) issuerMayReset(ctx context.Context, tx pgx.Tx, tenantID, issuer,
 	if err != nil {
 		return fmt.Errorf("localpassword: check issuer: %w", err)
 	}
+	// Before the super-admin check, which reads every tenant: a foreign id
+	// must answer "not found" whoever it belongs to.
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE tenant_id = $1 AND id = $2)`,
+		tenantID, target).Scan(&exists); err != nil {
+		return fmt.Errorf("localpassword: look up user: %w", err)
+	}
+	if !exists {
+		return ErrNotFound
+	}
 	if s.superAdmins == nil {
 		return superadmin.ErrNoPool
 	}
@@ -338,14 +348,6 @@ func (s *Store) Issue(ctx context.Context, tenantID uuid.UUID, actor Actor, targ
 		if target == actor.UserID {
 			return ErrSelf
 		}
-		var exists bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE tenant_id = $1 AND id = $2)`,
-			tenantID, target).Scan(&exists); err != nil {
-			return fmt.Errorf("localpassword: look up user: %w", err)
-		}
-		if !exists {
-			return ErrNotFound
-		}
 		a, err := readAccount(ctx, tx, tenantID, target)
 		if err != nil {
 			return err
@@ -384,7 +386,8 @@ const usableLink = `tenant_id = $1 AND token_hash = $2 AND used_at IS NULL
 // dead folds every reason a link cannot be used into ErrInvalidLink.
 func dead(err error) error {
 	switch {
-	case errors.Is(err, ErrNotAdmin), errors.Is(err, ErrSuperAdmin), errors.Is(err, ErrNoLocalPassword):
+	case errors.Is(err, ErrNotAdmin), errors.Is(err, ErrSuperAdmin), errors.Is(err, ErrNoLocalPassword),
+		errors.Is(err, ErrNotFound):
 		return ErrInvalidLink
 	}
 	return err
