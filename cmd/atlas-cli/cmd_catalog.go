@@ -102,7 +102,8 @@ func newCatalogImportSCFCmd() *cobra.Command {
 				return err
 			}
 			printEdgeRemapCounts(os.Stdout, edges.Queued)
-			fmt.Printf("crosswalk_edges carried_forward=%d closed=%d\n", edges.Carried, edges.Closed)
+			fmt.Printf("crosswalk_edges carried_forward=%d closed=%d private_left_out=%d\n",
+				edges.Carried, edges.Closed, edges.PrivateLeftOut)
 
 			// #1804: queue every tenant's active overlay edge left on an
 			// older release's anchor for that tenant's writers; #2554:

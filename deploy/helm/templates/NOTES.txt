@@ -40,12 +40,41 @@ Change this password immediately after first sign-in.
 OIDC is configured against issuer {{ .Values.oidc.issuer }}.
 {{- end }}
 
-Password reset links do not work on this chart yet: the server is not given
-DATABASE_URL, so issuing or using one answers 503. To reset a password, run
-`atlas-cli users reset-password --email <address>` from a machine that can reach
-Postgres, with DATABASE_URL set to the atlas_migrate connection. It reads the
-new password from stdin and shows no prompt: see "Change, reset or recover a
-password" in the install guide for a way that keeps it off screen.
+{{ if .Release.IsUpgrade -}}
+The server now has DATABASE_URL. On its first start it expires every exception
+already past its end date, raises notices for everything already overdue and
+sends digests. Stale-evidence alerts start too: one in-app alert per active user
+per stale control every 6 hours. See "Upgrading a Helm install" in the install
+guide.
+
+{{ end -}}
+{{ $backup := include "security-atlas.backupFacts" . | fromYaml -}}
+{{ if $backup.disabled -}}
+The in-process database backup is OFF: back up Postgres yourself (see the backup
+and restore guide).
+{{- else -}}
+The in-process database backup is ON, because of what atlas.extraEnv sets. Give
+it a mounted volume or the s3 target (see the backup and restore guide).
+{{- end }}
+{{- if not $backup.version }}
+
+WARNING: the atlas image tag "{{ $backup.tag }}" is not a version, so the chart cannot
+check it. Images 1.18.0 to 2.1.0 ignore ATLAS_BACKUP_ENABLED and start backups
+inside the pod, and a node can keep an old copy of a floating tag. Set image.tag
+to a version newer than 2.1.0.
+{{- end }}
+
+If the only admin is locked out, reset the password from a machine that can
+reach Postgres:
+
+  security-atlas-cli users reset-password --email <address>
+
+The command is in the release archive (it is called atlas-cli in the
+security-atlas-cli and security-atlas-bootstrap images). Set DATABASE_URL to the
+atlas_migrate connection, which the chart's Secret holds under
+DATABASE_URL_MIGRATE. It reads the new password from stdin and shows no prompt:
+see "Change, reset or recover a password" in the install guide for a way that
+keeps it off screen.
 
 {{ if not .Values.secrets.existingSecret -}}
 WARNING: this release rendered an inline Secret from values. Every credential

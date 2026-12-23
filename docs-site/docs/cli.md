@@ -78,7 +78,8 @@ prints a warning on stderr every time it is set.
 
 Commands that write directly to Postgres (`catalog`, `policy seed-stock`,
 `demo`, `evidence verify`) take a `--dsn` / `--database-url` instead and read
-`DATABASE_URL` or `DATABASE_URL_APP` from the environment. The import
+`DATABASE_URL` or `DATABASE_URL_APP` from the environment (`evidence verify`
+reads only `DATABASE_URL_APP`). The import
 commands need the `atlas_migrate` role; the read/verify paths use `atlas_app`.
 
 ## Tenant flags

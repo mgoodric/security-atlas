@@ -1,12 +1,15 @@
 package backup
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // discardWriter satisfies io.Writer for a discard slog handler (mirrors the
@@ -78,4 +81,24 @@ func replaceDBName(dsn, name string) string {
 		return strings.Join(parts, " ")
 	}
 	return strings.TrimSpace(dsn) + " dbname=" + name
+}
+
+// connConfig reads a pool DSN as the configuration of one connection. The
+// pool_* parameters are dropped: a single connection would send them to the
+// server, which rejects them (#3289).
+func connConfig(dsn string) (*pgx.ConnConfig, error) {
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	return cfg.ConnConfig, nil
+}
+
+// connect opens one connection from a DSN that may carry pool_* parameters.
+func connect(ctx context.Context, dsn string) (*pgx.Conn, error) {
+	cfg, err := connConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.ConnectConfig(ctx, cfg)
 }

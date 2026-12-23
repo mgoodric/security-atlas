@@ -48,7 +48,9 @@ services:
     depends_on:
       - postgres
     environment:
-      DATABASE_URL: postgres://atlas_app:CHANGE_ME@postgres:5432/security_atlas?sslmode=disable
+      # The atlas_app connection. The in-process backup and the scheduled jobs
+      # use DATABASE_URL: set that to the atlas_migrate connection to run them.
+      DATABASE_URL_APP: postgres://atlas_app:CHANGE_ME@postgres:5432/security_atlas?sslmode=disable
       ATLAS_LISTEN_ADDR: 0.0.0.0:8080
     ports:
       - "8080:8080"

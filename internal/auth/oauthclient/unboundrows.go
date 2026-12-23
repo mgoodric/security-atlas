@@ -34,6 +34,9 @@ import (
 // fail, or cascade into the ledger (ON DELETE CASCADE / SET NULL). Retained
 // tables are listed, with the reason, and are not counted toward a purge.
 // The requirements of a retained framework version are retained with it.
+// Catalog edges (fw_to_scf_edges) have no tenant_id: those of an all-zeros
+// requirement go with it by cascade, so they are listed and counted too
+// (#3264), and retained when the requirements are.
 //
 // Both run on a caller-supplied transaction over the BYPASSRLS
 // (atlas_migrate) connection: every tenant-scoped table is under FORCE ROW
@@ -78,6 +81,8 @@ type tableRef = tenantpurge.TableRef
 var (
 	requirementsTable = tableRef{Schema: "public", Name: "framework_requirements"}
 	versionsTable     = tableRef{Schema: "public", Name: "framework_versions"}
+	// edgesTable is listed but never deleted from directly: see countUnboundEdges.
+	edgesTable = tableRef{Schema: "public", Name: "fw_to_scf_edges"}
 )
 
 type foreignKey struct {
@@ -204,7 +209,7 @@ func purgeUnboundRows(ctx context.Context, tx pgx.Tx, confirm string, osUser str
 
 	var pending []tableRef
 	for i, c := range before {
-		if c.Retained == "" {
+		if c.Retained == "" && refs[i] != edgesTable {
 			pending = append(pending, refs[i])
 		}
 	}
@@ -341,8 +346,30 @@ func listUnbound(ctx context.Context, tx pgx.Tx) ([]UnboundTableCount, []tableRe
 			out = append(out, UnboundTableCount{Table: table.String(), Rows: n, Retained: retained[table]})
 			refs = append(refs, table)
 		}
+		if table == requirementsTable && n > 0 {
+			edges, err := countUnboundEdges(ctx, tx)
+			if err != nil {
+				return nil, nil, err
+			}
+			if edges > 0 {
+				out = append(out, UnboundTableCount{Table: edgesTable.String(), Rows: edges, Retained: retained[table]})
+				refs = append(refs, edgesTable)
+			}
+		}
 	}
 	return out, refs, nil
+}
+
+// countUnboundEdges counts the catalog edges of all-zeros requirements, which
+// deleting those requirements cascades to.
+func countUnboundEdges(ctx context.Context, tx pgx.Tx) (int64, error) {
+	var n int64
+	q := "SELECT count(*) FROM " + edgesTable.Ident() + " e JOIN " + requirementsTable.Ident() +
+		" r ON r.id = e.framework_requirement_id WHERE r.tenant_id = $1"
+	if err := tx.QueryRow(ctx, q, uuid.Nil).Scan(&n); err != nil {
+		return 0, fmt.Errorf("oauthclient: count catalog edges of all-zeros requirements: %w", err)
+	}
+	return n, nil
 }
 
 // retainedTables returns, for every tenant-scoped table a purge keeps, the

@@ -33,12 +33,14 @@ package backup
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 )
 
 // Environment variable names, prefixed ATLAS_BACKUP_ per the platform
 // ATLAS_* config convention (mirrors internal/notify/email + internal/llm).
 const (
+	envBackupEnabled     = "ATLAS_BACKUP_ENABLED" // false turns both loops off
 	envBackupDir         = "ATLAS_BACKUP_DIR"
 	envBackupInterval    = "ATLAS_BACKUP_INTERVAL"
 	envVerifyInterval    = "ATLAS_BACKUP_VERIFY_INTERVAL"
@@ -68,6 +70,12 @@ const (
 
 // Config is the env-driven backup configuration for self-host (D1/D4/D5).
 type Config struct {
+	// Enabled starts the backup and restore-verification loops. On unless
+	// ATLAS_BACKUP_ENABLED parses as false (the Helm chart sets it so).
+	Enabled bool
+	// InvalidEnabled holds an ATLAS_BACKUP_ENABLED value that is not a
+	// boolean, for the caller to log. Backups stay on in that case.
+	InvalidEnabled string
 	// TargetKind is "local" (default) or "s3".
 	TargetKind string
 	// Dir is the local-target directory: ATLAS_BACKUP_DIR when set, else
@@ -105,6 +113,7 @@ func ConfigFromEnv() Config {
 // configFromLookup is the testable core of ConfigFromEnv.
 func configFromLookup(lookup func(string) (string, bool)) Config {
 	cfg := Config{
+		Enabled:        true,
 		TargetKind:     "local",
 		Dir:            DefaultDir,
 		Interval:       DefaultInterval,
@@ -113,6 +122,13 @@ func configFromLookup(lookup func(string) (string, bool)) Config {
 		KeepDaily:      DefaultKeepDaily,
 		KeepWeekly:     DefaultKeepWeekly,
 		MaintenanceDB:  DefaultMaintenanceDB,
+	}
+	if v, ok := lookup(envBackupEnabled); ok && v != "" {
+		if on, err := strconv.ParseBool(v); err == nil {
+			cfg.Enabled = on
+		} else {
+			cfg.InvalidEnabled = v
+		}
 	}
 	if v, ok := lookup(envTargetKind); ok && (v == "local" || v == "s3") {
 		cfg.TargetKind = v

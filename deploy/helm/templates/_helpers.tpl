@@ -119,3 +119,42 @@ operator-supplied external endpoint from values.
 {{- default "default" .Values.serviceAccount.name -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+#3289: what the chart can tell about the atlas image and the in-process backup.
+Returns YAML: tag, version ("" when the tag is not a version), inRange (the
+image has the backup but not ATLAS_BACKUP_ENABLED), askedOn (extraEnv sets it
+true), ownDSN (extraEnv sets DATABASE_URL) and disabled (the backup will not run).
+*/}}
+{{- define "security-atlas.backupFacts" -}}
+{{- $tag := .Values.atlas.image.tag | default .Values.image.tag | default .Chart.AppVersion | toString -}}
+{{- $version := $tag | splitList "@" | first | trimPrefix "v" -}}
+{{- /*
+"X.Y" is read as "X.Y.0". "1" and "2" are the floating major tags of releases
+that are in range: the next release is a new major, so neither tag moves again.
+*/ -}}
+{{- if regexMatch "^[0-9]+\\.[0-9]+$" $version -}}{{- $version = printf "%s.0" $version -}}{{- end -}}
+{{- if eq $version "1" -}}{{- $version = "1.21.0" -}}{{- end -}}
+{{- if eq $version "2" -}}{{- $version = "2.1.0" -}}{{- end -}}
+{{- if not (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+$" $version) -}}{{- $version = "" -}}{{- end -}}
+{{- $inRange := false -}}
+{{- if $version -}}{{- $inRange = semverCompare ">=1.18.0, <=2.1.0" $version -}}{{- end -}}
+{{- $askedOn := false -}}
+{{- $askedOff := true -}}
+{{- $ownDSN := false -}}
+{{- range .Values.atlas.extraEnv -}}
+{{- if eq .name "DATABASE_URL" -}}{{- $ownDSN = true -}}{{- end -}}
+{{- if eq .name "ATLAS_BACKUP_ENABLED" -}}
+{{- $askedOn = has (toString .value) (list "1" "t" "T" "true" "TRUE" "True") -}}
+{{- $askedOff = has (toString .value) (list "0" "f" "F" "false" "FALSE" "False") -}}
+{{- end -}}
+{{- end -}}
+{{- $off := $askedOff -}}
+{{- if and $inRange $ownDSN -}}{{- $off = false -}}{{- end -}}
+tag: {{ $tag | quote }}
+version: {{ $version | quote }}
+inRange: {{ $inRange }}
+askedOn: {{ $askedOn }}
+ownDSN: {{ $ownDSN }}
+disabled: {{ $off }}
+{{- end -}}
