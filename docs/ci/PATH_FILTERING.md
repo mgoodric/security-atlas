@@ -147,6 +147,8 @@ The `resolve` step then sets `go` and `web`:
 
 - `schedule` and `workflow_dispatch` (full runs, [`NIGHTLY.md`](NIGHTLY.md)):
   `code`, `go` and `web` are all true; the diff filter does not run.
+- Pull request runs are review or full runs ([`FULL_CI.md`](FULL_CI.md)); a full
+  one that changes code sets both tiers.
 - `push` (to `main`) and `merge_group`: both tiers equal `code`, whatever
   the diff. `main` runs everything, so it backstops a misclassification.
 - `pull_request` with `code=false`: both false (the docs-only path,

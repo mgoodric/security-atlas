@@ -1,0 +1,60 @@
+# Review runs and the full run (#3380)
+
+A pull request push gets a **review run**. A merge needs a **full run** on the
+exact head.
+
+|                                                             | Review run       | Full run                              |
+| ----------------------------------------------------------- | ---------------- | ------------------------------------- |
+| Tiers                                                       | by changed paths | `go` and `web` both, unless docs only |
+| Self-host bundle, helm on kind, prod-build e2e, fuzz, Trivy | not run          | run                                   |
+| Gate check                                                  | `Review Gate`    | `CI · merge-gate`                     |
+
+`CI · merge-gate` is required by branch protection. A review run never posts it,
+so the pull request stays pending, not red. `gh pr checks` does not list a
+check that was never posted: an all-green list can still be unmergeable.
+
+## Starting the full run
+
+Add the label `full-ci` to the pull request. It runs on the head of that moment.
+
+- **After a new push** the gate is pending again. Remove the label and add it
+  again: adding a label that is already there does nothing.
+- Re-running an older run does not help a newer head.
+
+## Full on every push, no label needed
+
+- Dependabot and release-please pull requests
+- docs-only pull requests
+- a change to any path in `.github/full-ci-paths.yml`
+- anything `scripts/ci-mode.sh` cannot work out
+
+`main` pushes, the nightly run and manual runs are full too
+([`NIGHTLY.md`](NIGHTLY.md)).
+
+## Waiting for the result
+
+Wait for a check named exactly `CI · merge-gate` on the head commit. Right after
+labelling it does not exist yet, so do not take a finished `gh pr checks
+--watch` as the answer:
+
+```bash
+gh api "repos/OWNER/REPO/commits/<head sha>/check-runs?check_name=CI%20%C2%B7%20merge-gate" \
+  --jq '.check_runs[] | [.status, .conclusion]'
+```
+
+## Other labels
+
+Any other label also starts a run. Its path-filtered jobs are skipped, the
+unconditional ones (pre-commit, ISA probes, OpenAPI drift and the like) run
+again, its gate is named `Label run (no-op)`, and it cancels nothing.
+
+## Limits
+
+- A review run does not run the jobs in the table. A change can pass review and
+  fail the full run.
+- Adding `full-ci` while the review run is still going cancels that run. The
+  flake counter reads a cancelled job followed by a green one on the same commit
+  as a flake.
+- A pull request runs its own copy of the workflow, so this is not a defence
+  against a pull request that edits the workflow. `.github/**` is on the
+  always-full list so such a change is visible in a full run, and review reads it.

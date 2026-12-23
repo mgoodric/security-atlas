@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+    # #3380: `labeled` starts the full run when `full-ci` is added.
+    # docs/ci/FULL_CI.md.
+    types: [opened, synchronize, reopened, labeled]
   # Slice 415 — GitHub native merge queue. The queue speculatively builds
   # each queued PR on top of the latest `main` (and the PRs ahead of it)
   # and dispatches a `merge_group` event against a temporary
@@ -44,7 +47,9 @@ concurrency:
   # re-formed — so we never need `cancel-in-progress` to reclaim them.
   # #3380: a `schedule` run's ref is refs/heads/main, the same as a push, so
   # full runs key on the run id instead and are never cancelled.
-  group: ci-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || github.ref }}
+  # #3380: adding any other label also starts a run. It does nothing (see
+  # `changes`), and keys on its run id so it cancels nothing.
+  group: ci-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event.action == 'labeled' && github.event.label.name != 'full-ci')) && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 # Slice 061 — path-based filtering for docs-only PRs.
@@ -80,6 +85,8 @@ concurrency:
 jobs:
   changes:
     name: Detect changed paths
+    # #3380: skipping this job skips every job that needs it.
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -96,8 +103,14 @@ jobs:
       # changed file sits in the OTHER tier's allowlist and none in the shared
       # set. `push` and `merge_group` always resolve both to `code`. See
       # docs/ci/PATH_FILTERING.md "Tiers".
-      go: ${{ steps.resolve.outputs.go }}
-      web: ${{ steps.resolve.outputs.web }}
+      go: ${{ steps.mode.outputs.go }}
+      web: ${{ steps.mode.outputs.web }}
+      # #3380 — `full` or `review`, and the tiers of the jobs that only a full
+      # run does (self-host, helm-kind, prod-build e2e, fuzz, Trivy).
+      mode: ${{ steps.mode.outputs.mode }}
+      heavy_code: ${{ steps.mode.outputs.heavy_code }}
+      heavy_go: ${{ steps.mode.outputs.heavy_go }}
+      heavy_web: ${{ steps.mode.outputs.heavy_web }}
       # Slice 179 — narrow filter for the schema-removal-age check. The
       # check only runs when a PR touches the canonical
       # `internal/api/schemaregistry/schemas/` tree, so we gate the job
@@ -441,6 +454,29 @@ jobs:
               echo "Docs-only fast path: the slice-061 stub-twins post the required checks."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # #3380 — paths that always get the full run.
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
+        id: always
+        if: github.event_name == 'pull_request'
+        with:
+          filters: .github/full-ci-paths.yml
+
+      - name: Resolve full or review mode (#3380)
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+          ALWAYS_FULL: ${{ steps.always.outputs.full }}
+          CODE: ${{ steps.resolve.outputs.code }}
+          GO: ${{ steps.resolve.outputs.go }}
+          WEB: ${{ steps.resolve.outputs.web }}
+        run: bash scripts/ci-mode.sh
 
   build-go:
     name: Go · build + test
@@ -1167,7 +1203,7 @@ jobs:
   fuzz:
     name: Go · fuzz (bounded)
     needs: changes
-    if: needs.changes.outputs.go == 'true'
+    if: needs.changes.outputs.heavy_go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -1216,7 +1252,7 @@ jobs:
   fuzz-stub:
     name: Go · fuzz (bounded)
     needs: changes
-    if: needs.changes.outputs.go != 'true'
+    if: needs.changes.outputs.heavy_go != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -1226,7 +1262,7 @@ jobs:
           egress-policy: audit
           disable-sudo: true
 
-      - run: echo "Docs-only change — skipped per dorny/paths-filter@v4 (slice 061)."
+      - run: echo "Not run for a docs-only change or a review run; the full run does it (#3380)."
 
   proto:
     name: Proto · lint + generate diff
@@ -1549,7 +1585,7 @@ jobs:
   test-self-host-bundle:
     name: Self-host bundle · end-to-end
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.heavy_code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -1651,7 +1687,7 @@ jobs:
   test-self-host-bundle-stub:
     name: Self-host bundle · end-to-end
     needs: changes
-    if: needs.changes.outputs.code != 'true'
+    if: needs.changes.outputs.heavy_code != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -1661,7 +1697,7 @@ jobs:
           egress-policy: audit
           disable-sudo: true
 
-      - run: echo "Docs-only change — skipped per dorny/paths-filter@v4 (slice 061)."
+      - run: echo "Not run for a docs-only change or a review run; the full run does it (#3380)."
 
   # ====================================================================
   # Slice 038 — Helm chart lint + template.
@@ -1740,7 +1776,7 @@ jobs:
   helm-kind:
     name: Helm chart · install on kind
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.heavy_code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1770,7 +1806,7 @@ jobs:
   helm-kind-stub:
     name: Helm chart · install on kind
     needs: changes
-    if: needs.changes.outputs.code != 'true'
+    if: needs.changes.outputs.heavy_code != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -1780,7 +1816,7 @@ jobs:
           egress-policy: audit
           disable-sudo: true
 
-      - run: echo "Docs-only change — skipped per dorny/paths-filter@v4 (slice 061)."
+      - run: echo "Not run for a docs-only change or a review run; the full run does it (#3380)."
 
   # ====================================================================
   # Slice 069 — Frontend vitest.
@@ -2170,7 +2206,7 @@ jobs:
     # Slice 695 — also depends on build-atlas (the lightweight shared-binary
     # job), NOT build-go (its slow -race run regressed wall-clock; decisions D3).
     needs: [changes, build-atlas]
-    if: needs.changes.outputs.web == 'true'
+    if: needs.changes.outputs.heavy_web == 'true'
     runs-on: ubuntu-latest
     # #3343 — 30 for the job plus the chromium step's 16-minute ceiling, so
     # a slow install does not eat the tests' time.
@@ -2378,7 +2414,7 @@ jobs:
   frontend-playwright-prod-build-stub:
     name: Frontend · Playwright e2e (prod-build standalone)
     needs: changes
-    if: needs.changes.outputs.web != 'true'
+    if: needs.changes.outputs.heavy_web != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -2388,7 +2424,7 @@ jobs:
           egress-policy: audit
           disable-sudo: true
 
-      - run: echo "Docs-only change — skipped per dorny/paths-filter@v4 (slice 061)."
+      - run: echo "Not run for a docs-only change or a review run; the full run does it (#3380)."
 
   # ====================================================================
   # Slice 178 — UI honesty audit (advisory).
@@ -3412,7 +3448,7 @@ jobs:
   trivy-image:
     name: Container · Trivy scan
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.heavy_code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -3475,7 +3511,7 @@ jobs:
   trivy-image-stub:
     name: Container · Trivy scan
     needs: changes
-    if: needs.changes.outputs.code != 'true'
+    if: needs.changes.outputs.heavy_code != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -3485,7 +3521,7 @@ jobs:
           egress-policy: audit
           disable-sudo: true
 
-      - run: echo "Docs-only change — skipped per dorny/paths-filter@v4 (slice 061)."
+      - run: echo "Not run for a docs-only change or a review run; the full run does it (#3380)."
 
   # ====================================================================
   # Slice 128 — Action-pin discipline guard.
@@ -3720,6 +3756,10 @@ jobs:
       # #3380: the script nightly-report.yml runs when the nightly is red.
       - name: Run nightly-report self-test
         run: bash scripts/nightly-report_test.sh
+
+      # #3380: the full-or-review decision and the always-full path list.
+      - name: Run ci-mode self-test
+        run: bash scripts/ci-mode_test.sh
 
       # #3380: what release.yml runs before it publishes.
       - name: Run require-full-run self-test
@@ -4410,13 +4450,17 @@ jobs:
   #     gate instead of being short-circuited past.
   # ====================================================================
   merge-gate:
-    name: CI · merge-gate
+    # #3380: only a full run posts the required name, so a review run leaves
+    # the required check pending, not red. A run started by another label has
+    # its own name, so it cannot be read as either.
+    name: ${{ needs.changes.outputs.mode == 'full' && 'CI · merge-gate' || (needs.changes.result == 'skipped' && 'Label run (no-op)') || 'Review Gate' }}
     # SINGLE SOURCE OF TRUTH for what this gate asserts. The step below
     # derives its assertion set from `toJSON(needs)` — do NOT add a second
     # list anywhere. Adding a job here is sufficient to have it asserted.
     #
     # Every entry must be a job whose `if:` is either unconditional or
-    # gated on `needs.changes.outputs.code`, `.go` or `.web` (#2099). The
+    # gated on `needs.changes.outputs.code`, `.go`, `.web` (#2099) or a
+    # `.heavy_*` one (#3380). The
     # step reads each job's tier from its own `if:` in this file, so a
     # skipped leg is forgiven only when ITS tier resolved false. A job
     # gated on a NARROWER filter (e.g. `changes.outputs.schemas`) would be
@@ -4438,6 +4482,7 @@ jobs:
       - frontend-vitest # Frontend · vitest
       - helm-lint # Helm chart · lint + template
       - helm-kind # Helm chart · install on kind (#3295)
+      - test-self-host-bundle # Self-host bundle · end-to-end (#3380)
       - lint-python # Python · ruff
       - precommit # pre-commit · all hooks
       - actions-pin-check # actions-pin-check
@@ -4486,6 +4531,12 @@ jobs:
           # The path-filter oracle's own result. If this is not `success`,
           # CODE cannot be trusted and the gate fails closed.
           R_CHANGES: ${{ needs.changes.result }}
+          # #3380 tiers of the full-run-only jobs; false in a review run.
+          TIER_HEAVY_CODE: ${{ needs.changes.outputs.heavy_code }}
+          TIER_HEAVY_GO: ${{ needs.changes.outputs.heavy_go }}
+          TIER_HEAVY_WEB: ${{ needs.changes.outputs.heavy_web }}
+          # #3380: true for a run started by some other label, which does nothing.
+          OTHER_LABEL: ${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' }}
           # THE assertion source (slice 701a). One expression, every leg.
           # For the matrix `tests-integration-shard`, `.result` is the
           # AGGREGATE across legs A/B1/B2/B3/B4 (failure if any leg failed,
@@ -4499,6 +4550,11 @@ jobs:
           # There is no hand-maintained list here to drift out of sync with
           # the `needs:` block above. See the header comment for why.
           # ----------------------------------------------------------------
+
+          if [ "${OTHER_LABEL:-}" = "true" ]; then
+            echo "A label other than full-ci was added; this run does nothing (#3380)."
+            exit 0
+          fi
 
           # Fail closed if the derivation itself produced nothing sane —
           # an empty/garbled `needs` context must never read as "all green".
@@ -4580,7 +4636,7 @@ jobs:
           jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
           for name, job in jobs.items():
               cond = job.get("if") if isinstance(job, dict) else None
-              m = re.search(r"needs\.changes\.outputs\.(code|go|web)\b", cond if isinstance(cond, str) else "")
+              m = re.search(r"needs\.changes\.outputs\.(code|go|web|heavy_code|heavy_go|heavy_web)\b", cond if isinstance(cond, str) else "")
               if m:
                   print(name, m.group(1))
           PY
@@ -4593,6 +4649,9 @@ jobs:
             case "$1" in
               go)  echo "${TIER_GO:-}" ;;
               web) echo "${TIER_WEB:-}" ;;
+              heavy_code) echo "${TIER_HEAVY_CODE:-}" ;;
+              heavy_go)   echo "${TIER_HEAVY_GO:-}" ;;
+              heavy_web)  echo "${TIER_HEAVY_WEB:-}" ;;
               *)   echo "${CODE:-}" ;;
             esac
           }
