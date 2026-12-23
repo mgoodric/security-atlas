@@ -355,9 +355,15 @@ function GapRow({
               Add overlay edge
             </Button>
           ) : (
-            <span className="text-xs text-muted-foreground">
-              Anchor the control first
-            </span>
+            <Link
+              href={`/controls/unmapped?control=${encodeURIComponent(
+                row.control_id,
+              )}`}
+              className="text-xs underline underline-offset-3"
+              data-testid="audited-under-map-control"
+            >
+              Map this control
+            </Link>
           )}
         </TableCell>
       </TableRow>

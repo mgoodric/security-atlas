@@ -93,6 +93,9 @@ const (
 	// KindControlCarryForward is control_carry_forward_audit_log (#3179):
 	// a superseded control's links carried to its successor.
 	KindControlCarryForward Kind = "control_carry_forward"
+	// KindControlAnchorChoice is control_anchor_choice_audit_log (#3215):
+	// a person mapped an unanchored control, or confirmed nothing fits.
+	KindControlAnchorChoice Kind = "control_anchor_choice"
 )
 
 // SubjectModule constants (slice 180). The module identifier tagged onto
@@ -130,6 +133,7 @@ var AllKinds = []Kind{
 	KindModuleAccess,
 	KindVendor,
 	KindControlCarryForward,
+	KindControlAnchorChoice,
 }
 
 // IsCanonical reports whether k is one of the canonical kinds in [AllKinds].
