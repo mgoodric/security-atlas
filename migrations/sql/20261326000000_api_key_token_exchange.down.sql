@@ -1,4 +1,4 @@
--- Reverses 20261322000000_api_key_token_exchange.sql. Refuses to run while
+-- Reverses 20261326000000_api_key_token_exchange.sql. Refuses to run while
 -- personal keys or their audit rows exist: narrowing either CHECK would fail,
 -- and dropping the purpose would turn an exchange-only key into a general one.
 
