@@ -63,6 +63,8 @@ FROM gcr.io/distroless/static-debian12:nonroot
 
 # distroless/static-debian12:nonroot runs as uid 65532 (no root, no shell).
 COPY --from=builder /out/atlas /usr/local/bin/atlas
+# BSD notice of the code copied into the binary (internal/jsonpath, #3263).
+COPY internal/jsonpath/LICENSE /licenses/jsonpath/LICENSE
 COPY --from=builder --chown=nonroot:nonroot /out/var/lib/atlas /var/lib/atlas
 
 # Slice 072: OCI image annotations. Standard names from

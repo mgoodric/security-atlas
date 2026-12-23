@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
@@ -67,6 +68,29 @@ func failureReason(err error) string {
 		return FailureQuery
 	}
 	return FailureInternal
+}
+
+// recoveryHook runs after a live run that cleared a recorded failure.
+var recoveryHook func(ctx context.Context, pool *pgxpool.Pool, controlID uuid.UUID)
+
+// SetRecoveryHook registers what to redo when a control that was failing to
+// evaluate succeeds again. It is called from an init function, before any
+// engine runs; internal/risk registers the residual recalculation (#3263).
+func SetRecoveryHook(hook func(ctx context.Context, pool *pgxpool.Pool, controlID uuid.UUID)) {
+	recoveryHook = hook
+}
+
+// recoveryTimeout bounds the hook, which the caller's deadline does not.
+const recoveryTimeout = 30 * time.Second
+
+// recovered runs the hook once the run that cleared the failure has committed.
+func (e *Engine) recovered(ctx context.Context, controlID uuid.UUID) {
+	if recoveryHook == nil {
+		return
+	}
+	hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recoveryTimeout)
+	defer cancel()
+	recoveryHook(hctx, e.store.pool, controlID)
 }
 
 // lockFailure serialises, until tx ends, the two writers of one control's
