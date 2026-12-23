@@ -221,7 +221,7 @@ func (e *DeviceApprovalEndpoint) liveRoles(r *http.Request, tenantID, userID str
 
 // ServeDeny handles `POST /oauth/device_authorization/deny`. Sets
 // the row's consumed_at so the CLI's subsequent poll receives
-// invalid_grant.
+// access_denied.
 func (e *DeviceApprovalEndpoint) ServeDeny(w http.ResponseWriter, r *http.Request) {
 	if _, ok := authctx.CredentialFromContext(r.Context()); !ok {
 		writeOAuthError(w, http.StatusUnauthorized, "invalid_token",

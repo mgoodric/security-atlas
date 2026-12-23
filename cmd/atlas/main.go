@@ -526,7 +526,7 @@ func main() {
 			deviceCodes := oauthapi.NewDeviceCodeStore(pool)
 			deviceAuthEP := oauthapi.NewDeviceAuthorizationEndpoint(clients, deviceCodes, oauthapi.DeviceAuthorizationConfig{
 				Issuer:    issuer,
-				PublicURL: os.Getenv("ATLAS_PUBLIC_URL"),
+				PublicURL: os.Getenv("ATLAS_PUBLIC_BASE_URL"),
 			})
 			deviceApprovalEP := oauthapi.NewDeviceApprovalEndpoint(deviceCodes, oauthapi.DeviceApprovalConfig{
 				SuperAdmins: superAdmins,

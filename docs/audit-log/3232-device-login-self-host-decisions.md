@@ -7,7 +7,9 @@
 
 - **D1. A second URL, not a new issuer.** `ATLAS_ISSUER_URL` is every token's
   `iss` and `aud`; changing its default would invalidate live tokens and the
-  bootstrap's `--issuer`. `ATLAS_PUBLIC_URL` only builds `verification_uri`.
+  bootstrap's `--issuer`. `verification_uri` is built from
+  `ATLAS_PUBLIC_BASE_URL`, the variable the notification channels already use
+  for links into the web app. The bundle now defaults and forwards it.
 - **D2. Two BFF route handlers, not a rewrite.** `next.config` rewrites are
   evaluated at build time (#2024), and a route handler can refuse other
   sites. The handlers read `ATLAS_HTTP_URL` at run time. #2024 is not fixed

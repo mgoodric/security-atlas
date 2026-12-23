@@ -502,7 +502,7 @@ Reads `ATLAS_ISSUER` and `ATLAS_OAUTH_CLIENT_ID` when the flags are omitted.
 self-host install; a plain `http://` host other than loopback also needs
 `--allow-insecure-http`). The CLI prints a link to the web app's approval
 page. Open it, sign in if asked, and click **Approve** or **Deny**. The link
-comes from [`ATLAS_PUBLIC_URL`](configuration.md#web).
+comes from [`ATLAS_PUBLIC_BASE_URL`](configuration.md#email-smtp-notification-channel).
 
 ### Getting the client ID
 
@@ -521,5 +521,6 @@ set. `--unbound` is right here: the token carries the tenant of the person
 who approves.
 
 The token is saved to `~/.config/atlas/credentials.json` (mode `0600`).
-Other commands do not read that file yet; pass its `access_token` as their
-`--token`.
+Other commands do not read that file yet. A command that calls the HTTP API
+can be given its `access_token` as `--token`. `evidence push` cannot: it
+uses gRPC, which accepts API keys only.

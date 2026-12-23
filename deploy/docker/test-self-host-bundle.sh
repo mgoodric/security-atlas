@@ -795,7 +795,7 @@ fi
 
 # ---------------------------------------------------------------------
 # security-atlas#3232 — BUNDLED MODE: `atlas-cli login` from start to
-# finish. ATLAS_PUBLIC_URL is left unset, so the printed link is the
+# finish. ATLAS_PUBLIC_BASE_URL is left unset, so the printed link is the
 # default an operator gets. The CLI runs in the bootstrap image; the
 # browser's half is curl against the web app's published port.
 # ---------------------------------------------------------------------

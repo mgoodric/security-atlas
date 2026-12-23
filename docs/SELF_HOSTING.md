@@ -158,7 +158,7 @@ curl -fsS -X POST http://localhost:8080/auth/local/login \
 ### Signing the CLI in
 
 `atlas-cli login` prints a link to the web app's approval page. The link is
-`http://localhost:3000/...` by default; set `ATLAS_PUBLIC_URL` in `.env`
+`http://localhost:3000/...` by default; set `ATLAS_PUBLIC_BASE_URL` in `.env`
 when you browse from another machine or through a TLS proxy. See the
 [CLI guide](../docs-site/docs/cli.md#login) for how to get the client ID.
 
