@@ -1,13 +1,15 @@
 //go:build integration
 
-// #3284 — the in-app switch hides its kind from the app's list, the unread
-// count and every digest, for each kind; and the list's cursor does not skip
+// #3284 — the in-app switch hides its kind from the app's list and unread
+// count, not from the other channels, which count a hidden row once; and the
+// list's cursor does not skip
 // rows that are marked read between two pages.
 
 package me_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"testing"
@@ -45,10 +47,28 @@ var (
 	}
 )
 
-type sink struct{ sent int }
+// sink counts sends. fail makes the next send fail; during runs inside a
+// send, after the digest has read its rows.
+type sink struct {
+	sent   int
+	fail   bool
+	during func()
+}
 
-func (s *sink) Send(context.Context, email.Message) error { s.sent++; return nil }
-func (s *sink) Post(context.Context, []byte) error        { s.sent++; return nil }
+func (s *sink) deliver() error {
+	if s.during != nil {
+		s.during()
+		s.during = nil
+	}
+	if s.fail {
+		s.fail = false
+		return errors.New("send failed")
+	}
+	s.sent++
+	return nil
+}
+func (s *sink) Send(context.Context, email.Message) error { return s.deliver() }
+func (s *sink) Post(context.Context, []byte) error        { return s.deliver() }
 
 func inAppTenant(t *testing.T, admin *pgxpool.Pool) string {
 	t.Helper()
@@ -132,53 +152,122 @@ func TestNotifications_InAppOff_HidesKindFromList(t *testing.T) {
 	}
 }
 
-// deliverAll runs one digest per channel for user and returns how many sent.
-func deliverAll(t *testing.T, app *pgxpool.Pool, tenant string, user uuid.UUID) int {
+// channels runs one digest on each channel. A send that fails is left to the
+// sink to report; any other error is fatal.
+var channels = map[string]func(context.Context, *pgxpool.Pool, *sink, uuid.UUID) error{
+	"email": func(ctx context.Context, app *pgxpool.Pool, s *sink, user uuid.UUID) error {
+		_, err := email.NewChannel(app, s, "").DeliverDigest(ctx, user, user.String())
+		return err
+	},
+	"slack": func(ctx context.Context, app *pgxpool.Pool, s *sink, user uuid.UUID) error {
+		_, err := slack.NewChannel(app, s, "").DeliverDigest(ctx, user, user.String())
+		return err
+	},
+	"webhook": func(ctx context.Context, app *pgxpool.Pool, s *sink, user uuid.UUID) error {
+		_, err := webhook.NewChannel(app, s, "").DeliverDigest(ctx, user, user.String())
+		return err
+	},
+}
+
+// deliver runs one digest and returns how many were sent.
+func deliver(t *testing.T, app *pgxpool.Pool, tenant, channel string, s *sink, user uuid.UUID) int {
 	t.Helper()
 	ctx, err := tenancy.WithTenant(context.Background(), tenant)
 	if err != nil {
 		t.Fatalf("tenant ctx: %v", err)
 	}
-	s := &sink{}
-	if _, err := email.NewChannel(app, s, "").DeliverDigest(ctx, user, user.String()); err != nil {
-		t.Fatalf("email digest: %v", err)
+	before, failing := s.sent, s.fail
+	if err := channels[channel](ctx, app, s, user); (err != nil) != failing {
+		t.Fatalf("%s digest: err=%v, send set to fail=%v", channel, err, failing)
 	}
-	if _, err := slack.NewChannel(app, s, "").DeliverDigest(ctx, user, user.String()); err != nil {
-		t.Fatalf("slack digest: %v", err)
-	}
-	if _, err := webhook.NewChannel(app, s, "").DeliverDigest(ctx, user, user.String()); err != nil {
-		t.Fatalf("webhook digest: %v", err)
-	}
-	return s.sent
+	return s.sent - before
 }
 
-func TestNotifications_InAppOff_LeavesKindOutOfDigests(t *testing.T) {
+// nextDay frees the day's claim: the claim is keyed by UTC day, and moving
+// its key aside leaves it as yesterday's.
+func nextDay(t *testing.T, admin *pgxpool.Pool, tenant string) {
+	t.Helper()
+	for _, table := range []string{"email_delivery_log", "channel_delivery_log"} {
+		inAppExec(t, admin, `UPDATE `+table+` SET digest_key = digest_key || ':' || id::text WHERE tenant_id = $1`, tenant)
+	}
+}
+
+func optedInUser(t *testing.T, admin *pgxpool.Pool, tenant string) uuid.UUID {
+	t.Helper()
+	user := inAppUser(t, admin, tenant)
+	for _, table := range []string{"email_channel_optin", "slack_channel_optin", "webhook_channel_optin"} {
+		inAppExec(t, admin, `INSERT INTO `+table+` (tenant_id, user_id, enabled, updated_at)
+			VALUES ($1, $2, true, now())`, tenant, user)
+	}
+	return user
+}
+
+// In-app off leaves the other channels on: each sends the hidden row once,
+// sends nothing more until something new arrives, and tries again after a
+// failed send.
+func TestNotifications_InAppOff_DigestsCountHiddenRowsOnce(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+
+	for channel := range channels {
+		for kind, event := range switchableKinds {
+			t.Run(channel+"/"+kind, func(t *testing.T) {
+				tenant := inAppTenant(t, admin)
+				user := optedInUser(t, admin, tenant)
+				turnOffInApp(t, admin, tenant, user, event)
+				s := &sink{}
+				add := func() { inAppNotify(t, admin, tenant, user, kind, dbNow(t, admin), nil) }
+				step := func(what string, want int) {
+					t.Helper()
+					if got := deliver(t, app, tenant, channel, s, user); got != want {
+						t.Fatalf("%s: %d digests sent; want %d", what, got, want)
+					}
+					nextDay(t, admin, tenant)
+				}
+
+				add()
+				step("first ever", 1)
+				step("nothing new", 0)
+				add()
+				s.fail = true
+				step("send fails", 0)
+				step("tried again", 1)
+				add()
+				s.during = add
+				step("row written during the send", 1)
+				step("that row, the next day", 1)
+				step("nothing new again", 0)
+			})
+		}
+	}
+}
+
+// A kind the app shows still counts every day until it is read.
+func TestNotifications_InAppOn_DigestsRepeatUnread(t *testing.T) {
 	admin := dbtest.NewMigratePool(t)
 	app := dbtest.NewAppPool(t)
 	tenant := inAppTenant(t, admin)
-
-	optedIn := func(t *testing.T, kind string) uuid.UUID {
-		t.Helper()
-		user := inAppUser(t, admin, tenant)
-		for _, table := range []string{"email_channel_optin", "slack_channel_optin", "webhook_channel_optin"} {
-			inAppExec(t, admin, `INSERT INTO `+table+` (tenant_id, user_id, enabled, updated_at)
-				VALUES ($1, $2, true, now())`, tenant, user)
+	for channel := range channels {
+		user := optedInUser(t, admin, tenant)
+		inAppNotify(t, admin, tenant, user, "audit_note.reply", dbNow(t, admin), nil)
+		s := &sink{}
+		for day := range 2 {
+			if got := deliver(t, app, tenant, channel, s, user); got != 1 {
+				t.Fatalf("%s day %d: %d digests sent; want 1", channel, day, got)
+			}
+			nextDay(t, admin, tenant)
 		}
-		inAppNotify(t, admin, tenant, user, kind, time.Now(), nil)
-		return user
 	}
-	for kind, event := range switchableKinds {
-		t.Run(kind, func(t *testing.T) {
-			if n := deliverAll(t, app, tenant, optedIn(t, kind)); n != 3 {
-				t.Fatalf("in-app on: %d digests sent; want 3", n)
-			}
-			user := optedIn(t, kind)
-			turnOffInApp(t, admin, tenant, user, event)
-			if n := deliverAll(t, app, tenant, user); n != 0 {
-				t.Fatalf("in-app off: %d digests sent; want 0", n)
-			}
-		})
+}
+
+// dbNow is the database's clock, which stamps both rows and claims.
+func dbNow(t *testing.T, admin *pgxpool.Pool) time.Time {
+	t.Helper()
+	var now time.Time
+	if err := admin.QueryRow(context.Background(), `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		t.Fatalf("db now: %v", err)
 	}
+	return now
 }
 
 func TestNotifications_CursorSkipsNothingWhenRowsAreRead(t *testing.T) {
@@ -239,5 +328,9 @@ func TestNotifications_CursorSkipsNothingWhenRowsAreRead(t *testing.T) {
 
 	if status, _ := callAs(t, http.MethodGet, ts.URL+"/v1/me/notifications?cursor=nope", cred, nil); status != http.StatusBadRequest {
 		t.Fatalf("malformed cursor: status %d; want 400", status)
+	}
+	outOfRange := "0_-9000000000000000000_" + uuid.NewString()
+	if status, _ := callAs(t, http.MethodGet, ts.URL+"/v1/me/notifications?cursor="+outOfRange, cred, nil); status != http.StatusBadRequest {
+		t.Fatalf("out-of-range cursor: status %d; want 400", status)
 	}
 }

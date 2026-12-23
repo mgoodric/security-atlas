@@ -3,7 +3,7 @@
 // #3284 — the control_ref leg of neverEvidenced uses its partial index, and a
 // ref too long for a full btree can still be written.
 
-package needsattention
+package needsattention_test
 
 import (
 	"context"
@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mgoodric/security-atlas/internal/api/needsattention"
 	"github.com/mgoodric/security-atlas/internal/dbtest"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
@@ -51,7 +52,7 @@ func TestNeverEvidencedUsesControlRefIndex(t *testing.T) {
 	if _, err := tx.Exec(ctx, `SET LOCAL enable_seqscan = off`); err != nil {
 		t.Fatalf("disable seqscan: %v", err)
 	}
-	rows, err := tx.Query(ctx, `EXPLAIN `+neverEvidencedSQL, uuid.MustParse(tenant), []uuid.UUID{uuid.New()})
+	rows, err := tx.Query(ctx, `EXPLAIN `+needsattention.NeverEvidencedSQL, uuid.MustParse(tenant), []uuid.UUID{uuid.New()})
 	if err != nil {
 		t.Fatalf("explain: %v", err)
 	}

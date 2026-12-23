@@ -1741,6 +1741,13 @@ type Querier interface {
 	// narrowed to one user; keep them in sync. A super admin, or a user whose
 	// only match is an api_keys label, is not on the roster and is refused.
 	IsUserOnAckRoster(ctx context.Context, arg IsUserOnAckRosterParams) (bool, error)
+	// #3284: as LastSentEmailDigestAt, per channel.
+	LastSentChannelDigestAt(ctx context.Context, arg LastSentChannelDigestAtParams) (pgtype.Timestamptz, error)
+	// #3284: when this recipient's last digest that was sent read their rows.
+	// created_at is the claim's, taken before the read, not sent_at: a row
+	// written while the digest was being sent is newer than it. Pending and
+	// failed claims do not count, so their rows are tried again.
+	LastSentEmailDigestAt(ctx context.Context, arg LastSentEmailDigestAtParams) (pgtype.Timestamptz, error)
 	// The most recent successful backup run — what restore-verification restores.
 	LatestSucceededBackup(ctx context.Context) (BackupRun, error)
 	// The most-recent reviewed_at for a vendor, used to keep vendors.last_review_date

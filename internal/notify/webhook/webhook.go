@@ -319,22 +319,31 @@ func (c *Channel) DeliverDigest(ctx context.Context, userID uuid.UUID, recipient
 	var claimID pgtype.UUID
 	var claimed bool
 	err = c.inTx(ctx, func(ctx context.Context, q *dbx.Queries) error {
+		rows, err := q.ListNotificationsForUser(ctx, dbx.ListNotificationsForUserParams{
+			TenantID: pgUUID(tenantID), RecipientUserID: recipientUserID, RowLimit: 500,
+		})
+		if err != nil {
+			return fmt.Errorf("webhook: list notifications: %w", err)
+		}
 		prefs, err := q.ListUserNotificationPreferences(ctx, dbx.ListUserNotificationPreferencesParams{
 			TenantID: pgUUID(tenantID), UserID: pgUUID(userID),
 		})
 		if err != nil {
 			return fmt.Errorf("webhook: list notification preferences: %w", err)
 		}
-		rows, err := q.ListNotificationsForUser(ctx, dbx.ListNotificationsForUserParams{
-			TenantID: pgUUID(tenantID), RecipientUserID: recipientUserID, RowLimit: 500,
-			HiddenTypes: notify.HiddenInApp(channelPrefMap(prefs, notify.InAppChannel)),
+		hiddenInApp := notify.HiddenInApp(channelPrefMap(prefs, notify.InAppChannel))
+		lastSent, err := q.LastSentChannelDigestAt(ctx, dbx.LastSentChannelDigestAtParams{
+			TenantID: pgUUID(tenantID), Channel: channelName, RecipientUserID: recipientUserID,
 		})
-		if err != nil {
-			return fmt.Errorf("webhook: list notifications: %w", err)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("webhook: last sent digest: %w", err)
 		}
 		counts := map[string]int{}
 		for _, r := range rows {
 			if r.ReadAt.Valid {
+				continue
+			}
+			if notify.RepeatsHidden(r.Type, r.CreatedAt.Time, hiddenInApp, lastSent.Time) {
 				continue
 			}
 			counts[r.Type]++

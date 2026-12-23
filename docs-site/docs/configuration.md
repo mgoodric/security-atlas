@@ -213,8 +213,10 @@ in-app notifications to their account email — but **only** if that user has
 opted in (Settings → Notifications → Email delivery; default **off**) and the
 deployment has SMTP configured. The digest carries summary counts + a deep-link
 back into the authenticated app — never the notification details. A kind the
-user has turned off **in-app** is left out of this digest and of the Slack and
-webhook ones. When
+user has turned off **in-app** but not for this channel is still counted, once
+(the same for Slack and webhook), though the page the link opens does not list
+it. Control-owner assignments and stale evidence are not created while in-app
+is off for them, so no digest has them. When
 `ATLAS_SMTP_HOST` is unset (the default) the channel is **inert**: no mail is
 ever sent. The channel sends only; it never receives mail. `ATLAS_SMTP_PASSWORD`
 is read from the environment only and is never logged.

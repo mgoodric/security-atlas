@@ -119,6 +119,27 @@ func (q *Queries) GetWebhookOptIn(ctx context.Context, arg GetWebhookOptInParams
 	return enabled, err
 }
 
+const lastSentChannelDigestAt = `-- name: LastSentChannelDigestAt :one
+SELECT created_at FROM channel_delivery_log
+WHERE tenant_id = $1 AND channel = $2 AND recipient_user_id = $3 AND outcome = 'sent'
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+type LastSentChannelDigestAtParams struct {
+	TenantID        pgtype.UUID `json:"tenant_id"`
+	Channel         string      `json:"channel"`
+	RecipientUserID string      `json:"recipient_user_id"`
+}
+
+// #3284: as LastSentEmailDigestAt, per channel.
+func (q *Queries) LastSentChannelDigestAt(ctx context.Context, arg LastSentChannelDigestAtParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, lastSentChannelDigestAt, arg.TenantID, arg.Channel, arg.RecipientUserID)
+	var created_at pgtype.Timestamptz
+	err := row.Scan(&created_at)
+	return created_at, err
+}
+
 const listSlackOptInUsers = `-- name: ListSlackOptInUsers :many
 SELECT o.tenant_id, o.user_id
 FROM slack_channel_optin o

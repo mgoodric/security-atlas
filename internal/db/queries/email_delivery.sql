@@ -35,6 +35,16 @@ VALUES ($1, $2, $3, 'pending', 0)
 ON CONFLICT (tenant_id, recipient_user_id, digest_key) DO NOTHING
 RETURNING id;
 
+-- name: LastSentEmailDigestAt :one
+-- #3284: when this recipient's last digest that was sent read their rows.
+-- created_at is the claim's, taken before the read, not sent_at: a row
+-- written while the digest was being sent is newer than it. Pending and
+-- failed claims do not count, so their rows are tried again.
+SELECT created_at FROM email_delivery_log
+WHERE tenant_id = $1 AND recipient_user_id = $2 AND outcome = 'sent'
+ORDER BY created_at DESC
+LIMIT 1;
+
 -- name: MarkEmailDigestSent :exec
 -- Record a successful delivery (AC-8). Sets outcome=sent + sent_at +
 -- increments attempts.

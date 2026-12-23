@@ -202,7 +202,8 @@ func ParseCursor(s string) (Cursor, error) {
 		return Cursor{}, ErrBadCursor
 	}
 	micros, err := strconv.ParseInt(parts[1], 10, 64)
-	if err != nil {
+	// Years 1 to 9999: Postgres rejects times far outside that.
+	if err != nil || micros < minCursorMicros || micros > maxCursorMicros {
 		return Cursor{}, ErrBadCursor
 	}
 	id, err := uuid.Parse(parts[2])
@@ -211,6 +212,11 @@ func ParseCursor(s string) (Cursor, error) {
 	}
 	return Cursor{Read: parts[0] == "1", CreatedAt: time.UnixMicro(micros).UTC(), ID: id}, nil
 }
+
+var (
+	minCursorMicros = time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC).UnixMicro()
+	maxCursorMicros = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC).UnixMicro()
+)
 
 // ListForRecipient returns the caller's notifications, unread first, then
 // newest first, with the unread count. Kinds the caller turned off in the

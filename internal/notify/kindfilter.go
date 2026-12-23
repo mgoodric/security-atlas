@@ -1,6 +1,9 @@
 package notify
 
-import "slices"
+import (
+	"slices"
+	"time"
+)
 
 // Per-notification-kind channel filtering (slice 583 — generalizes slice 542).
 //
@@ -117,10 +120,9 @@ const InAppChannel = "in_app"
 
 // HiddenInApp returns, sorted, the kinds the user turned off in the app
 // (#3284), from that channel's ChannelPrefMap. Those kinds are left out of
-// the in-app list, its unread count and every digest: a digest only counts
-// and links to the app, and a row the app hides can never be marked read,
-// so it would be counted again every day. A kind with no switch is never
-// hidden. The result is never nil.
+// the in-app list and its unread count; a digest channel still counts them,
+// once (RepeatsHidden). A kind with no switch is never hidden. The result is
+// never nil.
 func HiddenInApp(inAppByEvent map[string]bool) []string {
 	out := []string{}
 	for kind := range kindToEvent {
@@ -130,6 +132,15 @@ func HiddenInApp(inAppByEvent map[string]bool) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// RepeatsHidden reports whether a digest channel has already counted an
+// unread row the app hides. Such a row can never be marked read, so it is
+// counted only if it is newer than lastSent, the channel's last digest that
+// was sent (zero if none, or if the send failed). A row of a kind the app
+// shows never repeats in this sense: it counts until it is read.
+func RepeatsHidden(kind string, createdAt time.Time, hiddenInApp []string, lastSent time.Time) bool {
+	return slices.Contains(hiddenInApp, kind) && !createdAt.After(lastSent)
 }
 
 // ChannelPrefRow is the minimal shape FilterCountsByChannelPref's projector

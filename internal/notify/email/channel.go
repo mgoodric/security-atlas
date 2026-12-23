@@ -147,6 +147,14 @@ func (c *Channel) DeliverDigest(ctx context.Context, userID uuid.UUID, recipient
 	var claimID pgtype.UUID
 	var claimed bool
 	err = c.inTx(ctx, func(ctx context.Context, q *dbx.Queries) error {
+		rows, err := q.ListNotificationsForUser(ctx, dbx.ListNotificationsForUserParams{
+			TenantID:        pgUUID(tenantID),
+			RecipientUserID: recipientUserID,
+			RowLimit:        500,
+		})
+		if err != nil {
+			return fmt.Errorf("email: list notifications: %w", err)
+		}
 		prefs, err := q.ListUserNotificationPreferences(ctx, dbx.ListUserNotificationPreferencesParams{
 			TenantID: pgUUID(tenantID),
 			UserID:   pgUUID(userID),
@@ -154,23 +162,24 @@ func (c *Channel) DeliverDigest(ctx context.Context, userID uuid.UUID, recipient
 		if err != nil {
 			return fmt.Errorf("email: list notification preferences: %w", err)
 		}
-		inApp := make([]notify.ChannelPrefRow, 0, len(prefs))
+		rowsPref := make([]notify.ChannelPrefRow, 0, len(prefs))
 		for _, p := range prefs {
-			inApp = append(inApp, notify.ChannelPrefRow{Event: p.Event, Channel: p.Channel, Enabled: p.Enabled})
+			rowsPref = append(rowsPref, notify.ChannelPrefRow{Event: p.Event, Channel: p.Channel, Enabled: p.Enabled})
 		}
-		rows, err := q.ListNotificationsForUser(ctx, dbx.ListNotificationsForUserParams{
-			TenantID:        pgUUID(tenantID),
-			RecipientUserID: recipientUserID,
-			HiddenTypes:     notify.HiddenInApp(notify.ChannelPrefMap(inApp, notify.InAppChannel)),
-			RowLimit:        500,
+		hiddenInApp := notify.HiddenInApp(notify.ChannelPrefMap(rowsPref, notify.InAppChannel))
+		lastSent, err := q.LastSentEmailDigestAt(ctx, dbx.LastSentEmailDigestAtParams{
+			TenantID: pgUUID(tenantID), RecipientUserID: recipientUserID,
 		})
-		if err != nil {
-			return fmt.Errorf("email: list notifications: %w", err)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("email: last sent digest: %w", err)
 		}
 		counts := map[string]int{}
 		for _, r := range rows {
 			if r.ReadAt.Valid {
 				continue // digest is unread-only
+			}
+			if notify.RepeatsHidden(r.Type, r.CreatedAt.Time, hiddenInApp, lastSent.Time) {
+				continue
 			}
 			counts[r.Type]++
 		}
@@ -291,8 +300,7 @@ func pgUUID(u uuid.UUID) pgtype.UUID {
 // `email` channel only, as event -> enabled. Presence of an event key means an
 // explicit `email`-channel row exists for that event (so default-on-missing-row
 // can distinguish "no row" from "row says false"). Non-`email` channel rows
-// (e.g. `in_app`) are ignored here: kinds turned off in the app are already
-// left out by the list query (notify.HiddenInApp).
+// (e.g. `in_app`) are ignored — this filter governs the email digest only.
 func emailChannelPrefMap(prefs []dbx.UserNotificationPreference) map[string]bool {
 	out := make(map[string]bool, len(prefs))
 	for _, p := range prefs {
