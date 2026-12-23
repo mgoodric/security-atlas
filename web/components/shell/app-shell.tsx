@@ -39,7 +39,7 @@ export async function AppShell({
 
   return (
     <SessionTenantProvider tenantId={tenantId}>
-      {/* #3302: an expired session never turns a download into anything. */}
+      {/* #3302: a plain click on a download link checks the session first. */}
       <ApiLinkGuard />
       <div className="flex h-screen flex-col">
         {/* Slice 359 (a11y A11Y-1): visually-hidden skip-link that

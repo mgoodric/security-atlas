@@ -40,7 +40,10 @@ describe("createApiLinkGuard", () => {
     guard(event);
     expect(event.preventDefault).toHaveBeenCalled();
     await settle();
-    expect(fetch).toHaveBeenCalledWith("/api/me", { cache: "no-store" });
+    expect(fetch).toHaveBeenCalledWith("/api/me", {
+      cache: "no-store",
+      signal: expect.any(AbortSignal),
+    });
     expect(link.click).not.toHaveBeenCalled();
     const to = new URL(location.assign.mock.calls[0][0], ORIGIN);
     expect(to.pathname).toBe("/login");
@@ -72,6 +75,34 @@ describe("createApiLinkGuard", () => {
     // The person's next click is checked afresh.
     guard(again);
     expect(again.preventDefault).toHaveBeenCalled();
+  });
+
+  test("a check that never answers still follows the link", async () => {
+    const limit = new AbortController();
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(limit.signal);
+    const { location } = setup();
+    const guard = createApiLinkGuard({
+      location,
+      fetch: (_input, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(init.signal?.reason),
+          );
+        }),
+    });
+    const { link, event } = click(`${ORIGIN}/api/risks/export`);
+    guard(event);
+    await settle();
+    expect(timeout).toHaveBeenCalledWith(3000);
+    expect(link.click).not.toHaveBeenCalled();
+
+    limit.abort();
+    await settle();
+    expect(link.click).toHaveBeenCalledTimes(1);
+    expect(location.assign).not.toHaveBeenCalled();
+    timeout.mockRestore();
   });
 
   test.each<[string, string | null, Partial<MouseEvent>?]>([

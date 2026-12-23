@@ -17,6 +17,8 @@ type Deps = {
 
 type Link = { href: string; click(): void };
 
+const CHECK_TIMEOUT_MS = 3000;
+
 /**
  * Returns a document `click` listener. A 401 from `/api/me` sends the
  * person to sign in; anything else, a failed check included, follows the
@@ -39,7 +41,11 @@ export function createApiLinkGuard({ location, fetch }: Deps) {
       return;
     }
     event.preventDefault();
-    void fetch("/api/me", { cache: "no-store" })
+    void fetch("/api/me", {
+      cache: "no-store",
+      // A check that hangs must not hold the link: it fails into the catch.
+      signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+    })
       .catch(() => null)
       .then((res) => {
         if (res?.status === 401) {
