@@ -34,6 +34,14 @@ func buildTarballForUpload(path string) ([]byte, error) {
 		return os.ReadFile(path)
 	}
 
+	// WalkDir Lstats its root and does not enter a symlinked one, so a
+	// symlinked bundle directory would tar empty. Walk the resolved path (#3155).
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve %s: %w", path, err)
+	}
+	path = resolved
+
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)

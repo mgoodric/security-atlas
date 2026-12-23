@@ -47,6 +47,9 @@ var kindSourceResource = map[unifiedlog.Kind]string{
 	// Vendor owner changes (#2450) are read with the vendor at
 	// /v1/vendors.
 	unifiedlog.KindVendor: "vendors",
+	// Carry-forward rows (#3179) are written by a tenant admin through
+	// /v1/controls/{id}/carry-forward and read with the controls.
+	unifiedlog.KindControlCarryForward: "controls",
 }
 
 // kindSourceAdminSegment names, for a kind whose source resource is

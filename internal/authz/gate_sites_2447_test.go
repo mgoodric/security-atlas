@@ -147,7 +147,7 @@ var gateSites2447 = func() map[string]gateSite2447 {
 		"features/handler.go requireAdmin": site(adm,
 			r2447(get, "/v1/admin/features"),
 			r2447(patch, "/v1/admin/features/policy.enabled")),
-		// #2503: the tenant's API keys, within mintWithinCaller. POST /issue
+		// #2503: the tenant's API keys, within MintWithinCaller. POST /issue
 		// shares the GET path, which handlerNarrower2428 keys on.
 		"admincreds/http.go requireAdmin": site(adm,
 			r2447(get, "/v1/admin/credentials"),
@@ -188,10 +188,11 @@ var gateSites2447 = func() map[string]gateSite2447 {
 		"checklist/handler.go Handler.LoadGeneration":    site(anyr, r2447(get, "/v1/controls/checklist/"+id)),
 		"controldetail/authz.go readsUnscopedEvidence": notRoute([]string{approver2447, ctlOwner2447},
 			"per-control evidence list (#2470): narrows a period-scoped caller to control_id resolution; never a refusal"),
-		"controlimports/settings.go requireTenantAdmin":     notRoute(adm, preRoute+" (control import LLM settings)"),
-		"controls/handlers.go Handler.UploadBundle":         site(adm, r2447(post, "/v1/controls:upload-bundle")),
-		"controls/heldback.go HeldBackHandler.List":         site(adm, r2447(get, "/v1/admin/controls/held-back")),
-		"controlstate/evaluate.go EvaluateHandler.Evaluate": site(adm, r2447(post, "/v1/controls/"+id+"/evaluate")),
+		"controlimports/settings.go requireTenantAdmin":      notRoute(adm, preRoute+" (control import LLM settings)"),
+		"controls/handlers.go Handler.UploadBundle":          site(adm, r2447(post, "/v1/controls:upload-bundle")),
+		"controls/heldback.go HeldBackHandler.List":          site(adm, r2447(get, "/v1/admin/controls/held-back")),
+		"controls/carryforward.go CarryForwardHandler.Carry": site(adm, r2447(post, "/v1/controls/"+id+"/carry-forward")),
+		"controlstate/evaluate.go EvaluateHandler.Evaluate":  site(adm, r2447(post, "/v1/controls/"+id+"/evaluate")),
 		"csfassessment/handler.go Handler.editContext": site(apr,
 			r2447(put, "/v1/csf/tier"),
 			r2447(put, "/v1/csf/profiles/target"),

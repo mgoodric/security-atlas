@@ -192,6 +192,9 @@ var routes2428 = []route2428{
 	// admits the control's assigned owner (owner_user_id), whatever their
 	// role, which this role-only table cannot express.
 	{http.MethodPost, "/v1/controls/" + id2428 + "/evaluate", tenantAdminGate},
+	// #3161: OPA reads carry-forward as a controls write, which it admits to
+	// grc_engineer; the handler admits a tenant admin alone.
+	{http.MethodPost, "/v1/controls/" + id2428 + "/carry-forward", tenantAdminGate},
 	{http.MethodDelete, "/v1/risks/" + id2428, tenantAdminGate},
 	// #2134: the Everyone view of the needs-attention list. for=me stays
 	// open to every role, so OPA admits the path for all of them.
@@ -337,6 +340,9 @@ var handlerNarrower2428 = map[string]bool{
 	// the control's assigned owner (Matt's call: owner or admin).
 	"/v1/controls/" + id2428 + "/evaluate grc_engineer":  true,
 	"/v1/controls/" + id2428 + "/evaluate control_owner": true,
+	// #3161: OPA admits grc_engineer (controls write); carry-forward is
+	// tenant admin only, so the handler refuses it.
+	"/v1/controls/" + id2428 + "/carry-forward grc_engineer": true,
 	// #2134: OPA admits every role to GET /v1/needs-attention, whose for=me
 	// view is anyone's; the view is a query parameter OPA does not see, so
 	// the handler alone refuses for=all to the roles below.

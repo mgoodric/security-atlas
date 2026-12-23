@@ -29,7 +29,7 @@ path.
 | **What version to run** | Pin a specific tag, not `:latest`, in production (see [Pin a version](#1-pin-a-version))                                                                                                                                           |
 | **When migrations run** | **Automatically on every bring-up, fail-closed** (slice 473) — the `atlas-migrate` service runs first and the backend will not serve until it completes. You may still run them explicitly before bringing the server up (step 3). |
 | **Backup checkpoint**   | Always — Postgres dump + artifact-store mirror, encrypted, offsite                                                                                                                                                                 |
-| **Breaking changes**    | Read the release's `CHANGELOG.md` entry; breaking changes carry a documented upgrade path                                                                                                                                          |
+| **Breaking changes**    | Read the release's `CHANGELOG.md` entry; breaking changes carry a documented upgrade path. Coming from v1.x: [Upgrading from v1.x to v2](upgrade-v1-to-v2.md)                                                                      |
 
 ---
 

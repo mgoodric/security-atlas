@@ -138,12 +138,39 @@ type Evaluation struct {
 // aggregation_rule_evaluations row — including `no_match` — so the audit
 // trail proves the engine ran (AC-8).
 func (e *Engine) Evaluate(ctx context.Context, tenantID uuid.UUID, triggerThemes []string) ([]Evaluation, error) {
+	return e.EvaluateWith(ctx, tenantID, triggerThemes, EvalOptions{})
+}
+
+// EvalOptions are per-call switches on an evaluation. The zero value is the
+// default behaviour.
+type EvalOptions struct {
+	// IncludeExisting lifts the activated_at floor, so risks written before
+	// the rule's (re)activation, such as a register import, count. The
+	// window is then the last window_days. The meta-risk key does not
+	// change. The meta-risk is marked, so later default evaluations keep
+	// the floor lifted for it instead of unlinking those children (#3134).
+	IncludeExisting bool
+	// OnlyRule, when set, restricts the sweep to that one rule.
+	OnlyRule *uuid.UUID
+}
+
+// EvaluateWith is Evaluate with per-call options.
+func (e *Engine) EvaluateWith(ctx context.Context, tenantID uuid.UUID, triggerThemes []string, opts EvalOptions) ([]Evaluation, error) {
 	rules, err := e.w.ListActiveAggregationRules(ctx, pgUUID(tenantID))
 	if err != nil {
 		return nil, fmt.Errorf("aggrule: list active rules: %w", err)
 	}
 
 	selected := rulesForThemes(rules, triggerThemes)
+	if opts.OnlyRule != nil {
+		only := make([]dbx.AggregationRule, 0, 1)
+		for _, r := range selected {
+			if uuid.UUID(r.ID.Bytes) == *opts.OnlyRule {
+				only = append(only, r)
+			}
+		}
+		selected = only
+	}
 	if len(selected) == 0 {
 		return nil, nil
 	}
@@ -159,7 +186,7 @@ func (e *Engine) Evaluate(ctx context.Context, tenantID uuid.UUID, triggerThemes
 	}
 	var out []Evaluation
 	for _, ruleRow := range selected {
-		ev, err := e.evaluateRule(ctx, tenantID, ruleRow, cats)
+		ev, err := e.evaluateRule(ctx, tenantID, ruleRow, cats, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -239,7 +266,7 @@ func rulesForThemes(rules []dbx.AggregationRule, themes []string) []dbx.Aggregat
 // evaluateRule runs one active rule: reads candidates, checks thresholds,
 // and on a met threshold creates or updates the meta-risk. Exactly one
 // aggregation_rule_evaluations row is written before return.
-func (e *Engine) evaluateRule(ctx context.Context, tenantID uuid.UUID, ruleRow dbx.AggregationRule, cats metaRiskCategories) (Evaluation, error) {
+func (e *Engine) evaluateRule(ctx context.Context, tenantID uuid.UUID, ruleRow dbx.AggregationRule, cats metaRiskCategories, opts EvalOptions) (Evaluation, error) {
 	var rule Rule
 	if err := json.Unmarshal(ruleRow.RuleBody, &rule); err != nil {
 		return Evaluation{}, fmt.Errorf("aggrule: unmarshal rule_body for %s: %w",
@@ -258,10 +285,24 @@ func (e *Engine) evaluateRule(ctx context.Context, tenantID uuid.UUID, ruleRow d
 	// Window cut-off: the LATER of (now - window_days) and the rule's
 	// activated_at. Using activated_at as a floor means a re-activated rule
 	// never re-fires on risks written before its (re)activation — P0
-	// anti-criterion "no re-fire on historical data".
+	// anti-criterion "no re-fire on historical data". include_existing
+	// (#3134) lifts the floor for this call, or for a meta-risk an earlier
+	// include_existing evaluation marked, so a default evaluation does not
+	// unlink the children that evaluation counted. The mark lives in
+	// inherent_score beside aggregation_key and rule_generated, the engine's
+	// existing way of tagging a meta-risk; it holds until re-activation.
+	existing, err := e.w.GetRuleMetaRiskByKey(ctx, dbx.GetRuleMetaRiskByKeyParams{
+		TenantID: pgUUID(tenantID),
+		Column2:  key,
+	})
+	found := err == nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return Evaluation{}, fmt.Errorf("aggrule: meta-risk key lookup for rule %s: %w", ruleID, err)
+	}
+	includeExisting := opts.IncludeExisting || (found && isIncludeExisting(existing.InherentScore))
 	now := e.now().UTC()
 	windowStart := dayFloorUTC(now.AddDate(0, 0, -int(ruleRow.WindowDays)))
-	if ruleRow.ActivatedAt.Valid {
+	if ruleRow.ActivatedAt.Valid && !includeExisting {
 		activatedFloor := ruleRow.ActivatedAt.Time.UTC()
 		if activatedFloor.After(windowStart) {
 			windowStart = activatedFloor
@@ -275,15 +316,6 @@ func (e *Engine) evaluateRule(ctx context.Context, tenantID uuid.UUID, ruleRow d
 	})
 	if err != nil {
 		return Evaluation{}, fmt.Errorf("aggrule: list candidates for rule %s: %w", ruleID, err)
-	}
-
-	existing, err := e.w.GetRuleMetaRiskByKey(ctx, dbx.GetRuleMetaRiskByKeyParams{
-		TenantID: pgUUID(tenantID),
-		Column2:  key,
-	})
-	found := err == nil
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return Evaluation{}, fmt.Errorf("aggrule: meta-risk key lookup for rule %s: %w", ruleID, err)
 	}
 
 	// CYCLE EXCLUSION: drop any candidate that is itself a rule-generated
@@ -362,7 +394,7 @@ func (e *Engine) evaluateRule(ctx context.Context, tenantID uuid.UUID, ruleRow d
 		}
 	}
 	likelihood, impact := risk.DeriveGridCell(severity)
-	inherent, err := metaRiskInherent(rule, key, windowStart, severity, likelihood, impact, riskCount)
+	inherent, err := metaRiskInherent(rule, key, windowStart, severity, likelihood, impact, riskCount, includeExisting)
 	if err != nil {
 		return Evaluation{}, err
 	}
@@ -415,7 +447,7 @@ func (e *Engine) evaluateRule(ctx context.Context, tenantID uuid.UUID, ruleRow d
 // metaRiskInherent builds a meta-risk's inherent_score blob. window_start
 // records the window the score was computed over; it is an attribute, not
 // part of the key.
-func metaRiskInherent(rule Rule, key string, windowStart time.Time, severity, likelihood, impact, childCount int) ([]byte, error) {
+func metaRiskInherent(rule Rule, key string, windowStart time.Time, severity, likelihood, impact, childCount int, includeExisting bool) ([]byte, error) {
 	inherent := map[string]any{
 		"likelihood":        likelihood,
 		"impact":            impact,
@@ -428,6 +460,9 @@ func metaRiskInherent(rule Rule, key string, windowStart time.Time, severity, li
 		"rule_generated": true,
 		"rule_id":        rule.RuleID,
 		"window_start":   windowStart.Format(time.RFC3339),
+	}
+	if includeExisting {
+		inherent["include_existing"] = true
 	}
 	b, err := json.Marshal(inherent)
 	if err != nil {
@@ -657,6 +692,18 @@ func toInt32(v int) int32 {
 		return math.MaxInt32
 	}
 	return int32(v)
+}
+
+// isIncludeExisting reports whether a meta-risk's inherent_score carries the
+// include_existing mark an include_existing evaluation sets (#3134).
+func isIncludeExisting(inherent []byte) bool {
+	var m struct {
+		IncludeExisting bool `json:"include_existing"`
+	}
+	if json.Unmarshal(inherent, &m) != nil {
+		return false
+	}
+	return m.IncludeExisting
 }
 
 // dayFloorUTC truncates t to the start of its UTC day, so every evaluation

@@ -1341,6 +1341,11 @@ type Querier interface {
 	// A theme the caller can see (built-in or its own), named by name or id.
 	GetVisibleThemeByRef(ctx context.Context, arg GetVisibleThemeByRefParams) (OrgTheme, error)
 	GetWalkthroughByID(ctx context.Context, arg GetWalkthroughByIDParams) (Walkthrough, error)
+	// Row-locking read for the mutation paths (AddAttachment, Finalize,
+	// CheckAttachable). Serialises concurrent mutations of one walkthrough so
+	// the stored-hash verification never races a commit that re-stamps the hash
+	// between the row read and the attachment read (#3184).
+	GetWalkthroughByIDForUpdate(ctx context.Context, arg GetWalkthroughByIDForUpdateParams) (Walkthrough, error)
 	// Read a user's webhook-channel master opt-in. Missing row = OPTED-OUT.
 	GetWebhookOptIn(ctx context.Context, arg GetWebhookOptInParams) (bool, error)
 	// Reports whether a source other than idp_config_id derives the user's role
@@ -4553,6 +4558,16 @@ type Querier interface {
 	// Insert or update a framework_versions row. Same deterministic-id pattern
 	// as UpsertFramework above (avoids the NULLs-distinct gotcha on natural-key
 	// ON CONFLICT targets).
+	//
+	// #3147: on conflict the stored row wins wherever the import is silent or
+	// would change the lifecycle. An import without a release date keeps the
+	// stored effective_from / effective_to (a workbook carries no date, and a
+	// bundled version's date must survive a re-import). status is never
+	// rewritten: an existing legacy or withdrawn version stays so, because
+	// promoting it to current without demoting the version that holds that slot
+	// would break the at-most-one-current invariant. Promotion and revert go
+	// through internal/frameworkversion; the caller reads the returned status
+	// to decide whether to move frameworks.latest_version_id.
 	UpsertFrameworkVersion(ctx context.Context, arg UpsertFrameworkVersionParams) (FrameworkVersion, error)
 	// Set or overwrite the argon2id hash for a user. Idempotent so password-change
 	// and initial-provisioning go through the same path.

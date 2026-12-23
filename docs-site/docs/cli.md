@@ -69,32 +69,34 @@ See [Tenant membership](tenant-membership.md) for opting in to multi-tenant.
 
 ## Command tree
 
-| Command                                  | What it does                                                              |
-| ---------------------------------------- | ------------------------------------------------------------------------- |
-| `evidence push`                          | Push one evidence record to the ledger                                    |
-| `evidence verify`                        | Walk the ledger and re-check each record's stored hash                    |
-| `credentials issue`                      | Issue an API key (bearer returned once)                                   |
-| `credentials rotate` / `revoke` / `list` | API-key lifecycle                                                         |
-| `catalog import-scf <path>`              | Import the SCF catalog (JSON or SCF `.xlsx`) into Postgres                |
-| `catalog import-crosswalk <path>`        | Import a framework→SCF crosswalk YAML (alias: `import-soc2`)              |
-| `catalog converge-crosswalks <dir>`      | Re-import each crosswalk YAML in `<dir>` already imported                 |
-| `controls validate <path>`               | Validate a control bundle, or a folder of them, locally (no network call) |
-| `controls test <bundle-dir>`             | Run a bundle's test cases against fixture evidence                        |
-| `controls upload <path>`                 | Upload a control bundle, or a folder of bundles, to the platform          |
-| `policy seed-stock`                      | Seed the 5 stock policies as draft rows for a tenant                      |
-| `oscal-export`                           | Export the OSCAL audit-handoff bundle for a **frozen** period             |
-| `oscal sign` / `verify` / `config-check` | Sign, verify, and inspect OSCAL bundle signing config                     |
-| `features list` / `set <key> <on\|off>`  | Per-tenant feature-flag toggles (admin only)                              |
-| `bootstrap hash-password`                | Read a password from stdin, print its argon2id hash                       |
-| `oauth issue-client <name>`              | Issue an OAuth `client_credentials` identity bound to a tenant            |
-| `oauth bind-client <client_id>`          | Bind an existing OAuth client to a tenant                                 |
-| `oauth unbound-rows [--purge]`           | List (or purge) rows left in the all-zeros tenant                         |
-| `oauth add-redirect-uri <id> <uri>`      | Register a redirect URI for an OAuth client                               |
-| `oauth migrate-api-key <api_key>`        | Issue an OAuth client mirroring a legacy API key                          |
-| `keys list` / `rotate` / `prune`         | JWT signing-key lifecycle                                                 |
-| `login`                                  | Authenticate via OAuth device code (RFC 8628)                             |
-| `demo seed` / `teardown`                 | Demo-dataset management (requires `ATLAS_ENABLE_DEMO_SEED=true`)          |
-| `version`                                | Print version, commit, and build metadata                                 |
+| Command                                  | What it does                                                                       |
+| ---------------------------------------- | ---------------------------------------------------------------------------------- |
+| `evidence push`                          | Push one evidence record to the ledger                                             |
+| `evidence verify`                        | Walk the ledger and re-check each record's stored hash                             |
+| `credentials issue`                      | Issue an API key (bearer returned once)                                            |
+| `credentials rotate` / `revoke` / `list` | API-key lifecycle                                                                  |
+| `catalog import-scf <path>`              | Import the SCF catalog (JSON or SCF `.xlsx`) into Postgres                         |
+| `catalog import-crosswalk <path>`        | Import a framework→SCF crosswalk YAML (alias: `import-soc2`)                       |
+| `catalog crosswalk-release <path>`       | Print the SCF release a crosswalk file declares (reads the file only; no database) |
+| `catalog converge-crosswalks <dir>`      | Re-import each crosswalk YAML in `<dir>` already imported                          |
+| `controls validate <path>`               | Validate a control bundle, or a folder of them, locally (no network call)          |
+| `controls pin-scf-release <dir>`         | Add `scf_release` to bundles that name an SCF code without one (local)             |
+| `controls test <bundle-dir>`             | Run a bundle's test cases against fixture evidence                                 |
+| `controls upload <path>`                 | Upload a control bundle, or a folder of bundles, to the platform                   |
+| `policy seed-stock`                      | Seed the 5 stock policies as draft rows for a tenant                               |
+| `oscal-export`                           | Export the OSCAL audit-handoff bundle for a **frozen** period                      |
+| `oscal sign` / `verify` / `config-check` | Sign, verify, and inspect OSCAL bundle signing config                              |
+| `features list` / `set <key> <on\|off>`  | Per-tenant feature-flag toggles (admin only)                                       |
+| `bootstrap hash-password`                | Read a password from stdin, print its argon2id hash                                |
+| `oauth issue-client <name>`              | Issue an OAuth `client_credentials` identity bound to a tenant                     |
+| `oauth bind-client <client_id>`          | Bind an existing OAuth client to a tenant                                          |
+| `oauth unbound-rows [--purge]`           | List (or purge) rows left in the all-zeros tenant                                  |
+| `oauth add-redirect-uri <id> <uri>`      | Register a redirect URI for an OAuth client                                        |
+| `oauth migrate-api-key <api_key>`        | Issue an OAuth client mirroring a legacy API key                                   |
+| `keys list` / `rotate` / `prune`         | JWT signing-key lifecycle                                                          |
+| `login`                                  | Authenticate via OAuth device code (RFC 8628)                                      |
+| `demo seed` / `teardown`                 | Demo-dataset management (requires `ATLAS_ENABLE_DEMO_SEED=true`)                   |
+| `version`                                | Print version, commit, and build metadata                                          |
 
 Run `security-atlas-cli <command> --help` for the authoritative flag set —
 the tables below cover the flags operators reach for most often.
@@ -230,6 +232,7 @@ Add `--page-size` to tune the keyset page size (default 1000).
 ```sh
 security-atlas-cli credentials issue \
   --scope '{"environment":"prod"}' --kinds sast.scan_result.v1 --ttl 720h
+security-atlas-cli credentials issue --owner-roles viewer   # a read-only key
 security-atlas-cli credentials list
 security-atlas-cli credentials rotate --id <credential id>
 security-atlas-cli credentials revoke --id <credential id>
@@ -239,6 +242,14 @@ The bearer is printed exactly once, at issue time. `--kinds` empty means all
 evidence kinds; `--ttl` takes a Go duration (`24h`, `90m`) or whole days
 (`30d`), and `--ttl 0` (the default) means no expiry. So does any zero
 duration, such as `0d` or `0h`.
+
+`--owner-roles` sets the role the key holds: one or more of `admin`,
+`grc_engineer`, `control_owner`, `auditor` and `viewer`, comma-separated or
+repeated (`--owner-roles auditor,viewer`). Free text derives no role, so the
+CLI refuses any other name, and an empty value, with the list. Without the
+flag the key is bare and holds `grc_engineer`. The server applies the same
+mint guard as `POST /v1/admin/credentials`. The flag does not combine with
+`--reset-bootstrap`.
 
 These commands need an admin `--token`, and they act only in that
 credential's tenant: a `--tenant` naming another tenant is refused, and
@@ -320,8 +331,65 @@ security-atlas-cli controls upload ./bundles
 `scf_release`. `upload` continues past a bundle that fails (local validation
 or the server), then prints `uploaded N, skipped N, failed N` and exits
 non-zero if any bundle failed; the error names each failed bundle. `skipped`
-counts non-hidden subdirectories with no `control.yaml`. A path that is itself
+counts non-hidden subdirectories with no `control.yaml`, and non-hidden broken
+symlinks, each also printed as `<path>: skipped: broken symlink`. A symlink to
+a bundle directory is followed and uploads as a bundle. A path that is itself
 a bundle (or a `.tar.gz`) uploads as a single bundle and prints no summary.
+
+### Pin an SCF release on existing bundles
+
+```sh
+security-atlas-cli controls pin-scf-release ./bundles --scf-release 2026.1 --dry-run
+security-atlas-cli controls pin-scf-release ./bundles --scf-release 2026.1
+```
+
+For each bundle whose `scf_anchor_id` is an SCF code and which declares no
+`scf_release`, inserts `scf_release: <label>` directly after the
+`scf_anchor_id` line; the rest of the file stays byte-identical. An existing
+`scf_release` is never overwritten, and a UUID anchor or `anchor_fit: none`
+bundle is left alone. `--dry-run` writes nothing. It is idempotent and prints
+`changed N, already pinned N, skipped N`. An empty `--scf-release` exits
+non-zero. Local only: it uploads nothing. Each file is written atomically (temp file + rename, mode kept). An error midway stops the run; files already pinned stay pinned, and a re-run is safe: the pinned ones are reported as "already pinned".
+
+A bundle with a code `scf_anchor_id` and `anchor_fit: none` is skipped and
+named, but `validate` and `upload` still refuse it without an `scf_release`:
+remove its `scf_anchor_id` or add the release by hand.
+
+<!-- prettier-ignore-start -->
+!!! warning "Pinning a non-stock control supersedes it"
+    The next `controls upload` of a pinned non-stock bundle mints a new control
+    id at version+1; see [the upgrade guide](upgrade-v1-to-v2.md#adding-scf_release-to-existing-content).
+    Move its links to the new version with `controls carry-forward` (below).
+<!-- prettier-ignore-end -->
+
+### Carry a superseded control's links to its successor
+
+```sh
+security-atlas-cli controls carry-forward <old-control-id> --dry-run
+security-atlas-cli controls carry-forward <old-control-id>
+```
+
+Calls `POST /v1/controls/{id}/carry-forward`; the credential must be a tenant
+admin's. `<old-control-id>` is a superseded control. In one transaction it
+re-points the control's owner, exception, risk, decision, action-plan, change
+and personnel-checklist links to the bundle's current
+version, copies its incident links (that table is insert-only, so the old rows
+stay), and writes a `control_carry_forward_audit_log` row with the per-table
+counts, and a history row on each risk link, exception and owner it moves.
+A real run that moves an owner assignment needs a user credential, as
+owner assignment does: with the bootstrap admin, an unbound key or an
+OAuth client the server answers 403. `--dry-run` runs the same transaction and rolls it back, so the counts
+it prints are the ones a real run would move. A link the current version already
+holds, such as an owner it was assigned, is kept and the old row is left
+behind. A second run moves nothing. It exits non-zero with HTTP 409 when
+`<old-control-id>` is already the current version.
+
+Evidence, evaluations, freshness, audit populations, frozen audit-period control
+sets and policy links stay on the old control: evidence is an append-only
+ledger. Walkthroughs stay too (their hash covers the control, so a moved one
+would read as tampered), as do checklist items (immutable) and an action plan's
+control link recorded under a frozen audit period. New evidence lands on the
+current version automatically (#1910); history stays readable on the old one.
 
 ## features
 

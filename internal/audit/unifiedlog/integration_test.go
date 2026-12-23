@@ -419,3 +419,67 @@ func TestIntegration_Query_VendorKind(t *testing.T) {
 		}
 	}
 }
+
+// TestIntegration_Query_ControlCarryForwardKind (#3179): a
+// control_carry_forward_audit_log row reads as kind `control_carry_forward`,
+// targeting the superseded control, with the successor id and per-table
+// counts in the payload. Another tenant does not see it.
+func TestIntegration_Query_ControlCarryForwardKind(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenantA := freshTenant(t, admin)
+	tenantB := freshTenant(t, admin)
+	oldID, newID := uuid.New(), uuid.New()
+
+	ctx, err := tenancy.WithTenant(context.Background(), tenantA.String())
+	if err != nil {
+		t.Fatalf("WithTenant: %v", err)
+	}
+	tx, err := app.Begin(ctx)
+	if err != nil {
+		t.Fatalf("seed begin: %v", err)
+	}
+	defer tx.Rollback(ctx)
+	if err := tenancy.ApplyTenant(ctx, tx); err != nil {
+		t.Fatalf("ApplyTenant: %v", err)
+	}
+	var when time.Time
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO control_carry_forward_audit_log
+		    (tenant_id, actor, old_control_id, new_control_id, counts)
+		VALUES ($1, 'key_3179', $2, $3, '{"exceptions":{"moved":2,"left_behind":0}}')
+		RETURNING occurred_at`, tenantA, oldID, newID).Scan(&when); err != nil {
+		t.Fatalf("seed control_carry_forward_audit_log: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("seed commit: %v", err)
+	}
+
+	params := unifiedlog.QueryParams{
+		From:       when.Add(-time.Minute),
+		To:         when.Add(time.Minute),
+		KindFilter: []unifiedlog.Kind{unifiedlog.KindControlCarryForward},
+		Limit:      100,
+	}
+	entries := queryUnderTenant(t, app, tenantA, params)
+	if len(entries) != 1 {
+		t.Fatalf("got %d carry-forward entries, want 1: %+v", len(entries), entries)
+	}
+	e := entries[0]
+	if e.TargetType != "control" || e.TargetID != oldID.String() || e.Action != "carry_forward" || e.ActorID != "key_3179" {
+		t.Errorf("entry = %+v", e)
+	}
+	var payload struct {
+		NewControlID string         `json:"new_control_id"`
+		Counts       map[string]any `json:"counts"`
+	}
+	if err := json.Unmarshal(e.PayloadJSON, &payload); err != nil {
+		t.Fatalf("payload: %v: %s", err, e.PayloadJSON)
+	}
+	if payload.NewControlID != newID.String() || payload.Counts["exceptions"] == nil {
+		t.Errorf("payload = %s, want the successor id and counts", e.PayloadJSON)
+	}
+	if got := queryUnderTenant(t, app, tenantB, params); len(got) != 0 {
+		t.Errorf("RLS leak: tenant B sees %d carry-forward entries", len(got))
+	}
+}

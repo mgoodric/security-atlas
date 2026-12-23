@@ -129,6 +129,10 @@ func (s *Server) registerControls(root *chi.Mux) {
 	// decision the single route does (the role gate is byte-identical).
 	ownerAssignH := controlsapi.NewOwnerAssignHandler(s.dbPool)
 	root.Post("/v1/controls/{id}/owner", ownerAssignH.AssignOwner)
+	// #3161: carry a superseded control's owners and links to its successor.
+	// Tenant admin only; the handler checks authz.IsTenantAdmin because the
+	// path resolves to write-on-controls, which admits more roles.
+	root.Post("/v1/controls/{id}/carry-forward", controlsapi.NewCarryForwardHandler(controlsStore).Carry)
 	// #2110: Download bundle — the control's control.yaml as a tarball
 	// POST /v1/controls:upload-bundle reads back (a read on controls).
 	root.Get("/v1/controls/{id}/bundle", controlsapi.NewBundleDownloadHandler(controlsStore).Download)

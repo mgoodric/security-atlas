@@ -203,6 +203,40 @@ func (q *Queries) GetWalkthroughByID(ctx context.Context, arg GetWalkthroughByID
 	return i, err
 }
 
+const getWalkthroughByIDForUpdate = `-- name: GetWalkthroughByIDForUpdate :one
+SELECT id, tenant_id, audit_period_id, control_id, narrative, transcript, canonical_hash, status, created_by, created_at, updated_at FROM walkthroughs
+WHERE tenant_id = $1 AND id = $2
+FOR UPDATE
+`
+
+type GetWalkthroughByIDForUpdateParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	ID       pgtype.UUID `json:"id"`
+}
+
+// Row-locking read for the mutation paths (AddAttachment, Finalize,
+// CheckAttachable). Serialises concurrent mutations of one walkthrough so
+// the stored-hash verification never races a commit that re-stamps the hash
+// between the row read and the attachment read (#3184).
+func (q *Queries) GetWalkthroughByIDForUpdate(ctx context.Context, arg GetWalkthroughByIDForUpdateParams) (Walkthrough, error) {
+	row := q.db.QueryRow(ctx, getWalkthroughByIDForUpdate, arg.TenantID, arg.ID)
+	var i Walkthrough
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.AuditPeriodID,
+		&i.ControlID,
+		&i.Narrative,
+		&i.Transcript,
+		&i.CanonicalHash,
+		&i.Status,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const listWalkthroughAttachmentHashes = `-- name: ListWalkthroughAttachmentHashes :many
 SELECT sha256_hash
 FROM walkthrough_attachments

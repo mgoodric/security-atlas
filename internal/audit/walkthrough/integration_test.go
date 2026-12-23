@@ -18,7 +18,9 @@ package walkthrough_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -517,5 +519,198 @@ func TestRLS_TenantBoundaryEnforced(t *testing.T) {
 	// And the symmetric check.
 	if _, err := store.Get(dbtest.WithTenantCtx(t, tenantB), wA.ID); !errors.Is(err, walkthrough.ErrNotFound) {
 		t.Fatalf("RLS: tenant B get on tenant A walkthrough: expected ErrNotFound, got %v", err)
+	}
+}
+
+// legacyHash replicates the canonical hash a pre-#3178 Create stamped: over
+// the nanosecond created_at, no attachments (computeHash is unexported).
+func legacyHash(controlID uuid.UUID, narrative, createdBy string, createdAt time.Time) []byte {
+	buf, _ := json.Marshal(struct {
+		ControlID        string   `json:"control_id"`
+		Narrative        string   `json:"narrative"`
+		Transcript       string   `json:"transcript"`
+		CreatedBy        string   `json:"created_by"`
+		CreatedAt        string   `json:"created_at"`
+		AttachmentHashes []string `json:"attachment_hashes"`
+	}{controlID.String(), narrative, "", createdBy, createdAt.UTC().Format(time.RFC3339Nano), nil})
+	sum := sha256.Sum256(buf)
+	return sum[:]
+}
+
+// #3180: a row created before Create truncated, hashed over a nanosecond
+// created_at and stored at microseconds, reads as clean with no
+// tamper_detected row; a real content change still reads as tampered.
+func TestGet_NanosecondCreatedAtIsNotTamper(t *testing.T) {
+	// 345 and 678 ns remainders: below and above 500, so the test fails if
+	// the column ever rounds instead of truncating.
+	for _, nsec := range []int{789012345, 789012678} {
+		t.Run(fmt.Sprint(nsec), func(t *testing.T) { nanosecondNotTamper(t, nsec) })
+	}
+}
+
+func nanosecondNotTamper(t *testing.T, nsec int) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, admin)
+	ctrlID := seedControl(t, admin, tenant)
+
+	nsClock := time.Date(2026, 5, 13, 12, 34, 56, nsec, time.UTC)
+	store := walkthrough.NewStore(walkthrough.Config{Pool: app, Clock: func() time.Time { return nsClock }})
+	ctx := dbtest.WithTenantCtx(t, tenant)
+
+	w, err := store.Create(ctx, walkthrough.CreateInput{
+		ControlID: ctrlID, Narrative: "ns narrative", CreatedBy: "key_test_3180",
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	// Make it a legacy row: stamp the hash Create used to produce.
+	if _, err := admin.Exec(context.Background(), `
+		UPDATE walkthroughs SET canonical_hash = $3 WHERE tenant_id = $1 AND id = $2
+	`, tenant, w.ID, legacyHash(ctrlID, "ns narrative", "key_test_3180", nsClock)); err != nil {
+		t.Fatalf("seed legacy hash: %v", err)
+	}
+	got, err := store.Get(ctx, w.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.TamperDetected {
+		t.Fatalf("nanosecond-hashed row must not read as tampered")
+	}
+	rows, err := store.ListAuditLog(ctx, w.ID)
+	if err != nil {
+		t.Fatalf("ListAuditLog: %v", err)
+	}
+	for _, r := range rows {
+		if r.Action == "tamper_detected" {
+			t.Fatalf("unexpected tamper_detected audit row")
+		}
+	}
+
+	if _, err := admin.Exec(context.Background(), `
+		UPDATE walkthroughs SET narrative = 'edited' WHERE tenant_id = $1 AND id = $2
+	`, tenant, w.ID); err != nil {
+		t.Fatalf("out-of-band edit: %v", err)
+	}
+	got, err = store.Get(ctx, w.ID)
+	if err != nil {
+		t.Fatalf("Get after edit: %v", err)
+	}
+	if !got.TamperDetected {
+		t.Fatalf("content change must still read as tampered")
+	}
+}
+
+// #3180: Create hashes created_at, and Postgres stores timestamptz at
+// microsecond precision. A clock with sub-microsecond digits (any Linux
+// time.Now) made Get recompute a different hash from the stored value and
+// report a fresh walkthrough as tampered. No attachment is added, so Get's
+// recompute is the first comparison against the Create-time hash.
+func TestCreate_SubMicrosecondClockIsNotTamper(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, admin)
+	ctrlID := seedControl(t, admin, tenant)
+
+	store := walkthrough.NewStore(walkthrough.Config{
+		Pool:  app,
+		Clock: func() time.Time { return time.Date(2026, 12, 6, 12, 0, 0, 123456789, time.UTC) },
+	})
+	ctx := dbtest.WithTenantCtx(t, tenant)
+
+	w, err := store.Create(ctx, walkthrough.CreateInput{ControlID: ctrlID, Narrative: "ns clock", CreatedBy: "tester"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	got, err := store.Get(ctx, w.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.TamperDetected {
+		t.Fatalf("fresh walkthrough reads as tampered: created_at %s", got.CreatedAt.Format(time.RFC3339Nano))
+	}
+	if want := time.Date(2026, 12, 6, 12, 0, 0, 123456000, time.UTC); !got.CreatedAt.Equal(want) {
+		t.Fatalf("created_at = %s, want truncation to %s", got.CreatedAt.Format(time.RFC3339Nano), want.Format(time.RFC3339Nano))
+	}
+}
+
+// Get's tamper log is best-effort (#3193): a failing log INSERT must not
+// abort the read transaction, so Get still returns the walkthrough with
+// tampered=true. A trigger rejecting tamper_detected rows forces the
+// INSERT to fail.
+func TestGet_TamperLogFailureStillReturnsWalkthrough(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, admin)
+	ctrlID := seedControl(t, admin, tenant)
+
+	store := walkthrough.NewStore(walkthrough.Config{Pool: app})
+	ctx := dbtest.WithTenantCtx(t, tenant)
+
+	w, err := store.Create(ctx, walkthrough.CreateInput{ControlID: ctrlID, Narrative: "log-fail narrative", CreatedBy: "key_test_3193"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if _, err := store.AddAttachment(ctx, walkthrough.AttachInput{
+		WalkthroughID:  w.ID,
+		StorageKey:     "tenant-" + tenant + "/" + uuid.NewString(),
+		ContentType:    "image/png",
+		SizeBytes:      128,
+		SHA256Hex:      "3333333333333333333333333333333333333333333333333333333333333333",
+		AnnotationsRaw: []byte(`{}`),
+		UploadedBy:     "key_test_3193",
+	}); err != nil {
+		t.Fatalf("AddAttachment: %v", err)
+	}
+	if _, err := admin.Exec(context.Background(), `
+		UPDATE walkthrough_attachments
+		SET sha256_hash = '4444444444444444444444444444444444444444444444444444444444444444'
+		WHERE tenant_id = $1 AND walkthrough_id = $2
+	`, tenant, w.ID); err != nil {
+		t.Fatalf("out-of-band tamper: %v", err)
+	}
+
+	// Force the tamper_detected INSERT to fail, for this tenant only.
+	if _, err := admin.Exec(context.Background(), `
+		DROP TRIGGER IF EXISTS wt_3193_reject_tamper_log ON walkthrough_audit_log;
+		CREATE OR REPLACE FUNCTION wt_3193_reject_tamper_log() RETURNS trigger AS $$
+		BEGIN
+			IF NEW.action = 'tamper_detected' AND NEW.tenant_id = '`+tenant+`'::uuid THEN
+				RAISE EXCEPTION 'forced tamper log failure (#3193 test)';
+			END IF;
+			RETURN NEW;
+		END $$ LANGUAGE plpgsql;
+		CREATE TRIGGER wt_3193_reject_tamper_log BEFORE INSERT ON walkthrough_audit_log
+			FOR EACH ROW EXECUTE FUNCTION wt_3193_reject_tamper_log();
+	`); err != nil {
+		t.Fatalf("install failing trigger: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(context.Background(), `
+			DROP TRIGGER IF EXISTS wt_3193_reject_tamper_log ON walkthrough_audit_log;
+			DROP FUNCTION IF EXISTS wt_3193_reject_tamper_log();
+		`); err != nil {
+			t.Errorf("drop failing trigger: %v", err)
+		}
+	})
+
+	got, err := store.Get(ctx, w.ID)
+	if err != nil {
+		t.Fatalf("Get must survive a failed tamper log write, got: %v", err)
+	}
+	if !got.TamperDetected {
+		t.Fatalf("expected tamper_detected=true")
+	}
+	if got.ID != w.ID {
+		t.Fatalf("Get returned wrong walkthrough")
+	}
+	rows, err := store.ListAuditLog(ctx, w.ID)
+	if err != nil {
+		t.Fatalf("ListAuditLog: %v", err)
+	}
+	for _, r := range rows {
+		if r.Action == "tamper_detected" {
+			t.Fatalf("tamper_detected row exists despite forced failure")
+		}
 	}
 }

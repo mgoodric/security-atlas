@@ -383,6 +383,26 @@ WITH unified AS (
         (to_jsonb(va) - 'tenant_id' - 'created_at' - 'actor'
             - 'action_type' - 'vendor_id' - 'subject_module')::jsonb AS payload_json
     FROM vendor_audit_log va
+
+    UNION ALL
+
+    -- 18. control_carry_forward_audit_log (#3179): a superseded control's
+    -- links were re-pointed to its successor. The table has no action
+    -- column; every row is one carry-forward. The target is the superseded
+    -- control; the payload holds the successor id and the per-table counts.
+    SELECT
+        occurred_at,
+        actor          AS actor_id,
+        tenant_id,
+        'control_carry_forward'::text AS kind,
+        'control'::text AS target_type,
+        old_control_id::text AS target_id,
+        'carry_forward'::text AS action,
+        id             AS row_id,
+        subject_module,
+        (to_jsonb(cf) - 'tenant_id' - 'occurred_at' - 'actor'
+            - 'old_control_id' - 'subject_module')::jsonb AS payload_json
+    FROM control_carry_forward_audit_log cf
 )
 -- Slice 129 — LEFT JOIN onto users to resolve human-readable actor_name.
 --
@@ -569,6 +589,9 @@ WITH unified AS (
     UNION ALL
     SELECT created_at, actor, 'vendor', action_type, '', ''
     FROM vendor_audit_log
+    UNION ALL
+    SELECT occurred_at, actor, 'control_carry_forward', 'carry_forward', '', ''
+    FROM control_carry_forward_audit_log
 ),
 tuples AS (
     SELECT DISTINCT

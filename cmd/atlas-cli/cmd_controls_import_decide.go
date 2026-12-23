@@ -112,7 +112,7 @@ func decideImportRow(out io.Writer, batch, row, verb string, body map[string]any
 		return fmt.Errorf("encode request: %w", err)
 	}
 	path := "/v1/controls/imports/" + url.PathEscape(batch) + "/rows/" + url.PathEscape(rowID) + "/" + verb
-	raw, err := callControlImport("POST", path, payload)
+	raw, err := callPlatformAPI("POST", path, payload)
 	if err != nil {
 		return err
 	}

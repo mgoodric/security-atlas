@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/mgoodric/security-atlas/cmd/atlas-cli/cmdhttp"
 	adminv1 "github.com/mgoodric/security-atlas/gen/proto/admin/v1"
+	"github.com/mgoodric/security-atlas/internal/authz"
 )
 
 func newCredentialsCmd() *cobra.Command {
@@ -40,6 +42,7 @@ func newCredentialsIssueCmd() *cobra.Command {
 		tenant         string
 		scope          string
 		kinds          string
+		ownerRoles     []string
 		ttl            string
 		resetBootstrap bool
 		force          bool
@@ -63,21 +66,26 @@ func newCredentialsIssueCmd() *cobra.Command {
 			// (#1885). The endpoint refuses without --force when a real
 			// user has already signed in (AC-8 / P0-A6 foot-gun gate).
 			if !f.resetBootstrap {
+				ownerRoles, err := parseOwnerRoles(f.ownerRoles, cmd.Flags().Changed("owner-roles"))
+				if err != nil {
+					return err
+				}
 				return runAdminRPC(func(ctx context.Context, c adminv1.AdminCredentialsServiceClient) (proto.Message, error) {
 					return c.Issue(ctx, &adminv1.IssueRequest{
 						TenantId:       f.tenant,
 						ScopePredicate: f.scope,
 						Kinds:          splitKinds(f.kinds),
 						Ttl:            durationpb.New(ttl),
+						OwnerRoles:     ownerRoles,
 					})
 				})
 			}
 			// The recovery key is a tenant admin key: --scope and --kinds
 			// do not apply, and are refused rather than silently dropped
-			// (#1892). --ttl sets its lifetime; the server defaults it to
+			// (#1892, #3162). --ttl sets its lifetime; the server defaults it to
 			// 24h and caps it at 7d.
-			if cmd.Flags().Changed("scope") || cmd.Flags().Changed("kinds") {
-				return fmt.Errorf("--scope and --kinds do not apply to --reset-bootstrap (it mints a tenant admin key)")
+			if cmd.Flags().Changed("scope") || cmd.Flags().Changed("kinds") || cmd.Flags().Changed("owner-roles") {
+				return fmt.Errorf("--scope, --kinds and --owner-roles do not apply to --reset-bootstrap (it mints a tenant admin key)")
 			}
 			return runResetBootstrap(f.tenant, f.force, f.httpEndpoint, ttl)
 		},
@@ -85,6 +93,8 @@ func newCredentialsIssueCmd() *cobra.Command {
 	cmd.Flags().StringVar(&f.tenant, "tenant", "", credentialTenantFlagHelp)
 	cmd.Flags().StringVar(&f.scope, "scope", "", "scope predicate (JSON string)")
 	cmd.Flags().StringVar(&f.kinds, "kinds", "", "comma-separated evidence_kind identifiers (empty = all)")
+	cmd.Flags().StringSliceVar(&f.ownerRoles, "owner-roles", nil,
+		"role labels the key holds, comma-separated or repeated: "+roleList()+" (default: none, a bare key holds grc_engineer)")
 	cmd.Flags().StringVar(&f.ttl, "ttl", "0", "time-to-live (e.g., 24h, 30d; 0 or 0d = no expiry). With --reset-bootstrap: 0 = the server default of 24h, at most 168h")
 	// Slice 073 — recovery flags. --reset-bootstrap is the discoverable
 	// flag; --force is the foot-gun gate. See docs/issues/073-*.md AC-8.
@@ -95,6 +105,39 @@ func newCredentialsIssueCmd() *cobra.Command {
 	cmd.Flags().StringVar(&f.httpEndpoint, "http-endpoint", "",
 		"with --reset-bootstrap and a JWT --token: atlas HTTP endpoint (e.g. http://localhost:8080); defaults to deriving from --endpoint. With an API key (as --token), the reset goes over gRPC at --endpoint")
 	return cmd
+}
+
+// roleList is the canonical role names, comma-joined, for help and errors.
+func roleList() string {
+	names := make([]string, 0, 5)
+	for _, r := range authz.CanonicalRoles() {
+		names = append(names, string(r))
+	}
+	return strings.Join(names, ", ")
+}
+
+// parseOwnerRoles validates --owner-roles. set is whether the flag was
+// given: a flag given with no value, or with an empty element ("viewer,"),
+// is an error, not a bare key. Free text derives no role since v2.0.0
+// (#2596), so a name outside the canonical five is
+// refused with the list of valid ones.
+func parseOwnerRoles(roles []string, set bool) ([]string, error) {
+	if !set {
+		return nil, nil
+	}
+	if len(roles) == 0 {
+		return nil, fmt.Errorf("--owner-roles is empty; name at least one of: %s", roleList())
+	}
+	out := make([]string, 0, len(roles))
+	for _, r := range roles {
+		if !authz.IsCanonical(authz.Role(r)) {
+			return nil, fmt.Errorf("--owner-roles %q is not a role; use one of: %s", r, roleList())
+		}
+		if !slices.Contains(out, r) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 // jwtPrefix begins every JWS compact serialization (base64url of

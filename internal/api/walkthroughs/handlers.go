@@ -492,6 +492,8 @@ func (h *Handler) writeStoreErr(w http.ResponseWriter, r *http.Request, op strin
 		httpresp.WriteError(w, http.StatusConflict, "walkthrough is finalized")
 	case errors.Is(err, walkthrough.ErrPeriodFrozen):
 		httpresp.WriteError(w, http.StatusConflict, "audit period is frozen")
+	case errors.Is(err, walkthrough.ErrTampered):
+		httpresp.WriteError(w, http.StatusConflict, "walkthrough failed its integrity check")
 	default:
 		httperr.WriteInternal(w, r, op, err)
 	}

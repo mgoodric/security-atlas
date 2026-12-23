@@ -15,7 +15,7 @@
 #   1. wait for Postgres to accept connections
 #   2. seed: default tenant + builtin scope dimension + default scope cell
 #      + default local user (argon2id password hash)
-#   3. import the SCF catalog + the bundled SOC 2 crosswalk, and re-import
+#   3. import the SCF catalog + the bundled SOC 2 crosswalk (or SOC2_CROSSWALK), and re-import
 #      every other bundled crosswalk already imported (#2014)
 #   4. wait for the atlas server's /health to return 200
 #   5. ensure an OAuth client + upload the 65 stock control bundles
@@ -68,6 +68,9 @@ SCF_SAMPLE="$REPO_ROOT/migrations/fixtures/scf-sample.json"
 SCF_CATALOG="${SCF_CATALOG:-$SCF_SAMPLE}"
 CONTROLS_DIR="${CONTROLS_DIR:-$REPO_ROOT/controls/soc2}"
 CROSSWALKS_DIR="${CROSSWALKS_DIR:-$REPO_ROOT/data/crosswalks}"
+# security-atlas#3125: a crosswalk file to import in place of the bundled SOC 2
+# one, or `none` to import none. Empty = the bundled file.
+SOC2_CROSSWALK="${SOC2_CROSSWALK:-}"
 
 log() { echo "[bootstrap] $*"; }
 
@@ -151,11 +154,21 @@ atlas-cli catalog import-scf "$SCF_CATALOG"
 # loaded is a frozen no-op (#1768). After the stock uploads, the operator's
 # catalog is imported again (below) so the stock controls and SOC 2 edges
 # move onto its anchors wherever the code and title match.
+#
+# security-atlas#3126: the sample loads only when something bootstrap seeds
+# pins to it (sample_release_needed, crosswalks.sh). Otherwise it would be a
+# permanent legacy release, removable only with SQL.
+# shellcheck source=deploy/docker/bootstrap/crosswalks.sh
+. "$BOOTSTRAP_DIR/crosswalks.sh"
 BYO_CATALOG=0
 if [ "$SCF_CATALOG" != "$SCF_SAMPLE" ]; then
     BYO_CATALOG=1
-    log "loading the bundled SCF sample beside it, for the stock content's pin ..."
-    atlas-cli catalog import-scf --keep-current "$SCF_SAMPLE"
+    if _sample_reason="$(sample_release_needed)"; then
+        log "loading the bundled SCF sample beside it, for the pin of $_sample_reason ..."
+        atlas-cli catalog import-scf --keep-current "$SCF_SAMPLE"
+    else
+        log "not loading the bundled SCF sample: no stock controls and no bundled SOC 2 crosswalk to pin to it"
+    fi
 fi
 
 # security-atlas#1721: without a crosswalk the stock SOC 2 controls map to
@@ -170,24 +183,10 @@ fi
 # First install = the SOC 2 framework row did not exist before this import.
 COMPOSE_ARGS="${ATLAS_COMPOSE_ARGS:--f deploy/docker/docker-compose.yml}"
 BOOTSTRAP_SERVICE="${ATLAS_BOOTSTRAP_SERVICE:-atlas-bootstrap}"
-SOC2_PRESENT="$(psql "$PSQL_URL" -tAc "SELECT count(*) FROM frameworks WHERE slug = 'soc2'")"
-log "importing SOC 2 crosswalk from $CROSSWALKS_DIR/soc2-tsc-2017.yaml ..."
-atlas-cli catalog import-crosswalk "$CROSSWALKS_DIR/soc2-tsc-2017.yaml"
-if [ "$SOC2_PRESENT" = "0" ]; then
-    if in_container; then
-        log "other bundled framework crosswalks are not imported; to add one, run from the repo root:"
-    else
-        log "other bundled framework crosswalks are not imported; to add one, run:"
-    fi
-    for cw in "$CROSSWALKS_DIR"/*.yaml; do
-        [ "$(basename "$cw")" = "soc2-tsc-2017.yaml" ] && continue
-        if in_container; then
-            log "  docker compose $COMPOSE_ARGS run --rm --entrypoint atlas-cli $BOOTSTRAP_SERVICE catalog import-crosswalk /repo/data/crosswalks/$(basename "$cw")"
-        else
-            log "  atlas-cli catalog import-crosswalk $cw"
-        fi
-    done
-fi
+#
+# security-atlas#3125: SOC2_CROSSWALK replaces the bundled file or, as
+# `none`, skips the import; see crosswalks.sh.
+import_soc2_crosswalk
 
 # security-atlas#2014: converge every other bundled crosswalk this install
 # already imported to the bundled file, so an upgrade moves HIPAA, ISO, PCI
@@ -196,7 +195,7 @@ fi
 # bundled file no longer lists (every one is printed) and keeps edges other
 # sources wrote. A failure is a warning: it never blocks boot.
 log "converging the other imported bundled crosswalks in $CROSSWALKS_DIR ..."
-if ! atlas-cli catalog converge-crosswalks --exclude soc2-tsc-2017.yaml "$CROSSWALKS_DIR"; then
+if ! atlas-cli catalog converge-crosswalks --exclude "$SOC2_BUNDLED_NAME" "$CROSSWALKS_DIR"; then
     log "WARNING: a bundled crosswalk did not converge (see above); boot continues, re-run it with atlas-cli catalog import-crosswalk"
 fi
 
@@ -299,30 +298,41 @@ atlas-cli oauth bind-client "$OAUTH_CLIENT_ID" --tenant "$ATLAS_BOOTSTRAP_TENANT
 
 # ----- Phase 5b: upload the 65 stock control bundles -----
 log "uploading control bundles from $CONTROLS_DIR ..."
-uploaded=0
-for dir in "$CONTROLS_DIR"/*/; do
-    [ -f "$dir/control.yaml" ] || continue
-    # atlas-cli refuses plain http:// to a non-loopback host (#2257).
-    # INSECURE_HTTP_FLAG is --allow-insecure-http only for the compose
-    # service http://atlas:<port>, which never leaves the host, and empty
-    # otherwise (#2353, http-endpoint.sh). Unquoted so empty adds no arg.
+# #3145: the folder form tries every bundle, prints one line per bundle and
+# an `uploaded N, skipped N, failed N` summary, then exits non-zero if any
+# failed (set -eu stops bootstrap there). One run names every bad bundle
+# instead of stopping at the first. Directories without a control.yaml are
+# skipped, as the old per-directory loop did.
+# atlas-cli refuses plain http:// to a non-loopback host (#2257).
+# INSECURE_HTTP_FLAG is --allow-insecure-http only for the compose
+# service http://atlas:<port>, which never leaves the host, and empty
+# otherwise (#2353, http-endpoint.sh). Unquoted so empty adds no arg.
+# An empty or non-existent CONTROLS_DIR is the documented "seed none" setup
+# (docs/SELF_HOSTING.md, .env.example); the CLI errors on an empty folder, so
+# guard here and carry on to the later phases.
+if ls "$CONTROLS_DIR"/*/control.yaml >/dev/null 2>&1; then
     # shellcheck disable=SC2086
-    atlas-cli controls upload "$dir" \
+    atlas-cli controls upload "$CONTROLS_DIR" \
         $INSECURE_HTTP_FLAG \
         --endpoint "$ATLAS_HTTP_URL" \
         --issuer "$ATLAS_HTTP_URL" \
         --client-id "$OAUTH_CLIENT_ID" \
         --client-secret "$OAUTH_CLIENT_SECRET"
-    uploaded=$((uploaded + 1))
-done
-log "uploaded $uploaded control bundles"
+else
+    log "no control bundles under $CONTROLS_DIR; seeding none"
+fi
 
 # security-atlas#3061: the stock controls and the SOC 2 edges just bound in
 # the sample's legacy release. Re-importing the operator's catalog is a
 # frozen no-op that runs the re-bind (#1971) and the edge carry (#2315):
 # each moves onto the current release where the anchor keeps its code and
 # title, and the rest are queued for review.
-if [ "$BYO_CATALOG" = "1" ]; then
+#
+# security-atlas#3126: keyed on the sample being in the database, not on this
+# boot's decision, so a boot that skipped the load still re-binds on an
+# install whose sample an earlier boot loaded (converge, above, re-imports
+# into it every boot). With no sample there is nothing to re-bind.
+if [ "$BYO_CATALOG" = "1" ] && sample_release_loaded; then
     log "re-binding stock content onto $SCF_CATALOG ..."
     atlas-cli catalog import-scf "$SCF_CATALOG"
 fi

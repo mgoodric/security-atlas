@@ -29,12 +29,14 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mgoodric/security-atlas/internal/auth/oauthclient"
 	"github.com/mgoodric/security-atlas/internal/dbtest"
+	"github.com/mgoodric/security-atlas/internal/tenantpurge"
 )
 
 // beginRolledBack opens a REPEATABLE READ transaction on the migrate pool
@@ -311,7 +313,7 @@ func TestPurgeUnboundRows_RefusesWrongConfirmation(t *testing.T) {
 	}
 	total := oauthclient.PurgeableRows(listed)
 
-	_, err = oauthclient.PurgeUnboundRows(ctx, tx, total+1, "tester")
+	_, err = oauthclient.PurgeUnboundRows(ctx, tx, oauthclient.PurgeDigest(listed)+"x", "tester")
 	if !errors.Is(err, oauthclient.ErrPurgeNotConfirmed) {
 		t.Fatalf("err = %v, want ErrPurgeNotConfirmed", err)
 	}
@@ -340,7 +342,7 @@ func TestPurgeUnboundRows_PurgesInOrderSparesOthersAndRecords(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListUnboundRows: %v", err)
 	}
-	res, err := oauthclient.PurgeUnboundRows(ctx, tx, oauthclient.PurgeableRows(listed), "tester")
+	res, err := oauthclient.PurgeUnboundRows(ctx, tx, oauthclient.PurgeDigest(listed), "tester")
 	if err != nil {
 		t.Fatalf("PurgeUnboundRows: %v", err)
 	}
@@ -407,7 +409,7 @@ func TestPurgeUnboundRows_KeepsLedgerRowsAndTheirParents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListUnboundRows: %v", err)
 	}
-	res, err := oauthclient.PurgeUnboundRows(ctx, tx, oauthclient.PurgeableRows(listed), "tester")
+	res, err := oauthclient.PurgeUnboundRows(ctx, tx, oauthclient.PurgeDigest(listed), "tester")
 	if err != nil {
 		t.Fatalf("PurgeUnboundRows: %v", err)
 	}
@@ -439,7 +441,7 @@ func TestUnboundRows_FailOnAbortedTransaction(t *testing.T) {
 	if got, err := oauthclient.ListUnboundRows(ctx, tx); err == nil || !strings.HasPrefix(err.Error(), "oauthclient: ") {
 		t.Errorf("ListUnboundRows = %v, %v; want a wrapped error", got, err)
 	}
-	if res, err := oauthclient.PurgeUnboundRows(ctx, tx, 0, "tester"); err == nil || res.AuditID != uuid.Nil {
+	if res, err := oauthclient.PurgeUnboundRows(ctx, tx, "", "tester"); err == nil || res.AuditID != uuid.Nil {
 		t.Errorf("PurgeUnboundRows = %+v, %v; want an error and no purge record", res, err)
 	}
 }
@@ -474,7 +476,7 @@ func TestUnboundRows_MissingAppRoleKeepsAllWithItsOwnReason(t *testing.T) {
 	}
 
 	risksBefore := countTenantRows(t, tx, "risks", uuid.Nil)
-	res, err := oauthclient.PurgeUnboundRows(ctx, tx, 0, "tester")
+	res, err := oauthclient.PurgeUnboundRows(ctx, tx, oauthclient.PurgeDigest(nil), "tester")
 	if err != nil {
 		t.Fatalf("PurgeUnboundRows: %v", err)
 	}
@@ -526,10 +528,81 @@ func TestPurgeUnboundRows_KeepsAuditPeriods(t *testing.T) {
 	if got := find(listed, "framework_versions").Retained; !strings.Contains(got, "audit_periods") {
 		t.Errorf("framework_versions retained = %q, want referenced by audit_periods", got)
 	}
-	if _, err := oauthclient.PurgeUnboundRows(ctx, tx, oauthclient.PurgeableRows(listed), "tester"); err != nil {
+	if _, err := oauthclient.PurgeUnboundRows(ctx, tx, oauthclient.PurgeDigest(listed), "tester"); err != nil {
 		t.Fatalf("PurgeUnboundRows: %v", err)
 	}
 	if got := countTenantRows(t, tx, "audit_periods", uuid.Nil); got != periodsBefore {
 		t.Errorf("all-zeros audit_periods after purge = %d, want %d (an open period is kept too)", got, periodsBefore)
+	}
+}
+
+// The confirmation is a digest of each table's count, not the total: a purge
+// whose rows moved from one table to another since the listing has the same
+// purgeable total and is refused (#3172 item 5).
+func TestPurgeUnboundRows_DigestRefusesRowsThatMovedBetweenTables(t *testing.T) {
+	tx := beginRolledBack(t)
+	ctx := context.Background()
+	seedRisk(t, tx, uuid.Nil)
+	first, err := oauthclient.ListUnboundRows(ctx, tx)
+	if err != nil {
+		t.Fatalf("ListUnboundRows: %v", err)
+	}
+
+	if _, err := tx.Exec(ctx, `DELETE FROM risks WHERE tenant_id = $1`, uuid.Nil); err != nil {
+		t.Fatalf("delete the risk: %v", err)
+	}
+	seedControl(t, tx, uuid.Nil)
+	second, err := oauthclient.ListUnboundRows(ctx, tx)
+	if err != nil {
+		t.Fatalf("ListUnboundRows: %v", err)
+	}
+	if oauthclient.PurgeableRows(first) != oauthclient.PurgeableRows(second) {
+		t.Fatalf("the fixture is wrong: purgeable totals differ (%d vs %d)", oauthclient.PurgeableRows(first), oauthclient.PurgeableRows(second))
+	}
+	if oauthclient.PurgeDigest(first) == oauthclient.PurgeDigest(second) {
+		t.Fatalf("two listings with different tables share the digest %s", oauthclient.PurgeDigest(first))
+	}
+
+	if _, err := oauthclient.PurgeUnboundRows(ctx, tx, oauthclient.PurgeDigest(first), "tester"); !errors.Is(err, oauthclient.ErrPurgeNotConfirmed) {
+		t.Fatalf("the stale digest: err = %v, want ErrPurgeNotConfirmed", err)
+	}
+	if got := countTenantRows(t, tx, "controls", uuid.Nil); got != 1 {
+		t.Errorf("all-zeros controls after a refused purge = %d, want 1 (nothing deleted)", got)
+	}
+	if _, err := oauthclient.PurgeUnboundRows(ctx, tx, oauthclient.PurgeDigest(second), "tester"); err != nil {
+		t.Fatalf("the current digest: %v", err)
+	}
+}
+
+// With a table locked by another transaction, the listing and the purge give
+// up after the lock timeout with ErrBusy instead of hanging (#3172 item 4).
+func TestUnboundRows_LockedTableIsBusyNotAHang(t *testing.T) {
+	ctx := context.Background()
+	holder, err := dbtest.NewMigratePool(t).BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(ctx) }()
+	if _, err := holder.Exec(ctx, `LOCK TABLE risks IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, run := range map[string]func(pgx.Tx) error{
+		"listing": func(tx pgx.Tx) error { _, err := oauthclient.ListUnboundRows(ctx, tx); return err },
+		"purge": func(tx pgx.Tx) error {
+			_, err := oauthclient.PurgeUnboundRows(ctx, tx, oauthclient.PurgeDigest(nil), "tester")
+			return err
+		},
+	} {
+		tx := beginRolledBack(t)
+		start := time.Now()
+		err := run(tx)
+		elapsed := time.Since(start)
+		if !errors.Is(err, tenantpurge.ErrBusy) {
+			t.Fatalf("%s: err = %v, want ErrBusy", name, err)
+		}
+		if elapsed < 4*time.Second || elapsed > 12*time.Second {
+			t.Errorf("%s: gave up after %v, want about the 5s lock timeout", name, elapsed)
+		}
 	}
 }

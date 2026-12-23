@@ -17,6 +17,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // TestGenerateDeterministic is the load-bearing test for the
@@ -160,30 +162,97 @@ func TestNeutralExamples(t *testing.T) {
 	}
 }
 
-// TestEveryRouteSpecAppearsInOutput sanity-checks that every entry in
-// RouteSpecs produces a corresponding operation in the YAML. Backs
-// AC-4 (every chi route in spec) from the generator side; the
-// drift-detect script enforces the reverse direction (every chi route
-// appears in RouteSpecs).
-func TestEveryRouteSpecAppearsInOutput(t *testing.T) {
+// TestParsedSummariesMatchRouteSpecs parses the generated YAML the way
+// every consumer does (a real YAML parser) and compares each operation's
+// summary to its RouteSpecs source, and that every RouteSpecs operation
+// is present (backs AC-4 from the generator side; the drift-detect
+// script enforces the reverse direction). A plain-scalar summary containing
+// " #" is read as a comment by a parser and silently truncated; the
+// generator-vs-committed-file drift check cannot see that.
+func TestParsedSummariesMatchRouteSpecs(t *testing.T) {
 	var out bytes.Buffer
 	if err := Generate(&out, RouteSpecs); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
-	yaml := out.String()
+	var doc struct {
+		Paths map[string]map[string]struct {
+			Summary string `yaml:"summary"`
+		} `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("generated spec is not valid YAML: %v", err)
+	}
 	for _, r := range RouteSpecs {
-		// Each operation appears as a method line under its path key.
-		// We look for the lowered-case method (yaml convention).
-		opLine := strings.ToLower(r.Method) + ":"
-		// Path keys are not unique on their own (e.g. /v1/me has GET +
-		// PATCH); pin via the summary which carries METHOD + PATH.
-		summary := "summary: " + r.Summary
-		if !strings.Contains(yaml, opLine) {
-			t.Errorf("spec missing method line for %s %s", r.Method, r.Path)
+		op, ok := doc.Paths[r.Path][strings.ToLower(r.Method)]
+		if !ok {
+			t.Errorf("parsed spec missing %s %s", r.Method, r.Path)
+			continue
 		}
-		if !strings.Contains(yaml, summary) {
-			t.Errorf("spec missing summary line for %s %s", r.Method, r.Path)
+		if op.Summary != r.Summary {
+			t.Errorf("%s %s: parsed summary %q != source %q", r.Method, r.Path, op.Summary, r.Summary)
 		}
+	}
+}
+
+// TestYAMLSafeRoundTrips asserts yamlSafe output parses back to the
+// input for each plain-scalar hazard.
+func TestYAMLSafeRoundTrips(t *testing.T) {
+	cases := []string{
+		"refused by v2 since #2490) is refused (422)",
+		"a #b", "a\t#b", "key: value", "ends with:", "# leading",
+		"- dash", "", " pad", "pad ", "true", "No", "null", "~",
+		"123", "1.5", ".inf", "+1", "quote \" and \\ slash",
+		"line\nbreak", "tab\there", "ctrl\x01char", "unicode — ok #1",
+		"plain summary with no hazards", "issue#123 is fine", "50% done",
+		"=", "<<", "next\u0085line", "ls sep", "ps sep",
+		"c1\u0080\u009fend", "bom\ufeffmid", "nc\ufffe\uffff", "lit \ufffd ok",
+	}
+	for _, in := range cases {
+		// Decode to a node, not a string field: a scalar that resolved to
+		// a bool, null or number would still coerce into a string field
+		// and hide the bug. The tag must be !!str.
+		var doc yaml.Node
+		if err := yaml.Unmarshal([]byte("k: "+yamlSafe(in)+"\n"), &doc); err != nil {
+			t.Errorf("%q: yamlSafe output %q does not parse: %v", in, yamlSafe(in), err)
+			continue
+		}
+		val := doc.Content[0].Content[1]
+		if val.Tag != "!!str" {
+			t.Errorf("%q: parsed as %s, want !!str (via %q)", in, val.Tag, yamlSafe(in))
+		}
+		if val.Value != in {
+			t.Errorf("%q: round-tripped to %q via %q", in, val.Value, yamlSafe(in))
+		}
+	}
+}
+
+// TestYAMLSafeInvalidUTF8 asserts invalid UTF-8 is quoted and each bad
+// byte becomes U+FFFD, since YAML cannot carry it.
+func TestYAMLSafeInvalidUTF8(t *testing.T) {
+	in := "bad\xffbyte\xc3"
+	if !needsYAMLQuoting(in) {
+		t.Fatal("invalid UTF-8 must be quoted")
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte("k: "+yamlSafe(in)+"\n"), &doc); err != nil {
+		t.Fatalf("does not parse: %v", err)
+	}
+	if got, want := doc.Content[0].Content[1].Value, "bad\ufffdbyte\ufffd"; got != want {
+		t.Errorf("got %q want %q", got, want)
+	}
+}
+
+// TestNeedsYAMLQuoting pins the decision directly, independent of any
+// one YAML parser's resolution rules (yaml.v3 resolves "No" as a string
+// but other consumers read it as a bool).
+func TestNeedsYAMLQuoting(t *testing.T) {
+	for _, in := range []string{"a #b", "x: y", "true", "No", "123", ".inf", "=", "\u0085", "\ufeffx"} {
+		if !needsYAMLQuoting(in) {
+			t.Errorf("needsYAMLQuoting(%q) = false", in)
+		}
+	}
+	if needsYAMLQuoting("issue#123 is fine") {
+		t.Errorf("needsYAMLQuoting over-quotes an inline # with no preceding space")
 	}
 }
 
@@ -297,5 +366,5 @@ func TestSchemaRegistryReadDocumentsUnavailableContract(t *testing.T) {
 // opMarker returns a stable substring uniquely identifying a route in
 // the YAML output. Used by the security-block presence test.
 func opMarker(r RouteSpec) string {
-	return "summary: " + r.Summary
+	return "summary: " + yamlSafe(r.Summary)
 }

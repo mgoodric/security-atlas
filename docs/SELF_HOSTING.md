@@ -173,19 +173,45 @@ deployment:
   ~1,400-anchor catalog.
 - **`controls/soc2/`** — the 65 stock control bundles.
 
-Two variables in `deploy/docker/.env` override them. Both are paths
+Variables in `deploy/docker/.env` override them. The paths are
 **inside the bootstrap container**, where your clone is mounted
-read-only at `/repo`, so a file at `<clone>/local/scf.json` is
-`/repo/local/scf.json`.
+read-only at `/repo`, so a file at `<clone>/local/scf.xlsx` is
+`/repo/local/scf.xlsx`.
 
 | Variable       | Default                                     | Set it to                                                                    |
 | -------------- | ------------------------------------------- | ---------------------------------------------------------------------------- |
-| `SCF_CATALOG`  | `/repo/migrations/fixtures/scf-sample.json` | your SCF release, converted to the importer's JSON shape (below)             |
+| `SCF_CATALOG`  | `/repo/migrations/fixtures/scf-sample.json` | your SCF release: the published `.xlsx` workbook, or a JSON catalog (below)  |
 | `CONTROLS_DIR` | `/repo/controls/soc2`                       | your own control bundles, or an empty or non-existent directory to seed none |
 
-The importer reads JSON, not SCF's Excel workbook. Convert the release
-into this shape (the contract is `internal/api/scfimport/catalog.go`;
-`scf_id`, `family` and `title` are required per control):
+A third variable, `SOC2_CROSSWALK`, picks the SOC 2 crosswalk (below).
+
+The importer reads SCF's published Excel workbook
+(`secure-controls-framework-scf-<release>.xlsx`) directly; there is no
+conversion step. It takes either format, chosen by the file extension
+(`.xlsx`, case-insensitive; anything else is read as JSON):
+
+- **The published `.xlsx` workbook (recommended).** The importer reads
+  the `SCF <release>` sheet and its `SCF #`, `SCF Control` and
+  `Secure Controls Framework (SCF) Control Description` columns
+  (`internal/api/scfimport/workbook.go`). **The release label comes from
+  that sheet's name**: a sheet named `SCF 2026.3` imports as
+  `release_version=2026.3`. The family is the prefix of the `SCF #`
+  (`IAC` for `IAC-37`). The workbook carries no release date, so the
+  release's `effective_from` stays empty. If the workbook has several
+  `SCF <release>` sheets, the first in sheet order is read. The bootstrap
+  imports `SCF_CATALOG` with no flags, on every boot, so a workbook used
+  as `SCF_CATALOG` must name its release in that sheet name (otherwise it
+  is refused), or you use a JSON catalog. To override the label or set a
+  date (`YYYY-MM-DD`) for a manual import, run `atlas-cli catalog
+import-scf` yourself with `--release-version` / `--release-date`, which
+  apply to `.xlsx` only. The
+  workbook's `Legacy SCF #` column is **not** read, so anchors imported
+  this way carry no `legacy_scf_id`.
+- **A JSON catalog.** The older shape, still accepted; the bundled sample
+  is one. Use it when you need `legacy_scf_id`, or want to set the
+  release label and date in the file. The contract is
+  `internal/api/scfimport/catalog.go`; `scf_id`, `family` and `title` are
+  required per control:
 
 ```json
 {
@@ -204,43 +230,117 @@ into this shape (the contract is `internal/api/scfimport/catalog.go`;
 }
 ```
 
-`legacy_scf_id` is optional: the control's code in the previous SCF
-release, as the workbook's `Legacy SCF #` column gives it. Leave it out
-when the control is new or you don't have it. Anchors store it, and the
+`legacy_scf_id` is optional and JSON-only: the control's code in the
+previous SCF release, as the workbook's `Legacy SCF #` column gives it.
+Leave it out when the control is new or you don't have it. Anchors store it, and the
 anchor API returns it (`GET /v1/anchors`, `GET /v1/anchors/{id}`). An
 imported release is frozen, with one exception: re-importing the same
 `release_version` with `legacy_scf_id` filled in sets it on anchors stored
 without one. A re-import that gives a different value from the stored one
 is refused.
 
+**`SOC2_CROSSWALK`** (#3125). The bundled SOC 2 crosswalk is
+agent-drafted (`community_draft`) and claims `soc2:2017`. If you want a
+different one (say, the SCF Council's own mappings for your release), say
+so before the first boot: the bootstrap would otherwise import the bundled
+edges first, and a later import does not take them back (below).
+
+- Unset or empty: the bundled file, as before.
+- A path (inside the container, like the others): that file is imported
+  instead, and the bundled one is not.
+- `none`: no SOC 2 crosswalk is imported, so no `soc2` framework row exists
+  until you import one yourself with `atlas-cli catalog import-crosswalk`.
+  The stock SOC 2 controls then map to no framework requirements. The
+  bootstrap's "other bundled crosswalks are not imported" hint repeats on
+  every boot in this mode, because it prints whenever no `soc2` row exists.
+
+A BYO `SCF_CATALOG` does not change this default: the bundled crosswalk
+is still imported, so the choice stays explicit (decision:
+`docs/audit-log/3125-soc2-crosswalk-switch-decisions.md`). A missing file
+named by `SOC2_CROSSWALK` stops the bootstrap with an error. Whatever you
+choose, the bootstrap never re-imports the bundled SOC 2 file over it on a
+later boot, as long as `SOC2_CROSSWALK` stays set.
+
+Changing it after the first boot doesn't take back what earlier boots
+imported. An import retires only the edges its own file wrote, matched by
+file name (#1971). So a differently named file updates the `soc2` edges it
+shares with the earlier file (unless its `source_attribution` ranks lower
+than the stored edge's; those edges are skipped) and adds its own, and the
+earlier file's other edges stay. A file named `soc2-tsc-2017.yaml` counts as the bundled one.
+A different `version:` creates a new framework version and demotes the old
+one to legacy.
+
 Then, **before the first `just self-host-up`**:
 
 ```bash
-# 1. Put the converted catalog somewhere in the clone (don't commit it;
-#    check the SCF license terms before redistributing it).
-mkdir -p local && cp ~/Downloads/scf-2025.4.json local/scf.json
+# 1. Put the workbook somewhere in the clone (don't commit it; check the
+#    SCF license terms before redistributing it).
+mkdir -p local && cp ~/Downloads/secure-controls-framework-scf-2025-4.xlsx local/scf.xlsx
 
 # 2. Point the bootstrap at it, and seed no stock controls.
 cat >> deploy/docker/.env <<'EOF'
-SCF_CATALOG=/repo/local/scf.json
+SCF_CATALOG=/repo/local/scf.xlsx
 CONTROLS_DIR=/repo/local/no-controls
 EOF
 
 # 3. Bring the stack up as usual, and check the import line in the logs.
 just self-host-up
 docker compose -f deploy/docker/docker-compose.yml logs atlas-bootstrap \
-  | grep -E 'release_version=|uploaded [0-9]+ control bundles'
+  | grep -E 'release_version=|uploaded [0-9]+, skipped|seeding none'
 #   release_version=2025.4 framework_version_id=... new_version=true status=current
 #   release_version=test-2026.3 framework_version_id=... new_version=true status=legacy
-#   uploaded 0 control bundles
+#   [bootstrap] no control bundles under /repo/local/no-controls; seeding none
 #   release_version=2025.4 framework_version_id=... new_version=false status=current
 ```
+
+**When the sample loads (#3126).** With your own `SCF_CATALOG`, the bootstrap
+loads `test-2026.3` only if something it seeds pins to it:
+
+- stock controls: `CONTROLS_DIR` holds at least one `*/control.yaml`; or
+- the bundled SOC 2 crosswalk: `SOC2_CROSSWALK` is unset or empty; or
+- your own `SOC2_CROSSWALK` file, if `atlas-cli catalog crosswalk-release
+<file>` exits 0 and prints exactly `test-2026.3`. That command loads the
+  file with the same loader `import-crosswalk` uses, so a file the loader
+  rejects, or reads differently than it looks (an unterminated or mismatched
+  quote, a duplicate key, trailing text after the value, a value continued
+  onto the next line), does not count. A `.xlsx` workbook counts when its
+  `SCF <release>` sheet names `test-2026.3`. Run the command yourself to see
+  what the bootstrap sees. An image built before this command existed prints
+  its help text and exits 0; that is not exactly the release, so the
+  bootstrap skips the sample (rebuild the image to pick the command up).
+
+`SOC2_CROSSWALK=none`, and a file that declares your release, do not count.
+When neither applies, the bootstrap logs `not loading the bundled SCF sample`
+and your release is the only SCF release. The example above seeds no controls
+but keeps the default crosswalk, so it still loads the sample; add
+`SOC2_CROSSWALK=none` to `.env` as well to skip it. When the gate cannot
+tell, it skips: a sample loaded in error is permanent (only SQL removes it),
+while one skipped in error fails loudly and is a one-command fix, below.
+Decide before the first boot.
+
+The bootstrap does not seed the stock policies (you run
+`atlas-cli policy seed-stock` yourself), so they do not trigger the load. The
+stock policies, and the bundled crosswalks the bootstrap prints commands for,
+declare `test-2026.3`, and a declared release that is not loaded is refused.
+On an install that skipped the sample, load it first, as legacy, from the
+repo root:
+
+```bash
+docker compose -f deploy/docker/docker-compose.yml run --rm --entrypoint atlas-cli \
+  atlas-bootstrap catalog import-scf --keep-current /repo/migrations/fixtures/scf-sample.json
+```
+
+Then run `seed-stock` or the `import-crosswalk` command again, and restart the
+bootstrap so it re-binds any new crosswalk edges onto your release. Without
+`--keep-current` the sample would become the current release. When the
+sample is not loaded the bootstrap prints this command beside the
+`import-crosswalk` hints.
 
 What the bootstrap does with your release (#3061):
 
 1. It imports your catalog. Your release is the current SCF release.
-2. It also loads the bundled sample, `test-2026.3`, with
-   `atlas-cli catalog import-scf --keep-current`. That flag loads a new
+2. When something pins to it (above), it also loads the bundled sample,
+   `test-2026.3`, with `atlas-cli catalog import-scf --keep-current`. That flag loads a new
    release as **legacy** and leaves the current one alone, so your release
    stays current. The stock controls, the bundled crosswalks and the stock
    policies all declare `scf_release: test-2026.3`, and a declared release
@@ -260,11 +360,13 @@ What the bootstrap does with your release (#3061):
    the sample do not.) Such an edge waits in the crosswalk-edge remap
    queue for a super-admin.
 
-Every later boot repeats these steps, and each one is a no-op.
+Every later boot repeats these steps, and each one is a no-op. The final
+re-import runs whenever `test-2026.3` is in the database, whether or not this
+boot loaded it.
 
 Things to know:
 
-- **The sample stays loaded.** `GET /v1/frameworks?include=versions` lists
+- **A loaded sample stays loaded.** `GET /v1/frameworks?include=versions` lists
   `test-2026.3` as a legacy SCF release beside yours. Default coverage reads
   the current release, so the sample's anchors don't count toward it.
 - **`--keep-current` is one-way.** A release loaded with it stays legacy:
@@ -276,7 +378,7 @@ Things to know:
   prints) also bind in `test-2026.3`. After importing one, import your
   catalog again so its edges move onto your release, with the path the
   container sees:
-  `docker compose -f deploy/docker/docker-compose.yml run --rm --entrypoint atlas-cli atlas-bootstrap catalog import-scf /repo/local/scf.json`.
+  `docker compose -f deploy/docker/docker-compose.yml run --rm --entrypoint atlas-cli atlas-bootstrap catalog import-scf /repo/local/scf.xlsx`.
   The next boot does the same.
 - **Stock policies link through your release, by code and title.**
   `atlas-cli policy seed-stock` resolves the policies' declared release
@@ -298,6 +400,70 @@ Things to know:
   repo and no bind mount, so it does not take them.
 
 ---
+
+### Removing a stray framework
+
+A workbook import without the right `--framework-slug` commits a parallel
+framework beside the bundled one, and prints a warning naming it (#3132).
+Re-import onto the right slug, then remove the stray with
+`atlas-cli catalog delete-framework <slug>` (#3147). It needs the
+`atlas_migrate` DSN (`--dsn` or `DATABASE_URL`). With no `--confirm-digest` it
+is a dry run that prints every table and row count it would remove, and a
+digest of them; a delete restates that digest. The digest is the row total
+plus a hash of each table's count, so a plan whose rows moved between tables
+since the dry run is refused even when the total is unchanged:
+
+```bash
+atlas-cli catalog delete-framework general-aicpa-tsc-2017                                         # dry run: lists tables and rows, prints the digest
+atlas-cli catalog delete-framework general-aicpa-tsc-2017 --confirm-digest 123-0123456789ab       # removes exactly that, in one transaction
+```
+
+What goes with the framework is read from the database's foreign keys at run
+time, not from a fixed list: its versions, requirements, crosswalk edges and
+their tier and remap history, its promote and revert history, and any tenant
+row that cascades from them. Each deleted row is counted, the rows are locked
+for the transaction so a concurrent write cannot add a referencer
+mid-delete, and a committed delete leaves a `tenant_data_purges` row
+(`kind = framework_delete`) with the tenant rows per table and the tenants
+they belonged to (`tenant_purged`), the catalog rows (`catalog_purged`), and
+the rows that were only changed (`nulled`). Rows outside the framework that
+merely point at it are set to NULL and listed: `frameworks.latest_version_id`
+is catalog data, but a tenant's `framework_scopes.superseded_by` is a tenant
+row that is changed, so it is counted as tenant data and needs
+`--delete-tenant-data` like a deleted one. A lock another transaction holds
+for more than 5 seconds stops the command with a "busy, retry" error and
+changes nothing; run it again.
+
+It refuses, and changes nothing, when (one run names every reason that
+applies):
+
+- the slug is `scf`, or any version of the framework owns SCF anchors (checked
+  again on the locked plan, in case one was added after the first check);
+- a tenant has rows in an append-only or delete-guarded table that cascades
+  from it (an audit period, a posture target, an overlay remap proposal), or
+  that would only have a reference to it cleared. No flag overrides this;
+  retire those first;
+- a tenant has an active overlay edge on one of the framework's
+  requirements. The dry run lists it as a blocker, before any write, and no
+  flag overrides it; retire the edge first (an active edge is a live mapping,
+  and the #2240 guard refuses the delete under it);
+- a tenant has rows in a deletable table that cascades from it (framework
+  scopes and their applicability, CSF ratings, profiles and selections,
+  retired overlay edges, import batches and their rows, rejected rows and
+  candidates, decision scope predicates). An import batch that points at the
+  stray only through `scf_framework_version_id` is deleted with consent too.
+  The refusal names each count; pass `--delete-tenant-data` to remove them
+  with the framework;
+- `--confirm-digest` is not the digest the dry run printed.
+
+Do not `DELETE FROM frameworks` by hand.
+
+An import never edits a stored version's lifecycle either: re-importing a
+version keeps its status (a `legacy` version stays legacy) and keeps its
+release date when the import carries none. A malformed `--release-date` (not
+`YYYY-MM-DD`) is refused. An import cannot add a requirement titled with only
+its code (`--allow-code-titles`) to a version that already exists; import into
+a new `--framework-version` or supply `--titles`.
 
 ## One organisation by default
 
@@ -751,6 +917,8 @@ Related governance documents for operators:
 ## Upgrading from an older release
 
 See [`CHANGELOG.md`](../CHANGELOG.md) for breaking-change notes per release. When a release notes a breaking change, the upgrade path is documented in that release's notes.
+
+Coming from v1.x? Read [Upgrading from v1.x to v2](../docs-site/docs/upgrade-v1-to-v2.md) first: it covers `scf_release` pinning, in-place versus rebuild, the migrations that rewrite or refuse data, and every API contract change in v2.
 
 ---
 
