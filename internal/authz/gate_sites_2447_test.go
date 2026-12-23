@@ -191,6 +191,8 @@ var gateSites2447 = func() map[string]gateSite2447 {
 			"per-control evidence list (#2470): narrows a period-scoped caller to control_id resolution; never a refusal"),
 		"controls/attest.go AttestHandler.callerMayAttest": notRoute([]string{ctlOwner2447, approver2447},
 			"#3231: limits the assigned-owner grant to the roles OPA admits to the attestation write, so attest-form's caller_can_attest is false for a viewer named owner; never admits on role alone"),
+		"controlstate/explanation.go readsControlEvidence": notRoute([]string{approver2447, ctlOwner2447},
+			"record ids on the state explanation (#3227): withheld from a caller who does not read the control's evidence; never a refusal"),
 		"controlimports/settings.go requireTenantAdmin": notRoute(adm, preRoute+" (control import LLM settings)"),
 		"controlimports/unmapped.go UnmappedHandler.choose": site(apr,
 			r2447(post, "/v1/controls/"+id+"/anchor"),

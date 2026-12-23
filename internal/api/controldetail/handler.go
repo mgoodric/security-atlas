@@ -132,10 +132,18 @@ func newHandlerWithEvidenceReader(evidence evidenceWindowReader) *Handler {
 // Slice 106 adds the `Result` field — the column has always existed on
 // `evidence_records.result` but the slice-064 wire shape omitted it.
 type evidenceWire struct {
-	EvidenceID   string          `json:"evidence_id"`
-	EvidenceKind *string         `json:"evidence_kind"`
-	ObservedAt   string          `json:"observed_at"`
-	Source       json.RawMessage `json:"source"`
+	EvidenceID   string  `json:"evidence_id"`
+	EvidenceKind *string `json:"evidence_kind"`
+	// ControlID is the control the record is bound to (#3227), or null for
+	// a record bound only by ControlRef, the free-form string it was pushed
+	// with, or to no control at all.
+	ControlID  *string `json:"control_id"`
+	ControlRef string  `json:"control_ref,omitempty"`
+	// Control names the control the record is evidence of, or is null when
+	// it is evidence of none.
+	Control    *namedControlWire `json:"control"`
+	ObservedAt string            `json:"observed_at"`
+	Source     json.RawMessage   `json:"source"`
 	// SourceAttribution is the pusher's actor claim ({actor_type,
 	// actor_id, session_id}), the column the source_actor_* filters
 	// match (#2771). `source` stays the server-observed provenance.
@@ -146,6 +154,26 @@ type evidenceWire struct {
 	// Demo is true when the in-place demo seed added this record to the
 	// organisation (#2043). Omitted otherwise.
 	Demo bool `json:"demo,omitempty"`
+}
+
+type namedControlWire struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	SCFID    string `json:"scf_id"`
+	BundleID string `json:"bundle_id"`
+}
+
+func namedControl(id pgtype.UUID, title, scfID, bundleID *string) *namedControlWire {
+	if !id.Valid {
+		return nil
+	}
+	deref := func(s *string) string {
+		if s == nil {
+			return ""
+		}
+		return *s
+	}
+	return &namedControlWire{ID: uuidString(id), Title: deref(title), SCFID: deref(scfID), BundleID: deref(bundleID)}
 }
 
 // policyWire is the AC-2 row shape: one linked policy.
@@ -542,6 +570,9 @@ func evidenceWireFrom(rec dbx.ListEvidenceForControlPagedRow) evidenceWire {
 	return evidenceWire{
 		EvidenceID:        uuidString(rec.ID),
 		EvidenceKind:      rec.EvidenceKind,
+		ControlID:         uuidPtr(rec.ControlID),
+		ControlRef:        rec.ControlRef,
+		Control:           namedControl(rec.NamedControlID, rec.NamedTitle, rec.NamedScfID, rec.NamedBundleID),
 		ObservedAt:        tsString(rec.ObservedAt),
 		Source:            jsonOrNull(rec.Provenance),
 		SourceAttribution: jsonOrNull(rec.SourceAttribution),
@@ -559,6 +590,9 @@ func evidenceWireFromListRow(rec dbx.ListEvidencePagedRow) evidenceWire {
 	return evidenceWire{
 		EvidenceID:        uuidString(rec.ID),
 		EvidenceKind:      rec.EvidenceKind,
+		ControlID:         uuidPtr(rec.ControlID),
+		ControlRef:        rec.ControlRef,
+		Control:           namedControl(rec.NamedControlID, rec.NamedTitle, rec.NamedScfID, rec.NamedBundleID),
 		ObservedAt:        tsString(rec.ObservedAt),
 		Source:            jsonOrNull(rec.Provenance),
 		SourceAttribution: jsonOrNull(rec.SourceAttribution),

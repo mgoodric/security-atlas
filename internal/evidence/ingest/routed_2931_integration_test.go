@@ -126,7 +126,7 @@ func readerCounts(t *testing.T, app *pgxpool.Pool, tenant string, ctrl uuid.UUID
 	match("ListEvidenceRecordsByControlBeforeHorizon", ids)
 
 	paged, err := q.ListEvidenceForControlPaged(ctx, dbx.ListEvidenceForControlPagedParams{
-		TenantID: tid, ControlID: cid, ControlRef: ref,
+		TenantID: tid, ID: cid, ControlRef: ref,
 		ObservedAt: past, ObservedAt_2: far, IDOnly: false,
 		RoutedKinds: rk, UnboundKinds: free,
 		CursorTs: inf, CursorID: maxID, RowLimit: 1000,

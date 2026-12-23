@@ -603,6 +603,8 @@ SELECT
     wpc.evaluated_at::timestamptz     AS state_evaluated_at,
     af.framework_slugs::text[]        AS framework_slugs,
     coa.owner_user_id                 AS owner_user_id,
+    ou.display_name                   AS owner_display_name,
+    ou.email                          AS owner_email,
     -- #2392: the control still has an undecided SCF remap proposal (open,
     -- or rejected and so open to revisit). The active row is the one a
     -- pending proposal names; a proposal on a superseded row is stale.
@@ -630,6 +632,14 @@ WHERE c.tenant_id = sqlc.arg(tenant_id) AND c.superseded_by IS NULL
         SELECT 1 FROM scf_remap_proposals rp
         WHERE rp.tenant_id = c.tenant_id AND rp.control_id = c.id
           AND rp.status IN ('open', 'rejected')))
+  -- #3227: one control named by id, SCF code, bundle id or the
+  -- organisation's own control id (an imported control's external ref).
+  AND (sqlc.narg('ref')::text IS NULL
+       OR c.id::text = lower(sqlc.narg('ref')::text)
+       OR lower(c.scf_id) = lower(sqlc.narg('ref')::text)
+       OR lower(c.bundle_id) = lower(sqlc.narg('ref')::text)
+       OR c.external_refs @> jsonb_build_array(jsonb_build_object(
+              'system', 'organisation', 'kind', 'reference', 'id', sqlc.narg('ref')::text)))
 ORDER BY
     -- default: failing first, then the stalest evidence.
     CASE WHEN sqlc.arg(sort_key)::text = 'default' THEN COALESCE(wpc.result_rank, 0) END DESC,
@@ -799,7 +809,15 @@ WHERE c.tenant_id = sqlc.arg(tenant_id) AND c.superseded_by IS NULL
   AND (NOT sqlc.arg(legacy_anchor_only)::bool OR EXISTS (
         SELECT 1 FROM scf_remap_proposals rp
         WHERE rp.tenant_id = c.tenant_id AND rp.control_id = c.id
-          AND rp.status IN ('open', 'rejected')));
+          AND rp.status IN ('open', 'rejected')))
+  -- #3227: one control named by id, SCF code, bundle id or the
+  -- organisation's own control id (an imported control's external ref).
+  AND (sqlc.narg('ref')::text IS NULL
+       OR c.id::text = lower(sqlc.narg('ref')::text)
+       OR lower(c.scf_id) = lower(sqlc.narg('ref')::text)
+       OR lower(c.bundle_id) = lower(sqlc.narg('ref')::text)
+       OR c.external_refs @> jsonb_build_array(jsonb_build_object(
+              'system', 'organisation', 'kind', 'reference', 'id', sqlc.narg('ref')::text)));
 
 -- name: ListActiveControlFamilies :many
 -- #2131: the distinct families of the active tenant's active controls. The

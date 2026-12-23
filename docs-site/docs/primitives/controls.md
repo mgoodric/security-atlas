@@ -87,8 +87,11 @@ Constraints (all enforced):
   evidence, the `users`/`api_keys` tables, or any other relation — only its
   own in-window evidence records. (Constitutional invariants #2 read-only
   evaluation + #6 tenant isolation.)
-- **Bounded runtime.** A per-query `statement_timeout` applies; a query that
-  exceeds it evaluates to `inconclusive`, never a hang.
+- **Bounded runtime.** Each query has 5 seconds; Rego and JSON-path queries
+  have the same limit. A query that exceeds it fails the evaluation: nothing is
+  recorded, so the control keeps its last stored state and freshness, and nobody
+  is notified. Look in the server logs for `statement timeout after 5s` (SQL) or
+  `timed out after 5s` (Rego and JSON-path).
 
 The result contract: the query SELECTs exactly one column. A boolean maps
 `true`→`pass` / `false`→`fail`; a text value must already be a result

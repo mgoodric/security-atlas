@@ -175,7 +175,7 @@ worst_per_control AS (
             WHEN 1 THEN 'fresh'
         END)::text AS freshness_status
     FROM latest_eval le
-    WHERE ($10::uuid IS NULL OR le.scope_cell_id = $10::uuid)
+    WHERE ($11::uuid IS NULL OR le.scope_cell_id = $11::uuid)
     GROUP BY le.control_id
 ),
 anchor_frameworks AS (
@@ -210,6 +210,14 @@ WHERE c.tenant_id = $1 AND c.superseded_by IS NULL
         SELECT 1 FROM scf_remap_proposals rp
         WHERE rp.tenant_id = c.tenant_id AND rp.control_id = c.id
           AND rp.status IN ('open', 'rejected')))
+  -- #3227: one control named by id, SCF code, bundle id or the
+  -- organisation's own control id (an imported control's external ref).
+  AND ($10::text IS NULL
+       OR c.id::text = lower($10::text)
+       OR lower(c.scf_id) = lower($10::text)
+       OR lower(c.bundle_id) = lower($10::text)
+       OR c.external_refs @> jsonb_build_array(jsonb_build_object(
+              'system', 'organisation', 'kind', 'reference', 'id', $10::text)))
 `
 
 type CountActiveControlsParams struct {
@@ -222,6 +230,7 @@ type CountActiveControlsParams struct {
 	Family           *string     `json:"family"`
 	Framework        *string     `json:"framework"`
 	LegacyAnchorOnly bool        `json:"legacy_anchor_only"`
+	Ref              *string     `json:"ref"`
 	ScopeCellID      pgtype.UUID `json:"scope_cell_id"`
 }
 
@@ -241,6 +250,7 @@ func (q *Queries) CountActiveControls(ctx context.Context, arg CountActiveContro
 		arg.Family,
 		arg.Framework,
 		arg.LegacyAnchorOnly,
+		arg.Ref,
 		arg.ScopeCellID,
 	)
 	var total int64
@@ -1177,7 +1187,7 @@ ranked_per_control AS (
         MAX(le.last_observed_at) AS last_observed_at,
         MAX(le.evaluated_at)     AS evaluated_at
     FROM latest_eval le
-    WHERE ($14::uuid IS NULL OR le.scope_cell_id = $14::uuid)
+    WHERE ($15::uuid IS NULL OR le.scope_cell_id = $15::uuid)
     GROUP BY le.control_id
 ),
 worst_per_control AS (
@@ -1225,6 +1235,8 @@ SELECT
     wpc.evaluated_at::timestamptz     AS state_evaluated_at,
     af.framework_slugs::text[]        AS framework_slugs,
     coa.owner_user_id                 AS owner_user_id,
+    ou.display_name                   AS owner_display_name,
+    ou.email                          AS owner_email,
     -- #2392: the control still has an undecided SCF remap proposal (open,
     -- or rejected and so open to revisit). The active row is the one a
     -- pending proposal names; a proposal on a superseded row is stale.
@@ -1250,29 +1262,37 @@ WHERE c.tenant_id = $1 AND c.superseded_by IS NULL
         SELECT 1 FROM scf_remap_proposals rp
         WHERE rp.tenant_id = c.tenant_id AND rp.control_id = c.id
           AND rp.status IN ('open', 'rejected')))
+  -- #3227: one control named by id, SCF code, bundle id or the
+  -- organisation's own control id (an imported control's external ref).
+  AND ($10::text IS NULL
+       OR c.id::text = lower($10::text)
+       OR lower(c.scf_id) = lower($10::text)
+       OR lower(c.bundle_id) = lower($10::text)
+       OR c.external_refs @> jsonb_build_array(jsonb_build_object(
+              'system', 'organisation', 'kind', 'reference', 'id', $10::text)))
 ORDER BY
     -- default: failing first, then the stalest evidence.
-    CASE WHEN $10::text = 'default' THEN COALESCE(wpc.result_rank, 0) END DESC,
-    CASE WHEN $10::text = 'default' THEN wpc.last_observed_at END ASC NULLS FIRST,
-    CASE WHEN $10::text = 'scf_id' AND NOT $11::bool THEN c.scf_id COLLATE "C" END ASC NULLS LAST,
-    CASE WHEN $10::text = 'scf_id' AND $11::bool THEN c.scf_id COLLATE "C" END DESC NULLS LAST,
-    CASE WHEN $10::text = 'name' AND NOT $11::bool THEN lower(c.title) COLLATE "C" END ASC,
-    CASE WHEN $10::text = 'name' AND $11::bool THEN lower(c.title) COLLATE "C" END DESC,
-    CASE WHEN $10::text = 'family' AND NOT $11::bool THEN lower(c.control_family) COLLATE "C" END ASC,
-    CASE WHEN $10::text = 'family' AND $11::bool THEN lower(c.control_family) COLLATE "C" END DESC,
-    CASE WHEN $10::text = 'state' AND NOT $11::bool THEN COALESCE(wpc.result_rank, 0) END ASC,
-    CASE WHEN $10::text = 'state' AND $11::bool THEN COALESCE(wpc.result_rank, 0) END DESC,
-    CASE WHEN $10::text = 'freshness' AND NOT $11::bool THEN COALESCE(wpc.freshness_rank, 0) END ASC,
-    CASE WHEN $10::text = 'freshness' AND $11::bool THEN COALESCE(wpc.freshness_rank, 0) END DESC,
-    CASE WHEN $10::text = 'last_observed_at' AND NOT $11::bool THEN wpc.last_observed_at END ASC NULLS FIRST,
-    CASE WHEN $10::text = 'last_observed_at' AND $11::bool THEN wpc.last_observed_at END DESC NULLS LAST,
-    CASE WHEN $10::text = 'owner' AND NOT $11::bool THEN lower(COALESCE(NULLIF(ou.display_name, ''), ou.email)) COLLATE "C" END ASC NULLS LAST,
-    CASE WHEN $10::text = 'owner' AND $11::bool THEN lower(COALESCE(NULLIF(ou.display_name, ''), ou.email)) COLLATE "C" END DESC NULLS LAST,
-    CASE WHEN $10::text = 'frameworks' AND NOT $11::bool THEN COALESCE(cardinality(af.framework_slugs), 0) END ASC,
-    CASE WHEN $10::text = 'frameworks' AND $11::bool THEN COALESCE(cardinality(af.framework_slugs), 0) END DESC,
+    CASE WHEN $11::text = 'default' THEN COALESCE(wpc.result_rank, 0) END DESC,
+    CASE WHEN $11::text = 'default' THEN wpc.last_observed_at END ASC NULLS FIRST,
+    CASE WHEN $11::text = 'scf_id' AND NOT $12::bool THEN c.scf_id COLLATE "C" END ASC NULLS LAST,
+    CASE WHEN $11::text = 'scf_id' AND $12::bool THEN c.scf_id COLLATE "C" END DESC NULLS LAST,
+    CASE WHEN $11::text = 'name' AND NOT $12::bool THEN lower(c.title) COLLATE "C" END ASC,
+    CASE WHEN $11::text = 'name' AND $12::bool THEN lower(c.title) COLLATE "C" END DESC,
+    CASE WHEN $11::text = 'family' AND NOT $12::bool THEN lower(c.control_family) COLLATE "C" END ASC,
+    CASE WHEN $11::text = 'family' AND $12::bool THEN lower(c.control_family) COLLATE "C" END DESC,
+    CASE WHEN $11::text = 'state' AND NOT $12::bool THEN COALESCE(wpc.result_rank, 0) END ASC,
+    CASE WHEN $11::text = 'state' AND $12::bool THEN COALESCE(wpc.result_rank, 0) END DESC,
+    CASE WHEN $11::text = 'freshness' AND NOT $12::bool THEN COALESCE(wpc.freshness_rank, 0) END ASC,
+    CASE WHEN $11::text = 'freshness' AND $12::bool THEN COALESCE(wpc.freshness_rank, 0) END DESC,
+    CASE WHEN $11::text = 'last_observed_at' AND NOT $12::bool THEN wpc.last_observed_at END ASC NULLS FIRST,
+    CASE WHEN $11::text = 'last_observed_at' AND $12::bool THEN wpc.last_observed_at END DESC NULLS LAST,
+    CASE WHEN $11::text = 'owner' AND NOT $12::bool THEN lower(COALESCE(NULLIF(ou.display_name, ''), ou.email)) COLLATE "C" END ASC NULLS LAST,
+    CASE WHEN $11::text = 'owner' AND $12::bool THEN lower(COALESCE(NULLIF(ou.display_name, ''), ou.email)) COLLATE "C" END DESC NULLS LAST,
+    CASE WHEN $11::text = 'frameworks' AND NOT $12::bool THEN COALESCE(cardinality(af.framework_slugs), 0) END ASC,
+    CASE WHEN $11::text = 'frameworks' AND $12::bool THEN COALESCE(cardinality(af.framework_slugs), 0) END DESC,
     c.scf_id NULLS LAST,
     c.id
-LIMIT $13 OFFSET $12
+LIMIT $14 OFFSET $13
 `
 
 type ListActiveControlsWithStateParams struct {
@@ -1285,6 +1305,7 @@ type ListActiveControlsWithStateParams struct {
 	Family           *string     `json:"family"`
 	Framework        *string     `json:"framework"`
 	LegacyAnchorOnly bool        `json:"legacy_anchor_only"`
+	Ref              *string     `json:"ref"`
 	SortKey          string      `json:"sort_key"`
 	SortDesc         bool        `json:"sort_desc"`
 	RowOffset        int32       `json:"row_offset"`
@@ -1308,6 +1329,8 @@ type ListActiveControlsWithStateRow struct {
 	StateEvaluatedAt     pgtype.Timestamptz    `json:"state_evaluated_at"`
 	FrameworkSlugs       []string              `json:"framework_slugs"`
 	OwnerUserID          pgtype.UUID           `json:"owner_user_id"`
+	OwnerDisplayName     *string               `json:"owner_display_name"`
+	OwnerEmail           *string               `json:"owner_email"`
 	LegacyAnchor         bool                  `json:"legacy_anchor"`
 }
 
@@ -1358,6 +1381,7 @@ func (q *Queries) ListActiveControlsWithState(ctx context.Context, arg ListActiv
 		arg.Family,
 		arg.Framework,
 		arg.LegacyAnchorOnly,
+		arg.Ref,
 		arg.SortKey,
 		arg.SortDesc,
 		arg.RowOffset,
@@ -1387,6 +1411,8 @@ func (q *Queries) ListActiveControlsWithState(ctx context.Context, arg ListActiv
 			&i.StateEvaluatedAt,
 			&i.FrameworkSlugs,
 			&i.OwnerUserID,
+			&i.OwnerDisplayName,
+			&i.OwnerEmail,
 			&i.LegacyAnchor,
 		); err != nil {
 			return nil, err
