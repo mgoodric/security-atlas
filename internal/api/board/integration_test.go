@@ -191,9 +191,9 @@ func seedFramework(t *testing.T, admin *pgxpool.Pool, tenant, slug, name string)
 		t.Fatalf("seed framework version: %v", err)
 	}
 	if _, err := admin.Exec(context.Background(), `
-		INSERT INTO framework_requirements (id, framework_version_id, code, title, body)
-		VALUES ($1, $2, 'R-01', 'requirement', '')
-	`, uuid.New(), fvID); err != nil {
+		INSERT INTO framework_requirements (id, tenant_id, framework_version_id, code, title, body)
+		VALUES ($1, $2, $3, 'R-01', 'requirement', '')
+	`, uuid.New(), tenant, fvID); err != nil {
 		t.Fatalf("seed framework requirement: %v", err)
 	}
 	t.Cleanup(func() {

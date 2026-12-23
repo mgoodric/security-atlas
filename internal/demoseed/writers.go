@@ -879,9 +879,9 @@ func writeFrameworkPostureSpine(ctx context.Context, tx pgx.Tx, fs *fixtureSet, 
 		reqCode := fmt.Sprintf("DEMO-%02d", i+1)
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO framework_requirements
-			 (id, framework_version_id, code, title, body)
-			 VALUES ($1, $2, $3, $4, $5)`,
-			reqID, fwVersionID, reqCode, a.Title,
+			 (id, tenant_id, framework_version_id, code, title, body)
+			 VALUES ($1, $2, $3, $4, $5, $6)`,
+			reqID, fs.tenant.ID, fwVersionID, reqCode, a.Title,
 			"Demo framework requirement satisfied via the SCF anchor crosswalk.",
 		); err != nil {
 			return 0, 0, 0, fmt.Errorf("demoseed: spine insert framework_requirement %s: %w", reqCode, err)

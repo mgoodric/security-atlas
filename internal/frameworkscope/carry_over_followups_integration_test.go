@@ -114,11 +114,7 @@ func TestHTTP_Applicability_CarryOverInvisibleSource(t *testing.T) {
 	admin := dbtest.NewMigratePool(t)
 	tenant := soaTenant(t, admin)
 	owner := soaTenant(t, admin)
-	f := seedCarryFixture(t, admin)
-	if _, err := admin.Exec(context.Background(),
-		`UPDATE framework_versions SET tenant_id = $1 WHERE id = $2`, owner, f.FromVersionID); err != nil {
-		t.Fatalf("make version N tenant-custom: %v", err)
-	}
+	f := seedCarryFixtureOwnedFrom(t, admin, owner)
 	ts, bearer, _ := setupHTTPServer(t, tenant)
 	c := soaClient{t: t, base: ts.URL, bearer: bearer}
 	draft := c.createScope(f.ToVersionID, "ISMS 2022")
