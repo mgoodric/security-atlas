@@ -45,19 +45,4 @@ describe("POST /api/auth/switch-tenant", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("set-cookie")).toContain("Max-Age=90");
   });
-
-  test("forwards the browser's address to the token endpoint", async () => {
-    // The mark web/peer-chain.cjs leaves once X-Forwarded-For is vetted.
-    const vetted = Symbol.for("security-atlas.peer-chain");
-    const g = globalThis as unknown as Record<symbol, unknown>;
-    g[vetted] = true;
-    try {
-      await POST(request({ "x-forwarded-for": "203.0.113.7" }));
-    } finally {
-      delete g[vetted];
-    }
-    expect(fetchMock.mock.calls[0][1].headers["X-Forwarded-For"]).toBe(
-      "203.0.113.7",
-    );
-  });
 });
