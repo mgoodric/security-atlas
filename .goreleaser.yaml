@@ -167,9 +167,8 @@ signs:
   # The bundle is a single `.sigstore.json` file containing the leaf cert,
   # the signature, and the Rekor transparency-log inclusion proof — it
   # replaces the legacy `.pem` + `.sig` two-file output that cosign v2
-  # produced. cosign v3.0.6 explicitly disallows the v2-compat opt-out
-  # (`--new-bundle-format=false` is rejected; see sigstore/cosign#4762),
-  # so the migration is the only path forward.
+  # produced. The `--new-bundle-format=false` opt-out is deprecated in cosign
+  # v3.1 and not used here.
   #
   # GoReleaser's `signs:` template variable `${signature}` is reused to
   # name the bundle (cleanest path given goreleaser's release-asset

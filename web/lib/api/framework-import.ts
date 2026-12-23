@@ -24,12 +24,16 @@ export type VersionRequirement = {
   title: string;
   body: string;
   mapped: boolean;
+  // An org mapping was not carried over to the current SCF release (#3220).
+  needs_remap: boolean;
 };
 
 export type VersionRequirements = {
   framework: FrameworkSummary;
   version: FrameworkVersionSummary;
   requirements: VersionRequirement[];
+  // The current SCF release, null when none is current.
+  scf_release: string | null;
 };
 
 export type ImportField = "code" | "title" | "description";
