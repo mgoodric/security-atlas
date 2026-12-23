@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/audit/sink"
 	"github.com/mgoodric/security-atlas/internal/audit/unifiedlog"
@@ -41,7 +40,12 @@ var (
 	errLastSuperAdmin         = errors.New("last active super_admin")
 	errRestoreNeedsSuperAdmin = errors.New("restore needs super_admin")
 	errGrantNeedsUser         = errors.New("ending a grant needs a user actor")
+	errNoAuthPool             = errors.New("no auth pool to count super_admins")
 )
+
+// queryRowFunc is the QueryRow of a tx or connection that sees users rows in
+// every tenant.
+type queryRowFunc func(ctx context.Context, sql string, args ...any) pgx.Row
 
 // accountCanSignIn reads the two columns users.SignInAllowed checks.
 func accountCanSignIn(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (bool, error) {
@@ -72,11 +76,10 @@ func holdsGrant(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID) (boo
 
 // endGrant deletes the grant on the account being removed, and reports
 // whether there was one. It returns errLastSuperAdmin, deleting nothing, when
-// no other grant sits on an active account, and errGrantNeedsUser for a
-// caller with no user id, which the platform audit log cannot record.
-// The count must see users rows in all tenants: it runs on tx when txSeesAll
-// (tx is on the BYPASSRLS pool), and otherwise on authPool.
-func endGrant(ctx context.Context, tx pgx.Tx, txSeesAll bool, authPool *pgxpool.Pool, actorID, tenantID, userID uuid.UUID) (bool, error) {
+// no other grant sits on an active account, errGrantNeedsUser for a caller
+// with no user id, which the platform audit log cannot record, and
+// errNoAuthPool when countAll is nil.
+func endGrant(ctx context.Context, tx pgx.Tx, countAll queryRowFunc, actorID, tenantID, userID uuid.UUID) (bool, error) {
 	held, err := holdsGrant(ctx, tx, tenantID, userID)
 	if err != nil || !held {
 		return false, err
@@ -84,19 +87,8 @@ func endGrant(ctx context.Context, tx pgx.Tx, txSeesAll bool, authPool *pgxpool.
 	if actorID == uuid.Nil {
 		return false, errGrantNeedsUser
 	}
-	// Taken before the lock: a holder of the install-wide lock must not wait
-	// for a connection that the lock's waiters may be holding.
-	count := tx.QueryRow
-	if !txSeesAll {
-		if authPool == nil {
-			return false, errors.New("no auth pool to count super_admins")
-		}
-		conn, err := authPool.Acquire(ctx)
-		if err != nil {
-			return false, fmt.Errorf("acquire auth connection: %w", err)
-		}
-		defer conn.Release()
-		count = conn.QueryRow
+	if countAll == nil {
+		return false, errNoAuthPool
 	}
 	// The demote lock: two removals, or a removal and a demote, cannot each
 	// count the other's grant.
@@ -104,7 +96,7 @@ func endGrant(ctx context.Context, tx pgx.Tx, txSeesAll bool, authPool *pgxpool.
 		return false, fmt.Errorf("acquire super_admin lock: %w", err)
 	}
 	var another bool
-	if err := count(ctx,
+	if err := countAll(ctx,
 		`SELECT EXISTS (
 		     SELECT 1 FROM super_admins sa JOIN users u ON u.id = sa.user_id
 		      WHERE u.status = 'active' AND u.active AND sa.user_id <> $1)`,

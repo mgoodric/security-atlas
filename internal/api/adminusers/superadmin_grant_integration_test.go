@@ -5,16 +5,19 @@
 package adminusers_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/mgoodric/security-atlas/internal/api/adminusers"
+	"github.com/mgoodric/security-atlas/internal/audit/sink"
 	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
 )
 
@@ -251,6 +254,56 @@ func TestRemoveMembership_GrantHolderByAPIKeyRefused_3288(t *testing.T) {
 	}
 	if !hasGrant3288(t, target) || status3288(t, target) != "active" {
 		t.Error("refused removal changed the account")
+	}
+}
+
+// Without the BYPASSRLS pool the other super_admins cannot be counted.
+func TestRemoveMembership_GrantHolderWithoutAuthPool_3288(t *testing.T) {
+	skipIfNoAdminPool(t)
+	isolateSuperAdmins(t)
+	tenant := seedTenant478(t, "test-3288-nopool")
+	admin := member3288(t, tenant, "admin")
+	target := member3288(t, tenant, "viewer")
+	seedSuperAdmin(t, member3288(t, tenant, "viewer"))
+	seedSuperAdmin(t, target)
+
+	rr := doJSON(t, lastAdminRouter(adminusers.New(appPool), tenant, admin), http.MethodPost,
+		"/v1/admin/users/revoke", revokeBody(target, tenant, true))
+	if rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("remove without auth pool = %d %s, want 503", rr.Code, rr.Body)
+	}
+	if !hasGrant3288(t, target) || status3288(t, target) != "active" || countUserRoles(t, tenant, target) != 1 {
+		t.Error("refused removal changed the account")
+	}
+}
+
+// The external audit stream says what a re-add did about the grant.
+func TestAssign_ExternalAuditEventCarriesGrant_3288(t *testing.T) {
+	skipIfNoAdminPool(t)
+	isolateSuperAdmins(t)
+	tenant := seedTenant478(t, "test-3288-sink")
+	admin := member3288(t, tenant, "admin")
+	target := seedMember2261(t, tenant, "disabled", "viewer")
+	seedSuperAdmin(t, target)
+
+	var out bytes.Buffer
+	external, err := sink.New(sink.Options{Writer: &out, HMACKey: bytes.Repeat([]byte("k"), sink.MinHMACKeyLen)})
+	if err != nil {
+		t.Fatalf("sink: %v", err)
+	}
+	sink.SetDefault(external)
+	t.Cleanup(func() { sink.SetDefault(nil) })
+
+	rr := doJSON(t, newRouter478(t, tenant, admin, true), http.MethodPost,
+		"/v1/admin/users/assign", assignBody3288(target, tenant))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("restore = %d %s, want 200", rr.Code, rr.Body)
+	}
+	if err := external.Shutdown(context.Background()); err != nil {
+		t.Fatalf("drain sink: %v", err)
+	}
+	if !strings.Contains(out.String(), `"super_admin_grant":"restored"`) {
+		t.Errorf("external event lacks the grant outcome: %s", out.String())
 	}
 }
 

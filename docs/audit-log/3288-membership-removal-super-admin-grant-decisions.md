@@ -24,7 +24,7 @@ again.
 `POST /v1/admin/users/assign` requires `super_admin` to re-enable an account
 that is disabled and still holds a grant.
 
-## D3: what "another super admin" means for a removal
+## D3: what counts as another super admin
 
 A grant whose own `users` row can sign in: `status = 'active'` and `active`.
 The check takes the demote advisory lock.

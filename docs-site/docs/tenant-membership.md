@@ -213,7 +213,8 @@ the membership of the last active super admin is refused, and so is using
 an API key to remove the membership of a grant holder.
 
 Under **Admin → Users**, only a super admin can re-add an account that is
-disabled and still holds a grant, which makes the grant active again.
+disabled and still holds a grant. The page then says that the grant is
+active again or, if the account still cannot sign in, says that instead.
 
 Both outcomes are shown on the page and recorded in the audit log.
 

@@ -884,7 +884,7 @@ export default function UsersPage() {
               </DialogTitle>
               <DialogDescription>
                 {removeMembership
-                  ? "Remove all of this user\u2019s roles and disable their account in this tenant. Their sessions and personal API keys here are revoked, and a super admin grant on this account ends."
+                  ? "Remove all of this user\u2019s roles and disable their account in this tenant. Their sessions and personal API keys here are revoked, and a super admin grant on this account ends. Only a super admin can grant it again."
                   : "Remove all of this user\u2019s roles in this tenant. The membership row is kept (the user can be re-assigned)."}{" "}
                 This action is audit-logged server-side.
               </DialogDescription>

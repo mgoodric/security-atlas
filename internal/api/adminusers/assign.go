@@ -615,7 +615,7 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 	}
 
 	// External sink fanout (slice 126), best-effort, post-commit.
-	h.emitAssignSink(ctx, auditActionAssign, p, destUserID)
+	h.emitAssignSink(ctx, auditActionAssign, p, destUserID, grantOutcome)
 
 	return AssignResponse{
 		UserID:            destUserID.String(),
@@ -708,6 +708,25 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// endGrant counts super_admins across tenants, on a connection taken
+	// before any lock: a lock holder must not wait for one that the lock's
+	// waiters may hold. A cross-tenant tx is already on the BYPASSRLS pool.
+	// countAll stays nil when there is no auth pool.
+	var countAll queryRowFunc
+	switch {
+	case !req.RemoveMembership:
+	case useAuthPool:
+		countAll = tx.QueryRow
+	case h.authPool != nil:
+		conn, aerr := h.authPool.Acquire(r.Context())
+		if aerr != nil {
+			httperr.WriteInternal(w, r, "acquire auth connection", aerr)
+			return
+		}
+		defer conn.Release()
+		countAll = conn.QueryRow
+	}
+
 	// Lock the tenant's admin roster before touching roles, so two revokes
 	// of the last two admins cannot both pass (#2261).
 	guard, gerr := users.LockAdmins(r.Context(), dbx.New(tx), destTenant)
@@ -726,10 +745,14 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 
 	grantOutcome := ""
 	if req.RemoveMembership {
-		ended, gerr := endGrant(r.Context(), tx, useAuthPool, h.authPool, actorID, destTenant, targetUserID)
+		ended, gerr := endGrant(r.Context(), tx, countAll, actorID, destTenant, targetUserID)
 		if gerr != nil {
 			if errors.Is(gerr, errLastSuperAdmin) {
 				httpresp.WriteError(w, http.StatusConflict, lastSuperAdminReason)
+				return
+			}
+			if errors.Is(gerr, errNoAuthPool) {
+				httpresp.WriteError(w, http.StatusServiceUnavailable, "user assignment unavailable: no auth pool")
 				return
 			}
 			if errors.Is(gerr, errGrantNeedsUser) {
@@ -880,11 +903,15 @@ func (h *Handler) writeAssignAudit(ctx context.Context, tx pgx.Tx, p auditAssign
 	return nil
 }
 
-func (h *Handler) emitAssignSink(ctx context.Context, action string, p assignParams, destUserID uuid.UUID) {
-	payload := mustMarshalJSON(map[string]any{
+func (h *Handler) emitAssignSink(ctx context.Context, action string, p assignParams, destUserID uuid.UUID, grantOutcome string) {
+	fields := map[string]any{
 		"dest_tenant_id": p.destTenant.String(),
 		"roles":          p.roles,
-	})
+	}
+	if grantOutcome != "" {
+		fields["super_admin_grant"] = grantOutcome
+	}
+	payload := mustMarshalJSON(fields)
 	sink.EmitDefault(ctx, unifiedlog.Entry{
 		OccurredAt:    time.Now().UTC(),
 		ActorID:       p.actorID.String(),
