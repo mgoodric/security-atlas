@@ -92,6 +92,11 @@ func (l *lineWriter) printf(format string, args ...any) {
 	_, l.err = fmt.Fprintf(l.w, format, args...)
 }
 
+// verifyTimeout bounds `atlas oscal verify`. A KMS bundle can take three cosign
+// runs, each with its own DefaultTimeout, and a P-521 key needs the third
+// (#3355).
+const verifyTimeout = 3*cosign.DefaultTimeout + 30*time.Second
+
 // cosignClientFromConfig builds a cosign.Client honoring the configured
 // binary override.
 func cosignClientFromConfig(cfg oscal.SigningConfig) *cosign.Client {
@@ -263,7 +268,7 @@ func newOscalVerifyCmd() *cobra.Command {
 			if err != nil {
 				return escapedError{err} // it can quote a member name
 			}
-			ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
+			ctx, cancel := context.WithTimeout(cmd.Context(), verifyTimeout)
 			defer cancel()
 
 			// VerifyBundleWithCosign handles every mode: embedded in-process,

@@ -143,6 +143,10 @@ func (c *Client) VerifyBlob(ctx context.Context, keyRef string, blob, signature 
 			break
 		}
 	}
+	// Joining nothing gives nil, which would read as verified.
+	if len(failed) == 0 {
+		return fmt.Errorf("%w: no hash was tried", ErrVerifyFailed)
+	}
 	return errors.Join(failed...)
 }
 

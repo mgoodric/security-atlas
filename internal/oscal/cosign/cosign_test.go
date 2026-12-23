@@ -404,3 +404,14 @@ func TestVerifyBlob_TimeoutPerTry(t *testing.T) {
 		}
 	}
 }
+
+// Not parallel: it swaps the package's hash list.
+func TestVerifyBlob_NoHashTriedIsAnError(t *testing.T) {
+	saved := verifyHashes
+	verifyHashes = nil
+	defer func() { verifyHashes = saved }()
+	err := New(withRunner(&hashRunner{})).VerifyBlob(context.Background(), "awskms:///alias/k", []byte("b"), []byte("s"))
+	if !errors.Is(err, ErrVerifyFailed) {
+		t.Fatalf("err = %v, want ErrVerifyFailed", err)
+	}
+}
