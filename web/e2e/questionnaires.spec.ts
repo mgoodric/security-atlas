@@ -435,6 +435,32 @@ test.describe("questionnaires (slice 263)", () => {
     expect(download.suggestedFilename()).toMatch(/\.pdf$/);
   });
 
+  test("#3255: after the session expires, Export PDF says so and saves nothing", async ({
+    authedPage: page,
+  }) => {
+    await page.route(`**/api/questionnaires/${Q_ID}`, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(detailBody()),
+      });
+    });
+    // No export mock: the web proxy itself answers, redirecting to /login.
+    let downloads = 0;
+    page.on("download", () => downloads++);
+
+    await page.goto(`/questionnaires/${Q_ID}`);
+    const button = page.getByTestId("questionnaire-export-pdf");
+    await expect(button).toBeVisible({ timeout: 30_000 });
+    await page.context().clearCookies();
+    await button.click();
+
+    await expect(page.getByTestId("questionnaire-pdf-error")).toContainText(
+      "Your session has expired. Sign in again.",
+    );
+    expect(downloads).toBe(0);
+  });
+
   // Slice 441 — AI-answer suggestion v0. Asserts the constitutional FE
   // behavior: a suppressed draft offers NO approvable text (AC-11/P0-441-4),
   // and a valid cited draft IS approvable, approving it writes the approved

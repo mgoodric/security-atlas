@@ -352,6 +352,9 @@ func (h *PackHandler) PDF(w http.ResponseWriter, r *http.Request) {
 	}
 	stored, err := h.store.Get(ctx, id)
 	if err != nil {
+		if httperr.ClientGone(w, r, err) {
+			return
+		}
 		h.writePackError(w, r, err)
 		return
 	}
@@ -360,7 +363,7 @@ func (h *PackHandler) PDF(w http.ResponseWriter, r *http.Request) {
 	// (slice 475); board.RenderPackPDF routes through it.
 	pdfBytes, err := board.RenderPackPDF(ctx, stored)
 	if err != nil {
-		if writePDFDegradation(w, r, "board-pack", err) {
+		if writePDFDegradation(w, r, "board-pack", err) || httperr.ClientGone(w, r, err) {
 			return
 		}
 		httperr.WriteInternal(w, r, "board", err)

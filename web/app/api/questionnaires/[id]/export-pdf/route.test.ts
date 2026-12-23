@@ -99,8 +99,26 @@ describe("POST /api/questionnaires/[id]/export-pdf", () => {
     );
     expect(res.status).toBe(503);
     expect(res.headers.get("Retry-After")).toBe("15");
-    // #2757: the 5xx body is masked on the wire.
-    expect(await res.json()).toEqual({ error: "platform error" });
+    // #2757: the platform's 5xx body stays off the wire.
+    expect(await res.text()).toBe(
+      "PDF export is busy. Wait a few seconds, then try again.",
+    );
+  });
+
+  test("passes an upstream 429's Retry-After through", async () => {
+    mockCookieGet.mockReturnValue({ value: TEST_BEARER_263 });
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "too many requests" }), {
+        status: 429,
+        headers: { "Content-Type": "application/json", "Retry-After": "7" },
+      }),
+    );
+    const res = await POST(
+      {} as never,
+      paramsFor("00000000-0000-0000-0000-000025580001"),
+    );
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("7");
   });
 
   test("passes an upstream 4xx body through", async () => {
