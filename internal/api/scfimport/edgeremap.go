@@ -34,7 +34,8 @@ import (
 
 // legacyEdgesSQL lists every live catalog edge on an anchor of an SCF
 // release that is no longer current, with the lineage the current release
-// gives that anchor. The lineage columns match ListControlsOnLegacySCFAnchors.
+// gives that anchor. An organisation's private requirement is not catalog
+// (#3264): its edges are never queued or carried forward. The lineage columns match ListControlsOnLegacySCFAnchors.
 const legacyEdgesSQL = `
 SELECT
     e.id,
@@ -64,6 +65,7 @@ JOIN framework_versions cfv    ON cfv.framework_id = f.id AND cfv.status = 'curr
 LEFT JOIN scf_anchors ca       ON ca.framework_version_id = cfv.id AND ca.scf_id = la.scf_id
 WHERE e.retired_at IS NULL
   AND lfv.id <> cfv.id
+  AND e.id IN (SELECT scf_edge_remap_catalog_edge_ids())
 ORDER BY la.scf_id, e.id`
 
 const insertEdgeProposalSQL = `

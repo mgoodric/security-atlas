@@ -244,7 +244,8 @@ informational and does not change the digest.
   exception: `framework_requirements` holds an organisation's own
   requirements, not history, so the purge deletes them with the private
   framework (after its org mappings), unless the version they belong to is
-  kept (an audit period uses it). ADR-0012
+  kept (an audit period uses it). A purge still removes the org mappings
+  (`fw_to_scf_overlay_edges`) on kept requirements. ADR-0012
   allows ledger disposal only by tombstone, and that path does not
   exist yet. (The `RESTRICT` keys from `sample_evidence` and
   `sample_annotations` would block deleting `evidence_records` in any
@@ -298,9 +299,11 @@ recorded in tenant_data_purges	64c4346e-85af-452f-8e82-f0e384fe58a0
   a large install that can run past the limit. A purge that times out
   rolls back and deletes nothing, so it is safe to run again in a
   quieter window.
-- **Cascades are not counted.** The counts cover tables with a
-  `tenant_id` column. A foreign-key cascade into a table without one
-  deletes rows the purge does not count.
+- **Most cascades are not counted.** The counts cover tables with a
+  `tenant_id` column, plus the catalog edges (`fw_to_scf_edges`) that
+  go with a purged private framework's requirements. Any other
+  foreign-key cascade into a table without one deletes rows the purge
+  does not count.
 
 ## Audience: operators
 
