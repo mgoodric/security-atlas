@@ -36,6 +36,37 @@ export type Attestation = {
   supportingUri: string | null;
 };
 
+// What admitted the attestor (#3256), as a phrase for the audit view.
+const AUTHORIZED_BY: Record<string, string> = {
+  owner_role: "Holds the control's owner role",
+  assigned_owner: "Is the control's assigned owner",
+  admin: "Admin override (holds neither)",
+};
+
+export type AttestationBasis = {
+  allowedBy: string;
+  selfAssigned: boolean;
+};
+
+// attestationBasis reads what the platform recorded about why the attestor
+// was admitted. It reads only records the attest form wrote
+// (ingestion_path "manual_upload"), so a pushed payload claiming a basis is
+// not shown as the platform's. Records from before 1.4.0 have none: null.
+export function attestationBasis(
+  payload: unknown,
+  ingestionPath: string,
+): AttestationBasis | null {
+  if (ingestionPath !== "manual_upload") return null;
+  if (payload === null || typeof payload !== "object") return null;
+  const p = payload as Record<string, unknown>;
+  const by = p.authorized_by;
+  if (typeof by !== "string" || !Object.hasOwn(AUTHORIZED_BY, by)) return null;
+  return {
+    allowedBy: AUTHORIZED_BY[by],
+    selfAssigned: p.self_assigned_owner === true,
+  };
+}
+
 // isManualAttestation matches every manual.attestation kind
 // (`manual.attestation.v1` today).
 export function isManualAttestation(kind: string | null): boolean {

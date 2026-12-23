@@ -54,7 +54,7 @@ const (
 type ControlOwnerPayload struct {
 	Controls   []OwnedControl `json:"controls"`
 	AssignedBy string         `json:"assigned_by"`
-	// Link is the one control's page, or the recipient's list when the
+	// Link is the one control's page, or the recipient's controls when the
 	// notification covers several.
 	Link string `json:"link"`
 }
