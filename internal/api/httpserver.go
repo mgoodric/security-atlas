@@ -554,7 +554,8 @@ func jwtBypass(mw func(http.Handler) http.Handler, exempt ...string) func(http.H
 	}
 }
 
-// httpAuthMiddlewareWithExemptions is the HTTP auth middleware that:
+// httpAuthMiddlewareWithExemptions is mounted only in tests: the server
+// RunHTTP starts authenticates with jwtmw (ADR 0003). It:
 //  1. Skips bearer auth for request paths whose prefix matches any exempt.
 //     The /auth/* routes need this because the user has no bearer yet at
 //     the moment of sign-in.

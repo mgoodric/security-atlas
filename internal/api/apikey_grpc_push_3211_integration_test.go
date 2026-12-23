@@ -71,6 +71,13 @@ type env3211 struct {
 // that the credstore's boot load then holds in memory.
 func newEnv3211(t *testing.T, authPool *pgxpool.Pool, preBoot func(*env3211)) *env3211 {
 	t.Helper()
+	return newEnvKeyGrace3211(t, authPool, preBoot, grace3211)
+}
+
+// newEnvKeyGrace3211 is newEnv3211 with the apikeystore's rotation grace set
+// apart from the server's: cmd/atlas leaves it at the 7-day default (0).
+func newEnvKeyGrace3211(t *testing.T, authPool *pgxpool.Pool, preBoot func(*env3211), keyGrace time.Duration) *env3211 {
+	t.Helper()
 	e := &env3211{admin: dbtest.NewMigratePool(t), app: dbtest.NewAppPool(t)}
 	e.tenant = dbtest.SeedTenant(t, e.admin, "evidence_audit_log", "evidence_records", "api_keys", "me_audit_log", "decision_audit_log", "users")
 	var err error
@@ -80,7 +87,7 @@ func newEnv3211(t *testing.T, authPool *pgxpool.Pool, preBoot func(*env3211)) *e
 	if authPool == nil {
 		authPool = e.admin
 	}
-	e.keys = apikeystore.NewStore(e.app, authPool, e.hasher, grace3211).
+	e.keys = apikeystore.NewStore(e.app, authPool, e.hasher, keyGrace).
 		WithClock(func() time.Time { return time.Now().UTC().Add(time.Duration(e.ahead.Load())) })
 	if preBoot != nil {
 		preBoot(e)
@@ -315,8 +322,8 @@ func TestGRPCPush3211_LookupFailureRefusedNotReportedInvalid(t *testing.T) {
 	_, token := e.issue(t, map[string]any{})
 
 	_, err = e.push(t, token, kind3211)
-	if status.Code(err) != codes.Internal {
-		t.Fatalf("push with a dead lookup pool = %v; want Internal", err)
+	if status.Code(err) != codes.Unavailable {
+		t.Fatalf("push with a dead lookup pool = %v; want Unavailable", err)
 	}
 	msg := status.Convert(err).Message()
 	if strings.Contains(msg, "invalid") || strings.Contains(msg, "pool") {

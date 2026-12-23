@@ -169,6 +169,13 @@ func (s *Store) Issue(ctx context.Context, tenantID string, in IssueInput, by Ac
 // the same transaction (#2609): before is the predecessor, after is the
 // successor and the predecessor's retirement.
 func (s *Store) Rotate(ctx context.Context, tenantID string, predecessorID uuid.UUID, by Actor) (credstore.Credential, string, time.Time, error) {
+	return s.RotateWithGrace(ctx, tenantID, predecessorID, by, s.rotationGrace, nil)
+}
+
+// RotateWithGrace is Rotate with the caller's grace window: the gRPC admin
+// service rotates with the credstore's, not this store's (#3245). allow, when
+// not nil, sees the locked predecessor and its error refuses the rotation.
+func (s *Store) RotateWithGrace(ctx context.Context, tenantID string, predecessorID uuid.UUID, by Actor, grace time.Duration, allow func(credstore.Credential) error) (credstore.Credential, string, time.Time, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return credstore.Credential{}, "", time.Time{}, err
@@ -183,7 +190,9 @@ func (s *Store) Rotate(ctx context.Context, tenantID string, predecessorID uuid.
 	if err != nil {
 		return credstore.Credential{}, "", time.Time{}, err
 	}
-	pred, err := q.GetAPIKeyByID(ctx, dbx.GetAPIKeyByIDParams{TenantID: tIDU, ID: pgtype.UUID{Bytes: predecessorID, Valid: true}})
+	// Locked, so a second rotate or a revoke of this key waits and then sees
+	// this one's outcome (#3245).
+	pred, err := q.GetAPIKeyByIDForUpdate(ctx, dbx.GetAPIKeyByIDForUpdateParams{TenantID: tIDU, ID: pgtype.UUID{Bytes: predecessorID, Valid: true}})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return credstore.Credential{}, "", time.Time{}, ErrUnknownKey
@@ -197,6 +206,11 @@ func (s *Store) Rotate(ctx context.Context, tenantID string, predecessorID uuid.
 	// exchange it and act as the owner. It would also restart the expiry.
 	if pred.Purpose != nil && *pred.Purpose == credstore.PurposeAPIAccess {
 		return credstore.Credential{}, "", time.Time{}, ErrPersonalKeyNotRotatable
+	}
+	if allow != nil {
+		if err := allow(credentialFromRow(pred)); err != nil {
+			return credstore.Credential{}, "", time.Time{}, err
+		}
 	}
 
 	in := IssueInput{
@@ -238,7 +252,7 @@ func (s *Store) Rotate(ctx context.Context, tenantID string, predecessorID uuid.
 		return credstore.Credential{}, "", time.Time{}, err
 	}
 
-	retiresAt := s.clock().Add(s.rotationGrace)
+	retiresAt := s.clock().Add(grace)
 	if err := q.SetAPIKeyRetiresAt(ctx, dbx.SetAPIKeyRetiresAtParams{
 		TenantID:  tIDU,
 		ID:        pred.ID,
@@ -351,6 +365,9 @@ func (s *Store) authenticate(ctx context.Context, token string, touch bool) (cre
 		return credstore.Credential{}, ErrUnknownKey
 	}
 	hash := s.hasher.Hash(token)
+	// Bounded, as the credstore's gate lookups are (#3245).
+	ctx, cancel := context.WithTimeout(ctx, userGateTimeout)
+	defer cancel()
 	q := dbx.New(s.authPool)
 	row, err := q.GetAPIKeyByHash(ctx, hash)
 	if err != nil {
@@ -391,7 +408,7 @@ func (s *Store) authenticate(ctx context.Context, token string, touch bool) (cre
 	return credentialFromRow(row), nil
 }
 
-// userGateTimeout bounds the per-request owner-status lookup.
+// userGateTimeout bounds each per-request lookup made while authenticating.
 const userGateTimeout = 2 * time.Second
 
 // UserCanAuthenticate implements credstore.UserGate (#1915): the owner of a

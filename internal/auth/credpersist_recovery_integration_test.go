@@ -18,6 +18,7 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/auth/apikeystore"
+	"github.com/mgoodric/security-atlas/internal/dbtest"
 )
 
 // bootStore is one simulated process: a fresh credstore rehydrated from
@@ -98,4 +99,44 @@ func TestCredPersist_RecoveryMarkerSurvivesRestart(t *testing.T) {
 	if _, err := atlas3.Authenticate(ordinaryBearer); err != nil {
 		t.Fatalf("ordinary admin key revoked: %v", err)
 	}
+}
+
+// #3245: a recovery key rotated through the HTTP admin API has a successor
+// only api_keys knows. RevokePurpose must revoke it too: it is an admin key.
+func TestCredPersist_RevokePurposeReachesKeyRotatedOutsideCredstore(t *testing.T) {
+	tenant := uuid.New().String()
+	atlas := bootStore(t)
+	minted, _, err := atlas.IssueRecoveryAdmin(tenant, 24*time.Hour, "")
+	if err != nil {
+		t.Fatalf("IssueRecoveryAdmin: %v", err)
+	}
+	keys := apikeystore.NewStore(appPool, adminPool, testHasher, time.Hour)
+	predID := uuid.MustParse(strings.TrimPrefix(minted.ID, "key_"))
+	successor, succBearer, _, err := keys.Rotate(dbtest.WithTenantCtx(t, tenant), tenant, predID, apikeystore.Actor{})
+	if err != nil {
+		t.Fatalf("Rotate: %v", err)
+	}
+
+	revoked, err := atlas.RevokePurpose(credstore.PurposeBootstrapRecovery, "")
+	if err != nil {
+		t.Fatalf("RevokePurpose: %v", err)
+	}
+	for _, id := range []string{minted.ID, successor.ID} {
+		if n := countID(revoked, id); n != 1 {
+			t.Errorf("revoked names %s %d times in %v; want once", id, n, revoked)
+		}
+	}
+	if _, err := keys.Authenticate(context.Background(), succBearer); !errors.Is(err, apikeystore.ErrUnknownKey) {
+		t.Fatalf("rotated recovery key after RevokePurpose: err = %v; want ErrUnknownKey", err)
+	}
+}
+
+func countID(ids []string, id string) int {
+	n := 0
+	for _, got := range ids {
+		if got == id {
+			n++
+		}
+	}
+	return n
 }
