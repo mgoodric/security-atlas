@@ -15,6 +15,7 @@
 //	atlas:available_tenants  — the full list of tenants the subject can switch among
 //	atlas:roles              — per-tenant role list (map tenant_id → [role])
 //	atlas:super_admin        — global escalation flag (single-tenant deployments use false)
+//	atlas:session_version    — the subject's session version at sign-in (#3285)
 package jwt
 
 import (
@@ -53,6 +54,10 @@ type AtlasClaims struct {
 	// (#3223). Its presence is what tells such a token from an interactive
 	// sign-in.
 	APIKey *APIKeyClaim `json:"atlas:api_key,omitempty"`
+	// SessionVersion is the user's session version when the sign-in behind
+	// this token was checked. A password change or reset raises the user's
+	// version, and an older token is refused (#3285). Absent means 0.
+	SessionVersion int64 `json:"atlas:session_version,omitempty"`
 }
 
 // APIKeyClaim names the key a token was exchanged from and the role cap the

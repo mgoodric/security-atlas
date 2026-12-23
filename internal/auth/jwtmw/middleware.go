@@ -185,14 +185,18 @@ func Middleware(signer *tokensign.Signer, revoked *revocation.Store, opts Option
 			}
 
 			// #3226: a password change or reset ends the user's other
-			// sessions. The token is stateless, so it is checked against
-			// the user's cutoff here. Fails closed.
+			// sessions. The token is stateless, so its session version is
+			// checked against the user's here. Fails closed.
 			if revoked != nil {
-				cut, cerr := revoked.IsCutOff(r.Context(), claims.Subject, claims.ID, claims.IssuedAt)
+				current, cut, cerr := revoked.CheckSession(r.Context(), claims.Subject, claims.ID, claims.SessionVersion)
 				if cerr != nil || cut {
 					write401(w)
 					return
 				}
+				// What handlers derive from this request (a device
+				// approval) carries the version it was accepted at, so
+				// the kept token's children stay live (#3285).
+				claims.SessionVersion = current
 			}
 
 			// #1850: the super_admin claim is a mint-time snapshot. A

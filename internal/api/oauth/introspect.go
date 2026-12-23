@@ -185,7 +185,7 @@ func (e *IntrospectionEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request
 	}
 
 	// #3226: a password change or reset ends the token. Fails closed.
-	if cut, cerr := e.revoked.IsCutOff(r.Context(), claims.Subject, claims.ID, claims.IssuedAt); cerr != nil || cut {
+	if _, cut, cerr := e.revoked.CheckSession(r.Context(), claims.Subject, claims.ID, claims.SessionVersion); cerr != nil || cut {
 		writeInactive(w)
 		return
 	}

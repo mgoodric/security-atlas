@@ -76,6 +76,7 @@ func buildAtlasClaimsForUser(issuer string, ac oauthcode.AuthCode, roles map[uui
 		AvailableTenants: available,
 		Roles:            roles,
 		SuperAdmin:       ac.SuperAdmin,
+		SessionVersion:   ac.SessionVersion,
 	}
 }
 
