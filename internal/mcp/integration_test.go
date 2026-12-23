@@ -133,7 +133,13 @@ func newFakePlatform() *fakePlatform {
 		controls, risks, periods := f.rowsForTenant(tenantKey)
 
 		w.Header().Set("Content-Type", "application/json")
+		if len(controls) > 0 && r.URL.Path == "/v1/controls/"+controls[0]["id"]+"/state" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"states": []any{}, "explanation": map[string]any{}})
+			return
+		}
 		switch r.URL.Path {
+		case "/v1/needs-attention":
+			_ = json.NewEncoder(w).Encode(map[string]any{"for": "me", "items": []any{}, "total": 0})
 		case "/v1/controls":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"controls": controls,
@@ -219,8 +225,8 @@ func TestIntegration_EndToEndStdioSession(t *testing.T) {
 	})
 
 	// AC-13 (a): tools/list returns all read tools.
-	if len(gotA[1].Result.Tools) != 12 {
-		t.Errorf("tenant A tools/list returned %d tools, want 12", len(gotA[1].Result.Tools))
+	if len(gotA[1].Result.Tools) != 13 {
+		t.Errorf("tenant A tools/list returned %d tools, want 13", len(gotA[1].Result.Tools))
 	}
 	// AC-13 (b): list_controls returns tenant-A's row.
 	if !strings.Contains(gotA[2].rawResultText(), "Tenant A control 1") {
@@ -270,6 +276,7 @@ func TestIntegration_AllSixToolsCallable(t *testing.T) {
 	}{
 		{"list_controls", `{}`},
 		{"get_control", `{"anchor_id":"IAC-37"}`},
+		{"list_needs_attention", `{}`},
 		{"list_risks", `{}`},
 		{"get_risk", `{"risk_id":"00000000-0000-0000-0000-000000000a11"}`},
 		{"list_evidence", `{}`},

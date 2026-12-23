@@ -2076,6 +2076,7 @@ type ControlImportAuditLog struct {
 	Reason        *string            `json:"reason"`
 	OccurredAt    pgtype.Timestamptz `json:"occurred_at"`
 	SubjectModule string             `json:"subject_module"`
+	NotMapped     bool               `json:"not_mapped"`
 }
 
 type ControlImportBatch struct {
@@ -2155,6 +2156,7 @@ type ControlImportRow struct {
 	AiAssisted         bool               `json:"ai_assisted"`
 	HumanApproved      bool               `json:"human_approved"`
 	HumanApprover      *string            `json:"human_approver"`
+	NotMapped          bool               `json:"not_mapped"`
 }
 
 type ControlManifestRevision struct {

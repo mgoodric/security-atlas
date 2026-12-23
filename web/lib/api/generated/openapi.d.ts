@@ -2072,7 +2072,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/controls — the organisation's active controls; with ?include=state, one page of them with their state and the unpaged total, filtered by ?result, ?freshness, ?owner (a user id, or none), ?family, ?framework, ?anchor_fit, ?legacy_anchor=true (an undecided SCF remap proposal; each row carries legacy_anchor, #2392) and ?scope, sorted by ?sort=[-]scf_id|name|family|state|freshness|last_observed_at|owner|frameworks (by default failing first, then stalest evidence; #2131) */
+        /** GET /v1/controls — the organisation's active controls; with ?include=state, one page of them with their state and the unpaged total, filtered by ?result, ?freshness, ?owner (a user id, or none), ?family, ?framework, ?anchor_fit, ?ref (a control UUID, SCF code, bundle id or organisation control id; #3227), ?legacy_anchor=true (an undecided SCF remap proposal; each row carries legacy_anchor, #2392) and ?scope, sorted by ?sort=[-]scf_id|name|family|state|freshness|last_observed_at|owner|frameworks (by default failing first, then stalest evidence; #2131) */
         get: operations["get-v1-controls"];
         put?: never;
         post?: never;
@@ -2330,7 +2330,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/controls/imports/{id}/rows/{row}/approve — approve a staged row with a candidate or any anchor of the batch's SCF release, creating a control; a person must approve (#1782) */
+        /** POST /v1/controls/imports/{id}/rows/{row}/approve — approve a staged row with a candidate (candidate_rank), any anchor of the batch's SCF release (scf_id) or as not mapped yet with no anchor (not_mapped), exactly one of the three, creating a control; a person must approve (#1782, #3214) */
         post: operations["post-v1-controls-imports-id-rows-row-approve"];
         delete?: never;
         options?: never;
@@ -2753,7 +2753,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/controls/{id}/state */
+        /** GET /v1/controls/{id}/state — the control's latest state per scope cell; ?scope, ?as-of, and ?include=explanation (why: each query's outcome, missing evidence kinds and, for a role that reads evidence, the record ids; 429 past 2 concurrent per caller; #3227) */
         get: operations["get-v1-controls-id-state"];
         put?: never;
         post?: never;
@@ -3943,6 +3943,40 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/api-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Issue your own API key, to exchange for an access token */
+        post: operations["post-v1-me-api-keys"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/api-keys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke your own API key and the tokens issued from it */
+        delete: operations["delete-v1-me-api-keys-id"];
         options?: never;
         head?: never;
         patch?: never;
@@ -6349,6 +6383,22 @@ export interface components {
             total: number;
             next_cursor?: string;
         };
+        TenantResponse: {
+            tenant: components["schemas"]["TenantSettings"];
+        };
+        TenantSettings: {
+            id: string;
+            name: string;
+            is_bootstrap_tenant: boolean;
+            bundle_gate_mode: string;
+            risk_review_cadence_days: number;
+            allow_self_approval: boolean;
+            vendor_initial_review_days: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -6685,15 +6735,43 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    grant_type: string;
+                    /** @description Token exchange only. An access token, or a personal API key. */
+                    subject_token?: string;
+                    /** @enum {string} */
+                    subject_token_type?: "urn:ietf:params:oauth:token-type:jwt" | "urn:security-atlas:oauth:token-type:api-key";
+                    /** @description Required to exchange an access token. Optional for an API key. */
+                    "atlas:target_tenant_id"?: string;
+                    client_id?: string;
+                    client_secret?: string;
+                };
+            };
+        };
         responses: {
-            /** @description Default response envelope. */
+            /** @description An access token (RFC 6749 section 5.1). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        access_token?: string;
+                        token_type?: string;
+                        expires_in?: number;
+                        scope?: string;
+                    };
+                };
+            };
+            /** @description An OAuth error (RFC 6749 section 5.2). */
             default: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Ack"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
@@ -12116,6 +12194,87 @@ export interface operations {
             };
         };
     };
+    "post-v1-me-api-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    label?: string;
+                    /** @description The most the key may do. Defaults to the least powerful role held. */
+                    roles?: string[];
+                    /** Format: int64 */
+                    ttl_seconds: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The key. bearer_token is returned only here. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        bearer_token: string;
+                        last4: string;
+                        label?: string;
+                        roles: string[];
+                        /** Format: date-time */
+                        expires_at: string;
+                    };
+                };
+            };
+            /** @description Invalid body, role or lifetime. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a web or password sign-in. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The limit of live personal keys is reached. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    "delete-v1-me-api-keys-id": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
     "get-v1-me-audit-period": {
         parameters: {
             query?: never;
@@ -15124,13 +15283,22 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Default response envelope. */
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantResponse"];
+                };
+            };
+            /** @description Error. */
             default: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Ack"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
@@ -15146,13 +15314,22 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Default response envelope. */
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantResponse"];
+                };
+            };
+            /** @description Error. */
             default: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Ack"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };

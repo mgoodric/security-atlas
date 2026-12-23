@@ -309,13 +309,53 @@ paths:
       summary: POST /oauth/token — token endpoint, dispatches the supported grants (RFC 6749)
       tags: [oauth]
       operationId: post-oauth-token
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type]
+              properties:
+                grant_type:
+                  type: string
+                subject_token:
+                  type: string
+                  description: Token exchange only. An access token, or a personal API key.
+                subject_token_type:
+                  type: string
+                  enum:
+                    - urn:ietf:params:oauth:token-type:jwt
+                    - urn:security-atlas:oauth:token-type:api-key
+                "atlas:target_tenant_id":
+                  type: string
+                  description: Required to exchange an access token. Optional for an API key.
+                client_id:
+                  type: string
+                client_secret:
+                  type: string
       responses:
-        default:
-          description: Default response envelope.
+        "200":
+          description: An access token (RFC 6749 section 5.1).
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Ack"
+                type: object
+                properties:
+                  access_token:
+                    type: string
+                  token_type:
+                    type: string
+                  expires_in:
+                    type: integer
+                  scope:
+                    type: string
+        default:
+          description: An OAuth error (RFC 6749 section 5.2).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /ready:
     get:
       summary: GET /ready
@@ -2493,7 +2533,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/controls:
     get:
-      summary: "GET /v1/controls — the organisation's active controls; with ?include=state, one page of them with their state and the unpaged total, filtered by ?result, ?freshness, ?owner (a user id, or none), ?family, ?framework, ?anchor_fit, ?legacy_anchor=true (an undecided SCF remap proposal; each row carries legacy_anchor, #2392) and ?scope, sorted by ?sort=[-]scf_id|name|family|state|freshness|last_observed_at|owner|frameworks (by default failing first, then stalest evidence; #2131)"
+      summary: "GET /v1/controls — the organisation's active controls; with ?include=state, one page of them with their state and the unpaged total, filtered by ?result, ?freshness, ?owner (a user id, or none), ?family, ?framework, ?anchor_fit, ?ref (a control UUID, SCF code, bundle id or organisation control id; #3227), ?legacy_anchor=true (an undecided SCF remap proposal; each row carries legacy_anchor, #2392) and ?scope, sorted by ?sort=[-]scf_id|name|family|state|freshness|last_observed_at|owner|frameworks (by default failing first, then stalest evidence; #2131)"
       tags: [controls]
       operationId: get-v1-controls
       security:
@@ -2758,7 +2798,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/controls/imports/{id}/rows/{row}/approve:
     post:
-      summary: POST /v1/controls/imports/{id}/rows/{row}/approve — approve a staged row with a candidate or any anchor of the batch's SCF release, creating a control; a person must approve (#1782)
+      summary: "POST /v1/controls/imports/{id}/rows/{row}/approve — approve a staged row with a candidate (candidate_rank), any anchor of the batch's SCF release (scf_id) or as not mapped yet with no anchor (not_mapped), exactly one of the three, creating a control; a person must approve (#1782, #3214)"
       tags: [controls]
       operationId: post-v1-controls-imports-id-rows-row-approve
       security:
@@ -3280,7 +3320,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/controls/{id}/state:
     get:
-      summary: GET /v1/controls/{id}/state
+      summary: "GET /v1/controls/{id}/state — the control's latest state per scope cell; ?scope, ?as-of, and ?include=explanation (why: each query's outcome, missing evidence kinds and, for a role that reads evidence, the record ids; 429 past 2 concurrent per caller; #3227)"
       tags: [controls]
       operationId: get-v1-controls-id-state
       security:
@@ -4739,6 +4779,84 @@ paths:
       operationId: get-v1-me-acknowledgments
       security:
         - bearer: []
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+  /v1/me/api-keys:
+    post:
+      summary: Issue your own API key, to exchange for an access token
+      tags: [me]
+      operationId: post-v1-me-api-keys
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ttl_seconds]
+              properties:
+                label:
+                  type: string
+                  maxLength: 100
+                roles:
+                  type: array
+                  items:
+                    type: string
+                  description: The most the key may do. Defaults to the least powerful role held.
+                ttl_seconds:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  maximum: 7776000
+      responses:
+        "201":
+          description: The key. bearer_token is returned only here.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, bearer_token, last4, roles, expires_at]
+                properties:
+                  id:
+                    type: string
+                  bearer_token:
+                    type: string
+                  last4:
+                    type: string
+                  label:
+                    type: string
+                  roles:
+                    type: array
+                    items:
+                      type: string
+                  expires_at:
+                    type: string
+                    format: date-time
+        "400":
+          description: Invalid body, role or lifetime.
+        "403":
+          description: Not a web or password sign-in.
+        "409":
+          description: The limit of live personal keys is reached.
+  /v1/me/api-keys/{id}:
+    delete:
+      summary: Revoke your own API key and the tokens issued from it
+      tags: [me]
+      operationId: delete-v1-me-api-keys-id
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
       responses:
         default:
           description: Default response envelope.
@@ -7322,12 +7440,18 @@ paths:
           schema:
             type: string
       responses:
-        default:
-          description: Default response envelope.
+        "200":
+          description: OK.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Ack"
+                $ref: "#/components/schemas/TenantResponse"
+        default:
+          description: Error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
     patch:
       summary: PATCH /v1/tenants/{id} — rename a tenant and/or set its control-bundle gate policy, risk review cadence, Allow self-approval or vendor initial-review window (per-tenant admin or super_admin)
       tags: [tenants]
@@ -7341,12 +7465,18 @@ paths:
           schema:
             type: string
       responses:
-        default:
-          description: Default response envelope.
+        "200":
+          description: OK.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Ack"
+                $ref: "#/components/schemas/TenantResponse"
+        default:
+          description: Error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /v1/test/issue-jwt:
     post:
       summary: Mint a test JWT (env-gated by ATLAS_TEST_MODE; absent in production)
@@ -8176,3 +8306,45 @@ components:
           type: integer
         next_cursor:
           type: string
+    TenantResponse:
+      type: object
+      required:
+        - tenant
+      additionalProperties: false
+      properties:
+        tenant:
+          $ref: "#/components/schemas/TenantSettings"
+    TenantSettings:
+      type: object
+      required:
+        - id
+        - name
+        - is_bootstrap_tenant
+        - bundle_gate_mode
+        - risk_review_cadence_days
+        - allow_self_approval
+        - vendor_initial_review_days
+        - created_at
+        - updated_at
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        is_bootstrap_tenant:
+          type: boolean
+        bundle_gate_mode:
+          type: string
+        risk_review_cadence_days:
+          type: integer
+        allow_self_approval:
+          type: boolean
+        vendor_initial_review_days:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time

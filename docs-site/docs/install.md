@@ -165,7 +165,8 @@ this, not for their own account, and only a super-admin can do it for a
 super-admin.
 
 A change or reset signs the person out everywhere else. API keys they hold
-keep working; revoke those separately if the account was compromised.
+keep working, and can still be exchanged for tokens that act as that person.
+If the account was compromised, revoke the keys too.
 
 **The only admin is locked out.** On the host, set the password directly in
 the database. Type it at the prompt, so that it stays out of your shell

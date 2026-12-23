@@ -389,6 +389,29 @@ func TestIntegrationDeviceDeny_Success(t *testing.T) {
 	}
 }
 
+// TestIntegrationDeviceDeny_Expired: denying an expired code says it
+// expired, as Approve does, and leaves the row alone (#3247).
+func TestIntegrationDeviceDeny_Expired(t *testing.T) {
+	base := time.Now().UTC().Truncate(time.Second)
+	h := newApprovalHarness(t, adminCred(), func() time.Time { return base.Add(30 * time.Minute) })
+	userCode, _ := h.insertCode(t, base.Add(5*time.Minute))
+
+	resp, body := h.postDeny(t, userCode)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s; want 400", resp.StatusCode, body)
+	}
+	if got := decodeOAuthErr(t, body); got != "expired_token" {
+		t.Errorf("error = %q, want expired_token", got)
+	}
+	row, err := h.devCodes.LookupByUserCode(context.Background(), userCode)
+	if err != nil {
+		t.Fatalf("LookupByUserCode: %v", err)
+	}
+	if row.ConsumedAt != nil {
+		t.Error("consumed_at set on an expired code")
+	}
+}
+
 // TestIntegrationDeviceDeny_NotFound covers ServeDeny's
 // ErrDeviceCodeNotFound arm: denying a user_code with no row → 404 +
 // invalid_request. Drives DeviceCodeStore.Deny's RowsAffected == 0 branch.

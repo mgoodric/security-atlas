@@ -214,6 +214,21 @@ me_self_writes := {
     ["DELETE", "/v1/me/sessions"],
     # #3226: the handler requires the current password.
     ["POST", "/v1/me/password"],
+    # #3223: issue your own API key. The handler takes the owner from the
+    # session and caps the key at roles that user holds.
+    ["POST", "/v1/me/api-keys"],
+}
+
+# DELETE /v1/me/api-keys/{id}
+me_self_id_write if {
+    input.request.method == "DELETE"
+    parts := split(input.request.path, "/")
+    count(parts) == 5
+    parts[0] == ""
+    parts[1] == "v1"
+    parts[2] == "me"
+    parts[3] == "api-keys"
+    parts[4] != ""
 }
 
 # DELETE /v1/me/sessions/{id}

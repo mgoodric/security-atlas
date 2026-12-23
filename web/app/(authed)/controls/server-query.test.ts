@@ -9,7 +9,7 @@ import { describe, expect, test } from "vitest";
 
 import { enumOptions } from "@/lib/labels/enum-labels";
 
-import { ALL, DEFAULT_FILTERS, setFilter } from "./filters";
+import { ALL, ANCHOR_FIT_OPTIONS, DEFAULT_FILTERS, setFilter } from "./filters";
 import {
   ariaSort,
   clampedPage,
@@ -121,6 +121,7 @@ describe("normalizeFilterValue", () => {
     // #2359: the filter once offered "expired"; an old link shows all.
     ["freshness", "expired", ALL],
     ["anchor_fit", "partial", "partial"],
+    ["anchor_fit", "not_mapped_yet", "not_mapped_yet"],
     ["anchor_fit", "loose", ALL],
     ["scope", CELL, CELL],
     ["scope", "cell-1", ALL],
@@ -180,4 +181,10 @@ describe("paging", () => {
     expect(clampedPage(2, 50, 0)).toBe(1);
     expect(clampedPage(1, 50, 0)).toBeNull();
   });
+});
+
+test("every offered anchor fit survives normalization (#3214)", () => {
+  for (const { value } of ANCHOR_FIT_OPTIONS) {
+    expect(normalizeFilterValue("anchor_fit", value)).toBe(value);
+  }
 });

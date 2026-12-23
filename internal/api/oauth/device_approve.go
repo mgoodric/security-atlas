@@ -243,6 +243,11 @@ func (e *DeviceApprovalEndpoint) ServeDeny(w http.ResponseWriter, r *http.Reques
 				"device code not found")
 			return
 		}
+		if errors.Is(err, ErrDeviceCodeExpired) {
+			writeOAuthError(w, http.StatusBadRequest, "expired_token",
+				"the device code has expired")
+			return
+		}
 		writeOAuthError(w, http.StatusInternalServerError, "server_error",
 			"failed to deny device code")
 		return

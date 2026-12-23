@@ -42,10 +42,15 @@
 -- caller; every other caller keeps the slice-012 OR resolution.
 -- #2817: plus the tenant's unbound records of a kind in unbound_kinds that
 -- the control's evidence_queries declare (internal/evidence/unbound).
-SELECT id, tenant_id, control_id, control_ref, scope_id,
+SELECT evidence_records.id, evidence_records.tenant_id, control_id, control_ref, scope_id,
        observed_at, evidence_kind, provenance, hash, result,
-       source_attribution
+       source_attribution,
+       -- #3227: the control the rows are evidence of, however each is bound.
+       named.id AS named_control_id, named.title AS named_title,
+       named.scf_id AS named_scf_id, named.bundle_id AS named_bundle_id
 FROM evidence_records
+LEFT JOIN controls named
+       ON named.tenant_id = evidence_records.tenant_id AND named.id = $2
 WHERE evidence_records.tenant_id = $1
   AND (control_id = $2 OR (NOT sqlc.arg(id_only)::boolean AND control_ref = $3
                             AND (evidence_kind IS NULL OR evidence_kind <> ALL(sqlc.arg(routed_kinds)::text[])))
@@ -61,7 +66,7 @@ WHERE evidence_records.tenant_id = $1
         observed_at < sqlc.arg(cursor_ts)
         OR (observed_at = sqlc.arg(cursor_ts) AND evidence_records.id < sqlc.arg(cursor_id))
       )
-ORDER BY observed_at DESC, id DESC
+ORDER BY observed_at DESC, evidence_records.id DESC
 LIMIT sqlc.arg(row_limit);
 
 -- name: CountEvidenceForControlWindow :one
@@ -118,8 +123,22 @@ WHERE evidence_records.tenant_id = $1
 -- query — the handler passes the resolved cutoff timestamps verbatim.
 SELECT er.id, er.tenant_id, er.control_id, er.control_ref, er.scope_id,
        er.observed_at, er.evidence_kind, er.provenance, er.hash, er.result,
-       er.source_attribution
+       er.source_attribution,
+       -- #3227: the control a row is evidence of. A superseded version
+       -- still names its rows: the ledger is append-only.
+       named.id AS named_control_id, named.title AS named_title,
+       named.scf_id AS named_scf_id, named.bundle_id AS named_bundle_id
 FROM evidence_records er
+-- A record with no control_id counts for a control only when control_ref is
+-- that control's id and the kind is not routed (ListEvidenceForControlAsOf).
+-- A bundle id or SCF code in control_ref binds nothing, so names nothing.
+LEFT JOIN controls named
+       ON named.tenant_id = er.tenant_id
+      AND named.id = COALESCE(er.control_id, CASE
+            WHEN (er.evidence_kind IS NULL OR er.evidence_kind <> ALL(sqlc.arg(routed_kinds)::text[]))
+                 AND er.control_ref ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+            THEN er.control_ref::uuid
+          END)
 WHERE er.tenant_id = $1
   AND er.observed_at >= $2
   AND er.observed_at <= $3

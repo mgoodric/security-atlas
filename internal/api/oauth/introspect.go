@@ -243,6 +243,9 @@ func writeActive(w http.ResponseWriter, c jwt.AtlasClaims) {
 		"atlas:roles":             c.Roles,
 		"atlas:super_admin":       c.SuperAdmin,
 	}
+	if c.APIKey != nil {
+		body["atlas:api_key"] = c.APIKey
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)

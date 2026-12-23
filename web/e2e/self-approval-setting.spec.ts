@@ -10,6 +10,10 @@
 //      lost is read again.
 //   5. A grc_engineer sees no switch, and the platform refuses their write.
 //
+// #3243 adds: a risk acceptance refusal names the setting too; a return to
+// Settings shows no cached value; a read in flight cannot undo a save; and a
+// super admin with no role in the tenant uses both settings.
+//
 // The tenant, its two members, the control and the framework version are
 // the spec's own (fixtures/e2e/self-approval-setting.sql), reset each run.
 //
@@ -25,6 +29,8 @@ import { seedFromFixture } from "./seed";
 const TENANT = "00000000-0000-0000-0000-000000003210";
 const ADMIN = "44444444-4444-4444-4444-444444443210";
 const ENGINEER = "44444444-4444-4444-4444-444444443211";
+// A member of the tenant with no user_roles row (#3243).
+const SUPER = "44444444-4444-4444-4444-444444443212";
 const CONTROL = "00000000-0000-0000-0000-3210c000c001";
 const FV = "e2e32100-0000-0000-0000-0000000f0002";
 const RUN = Date.now().toString(36);
@@ -34,7 +40,11 @@ function atlasBaseURL(): string {
   return process.env.ATLAS_HTTP_URL ?? "http://localhost:8080";
 }
 
-async function mintJWT(user: string, role: string): Promise<string> {
+async function mintJWT(
+  user: string,
+  roles: string[],
+  superAdmin = false,
+): Promise<string> {
   const url = `${atlasBaseURL()}/v1/test/issue-jwt`;
   const res = await fetch(url, {
     method: "POST",
@@ -42,8 +52,8 @@ async function mintJWT(user: string, role: string): Promise<string> {
     body: JSON.stringify({
       tenant_id: TENANT,
       user_id: `user:${user}`,
-      roles: [role],
-      super_admin: false,
+      roles,
+      super_admin: superAdmin,
     }),
   });
   if (!res.ok) {
@@ -95,6 +105,36 @@ async function signInAs(page: Page, bearer: string): Promise<void> {
   ]);
 }
 
+// In-app navigation: a full load would drop the query cache.
+async function follow(page: Page, link: string): Promise<void> {
+  await page
+    .getByTestId("sidebar-desktop")
+    .getByRole("link", { name: link, exact: true })
+    .click();
+}
+
+/**
+ * Holds the next GET of the tenant. `arrived` resolves once the platform has
+ * answered it; `release` hands that (by then old) answer to the page.
+ */
+async function holdNextRead(page: Page) {
+  let release = () => {};
+  let arrive = () => {};
+  const released = new Promise<void>((r) => (release = r));
+  const arrived = new Promise<void>((r) => (arrive = r));
+  let held = false;
+  await page.route(`**/api/tenants/${TENANT}`, async (route) => {
+    if (held || route.request().method() !== "GET") return route.fallback();
+    held = true;
+    const response = await route.fetch();
+    arrive();
+    await released;
+    // The page may have cancelled the request by now.
+    await route.fulfill({ response }).catch(() => {});
+  });
+  return { arrived, release };
+}
+
 async function expectRefusal(page: Page): Promise<void> {
   const notice = page.getByTestId("self-approval-refusal");
   await expect(notice).toContainText("A second person needs to approve this");
@@ -112,11 +152,12 @@ test.describe("#3210 — the Allow self-approval switch", () => {
   let engineer = "";
   let exceptionID = "";
   let policyID = "";
+  let riskID = "";
 
   test.beforeAll(async () => {
     seedFromFixture("self-approval-setting");
-    admin = await mintJWT(ADMIN, "admin");
-    engineer = await mintJWT(ENGINEER, "grc_engineer");
+    admin = await mintJWT(ADMIN, ["admin"]);
+    engineer = await mintJWT(ENGINEER, ["grc_engineer"]);
 
     const scope = (
       await platform(admin, "POST", "/v1/framework-scopes", {
@@ -147,6 +188,22 @@ test.describe("#3210 — the Allow self-approval switch", () => {
     ).policy as { id: string };
     policyID = policy.id;
     await platform(admin, "PATCH", `/v1/policies/${policyID}/submit`);
+
+    const risk = (
+      await platform(admin, "POST", "/v1/risks", {
+        title: `Self-approval risk ${RUN}`,
+        category: "operational",
+        methodology: "nist_800_30",
+        inherent_score: { likelihood: 2, impact: 3 },
+      })
+    ).risk as { id: string };
+    riskID = risk.id;
+    await platform(admin, "PATCH", `/v1/risks/${riskID}/acceptance/propose`, {
+      justification: "#3243 e2e",
+      proposed_until: new Date(Date.now() + 90 * 86_400_000)
+        .toISOString()
+        .slice(0, 10),
+    });
   });
 
   test("with the setting off, each approval names it and links to it", async ({
@@ -168,6 +225,12 @@ test.describe("#3210 — the Allow self-approval switch", () => {
       .getByTestId("policy-action-confirm")
       .getByRole("button", { name: "Approve", exact: true })
       .click();
+    await expectRefusal(page);
+
+    await page.goto(`/risks/${riskID}/acceptance/approve`);
+    // The date is prefilled once the risk loads; submitting first sends nothing.
+    await expect(page.getByTestId("risk-acceptance-until")).not.toHaveValue("");
+    await page.getByTestId("risk-acceptance-submit").click();
     await expectRefusal(page);
 
     await page.goto(`/framework-scopes/${FV}`);
@@ -252,6 +315,128 @@ test.describe("#3210 — the Allow self-approval switch", () => {
       section.getByTestId("settings-tenant-self-approval-error"),
     ).toBeVisible();
     await expect(box).toBeChecked();
+    // Only a second read can leave nothing to save: the tick alone would not.
+    await expect(
+      section.getByTestId("settings-tenant-self-approval-save"),
+    ).toBeDisabled();
+  });
+
+  test("returning to Settings shows no cached value while it is read again", async ({
+    page,
+  }) => {
+    await platform(admin, "PATCH", `/v1/tenants/${TENANT}`, {
+      allow_self_approval: false,
+      bundle_gate_mode: "strict",
+    });
+    await signInAs(page, admin);
+    await page.goto("/settings");
+    const approvals = page.getByTestId("settings-tenant-self-approval");
+    const gate = page.getByTestId("settings-tenant-gate-policy");
+    await expect(approvals.getByRole("checkbox")).not.toBeChecked();
+    await expect(gate.getByRole("combobox")).toHaveValue("strict");
+
+    await follow(page, "Dashboard");
+    await expect(page).toHaveURL(/\/dashboard/);
+    // Someone else changes both while this page is away.
+    await platform(admin, "PATCH", `/v1/tenants/${TENANT}`, {
+      allow_self_approval: true,
+      bundle_gate_mode: "advisory",
+    });
+    let release = () => {};
+    const released = new Promise<void>((r) => (release = r));
+    await page.route(`**/api/tenants/${TENANT}`, async (route) => {
+      await released;
+      await route.fallback();
+    });
+    await follow(page, "Settings");
+
+    await expect(
+      approvals.getByTestId("settings-tenant-self-approval-loading"),
+    ).toBeVisible();
+    await expect(
+      gate.getByTestId("settings-tenant-gate-policy-loading"),
+    ).toBeVisible();
+    await expect(approvals.getByRole("checkbox")).toHaveCount(0);
+    await expect(gate.getByRole("combobox")).toHaveCount(0);
+
+    release();
+    await expect(approvals.getByRole("checkbox")).toBeChecked();
+    await expect(gate.getByRole("combobox")).toHaveValue("advisory");
+  });
+
+  test("a read that started before a save finished cannot undo it", async ({
+    page,
+  }) => {
+    await platform(admin, "PATCH", `/v1/tenants/${TENANT}`, {
+      allow_self_approval: false,
+    });
+    await signInAs(page, admin);
+    let send = () => {};
+    const sent = new Promise<void>((r) => (send = r));
+    await page.route(`**/api/tenants/${TENANT}`, async (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      await sent;
+      await route.fallback();
+    });
+    await page.goto("/settings");
+    const section = page.getByTestId("settings-tenant-self-approval");
+    const box = section.getByRole("checkbox", { name: "Allow self-approval" });
+    await box.click();
+    await section.getByTestId("settings-tenant-self-approval-save").click();
+
+    // Leave and return while the save is pending: the new read sees "off".
+    await follow(page, "Dashboard");
+    await expect(page).toHaveURL(/\/dashboard/);
+    const read = await holdNextRead(page);
+    await follow(page, "Settings");
+    await read.arrived;
+
+    const saved = page.waitForResponse(
+      (r) => r.request().method() === "PATCH" && r.url().includes(TENANT),
+    );
+    send();
+    await saved;
+    await expect(box).toBeChecked();
+    read.release();
+    // Give the old answer time to land, if anything would take it.
+    await page.waitForTimeout(1_000);
+    await expect(box).toBeChecked();
+  });
+
+  test("a super admin with no role in the tenant uses both settings", async ({
+    page,
+  }) => {
+    await platform(admin, "PATCH", `/v1/tenants/${TENANT}`, {
+      allow_self_approval: false,
+      bundle_gate_mode: "strict",
+    });
+    const superAdmin = await mintJWT(SUPER, [], true);
+    const me = await platform(superAdmin, "GET", "/v1/me");
+    expect(me.roles).toEqual([]);
+    expect(me.is_admin).toBe(true);
+
+    await signInAs(page, superAdmin);
+    await page.goto("/settings");
+    const approvals = page.getByTestId("settings-tenant-self-approval");
+    const box = approvals.getByRole("checkbox", {
+      name: "Allow self-approval",
+    });
+    await box.click();
+    await approvals.getByTestId("settings-tenant-self-approval-save").click();
+    await expect(
+      approvals.getByTestId("settings-tenant-self-approval-saved"),
+    ).toHaveText("Self-approval is on.");
+
+    const gate = page.getByTestId("settings-tenant-gate-policy");
+    await gate.getByRole("combobox").selectOption("advisory");
+    await gate.getByTestId("settings-tenant-gate-policy-save").click();
+    await expect(
+      gate.getByTestId("settings-tenant-gate-policy-saved"),
+    ).toContainText("advisory");
+
+    await page.reload();
+    await expect(box).toBeChecked();
+    await expect(gate.getByRole("combobox")).toHaveValue("advisory");
   });
 
   test("a grc_engineer has no switch and the platform refuses the write", async ({

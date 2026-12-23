@@ -3,7 +3,8 @@
 // Two grant types are supported:
 //
 //  1. RFC 6749 §4.4 — `client_credentials` for machine clients.
-//  2. RFC 8693 — token-exchange for tenant switching.
+//  2. RFC 8693 — token-exchange for tenant switching, and for trading a
+//     personal API key for an access token (token_apikey.go, #3223).
 //
 // The handler is dispatched from `oauth.Handler.Mount` only when the
 // caller has wired a TokenEndpoint via AttachTokenEndpoint. Unit
@@ -112,6 +113,10 @@ type TokenEndpoint struct {
 	// revoked refuses a revoked or cut-off subject_token on exchange
 	// (#3226). cmd/atlas always attaches it.
 	revoked *revocation.Store
+	// apiKeys, keyLimiter and clientIP serve the API key exchange (#3223).
+	apiKeys    APIKeyExchanger
+	keyLimiter *perMinuteLimiter
+	clientIP   func(*http.Request) string
 }
 
 // AttachRevocationStore makes the token-exchange grant refuse a subject_token
@@ -149,6 +154,10 @@ type TokenEndpointConfig struct {
 	// Now is the clock; nil falls back to time.Now. Tests inject a
 	// pinned clock so token timestamps are deterministic.
 	Now func() time.Time
+
+	// ClientIP resolves the source IP the API key exchange limits by. Nil
+	// is the direct TCP peer; production wires auth.ClientIP.
+	ClientIP func(*http.Request) string
 }
 
 // NewTokenEndpoint constructs a TokenEndpoint. The signer + clients
@@ -177,6 +186,10 @@ func NewTokenEndpoint(signer *tokensign.Signer, clients *oauthclient.Store, cfg 
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	clientIP := cfg.ClientIP
+	if clientIP == nil {
+		clientIP = peerAddr
+	}
 	return &TokenEndpoint{
 		signer:    signer,
 		clients:   clients,
@@ -184,6 +197,9 @@ func NewTokenEndpoint(signer *tokensign.Signer, clients *oauthclient.Store, cfg 
 		auditPool: cfg.AuditPool,
 		limiter:   newPerMinuteLimiter(rate, nowFn),
 		now:       nowFn,
+
+		keyLimiter: newPerMinuteLimiter(APIKeyExchangeRatePerMin, nowFn),
+		clientIP:   clientIP,
 	}
 }
 
@@ -320,6 +336,10 @@ func (t *TokenEndpoint) handleTokenExchange(w http.ResponseWriter, r *http.Reque
 	subjectToken := strings.TrimSpace(r.FormValue("subject_token"))
 	subjectTokenType := r.FormValue("subject_token_type")
 	targetTenantRaw := r.FormValue("atlas:target_tenant_id")
+	if subjectTokenType == SubjectTokenTypeAPIKey {
+		t.handleAPIKeyExchange(w, r)
+		return
+	}
 	if subjectToken == "" {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "subject_token is required")
 		return
@@ -364,6 +384,14 @@ func (t *TokenEndpoint) handleTokenExchange(w http.ResponseWriter, r *http.Reque
 		// the input under scrutiny here.
 		writeOAuthError(w, http.StatusUnauthorized, "invalid_token",
 			"subject_token claim validation failed")
+		return
+	}
+
+	// #3223: a token exchanged from a key cannot be exchanged again, which
+	// would drop the key marker and cap and restart the one-hour clock.
+	if claims.APIKey != nil {
+		writeOAuthError(w, http.StatusUnauthorized, "invalid_token",
+			"a token exchanged from an API key cannot be exchanged again")
 		return
 	}
 
@@ -520,13 +548,19 @@ func writeOAuthError(w http.ResponseWriter, status int, code, description string
 
 // writeTokenResponse renders the RFC 6749 §5.1 standard response.
 func writeTokenResponse(w http.ResponseWriter, accessToken string) {
+	writeTokenResponseFor(w, accessToken, accessTokenSeconds)
+}
+
+// writeTokenResponseFor is writeTokenResponse for a token whose lifetime is
+// shorter than AccessTokenLifetime.
+func writeTokenResponseFor(w http.ResponseWriter, accessToken string, expiresIn int) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"access_token": accessToken,
 		"token_type":   "Bearer",
-		"expires_in":   accessTokenSeconds,
+		"expires_in":   expiresIn,
 		"scope":        "",
 	})
 }

@@ -11,7 +11,7 @@ what's covered, what's missing, and what will expire or is still open. **Read-on
 ## Prerequisite
 
 The [atlas-mcp server](../../docs-site/docs/mcp.md) must be connected. This skill
-uses `list_audit_periods`, `list_controls`, `list_evidence`, `list_exceptions`, and
+uses `list_audit_periods`, `list_controls`, `get_control`, `list_exceptions`, and
 `list_action_plans`. If any is unavailable, note it and report on what you can.
 
 ## Steps
@@ -19,9 +19,13 @@ uses `list_audit_periods`, `list_controls`, `list_evidence`, `list_exceptions`, 
 1. Call `list_audit_periods`. Identify the relevant period — the operator's named
    one, else the open (not-yet-frozen) period, else the nearest upcoming. Note
    whether it is **frozen** (a frozen period samples from a fixed snapshot).
-2. Call `list_controls` for the in-scope controls.
-3. Call `list_evidence` and correlate to find controls with **missing or stale**
-   evidence (same logic as the freshness sweep). These are the direct audit gaps.
+2. Call `list_controls` for the in-scope controls. When `capped` is true, page
+   with `offset` until it is not. A control with `state: null` has never been
+   evaluated: it matches none of the filters in step 3, so count it here.
+3. Call `list_controls` with `state: "fail"`, `freshness: "stale"` and
+   `freshness: "no_evidence"`. These are the direct audit gaps. Use `get_control`
+   to say why the worst of them are in that state. Page these lists the same way
+   while `capped` is true.
 4. Call `list_exceptions`. Flag any exception that **expires during or before the
    audit period** — an exception lapsing mid-audit is a finding waiting to happen.
 5. Call `list_action_plans`. Flag any remediation still **open** (not closed) whose
@@ -37,6 +41,7 @@ Audit readiness — <period name> (<frozen? / open>), <tenant>, <date>
 
 Coverage: <X of Y in-scope controls have current evidence>
 Evidence gaps: <count> (list the worst)
+Never evaluated: <count> (list them)
 Exceptions expiring in-window: <count> (list them)
 Open remediation touching scope: <count> (list them)
 
@@ -51,4 +56,5 @@ Readiness: <GREEN / YELLOW / RED> — <one sentence why>
   gaps is worse than no snapshot. Under-claiming readiness is safer than over-claiming.
 - If the in-scope set for the period isn't clear from the data, say so rather than
   guessing which controls the auditor will sample.
+- Never give GREEN while any in-scope control is unevaluated.
 - Report only what the tools return.

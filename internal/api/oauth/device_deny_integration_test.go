@@ -152,6 +152,41 @@ func TestIntegrationDeviceDeny_ExpiredToken(t *testing.T) {
 	}
 }
 
+// TestIntegrationDeviceFlow_ExpiredUnapprovedCode redeems a code nobody
+// approved in time: expired_token, not authorization_pending (#3247).
+func TestIntegrationDeviceFlow_ExpiredUnapprovedCode(t *testing.T) {
+	base := time.Now().UTC().Truncate(time.Second)
+	h := newDeviceDenyHarness(t, func() time.Time { return base.Add(10 * time.Minute) })
+
+	deviceCode := "expired-" + uuid.New().String()
+	if err := h.devCodes.Insert(context.Background(), oauth.DeviceCodeRow{
+		DeviceCode: deviceCode,
+		UserCode:   "EXP-" + uuid.New().String()[:8],
+		ClientID:   h.clientID,
+		ExpiresAt:  base,
+		CreatedAt:  base.Add(-15 * time.Minute),
+	}); err != nil {
+		t.Fatalf("Insert device code: %v", err)
+	}
+
+	form := url.Values{}
+	form.Set("grant_type", oauth.GrantTypeDeviceCode)
+	form.Set("client_id", h.clientID)
+	form.Set("device_code", deviceCode)
+	resp, body := postForm(t, h.srv.URL, form)
+
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s; want 400", resp.StatusCode, body)
+	}
+	var oe oauthErr
+	if err := json.Unmarshal(body, &oe); err != nil {
+		t.Fatalf("decode: %v (body %s)", err, body)
+	}
+	if oe.Error != "expired_token" {
+		t.Errorf("error = %q, want expired_token", oe.Error)
+	}
+}
+
 // TestIntegrationDeviceDeny_ClientMismatch covers the RFC 6749 §5.2
 // `invalid_grant` spoofing guard in the device-code grant: an approved,
 // unexpired device code redeemed with a client_id DIFFERENT from the one

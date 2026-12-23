@@ -250,6 +250,16 @@ func Middleware(signer *tokensign.Signer, revoked *revocation.Store, opts Option
 				IssuedAt:   time.Unix(claims.IssuedAt, 0),
 				LastUsedAt: nowTime(opts.Now),
 			}
+			// #3223: a token exchanged from a personal API key is that key,
+			// not a sign-in. The key's id and owner give it the shape of a
+			// user-bound key, so internal/authz takes its roles from the
+			// owner's live user_roles, capped by the key's label.
+			if k := claims.APIKey; k != nil {
+				cred.ID = k.ID
+				cred.UserID = SubjectUserID(claims.Subject)
+				cred.OwnerRoles = k.Roles
+				cred.IsAdmin, cred.IsApprover = false, false
+			}
 			ctx = authctx.WithCredential(ctx, cred)
 
 			next.ServeHTTP(w, r.WithContext(ctx))

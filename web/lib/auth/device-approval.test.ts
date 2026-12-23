@@ -14,7 +14,11 @@ vi.mock("next/server", () => ({
 }));
 
 import { forwardDeviceDecision, isSameOrigin } from "./device-approval";
-import { deviceSignInURL, isDecisionRecorded } from "./device-decision";
+import {
+  decisionErrorMessage,
+  deviceSignInURL,
+  isDecisionRecorded,
+} from "./device-decision";
 
 const HOST = "atlas.example.test:3000";
 
@@ -112,5 +116,19 @@ describe("page helpers", () => {
     expect(isDecisionRecorded("deny", { status: "denied" })).toBe(true);
     expect(isDecisionRecorded("approve", { status: "denied" })).toBe(false);
     expect(isDecisionRecorded("approve", null)).toBe(false);
+  });
+});
+
+describe("decisionErrorMessage", () => {
+  test.each<[number, unknown, string]>([
+    [400, { error: "expired_token" }, "This code has expired."],
+    [400, { error: "invalid_grant" }, "already been used or denied"],
+    [404, { error: "invalid_request" }, "not found or has already been used"],
+    [500, { error: "server_error" }, "failed (HTTP 500)"],
+    [502, null, "failed (HTTP 502)"],
+  ])("%i %o", (status, body, want) => {
+    const message = decisionErrorMessage(status, body);
+    expect(message).toContain(want);
+    expect(message).not.toMatch(/[{}_]/);
   });
 });

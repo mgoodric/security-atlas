@@ -255,10 +255,15 @@ func (q *Queries) ListControlEvaluationHistoryPaged(ctx context.Context, arg Lis
 
 const listEvidenceForControlPaged = `-- name: ListEvidenceForControlPaged :many
 
-SELECT id, tenant_id, control_id, control_ref, scope_id,
+SELECT evidence_records.id, evidence_records.tenant_id, control_id, control_ref, scope_id,
        observed_at, evidence_kind, provenance, hash, result,
-       source_attribution
+       source_attribution,
+       -- #3227: the control the rows are evidence of, however each is bound.
+       named.id AS named_control_id, named.title AS named_title,
+       named.scf_id AS named_scf_id, named.bundle_id AS named_bundle_id
 FROM evidence_records
+LEFT JOIN controls named
+       ON named.tenant_id = evidence_records.tenant_id AND named.id = $2
 WHERE evidence_records.tenant_id = $1
   AND (control_id = $2 OR (NOT $6::boolean AND control_ref = $3
                             AND (evidence_kind IS NULL OR evidence_kind <> ALL($7::text[])))
@@ -274,13 +279,13 @@ WHERE evidence_records.tenant_id = $1
         observed_at < $9
         OR (observed_at = $9 AND evidence_records.id < $10)
       )
-ORDER BY observed_at DESC, id DESC
+ORDER BY observed_at DESC, evidence_records.id DESC
 LIMIT $11
 `
 
 type ListEvidenceForControlPagedParams struct {
 	TenantID     pgtype.UUID        `json:"tenant_id"`
-	ControlID    pgtype.UUID        `json:"control_id"`
+	ID           pgtype.UUID        `json:"id"`
 	ControlRef   string             `json:"control_ref"`
 	ObservedAt   pgtype.Timestamptz `json:"observed_at"`
 	ObservedAt_2 pgtype.Timestamptz `json:"observed_at_2"`
@@ -304,6 +309,10 @@ type ListEvidenceForControlPagedRow struct {
 	Hash              string             `json:"hash"`
 	Result            EvidenceResult     `json:"result"`
 	SourceAttribution []byte             `json:"source_attribution"`
+	NamedControlID    pgtype.UUID        `json:"named_control_id"`
+	NamedTitle        *string            `json:"named_title"`
+	NamedScfID        *string            `json:"named_scf_id"`
+	NamedBundleID     *string            `json:"named_bundle_id"`
 }
 
 // Slice 064 — control-detail backend read endpoints.
@@ -353,7 +362,7 @@ type ListEvidenceForControlPagedRow struct {
 func (q *Queries) ListEvidenceForControlPaged(ctx context.Context, arg ListEvidenceForControlPagedParams) ([]ListEvidenceForControlPagedRow, error) {
 	rows, err := q.db.Query(ctx, listEvidenceForControlPaged,
 		arg.TenantID,
-		arg.ControlID,
+		arg.ID,
 		arg.ControlRef,
 		arg.ObservedAt,
 		arg.ObservedAt_2,
@@ -383,6 +392,10 @@ func (q *Queries) ListEvidenceForControlPaged(ctx context.Context, arg ListEvide
 			&i.Hash,
 			&i.Result,
 			&i.SourceAttribution,
+			&i.NamedControlID,
+			&i.NamedTitle,
+			&i.NamedScfID,
+			&i.NamedBundleID,
 		); err != nil {
 			return nil, err
 		}
@@ -397,20 +410,31 @@ func (q *Queries) ListEvidenceForControlPaged(ctx context.Context, arg ListEvide
 const listEvidencePaged = `-- name: ListEvidencePaged :many
 SELECT er.id, er.tenant_id, er.control_id, er.control_ref, er.scope_id,
        er.observed_at, er.evidence_kind, er.provenance, er.hash, er.result,
-       er.source_attribution
+       er.source_attribution,
+       -- #3227: the control a row is evidence of. A superseded version
+       -- still names its rows: the ledger is append-only.
+       named.id AS named_control_id, named.title AS named_title,
+       named.scf_id AS named_scf_id, named.bundle_id AS named_bundle_id
 FROM evidence_records er
+LEFT JOIN controls named
+       ON named.tenant_id = er.tenant_id
+      AND named.id = COALESCE(er.control_id, CASE
+            WHEN (er.evidence_kind IS NULL OR er.evidence_kind <> ALL($4::text[]))
+                 AND er.control_ref ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+            THEN er.control_ref::uuid
+          END)
 WHERE er.tenant_id = $1
   AND er.observed_at >= $2
   AND er.observed_at <= $3
-  AND ($4::text IS NULL
-       OR er.evidence_kind = $4::text)
   AND ($5::text IS NULL
-       OR er.result::text = $5::text)
+       OR er.evidence_kind = $5::text)
   AND ($6::text IS NULL
-       OR er.source_attribution->>'actor_type' = $6::text)
+       OR er.result::text = $6::text)
   AND ($7::text IS NULL
-       OR er.source_attribution->>'actor_id' = $7::text)
-  AND ($8::uuid IS NULL
+       OR er.source_attribution->>'actor_type' = $7::text)
+  AND ($8::text IS NULL
+       OR er.source_attribution->>'actor_id' = $8::text)
+  AND ($9::uuid IS NULL
        OR er.scope_canonical @> (
             SELECT COALESCE(
                      (SELECT jsonb_agg(jsonb_build_object(
@@ -419,21 +443,22 @@ WHERE er.tenant_id = $1
                       FROM jsonb_each(sc.dimensions) AS d),
                      '[]'::jsonb)
             FROM scope_cells sc
-            WHERE sc.id = $8::uuid
+            WHERE sc.id = $9::uuid
               AND sc.tenant_id = $1
           ))
   AND (
-        er.observed_at < $9
-        OR (er.observed_at = $9 AND er.id < $10)
+        er.observed_at < $10
+        OR (er.observed_at = $10 AND er.id < $11)
       )
 ORDER BY er.observed_at DESC, er.id DESC
-LIMIT $11
+LIMIT $12
 `
 
 type ListEvidencePagedParams struct {
 	TenantID        pgtype.UUID        `json:"tenant_id"`
 	ObservedAt      pgtype.Timestamptz `json:"observed_at"`
 	ObservedAt_2    pgtype.Timestamptz `json:"observed_at_2"`
+	RoutedKinds     []string           `json:"routed_kinds"`
 	Kind            *string            `json:"kind"`
 	ResultFilter    *string            `json:"result_filter"`
 	SourceActorType *string            `json:"source_actor_type"`
@@ -456,6 +481,10 @@ type ListEvidencePagedRow struct {
 	Hash              string             `json:"hash"`
 	Result            EvidenceResult     `json:"result"`
 	SourceAttribution []byte             `json:"source_attribution"`
+	NamedControlID    pgtype.UUID        `json:"named_control_id"`
+	NamedTitle        *string            `json:"named_title"`
+	NamedScfID        *string            `json:"named_scf_id"`
+	NamedBundleID     *string            `json:"named_bundle_id"`
 }
 
 // Slice 106: tenant-wide evidence ledger window with optional filters. Used
@@ -492,11 +521,15 @@ type ListEvidencePagedRow struct {
 // decomposed (observed_at, id) predicate, same +1 probe-row idiom.
 // Window default (last 30 days) is still applied by the handler, not the
 // query — the handler passes the resolved cutoff timestamps verbatim.
+// A record with no control_id counts for a control only when control_ref is
+// that control's id and the kind is not routed (ListEvidenceForControlAsOf).
+// A bundle id or SCF code in control_ref binds nothing, so names nothing.
 func (q *Queries) ListEvidencePaged(ctx context.Context, arg ListEvidencePagedParams) ([]ListEvidencePagedRow, error) {
 	rows, err := q.db.Query(ctx, listEvidencePaged,
 		arg.TenantID,
 		arg.ObservedAt,
 		arg.ObservedAt_2,
+		arg.RoutedKinds,
 		arg.Kind,
 		arg.ResultFilter,
 		arg.SourceActorType,
@@ -525,6 +558,10 @@ func (q *Queries) ListEvidencePaged(ctx context.Context, arg ListEvidencePagedPa
 			&i.Hash,
 			&i.Result,
 			&i.SourceAttribution,
+			&i.NamedControlID,
+			&i.NamedTitle,
+			&i.NamedScfID,
+			&i.NamedBundleID,
 		); err != nil {
 			return nil, err
 		}

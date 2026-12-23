@@ -7,7 +7,12 @@ import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 
-import { expect, test } from "@playwright/test";
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from "@playwright/test";
 
 import { DEMO_TENANT_ID } from "./seed";
 
@@ -81,15 +86,31 @@ test.describe("device-code approval page", () => {
     );
   });
 
-  test("sign in, return with the code, approve", async ({ page, request }) => {
+  async function startDeviceFlow(request: APIRequestContext) {
     const started = await request.post(
       `${atlasURL}/oauth/device_authorization`,
       { form: { client_id: clientID } },
     );
     expect(started.status()).toBe(200);
-    const { device_code, user_code } = await started.json();
+    return (await started.json()) as {
+      device_code: string;
+      user_code: string;
+    };
+  }
 
-    await page.goto(`/oauth/device?user_code=${user_code}`);
+  function redeem(request: APIRequestContext, device_code: string) {
+    return request.post(`${atlasURL}/oauth/token`, {
+      form: {
+        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+        client_id: clientID,
+        device_code,
+      },
+    });
+  }
+
+  // Opens the CLI's link signed out, signs in and lands back on it.
+  async function openSignedIn(page: Page, userCode: string) {
+    await page.goto(`/oauth/device?user_code=${userCode}`);
     await expect(page).toHaveURL(/\/login\?from=/);
 
     // Several tenants in the shared e2e database show a Tenant ID field.
@@ -100,19 +121,62 @@ test.describe("device-code approval page", () => {
     await page.getByRole("button", { name: "Sign in" }).first().click();
 
     await expect(page).toHaveURL(
-      new RegExp(`/oauth/device\\?user_code=${user_code}$`),
+      new RegExp(`/oauth/device\\?user_code=${userCode}$`),
     );
-    await expect(page.getByLabel("Device code")).toHaveValue(user_code);
+    await expect(page.getByLabel("Device code")).toHaveValue(userCode);
+  }
+
+  test("sign in, return with the code, approve", async ({ page, request }) => {
+    const { device_code, user_code } = await startDeviceFlow(request);
+
+    await openSignedIn(page, user_code);
+    await expect(
+      page.getByText("If you did not start this sign-in"),
+    ).toBeVisible();
     await page.getByRole("button", { name: "Approve" }).click();
     await expect(page.getByText("Device approved.")).toBeVisible();
 
-    const redeemed = await request.post(`${atlasURL}/oauth/token`, {
-      form: {
-        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-        client_id: clientID,
-        device_code,
-      },
-    });
-    expect(redeemed.status()).toBe(200);
+    expect((await redeem(request, device_code)).status()).toBe(200);
+
+    // The code is spent: a second approval is refused in plain words.
+    await page.reload();
+    await page.getByRole("button", { name: "Approve" }).click();
+    await expect(
+      page.getByText("This code has already been used or denied."),
+    ).toBeVisible();
+    await expect(page.getByText("invalid_grant")).toHaveCount(0);
+  });
+
+  test("deny refuses the CLI", async ({ page, request }) => {
+    const { device_code, user_code } = await startDeviceFlow(request);
+
+    await openSignedIn(page, user_code);
+    await page.getByRole("button", { name: "Deny" }).click();
+    await expect(page.getByText("Device denied.")).toBeVisible();
+
+    const redeemed = await redeem(request, device_code);
+    expect(redeemed.status()).toBe(400);
+    expect((await redeemed.json()).error).toBe("access_denied");
+  });
+
+  test("a session that ended offers to sign in again", async ({
+    page,
+    request,
+  }) => {
+    const { user_code } = await startDeviceFlow(request);
+
+    await openSignedIn(page, user_code);
+    await page.context().clearCookies();
+    await page.getByRole("button", { name: "Approve" }).click();
+
+    await expect(page.getByText("Your session has ended.")).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Sign in again" }),
+    ).toHaveAttribute(
+      "href",
+      `/login?from=${encodeURIComponent(
+        `/oauth/device?user_code=${user_code}`,
+      )}`,
+    );
   });
 });

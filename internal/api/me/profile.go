@@ -285,7 +285,7 @@ func (h *ProfileHandler) resolveRoles(ctx context.Context, cred credstore.Creden
 	if err != nil {
 		return nil, err
 	}
-	for _, r := range rows {
+	for _, r := range authz.CapRoles(cred, rows) {
 		out = append(out, string(r))
 	}
 	return out, nil

@@ -515,19 +515,26 @@ func (s *DeviceCodeStore) Approve(ctx context.Context, in ApproveInput, now time
 }
 
 // Deny marks a code as consumed without setting the approval
-// snapshot. The redemption path will then return invalid_grant on
-// the next CLI poll.
+// snapshot. The redemption path will then return access_denied on
+// the next CLI poll. An expired code returns ErrDeviceCodeExpired.
 func (s *DeviceCodeStore) Deny(ctx context.Context, userCode string, now time.Time) error {
 	const q = `
 		UPDATE oauth_device_codes
 		SET consumed_at = $1
-		WHERE user_code = $2 AND consumed_at IS NULL
+		WHERE user_code = $2 AND consumed_at IS NULL AND expires_at > $1
 	`
 	tag, err := s.pool.Exec(ctx, q, now, userCode)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
+		row, lookupErr := s.LookupByUserCode(ctx, userCode)
+		if lookupErr != nil {
+			return lookupErr
+		}
+		if row.ConsumedAt == nil {
+			return ErrDeviceCodeExpired
+		}
 		return ErrDeviceCodeNotFound
 	}
 	return nil

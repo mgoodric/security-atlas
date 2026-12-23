@@ -11,6 +11,7 @@ DELETE /v1/admin/super-admins/{user_id}
 DELETE /v1/audit-periods/{id}/auditors/{userID}
 DELETE /v1/csf/profiles/{kind}/selections/{requirement_id}
 DELETE /v1/decisions/{id}/links/{kind}/{targetID}
+DELETE /v1/me/api-keys/{id}
 DELETE /v1/me/sessions
 DELETE /v1/me/sessions/{id}
 DELETE /v1/org_units/{id}
@@ -365,6 +366,7 @@ POST /v1/mapping-overlays/{id}/retire
 POST /v1/mcp/write-proposals
 POST /v1/mcp/write-proposals/{id}/confirm
 POST /v1/mcp/write-proposals/{id}/reject
+POST /v1/me/api-keys
 POST /v1/me/password
 POST /v1/metrics/{id}/inputs
 POST /v1/org_units

@@ -32,6 +32,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api"
 	authapi "github.com/mgoodric/security-atlas/internal/api/auth"
 	"github.com/mgoodric/security-atlas/internal/api/oauth"
+	"github.com/mgoodric/security-atlas/internal/auth/apikeystore"
 	"github.com/mgoodric/security-atlas/internal/auth/bearer"
 	"github.com/mgoodric/security-atlas/internal/auth/jwt"
 	"github.com/mgoodric/security-atlas/internal/auth/keystore/fsstore"
@@ -119,6 +120,7 @@ func newStack(t *testing.T) stack {
 	store := localpassword.NewStore(app, hasher(t))
 	srv := api.New(api.Config{})
 	srv.AttachDB(app)
+	srv.AttachAPIKeyStore(apikeystore.NewStore(app, admin, hasher(t), 0))
 	srv.AttachAuthz(engine, nil)
 	srv.AttachJWTValidator(signer, revoked, issuer, issuer)
 	srv.AttachOAuthHandler(as)
@@ -626,5 +628,59 @@ func TestOperatorSet(t *testing.T) {
 	}
 	if n := audits(t, tenant, localpassword.ActionResetOperator); n != "1" {
 		t.Errorf("operator audit rows = %s, want 1", n)
+	}
+}
+
+// A token exchanged from a personal API key (#3223) cannot set a password or
+// issue a reset link: either would outlast the key.
+func TestKeyDerivedTokenCannotTouchPasswords(t *testing.T) {
+	s, tenant := newStack(t), seedTenant(t)
+	boss := member(t, tenant, authz.RoleAdmin)
+	p := member(t, tenant, authz.RoleViewer)
+	session := s.token(t, boss)
+
+	rr := s.do(session, http.MethodPost, "/v1/me/api-keys",
+		map[string]any{"label": "it-3226", "roles": []string{string(authz.RoleAdmin)}, "ttl_seconds": 3600})
+	expect(t, "issue key", rr, http.StatusCreated)
+	var key struct {
+		BearerToken string `json:"bearer_token"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &key); err != nil {
+		t.Fatalf("decode key: %v", err)
+	}
+	t.Cleanup(func() { exec(t, `DELETE FROM api_keys WHERE tenant_id = $1`, tenant) })
+	exchangeKey := func() string {
+		t.Helper()
+		rr := s.form("/oauth/token", url.Values{
+			"grant_type":         {oauth.GrantTypeTokenExchange},
+			"subject_token":      {key.BearerToken},
+			"subject_token_type": {oauth.SubjectTokenTypeAPIKey},
+		})
+		expect(t, "exchange key", rr, http.StatusOK)
+		var out struct {
+			AccessToken string `json:"access_token"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode token: %v", err)
+		}
+		return out.AccessToken
+	}
+
+	derived := exchangeKey()
+	if got := s.me(derived); got != http.StatusOK {
+		t.Fatalf("key-derived token = %d, want 200", got)
+	}
+	expect(t, "change with a key token", s.change(derived, oldPass, newPass), http.StatusForbidden)
+	expect(t, "reset link with a key token", s.issue(derived, p.id), http.StatusForbidden)
+
+	// A password change ends the token already exchanged. The key itself
+	// survives and can be exchanged again (ADR 0030).
+	expect(t, "change with the session", s.change(session, oldPass, newPass), http.StatusNoContent)
+	if got := s.me(derived); got != http.StatusUnauthorized {
+		t.Errorf("earlier key token = %d, want 401", got)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if got := s.me(exchangeKey()); got != http.StatusOK {
+		t.Errorf("key exchanged again = %d, want 200", got)
 	}
 }
