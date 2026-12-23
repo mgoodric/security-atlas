@@ -1,9 +1,10 @@
 package backup
 
 import (
-	"bytes"
+	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -17,7 +18,7 @@ type querier interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
-// Dump produces a pure-Go logical dump of the database reachable through q
+// Dump writes a pure-Go logical dump of the database reachable through q
 // (D2: no pg_dump shell-out — the atlas runtime is distroless/static with no
 // shell, no psql, no pg_dump, and applying the Atlas migration set requires
 // the bootstrap container's psql, not the atlas binary).
@@ -36,21 +37,27 @@ type querier interface {
 // The dump runs as the BYPASSRLS migrator role, so it sees ALL tenants' rows
 // — the deliberate RLS-boundary crossing the slice doc names, contained at
 // the deployment privilege tier (the caller is the in-process scheduler).
-func Dump(ctx context.Context, q querier) ([]byte, error) {
+//
+// The dump streams to w as rows arrive from the server, so memory is bounded
+// by the largest single row, not by the database size (#3293). On error, what
+// already reached w is an incomplete dump: the caller must discard it.
+func Dump(ctx context.Context, q querier, w io.Writer) error {
 	tables, err := listUserTables(ctx, q)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var buf bytes.Buffer
-	buf.WriteString("-- security-atlas automated logical backup (slice 510)\n")
-	buf.WriteString("-- self-contained: schema (DDL) + data; replay into an empty DB.\n")
+	// bufio's error is sticky: a failed write surfaces at the next row's
+	// check or at the final Flush.
+	buf := bufio.NewWriterSize(w, 64<<10)
+	_, _ = buf.WriteString("-- security-atlas automated logical backup (slice 510)\n")
+	_, _ = buf.WriteString("-- self-contained: schema (DDL) + data; replay into an empty DB.\n")
 	// Enum types first — table columns reference them by name (format_type
 	// renders the bare enum name), so the type must exist before CREATE TABLE.
 	enums, err := enumDDL(ctx, q)
 	if err != nil {
-		return nil, fmt.Errorf("backup: enum ddl: %w", err)
+		return fmt.Errorf("backup: enum ddl: %w", err)
 	}
-	buf.WriteString(enums)
+	_, _ = buf.WriteString(enums)
 	// NOTE: the data section deliberately recreates NO foreign-key
 	// constraints (tableDDL emits columns + nullability only), so there is
 	// no FK ordering problem and no need for `SET session_replication_role =
@@ -62,17 +69,20 @@ func Dump(ctx context.Context, q querier) ([]byte, error) {
 	for _, tbl := range tables {
 		ddl, derr := tableDDL(ctx, q, tbl)
 		if derr != nil {
-			return nil, fmt.Errorf("backup: ddl %s: %w", tbl, derr)
+			return fmt.Errorf("backup: ddl %s: %w", tbl, derr)
 		}
-		buf.WriteString(ddl)
+		_, _ = buf.WriteString(ddl)
 	}
 	// Data section.
 	for _, tbl := range tables {
-		if err := dumpTableData(ctx, q, &buf, tbl); err != nil {
-			return nil, fmt.Errorf("backup: dump table %s: %w", tbl, err)
+		if err := dumpTableData(ctx, q, buf, tbl); err != nil {
+			return fmt.Errorf("backup: dump table %s: %w", tbl, err)
 		}
 	}
-	return buf.Bytes(), nil
+	if err := buf.Flush(); err != nil {
+		return fmt.Errorf("backup: write dump: %w", err)
+	}
+	return nil
 }
 
 // listUserTables returns the public-schema base tables in a stable order.
@@ -191,7 +201,7 @@ func tableColumns(ctx context.Context, q querier, table string) ([]columnDef, er
 }
 
 // dumpTableData emits per-row INSERT statements for one table.
-func dumpTableData(ctx context.Context, q querier, buf *bytes.Buffer, table string) error {
+func dumpTableData(ctx context.Context, q querier, w io.Writer, table string) error {
 	cols, err := tableColumns(ctx, q, table)
 	if err != nil {
 		return err
@@ -225,7 +235,9 @@ func dumpTableData(ctx context.Context, q querier, buf *bytes.Buffer, table stri
 			// so the value alone is ambiguous — the column type disambiguates).
 			lits[i] = sqlLiteralForType(v, cols[i].dataType)
 		}
-		fmt.Fprintf(buf, "%s(%s);\n", insertPrefix, strings.Join(lits, ", "))
+		if _, err := fmt.Fprintf(w, "%s(%s);\n", insertPrefix, strings.Join(lits, ", ")); err != nil {
+			return fmt.Errorf("write row: %w", err)
+		}
 	}
 	return rows.Err()
 }
