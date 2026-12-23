@@ -336,7 +336,7 @@ END $$;
 -- The one-time cluster-admin grants the slice-065 docstring documents:
 -- a non-superuser role cannot grant ITSELF BYPASSRLS or CREATEROLE, nor
 -- take ownership of a schema it does not own.
-ALTER ROLE atlas_migrate BYPASSRLS CREATEROLE;
+ALTER ROLE atlas_migrate BYPASSRLS CREATEROLE CREATEDB;
 ALTER SCHEMA public OWNER TO atlas_migrate;
 GRANT ALL PRIVILEGES ON DATABASE security_atlas TO atlas_migrate;
 SQL
@@ -611,6 +611,27 @@ log "controls table has 65 rows"
 AUDITROWS="$(db_count 'SELECT count(*) FROM decision_audit_log')"
 [ "${AUDITROWS}" -ge 1 ] 2>/dev/null || fail "decision_audit_log row count = ${AUDITROWS}, want >= 1"
 log "decision_audit_log table has ${AUDITROWS} row(s)"
+
+# ---------------------------------------------------------------------
+# Assertion 5b (security-atlas#3362): the backup atlas takes at boot
+# succeeds, and so does the restore check of it, as the bundle's own
+# non-superuser atlas_migrate. The restore check runs CREATE DATABASE.
+# ---------------------------------------------------------------------
+[ "$(db_count "SELECT count(*) FROM pg_roles WHERE rolname = 'atlas_migrate' AND NOT rolsuper")" = "1" ] \
+    || fail "atlas_migrate is a superuser; the restore check below would prove nothing"
+log "waiting for the first backup and restore check"
+VERIFY=""
+for i in $(seq 1 90); do
+    VERIFY="$(docker exec -i "${PG_CID}" psql -U postgres -d security_atlas -t -A -c "SELECT outcome || ': ' || coalesce(detail, '') FROM backup_runs WHERE kind = 'verify' AND outcome <> 'running' ORDER BY started_at DESC LIMIT 1" 2>/dev/null || true)"
+    [ -n "${VERIFY}" ] && break
+    sleep 2
+done
+[ "$(db_count "SELECT count(*) FROM backup_runs WHERE kind = 'backup' AND outcome = 'succeeded'")" -ge 1 ] 2>/dev/null \
+    || fail "no successful backup recorded"
+case "${VERIFY}" in
+    succeeded:*) log "backup taken and restore check ${VERIFY}" ;;
+    *) fail "restore check: ${VERIFY:-not recorded within ~3 min}" ;;
+esac
 
 # ---------------------------------------------------------------------
 # Assertion 6 (slice 212): the bootstrap user can sign in via the slice-

@@ -849,6 +849,21 @@ role can trigger or read a backup. The dump is a full cross-tenant copy; treat
 the backup destination as crown-jewel-sensitive and encrypt it at rest (S3 SSE
 or volume encryption) exactly as the runbook describes.
 
+#### The restore check needs `CREATEDB`
+
+The restore check creates a scratch database, so the `DATABASE_URL` role
+(`atlas_migrate`) needs `CREATEDB`. A new bundle gets it. An install created
+before this change does not: its restore checks fail, and the failed run in
+`backup_runs.detail` names this statement. Run it once as a Postgres superuser:
+
+```sh
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
+  exec postgres psql -U postgres -c 'ALTER ROLE atlas_migrate CREATEDB;'
+```
+
+On your own Postgres, run the `ALTER ROLE` statement there. Then restart atlas
+to run the check now rather than at the next interval.
+
 Configuration (all optional; sensible defaults for the single-VM bundle):
 
 | Env var                        | Default                   | Meaning                                                                                               |

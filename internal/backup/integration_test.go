@@ -21,6 +21,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -121,6 +122,19 @@ func TestBackupRestoreVerifyCycle_Local(t *testing.T) {
 		        E'it''s; -- not\na comment \\ E\'x',
 		        ARRAY['SCF:IAC-01','SCF:IAC-02']::text[], 'backup-test')`, seedKind); err != nil {
 		t.Fatalf("seed array+jsonb row: %v", err)
+	}
+
+	// A JSON null is a value, not SQL NULL: restored as NULL it breaks a NOT
+	// NULL column, as scf_anchors.subtopics did on every new install (#3362).
+	nullKind := seedKind + ".jsonnull"
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM evidence_kind_schemas WHERE kind = $1`, nullKind)
+	})
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO evidence_kind_schemas
+		  (id, kind, semver, major, minor, patch, schema_json, owner, default_scf_anchors, created_by)
+		VALUES (gen_random_uuid(), $1, '1.0.0', 1, 0, 0, 'null'::jsonb, 'o', '{}', 'backup-test')`, nullKind); err != nil {
+		t.Fatalf("seed JSON null row: %v", err)
 	}
 
 	dir := t.TempDir()
@@ -329,6 +343,49 @@ func TestFailureRaisesNotification(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("expected 1 backup.failure notification, got %d", n)
+	}
+}
+
+// --- #3362: a role without CREATEDB is told what to run ---
+
+func TestVerifyWithoutCreateDBSaysWhatToRun(t *testing.T) {
+	migDSN := migratorDSN(t)
+	pool := dbtest.NewMigratePool(t)
+	cleanupBackupRuns(t, pool)
+	ctx := context.Background()
+
+	dir := t.TempDir()
+	target, err := backup.NewLocalTarget(dir)
+	if err != nil {
+		t.Fatalf("NewLocalTarget: %v", err)
+	}
+	cfg := backup.Config{TargetKind: "local", Dir: dir, KeepDaily: 7, KeepWeekly: 4}
+	if _, err := backup.NewBackuper(pool, target, cfg, nil).BackupOnce(ctx); err != nil {
+		t.Fatalf("BackupOnce: %v", err)
+	}
+
+	role := "backup_nocreatedb_" + uuid.NewString()[:8]
+	password := uuid.NewString()
+	if _, err := pool.Exec(ctx, fmt.Sprintf("CREATE ROLE %s LOGIN NOCREATEDB PASSWORD '%s'", role, password)); err != nil {
+		t.Fatalf("create role: %v", err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), "DROP ROLE "+role) })
+	dsn, err := url.Parse(migDSN)
+	if err != nil {
+		t.Fatalf("parse DSN: %v", err)
+	}
+	dsn.User = url.UserPassword(role, password)
+
+	res, err := backup.NewVerifier(pool, target, dsn.String(), "postgres", nil).VerifyOnce(ctx)
+	if err == nil || res.Outcome != "failed" {
+		t.Fatalf("VerifyOnce = %+v, %v; want a failed check", res, err)
+	}
+	var detail string
+	if err := pool.QueryRow(ctx, `SELECT detail FROM backup_runs WHERE id = $1`, res.RunID).Scan(&detail); err != nil {
+		t.Fatalf("read run: %v", err)
+	}
+	if want := fmt.Sprintf(`ALTER ROLE "%s" CREATEDB;`, role); !strings.Contains(detail, want) {
+		t.Fatalf("detail = %q, want it to contain %q", detail, want)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
@@ -20,8 +21,7 @@ import (
 // smoke check, then DROPs the ephemeral database — even on failure (P0-510-2 /
 // D6: no standing second copy). It records a backup_runs (kind=verify) row.
 //
-// migratorDSN MUST be the BYPASSRLS migrator DSN; the role needs CREATE
-// DATABASE on the cluster. maintenanceDB is the cluster database the verifier
+// migratorDSN MUST be the BYPASSRLS migrator DSN; the role needs CREATEDB. maintenanceDB is the cluster database the verifier
 // connects to in order to CREATE/DROP the ephemeral DB (it cannot do that from
 // within the DB being created).
 type Verifier struct {
@@ -207,7 +207,12 @@ func (v *Verifier) verifyLocked(parent context.Context, interval time.Duration) 
 	// Restore into an ephemeral DB, smoke-check, then DROP — even on failure.
 	tables, err := v.restoreAndSmoke(ctx, name, latest.ContentHash)
 	if err != nil {
-		return fail("restore+smoke", err)
+		reason := "restore+smoke"
+		var denied *noCreateDBError
+		if errors.As(err, &denied) {
+			reason += ": " + denied.Error()
+		}
+		return fail(reason, err)
 	}
 	res.Tables = tables
 
@@ -254,6 +259,10 @@ func (v *Verifier) restoreAndSmoke(ctx context.Context, name, wantHash string) (
 	defer func() { _ = admin.Close(ctx) }()
 
 	if _, err := admin.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s", quoteIdent(ephemeralName))); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == insufficientPrivilege {
+			err = &noCreateDBError{role: admin.Config().User, cause: err}
+		}
 		return 0, fmt.Errorf("create ephemeral db: %w", err)
 	}
 	// P0-510-2: ALWAYS drop the ephemeral DB, even if the smoke check fails
@@ -280,6 +289,23 @@ func (v *Verifier) restoreAndSmoke(ctx context.Context, name, wantHash string) (
 
 	return smokeCheck(ctx, eph)
 }
+
+// insufficientPrivilege is the SQLSTATE of a refused CREATE DATABASE.
+const insufficientPrivilege = "42501"
+
+// noCreateDBError is a restore check refused its scratch database. Its text is
+// recorded on the run and alerted, so it says how to put it right (#3362).
+type noCreateDBError struct {
+	role  string
+	cause error
+}
+
+func (e *noCreateDBError) Error() string {
+	return fmt.Sprintf("role %s may not create the scratch database; as a Postgres superuser run: ALTER ROLE %s CREATEDB;",
+		e.role, quoteIdent(e.role))
+}
+
+func (e *noCreateDBError) Unwrap() error { return e.cause }
 
 // replayBatchBytes is how much SQL is gathered before it is sent to the
 // server, to save a round trip per row.

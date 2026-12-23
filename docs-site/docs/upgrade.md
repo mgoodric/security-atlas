@@ -97,6 +97,16 @@ a checkpoint.
 
 ---
 
+**Restore checks need `CREATEDB`.** An install created before this was added
+has an `atlas_migrate` role without it, and its restore checks fail. Grant it
+once, as a superuser:
+
+```sh
+$COMPOSE exec postgres psql -U postgres -c 'ALTER ROLE atlas_migrate CREATEDB;'
+```
+
+---
+
 ## 3. Apply the new release
 
 **Migrations run automatically, fail-closed, on every bring-up (slice

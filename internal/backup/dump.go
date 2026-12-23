@@ -325,7 +325,16 @@ func dumpTableData(ctx context.Context, q querier, w io.Writer, table string) er
 	for i, c := range cols {
 		colList[i] = quoteIdent(c.name)
 	}
-	selectCols := strings.Join(colList, ", ")
+	insertCols := strings.Join(colList, ", ")
+	// JSON is read as text. Decoded, a stored JSON null comes back as nil and
+	// would be written as SQL NULL, which a NOT NULL column refuses (#3362).
+	reads := slices.Clone(colList)
+	for i, c := range cols {
+		if c.dataType == "json" || c.dataType == "jsonb" {
+			reads[i] += "::text"
+		}
+	}
+	selectCols := strings.Join(reads, ", ")
 
 	// rows.Close reads whatever the query has left. Cancelling first makes a
 	// failed write stop the query instead of reading the rest of the table.
@@ -337,7 +346,7 @@ func dumpTableData(ctx context.Context, q querier, w io.Writer, table string) er
 	}
 	defer rows.Close()
 
-	insertPrefix := fmt.Sprintf("INSERT INTO %s (%s) VALUES ", qt, selectCols)
+	insertPrefix := fmt.Sprintf("INSERT INTO %s (%s) VALUES ", qt, insertCols)
 	for rows.Next() {
 		vals, err := rows.Values()
 		if err != nil {
