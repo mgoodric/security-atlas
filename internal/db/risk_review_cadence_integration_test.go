@@ -10,6 +10,9 @@
 //     created_at + the tenant's cadence, and changing the cadence leaves
 //     existing review dates alone.
 //
+//  3. The default is computed in UTC, so a session TimeZone that observes
+//     daylight saving does not move it (#3261).
+//
 // Lives in internal/db/ so the local `just test-integration` package set
 // runs it as well as CI.
 
@@ -61,6 +64,42 @@ func assertDue(t *testing.T, what string, got *time.Time, want time.Time) {
 	}
 	if !got.Equal(want) {
 		t.Errorf("%s: review_due_at = %s, want %s", what, got.UTC(), want.UTC())
+	}
+}
+
+// #3261: adding days to a timestamptz keeps the session zone's wall clock, so
+// across a daylight saving change the default was an hour off and could fall on
+// the neighbouring UTC day. Fixed dates and zone, so it fails in any month and
+// on any server.
+func TestRiskReviewCadence_DefaultIgnoresSessionTimeZone(t *testing.T) {
+	if adminPool == nil {
+		t.Skip("DATABASE_URL not set; the test needs the migrate role")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	tx, err := adminPool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("admin Begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `SET LOCAL TimeZone = 'America/Los_Angeles'`); err != nil {
+		t.Fatalf("set TimeZone: %v", err)
+	}
+	tenant := uuid.NewString()
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO tenants (id, name, is_bootstrap_tenant, risk_review_cadence_days) VALUES ($1, $2, false, 90)`,
+		tenant, "cadence-3261-"+tenant[:8],
+	); err != nil {
+		t.Fatalf("INSERT tenants: %v", err)
+	}
+
+	for what, created := range map[string]time.Time{
+		"across the spring change": time.Date(2027, 3, 1, 0, 30, 0, 0, time.UTC),
+		"across the autumn change": time.Date(2027, 10, 1, 23, 30, 0, 0, time.UTC),
+	} {
+		id := insertRiskAt(ctx, t, tx, tenant, created, nil)
+		assertDue(t, what, reviewDueOf(ctx, t, tx, id), created.AddDate(0, 0, 90))
 	}
 }
 

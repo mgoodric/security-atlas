@@ -329,6 +329,12 @@ test-helm-artifacts:
 check-migration-timestamps:
     bash scripts/check-migration-timestamps.sh
 
+# Refuse a migration that re-creates a CHECK constraint without a value an
+# earlier definition had. #3265. Self-test:
+# go test ./cmd/scripts/migration-check-lists
+check-migration-check-lists:
+    go run ./cmd/scripts/migration-check-lists
+
 # Fail when a ci.yml job with no `if:` is missing from merge-gate's needs
 # (#1887). Self-test: scripts/check-merge-gate-needs_test.sh
 check-merge-gate-needs:
