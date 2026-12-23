@@ -3,6 +3,7 @@
 //	GET   /auth/oidc/login    — initiate OIDC code+PKCE flow
 //	GET   /auth/oidc/callback — exchange code, upsert user, set session cookie
 //	POST  /auth/local/login   — local user/password login (solo deployments)
+//	POST  /auth/local/invite  — accept a local invite (invite.go, #3225)
 //	POST  /auth/logout        — revoke session + clear cookie
 //
 // The handlers compose the slice-034 packages: oidc.Authenticator drives
@@ -22,6 +23,8 @@ import (
 
 	oauthapi "github.com/mgoodric/security-atlas/internal/api/oauth"
 	"github.com/mgoodric/security-atlas/internal/api/ratekey"
+	"github.com/mgoodric/security-atlas/internal/api/ratelimit"
+	"github.com/mgoodric/security-atlas/internal/auth/invites"
 	"github.com/mgoodric/security-atlas/internal/auth/jwt"
 	"github.com/mgoodric/security-atlas/internal/auth/oidc"
 	"github.com/mgoodric/security-atlas/internal/auth/sessions"
@@ -81,6 +84,10 @@ type Handler struct {
 	// loginThrottle rate-limits /auth/local/login per IP and per account
 	// before the argon2id work (#1913).
 	loginThrottle *loginThrottle
+
+	// invites and inviteLimit serve AcceptInvite; nil until AttachInvites.
+	invites     *invites.Store
+	inviteLimit *ratelimit.Limiter
 }
 
 // New constructs a Handler. secureCookies=false is for local-dev HTTP
@@ -218,6 +225,13 @@ func (h *Handler) LocalLogin(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, http.StatusInternalServerError, "login failed")
 		return
 	}
+	h.startLocalSession(ctx, w, r, usr)
+}
+
+// startLocalSession answers a proven local sign-in (a password login, or an
+// accepted invite): the session cookie, plus the atlas JWT when the AS is
+// wired. ctx carries the user's tenant.
+func (h *Handler) startLocalSession(ctx context.Context, w http.ResponseWriter, r *http.Request, usr users.User) {
 	sess, err := h.sessions.Create(ctx, sessions.CreateInput{
 		TenantID:  usr.TenantID,
 		UserID:    usr.ID,
