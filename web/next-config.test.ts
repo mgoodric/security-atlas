@@ -40,7 +40,7 @@ describe("next.config rewrites (slice 208)", () => {
     warnSpy.mockRestore();
   });
 
-  test("returns the three expected rewrite rules when ATLAS_HTTP_URL is set", async () => {
+  test("returns the expected rewrite rules when ATLAS_HTTP_URL is set", async () => {
     process.env[ENV_KEY] = "http://atlas:8080";
 
     const mod = await import("./next.config");
@@ -55,6 +55,7 @@ describe("next.config rewrites (slice 208)", () => {
     expect(Array.isArray(rules)).toBe(true);
     expect(rules).toEqual([
       { source: "/v1/:path*", destination: "http://atlas:8080/v1/:path*" },
+      { source: "/oauth/token", destination: "http://atlas:8080/oauth/token" },
       { source: "/health", destination: "http://atlas:8080/health" },
       { source: "/metrics", destination: "http://atlas:8080/metrics" },
     ]);
@@ -76,6 +77,10 @@ describe("next.config rewrites (slice 208)", () => {
       {
         source: "/v1/:path*",
         destination: "http://localhost:8080/v1/:path*",
+      },
+      {
+        source: "/oauth/token",
+        destination: "http://localhost:8080/oauth/token",
       },
       { source: "/health", destination: "http://localhost:8080/health" },
       { source: "/metrics", destination: "http://localhost:8080/metrics" },

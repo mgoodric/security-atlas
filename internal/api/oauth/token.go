@@ -112,7 +112,9 @@ type TokenEndpoint struct {
 	// apiKeys, keyLimiter and clientIP serve the API key exchange (#3223).
 	apiKeys    APIKeyExchanger
 	keyLimiter *perMinuteLimiter
-	clientIP   func(*http.Request) string
+	// keyLifetime is how long an exchanged key's token lives.
+	keyLifetime time.Duration
+	clientIP    func(*http.Request) string
 }
 
 // AttachSuperAdminChecker wires the live super_admins re-check used by
@@ -147,6 +149,11 @@ type TokenEndpointConfig struct {
 	// ClientIP resolves the source IP the API key exchange limits by. Nil
 	// is the direct TCP peer; production wires auth.ClientIP.
 	ClientIP func(*http.Request) string
+
+	// APIKeyTokenLifetime shortens the tokens the API key exchange issues,
+	// so tests can watch one expire. Zero, or more than
+	// AccessTokenLifetime, is AccessTokenLifetime; production leaves it zero.
+	APIKeyTokenLifetime time.Duration
 }
 
 // NewTokenEndpoint constructs a TokenEndpoint. The signer + clients
@@ -179,6 +186,10 @@ func NewTokenEndpoint(signer *tokensign.Signer, clients *oauthclient.Store, cfg 
 	if clientIP == nil {
 		clientIP = peerAddr
 	}
+	keyLifetime := cfg.APIKeyTokenLifetime
+	if keyLifetime <= 0 || keyLifetime > AccessTokenLifetime {
+		keyLifetime = AccessTokenLifetime
+	}
 	return &TokenEndpoint{
 		signer:    signer,
 		clients:   clients,
@@ -187,8 +198,9 @@ func NewTokenEndpoint(signer *tokensign.Signer, clients *oauthclient.Store, cfg 
 		limiter:   newPerMinuteLimiter(rate, nowFn),
 		now:       nowFn,
 
-		keyLimiter: newPerMinuteLimiter(APIKeyExchangeRatePerMin, nowFn),
-		clientIP:   clientIP,
+		keyLimiter:  newPerMinuteLimiter(APIKeyExchangeRatePerMin, nowFn),
+		keyLifetime: keyLifetime,
+		clientIP:    clientIP,
 	}
 }
 

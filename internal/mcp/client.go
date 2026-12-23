@@ -67,6 +67,7 @@ const DefaultTimeout = 30 * time.Second
 type Client struct {
 	baseURL        *url.URL
 	bearer         string
+	keys           *keySource // set instead of bearer for an API key
 	userAgent      string
 	writeUserAgent string
 	httpClient     *http.Client
@@ -132,13 +133,11 @@ func (c *Client) WriteUserAgent() string { return c.writeUserAgent }
 // maps that to a tool error so the LLM agent observes "rate limited" and
 // can back off rather than silent retry.
 func (c *Client) Get(ctx context.Context, path string, params url.Values, out any) error {
-	req, err := c.newRequest(ctx, http.MethodGet, path, params)
+	resp, err := c.send(ctx, func() (*http.Request, error) {
+		return c.newRequest(ctx, http.MethodGet, path, params)
+	})
 	if err != nil {
 		return err
-	}
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("http get %s: %w", path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -197,20 +196,20 @@ func (c *Client) doJSONBody(ctx context.Context, method, path string, body any, 
 	full := *c.baseURL
 	full.Path = strings.TrimRight(full.Path, "/") + path
 
-	req, err := http.NewRequestWithContext(ctx, method, full.String(), bytesReader(bodyBytes))
+	resp, err := c.send(ctx, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, method, full.String(), bytesReader(bodyBytes))
+		if err != nil {
+			return nil, fmt.Errorf("new request: %w", err)
+		}
+		req.Header.Set("User-Agent", userAgent)
+		req.Header.Set("Accept", "application/json")
+		if bodyBytes != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		return req, nil
+	})
 	if err != nil {
-		return fmt.Errorf("new request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+c.bearer)
-	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("Accept", "application/json")
-	if bodyBytes != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("http %s %s: %w", method, path, err)
+		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -237,9 +236,9 @@ func (c *Client) doJSONBody(ctx context.Context, method, path string, body any, 
 	return nil
 }
 
-// newRequest builds an *http.Request with the User-Agent + bearer header
-// set. Centralizing here ensures no tool can skip P0-A4 / P0-A1's
-// header rules.
+// newRequest builds an *http.Request with the User-Agent header set; send
+// adds the bearer. Centralizing both ensures no tool can skip P0-A4 /
+// P0-A1's header rules.
 func (c *Client) newRequest(ctx context.Context, method, path string, params url.Values) (*http.Request, error) {
 	// Build the absolute URL by resolving path against baseURL.
 	// path may be like "/v1/controls"; we deliberately do not allow
@@ -258,7 +257,6 @@ func (c *Client) newRequest(ctx context.Context, method, path string, params url
 	if err != nil {
 		return nil, fmt.Errorf("new request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+c.bearer)
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Accept", "application/json")
 	return req, nil

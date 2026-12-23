@@ -27,7 +27,8 @@ import type { NextConfig } from "next";
 //   * /metrics    — slice-121 OTel runtime metrics
 // They do NOT cover /api/* (Next.js BFF route handlers — server-side
 // credential handling stays Next.js-managed) NOR /oauth/* (Next.js
-// OIDC callback — server-side cookie writing stays Next.js-managed).
+// OIDC callback — server-side cookie writing stays Next.js-managed),
+// except /oauth/token (#3224), which web does not serve itself.
 
 // ATLAS_HTTP_URL is the operator-controlled backend origin. Default
 // matches cmd/atlas/main.go's local bind so `next dev` outside
@@ -75,6 +76,9 @@ const nextConfig: NextConfig = {
     const target = resolveAtlasHTTPURL();
     return [
       { source: "/v1/:path*", destination: `${target}/v1/:path*` },
+      // #3224: the one /oauth/* path atlas serves to a client that only
+      // knows the web address (atlas-mcp exchanging an API key).
+      { source: "/oauth/token", destination: `${target}/oauth/token` },
       { source: "/health", destination: `${target}/health` },
       { source: "/metrics", destination: `${target}/metrics` },
     ];

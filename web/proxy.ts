@@ -111,6 +111,9 @@ export function proxy(request: NextRequest) {
     pathname.startsWith("/v1/") ||
     pathname === "/health" ||
     pathname === "/metrics" ||
+    // #3224: atlas-mcp exchanges an API key here; it carries no cookie.
+    // next.config.ts forwards it, and atlas authenticates it.
+    pathname === "/oauth/token" ||
     pathname === "/api/version" ||
     pathname === "/api/install-state" ||
     // #3232: these answer 401 JSON themselves; a redirect would hand the

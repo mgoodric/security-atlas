@@ -305,6 +305,8 @@ describe("proxy (Next.js 16 request interceptor)", () => {
     ["/v1/anchors"],
     ["/v1/install-state"],
     ["/v1/oauth/token"],
+    // #3224: atlas-mcp exchanges an API key with no cookie.
+    ["/oauth/token"],
   ])(
     "exempts %s (backend pass-through; backend still enforces auth)",
     (path) => {

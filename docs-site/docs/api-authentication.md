@@ -7,6 +7,9 @@ refused with `401`. A script keeps a **personal API key** and exchanges it
 at `/oauth/token` for a token whenever it needs one. The key goes to the
 token endpoint and nowhere else.
 
+For an AI assistant, use **Settings > AI assistants** instead; see the
+[MCP server guide](mcp.md). The same keys are listed and revoked there.
+
 ## 1. Create a personal API key
 
 Create it from a signed-in web or password session; a command-line
