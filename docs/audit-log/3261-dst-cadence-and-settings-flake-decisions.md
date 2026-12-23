@@ -21,8 +21,8 @@ Run 51276260660, first attempt. From the trace and job log:
 
 | Time (UTC)   | Event                                                        |
 | ------------ | ------------------------------------------------------------ |
-| 07:58:44.30  | AC-3 sends PATCH; the response says `email: true`            |
 | 07:58:44.175 | another worker starts its first `settings.spec.ts` test      |
+| 07:58:44.30  | AC-3 sends PATCH; the response says `email: true`            |
 | 07:58:44.47  | that worker's `beforeAll` seed upserts the preference to off |
 | 07:58:44.68  | the GET after AC-3's reload says `email: false`              |
 
