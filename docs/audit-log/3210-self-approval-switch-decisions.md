@@ -26,9 +26,11 @@ the requester there, so "a second person is needed" would be wrong.
 ## D4 — risk acceptance left out
 
 It has the same rule but is not in the ticket's criteria, so its refusal
-carries no code yet.
+carries no code yet. Superseded by #3243, which adds it.
 
 ## Detection tier
 
-- detection_tier_actual: none
-- detection_tier_target: none
+Review found the switch drawn as "off" when the value was unread.
+
+- detection_tier_actual: manual_review
+- detection_tier_target: playwright

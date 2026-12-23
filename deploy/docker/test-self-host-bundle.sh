@@ -826,6 +826,9 @@ if [ "${MODE}" = "bundled" ]; then
     # off the link it prints. On success the CLI's output ends with the
     # credentials file it saved.
     start_device_login() {
+        # Empty it here: the background redirect truncates later than the
+        # first read below, which would then find the previous link.
+        : >"${LOGIN_OUT}"
         "${COMPOSE[@]}" run --rm -T --no-deps -e HOME=/tmp --entrypoint sh atlas-bootstrap -c \
             'atlas-cli login --issuer http://atlas:8080 --allow-insecure-http --timeout 3m --client-id "$1" && cat /tmp/.config/atlas/credentials.json' \
             sh "${DEVICE_CLIENT_ID}" </dev/null >"${LOGIN_OUT}" 2>&1 &

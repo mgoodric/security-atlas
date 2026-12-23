@@ -236,7 +236,7 @@ func readStaged(ctx context.Context, tx pgx.Tx, batchID string, f RowFilter) ([]
 		       COALESCE(r.implementation_type, ''), COALESCE(r.applicability, ''), r.status,
 		       r.no_candidate_reaches, r.llm_rerank, COALESCE(g.model_provider, ''),
 		       COALESCE(r.decided_by, ''), COALESCE(r.control_id::text, ''), COALESCE(r.scf_id, ''),
-		       COALESCE(r.rejection_reason, '')
+		       COALESCE(r.rejection_reason, ''), r.not_mapped
 		FROM control_import_rows r
 		-- The provider of the row's latest rerank generation (#2079); only
 		-- an applied rerank names one.
@@ -262,7 +262,7 @@ func readStaged(ctx context.Context, tx pgx.Tx, batchID string, f RowFilter) ([]
 		var tested []byte
 		if err := rows.Scan(&c.ID, &c.RowNumber, &c.ExternalID, &c.Title, &c.Description, &tested,
 			&c.ImplementationType, &c.Applicability, &c.Status, &c.NoCandidateReaches, &c.LLMRerank, &c.LLMProvider,
-			&c.DecidedBy, &c.ControlID, &c.ApprovedSCFID, &c.RejectionReason); err != nil {
+			&c.DecidedBy, &c.ControlID, &c.ApprovedSCFID, &c.RejectionReason, &c.NotMapped); err != nil {
 			return nil, fmt.Errorf("controlimport: scan staged row: %w", err)
 		}
 		if err := json.Unmarshal(tested, &c.TestedUnder); err != nil {

@@ -25,9 +25,9 @@ var (
 	// ErrRowDecided is a second approve or reject of a row that is no
 	// longer pending. Decisions are final; nothing is written.
 	ErrRowDecided = errors.New("controlimport: staged row is already decided")
-	// ErrAnchorChoice is an approval naming neither or both of a candidate
-	// rank and an SCF code.
-	ErrAnchorChoice      = errors.New("controlimport: approve with exactly one of candidate_rank or scf_id")
+	// ErrAnchorChoice is an approval naming none or more than one of a
+	// candidate rank, an SCF code and not_mapped.
+	ErrAnchorChoice      = errors.New("controlimport: approve with exactly one of candidate_rank, scf_id or not_mapped")
 	ErrCandidateNotFound = errors.New("controlimport: the row has no candidate with that rank")
 	// ErrNoBatchRelease is a batch staged when no SCF release was loaded, so
 	// there is no release to bind an anchor in.
@@ -77,7 +77,8 @@ type DecisionStore interface {
 }
 
 // ApproveRowInput approves one staged row with one of its candidates
-// (CandidateRank) or any anchor of the batch's SCF release (SCFID).
+// (CandidateRank), any anchor of the batch's SCF release (SCFID), or as not
+// mapped yet (NotMapped, #3214), with no anchor.
 type ApproveRowInput struct {
 	BatchID string
 	RowID   string
@@ -87,6 +88,7 @@ type ApproveRowInput struct {
 	Approver      string
 	CandidateRank int
 	SCFID         string
+	NotMapped     bool
 	// ImplementationType and ApplicabilityExpr override the row's values.
 	// Without either the row's is used, then the defaults: manual
 	// attestation, applicable everywhere.
@@ -121,6 +123,7 @@ type RowDecision struct {
 	SCFID           string                `json:"scf_id,omitempty"`
 	SCFAnchorID     string                `json:"scf_anchor_id,omitempty"`
 	SCFRelease      string                `json:"scf_release,omitempty"`
+	NotMapped       bool                  `json:"not_mapped,omitempty"`
 	ExternalRefs    []control.ExternalRef `json:"external_refs,omitempty"`
 	AIAssisted      bool                  `json:"ai_assisted"`
 	RejectionReason string                `json:"rejection_reason,omitempty"`
@@ -131,7 +134,13 @@ func (in ApproveRowInput) validate() error {
 	if strings.TrimSpace(in.Approver) == "" {
 		return ErrApproverRequired
 	}
-	if (in.CandidateRank > 0) == (strings.TrimSpace(in.SCFID) != "") {
+	choices := 0
+	for _, chosen := range []bool{in.CandidateRank > 0, strings.TrimSpace(in.SCFID) != "", in.NotMapped} {
+		if chosen {
+			choices++
+		}
+	}
+	if choices != 1 {
 		return ErrAnchorChoice
 	}
 	if in.CandidateRank < 0 {
@@ -238,12 +247,17 @@ func (s *Store) ApproveRow(ctx context.Context, in ApproveRowInput) (RowDecision
 			return markDuplicate(ctx, tx, tenantID, in, row, existing)
 		}
 
-		if row.SCFRelease == "" {
-			return ErrNoBatchRelease
-		}
-		scfID, aiAssisted, err := chosenAnchor(ctx, tx, in)
-		if err != nil {
-			return err
+		// A not-mapped-yet approval binds no anchor, so it needs no SCF
+		// release and nothing the LLM placed is taken.
+		var scfID string
+		var aiAssisted bool
+		if !in.NotMapped {
+			if row.SCFRelease == "" {
+				return ErrNoBatchRelease
+			}
+			if scfID, aiAssisted, err = chosenAnchor(ctx, tx, in); err != nil {
+				return err
+			}
 		}
 		bundle, err := bundleForRow(row, scfID, in)
 		if err != nil {
@@ -280,7 +294,10 @@ func (s *Store) ApproveRow(ctx context.Context, in ApproveRowInput) (RowDecision
 		out.ControlID = res.ControlID.String()
 		out.BundleID = res.BundleID
 		out.SCFID = scfID
-		out.SCFAnchorID = res.AnchorID.String()
+		if res.AnchorID != uuid.Nil {
+			out.SCFAnchorID = res.AnchorID.String()
+		}
+		out.NotMapped = in.NotMapped
 		out.SCFRelease = res.SCFRelease
 		out.ExternalRefs = bundle.Manifest.ExternalRefs
 		out.AIAssisted = aiAssisted
@@ -289,11 +306,11 @@ func (s *Store) ApproveRow(ctx context.Context, in ApproveRowInput) (RowDecision
 			UPDATE control_import_rows
 			SET status = 'approved', decided_by = $2, decided_at = now(),
 			    control_id = $3::uuid, bundle_id = $4, scf_anchor_id = $5::uuid, scf_id = $6,
-			    implementation_type = $7, ai_assisted = $8,
+			    implementation_type = $7, ai_assisted = $8, not_mapped = $9,
 			    human_approved = true, human_approver = $2, updated_at = now()
 			WHERE id = $1::uuid
-		`, in.RowID, in.Approver, out.ControlID, out.BundleID, out.SCFAnchorID, scfID,
-			bundle.Manifest.ImplementationType, aiAssisted); err != nil {
+		`, in.RowID, in.Approver, out.ControlID, out.BundleID, nullable(out.SCFAnchorID), nullable(scfID),
+			bundle.Manifest.ImplementationType, aiAssisted, in.NotMapped); err != nil {
 			return fmt.Errorf("controlimport: record approval: %w", err)
 		}
 		if _, err := tx.Exec(ctx, `
@@ -308,6 +325,7 @@ func (s *Store) ApproveRow(ctx context.Context, in ApproveRowInput) (RowDecision
 			Action: "approve", Actor: in.Approver,
 			SCFAnchorID: out.SCFAnchorID, SCFID: scfID, SCFRelease: out.SCFRelease,
 			ControlID: out.ControlID, BundleID: out.BundleID, Reason: in.auditReason,
+			NotMapped: in.NotMapped,
 		})
 	})
 	if err != nil {
@@ -456,6 +474,9 @@ func bundleForRow(row stagedForDecision, scfID string, in ApproveRowInput) (*con
 		ApplicabilityExpr:   appl,
 		ExternalRefs:        refs,
 	}
+	if in.NotMapped {
+		m.AnchorFit, m.SCFRelease = control.AnchorFitNotMapped, ""
+	}
 	raw, err := yaml.Marshal(m)
 	if err != nil {
 		return nil, fmt.Errorf("controlimport: encode control bundle: %w", err)
@@ -512,18 +533,19 @@ type auditEntry struct {
 	RowNumber                                   int
 	SCFAnchorID, SCFID, SCFRelease              string
 	ControlID, BundleID, Reason                 string
+	NotMapped                                   bool
 }
 
 func insertAudit(ctx context.Context, tx pgx.Tx, tenantID string, e auditEntry) error {
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO control_import_audit_log (
 			tenant_id, batch_id, row_id, row_number, org_control_id, action, actor,
-			scf_anchor_id, scf_id, scf_release, control_id, bundle_id, reason)
+			scf_anchor_id, scf_id, scf_release, control_id, bundle_id, reason, not_mapped)
 		VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7,
-			$8::uuid, $9, $10, $11::uuid, $12, $13)
+			$8::uuid, $9, $10, $11::uuid, $12, $13, $14)
 	`, tenantID, e.BatchID, e.RowID, e.RowNumber, e.OrgControlID, e.Action, e.Actor,
 		nullable(e.SCFAnchorID), nullable(e.SCFID), nullable(e.SCFRelease),
-		nullable(e.ControlID), nullable(e.BundleID), nullable(e.Reason)); err != nil {
+		nullable(e.ControlID), nullable(e.BundleID), nullable(e.Reason), e.NotMapped); err != nil {
 		return fmt.Errorf("controlimport: write audit row: %w", err)
 	}
 	return nil

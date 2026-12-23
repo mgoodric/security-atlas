@@ -48,7 +48,11 @@ RETURNING *;
 -- backdated to before T but written after it is not counted.
 -- This is a pure SELECT — the engine never mutates the ledger.
 SELECT id, tenant_id, control_id, control_ref, scope_id,
-       observed_at, result, freshness_class, hash, payload,
+       observed_at, result, freshness_class, hash,
+       -- #3227: a row observed before payload_since comes back without its
+       -- payload, which no query over a later window can see. NULL keeps all.
+       (CASE WHEN observed_at < sqlc.narg(payload_since)::timestamptz
+             THEN NULL ELSE payload END)::jsonb AS payload,
        evidence_kind, ingested_at
 FROM evidence_records
 WHERE evidence_records.tenant_id = sqlc.arg(tenant_id)

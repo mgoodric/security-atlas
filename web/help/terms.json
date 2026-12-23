@@ -31,7 +31,7 @@
       "id": "anchor",
       "name": "SCF anchor",
       "short": "The control in the Secure Controls Framework (SCF) that one of your controls maps to. Framework credit flows through the anchor.",
-      "long": "Framework requirements are mapped to SCF controls, and each of your controls points at one SCF anchor. That's how a single control satisfies requirements in several frameworks at once, without being copied for each. A control's anchor fit says whether the anchor covers it exactly, partly, or not at all."
+      "long": "Framework requirements are mapped to SCF controls, and each of your controls points at one SCF anchor. That's how a single control satisfies requirements in several frameworks at once, without being copied for each. A control's anchor fit says whether the anchor covers it exactly, partly, or not at all, or that nobody has mapped it yet."
     },
     {
       "id": "crosswalk",

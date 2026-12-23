@@ -2,7 +2,7 @@
 // from the former `web/lib/api.ts` god-file.
 
 import { apiBaseURL, APIError } from "./base";
-import { apiFetch, upstreamErrorMessage } from "./_shared";
+import { apiFetch, upstreamAPIError, upstreamErrorMessage } from "./_shared";
 import { enumLabel } from "../labels/enum-labels";
 
 // ----- Slice 100: /risks list view -----
@@ -154,10 +154,7 @@ async function hierarchyRequest<T>(
   init?: RequestInit,
 ): Promise<T | null> {
   const res = await fetch(url, init);
-  if (!res.ok) {
-    const msg = await upstreamErrorMessage(res);
-    throw new APIError(res.status, msg);
-  }
+  if (!res.ok) throw await upstreamAPIError(res);
   if (res.status === 204) return null;
   return (await res.json()) as T;
 }

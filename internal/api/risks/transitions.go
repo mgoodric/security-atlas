@@ -250,6 +250,8 @@ func writeTransitionErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpresp.WriteError(w, http.StatusNotFound, "risk not found")
 	case risk.IsTransitionInput(err):
 		httpresp.WriteError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, risk.ErrAcceptanceSelfApproval):
+		httpresp.WriteSelfApproval(w, err.Error())
 	case risk.IsApprovalRefusal(err):
 		httpresp.WriteError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, risk.ErrTransitionState):

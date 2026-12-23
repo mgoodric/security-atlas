@@ -50,6 +50,7 @@ type Row = {
   decided_by?: string;
   control_id?: string;
   approved_scf_id?: string;
+  not_mapped?: boolean;
   rejection_reason?: string;
 };
 
@@ -318,6 +319,17 @@ async function mockImport(
       if (!row) return json(route, 404, { error: "not found" });
       if (m[2] === "approve") {
         captured.approvals.push({ row: row.id, body });
+        if (body.not_mapped === true) {
+          row.status = "approved";
+          row.not_mapped = true;
+          row.control_id = `c1785-${row.id}`;
+          return json(route, 200, {
+            row_id: row.id,
+            status: "approved",
+            not_mapped: true,
+            control_id: row.control_id,
+          });
+        }
         const scfID =
           typeof body.scf_id === "string"
             ? body.scf_id
@@ -589,6 +601,22 @@ test.describe("control import review (#1785)", () => {
       "pending",
     );
   });
+  test("approve as not mapped yet sends the explicit choice (#3214)", async ({
+    authedPage: page,
+  }) => {
+    const captured = await mockImport(page);
+    await page.goto(`/controls/imports/${BATCH_ID}`);
+    const hr = rowCard(page, "ORG-HR-01");
+    await hr.getByTestId("control-import-approve-not-mapped").click();
+    await expect(hr).toHaveAttribute("data-status", "approved");
+    await expect(hr.getByTestId("control-import-row-decision")).toContainText(
+      "Approved as not mapped yet.",
+    );
+    expect(captured.approvals).toEqual([
+      { row: "r1785-4", body: { not_mapped: true } },
+    ]);
+  });
+
   test("applicability: a visible Everything is sent, and an incomplete choice blocks approval", async ({
     authedPage: page,
   }) => {
