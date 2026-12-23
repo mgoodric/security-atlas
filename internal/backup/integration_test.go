@@ -3,7 +3,9 @@
 // Integration tests for slice 510 — automated backup + restore-verification.
 // Real Postgres (DATABASE_URL = BYPASSRLS migrator, DATABASE_URL_APP =
 // RLS-enforced app role) + real MinIO. Skipped automatically when the env is
-// unset (local dev without docker-compose).
+// unset (local dev without docker-compose). The restore check creates a
+// database, so the DATABASE_URL role also needs CREATEDB: CI and local runs
+// use the postgres superuser; a plain atlas_migrate is not enough.
 //
 // Run with: go test -tags=integration -p 1 ./internal/backup/...
 //

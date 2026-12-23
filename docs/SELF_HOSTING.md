@@ -536,34 +536,54 @@ curl -fsSL \
   https://raw.githubusercontent.com/mgoodric/security-atlas/main/deploy/watchtower/docker-compose.example.yml \
   -o docker-compose.yml
 
-# 3. Edit the Postgres password and DATABASE_URL_APP.
-${EDITOR:-vi} docker-compose.yml
+# 3. Write the four secrets into .env (keep this file; the API keys depend
+#    on BEARER_HASH_KEY).
+umask 077
+for name in POSTGRES_PASSWORD ATLAS_MIGRATE_PASSWORD ATLAS_APP_PASSWORD BEARER_HASH_KEY; do
+  echo "$name=$(openssl rand -hex 32)"
+done > .env
 
-# 4. Bring it up.
+# 4. Bring it up. The one-shot `atlas-roles` creates the database roles,
+#    `atlas-migrate` applies the migrations, and the server starts after both.
 docker compose up -d
 
-# 5. Migrations apply automatically on every bring-up *of a compose file
-#    that ships the always-run `atlas-migrate` one-shot* (slice 473+).
-#    The platform binary does NOT expose a `migrate` subcommand. Migrations
-#    are applied by the always-run `atlas-migrate` one-shot, which the
-#    `atlas` backend is gated on (it will not serve until migrations have
-#    completed). Watchtower only advances container *images* — it never
-#    re-pulls the *compose file*, so a box still on a pre-473 compose has
-#    no `atlas-migrate` service and silently drifts. See
-#    [Upgrading: pull the compose, not just the image](#upgrading-pull-the-compose-not-just-the-image).
-#    To apply migrations explicitly (e.g. ahead of bringing the server
-#    up), run just the migrate step:
-docker compose run --rm atlas-migrate
+# 5. Upgrade, including after Watchtower has updated the server. Watchtower
+#    only updates running containers, so it never runs `atlas-migrate`; these
+#    two commands do.
+docker compose pull && docker compose up -d
 
 # 6. Confirm the platform is alive.
 curl -fsSL http://localhost:8080/health
 ```
 
-The example compose file brings up three containers:
+The example compose file brings up two one-shots (`atlas-roles` and
+`atlas-migrate`) and three containers:
 
 - `security-atlas` — the platform server
 - `security-atlas-postgres` — Postgres 16 (data persisted in the `atlas-pg-data` volume)
 - `watchtower` — opt-in auto-updater (see below)
+
+Backups go to the `atlas-data` volume at `/var/lib/atlas`.
+
+### Upgrading from an earlier copy of the example
+
+An earlier copy of this file could not start as shipped (no `BEARER_HASH_KEY`,
+no role creation, no migrate step). If you made yours run:
+
+- The application connection is `DATABASE_URL_APP`, not `DATABASE_URL`, and it
+  must log in as `atlas_app`. `DATABASE_URL` is now the `atlas_migrate`
+  connection.
+- Back up the database first, then check the migration ledger:
+  `docker compose exec postgres psql -U postgres -d security_atlas -c 'SELECT count(*), max(filename) FROM schema_migrations'`.
+  If the table is missing or empty but the database is in use, it was migrated
+  by hand, and `atlas-migrate` would replay every file and fail. Record the
+  applied files first (see [Recovery](#recovery)) and make sure `atlas_migrate`
+  owns the tables.
+- Take the new file, and put your existing `POSTGRES_PASSWORD` and
+  `BEARER_HASH_KEY` in `.env`. A new `BEARER_HASH_KEY` invalidates every API
+  key.
+- Run `docker compose up -d`. Watchtower does not re-read the file, so the
+  rename takes effect only when you do this.
 
 ---
 
@@ -634,8 +654,8 @@ curl -fsSL \
   https://raw.githubusercontent.com/mgoodric/security-atlas/main/deploy/watchtower/docker-compose.example.yml \
   -o docker-compose.yml
 
-# Edit DATABASE_URL_APP password.
-nano docker-compose.yml
+# Write .env as in step 3 of the quick start above.
+nano .env
 
 # Bring it up.
 docker compose up -d
@@ -669,11 +689,12 @@ compose up`, not only first boot, and it is:
   `service_completed_successfully`) **does not start**. The platform
   never serves against a partially-migrated schema.
 
-This is what makes a [Watchtower](#watchtower-opt-in-auto-update-from-ghcr)
-auto-update safe: when Watchtower pulls a newer `atlas` image, the
-`atlas-migrate` service advances in lockstep (it carries the same
-auto-update label) and the backend waits for it to finish before serving.
-A binary can never end up newer than its schema.
+A [Watchtower](#watchtower-opt-in-auto-update-from-ghcr) auto-update does not
+run this step. Watchtower only updates running containers unless
+`WATCHTOWER_INCLUDE_STOPPED` is set
+([its arguments](https://containrrr.dev/watchtower/arguments/#include_stopped)),
+and `atlas-migrate` has exited, so a server it updates can be newer than the
+schema. After an update, run `docker compose pull` and `up -d` yourself.
 
 <!-- prettier-ignore-start -->
 !!! note "Why this is a dedicated service (the 2026-06-05 incident)"
@@ -715,7 +736,7 @@ migration then drifts the schema.
 | `atlas` binary         |           yes           |         yes          |
 | new compose service    |           no            |         yes          |
 | `atlas-migrate` gating |           no            |         yes          |
-| new migrations applied | only if service present |         yes          |
+| new migrations applied |           no            |         yes          |
 
 #### Symptom of drift
 
@@ -744,7 +765,7 @@ docker compose -f deploy/docker/docker-compose.yml up -d --build
 ```
 
 The now-present `atlas-migrate` service applies every pending migration
-before `atlas` serves, and stays in lockstep on future image bumps.
+before `atlas` serves, and does so again on every later `up -d`.
 
 **Stop-gap — hand-apply pending migrations** (only if you cannot pull the
 compose right now):

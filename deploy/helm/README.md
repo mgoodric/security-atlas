@@ -98,7 +98,7 @@ high-traffic ones:
 | `oauth.signingKey.existingSecret`                    | `""`                                                        | Secret holding the token signing key (see below).                                                                                      |
 | `<component>.securityContext`                        | non-root uid per image                                      | `atlas` 65532, `web` 1000, `nats` 1000, `minio` 65532, `bootstrap` 70. `null` leaves it to the platform.                               |
 | `postgres.host` / `.port` / `.database` / `.sslmode` | `postgres` / `5432` / `security_atlas` / `disable`          | External Postgres connection. Use `sslmode: require`+ in production.                                                                   |
-| `postgres.appUser` / `.migrateUser`                  | `atlas_app` / `atlas_migrate`                               | The two roles (slice 065 role model).                                                                                                  |
+| `postgres.appUser` / `.migrateUser`                  | `atlas_app` / `atlas_migrate`                               | The two roles (slice 065 role model). Keep `appUser` at `atlas_app`: the server refuses any other role.                                |
 | `minio.enabled`                                      | `true`                                                      | Bundle MinIO (dev) or use external S3 (production → `false`).                                                                          |
 | `artifacts.s3Endpoint`                               | `""`                                                        | **Required** when `minio.enabled: false`.                                                                                              |
 | `artifacts.s3PublicEndpoint`                         | `""`                                                        | Browser-reachable endpoint for download links. Set with bundled MinIO.                                                                 |
@@ -380,6 +380,11 @@ The atlas server gets two DSNs: `DATABASE_URL_APP` (RLS-enforced) and
 `DATABASE_URL` (the `atlas_migrate` role, from the Secret's
 `DATABASE_URL_MIGRATE`). An `atlas.extraEnv` entry named `DATABASE_URL`
 replaces the chart's.
+
+At start the server checks that `DATABASE_URL_APP` logs in as `atlas_app`
+(`NOSUPERUSER NOBYPASSRLS`) and differs from `DATABASE_URL`, and stops if not.
+**Upgrading:** if `postgres.appUser`, your own Secret or `atlas.extraEnv` names
+another role, switch it to `atlas_app` first.
 
 ### Replicas
 

@@ -151,6 +151,8 @@ ingress:
   host: security-atlas.example.com
   annotations:
     nginx.ingress.kubernetes.io/proxy-body-size: 32m
+    # A PDF export can take up to 105 s; ingress-nginx gives up at 60 s.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
   paths:
     web: /
     apiPrefixes:

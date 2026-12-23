@@ -9,9 +9,8 @@
 # default mode (update-everything-unless-disabled), and we recommend it
 # because:
 #
-#   1. A new release of `atlas` may include a database migration; you
-#      want the option to run `atlas migrate up` manually before the
-#      container restarts.
+#   1. A new release of `atlas` may include a database migration, and
+#      Watchtower does not run migrations (see below).
 #   2. Connector containers can stay on a pinned tag while the platform
 #      itself auto-updates.
 #   3. Other containers on the same Docker host (your homelab Plex,
@@ -30,11 +29,20 @@
 # Different SHA = update applied. Watchtower also logs each restart to
 # its own container logs (`docker logs watchtower`).
 #
-# This file is an example. Copy it to your deployment root, edit image
-# tags / mounts / env to match your environment, and `docker compose up
-# -d`.
-
-version: "3.8"
+# This file is an example. Copy it to your deployment root and write a `.env`
+# file next to it with the four values below, then `docker compose up -d`.
+# Use `openssl rand -hex 32` for each (the passwords go into connection URLs,
+# so keep them to letters and digits):
+#
+#   POSTGRES_PASSWORD=...
+#   ATLAS_MIGRATE_PASSWORD=...
+#   ATLAS_APP_PASSWORD=...
+#   BEARER_HASH_KEY=...        # 32 bytes or more; keep it, API keys depend on it
+#
+# Watchtower only updates running containers. It does not run the one-shot
+# `atlas-migrate`, so after an update that ships a migration (or on a schedule
+# of your own) run `docker compose pull && docker compose up -d`. It does not
+# re-read this file either.
 
 services:
   atlas:
@@ -42,21 +50,67 @@ services:
     # tagged release every poll cycle. Pin to a specific minor (e.g.
     # `:0.3`) if you want auto-updates within a minor but explicit
     # opt-in for new minors.
-    image: ghcr.io/mgoodric/security-atlas:latest
+    image: ghcr.io/mgoodric/security-atlas:${ATLAS_VERSION:-latest}
     container_name: security-atlas
     restart: unless-stopped
     depends_on:
-      - postgres
+      atlas-migrate:
+        condition: service_completed_successfully
     environment:
-      # The atlas_app connection. The in-process backup and the scheduled jobs
-      # use DATABASE_URL: set that to the atlas_migrate connection to run them.
-      DATABASE_URL_APP: postgres://atlas_app:CHANGE_ME@postgres:5432/security_atlas?sslmode=disable
-      ATLAS_LISTEN_ADDR: 0.0.0.0:8080
+      # The application connection, as the atlas_app role. Row-level security
+      # applies to it, and the server refuses any other role.
+      DATABASE_URL_APP: postgres://atlas_app:${ATLAS_APP_PASSWORD:?}@postgres:5432/security_atlas?sslmode=disable
+      # The atlas_migrate connection. The in-process backup and restore check,
+      # the scheduled jobs, password reset links, loading stored push
+      # credentials at start and the bundled schema import all use it.
+      DATABASE_URL: postgres://atlas_migrate:${ATLAS_MIGRATE_PASSWORD:?}@postgres:5432/security_atlas?sslmode=disable
+      BEARER_HASH_KEY: ${BEARER_HASH_KEY:?}
+      ATLAS_HTTP_ADDR: ":8080"
     ports:
-      - "8080:8080"
+      - "${ATLAS_PORT:-8080}:8080"
+    volumes:
+      # Backups land here; without a volume they are removed with the container.
+      - atlas-data:/var/lib/atlas
     labels:
       # Opt this container IN to Watchtower auto-update.
       com.centurylinklabs.watchtower.enable: "true"
+
+  # One-shot: creates the atlas_migrate and atlas_app roles as the Postgres
+  # superuser and sets atlas_migrate's password. Safe to run again.
+  atlas-roles:
+    image: ghcr.io/mgoodric/security-atlas-bootstrap:${ATLAS_VERSION:-latest}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGDATABASE: security_atlas
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+      ATLAS_MIGRATE_PASSWORD: ${ATLAS_MIGRATE_PASSWORD:?}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        psql -v ON_ERROR_STOP=1 -f /repo/migrations/bootstrap/01-roles.sql
+        psql -v ON_ERROR_STOP=1 <<'SQL'
+        \getenv pw ATLAS_MIGRATE_PASSWORD
+        ALTER ROLE atlas_migrate PASSWORD :'pw';
+        SQL
+    restart: "no"
+
+  # One-shot: applies the migrations and sets atlas_app's password.
+  atlas-migrate:
+    image: ghcr.io/mgoodric/security-atlas-bootstrap:${ATLAS_VERSION:-latest}
+    depends_on:
+      atlas-roles:
+        condition: service_completed_successfully
+    entrypoint: ["/bootstrap/migrate.sh"]
+    environment:
+      DATABASE_URL: postgres://atlas_migrate:${ATLAS_MIGRATE_PASSWORD:?}@postgres:5432/security_atlas?sslmode=disable
+      ATLAS_APP_PASSWORD: ${ATLAS_APP_PASSWORD:?}
+      REPO_ROOT: /repo
+    restart: "no"
 
   postgres:
     image: postgres:16-alpine
@@ -64,10 +118,16 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: CHANGE_ME
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       POSTGRES_DB: security_atlas
     volumes:
       - atlas-pg-data:/var/lib/postgresql/data
+    healthcheck:
+      # TCP, so the image's temporary init server does not count as ready.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
     # NOTE: deliberately NOT labelled for Watchtower. Postgres major
     # upgrades require a manual dump+restore; auto-update is wrong here.
 
@@ -98,4 +158,5 @@ services:
       # REPO_PASS: ghcr-readonly-pat
 
 volumes:
+  atlas-data:
   atlas-pg-data:

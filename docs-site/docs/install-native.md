@@ -281,6 +281,12 @@ set and `DATABASE_URL_APP` missing or empty, the server refuses to start. Set
 `DATABASE_URL_APP` to the `atlas_app` connection string before you upgrade, as
 in Step 3.
 
+**Breaking change:** the server checks that connection when it starts. It must
+log in as `atlas_app`, which must be `NOSUPERUSER NOBYPASSRLS`, and it must
+not be the same string as `DATABASE_URL`. Anything else, including the
+`postgres` superuser or a renamed application role, stops the server with a
+message naming `DATABASE_URL_APP`.
+
 ## What you give up
 
 Without NATS, evidence push writes straight to the ledger in-process,

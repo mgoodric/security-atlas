@@ -56,7 +56,7 @@ cd ../..
 # seed harness's `dashboard` fixture — base tenant + scope + framework
 # + one control + the api_keys row matching TEST_BEARER.
 cd web
-DATABASE_URL=postgres://atlas:atlas@localhost:5432/security_atlas \
+DATABASE_URL=postgres://atlas_migrate:atlas_migrate@localhost:5432/security_atlas \
   BEARER_HASH_KEY=test-bearer-hash-key-32-bytes-ok!! \
   npx tsx -e "import('./e2e/seed').then(m => m.seedFromFixture('dashboard'))"
 

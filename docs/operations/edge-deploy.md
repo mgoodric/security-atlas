@@ -297,7 +297,9 @@ docker compose \
   -f deploy/docker/docker-compose.edge.yml \
   --env-file deploy/docker/.env.edge \
   -p security-atlas-edge \
-  pull                                 # refresh the images; `up -d` keeps cached ones
+  pull atlas-migrate-edge atlas-edge web-edge oscal-bridge-edge
+# ^ the ghcr.io/mgoodric images only; a bare `pull` also refreshes Postgres
+#   and NATS, and `up -d` then recreates them.
 docker compose \
   -f deploy/docker/docker-compose.edge.yml \
   --env-file deploy/docker/.env.edge \
@@ -347,10 +349,10 @@ refuses to start on it, and Watchtower alone can bring that image in.
 atlas: ATLAS_PUBLIC_BASE_URL must be an absolute http:// or https:// URL ...
 ```
 
-Pull the compose file and the images and run `up -d`, as above. The current
-file passes the port-built value as `ATLAS_PUBLIC_BASE_URL_DEFAULT`, which
-atlas ignores with a warning. Set `ATLAS_PUBLIC_BASE_URL` in `.env.edge` to
-the address your browser uses, so that login and notification links work.
+Set `ATLAS_PUBLIC_BASE_URL` in `.env.edge` to the address your browser uses,
+so that login and notification links work. Then pull the compose file and the
+images and run `up -d`, as above. The current file passes the port-built value
+as `ATLAS_PUBLIC_BASE_URL_DEFAULT`, which atlas ignores with a warning.
 
 ### Symptom of drift
 

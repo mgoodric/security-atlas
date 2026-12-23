@@ -260,6 +260,20 @@ printf '%s\n' "$NEW_PASSWORD" |
 unset NEW_PASSWORD
 ```
 
+## Upgrading: the application connection is checked
+
+The server now refuses to run unless `DATABASE_URL_APP` logs in as `atlas_app`
+(`NOSUPERUSER NOBYPASSRLS`), and refuses a `DATABASE_URL_APP` identical to
+`DATABASE_URL`. The shipped compose files and the chart's defaults already
+comply. If you connect the application as `postgres`, `atlas_migrate` or a role
+of your own, switch it to `atlas_app` before you upgrade. This includes a Helm
+install with another `postgres.appUser`: the migrations grant to `atlas_app` by
+name.
+
+A refused `atlas_app` login, as on a first start before its password is set, is
+retried. A database that cannot be reached is not treated as a wrong role: the
+server still exits as before, so keep a restart policy on it.
+
 ## Upgrading a Helm install
 
 With the chart's own Secret, default credentials are generated: read them
