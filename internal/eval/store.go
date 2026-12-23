@@ -41,6 +41,9 @@ type Store struct {
 	pool *pgxpool.Pool
 }
 
+// PoolSize is the most connections the engine's pool opens at once.
+func (e *Engine) PoolSize() int32 { return e.store.pool.Config().MaxConns }
+
 // NewStore wires a Store over the application pgx pool. The pool must be
 // connected as the application role (NOSUPERUSER NOBYPASSRLS) so RLS is
 // actually enforced.
@@ -106,20 +109,19 @@ func (s *Store) loadControl(ctx context.Context, q *dbx.Queries, tenantID, contr
 // so a control whose evidence was pushed under an SCF anchor string is also
 // found, and so are the tenant's unbound records of the kinds the control's
 // queries declare (#2817, internal/evidence/unbound).
-func (s *Store) loadEvidence(ctx context.Context, q *dbx.Queries, tenantID, controlID uuid.UUID, controlRef string, asOf, payloadSince time.Time) ([]allRecord, error) {
-	since := pgtype.Timestamptz{}
-	if !payloadSince.IsZero() {
-		since = pgTimestamptz(payloadSince)
-	}
-	rows, err := q.ListEvidenceForControlAsOf(ctx, dbx.ListEvidenceForControlAsOfParams{
+func (s *Store) loadEvidence(ctx context.Context, q *dbx.Queries, tenantID, controlID uuid.UUID, controlRef string, asOf time.Time, bounds ...evidenceBound) ([]allRecord, error) {
+	params := dbx.ListEvidenceForControlAsOfParams{
 		TenantID:     pgUUID(tenantID),
 		ControlID:    pgUUID(controlID),
 		ControlRef:   controlRef,
 		UnboundKinds: routed.ControlFreeKinds(),
 		RoutedKinds:  routed.Kinds(),
 		ObservedAt:   pgTimestamptz(asOf),
-		PayloadSince: since,
-	})
+	}
+	for _, bound := range bounds {
+		bound(&params)
+	}
+	rows, err := q.ListEvidenceForControlAsOf(ctx, params)
 	if err != nil {
 		return nil, fmt.Errorf("list evidence for control: %w", err)
 	}
@@ -141,6 +143,25 @@ func (s *Store) loadEvidence(ctx context.Context, q *dbx.Queries, tenantID, cont
 		out = append(out, rec)
 	}
 	return out, nil
+}
+
+// evidenceBound narrows a ledger read. Evaluation reads with none.
+type evidenceBound func(*dbx.ListEvidenceForControlAsOfParams)
+
+// loadExplainEvidence reads what an explanation at instant needs, not the
+// control's whole history (#3263): the rows observed since windowStart or,
+// when there are none, the newest older one, which tells stale from no
+// evidence. Both reads take only rows ingested by instant.
+func (s *Store) loadExplainEvidence(ctx context.Context, q *dbx.Queries, tenantID, controlID uuid.UUID, windowStart, instant time.Time) ([]allRecord, error) {
+	ingested := func(p *dbx.ListEvidenceForControlAsOfParams) { p.IngestedBy = pgTimestamptz(instant) }
+	ref := controlID.String()
+	records, err := s.loadEvidence(ctx, q, tenantID, controlID, ref, FarFuture, ingested,
+		func(p *dbx.ListEvidenceForControlAsOfParams) { p.ObservedSince = pgTimestamptz(windowStart) })
+	if err != nil || len(records) > 0 {
+		return records, err
+	}
+	return s.loadEvidence(ctx, q, tenantID, controlID, ref, FarFuture, ingested,
+		func(p *dbx.ListEvidenceForControlAsOfParams) { one := int32(1); p.MaxRows = &one })
 }
 
 // loadActiveExceptions reads the control's exceptions in status 'active'

@@ -76,6 +76,13 @@ evaluation succeeded. The next successful evaluation clears
 the mark. **Evaluate now** answers a timeout with `evaluation timed out`
 (504). No email or chat notification is sent.
 
+After a timeout, newly ingested evidence does not run the control again: each
+run would spend the whole time limit and delay the records queued behind it.
+The scheduled recompute (hourly by default) and **Evaluate now** still run it,
+and once it succeeds, ingest evaluates it again. Risk residual scores are
+computed from its last good state, and the stored scores of the linked risks
+are recalculated when it succeeds.
+
 ### The SQL evidence-query sandbox
 
 A `sql` evidence query is **read-only and evidence-only**. It does NOT run
