@@ -62,6 +62,27 @@ describe("POST /api/admin/users/revoke", () => {
     );
   });
 
+  test("passes remove_membership up and the ended grant back (#3288)", async () => {
+    mockCookieGet.mockReturnValue({ value: "test-bearer-479" });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ super_admin_grant: "ended" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const res = await POST(
+      makeReq({
+        user_id: USER_ID,
+        tenant_id: TENANT_ID,
+        remove_membership: true,
+      }),
+    );
+    expect(await res.json()).toEqual({ ok: true, super_admin_grant: "ended" });
+    expect(String(fetchSpy.mock.calls[0][1]?.body)).toContain(
+      '"remove_membership":true',
+    );
+  });
+
   test("upstream 403 passes through (AC-5)", async () => {
     mockCookieGet.mockReturnValue({ value: "test-bearer-479" });
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(

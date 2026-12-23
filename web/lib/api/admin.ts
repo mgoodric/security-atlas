@@ -386,6 +386,8 @@ export type AssignUserResponse = {
   idp_issuer: string;
   idp_subject: string;
   membership_created: boolean;
+  // #3288: re-adding this account made a super admin grant usable again.
+  super_admin_grant?: "restored";
 };
 
 export type RevokeUserRequest = {
@@ -393,6 +395,10 @@ export type RevokeUserRequest = {
   tenant_id: string;
   remove_membership?: boolean;
 };
+
+// #3288: removing a membership ended the account's super admin grant. Any
+// other revoke is a 204, which reads as {}.
+export type RevokeUserResult = { super_admin_grant?: "ended" };
 
 // deriveCrossTenant reports whether the upstream list response is the
 // super_admin cross-tenant shape. The cross-tenant shape tags every row
@@ -450,7 +456,7 @@ export async function assignAdminUser(
 export async function revokeAdminUser(
   bearer: string,
   req: RevokeUserRequest,
-): Promise<void> {
+): Promise<RevokeUserResult> {
   const res = await fetch(`${apiBaseURL()}/v1/admin/users/revoke`, {
     method: "POST",
     headers: {
@@ -463,6 +469,7 @@ export async function revokeAdminUser(
     const msg = await upstreamErrorMessage(res);
     throw new APIError(res.status, msg);
   }
+  return res.status === 204 ? {} : ((await res.json()) as RevokeUserResult);
 }
 
 // ===== Slice 278 — Admin demo-seed UI (binds to internal/api/admindemo) =====

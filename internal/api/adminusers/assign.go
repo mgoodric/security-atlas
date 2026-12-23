@@ -167,6 +167,15 @@ type AssignResponse struct {
 	IDPIssuer         string   `json:"idp_issuer"`
 	IDPSubject        string   `json:"idp_subject"`
 	MembershipCreated bool     `json:"membership_created"`
+	// SuperAdminGrant is "restored" when re-adding this account made a
+	// super_admin grant on it usable again (#3288).
+	SuperAdminGrant string `json:"super_admin_grant,omitempty"`
+}
+
+// RevokeResponse is the 200 body of a revoke that ended a super_admin grant.
+// Every other successful revoke is a 204.
+type RevokeResponse struct {
+	SuperAdminGrant string `json:"super_admin_grant"`
 }
 
 // CrossTenantUserResponse is one row of the super-admin cross-tenant user
@@ -411,6 +420,10 @@ func (h *Handler) Assign(w http.ResponseWriter, r *http.Request) {
 			httpresp.WriteError(w, http.StatusNotFound, "target user identity not found")
 			return
 		}
+		if errors.Is(err, errRestoreNeedsSuperAdmin) {
+			httpresp.WriteError(w, http.StatusForbidden, restoreNeedsSuperAdminReason)
+			return
+		}
 		httperr.WriteInternal(w, r, "assign user", err)
 		return
 	}
@@ -505,6 +518,7 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 	//    the principal key.
 	var destUserID uuid.UUID
 	membershipCreated := false
+	grantOutcome := ""
 	err = tx.QueryRow(ctx,
 		`SELECT id FROM users
 		  WHERE tenant_id = $1 AND idp_issuer = $2 AND idp_subject = $3`,
@@ -525,12 +539,27 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 		return AssignResponse{}, fmt.Errorf("lookup dest membership: %w", err)
 	default:
 		// Re-activate a previously soft-disabled membership on re-assign.
-		if _, uerr := tx.Exec(ctx,
+		tag, uerr := tx.Exec(ctx,
 			`UPDATE users SET status = 'active', updated_at = now()
 			  WHERE id = $1 AND status <> 'active'`,
 			destUserID,
-		); uerr != nil {
+		)
+		if uerr != nil {
 			return AssignResponse{}, fmt.Errorf("reactivate dest membership: %w", uerr)
+		}
+		if tag.RowsAffected() > 0 {
+			// #3288: re-enabling an account that holds a grant hands it
+			// install-wide authority, so only a super_admin may.
+			held, herr := holdsGrant(ctx, tx, p.destTenant, destUserID)
+			if herr != nil {
+				return AssignResponse{}, herr
+			}
+			if held {
+				if !p.isSuper {
+					return AssignResponse{}, errRestoreNeedsSuperAdmin
+				}
+				grantOutcome = grantRestored
+			}
 		}
 	}
 
@@ -559,6 +588,7 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 		isSuper:       p.isSuper,
 		crossTenant:   p.crossTenant,
 		useAuthPool:   useAuthPool,
+		grantOutcome:  grantOutcome,
 	}); err != nil {
 		return AssignResponse{}, err
 	}
@@ -577,6 +607,7 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 		IDPIssuer:         idpIssuer,
 		IDPSubject:        idpSubject,
 		MembershipCreated: membershipCreated,
+		SuperAdminGrant:   grantOutcome,
 	}, nil
 }
 
@@ -676,7 +707,20 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	grantOutcome := ""
 	if req.RemoveMembership {
+		ended, gerr := h.endGrant(r.Context(), tx, destTenant, targetUserID)
+		if gerr != nil {
+			if errors.Is(gerr, errLastSuperAdmin) {
+				httpresp.WriteError(w, http.StatusConflict, lastSuperAdminReason)
+				return
+			}
+			httperr.WriteInternal(w, r, "end super_admin grant", gerr)
+			return
+		}
+		if ended {
+			grantOutcome = grantEnded
+		}
 		if _, uerr := tx.Exec(r.Context(),
 			`UPDATE users SET status = 'disabled', updated_at = now()
 			  WHERE id = $1 AND tenant_id = $2`,
@@ -714,9 +758,16 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 		isSuper:       isSuper,
 		crossTenant:   crossTenant,
 		useAuthPool:   useAuthPool,
+		grantOutcome:  grantOutcome,
 	}); aerr != nil {
 		httperr.WriteInternal(w, r, "revoke audit", aerr)
 		return
+	}
+	if grantOutcome == grantEnded {
+		if aerr := writeGrantEndedAudit(r.Context(), tx, actorID, sessionTenant, targetUserID); aerr != nil {
+			httperr.WriteInternal(w, r, "grant revoke audit", aerr)
+			return
+		}
 	}
 
 	if h.beforeRevokeCommit != nil {
@@ -731,6 +782,11 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 		h.creds.RevokeUserInMemory(destTenant.String(), targetUserID.String())
 	}
 
+	if grantOutcome == grantEnded {
+		emitGrantEndedSink(r.Context(), actorID, sessionTenant, targetUserID)
+		httpresp.WriteJSON(w, http.StatusOK, RevokeResponse{SuperAdminGrant: grantOutcome})
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -746,6 +802,7 @@ type auditAssignParams struct {
 	isSuper       bool
 	crossTenant   bool
 	useAuthPool   bool
+	grantOutcome  string // "", grantEnded or grantRestored
 }
 
 // writeAssignAudit writes the audit rows in the same transaction as the
@@ -759,12 +816,16 @@ type auditAssignParams struct {
 //     a super_admin, so writing a super_admin_audit_log row would
 //     mis-attribute platform-global authority.
 func (h *Handler) writeAssignAudit(ctx context.Context, tx pgx.Tx, p auditAssignParams) error {
-	afterBlob := mustMarshalJSON(map[string]any{
+	after := map[string]any{
 		"target_user_id": p.destUserID.String(),
 		"dest_tenant_id": p.destTenant.String(),
 		"roles":          p.roles,
 		"cross_tenant":   p.crossTenant,
-	})
+	}
+	if p.grantOutcome != "" {
+		after["super_admin_grant"] = p.grantOutcome
+	}
+	afterBlob := mustMarshalJSON(after)
 	beforeBlob := mustMarshalJSON(map[string]any{})
 
 	// me_audit_log — explicit tenant_id keeps it correct under BOTH pools.
@@ -776,11 +837,16 @@ func (h *Handler) writeAssignAudit(ctx context.Context, tx pgx.Tx, p auditAssign
 		return fmt.Errorf("insert me_audit_log: %w", err)
 	}
 
-	if p.crossTenant && p.isSuper {
-		payload := mustMarshalJSON(map[string]any{
+	// A restored grant is platform-wide news even within one tenant.
+	if p.isSuper && (p.crossTenant || p.grantOutcome == grantRestored) {
+		fields := map[string]any{
 			"dest_tenant_id": p.destTenant.String(),
 			"roles":          p.roles,
-		})
+		}
+		if p.grantOutcome != "" {
+			fields["super_admin_grant"] = p.grantOutcome
+		}
+		payload := mustMarshalJSON(fields)
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO super_admin_audit_log
 			 (action, target_user_id, actor_user_id, actor_tenant_id, payload_json)

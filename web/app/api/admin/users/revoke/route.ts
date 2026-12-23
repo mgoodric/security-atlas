@@ -7,6 +7,8 @@
 // verbatim. On success the upstream returns 204; this route returns 200
 // + {ok:true} so the browser fetch's `res.ok` is true and the page's
 // TanStack mutation resolves (a 204 has no JSON body to parse).
+// A removal that ended a super admin grant answers 200 with
+// super_admin_grant, which is passed through (#3288).
 
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
@@ -33,12 +35,12 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    await revokeAdminUser(bearer, {
+    const out = await revokeAdminUser(bearer, {
       user_id: (body.user_id ?? "").trim(),
       tenant_id: (body.tenant_id ?? "").trim(),
       remove_membership: body.remove_membership === true,
     });
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, ...out });
   } catch (err) {
     const e = err as { status?: number; message?: string };
     return NextResponse.json(

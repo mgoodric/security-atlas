@@ -202,6 +202,24 @@ in the caller's tenant. Revoke one with
 `POST /v1/admin/credentials/<id>/revoke` or
 `atlas-cli credentials revoke --id <id>`.
 
+## Removing a super admin's membership
+
+A super admin grant applies to the whole install. Removing the
+membership of the account that holds it (**Admin → Users**, **Revoke
+roles** with **Also remove their membership**) ends the grant, even when
+the person removing it is only a tenant admin. Re-adding the account does
+not bring the grant back; a super admin has to grant it again. Removing
+the last active super admin is refused.
+
+An account can also be disabled while it still holds a grant: it was
+removed on an earlier version, or SCIM deprovisioned it. Only a super
+admin can re-add such an account from **Admin → Users**, which makes the
+grant active again. SCIM reactivation is not restricted this way, so
+check the grant before reactivating a super admin from your identity
+provider.
+
+Both outcomes are shown on the page and recorded in the audit log.
+
 ## Why eventual?
 
 Eventual eviction is the OAuth-standard contract for stateless
