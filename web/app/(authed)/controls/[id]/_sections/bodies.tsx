@@ -75,9 +75,12 @@ import {
 } from "@/lib/api/control-detail";
 import { type EvidenceListResponse } from "@/lib/api/evidence";
 import { type ExceptionsListResponse } from "@/lib/api/exceptions";
+import { type ControlVersionsResponse } from "@/lib/api/unmapped";
 import { enumLabel } from "@/lib/labels/enum-labels";
 import { frameworkLabel } from "@/lib/labels/framework-label";
 import { normaliseUserId } from "@/lib/person";
+
+import { anchorFitLabel } from "../../filters";
 
 import { statusPillClass } from "@/app/(authed)/exceptions/lifecycle";
 import { formatResidualScore } from "@/app/(authed)/risks/filters";
@@ -295,6 +298,79 @@ export function RisksBody({
     <p className="text-sm text-muted-foreground" data-testid="risks-empty">
       No risks are linked to this control.
     </p>
+  );
+}
+
+// #3215 — the control's versions: each one's anchor and fit, who made it and
+// when, and a link to an earlier version, where its evidence stays.
+export function VersionHistoryBody({
+  versionsQ,
+}: {
+  versionsQ: ReturnType<typeof useQuery<ControlVersionsResponse>>;
+}) {
+  if (versionsQ.isLoading) return <Skeleton className="h-16 w-full" />;
+  if (versionsQ.error) {
+    return (
+      <p className="text-sm text-destructive" data-testid="versions-error">
+        Could not load versions: {(versionsQ.error as Error).message}
+      </p>
+    );
+  }
+  return (
+    <ul className="space-y-2 text-xs" data-testid="version-history-list">
+      {(versionsQ.data?.versions ?? []).map((v) => (
+        <li
+          key={v.control_id}
+          className="text-muted-foreground"
+          data-testid="version-history-entry"
+        >
+          <span className="text-foreground">Version {v.version}</span>
+          {v.current ? " (current)" : null} ·{" "}
+          {v.scf_id ? (
+            <span className="font-mono">
+              {v.scf_release ? anchorAt(v.scf_id, v.scf_release) : v.scf_id}
+            </span>
+          ) : (
+            "no anchor"
+          )}{" "}
+          · {anchorFitLabel(v.anchor_fit)}
+          {v.uploaded_at ? (
+            <>
+              {" · "}
+              <Timestamp
+                value={v.uploaded_at}
+                className="text-muted-foreground"
+              />
+            </>
+          ) : null}
+          {v.uploaded_by ? (
+            <>
+              {" · by "}
+              <Person
+                id={v.uploaded_by}
+                className="text-foreground"
+                testId="version-history-by"
+              />
+            </>
+          ) : null}
+          {v.current ? null : (
+            <>
+              {" · "}
+              <Link
+                href={`/controls/${encodeURIComponent(v.control_id)}`}
+                className="underline underline-offset-3"
+                data-testid="version-history-link"
+              >
+                Evidence and record of version {v.version}
+              </Link>
+            </>
+          )}
+          {v.anchor_fit_note ? (
+            <span className="block pl-4">{v.anchor_fit_note}</span>
+          ) : null}
+        </li>
+      ))}
+    </ul>
   );
 }
 

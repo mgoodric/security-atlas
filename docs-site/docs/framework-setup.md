@@ -144,10 +144,25 @@ mapped yet** on the row, or run
 `atlas-cli controls import approve <batch> <row> --not-mapped`. A named
 person has to approve it, and **Approve clear rows** never chooses it.
 
-To list what is left to map, filter the Controls page by **Anchor fit:
-Not mapped yet**. To map one, re-upload its bundle with `scf_anchor_id`,
-`scf_release` and `anchor_fit: exact` or `partial`. That creates a new
-version of the control, as any change of fit does.
+**Controls → Not mapped yet** lists every control left to map, with how many
+there are. For each one, either:
+
+- pick an SCF anchor, from suggestions (the same crosswalk and keyword
+  suggestions a control import gives, each showing how many of the control's
+  tested-under criteria it reaches) or from a search of the catalog. The
+  control is mapped as an `exact` fit in the SCF release shown; or
+- confirm that no SCF control fits, with a note. The control becomes
+  `anchor_fit: none`.
+
+Either choice needs a named person with the admin, GRC engineer or approver
+role, and creates a new version of the control, as any change of fit does.
+The control's **History** tab lists each version, who made it and when, and
+links to earlier versions, where their evidence stays. The downloaded bundle
+carries the choice. "Audited under" links an unanchored control to the same
+page, including one already confirmed as `none` that you now want to anchor.
+
+To record a `partial` fit instead, re-upload the bundle with
+`scf_anchor_id`, `scf_release`, `anchor_fit: partial` and a note.
 
 Owner, risk and exception links stay on the old version until a tenant
 admin moves them with `POST /v1/controls/{id}/carry-forward`, where `{id}`

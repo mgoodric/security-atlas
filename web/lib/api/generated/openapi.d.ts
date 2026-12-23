@@ -2423,6 +2423,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/controls/unmapped": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /v1/controls/unmapped — every current control not mapped yet, with its organisation control ID and tested-under criteria, and the count (#3215) */
+        get: operations["get-v1-controls-unmapped"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/controls/{id}/action-plans": {
         parameters: {
             query?: never;
@@ -2440,6 +2457,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/controls/{id}/anchor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /v1/controls/{id}/anchor — anchor an unanchored control on an SCF code of the named release, as a new revision; a person with the approver role (#3215) */
+        post: operations["post-v1-controls-id-anchor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/controls/{id}/anchor-history": {
         parameters: {
             query?: never;
@@ -2449,6 +2483,23 @@ export interface paths {
         };
         /** GET /v1/controls/{id}/anchor-history — every SCF remap decision on any revision of the control's bundle (decision, bulk, legacy code@release, new code@release, new revision, reason, decided_by, decided_at), newest first, keyset paged by limit and cursor; 404 for a control that is not the caller's tenant's (#2392) */
         get: operations["get-v1-controls-id-anchor-history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/controls/{id}/anchor-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /v1/controls/{id}/anchor-suggestions — an unanchored control with the control import's crosswalk and keyword anchor suggestions from the current SCF release; 409 when it is already mapped (#3215) */
+        get: operations["get-v1-controls-id-anchor-suggestions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2661,6 +2712,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/controls/{id}/no-fit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /v1/controls/{id}/no-fit — confirm with a note that no SCF control fits a not-mapped-yet control, as a new revision; a person with the approver role (#3215) */
+        post: operations["post-v1-controls-id-no-fit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/controls/{id}/owner": {
         parameters: {
             query?: never;
@@ -2721,6 +2789,23 @@ export interface paths {
         };
         /** GET /v1/controls/{id}/state */
         get: operations["get-v1-controls-id-state"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/controls/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /v1/controls/{id}/versions — every revision of the control's bundle with its anchor, fit, note, who uploaded it and when, newest first (#3215) */
+        get: operations["get-v1-controls-id-versions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6222,6 +6307,39 @@ export interface components {
             actors: string[];
             truncated: boolean;
         };
+        Candidate: {
+            rank: number;
+            scf_anchor_id: string;
+            scf_id: string;
+            title: string;
+            source: string;
+            reaches: components["schemas"]["Requirement"][];
+            tested_count: number;
+            strength?: number;
+            ai_assisted: boolean;
+            rationale?: string;
+        };
+        ControlSuggestions: {
+            control: components["schemas"]["UnmappedControl"];
+            scf_release: string;
+            candidates: components["schemas"]["Candidate"][];
+        };
+        ControlVersion: {
+            control_id: string;
+            version: number;
+            current: boolean;
+            anchor_fit: string;
+            anchor_fit_note: null | string;
+            scf_id: null | string;
+            scf_release: null | string;
+            uploaded_by: null | string;
+            uploaded_at: null | string;
+        };
+        ControlVersionsResponse: {
+            control_id: string;
+            versions: components["schemas"]["ControlVersion"][];
+            count: number;
+        };
         EdgeRemapProposal: {
             id: string;
             edge_id: string;
@@ -6298,6 +6416,20 @@ export interface components {
             total: number;
             next_cursor?: string;
         };
+        Requirement: {
+            code: string;
+            requirement_id: string;
+        };
+        SettleResult: {
+            /** Format: uuid */
+            control_id: string;
+            /** Format: uuid */
+            superseded_id: string;
+            version: number;
+            anchor_fit: string;
+            scf_id?: string;
+            scf_release?: string;
+        };
         TenantResponse: {
             tenant: components["schemas"]["TenantSettings"];
         };
@@ -6313,6 +6445,24 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        TestedCriterion: {
+            framework: string;
+            code: string;
+            requirement_id: string;
+        };
+        UnmappedControl: {
+            id: string;
+            bundle_id: string;
+            version: number;
+            title: string;
+            org_control_id: string;
+            anchor_fit: string;
+            tested_under: components["schemas"]["TestedCriterion"][];
+        };
+        UnmappedResponse: {
+            controls: components["schemas"]["UnmappedControl"][];
+            count: number;
         };
     };
     responses: never;
@@ -9899,6 +10049,35 @@ export interface operations {
             };
         };
     };
+    "get-v1-controls-unmapped": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnmappedResponse"];
+                };
+            };
+            /** @description Error. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "get-v1-controls-id-action-plans": {
         parameters: {
             query?: never;
@@ -9921,6 +10100,37 @@ export interface operations {
             };
         };
     };
+    "post-v1-controls-id-anchor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettleResult"];
+                };
+            };
+            /** @description Error. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "get-v1-controls-id-anchor-history": {
         parameters: {
             query?: never;
@@ -9939,6 +10149,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "get-v1-controls-id-anchor-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControlSuggestions"];
+                };
+            };
+            /** @description Error. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
@@ -10207,6 +10448,37 @@ export interface operations {
             };
         };
     };
+    "post-v1-controls-id-no-fit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettleResult"];
+                };
+            };
+            /** @description Error. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "post-v1-controls-id-owner": {
         parameters: {
             query?: never;
@@ -10291,6 +10563,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "get-v1-controls-id-versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControlVersionsResponse"];
+                };
+            };
+            /** @description Error. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };

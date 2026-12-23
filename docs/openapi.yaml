@@ -2906,6 +2906,26 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /v1/controls/unmapped:
+    get:
+      summary: GET /v1/controls/unmapped — every current control not mapped yet, with its organisation control ID and tested-under criteria, and the count (#3215)
+      tags: [controls]
+      operationId: get-v1-controls-unmapped
+      security:
+        - bearer: []
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UnmappedResponse"
+        default:
+          description: Error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /v1/controls/{id}/action-plans:
     get:
       summary: GET /v1/controls/{id}/action-plans
@@ -2926,6 +2946,32 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Ack"
+  /v1/controls/{id}/anchor:
+    post:
+      summary: POST /v1/controls/{id}/anchor — anchor an unanchored control on an SCF code of the named release, as a new revision; a person with the approver role (#3215)
+      tags: [controls]
+      operationId: post-v1-controls-id-anchor
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettleResult"
+        default:
+          description: Error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /v1/controls/{id}/anchor-history:
     get:
       summary: GET /v1/controls/{id}/anchor-history — every SCF remap decision on any revision of the control's bundle (decision, bulk, legacy code@release, new code@release, new revision, reason, decided_by, decided_at), newest first, keyset paged by limit and cursor; 404 for a control that is not the caller's tenant's (#2392)
@@ -2946,6 +2992,32 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Ack"
+  /v1/controls/{id}/anchor-suggestions:
+    get:
+      summary: GET /v1/controls/{id}/anchor-suggestions — an unanchored control with the control import's crosswalk and keyword anchor suggestions from the current SCF release; 409 when it is already mapped (#3215)
+      tags: [controls]
+      operationId: get-v1-controls-id-anchor-suggestions
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ControlSuggestions"
+        default:
+          description: Error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /v1/controls/{id}/applicability:
     get:
       summary: GET /v1/controls/{id}/applicability
@@ -3186,6 +3258,32 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Ack"
+  /v1/controls/{id}/no-fit:
+    post:
+      summary: POST /v1/controls/{id}/no-fit — confirm with a note that no SCF control fits a not-mapped-yet control, as a new revision; a person with the approver role (#3215)
+      tags: [controls]
+      operationId: post-v1-controls-id-no-fit
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettleResult"
+        default:
+          description: Error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /v1/controls/{id}/owner:
     post:
       summary: POST /v1/controls/{id}/owner
@@ -3266,6 +3364,32 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Ack"
+  /v1/controls/{id}/versions:
+    get:
+      summary: GET /v1/controls/{id}/versions — every revision of the control's bundle with its anchor, fit, note, who uploaded it and when, newest first (#3215)
+      tags: [controls]
+      operationId: get-v1-controls-id-versions
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ControlVersionsResponse"
+        default:
+          description: Error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /v1/controls:bulk-assign-owner:
     post:
       summary: POST /v1/controls:bulk-assign-owner
@@ -7907,6 +8031,116 @@ components:
             type: string
         truncated:
           type: boolean
+    Candidate:
+      type: object
+      required:
+        - rank
+        - scf_anchor_id
+        - scf_id
+        - title
+        - source
+        - reaches
+        - tested_count
+        - ai_assisted
+      additionalProperties: false
+      properties:
+        rank:
+          type: integer
+        scf_anchor_id:
+          type: string
+        scf_id:
+          type: string
+        title:
+          type: string
+        source:
+          type: string
+        reaches:
+          type: array
+          items:
+            $ref: "#/components/schemas/Requirement"
+        tested_count:
+          type: integer
+        strength:
+          type: number
+        ai_assisted:
+          type: boolean
+        rationale:
+          type: string
+    ControlSuggestions:
+      type: object
+      required:
+        - control
+        - scf_release
+        - candidates
+      additionalProperties: false
+      properties:
+        control:
+          $ref: "#/components/schemas/UnmappedControl"
+        scf_release:
+          type: string
+        candidates:
+          type: array
+          items:
+            $ref: "#/components/schemas/Candidate"
+    ControlVersion:
+      type: object
+      required:
+        - control_id
+        - version
+        - current
+        - anchor_fit
+        - anchor_fit_note
+        - scf_id
+        - scf_release
+        - uploaded_by
+        - uploaded_at
+      additionalProperties: false
+      properties:
+        control_id:
+          type: string
+        version:
+          type: integer
+        current:
+          type: boolean
+        anchor_fit:
+          type: string
+        anchor_fit_note:
+          oneOf:
+            - type: "null"
+            - type: string
+        scf_id:
+          oneOf:
+            - type: "null"
+            - type: string
+        scf_release:
+          oneOf:
+            - type: "null"
+            - type: string
+        uploaded_by:
+          oneOf:
+            - type: "null"
+            - type: string
+        uploaded_at:
+          oneOf:
+            - type: "null"
+            - type: string
+              format: date-time
+    ControlVersionsResponse:
+      type: object
+      required:
+        - control_id
+        - versions
+        - count
+      additionalProperties: false
+      properties:
+        control_id:
+          type: string
+        versions:
+          type: array
+          items:
+            $ref: "#/components/schemas/ControlVersion"
+        count:
+          type: integer
     EdgeRemapProposal:
       type: object
       required:
@@ -8142,6 +8376,40 @@ components:
           type: integer
         next_cursor:
           type: string
+    Requirement:
+      type: object
+      required:
+        - code
+        - requirement_id
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+        requirement_id:
+          type: string
+    SettleResult:
+      type: object
+      required:
+        - control_id
+        - superseded_id
+        - version
+        - anchor_fit
+      additionalProperties: false
+      properties:
+        control_id:
+          type: string
+          format: uuid
+        superseded_id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+        anchor_fit:
+          type: string
+        scf_id:
+          type: string
+        scf_release:
+          type: string
     TenantResponse:
       type: object
       required:
@@ -8184,3 +8452,58 @@ components:
         updated_at:
           type: string
           format: date-time
+    TestedCriterion:
+      type: object
+      required:
+        - framework
+        - code
+        - requirement_id
+      additionalProperties: false
+      properties:
+        framework:
+          type: string
+        code:
+          type: string
+        requirement_id:
+          type: string
+    UnmappedControl:
+      type: object
+      required:
+        - id
+        - bundle_id
+        - version
+        - title
+        - org_control_id
+        - anchor_fit
+        - tested_under
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        bundle_id:
+          type: string
+        version:
+          type: integer
+        title:
+          type: string
+        org_control_id:
+          type: string
+        anchor_fit:
+          type: string
+        tested_under:
+          type: array
+          items:
+            $ref: "#/components/schemas/TestedCriterion"
+    UnmappedResponse:
+      type: object
+      required:
+        - controls
+        - count
+      additionalProperties: false
+      properties:
+        controls:
+          type: array
+          items:
+            $ref: "#/components/schemas/UnmappedControl"
+        count:
+          type: integer
