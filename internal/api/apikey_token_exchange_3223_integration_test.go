@@ -12,6 +12,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -283,6 +284,27 @@ func TestAPIKeyExchange3223_DeviceFlowTokenCannotIssue(t *testing.T) {
 	}
 }
 
+// Rotating hands the successor's secret to the caller, so a personal key is
+// never rotated, by its owner or by anyone else.
+func TestAPIKeyExchange3223_PersonalKeyCannotBeRotated(t *testing.T) {
+	e := newEnv3223(t)
+	_, owner := e.person(t, e.tenant, "admin")
+	_, otherAdmin := e.person(t, e.tenant, "admin")
+	id, _ := e.issue(t, owner, hour3223)
+	for name, session := range map[string]string{"owner": owner, "other admin": otherAdmin} {
+		got, out := e.call(t, http.MethodPost, "/v1/admin/credentials/"+id+"/rotate", session, "", "")
+		if got != http.StatusForbidden || out["bearer_token"] != nil {
+			t.Errorf("%s rotate = %d %v; want 403 and no secret", name, got, out["error"])
+		}
+	}
+	// A super-admin skips the handler's ownership check; the store refuses.
+	_, plain, _, err := e.keys.Rotate(dbtest.WithTenantCtx(t, e.tenant), e.tenant,
+		uuid.MustParse(strings.TrimPrefix(id, "key_")), apikeystore.Actor{})
+	if !errors.Is(err, apikeystore.ErrPersonalKeyNotRotatable) || plain != "" {
+		t.Errorf("store rotate err = %v; want ErrPersonalKeyNotRotatable", err)
+	}
+}
+
 func TestAPIKeyExchange3223_Refusals(t *testing.T) {
 	e := newEnv3223(t)
 	user, session := e.person(t, e.tenant, "admin")
@@ -316,12 +338,10 @@ func TestAPIKeyExchange3223_Refusals(t *testing.T) {
 
 	oldID, old := e.issue(t, session, `{"ttl_seconds":86400}`)
 	uid := uuid.MustParse(strings.TrimPrefix(oldID, "key_"))
-	if _, _, _, err := e.keys.Rotate(dbtest.WithTenantCtx(t, e.tenant), e.tenant, uid, apikeystore.Actor{}); err != nil {
-		t.Fatalf("rotate: %v", err)
+	if _, err := e.admin.Exec(context.Background(), `UPDATE api_keys SET retires_at = now() - interval '1 minute' WHERE id = $1`, uid); err != nil {
+		t.Fatalf("retire: %v", err)
 	}
-	e.ahead.Store(int64(2 * time.Hour))
 	e.refused(t, "retired key", old)
-	e.ahead.Store(0)
 
 	_, orphan := e.issue(t, session, hour3223)
 	if _, err := e.admin.Exec(context.Background(), `UPDATE users SET status = 'disabled' WHERE id = $1`, user); err != nil {

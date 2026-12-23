@@ -24,6 +24,10 @@ const AuditActionKeyExchange = "api_key_exchange"
 // ErrTooManyKeys is returned by Issue when IssueInput.MaxOwnedLive is reached.
 var ErrTooManyKeys = errors.New("apikeystore: too many live keys")
 
+// ErrPersonalKeyNotRotatable is Rotate's refusal of a personal key: the owner
+// revokes it and creates another.
+var ErrPersonalKeyNotRotatable = errors.New("apikeystore: a personal API key cannot be rotated")
+
 // checkOwnedLimit enforces IssueInput.MaxOwnedLive inside the issuing
 // transaction. The advisory lock serializes one user's concurrent issues.
 func checkOwnedLimit(ctx context.Context, tx pgx.Tx, tenantID string, in IssueInput, now time.Time) error {

@@ -193,6 +193,11 @@ func (s *Store) Rotate(ctx context.Context, tenantID string, predecessorID uuid.
 	if pred.RevokedAt.Valid || pred.RetiresAt.Valid {
 		return credstore.Credential{}, "", time.Time{}, ErrUnknownKey
 	}
+	// #3223: a successor's secret would go to whoever rotates, who could
+	// exchange it and act as the owner. It would also restart the expiry.
+	if pred.Purpose != nil && *pred.Purpose == credstore.PurposeAPIAccess {
+		return credstore.Credential{}, "", time.Time{}, ErrPersonalKeyNotRotatable
+	}
 
 	in := IssueInput{
 		ScopePredicate: string(pred.ScopePredicate),

@@ -24,7 +24,8 @@ KEY_ID=$(printf '%s' "$RESPONSE" | jq -r .id); echo "$KEY_ID"
 unset RESPONSE
 ```
 
-The key is shown once. Keep the printed id: you need it to revoke the key.
+The key is shown once. Keep the printed id: you need it to revoke the key. A
+personal key cannot be rotated; revoke it and create another.
 
 | Field         | Rule                                                                                                                              |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------- |

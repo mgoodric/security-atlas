@@ -63,3 +63,10 @@ device approval stamps and a tenant switch keeps. `POST /v1/me/api-keys`
 refuses it, since it is what a tool holds. It may still revoke a key. A person
 who hands a tool their browser session is not detectable (the limit #3230
 documents).
+
+## D9. Personal keys are not rotated
+
+The admin rotate route returns the successor's secret to the caller. Its
+refusal for another user's key was skipped for a super-admin or admin-key
+caller, and a rotation restarts the expiry. `apikeystore.Rotate` therefore
+refuses `purpose = api-access` for everyone. The owner revokes and creates.
