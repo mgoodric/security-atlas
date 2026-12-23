@@ -375,3 +375,37 @@ func TestCrossTenantChange_RolesOnlyInPlatformLog_3311(t *testing.T) {
 		t.Errorf("platform membership_removed = %v, want true", platform["membership_removed"])
 	}
 }
+
+func TestCrossTenantAssign_ActorRowHoldsRequestedRoles_3311(t *testing.T) {
+	skipIfNoAdminPool(t)
+	session := seedTenant478(t, "test-3311-as-"+uuid.NewString()[:8])
+	dest := seedTenant478(t, "test-3311-ad-"+uuid.NewString()[:8])
+	actor := seedMember2261(t, session, "active", "")
+	seedSuperAdmin(t, actor)
+	// One principal, a member of dest already.
+	sub := "sub-" + uuid.NewString()
+	email := "test-3311-" + uuid.NewString()[:8] + "@example.com"
+	origin := seedUser478(t, session, email, "Target", "https://idp.test/", sub)
+	member := seedUser478(t, dest, email, "Target", "https://idp.test/", sub)
+	seedUserRole(t, dest, member.String(), "viewer")
+
+	rr := doJSON(t, newRouter478(t, session, actor, true), http.MethodPost, "/v1/admin/users/assign",
+		map[string]any{"user_id": origin.String(), "tenant_id": dest.String(), "roles": []string{"auditor"}})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("assign status = %d; body = %s", rr.Code, rr.Body.String())
+	}
+	rows := roleAudits3311(t, session, "user_tenant_assign")
+	if len(rows) != 1 {
+		t.Fatalf("user_tenant_assign rows = %d, want 1", len(rows))
+	}
+	want := map[string]any{
+		"target_user_id": member.String(), "dest_tenant_id": dest.String(),
+		"roles": []any{"auditor"}, "cross_tenant": true,
+	}
+	if !reflect.DeepEqual(rows[0].after, want) || len(rows[0].before) != 0 {
+		t.Errorf("actor's row: before = %v, after = %v; want {} and %v", rows[0].before, rows[0].after, want)
+	}
+	platform := platformRoles3311(t, actor, "user_tenant_assign")
+	assertRoles3311(t, "roles_before", map[string]any{"roles": platform["roles_before"]}, "viewer")
+	assertRoles3311(t, "roles_after", map[string]any{"roles": platform["roles_after"]}, "auditor", "viewer")
+}

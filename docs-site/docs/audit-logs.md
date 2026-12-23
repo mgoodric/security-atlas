@@ -91,7 +91,8 @@ mismatch, etc.
 ### `me_audit_log` — every self-service action
 
 Every action a user takes against their own profile, preferences, or
-sessions, plus a small set of cross-cutting read events.
+sessions, plus a small set of cross-cutting read events and admin changes,
+including changes to users' roles.
 
 | Column        | Meaning                                            |
 | ------------- | -------------------------------------------------- |
