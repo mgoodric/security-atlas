@@ -16,6 +16,8 @@
 //     log D1);
 //   - a bounded wait for a slot — over-cap callers wait up to a budget then are
 //     rejected with ErrQueueSaturated (mapped to 503), never blocked forever;
+//   - a share of the slots and of the queue per person and per tenant, so one
+//     requester exporting many PDFs cannot keep everyone else out (share.go);
 //   - a bounded, env-tunable render deadline — a deadline-exceeded render is
 //     reported as ErrRenderDeadline (mapped to 503), never a 500 / hang.
 //
@@ -33,6 +35,7 @@ package pdfrender
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"sync"
@@ -91,30 +94,50 @@ var (
 	// ErrQueueSaturated signals the concurrency cap is full and the bounded
 	// wait for a slot elapsed. The HTTP handler maps this to 503 (AC-3).
 	ErrQueueSaturated = errors.New("pdfrender: render queue saturated")
+
+	// errShareExhausted refuses a requester, or their tenant, that already has
+	// its share of the queue. It wraps ErrQueueSaturated, so every handler
+	// answers it as it answers a full queue.
+	errShareExhausted = fmt.Errorf("%w: requester or tenant is at its share", ErrQueueSaturated)
 )
 
 // Limiter is the process-wide render governor. The zero value is not usable;
 // use the package-level Default or construct one with New.
 type Limiter struct {
-	sem           chan struct{}
 	renderTimeout time.Duration
 	queueWait     time.Duration
+	slots         int
+	shares        Shares
+
+	mu      sync.Mutex
+	running int
+	waiting []*waiter // in arrival order
+	tenants map[string]*usage
+	persons map[string]*usage
+	grants  uint64 // counts grants, to order who was served last
 }
 
-// New builds a Limiter from explicit values. maxConcurrency < 1 is clamped to
-// 1 (a non-positive cap would deadlock every render). Exposed for tests; the
-// production path uses Default.
+// New builds a Limiter from explicit values, with the default Shares.
+// maxConcurrency < 1 is clamped to 1 (a non-positive cap would deadlock every
+// render). Exposed for tests; the production path uses Default.
 func New(maxConcurrency int, renderTimeout, queueWait time.Duration) *Limiter {
-	if maxConcurrency < 1 {
-		maxConcurrency = 1
-	}
+	return NewWithShares(maxConcurrency, renderTimeout, queueWait, DefaultShares(maxConcurrency))
+}
+
+// NewWithShares is New with explicit per-person and per-tenant shares. A slot
+// share is clamped to between 1 and maxConcurrency, a queue share to 0 or more.
+func NewWithShares(maxConcurrency int, renderTimeout, queueWait time.Duration, shares Shares) *Limiter {
+	maxConcurrency = max(maxConcurrency, 1)
 	if renderTimeout <= 0 {
 		renderTimeout = DefaultRenderTimeout
 	}
 	return &Limiter{
-		sem:           make(chan struct{}, maxConcurrency),
 		renderTimeout: renderTimeout,
 		queueWait:     queueWait,
+		slots:         maxConcurrency,
+		shares:        shares.clamp(maxConcurrency),
+		tenants:       map[string]*usage{},
+		persons:       map[string]*usage{},
 	}
 }
 
@@ -141,10 +164,12 @@ func Default() *Limiter {
 	defaultOnce.Do(func() {
 		defaultMu.Lock()
 		if defaultLim == nil {
-			defaultLim = New(
-				envMaxConcurrencyValue(),
+			slots := envMaxConcurrencyValue()
+			defaultLim = NewWithShares(
+				slots,
 				envRenderTimeoutValue(),
 				envQueueWaitValue(),
+				envSharesValue(slots),
 			)
 		}
 		defaultMu.Unlock()
@@ -179,10 +204,12 @@ func (l *Limiter) RenderTimeout() time.Duration { return l.renderTimeout }
 type renderFunc func(ctx context.Context) ([]byte, error)
 
 // Do acquires a render slot (waiting up to queueWait), then runs fn under a
-// context bounded by renderTimeout. It returns one of:
+// context bounded by renderTimeout. The requester and tenant whose shares the
+// render counts against are read from ctx. It returns one of:
 //
 //   - the rendered bytes + nil on success;
-//   - ErrQueueSaturated if no slot freed within queueWait;
+//   - ErrQueueSaturated if no slot freed within queueWait, or at once if the
+//     requester or their tenant already has its share of the queue;
 //   - ErrRenderDeadline if fn did not finish within renderTimeout because the
 //     render context's deadline elapsed;
 //   - the parent ctx's error if the CALLER's context was cancelled while
@@ -200,32 +227,11 @@ func (l *Limiter) Do(ctx context.Context, fn renderFunc) ([]byte, error) {
 		return nil, err
 	}
 
-	// Acquire a slot with a bounded wait. A non-positive queueWait means
-	// "fail fast" — try once, then saturate.
-	if l.queueWait <= 0 {
-		select {
-		case l.sem <- struct{}{}:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		default:
-			return nil, ErrQueueSaturated
-		}
-	} else {
-		waitCtx, cancelWait := context.WithTimeout(ctx, l.queueWait)
-		select {
-		case l.sem <- struct{}{}:
-			cancelWait()
-		case <-waitCtx.Done():
-			cancelWait()
-			// Distinguish "the caller went away" from "we waited out the
-			// queue budget". Only the latter is a 503-able saturation.
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			return nil, ErrQueueSaturated
-		}
+	release, err := l.acquire(ctx)
+	if err != nil {
+		return nil, err
 	}
-	defer func() { <-l.sem }()
+	defer release()
 
 	renderCtx, cancel := context.WithTimeout(ctx, l.renderTimeout)
 	defer cancel()
