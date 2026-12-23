@@ -2821,7 +2821,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/controls/{id}/state — the control's latest state per scope cell, with evaluation_failure while the latest evaluation failed or timed out; ?scope, ?as-of, and ?include=explanation (why: each query's outcome, missing evidence kinds and, for a role that reads evidence, the record ids; 429 past 2 concurrent per caller or half the database pool in all; #3227, #3263) */
+        /** GET /v1/controls/{id}/state — the control's latest state per scope cell, with evaluation_failure while the latest evaluation failed or timed out; ?scope, ?as-of, and ?include=explanation (why: each query's outcome, missing evidence kinds and, for a role that reads evidence, the record ids; 429 past half the database pool in all, or past 2 concurrent per caller (1 with a small pool); #3227, #3263) */
         get: operations["get-v1-controls-id-state"];
         put?: never;
         post?: never;

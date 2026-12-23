@@ -49,7 +49,8 @@ rest" is a second change; the ticket stays open for it.
   evaluation that clears a recorded failure then recalculates the stored
   residual scores of the linked risks, through a hook `internal/risk` registers
   in `eval` at init (`eval` cannot import `risk`). It runs after the
-  evaluation commits; a process that stops between the two leaves the score
+  evaluation commits; a recalculation that fails (it is logged), or a process
+  that stops between the two, leaves the score
   until the next evidence or link change.
 - **D9. The overall explanation limit is half the pool**, at least one, and one
   principal may hold at most one fewer than that (never more than two), so that
