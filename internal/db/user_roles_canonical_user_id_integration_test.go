@@ -162,6 +162,9 @@ func TestUserRolesCanonicalUserID(t *testing.T) {
 		grant("key_2661", "viewer", "key", 5)
 
 		exec(snippet)
+		// The runbook commits here. Run what a commit would, since ALTER
+		// TABLE refuses while deferred triggers are pending (#3262).
+		exec(`SET CONSTRAINTS ALL IMMEDIATE`)
 		exec(string(up))
 
 		rows, err := tx.Query(ctx,

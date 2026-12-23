@@ -93,7 +93,7 @@ func newDeviceDenyHarness(t *testing.T, now func() time.Time) deviceDenyHarness 
 func (h deviceDenyHarness) insertApprovedCode(t *testing.T, expiresAt time.Time) (string, string) {
 	t.Helper()
 	ctx := context.Background()
-	deviceCode := "atlas-test-device-code-" + uuid.NewString()
+	deviceCode := newDeviceCode()
 	userCode := shortUserCode(t)
 	if err := h.devCodes.Insert(ctx, oauth.DeviceCodeRow{
 		DeviceCode: deviceCode,
@@ -158,7 +158,7 @@ func TestIntegrationDeviceFlow_ExpiredUnapprovedCode(t *testing.T) {
 	base := time.Now().UTC().Truncate(time.Second)
 	h := newDeviceDenyHarness(t, func() time.Time { return base.Add(10 * time.Minute) })
 
-	deviceCode := "expired-" + uuid.New().String()
+	deviceCode := newDeviceCode()
 	if err := h.devCodes.Insert(context.Background(), oauth.DeviceCodeRow{
 		DeviceCode: deviceCode,
 		UserCode:   "EXP-" + uuid.New().String()[:8],

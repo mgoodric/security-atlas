@@ -71,6 +71,7 @@ import { PageShell } from "@/components/shell/page-shell";
 import { getSessionMe } from "@/lib/api/board";
 
 import { ApiTokensSection } from "./_tabs/api-tokens";
+import { AssistantsSection } from "./_tabs/assistants";
 import { AppearanceSection } from "./_tabs/appearance";
 import { NotificationsSection } from "./_tabs/notifications";
 import { OnboardingSection } from "./_tabs/onboarding";
@@ -134,6 +135,7 @@ export default function SettingsPage() {
       <AppearanceSection />
       <OnboardingSection />
       <NotificationsSection />
+      <AssistantsSection />
       <ApiTokensSection isAdmin={canAdminister} />
       <SessionsSection />
     </PageShell>

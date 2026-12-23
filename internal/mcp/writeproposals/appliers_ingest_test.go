@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	evidencev1 "github.com/mgoodric/security-atlas/gen/proto/evidence/v1"
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
@@ -49,7 +50,7 @@ func TestEvidenceAppliers_FailClosedWithoutIngest(t *testing.T) {
 
 type recordingProcessor struct{ calls int }
 
-func (r *recordingProcessor) Process(context.Context, *evidencev1.EvidenceRecord, credstore.Credential) (ingest.Receipt, ingest.Decision, error) {
+func (r *recordingProcessor) ProcessInTx(context.Context, pgx.Tx, *evidencev1.EvidenceRecord, credstore.Credential, ingest.LedgerOptions) (ingest.Receipt, ingest.Decision, error) {
 	r.calls++
 	return ingest.Receipt{}, ingest.DecisionAccepted, nil
 }

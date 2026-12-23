@@ -22,7 +22,7 @@ import { ATLAS_JWT_COOKIE } from "@/lib/auth";
 // Exact-equality match per the P0-A1 discipline above.
 //
 // Slice 206: /v1/* and /metrics are exempt from the redirect-to-login
-// gate. The Next.js host proxies direct curl-style traffic to the Go
+// gate (#3224: /metrics only when WEB_FORWARD_METRICS is "true"). The Next.js host proxies direct curl-style traffic to the Go
 // platform (the deployed self-host setup terminates HTTP on the Next.js
 // process and reverse-proxies /v1/* to the atlas backend). Without this
 // exemption, an unauthenticated curl to /v1/me would 307 to /login
@@ -37,8 +37,8 @@ import { ATLAS_JWT_COOKIE } from "@/lib/auth";
 //   # → WWW-Authenticate: Bearer realm="atlas", error="invalid_token"
 //   # → {"error":"invalid_token"}
 //
-// /metrics is the slice-121 OTel runtime metrics endpoint; same
-// treatment — it's a platform surface, not a Next.js page.
+// /metrics is the slice-121 OTel runtime metrics endpoint. It asks for no
+// sign-in, so without the setting it gets the redirect like any page.
 //
 // Slice 123: PUBLIC_STATIC_FILES is the explicit allow-list of static
 // assets that live under web/public/ at the URL root and are referenced
@@ -102,15 +102,54 @@ function applySecurityHeaders(res: NextResponse): NextResponse {
   return res;
 }
 
+// #2024: the paths web forwards to atlas. The target is read from
+// ATLAS_HTTP_URL on each request: `rewrites()` in next.config.ts is
+// evaluated at build time, which fixed `localhost:8080` into the image.
+//
+// `/v1/*` is a prefix; the rest are exact. `/metrics` asks for no sign-in
+// anywhere, so web forwards it only when WEB_FORWARD_METRICS is "true". `/oauth/token` (#3224) is the one
+// /oauth/* path atlas serves to a client that only knows the web address
+// (atlas-mcp exchanging an API key). None needs the session cookie here:
+// atlas authenticates each request itself.
+//
+// Request headers go through as received. web/peer-chain.cjs has already
+// replaced X-Forwarded-For with the client IP it resolved, and it keeps the
+// x-middleware-rewrite header, which names the target, off the response.
+//
+// The hardening headers below are not added to these responses: atlas sets
+// its own, and web never added to them.
+function forwardedToAtlas(pathname: string): boolean {
+  return (
+    pathname.startsWith("/v1/") ||
+    pathname === "/health" ||
+    (pathname === "/metrics" && process.env.WEB_FORWARD_METRICS === "true") ||
+    pathname === "/oauth/token"
+  );
+}
+
+// The fallback is for `next dev` and a native install on one host.
+const ATLAS_HTTP_URL_DEFAULT = "http://localhost:8080";
+
+// atlasTarget is where a forwarded request goes: the configured origin (and
+// any base path) with the request's path and query. Nothing about the host
+// comes from the request.
+function atlasTarget(pathname: string, search: string): URL {
+  const target = new URL(process.env.ATLAS_HTTP_URL || ATLAS_HTTP_URL_DEFAULT);
+  target.pathname = target.pathname.replace(/\/$/, "") + pathname;
+  target.search = search;
+  return target;
+}
+
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  if (forwardedToAtlas(pathname)) {
+    return NextResponse.rewrite(atlasTarget(pathname, request.nextUrl.search));
+  }
 
   if (
     pathname.startsWith("/login") ||
     pathname.startsWith("/_next") ||
-    pathname.startsWith("/v1/") ||
-    pathname === "/health" ||
-    pathname === "/metrics" ||
     pathname === "/api/version" ||
     pathname === "/api/install-state" ||
     // #3232: these answer 401 JSON themselves; a redirect would hand the

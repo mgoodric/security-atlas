@@ -94,6 +94,30 @@ func (q *Queries) GetEmailOptIn(ctx context.Context, arg GetEmailOptInParams) (b
 	return enabled, err
 }
 
+const lastSentEmailDigestAt = `-- name: LastSentEmailDigestAt :one
+SELECT created_at FROM email_delivery_log
+WHERE tenant_id = $1 AND recipient_user_id = $2 AND outcome = 'sent'
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+type LastSentEmailDigestAtParams struct {
+	TenantID        pgtype.UUID `json:"tenant_id"`
+	RecipientUserID string      `json:"recipient_user_id"`
+}
+
+// #3284: when this recipient's last sent digest began. created_at is the
+// claim's, which defaults to now(), the start of the transaction that also
+// reads the rows, not sent_at: a row written while the digest was being sent
+// is newer than it. Pending and failed claims do not count, so their rows are
+// tried again.
+func (q *Queries) LastSentEmailDigestAt(ctx context.Context, arg LastSentEmailDigestAtParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, lastSentEmailDigestAt, arg.TenantID, arg.RecipientUserID)
+	var created_at pgtype.Timestamptz
+	err := row.Scan(&created_at)
+	return created_at, err
+}
+
 const listEmailOptInUsers = `-- name: ListEmailOptInUsers :many
 SELECT o.tenant_id, o.user_id
 FROM email_channel_optin o

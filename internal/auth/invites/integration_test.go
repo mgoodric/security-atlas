@@ -105,6 +105,9 @@ func newStack(t *testing.T) stack {
 	r.Put("/v1/admin/users/invites/settings", h.PutSettings)
 	r.Post("/v1/admin/users/invites/{id}/reissue", h.Reissue)
 	r.Post("/v1/admin/users/invites/{id}/cancel", h.Cancel)
+	members := adminusers.New(app).SetAuthPool(admin)
+	r.Patch("/v1/admin/users/{id}/roles", members.PatchRoles)
+	r.Post("/v1/admin/users/revoke", members.Revoke)
 
 	public := authapi.New(nil, users.NewStore(app), sessions.NewStore(app, time.Hour), false, nil)
 	public.AttachInvites(invites.NewStore(app, hasher(t)))
@@ -125,7 +128,10 @@ func seedTenant(t *testing.T) uuid.UUID {
 	id := uuid.New()
 	exec(t, `INSERT INTO tenants (id, name) VALUES ($1, $2)`, id, "test-3225-"+id.String()[:8])
 	t.Cleanup(func() {
-		for _, table := range []string{"local_invites", "sessions", "local_credentials", "user_roles", "me_audit_log", "users"} {
+		for _, table := range []string{
+			"local_invites", "sessions", "local_credentials", "user_roles", "me_audit_log",
+			"scim_audit_log", "group_role_audit_log", "oidc_idp_group_mappings", "users",
+		} {
 			_, _ = admin.Exec(context.Background(), `DELETE FROM `+table+` WHERE tenant_id = $1`, id)
 		}
 		_, _ = admin.Exec(context.Background(), `DELETE FROM tenants WHERE id = $1`, id)

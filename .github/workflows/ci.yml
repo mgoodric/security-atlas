@@ -538,6 +538,9 @@ jobs:
       # demoseed spec runs it prebuilt instead of `go run` (up to 600 s).
       - name: Build atlas-cli binary
         run: go build -o atlas-cli ./cmd/atlas-cli
+      # #3229 — and atlas-mcp, which the AI-proposal spec files through.
+      - name: Build atlas-mcp binary
+        run: go build -o atlas-mcp ./cmd/atlas-mcp
       - name: Upload atlas binary as workflow artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -546,6 +549,7 @@ jobs:
           path: |
             atlas
             atlas-cli
+            atlas-mcp
           if-no-files-found: error
 
   # ====================================================================
@@ -1952,6 +1956,7 @@ jobs:
         run: |
           install -m 0755 /tmp/atlas-bin/atlas /usr/local/bin/atlas
           install -m 0755 /tmp/atlas-bin/atlas-cli /usr/local/bin/atlas-cli
+          install -m 0755 /tmp/atlas-bin/atlas-mcp /usr/local/bin/atlas-mcp
           atlas --version || true
       - name: Install web workspace
         working-directory: .
@@ -1996,6 +2001,7 @@ jobs:
         env:
           # #2980 — the demoseed spec runs this instead of `go run`.
           ATLAS_CLI_BIN: /usr/local/bin/atlas-cli
+          ATLAS_MCP_BIN: /usr/local/bin/atlas-mcp
         run: npx playwright test
       # #2080 — the route sweep's axe findings (serious + critical) are
       # REPORTED, not enforced: one JSON per route, uploaded on every run
@@ -2203,9 +2209,8 @@ jobs:
         working-directory: web
         run: npm run build:standalone
       # #2040: a browser-forged X-Forwarded-For must not reach atlas via
-      # the /v1 rewrite or the login BFF. Runs before atlas starts because
-      # the script's stand-in atlas binds :8080, the build-time rewrite
-      # destination.
+      # the forwarded /v1 paths or the login BFF. The script runs its own
+      # stand-in atlas.
       - name: Check web vets X-Forwarded-For (standalone + preload)
         working-directory: web
         run: node scripts/check-forwarded-for.mjs

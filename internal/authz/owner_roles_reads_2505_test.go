@@ -38,6 +38,7 @@ var ownerRolesReads2505 = map[string]string{
 	"internal/api/credstore/credstore.go Store.rotateLocked": "a rotated key's successor inherits its label",
 
 	"internal/api/me/apikeys.go APIKeyHandler.Issue":                        "echoes the new key's label in the issue response (#3223); display only",
+	"internal/api/me/apikeys.go ownedKeys":                                  "lists each of the caller's keys' stored cap (#3224); display only",
 	"internal/api/oauth/token_apikey.go TokenEndpoint.handleAPIKeyExchange": "copies the key's label into the token as its cap (#3223); the key's label, not a claim",
 	"internal/auth/jwtmw/middleware.go Middleware":                          "writes a key-derived token's cap onto the credential (#3223); authz caps live roles with it",
 

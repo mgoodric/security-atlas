@@ -266,14 +266,30 @@ func (c *Channel) DeliverDigest(ctx context.Context, userID uuid.UUID, recipient
 	var claimed bool
 	err = c.inTx(ctx, func(ctx context.Context, q *dbx.Queries) error {
 		rows, err := q.ListNotificationsForUser(ctx, dbx.ListNotificationsForUserParams{
-			TenantID: pgUUID(tenantID), RecipientUserID: recipientUserID, Limit: 500, Offset: 0,
+			TenantID: pgUUID(tenantID), RecipientUserID: recipientUserID, RowLimit: 500,
 		})
 		if err != nil {
 			return fmt.Errorf("slack: list notifications: %w", err)
 		}
+		prefs, err := q.ListUserNotificationPreferences(ctx, dbx.ListUserNotificationPreferencesParams{
+			TenantID: pgUUID(tenantID), UserID: pgUUID(userID),
+		})
+		if err != nil {
+			return fmt.Errorf("slack: list notification preferences: %w", err)
+		}
+		hiddenInApp := notify.HiddenInApp(channelPrefMap(prefs, notify.InAppChannel))
+		lastSent, err := q.LastSentChannelDigestAt(ctx, dbx.LastSentChannelDigestAtParams{
+			TenantID: pgUUID(tenantID), Channel: channelName, RecipientUserID: recipientUserID,
+		})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("slack: last sent digest: %w", err)
+		}
 		counts := map[string]int{}
 		for _, r := range rows {
 			if r.ReadAt.Valid {
+				continue
+			}
+			if notify.RepeatsHidden(r.Type, r.CreatedAt.Time, hiddenInApp, lastSent.Time) {
 				continue
 			}
 			counts[r.Type]++
@@ -287,12 +303,6 @@ func (c *Channel) DeliverDigest(ctx context.Context, userID uuid.UUID, recipient
 		// This operates purely on the in-memory, already-RLS-scoped count map;
 		// the recipient + tenant path are untouched (slice 542 P0-542-2,
 		// threat-model I).
-		prefs, err := q.ListUserNotificationPreferences(ctx, dbx.ListUserNotificationPreferencesParams{
-			TenantID: pgUUID(tenantID), UserID: pgUUID(userID),
-		})
-		if err != nil {
-			return fmt.Errorf("slack: list notification preferences: %w", err)
-		}
 		counts, _ = notify.FilterCountsByChannelPref(counts, channelPrefMap(prefs, channelName))
 		counts, total := notify.DropKinds(counts, hidden)
 		if total == 0 {

@@ -65,7 +65,8 @@ ORDER BY ap.created_at DESC, ap.id ASC;
 --
 -- RLS-aware: runs under `tenancy.ApplyTenant` as atlas_app; the
 -- tenant_id filter is defense-in-depth on top of the RLS policy.
--- Period-end is a DATE; cast to inclusive end-of-day timestamptz so
+-- period_start and period_end are UTC days, whatever the session
+-- TimeZone (#3290). The range ends at 00:00 UTC after period_end, so
 -- a request whose `from` is the last hour of a frozen period's last
 -- day still counts as overlapping.
 SELECT min(frozen_at)::timestamptz AS min_frozen_at
@@ -73,7 +74,7 @@ FROM audit_periods
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND status    = 'frozen'
   AND frozen_at IS NOT NULL
-  AND (period_start::timestamptz, (period_end + 1)::timestamptz)
+  AND (period_start::timestamp AT TIME ZONE 'UTC', (period_end + 1)::timestamp AT TIME ZONE 'UTC')
       OVERLAPS (sqlc.arg('window_from')::timestamptz, sqlc.arg('window_to')::timestamptz);
 
 -- name: FreezeAuditPeriod :one

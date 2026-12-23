@@ -27,6 +27,7 @@ import (
 )
 
 type filing struct {
+	reg               *schemaregistry.Service
 	t                 *testing.T
 	admin             *pgxpool.Pool
 	srv               *api.Server
@@ -51,7 +52,7 @@ func newFiling(t *testing.T) filing {
 	srv := api.New(api.Config{RotationGrace: time.Hour, IngestService: ingest.New(app, reg)})
 	srv.AttachDB(app)
 	liveroletest.Attach(t, srv, app)
-	f := filing{t: t, admin: admin, srv: srv, tenant: tenant, user: uuid.New()}
+	f := filing{reg: reg, t: t, admin: admin, srv: srv, tenant: tenant, user: uuid.New()}
 	f.adminJWT = liveroletest.Bearer(t, srv, tenant, "admin")
 	f.userJWT = liveroletest.PersonAs(t, srv, tenant, f.user, "grc_engineer")
 	f.otherJWT = liveroletest.Bearer(t, srv, tenant, "grc_engineer")

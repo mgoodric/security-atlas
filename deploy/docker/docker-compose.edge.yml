@@ -445,6 +445,7 @@ services:
       NODE_ENV: production
       PORT: "3000"
       ATLAS_HTTP_URL: http://atlas-edge:8080
+      WEB_FORWARD_METRICS: ${WEB_FORWARD_METRICS:-}
       # Same NEXT_PUBLIC_API_BASE_URL semantics as bundled. When
       # atlas-edge.home.gmoney.sh fronts both web + atlas behind one
       # reverse proxy, leave this empty for same-origin relative URLs.

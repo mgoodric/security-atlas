@@ -26,9 +26,10 @@
 //     ALWAYS calls tokensign.Verify (signature validation) BEFORE
 //     reading any claim from the supplied subject_token. An
 //     unverified token cannot influence the allowlist check.
-//   - P0-188-9 (per-client rate limit): the token-bucket limiter is
-//     keyed on `client_id`, NEVER on the source IP. IP-based limits
-//     are bypassable behind NAT.
+//   - P0-188-9 (per-client rate limit): the client_credentials bucket
+//     is keyed on `client_id`. #3224 adds a per-source-address bucket on
+//     client_credentials and device_code, at twice the per-client rate,
+//     checked before the grant does its work.
 //   - P0-188-10 (signing goes through tokensign): every JWT minted
 //     by this handler goes through tokensign.Signer.Sign — there is
 //     no direct keystore access.
@@ -47,6 +48,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/mgoodric/security-atlas/internal/api/ratekey"
 	"github.com/mgoodric/security-atlas/internal/api/ratelimit"
 	"github.com/mgoodric/security-atlas/internal/auth/jwt"
 	"github.com/mgoodric/security-atlas/internal/auth/oauthclient"
@@ -106,6 +108,9 @@ type TokenEndpoint struct {
 	issuer      string
 	auditPool   *pgxpool.Pool
 	limiter     *perMinuteLimiter
+	// addrLimiter bounds client_credentials and device_code per source
+	// address (#3224).
+	addrLimiter *perMinuteLimiter
 	now         func() time.Time
 	// superAdmins re-reads super_admins on token exchange (#1850).
 	// Nil fails closed: no exchanged token carries super_admin.
@@ -116,7 +121,9 @@ type TokenEndpoint struct {
 	// apiKeys, keyLimiter and clientIP serve the API key exchange (#3223).
 	apiKeys    APIKeyExchanger
 	keyLimiter *perMinuteLimiter
-	clientIP   func(*http.Request) string
+	// keyLifetime is how long an exchanged key's token lives.
+	keyLifetime time.Duration
+	clientIP    func(*http.Request) string
 }
 
 // AttachRevocationStore makes the token-exchange grant refuse a subject_token
@@ -158,6 +165,11 @@ type TokenEndpointConfig struct {
 	// ClientIP resolves the source IP the API key exchange limits by. Nil
 	// is the direct TCP peer; production wires auth.ClientIP.
 	ClientIP func(*http.Request) string
+
+	// APIKeyTokenLifetime shortens the tokens the API key exchange issues,
+	// so tests can watch one expire. Zero, or more than
+	// AccessTokenLifetime, is AccessTokenLifetime; production leaves it zero.
+	APIKeyTokenLifetime time.Duration
 }
 
 // NewTokenEndpoint constructs a TokenEndpoint. The signer + clients
@@ -190,6 +202,10 @@ func NewTokenEndpoint(signer *tokensign.Signer, clients *oauthclient.Store, cfg 
 	if clientIP == nil {
 		clientIP = peerAddr
 	}
+	keyLifetime := cfg.APIKeyTokenLifetime
+	if keyLifetime <= 0 || keyLifetime > AccessTokenLifetime {
+		keyLifetime = AccessTokenLifetime
+	}
 	return &TokenEndpoint{
 		signer:    signer,
 		clients:   clients,
@@ -198,8 +214,10 @@ func NewTokenEndpoint(signer *tokensign.Signer, clients *oauthclient.Store, cfg 
 		limiter:   newPerMinuteLimiter(rate, nowFn),
 		now:       nowFn,
 
-		keyLimiter: newPerMinuteLimiter(APIKeyExchangeRatePerMin, nowFn),
-		clientIP:   clientIP,
+		addrLimiter: newPerMinuteLimiter(2*rate, nowFn),
+		keyLimiter:  newPerMinuteLimiter(APIKeyExchangeRatePerMin, nowFn),
+		keyLifetime: keyLifetime,
+		clientIP:    clientIP,
 	}
 }
 
@@ -221,21 +239,34 @@ func (t *TokenEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	switch r.FormValue("grant_type") {
+	var handle http.HandlerFunc
+	grant := r.FormValue("grant_type")
+	switch grant {
 	case GrantTypeClientCredentials:
-		t.handleClientCredentials(w, r)
+		handle = t.handleClientCredentials
 	case GrantTypeTokenExchange:
-		t.handleTokenExchange(w, r)
+		handle = t.handleTokenExchange
 	case GrantTypeAuthorizationCode:
-		t.handleAuthorizationCode(w, r)
+		handle = t.handleAuthorizationCode
 	case GrantTypeDeviceCode:
-		t.handleDeviceCode(w, r)
+		handle = t.handleDeviceCode
 	case "":
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "grant_type is required")
+		return
 	default:
 		writeOAuthError(w, http.StatusBadRequest, "unsupported_grant_type",
 			"the requested grant_type is not supported")
+		return
 	}
+	// These two grants only, one bucket each. The sign-in grants have no
+	// address limit: behind a proxy atlas does not trust, every caller has
+	// the proxy's address. The API key exchange has its own limit.
+	limited := grant == GrantTypeClientCredentials || grant == GrantTypeDeviceCode
+	if limited && !t.addrLimiter.Allow(grant+" "+ratekey.IP(t.clientIP(r))) {
+		writeRateLimited(w, t.addrLimiter.WindowSeconds())
+		return
+	}
+	handle(w, r)
 }
 
 // ===== client_credentials =====
@@ -426,12 +457,20 @@ func (t *TokenEndpoint) handleTokenExchange(w http.ResponseWriter, r *http.Reque
 	}
 
 	now := t.now()
+	// Switching tenant does not extend a sign-in: the new token expires no
+	// later than the subject_token.
+	expires := min(now.Add(AccessTokenLifetime).Unix(), claims.ExpiresAt)
+	if expires <= now.Unix() {
+		writeOAuthError(w, http.StatusUnauthorized, "invalid_token",
+			"subject_token claim validation failed")
+		return
+	}
 	newClaims := jwt.AtlasClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    t.issuer,
 			Subject:   claims.Subject,
 			Audience:  []string{t.issuer},
-			ExpiresAt: now.Add(AccessTokenLifetime).Unix(),
+			ExpiresAt: expires,
 			IssuedAt:  now.Unix(),
 			NotBefore: now.Unix(),
 			ID:        uuid.NewString(),
@@ -464,7 +503,7 @@ func (t *TokenEndpoint) handleTokenExchange(w http.ResponseWriter, r *http.Reque
 	// fallback so operators can see drift.
 	t.writeAudit(r, claims, targetTenant)
 
-	writeTokenResponse(w, tok)
+	writeTokenResponseFor(w, tok, int(expires-now.Unix()))
 }
 
 // writeAudit inserts one row into oauth_token_exchanges scoped to the

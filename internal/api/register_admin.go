@@ -34,6 +34,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/crosswalktier"
 	"github.com/mgoodric/security-atlas/internal/featureflag"
 	"github.com/mgoodric/security-atlas/internal/frameworkversion"
+	"github.com/mgoodric/security-atlas/internal/mcp/writeproposals"
 	"github.com/mgoodric/security-atlas/internal/moduleaccess"
 	"github.com/mgoodric/security-atlas/internal/notify/email"
 	"github.com/mgoodric/security-atlas/internal/policy"
@@ -142,7 +143,9 @@ func (s *Server) registerAdmin(root *chi.Mux, featureFlagStore *featureflag.Stor
 	// risk acceptances, policies and framework scopes, under each type's
 	// own approve gate. Every signed-in role reads it (defaults.rego); a
 	// caller who cannot approve gets an empty list.
-	approvalsH := approvalsapi.New(s.dbPool, featureFlagStore).WithModules(s.moduleViews)
+	// #3229: and the AI write proposals a tenant admin may decide.
+	approvalsH := approvalsapi.New(s.dbPool, featureFlagStore).WithModules(s.moduleViews).
+		WithProposals(writeproposals.NewStore(s.dbPool))
 	root.Get("/v1/approvals", approvalsH.List)
 	// #2134: the dashboard's ranked needs-attention list. Every signed-in
 	// role reads it (defaults.rego); for=all is refused in the handler to

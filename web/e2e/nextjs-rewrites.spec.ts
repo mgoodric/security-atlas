@@ -1,11 +1,9 @@
-// Slice 208 — Playwright E2E asserting the Next.js rewrites
-// (web/next.config.ts) actually forward /v1/*, /health, /metrics to the
-// atlas Go backend.
+// Slice 208 — Playwright E2E asserting that web forwards /v1/* and /health
+// to the atlas Go backend (web/proxy.ts, at runtime since #2024).
 //
-// The vitest unit test (web/next-config.test.ts) verifies the rewrite
-// shape in isolation. This spec is the live verification — drive real
-// HTTP requests against the Playwright-managed server and confirm the
-// atlas backend's responses come back through the rewrite.
+// web/proxy.test.ts covers which paths are forwarded and where. This spec
+// is the live check: real HTTP requests against the Playwright-managed
+// server, with atlas's responses coming back.
 //
 // AC-4: authenticated /v1/me returns 200 + JSON containing the demo
 // user. Proves the rewrite forwards cookies AND atlas's slice-190

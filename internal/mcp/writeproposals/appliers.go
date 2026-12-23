@@ -5,9 +5,10 @@
 //
 // The two evidence appliers (update_control_state, push_evidence) never
 // write evidence_records themselves. They hand the record to
-// ingest.Service.Process, the one ingestion stage every other evidence
-// path uses (#1751), so an approved proposal gets the same observed_at
-// skew check, schema validation, credential kind scope, provenance and
+// ingest.Service.ProcessInTx, the in-transaction form of the one ingestion
+// stage every other evidence path uses (#1751), so an approved proposal
+// gets the same observed_at skew check, schema validation, credential kind
+// scope, provenance and
 // evidence_audit_log row as a REST or gRPC push.
 //
 // Risk applier SQL is HAND-WRITTEN here rather than routed through the
@@ -74,7 +75,7 @@ type CreateRiskInput struct {
 	ProposedUntil  string `json:"proposed_until,omitempty"`
 	TreatmentOwner string `json:"treatment_owner,omitempty"`
 	// OwnerUserID is the owner, an active user of the tenant (#2450), as
-	// POST /v1/risks takes it. When set, treatment_owner is not stored.
+	// POST /v1/risks takes it. treatment_owner beside it is refused.
 	OwnerUserID string `json:"owner_user_id,omitempty"`
 }
 
@@ -107,9 +108,9 @@ func checkOwnerUser(ctx context.Context, q *dbx.Queries, tool string, tenantID u
 // ApplyCreateRisk inserts a new risk row using the proposal's tool_input.
 // Returns the new risk's UUID for applied_subject.
 func ApplyCreateRisk(ctx context.Context, tx pgx.Tx, p Proposal) (string, error) {
-	var in CreateRiskInput
-	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
-		return "", fmt.Errorf("%w: apply create_risk: parse input: %w", ErrInvalidInput, err)
+	in, err := createRiskDecode(p.ToolInput)
+	if err != nil {
+		return "", err
 	}
 	if in.Title == "" {
 		return "", fmt.Errorf("%w: apply create_risk: title is required", ErrInvalidInput)
@@ -259,9 +260,9 @@ func validateToolInput(tool string, input json.RawMessage) error {
 	if tool != ToolCreateRisk {
 		return nil
 	}
-	var in CreateRiskInput
-	if err := json.Unmarshal(input, &in); err != nil {
-		return fmt.Errorf("%w: create_risk tool_input: %v", ErrInvalidInput, err)
+	in, err := createRiskDecode(input)
+	if err != nil {
+		return err
 	}
 	if _, _, err := createRiskScores(in); err != nil {
 		return err
@@ -286,7 +287,7 @@ func validateToolInput(tool string, input json.RawMessage) error {
 // EvidenceProcessor is the ingestion stage the evidence appliers hand
 // their record to. *ingest.Service satisfies it.
 type EvidenceProcessor interface {
-	Process(ctx context.Context, rec *evidencev1.EvidenceRecord, cred credstore.Credential) (ingest.Receipt, ingest.Decision, error)
+	ProcessInTx(ctx context.Context, tx pgx.Tx, rec *evidencev1.EvidenceRecord, cred credstore.Credential, opts ingest.LedgerOptions) (ingest.Receipt, ingest.Decision, error)
 }
 
 // ErrIngestUnavailable is returned by the evidence appliers when no ingest
@@ -328,8 +329,8 @@ func NewUpdateControlStateApplier(ing EvidenceProcessor) Applier {
 // proposal ingests.
 func controlStateRecord(p Proposal) (*evidencev1.EvidenceRecord, error) {
 	var in UpdateControlStateInput
-	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
-		return nil, fmt.Errorf("%w: apply update_control_state: parse input: %w", ErrInvalidInput, err)
+	if err := decodeInput(ToolUpdateControlState, p.ToolInput, &in); err != nil {
+		return nil, err
 	}
 	if in.ControlID == "" {
 		return nil, fmt.Errorf("%w: apply update_control_state: control_id is required", ErrInvalidInput)
@@ -383,7 +384,8 @@ type recordChecker interface {
 
 // evidenceCheck is the filing check of an evidence tool: the record its
 // applier would build, the control it names, and ingest's content checks.
-// Ingest commits on its own, so these tools cannot be dry-run.
+// A filing has no approver to run ingest as, so these tools are checked
+// rather than dry-run.
 func evidenceCheck(ing EvidenceProcessor, tool string, build func(Proposal) (*evidencev1.EvidenceRecord, error)) Check {
 	return func(ctx context.Context, tx pgx.Tx, p Proposal) error {
 		rec, err := build(p)
@@ -447,8 +449,8 @@ func NewPushEvidenceApplier(ing EvidenceProcessor) Applier {
 // pushEvidenceRecord is the record a push_evidence proposal ingests.
 func pushEvidenceRecord(p Proposal) (*evidencev1.EvidenceRecord, error) {
 	var in PushEvidenceInput
-	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
-		return nil, fmt.Errorf("%w: apply push_evidence: parse input: %w", ErrInvalidInput, err)
+	if err := decodeInput(ToolPushEvidence, p.ToolInput, &in); err != nil {
+		return nil, err
 	}
 	if in.ControlID == "" {
 		return nil, fmt.Errorf("%w: apply push_evidence: control_id is required", ErrInvalidInput)
@@ -490,13 +492,14 @@ func pushEvidenceRecord(p Proposal) (*evidencev1.EvidenceRecord, error) {
 	return rec, nil
 }
 
+// idempotencyKey is the ledger key of the record proposal id writes.
+func idempotencyKey(id uuid.UUID) string { return "mcp-proposal:" + id.String() }
+
 // proposalRecord builds the wire record for an approved proposal.
 //
-// The idempotency key derives from the proposal id. Ingest writes the
-// record in its own transaction, not the confirm tx (the audit row of a
-// rejection must survive the confirm rollback), so the key is how a
-// confirm that fails after ingest and is retried finds the first record
-// instead of writing a second one; see ingestProposalRecord.
+// The idempotency key derives from the proposal id, so a record an earlier
+// build ingested on its own for this proposal is found, not written twice;
+// see ingestProposalRecord.
 func proposalRecord(p Proposal, tool, kind, version string, controlID uuid.UUID, observed time.Time,
 	result evidencev1.Result, payload map[string]any) (*evidencev1.EvidenceRecord, error) {
 	st, err := structpb.NewStruct(payload)
@@ -504,7 +507,7 @@ func proposalRecord(p Proposal, tool, kind, version string, controlID uuid.UUID,
 		return nil, fmt.Errorf("build payload: %w", err)
 	}
 	return &evidencev1.EvidenceRecord{
-		IdempotencyKey: "mcp-proposal:" + p.ID.String(),
+		IdempotencyKey: idempotencyKey(p.ID),
 		EvidenceKind:   kind,
 		SchemaVersion:  version,
 		ControlId:      controlID.String(),
@@ -534,10 +537,11 @@ func proposalRecord(p Proposal, tool, kind, version string, controlID uuid.UUID,
 // evidence needs an unrestricted approver credential ("" or the stored
 // default "{}", #2435).
 //
-// A record already ingested for this proposal (an earlier confirm whose
-// state flip rolled back after ingest committed) is returned as is. The
-// record's observed_at may default to the apply time, so re-ingesting
-// would hash differently and trip ingest's idempotency-mismatch reject.
+// The record is written in the confirm transaction, so it commits with the
+// proposal's state or not at all (#3229); ctx carries the AuditOutbox. A
+// record already there for this proposal is returned as is: its observed_at
+// may have defaulted to the earlier run's time, so writing it again would
+// hash differently and trip ingest's idempotency-mismatch reject.
 func ingestProposalRecord(ctx context.Context, ing EvidenceProcessor, tx pgx.Tx, p Proposal, rec *evidencev1.EvidenceRecord) (string, error) {
 	if ing == nil {
 		return "", ErrIngestUnavailable
@@ -560,7 +564,7 @@ func ingestProposalRecord(ctx context.Context, ing EvidenceProcessor, tx pgx.Tx,
 	if err := checkControl(ctx, tx, p.TenantID, rec); err != nil {
 		return "", err
 	}
-	receipt, _, err := ing.Process(ctx, rec, cred)
+	receipt, _, err := ing.ProcessInTx(ctx, tx, rec, cred, ingest.LedgerOptions{})
 	if err != nil {
 		return "", err
 	}
@@ -585,8 +589,7 @@ type UpdateRiskTreatmentInput struct {
 	AcceptanceStatus string `json:"acceptance_status"`
 	TreatmentOwner   string `json:"treatment_owner"`
 	// OwnerUserID is the risk's new owner, an active user of the tenant
-	// (#2450). It takes the place of treatment_owner, which is ignored
-	// when both are given.
+	// (#2450). Giving treatment_owner with it is refused (#3229).
 	OwnerUserID   string  `json:"owner_user_id,omitempty"`
 	Justification string  `json:"justification,omitempty"`
 	Accepter      *string `json:"accepter,omitempty"`
@@ -600,9 +603,9 @@ type UpdateRiskTreatmentInput struct {
 // treatment_owner, when set, is changed as a record field and audit-logged
 // as PATCH logs it; the owner_user_id is checked as PATCH checks it.
 func ApplyUpdateRiskTreatment(ctx context.Context, tx pgx.Tx, p Proposal) (string, error) {
-	var in UpdateRiskTreatmentInput
-	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
-		return "", fmt.Errorf("%w: apply update_risk_treatment: parse input: %w", ErrInvalidInput, err)
+	in, err := riskTreatmentDecode(p.ToolInput)
+	if err != nil {
+		return "", err
 	}
 	if in.RiskID == "" {
 		return "", fmt.Errorf("%w: apply update_risk_treatment: risk_id is required", ErrInvalidInput)
@@ -696,8 +699,8 @@ type LinkChildRisksInput struct {
 // (#2958). It returns the parent's id for applied_subject.
 func ApplyLinkChildRisks(ctx context.Context, tx pgx.Tx, p Proposal) (string, error) {
 	var in LinkChildRisksInput
-	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
-		return "", fmt.Errorf("%w: apply link_child_risks: parse input: %w", ErrInvalidInput, err)
+	if err := decodeInput(ToolLinkChildRisks, p.ToolInput, &in); err != nil {
+		return "", err
 	}
 	parentID, err := uuid.Parse(in.ParentRiskID)
 	if err != nil {
@@ -734,8 +737,8 @@ type UnlinkChildRiskInput struct {
 // applied_subject.
 func ApplyUnlinkChildRisk(ctx context.Context, tx pgx.Tx, p Proposal) (string, error) {
 	var in UnlinkChildRiskInput
-	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
-		return "", fmt.Errorf("%w: apply unlink_child_risk: parse input: %w", ErrInvalidInput, err)
+	if err := decodeInput(ToolUnlinkChildRisk, p.ToolInput, &in); err != nil {
+		return "", err
 	}
 	parentID, err := uuid.Parse(in.ParentRiskID)
 	if err != nil {
@@ -788,12 +791,28 @@ func RegisterDefaultAppliers(s *Store, ing *ingest.Service) *Store {
 		ToolUnlinkChildRisk:     ApplyUnlinkChildRisk,
 	} {
 		s.WithApplier(tool, apply).WithCheck(tool, dryRun(apply))
+		s.trials[tool] = apply
 	}
-	return s.
-		WithApplier(ToolUpdateControlState, NewUpdateControlStateApplier(manual)).
+	s.WithApplier(ToolUpdateControlState, NewUpdateControlStateApplier(manual)).
 		WithCheck(ToolUpdateControlState, evidenceCheck(manual, ToolUpdateControlState, controlStateRecord)).
 		WithApplier(ToolPushEvidence, NewPushEvidenceApplier(push)).
 		WithCheck(ToolPushEvidence, evidenceCheck(push, ToolPushEvidence, pushEvidenceRecord))
+	var trialPush, trialManual EvidenceProcessor
+	if ing != nil {
+		trialPush = ing.WithPath("push").Trial()
+		trialManual = ing.WithPath("manual_upload").Trial()
+	}
+	s.trials[ToolUpdateControlState] = NewUpdateControlStateApplier(trialManual)
+	s.trials[ToolPushEvidence] = NewPushEvidenceApplier(trialPush)
+	// Check writes nothing and leaves the record's schema cached.
+	if c, ok := push.(recordChecker); ok {
+		s.warm[ToolPushEvidence] = func(ctx context.Context, p Proposal) {
+			if rec, err := pushEvidenceRecord(p); err == nil {
+				_ = c.Check(ctx, p.TenantID.String(), rec)
+			}
+		}
+	}
+	return s
 }
 
 // stateToProtoResult validates that a string is one of the four

@@ -551,6 +551,8 @@ func approvalItem(p approvals.Item, caller string) Item {
 		if p.FrameworkVersionID != "" {
 			it.Link += "/" + p.FrameworkVersionID
 		}
+	case approvals.TypeAIProposal:
+		it.Link, it.Action = "/approvals/proposals/"+p.ID, "Review"
 	}
 	return it
 }
@@ -670,6 +672,25 @@ func neverHadEvidence(c dbx.ListActiveControlsWithStateRow) bool {
 			c.StateFreshnessStatus != nil && *c.StateFreshnessStatus == "no_evidence")
 }
 
+// neverEvidencedSQL is neverEvidenced's query. The length(e.control_ref)
+// predicate is what lets the planner use the partial index; a test runs
+// EXPLAIN on this constant.
+const neverEvidencedSQL = `SELECT c.id, c.implementation_type::text, coa.updated_at
+	   FROM controls c
+	   JOIN control_owner_assignments coa ON coa.tenant_id = c.tenant_id AND coa.control_id = c.id
+	  WHERE c.tenant_id = $1 AND c.id = ANY($2::uuid[])
+	    AND NOT EXISTS (
+	        SELECT 1 FROM controls v
+	         WHERE v.tenant_id = c.tenant_id AND (v.id = c.id OR v.bundle_id = c.bundle_id)
+	           AND (EXISTS (SELECT 1 FROM evidence_records e
+	                         WHERE e.tenant_id = v.tenant_id AND e.control_id = v.id)
+	             OR EXISTS (SELECT 1 FROM evidence_records e
+	                         WHERE e.tenant_id = v.tenant_id AND e.control_ref = v.id::text
+	                           AND length(e.control_ref) <= 36) -- the partial index's predicate
+	             OR EXISTS (SELECT 1 FROM control_evaluations ev
+	                         WHERE ev.tenant_id = v.tenant_id AND ev.control_id = v.id AND ev.evaluated_as_of IS NULL
+	                           AND (ev.last_observed_at IS NOT NULL OR ev.result IN ('pass', 'fail')))))`
+
 // neverEvidenced reads, for the owned controls with no evidence ever, what
 // each asks of its owner and when they were given it (#3231). "Ever" covers
 // every version of the control's bundle: a record in the ledger, or an
@@ -686,22 +707,7 @@ func neverEvidenced(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, rows []d
 	if len(ids) == 0 {
 		return out, nil
 	}
-	res, err := tx.Query(ctx,
-		`SELECT c.id, c.implementation_type::text, coa.updated_at
-		   FROM controls c
-		   JOIN control_owner_assignments coa ON coa.tenant_id = c.tenant_id AND coa.control_id = c.id
-		  WHERE c.tenant_id = $1 AND c.id = ANY($2::uuid[])
-		    AND NOT EXISTS (
-		        SELECT 1 FROM controls v
-		         WHERE v.tenant_id = c.tenant_id AND (v.id = c.id OR v.bundle_id = c.bundle_id)
-		           AND (EXISTS (SELECT 1 FROM evidence_records e
-		                         WHERE e.tenant_id = v.tenant_id AND e.control_id = v.id)
-		             OR EXISTS (SELECT 1 FROM evidence_records e
-		                         WHERE e.tenant_id = v.tenant_id AND e.control_ref = v.id::text
-		                           AND length(e.control_ref) <= 36) -- the partial index's predicate
-		             OR EXISTS (SELECT 1 FROM control_evaluations ev
-		                         WHERE ev.tenant_id = v.tenant_id AND ev.control_id = v.id AND ev.evaluated_as_of IS NULL
-		                           AND (ev.last_observed_at IS NOT NULL OR ev.result IN ('pass', 'fail')))))`, tenantID, ids)
+	res, err := tx.Query(ctx, neverEvidencedSQL, tenantID, ids)
 	if err != nil {
 		return nil, fmt.Errorf("unevidenced owned controls: %w", err)
 	}

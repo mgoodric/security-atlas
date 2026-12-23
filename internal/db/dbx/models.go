@@ -2892,6 +2892,8 @@ type LocalInvite struct {
 	AcceptedAt     pgtype.Timestamptz `json:"accepted_at"`
 	AcceptedUserID pgtype.UUID        `json:"accepted_user_id"`
 	CancelledAt    pgtype.Timestamptz `json:"cancelled_at"`
+	// #3262: when the sender stopped being an active admin. The link never works again; a reissue clears it.
+	EndedAt pgtype.Timestamptz `json:"ended_at"`
 }
 
 type LocalPasswordReset struct {
