@@ -216,6 +216,7 @@ WHERE c.tenant_id = $1 AND c.superseded_by IS NULL
        OR c.id::text = lower($10::text)
        OR lower(c.scf_id) = lower($10::text)
        OR lower(c.bundle_id) = lower($10::text)
+       OR lower(control_own_id(c.external_refs)) = lower($10::text)
        OR c.external_refs @> jsonb_build_array(jsonb_build_object(
               'system', 'organisation', 'kind', 'reference', 'id', $10::text)))
 `
@@ -1278,6 +1279,7 @@ WHERE c.tenant_id = $1 AND c.superseded_by IS NULL
        OR c.id::text = lower($10::text)
        OR lower(c.scf_id) = lower($10::text)
        OR lower(c.bundle_id) = lower($10::text)
+       OR lower(control_own_id(c.external_refs)) = lower($10::text)
        OR c.external_refs @> jsonb_build_array(jsonb_build_object(
               'system', 'organisation', 'kind', 'reference', 'id', $10::text)))
 ORDER BY

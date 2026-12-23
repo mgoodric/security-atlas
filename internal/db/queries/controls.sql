@@ -647,6 +647,7 @@ WHERE c.tenant_id = sqlc.arg(tenant_id) AND c.superseded_by IS NULL
        OR c.id::text = lower(sqlc.narg('ref')::text)
        OR lower(c.scf_id) = lower(sqlc.narg('ref')::text)
        OR lower(c.bundle_id) = lower(sqlc.narg('ref')::text)
+       OR lower(control_own_id(c.external_refs)) = lower(sqlc.narg('ref')::text)
        OR c.external_refs @> jsonb_build_array(jsonb_build_object(
               'system', 'organisation', 'kind', 'reference', 'id', sqlc.narg('ref')::text)))
 ORDER BY
@@ -825,6 +826,7 @@ WHERE c.tenant_id = sqlc.arg(tenant_id) AND c.superseded_by IS NULL
        OR c.id::text = lower(sqlc.narg('ref')::text)
        OR lower(c.scf_id) = lower(sqlc.narg('ref')::text)
        OR lower(c.bundle_id) = lower(sqlc.narg('ref')::text)
+       OR lower(control_own_id(c.external_refs)) = lower(sqlc.narg('ref')::text)
        OR c.external_refs @> jsonb_build_array(jsonb_build_object(
               'system', 'organisation', 'kind', 'reference', 'id', sqlc.narg('ref')::text)));
 
