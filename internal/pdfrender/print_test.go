@@ -10,9 +10,11 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chromedp/chromedp"
 )
@@ -123,6 +125,24 @@ func TestAllocatorOptions_DisableStartupNetworkCalls(t *testing.T) {
 		if !slices.Contains(strings.Split(features, ","), want) {
 			t.Errorf("--disable-features=%q missing %s", features, want)
 		}
+	}
+}
+
+// TestAllocatorOptions_NoStartTimeout pins that chromedp's own 30s limit on
+// the browser's first answer is off, so the render deadline is the one bound
+// (#3239). chromedp has no getter, so this reads the allocator's field.
+func TestAllocatorOptions_NoStartTimeout(t *testing.T) {
+	t.Parallel()
+	allocCtx, cancelAlloc := chromedp.NewExecAllocator(t.Context(), allocatorOptions()...)
+	defer cancelAlloc()
+	browserCtx, cancelBrowser := chromedp.NewContext(allocCtx)
+	defer cancelBrowser()
+	got := reflect.ValueOf(chromedp.FromContext(browserCtx).Allocator).Elem().FieldByName("startTimeout")
+	if !got.IsValid() {
+		t.Fatal("chromedp.ExecAllocator has no startTimeout field; update this test")
+	}
+	if got.Int() != 0 {
+		t.Errorf("start timeout = %v, want none", time.Duration(got.Int()))
 	}
 }
 

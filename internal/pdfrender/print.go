@@ -50,6 +50,12 @@ func allocatorOptions() []chromedp.ExecAllocatorOption {
 		// not apply to a remote CHROME_DEBUG_URL browser, whose flags we do
 		// not set; there the Fetch block is the only guard.
 		chromedp.Flag("host-resolver-rules", "MAP * ~NOTFOUND"),
+		// #3239: no separate limit on the browser's first answer; the
+		// caller's context bounds the launch with the rest of the render.
+		// chromedp's 30s default is shorter than a cold Chrome start, which
+		// has taken up to 90s on a CI runner, and it would cut short
+		// ATLAS_PDF_RENDER_TIMEOUT. Every caller must pass a deadline.
+		chromedp.StartTimeout(0),
 	)
 }
 

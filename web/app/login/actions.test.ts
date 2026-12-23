@@ -33,7 +33,7 @@ vi.mock("next/navigation", () => ({
 
 import { ATLAS_JWT_COOKIE } from "@/lib/auth";
 
-import { signIn, signOut } from "./actions";
+import { acceptInvite, signIn, signOut } from "./actions";
 
 type FetchCall = { url: string; init?: RequestInit };
 
@@ -216,5 +216,71 @@ describe("signOut revokes the session (#2618)", () => {
     expect(await redirectOf(signOut())).toBe("/login");
     expect(calls).toHaveLength(0);
     expect(deleteCookie).toHaveBeenCalledWith(ATLAS_JWT_COOKIE);
+  });
+});
+
+// #3225 — accepting an invite signs the person in with the platform's token.
+describe("acceptInvite", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const form = (password: string, confirm = password) => {
+    const fd = new FormData();
+    fd.set("token", "tenant.secret");
+    fd.set("password", password);
+    fd.set("confirm", confirm);
+    return fd;
+  };
+
+  test("a mismatched confirmation never reaches the platform", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    await expect(
+      acceptInvite({ error: "" }, form("a-long-password", "another-one")),
+    ).resolves.toEqual({ error: "the passwords do not match" });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  test("a refusal comes back as state with the platform's words", async () => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json(
+        { error: "this invite link is not valid" },
+        { status: 400 },
+      ),
+    );
+    await expect(
+      acceptInvite({ error: "" }, form("a-long-password")),
+    ).resolves.toEqual({ error: "this invite link is not valid" });
+  });
+
+  test("a 5xx body is not shown", async () => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ error: "pq: secret detail" }, { status: 500 }),
+    );
+    await expect(
+      acceptInvite({ error: "" }, form("a-long-password")),
+    ).resolves.toEqual({ error: "could not accept the invite" });
+  });
+
+  test("success posts the token in the body, sets the cookie, redirects", async () => {
+    setCookie.mockClear();
+    const calls: { url: string; init?: RequestInit }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      calls.push({ url, init });
+      return Response.json({ token: "jwt-3225" });
+    });
+    await expect(
+      acceptInvite({ error: "" }, form("a-long-password")),
+    ).rejects.toThrow("redirect:/dashboard");
+    expect(calls[0].url).toMatch(/\/auth\/local\/invite$/);
+    expect(calls[0].url).not.toContain("secret");
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      token: "tenant.secret",
+      password: "a-long-password",
+    });
+    expect(setCookie).toHaveBeenCalledWith(
+      ATLAS_JWT_COOKIE,
+      "jwt-3225",
+      expect.objectContaining({ httpOnly: true }),
+    );
   });
 });

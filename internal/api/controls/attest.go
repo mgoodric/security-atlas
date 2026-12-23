@@ -18,7 +18,8 @@
 //     credstore.Credential to the request context. Missing → 401.
 //   - AuthZ (AC-5): POST requires the caller to hold the control's
 //     `owner_role` (declared in the slice-009 bundle manifest) via
-//     authz.HasOwnerRole. IsAdmin is a wildcard; a user session counts
+//     authz.HasOwnerRole, or to be the control's assigned owner (#3231,
+//     callerMayAttest). IsAdmin is a wildcard; a user session counts
 //     its live user_roles, not its role claim (#2523).
 //   - Tenant boundary: GetControlByID is parameterized on the tenant
 //     from the credential; cross-tenant control ids resolve to 404
@@ -61,6 +62,7 @@ import (
 
 	evidencev1 "github.com/mgoodric/security-atlas/gen/proto/evidence/v1"
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
+	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
 	"github.com/mgoodric/security-atlas/internal/authz"
 	"github.com/mgoodric/security-atlas/internal/control/attestation"
@@ -309,6 +311,61 @@ func newAttestHandlerWithReader(reader controlByIDReader) *AttestHandler {
 	}
 }
 
+// assignedOwnerReader reports whether a user is the control's assigned
+// owner (#3231). poolControlReader implements it; the contract test's stub
+// reader does not need to.
+type assignedOwnerReader interface {
+	IsAssignedOwner(ctx context.Context, tenantID string, controlID, userID uuid.UUID) (bool, error)
+}
+
+// IsAssignedOwner reads control_owner_assignments inside a tenant-GUC read
+// tx, so RLS confines it to the caller's tenant.
+func (p poolControlReader) IsAssignedOwner(ctx context.Context, tenantID string, controlID, userID uuid.UUID) (bool, error) {
+	tenantUUID, err := uuid.Parse(tenantID)
+	if err != nil {
+		return false, fmt.Errorf("parse tenant: %w", err)
+	}
+	var owns bool
+	err = pgx.BeginTxFunc(ctx, p.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if terr := tenancy.ApplyTenant(ctx, tx); terr != nil {
+			return terr
+		}
+		row, gerr := dbx.New(tx).GetControlOwnerAssignment(ctx, dbx.GetControlOwnerAssignmentParams{
+			TenantID:  pgtype.UUID{Bytes: tenantUUID, Valid: true},
+			ControlID: pgtype.UUID{Bytes: controlID, Valid: true},
+		})
+		if errors.Is(gerr, pgx.ErrNoRows) {
+			return nil
+		}
+		if gerr != nil {
+			return gerr
+		}
+		owns = row.OwnerUserID.Valid && uuid.UUID(row.OwnerUserID.Bytes) == userID
+		return nil
+	})
+	return owns, err
+}
+
+// callerMayAttest reports whether cred may attest the control: it holds the
+// control's owner_role (authz.HasOwnerRole), or it is the user assigned as
+// the control's owner (#3231). Assignment grants no role: the assigned owner
+// must also hold a role OPA admits to the attestation write, so a viewer or
+// auditor named owner is told they cannot attest.
+func (h *AttestHandler) callerMayAttest(ctx context.Context, cred credstore.Credential, row dbx.GetControlByIDRow) (bool, error) {
+	if authz.HasOwnerRole(cred, row.OwnerRole) {
+		return true, nil
+	}
+	owners, ok := h.reader.(assignedOwnerReader)
+	if !ok || (!authz.IsTenantControlOwner(cred) && !authz.IsTenantApprover(cred)) {
+		return false, nil
+	}
+	userID, ok := credstore.CallerUserID(cred)
+	if !ok {
+		return false, nil
+	}
+	return owners.IsAssignedOwner(ctx, cred.TenantID, uuid.UUID(row.ID.Bytes), userID)
+}
+
 // ----- wire types -----
 
 // attestFormResponse describes the form the frontend renders. The
@@ -409,6 +466,12 @@ func (h *AttestHandler) AttestForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	canAttest, err := h.callerMayAttest(ctx, cred, row)
+	if err != nil {
+		writeAttestError(w, http.StatusInternalServerError, "owner lookup: "+err.Error())
+		return
+	}
+
 	schemaMap, err := decodeJSONBObject(row.ManualEvidenceSchema)
 	if err != nil {
 		writeAttestError(w, http.StatusInternalServerError, "decode manual_evidence_schema: "+err.Error())
@@ -422,7 +485,7 @@ func (h *AttestHandler) AttestForm(w http.ResponseWriter, r *http.Request) {
 		OwnerRole:              row.OwnerRole,
 		FreshnessClass:         row.FreshnessClass,
 		ManualEvidenceSchema:   schemaMap,
-		CallerCanAttest:        authz.HasOwnerRole(cred, row.OwnerRole),
+		CallerCanAttest:        canAttest,
 		PlatformSchemaKind:     AttestationKind,
 		PlatformSchemaVersion:  AttestationVersion,
 		PlatformSchemaRequires: []string{"attestor", "statement"},
@@ -512,10 +575,16 @@ func (h *AttestHandler) Submit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// AC-5: owner-role gate. Admins satisfy any role (wildcard).
-	if !authz.HasOwnerRole(cred, row.OwnerRole) {
+	// AC-5: the control's owner_role, or its assigned owner (#3231).
+	// Admins satisfy any role (wildcard).
+	allowed, aerr := h.callerMayAttest(ctx, cred, row)
+	if aerr != nil {
+		writeAttestError(w, http.StatusInternalServerError, "owner lookup: "+aerr.Error())
+		return
+	}
+	if !allowed {
 		writeAttestError(w, http.StatusForbidden,
-			fmt.Sprintf("caller credential does not hold owner_role %q for this control", row.OwnerRole))
+			fmt.Sprintf("caller is not this control's owner and does not hold owner_role %q", row.OwnerRole))
 		return
 	}
 
@@ -705,7 +774,7 @@ func (h *AttestHandler) evaluateAfterAttest(ctx context.Context, controlID uuid.
 // Bundles declaring automated / semi_automated cannot be attested via this
 // endpoint — their evidence flows through connectors / push.
 func isManualImplementation(impl string) bool {
-	return impl == "manual_attested" || impl == "manual_periodic"
+	return attestation.IsManual(impl)
 }
 
 func (h *AttestHandler) writeControlLookupError(w http.ResponseWriter, err error) {

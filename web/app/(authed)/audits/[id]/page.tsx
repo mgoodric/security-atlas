@@ -58,7 +58,6 @@ import {
   assignPeriodAuditor,
   fetchAuditPeriod,
   fetchAuditPeriods,
-  fetchOscalBundle,
   fetchPeriodAuditors,
   fetchPeriodControlState,
   freezeAuditPeriod,
@@ -81,17 +80,13 @@ import {
   statusDotClass,
   statusPillClass,
 } from "../format";
-import {
-  OSCAL_EXPORT_DOWNLOAD_LABEL,
-  oscalExportDownloadFilename,
-} from "../oscal-export";
+import { OscalExportButton } from "../oscal-export-button";
 import {
   auditorChangeErrorMessage,
   auditorLabel,
   FREEZE_CONFIRM_DETAIL,
   FREEZE_CONFIRM_PROMPT,
   freezeErrorMessage,
-  oscalExportErrorMessage,
   summarizeControlState,
   toWorkspacePeriod,
 } from "./view";
@@ -331,55 +326,9 @@ function FreezeCard({ period }: { period: AuditPeriod }) {
             </>
           ) : null}
         </dl>
-        <OscalExportButton period={period} />
+        <OscalExportButton period={period} testId="audit-period-oscal-export" />
       </CardContent>
     </Card>
-  );
-}
-
-function OscalExportButton({ period }: { period: AuditPeriod }) {
-  const { toast } = useToast();
-  const [failure, setFailure] = useState<string | null>(null);
-  const exportQ = useMutation({
-    mutationFn: () => fetchOscalBundle(period.id),
-    onSuccess: (blob) => {
-      setFailure(null);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = oscalExportDownloadFilename(period.id, period.frozen_at);
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      // Let the click's download start before the URL goes away.
-      setTimeout(() => URL.revokeObjectURL(url), 0);
-    },
-    onError: (err) => {
-      const msg = oscalExportErrorMessage(err);
-      setFailure(msg);
-      toast(msg);
-    },
-  });
-  return (
-    <div className="flex flex-col items-start gap-2">
-      <Button
-        type="button"
-        variant="outline"
-        onClick={() => exportQ.mutate()}
-        disabled={exportQ.isPending}
-        data-testid="audit-period-oscal-export"
-      >
-        {exportQ.isPending ? "Exporting…" : OSCAL_EXPORT_DOWNLOAD_LABEL}
-      </Button>
-      {failure ? (
-        <p
-          className="text-sm text-muted-foreground"
-          data-testid="audit-period-oscal-export-unavailable"
-        >
-          {failure}
-        </p>
-      ) : null}
-    </div>
   );
 }
 

@@ -62,3 +62,23 @@ describe("toggleType", () => {
     });
   });
 });
+
+describe("owner filter (#3231)", () => {
+  const owner = "44444444-4444-4444-4444-444444443231";
+
+  test("a user id round-trips in the everyone view", () => {
+    const s = parseNeedsAttentionSearch(
+      new URLSearchParams(`for=all&owner=${owner}`),
+    );
+    expect(s.owner).toBe(owner);
+    expect(needsAttentionSearchString(s)).toBe(`?for=all&owner=${owner}`);
+  });
+
+  test("for=me and a malformed id drop the owner", () => {
+    for (const q of [`for=me&owner=${owner}`, "for=all&owner=someone"]) {
+      expect(
+        parseNeedsAttentionSearch(new URLSearchParams(q)).owner,
+      ).toBeUndefined();
+    }
+  });
+});

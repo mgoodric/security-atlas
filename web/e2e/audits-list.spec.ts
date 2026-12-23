@@ -170,15 +170,15 @@ test.describe("/audits list view", () => {
       await expect(tally).toHaveText("1 Frozen · 2 Open");
     });
 
-    test("slice 457 / AC-5: the slice-217 disclosure becomes the working OSCAL download affordance", async ({
+    test("slice 457 / AC-5: the slice-217 disclosure becomes the working OSCAL export button", async ({
       page,
     }) => {
       // Slice 217 replaced a permanently-disabled "Export OSCAL bundle"
       // button with a `<span>` disclosing the future state. Slice 457
       // ships the capability, so the honesty property migrates: the
       // disclosure is gone, a toolbar note names the frozen-period home,
-      // and every frozen row carries a working download link. The live
-      // `download` event is asserted in e2e/oscal-export-e2e.spec.ts.
+      // and every frozen row carries a working export button. Clicking it
+      // is covered by e2e/oscal-export-e2e.spec.ts.
       await page.goto("/audits");
       const note = page.getByTestId("audits-oscal-export-toolbar");
       await expect(note).toBeVisible({ timeout: 30_000 });
@@ -187,19 +187,11 @@ test.describe("/audits list view", () => {
       await expect(page.getByTestId("audits-oscal-export-future")).toHaveCount(
         0,
       );
-      // 2. The one frozen row carries the download link, pointing at the
-      //    BFF download route.
+      // 2. The one frozen row carries the export button.
       const dl = page.getByTestId("audits-oscal-export-download");
       await expect(dl).toHaveCount(1);
       await expect(dl).toBeVisible();
-      await expect(dl).toHaveAttribute(
-        "href",
-        `/api/audits/${FROZEN_PERIOD}/oscal-export`,
-      );
-      await expect(dl).toHaveAttribute(
-        "download",
-        `oscal-bundle-${FROZEN_PERIOD}-2026-04-02.json`,
-      );
+      await expect(dl).toHaveText("Export OSCAL bundle");
       // 3. No disabled <button> with the original label survives.
       await expect(
         page.locator("button[disabled]", { hasText: "Export OSCAL bundle" }),
@@ -211,12 +203,17 @@ test.describe("/audits list view", () => {
     }) => {
       await page.goto("/audits");
       // No edit buttons, no input fields, no delete affordances in the
-      // frozen-period row: the cell tree is read-only.
+      // frozen-period row. Its one button is the OSCAL export, which
+      // changes nothing.
       const frozenRows = page.getByTestId("list-table-row").filter({
         has: page.getByTestId("audits-row-lock"),
       });
       await expect(frozenRows).toHaveCount(1, { timeout: 30_000 });
-      await expect(frozenRows.locator("button")).toHaveCount(0);
+      await expect(frozenRows.locator("button")).toHaveCount(1);
+      await expect(frozenRows.locator("button")).toHaveAttribute(
+        "data-testid",
+        "audits-oscal-export-download",
+      );
       await expect(frozenRows.locator("input")).toHaveCount(0);
       await expect(frozenRows.locator("select")).toHaveCount(0);
       await expect(frozenRows.locator("textarea")).toHaveCount(0);

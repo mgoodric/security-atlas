@@ -144,6 +144,12 @@ export async function fetchPeriodControlState(
 export async function fetchOscalBundle(id: string): Promise<Blob> {
   const res = await fetch(`${periodPath(id)}/oscal-export`);
   if (!res.ok) return throwAPIError(res);
+  // With the session cookie gone the web proxy redirects to /login, which
+  // fetch follows to a 200 HTML page. That is not a bundle.
+  const type = res.headers.get("Content-Type") ?? "";
+  if (res.redirected || !type.includes("application/json")) {
+    throw new APIError(401, "signed out");
+  }
   return await res.blob();
 }
 

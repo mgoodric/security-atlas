@@ -225,7 +225,7 @@ func (m *Manifest) ValidateStructural() error {
 	}
 
 	// AC-4: missing required metadata (scf_anchor_id is the canonical
-	// example) must reject with an error pointing at the field. The one
+	// example) must reject with an error pointing at the field. The
 	// exceptions are anchor_fit: none, ADR 0013's honest "unmapped" (no SCF
 	// control fits), and not_mapped_yet (#3214, nobody has decided). Credit
 	// flows through the anchor, so not_mapped_yet refuses one.

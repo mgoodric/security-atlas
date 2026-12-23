@@ -64,6 +64,7 @@ GET /v1/admin/sso settings_admin
 GET /v1/admin/super-admins settings_admin
 GET /v1/admin/tenants settings_admin
 GET /v1/admin/users settings_admin
+GET /v1/admin/users/invites settings_admin
 GET /v1/admin/users/{id} settings_admin
 GET /v1/admin/vendors/export third_party_risk
 GET /v1/aggregation-rules risk
@@ -264,6 +265,7 @@ PATCH /v1/risks/{id}/treatment risk
 PATCH /v1/tenants/{id} settings_admin
 PATCH /v1/themes/{ref} risk
 PATCH /v1/vendors/{id} third_party_risk
+POST /auth/local/invite settings_admin
 POST /auth/local/login settings_admin
 POST /auth/logout settings_admin
 POST /oauth/device_authorization settings_admin
@@ -301,6 +303,9 @@ POST /v1/admin/sso/preflight settings_admin
 POST /v1/admin/super-admins settings_admin
 POST /v1/admin/tenants settings_admin
 POST /v1/admin/users/assign settings_admin
+POST /v1/admin/users/invites settings_admin
+POST /v1/admin/users/invites/{id}/cancel settings_admin
+POST /v1/admin/users/invites/{id}/reissue settings_admin
 POST /v1/admin/users/revoke settings_admin
 POST /v1/aggregation-rules risk
 POST /v1/aggregation-rules/evaluate risk
@@ -410,6 +415,7 @@ POST /v1/walkthroughs/{id}:finalize audit_periods
 PUT /scim/v2/Groups/{id} settings_admin
 PUT /scim/v2/Users/{id} settings_admin
 PUT /v1/admin/llm-routing settings_admin
+PUT /v1/admin/users/invites/settings settings_admin
 PUT /v1/admin/users/{id}/module-access settings_admin
 PUT /v1/board-packs/{id}/sections/{key} board_reporting
 PUT /v1/controls/imports/settings controls

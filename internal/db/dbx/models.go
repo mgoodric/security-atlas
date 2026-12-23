@@ -2879,6 +2879,21 @@ type LocalCredential struct {
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 }
 
+type LocalInvite struct {
+	ID             pgtype.UUID        `json:"id"`
+	TenantID       pgtype.UUID        `json:"tenant_id"`
+	Email          string             `json:"email"`
+	DisplayName    string             `json:"display_name"`
+	Role           string             `json:"role"`
+	TokenHash      []byte             `json:"token_hash"`
+	ExpiresAt      pgtype.Timestamptz `json:"expires_at"`
+	CreatedBy      pgtype.UUID        `json:"created_by"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	AcceptedAt     pgtype.Timestamptz `json:"accepted_at"`
+	AcceptedUserID pgtype.UUID        `json:"accepted_user_id"`
+	CancelledAt    pgtype.Timestamptz `json:"cancelled_at"`
+}
+
 type MeAuditLog struct {
 	ID             pgtype.UUID        `json:"id"`
 	TenantID       pgtype.UUID        `json:"tenant_id"`
@@ -3628,6 +3643,8 @@ type Tenant struct {
 	VendorInitialReviewDays int32 `json:"vendor_initial_review_days"`
 	// #2101: when true, the requester of a policy, framework-scope or exception approval may approve it themselves. Such approvals are flagged self_approved. Default false; admin-only; changes are written to me_audit_log.
 	AllowSelfApproval bool `json:"allow_self_approval"`
+	// #3225: when false, no local invite can be created, reissued or accepted. For organisations that require SSO. Admin-only; changes are written to me_audit_log.
+	LocalInvitesEnabled bool `json:"local_invites_enabled"`
 }
 
 // Slice 499 per-tenant cloud-LLM opt-in routing. Absence of a row => local-ollama (the off-by-default posture). provider is a closed enum (no free-text URL). api_key_ciphertext is AES-256-GCM, never plaintext, never returned/logged.
