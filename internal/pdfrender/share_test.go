@@ -3,10 +3,6 @@ package pdfrender
 // #3271 — fair shares of the render queue. Each test runs in a synctest
 // bubble: synctest.Wait returns once every goroutine is blocked, and time only
 // moves when all of them are, so nothing here depends on real time.
-//
-// Every limiter here is the test's own, so no state is shared. The synctest
-// tests skip t.Parallel only because each runs in its own bubble with a fake
-// clock and finishes at once: there is nothing to overlap.
 
 import (
 	"context"
@@ -113,6 +109,7 @@ func idle(t *testing.T, l *Limiter) {
 // Two people in one tenant. The default tenant share would hold both to one
 // slot between them, so it is raised to show the per-person share on its own.
 func TestShares_TwoPeople(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		l := NewWithShares(2, time.Minute, time.Hour,
 			Shares{SlotsPerPerson: 1, SlotsPerTenant: 2, QueuePerPerson: 2, QueuePerTenant: 4})
@@ -137,6 +134,7 @@ func TestShares_TwoPeople(t *testing.T) {
 // Two people and one slot at a time for their tenant (the default): the freed
 // slot goes to the one served longest ago, not to the longer queue.
 func TestShares_FreedSlotGoesToWhoWaitedTheirTurn(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		l := New(2, time.Minute, time.Hour)
 		alice, bob := as(t, tenantA, "alice"), as(t, tenantA, "bob")
@@ -160,6 +158,7 @@ func TestShares_FreedSlotGoesToWhoWaitedTheirTurn(t *testing.T) {
 
 // Two tenants: several people in one cannot take the slot the other needs.
 func TestShares_TwoTenants(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		l := New(2, time.Minute, time.Hour)
 
@@ -184,6 +183,7 @@ func TestShares_TwoTenants(t *testing.T) {
 // With more tenants than slots, a tenant's backlog does not go ahead of a
 // tenant that has not been served.
 func TestShares_TenantsTakeTurns(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		l := New(1, time.Minute, time.Hour)
 		a1 := start(as(t, tenantA, "alice"), l)
@@ -200,6 +200,7 @@ func TestShares_TenantsTakeTurns(t *testing.T) {
 // Three tenants that export again as soon as they finish do not keep passing
 // over a fourth that has had a turn before.
 func TestShares_AnIdleTenantKeepsItsPlace(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const tenantC, tenantD = "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444"
 		l := New(1, time.Hour, time.Minute)
@@ -227,6 +228,7 @@ func TestShares_AnIdleTenantKeepsItsPlace(t *testing.T) {
 // The last turn is forgotten a queue wait after going idle, so the maps do not
 // keep every requester ever seen.
 func TestShares_IdleHistoryExpires(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		l := New(1, time.Hour, time.Minute)
 		start(as(t, tenantA, "alice"), l).end()
@@ -243,8 +245,10 @@ func TestShares_IdleHistoryExpires(t *testing.T) {
 // The slot can be handed over just as a queued render stops waiting. A caller
 // who left gives it back; one whose queue wait ran out uses it.
 func TestShares_HandOverAsTheWaitEnds(t *testing.T) {
+	t.Parallel()
 	for name, cancelled := range map[string]bool{"caller gone": true, "queue wait over": false} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				l := New(1, time.Hour, time.Minute)
 				holder, err := l.acquire(as(t, tenantA, "alice"))
@@ -295,6 +299,7 @@ func TestShares_PanicReleasesTheSlot(t *testing.T) {
 // A queued render that times out or is abandoned gives up its place, and its
 // share of the queue with it.
 func TestShares_LeavingTheQueue(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		l := New(1, time.Hour, time.Minute)
 		alice := as(t, tenantA, "alice")
@@ -323,6 +328,7 @@ func TestShares_LeavingTheQueue(t *testing.T) {
 
 // A request with no identity counts against a shared bucket.
 func TestShares_NoIdentityIsStillBounded(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		l := New(2, time.Minute, time.Hour)
 		first := start(context.Background(), l)
