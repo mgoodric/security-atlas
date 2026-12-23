@@ -1,8 +1,8 @@
 //go:build integration
 
 // #3284 — the in-app switch hides its kind from the app's list and unread
-// count, not from the other channels, which count a hidden row once; and the
-// list's cursor does not skip
+// count, not from the other channels, which do not keep counting a hidden row;
+// and the list's cursor does not skip
 // rows that are marked read between two pages.
 
 package me_test
