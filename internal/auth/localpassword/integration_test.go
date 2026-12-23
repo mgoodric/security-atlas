@@ -971,28 +971,19 @@ func TestSuperAdminGrantOnADisabledSiblingRow(t *testing.T) {
 		expect(t, "redeem", s.reset(link, newPass), http.StatusBadRequest)
 	})
 
-	// The whole path, through the routes an admin of B really has.
-	t.Run("disable, reset, restore", func(t *testing.T) {
-		s, p, inB, bossTok := setup(t)
+	// The route an admin of B really has ends the grant (#3288), so restoring
+	// the account hands back no super_admin.
+	t.Run("remove, restore", func(t *testing.T) {
+		s, _, inB, _ := setup(t)
 		bAdmin := s.token(t, member(t, inB.tenant, authz.RoleAdmin))
-		expect(t, "disable in B", s.do(bAdmin, http.MethodPost, "/v1/admin/users/revoke",
-			map[string]any{"user_id": inB.id, "tenant_id": inB.tenant, "remove_membership": true}), http.StatusNoContent)
-		if rr := s.issue(bossTok, p.id); rr.Code == http.StatusCreated {
-			var out issued
-			if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
-				t.Fatalf("decode: %v", err)
-			}
-			s.reset(out.Token, newPass)
-		}
+		// Removing the last active super_admin is refused, so there is another.
+		grantSuperAdmin(t, member(t, seedTenant(t), authz.RoleViewer))
+		expect(t, "remove in B", s.do(bAdmin, http.MethodPost, "/v1/admin/users/revoke",
+			map[string]any{"user_id": inB.id, "tenant_id": inB.tenant, "remove_membership": true}), http.StatusOK)
 		expect(t, "restore in B", s.do(bAdmin, http.MethodPost, "/v1/admin/users/assign",
 			map[string]any{"user_id": inB.id, "tenant_id": inB.tenant, "roles": []string{string(authz.RoleViewer)}}), http.StatusOK)
-		if got := str(t, `SELECT status FROM users WHERE id = $1`, inB.id); got != "active" {
-			t.Fatalf("status after restore = %q", got)
-		}
-		rr := s.do("", http.MethodPost, "/auth/local/login",
-			map[string]string{"tenant_id": p.tenant.String(), "email": p.email, "password": newPass})
-		if rr.Code != http.StatusUnauthorized {
-			t.Errorf("login with the admin's password = %d, want 401: %.300s", rr.Code, rr.Body.String())
+		if got := str(t, `SELECT count(*)::text FROM super_admins WHERE user_id = $1`, inB.id); got != "0" {
+			t.Fatalf("grants after restore = %s, want 0", got)
 		}
 	})
 }
@@ -1000,7 +991,8 @@ func TestSuperAdminGrantOnADisabledSiblingRow(t *testing.T) {
 // The guard finds sibling accounts by (idp_issuer, idp_subject). The routes a
 // tenant admin has over their own account row (disable it, restore it) never
 // rewrite that pair, and assigning an account with none only fills one in, so
-// neither takes the protection off.
+// neither takes off the protection of a grant on a sibling. Removing the row
+// that holds the grant ends the grant itself (#3288).
 func TestTenantAdminCannotChangeWhoASuperAdminGrantCovers(t *testing.T) {
 	s, a, b := newStack(t), seedTenant(t), seedTenant(t)
 	boss := member(t, a, authz.RoleAdmin)
@@ -1013,16 +1005,22 @@ func TestTenantAdminCannotChangeWhoASuperAdminGrantCovers(t *testing.T) {
 		return str(t, `SELECT idp_issuer || '|' || idp_subject FROM users WHERE id = $1`, p.id)
 	}
 
-	for name, p := range map[string]person{"grant on a sibling": linked, "grant on this row": direct} {
-		before := pair(p)
+	for name, c := range map[string]struct {
+		p             person
+		remove, issue int
+	}{
+		"grant on a sibling": {linked, http.StatusNoContent, http.StatusForbidden},
+		"grant on this row":  {direct, http.StatusOK, http.StatusCreated},
+	} {
+		before := pair(c.p)
 		expect(t, name+": disable", s.do(bossTok, http.MethodPost, "/v1/admin/users/revoke",
-			map[string]any{"user_id": p.id, "tenant_id": a, "remove_membership": true}), http.StatusNoContent)
+			map[string]any{"user_id": c.p.id, "tenant_id": a, "remove_membership": true}), c.remove)
 		expect(t, name+": restore", s.do(bossTok, http.MethodPost, "/v1/admin/users/assign",
-			map[string]any{"user_id": p.id, "tenant_id": a, "roles": []string{string(authz.RoleViewer)}}), http.StatusOK)
-		if after := pair(p); before != "|" && after != before {
+			map[string]any{"user_id": c.p.id, "tenant_id": a, "roles": []string{string(authz.RoleViewer)}}), http.StatusOK)
+		if after := pair(c.p); before != "|" && after != before {
 			t.Errorf("%s: pair %q became %q", name, before, after)
 		}
-		expect(t, name+": issue", s.issue(bossTok, p.id), http.StatusForbidden)
+		expect(t, name+": issue", s.issue(bossTok, c.p.id), c.issue)
 	}
 }
 
