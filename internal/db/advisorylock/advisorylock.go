@@ -98,6 +98,11 @@ const (
 	// recipient, for the same reason (#3289). Key: hashtext(tenant uuid ||
 	// ':' || recipient user id).
 	PersonnelOverdue Namespace = 17
+	// UserEmail serialises invite accept against any write of the same
+	// address, so an uncommitted account in another letter case is waited for
+	// (#3262, lock_user_email in migration 20261342000000). Key:
+	// hashtext(tenant uuid || ':' || lower(email)).
+	UserEmail Namespace = 18
 )
 
 // Keys within IntegrationTestSeed. Distinct values; never reuse one.
@@ -136,6 +141,7 @@ func All() []Entry {
 		{PersonalKeyIssue, "personal_key_issue"},
 		{DecisionOverdue, "decision_overdue"},
 		{PersonnelOverdue, "personnel_overdue"},
+		{UserEmail, "user_email"},
 	}
 }
 

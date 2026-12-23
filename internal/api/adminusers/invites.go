@@ -30,6 +30,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
 	"github.com/mgoodric/security-atlas/internal/auth/invites"
+	"github.com/mgoodric/security-atlas/internal/auth/jwtmw"
 	"github.com/mgoodric/security-atlas/internal/notify/email"
 )
 
@@ -91,8 +92,12 @@ func adminScope(w http.ResponseWriter, r *http.Request) (uuid.UUID, invites.Acto
 		httpresp.WriteError(w, http.StatusInternalServerError, "invalid tenant in credential")
 		return uuid.Nil, invites.Actor{}, false
 	}
-	userID, _ := credstore.CallerUserID(cred)
-	return tenantID, invites.Actor{UserID: userID, Principal: credstore.PrincipalOf(cred)}, true
+	userID, isUser := credstore.CallerUserID(cred)
+	// A person's own sign-in: not an API key, a token exchanged from one or a
+	// machine token.
+	claims := jwtmw.FromContext(r.Context())
+	signedIn := isUser && claims != nil && claims.APIKey == nil && strings.HasPrefix(cred.ID, "jwt:")
+	return tenantID, invites.Actor{UserID: userID, Principal: credstore.PrincipalOf(cred), SignedIn: signedIn}, true
 }
 
 func decodeInviteBody(w http.ResponseWriter, r *http.Request, into any) bool {
@@ -107,7 +112,7 @@ func writeInviteError(w http.ResponseWriter, r *http.Request, op string, err err
 	switch {
 	case errors.Is(err, invites.ErrInvalidInput):
 		httpresp.WriteError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, invites.ErrDisabled), errors.Is(err, invites.ErrNotAdmin):
+	case errors.Is(err, invites.ErrDisabled), errors.Is(err, invites.ErrNotAdmin), errors.Is(err, invites.ErrNotMember):
 		httpresp.WriteError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, invites.ErrAccountExists), errors.Is(err, invites.ErrPending):
 		httpresp.WriteError(w, http.StatusConflict, err.Error())
