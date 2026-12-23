@@ -124,7 +124,16 @@ func (h *Handler) RequirementCoverage(w http.ResponseWriter, r *http.Request) {
 		score, band = 0, BandExcluded
 	}
 
+	// #3220: which framework the requirement is in, so a client can map it
+	// (the overlay routes name it by slug, version and code).
+	framework, err := h.requirementFramework(ctx, req.FrameworkVersionID)
+	if err != nil {
+		httperr.WriteInternal(w, r, "lookup requirement framework", err)
+		return
+	}
+
 	httpresp.WriteJSON(w, http.StatusOK, map[string]any{
+		"framework": framework,
 		"requirement": requirementWire{
 			ID:    uuidStr(req.ID),
 			Code:  req.Code,
@@ -141,6 +150,38 @@ func (h *Handler) RequirementCoverage(w http.ResponseWriter, r *http.Request) {
 		"scf_release":       releaseLabel(scfRel),
 	})
 
+}
+
+// requirementFrameworkWire is the `framework` field of the requirement
+// coverage read.
+type requirementFrameworkWire struct {
+	Slug              string `json:"slug"`
+	Name              string `json:"name"`
+	Version           string `json:"version"`
+	VersionID         string `json:"version_id"`
+	OrganisationOwned bool   `json:"organisation_owned"`
+}
+
+// requirementFramework names the version the requirement belongs to.
+func (h *Handler) requirementFramework(ctx context.Context, versionID pgtype.UUID) (requirementFrameworkWire, error) {
+	var out requirementFrameworkWire
+	err := h.inTenantTx(ctx, func(ctx context.Context, q *dbx.Queries) error {
+		row, err := q.GetFrameworkVersionWithFramework(ctx, dbx.GetFrameworkVersionWithFrameworkParams{
+			VersionID: versionID, TenantID: pgUUIDFromTenantCtx(ctx),
+		})
+		if err != nil {
+			return err
+		}
+		out = requirementFrameworkWire{
+			Slug:              row.FrameworkSlug,
+			Name:              row.FrameworkName,
+			Version:           row.Version,
+			VersionID:         uuidStr(row.ID),
+			OrganisationOwned: row.TenantID.Valid,
+		}
+		return nil
+	})
+	return out, err
 }
 
 // exclusionWire is the `exclusion` field of the requirement coverage read:

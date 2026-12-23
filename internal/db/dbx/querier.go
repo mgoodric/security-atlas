@@ -3771,9 +3771,16 @@ type Querier interface {
 	// pattern keeps the query plan stable and lets sqlc emit a *VendorCriticality
 	// parameter so callers can pass nil for "no filter".
 	ListVendors(ctx context.Context, arg ListVendorsParams) ([]Vendor, error)
-	// #3219: a version's requirements, each marked mapped when an edge the caller
-	// can see ties it to an SCF control.
+	// #3219: a version's requirements. #3220: mapped counts edges on the current
+	// SCF release only, as default coverage does (any release when none is
+	// current). needs_remap marks an active org mapping left on an older release
+	// with no live edge on the current anchor of the same code: it was not carried
+	// over, and coverage no longer counts it.
 	ListVersionRequirements(ctx context.Context, arg ListVersionRequirementsParams) ([]ListVersionRequirementsRow, error)
+	// #3220: a slug's catalog versions plus the caller's own, for overlay edges.
+	// Catalog rows sort first, so a bundled framework wins a shared slug. RLS is
+	// the boundary; the tenant predicate is the ADR 0026 second leg.
+	ListVisibleFrameworkVersionsBySlug(ctx context.Context, arg ListVisibleFrameworkVersionsBySlugParams) ([]FrameworkVersion, error)
 	// The visible vocabulary (defaults + the tenant's own) with each theme's
 	// usage (#1818): how many of the tenant's risks carry it, and how many of
 	// its aggregation rules target it. Same counts as ThemeUsage.

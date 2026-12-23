@@ -1,7 +1,8 @@
 // #3219 — add the organisation's own framework from a CSV, then browse it.
 //
 // Runs against the real platform, in a tenant of its own
-// (fixtures/e2e/framework-import-3219.sql). Each run uses its own framework
+// (fixtures/e2e/framework-import-3219.sql, which also seeds the SCF anchor the
+// #3220 test maps to). Each run uses its own framework
 // name, so a rerun on the same database adds a new framework.
 
 import { expect, test } from "./fixtures";
@@ -72,4 +73,56 @@ test("upload, preview, confirm and browse a framework with no mappings", async (
 
   await page.goto("/catalog/frameworks");
   await expect(page.getByText(name)).toBeVisible();
+});
+
+// #3220 — map a requirement of an uploaded framework to an SCF anchor, then
+// retire the mapping.
+test("map an uploaded requirement to SCF and retire the mapping", async ({
+  authedPage: page,
+}) => {
+  const name = `Mapped rules ${Date.now()}`;
+  await signInToTenant(page, {
+    tenantId: TENANT,
+    userId: ADMIN,
+    roles: ["admin"],
+  });
+
+  await page.goto("/catalog/frameworks");
+  await page.getByRole("link", { name: "Add framework" }).click();
+  await page.getByLabel("Framework name").fill(name);
+  await page.getByLabel("Version").fill("1");
+  await page.getByLabel("Requirements file").setInputFiles({
+    name: "rules.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("Code,Title\nA.1,Use two factors\nA.2,Other"),
+  });
+  await page.getByRole("button", { name: "Preview" }).click();
+  await page.getByRole("button", { name: "Add 2 requirements" }).click();
+  await expect(page).toHaveURL(/\/catalog\/frameworks\/[0-9a-f-]{36}$/);
+  const list = page.url();
+
+  await page.getByRole("link", { name: "A.1" }).click();
+  await expect(page.getByTestId("requirement-not-mapped")).toBeVisible();
+  const form = page.getByTestId("add-mapping-form");
+  await form.getByLabel("SCF anchor").fill("ZZ-3220");
+  await form.getByRole("button", { name: /^ZZ-3220 / }).click();
+  await form.getByLabel("Relationship").selectOption("equal");
+  await form.getByLabel("Strength (0 to 1)").fill("1");
+  await form.getByLabel("Rationale").fill("Same intent");
+  await form.getByRole("button", { name: "Add mapping" }).click();
+
+  const mapping = page.getByTestId("requirement-mapping-row");
+  await expect(mapping).toContainText("ZZ-3220");
+  await expect(page.getByTestId("requirement-not-mapped")).toHaveCount(0);
+
+  await page.goto(list);
+  await expect(page.getByText("1 of 2 requirements mapped")).toBeVisible();
+  await page.getByText("Show only unmapped").click();
+  await expect(page.getByTestId("framework-requirement")).toHaveCount(1);
+
+  await page.goBack();
+  await mapping.getByRole("button", { name: "Retire" }).click();
+  await mapping.getByLabel("Reason for retiring").fill("Wrong anchor");
+  await mapping.getByRole("button", { name: "Retire mapping" }).click();
+  await expect(page.getByTestId("requirement-not-mapped")).toBeVisible();
 });

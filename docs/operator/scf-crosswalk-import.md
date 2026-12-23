@@ -240,16 +240,22 @@ current. The import carries them forward instead:
   the same as before.
 
 The import prints `crosswalk_edges carried_forward=<n>`, and
-`private_left_out=<n>` for edges of an organisation's private requirements
-that are still on an older release and are not carried. Re-running it carries
+`private_left_out=<n>` for crosswalk edges of an organisation's private
+requirements that are still on an older release and are not carried. It counts
+every such edge on every older release, including one whose requirement
+already maps on the current release, so the number repeats on each run.
+An organisation's own mappings made in the app or by file are org mappings,
+not crosswalk edges: they are carried or queued as described under
+"Org mappings left on an older release". Re-running the import carries
 nothing twice. Re-importing a crosswalk that still declares the old release
 leaves the carried edges alone, so you do not need to re-import each crosswalk
 after an SCF upgrade.
 
 ### Edges left on an older release (#1777)
 
-`atlas-cli catalog import-scf` queues every live edge still on an anchor of an
-older SCF release for review, and prints the counts as
+`atlas-cli catalog import-scf` queues every live catalog edge still on an anchor
+of an older SCF release for review (a private framework's edges are not
+queued), and prints the counts as
 `edge_remap_proposals unchanged=… renamed=… split=… reused_id=… no_successor=…`.
 The classes are the same as for controls. Queueing changes no existing edge.
 In the same transaction, each proposal whose anchor kept its code and title

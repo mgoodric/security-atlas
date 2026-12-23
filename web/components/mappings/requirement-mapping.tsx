@@ -1,0 +1,381 @@
+"use client";
+
+// #3220 — map one of the organisation's own requirements to SCF anchors, and
+// retire a mapping. The platform keeps the role guard (admin or
+// grc_engineer) and the validation; a refusal is shown inline.
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useId, useState } from "react";
+
+import { strmStyle } from "@/components/control/strm";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { addOverlayEdge, OVERLAY_RELATIONSHIPS } from "@/lib/api/audited-under";
+import {
+  fetchRequirementMappings,
+  RELATIONSHIP_HELP,
+  retireMapping,
+  splitMappings,
+  type OverlayEdge,
+} from "@/lib/api/framework-mapping";
+import { searchAnchors, type SCFAnchor } from "@/lib/api/remap";
+import type { RequirementCoverage } from "@/lib/api/requirement-coverage";
+
+const SELECT_CLASS =
+  "h-8 rounded-md border bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+export function RequirementMapping({
+  detail,
+}: {
+  detail: RequirementCoverage;
+}) {
+  const { framework, requirement, scf_release: release } = detail;
+  const qc = useQueryClient();
+  const key = ["requirement-mappings", requirement.id];
+  const q = useQuery({
+    queryKey: key,
+    queryFn: () => fetchRequirementMappings(framework.slug, requirement.code),
+  });
+  const refresh = () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: key }),
+      qc.invalidateQueries({ queryKey: ["requirement", requirement.id] }),
+      qc.invalidateQueries({
+        queryKey: ["framework-version", framework.version_id],
+      }),
+    ]);
+  // The list filter has no version, so keep this version's requirement only.
+  const mine = (q.data?.overlay_edges ?? []).filter(
+    (e) => e.framework_requirement_id === requirement.id,
+  );
+  const { current, stale, twins } = splitMappings(mine, release);
+
+  return (
+    <Card data-testid="requirement-mapping">
+      <CardHeader>
+        <CardTitle>Map to SCF</CardTitle>
+        <CardDescription>
+          Your mappings from this requirement to SCF anchors. Your controls on
+          an anchor then count toward this requirement.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {q.error ? (
+          <Alert variant="destructive">
+            <AlertDescription>{q.error.message}</AlertDescription>
+          </Alert>
+        ) : null}
+        {stale.length > 0 ? (
+          <Alert data-testid="mapping-needs-remap">
+            <AlertDescription>
+              These mappings were not carried over to SCF {release}, so they no
+              longer count. Map the requirement again, then retire the old
+              mapping.
+            </AlertDescription>
+          </Alert>
+        ) : null}
+        <ul className="space-y-2">
+          {[...current, ...stale].map((e) => (
+            <MappingRow
+              key={e.id}
+              edge={e}
+              stale={stale.includes(e)}
+              also={twins(e).filter((t) => t.id !== e.id)}
+              onRetired={refresh}
+            />
+          ))}
+        </ul>
+        {release ? (
+          <AddMapping detail={detail} release={release} onAdded={refresh} />
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            No SCF release is loaded, so there is nothing to map to yet.
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function MappingRow({
+  edge,
+  stale,
+  also,
+  onRetired,
+}: {
+  edge: OverlayEdge;
+  stale: boolean;
+  also: OverlayEdge[];
+  onRetired: () => Promise<unknown>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const retire = useMutation({
+    mutationFn: async () => {
+      // The older-release originals of a carried mapping go with it, or the
+      // requirement would ask for it to be mapped again.
+      for (const e of [...(stale ? [] : also), edge]) {
+        await retireMapping(e.id, reason.trim());
+      }
+    },
+    onSettled: onRetired,
+  });
+  return (
+    <li className="text-sm" data-testid="requirement-mapping-row">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-mono text-xs">
+          {edge.anchor_code}
+          {stale ? `@${edge.scf_release}` : null}
+        </span>
+        <span>
+          {strmStyle(edge.relationship_type).label}, {edge.strength}
+        </span>
+        <span className="text-muted-foreground">{edge.rationale}</span>
+        {!open ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setOpen(true)}
+          >
+            Retire
+          </Button>
+        ) : null}
+      </div>
+      {open ? (
+        <form
+          className="mt-2 flex flex-wrap items-center gap-2"
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            retire.mutate();
+          }}
+        >
+          <Input
+            aria-label="Reason for retiring"
+            placeholder="Why retire this mapping?"
+            value={reason}
+            onChange={(ev) => setReason(ev.target.value)}
+            className="max-w-sm"
+            required
+          />
+          <Button
+            type="submit"
+            size="sm"
+            disabled={!reason.trim() || retire.isPending}
+          >
+            Retire mapping
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setOpen(false)}
+          >
+            Cancel
+          </Button>
+        </form>
+      ) : null}
+      {retire.error ? (
+        <p role="alert" className="text-destructive">
+          {retire.error.message}
+        </p>
+      ) : null}
+    </li>
+  );
+}
+
+function AddMapping({
+  detail,
+  release,
+  onAdded,
+}: {
+  detail: RequirementCoverage;
+  release: string;
+  onAdded: () => Promise<unknown>;
+}) {
+  const id = useId();
+  const { framework, requirement } = detail;
+  const [search, setSearch] = useState("");
+  const [anchor, setAnchor] = useState<SCFAnchor | null>(null);
+  const [relationship, setRelationship] = useState<string>("");
+  const [strength, setStrength] = useState("");
+  const [rationale, setRationale] = useState("");
+  const [sourceRef, setSourceRef] = useState("Mapped in security-atlas");
+
+  const needle = search.trim();
+  const results = useQuery({
+    queryKey: ["scf-anchor-search", release, needle],
+    queryFn: () => searchAnchors(release, needle),
+    enabled: needle.length >= 2 && !anchor,
+  });
+
+  const value = Number(strength);
+  const ready =
+    Boolean(anchor && relationship && rationale.trim() && sourceRef.trim()) &&
+    strength.trim() !== "" &&
+    value >= 0 &&
+    value <= 1;
+
+  const add = useMutation({
+    mutationFn: () =>
+      addOverlayEdge({
+        framework: framework.slug,
+        framework_version: framework.version,
+        requirement_code: requirement.code,
+        scf_release: release,
+        anchor_code: anchor!.scf_id,
+        relationship_type: relationship,
+        strength: value,
+        rationale: rationale.trim(),
+        source_ref: sourceRef.trim(),
+      }),
+    onSuccess: async () => {
+      setAnchor(null);
+      setSearch("");
+      setRelationship("");
+      setStrength("");
+      setRationale("");
+      await onAdded();
+    },
+  });
+
+  return (
+    <form
+      className="space-y-3 border-t pt-3"
+      data-testid="add-mapping-form"
+      onSubmit={(ev) => {
+        ev.preventDefault();
+        add.mutate();
+      }}
+    >
+      <div className="space-y-1">
+        <label htmlFor={`${id}-anchor`} className="text-sm font-medium">
+          SCF anchor
+        </label>
+        {anchor ? (
+          <div className="flex items-center gap-2 text-sm">
+            <span className="font-mono text-xs">{anchor.scf_id}</span>
+            <span>{anchor.name}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setAnchor(null)}
+            >
+              Change
+            </Button>
+          </div>
+        ) : (
+          <Input
+            id={`${id}-anchor`}
+            type="search"
+            placeholder="Search SCF by code or title"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="max-w-sm"
+          />
+        )}
+        {!anchor && results.data ? (
+          <ul className="space-y-1" data-testid="anchor-results">
+            {results.data.anchors.map((a) => (
+              <li key={a.id}>
+                <button
+                  type="button"
+                  className="text-left text-sm underline-offset-3 hover:underline"
+                  onClick={() => setAnchor(a)}
+                >
+                  <span className="font-mono text-xs">{a.scf_id}</span> {a.name}
+                </button>
+              </li>
+            ))}
+            {results.data.anchors.length === 0 ? (
+              <li className="text-sm text-muted-foreground">No match.</li>
+            ) : null}
+            {results.data.truncated ? (
+              <li className="text-xs text-muted-foreground">
+                More match. Type more to narrow the list.
+              </li>
+            ) : null}
+          </ul>
+        ) : null}
+        {results.error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {results.error.message}
+          </p>
+        ) : null}
+      </div>
+
+      <div className="flex flex-wrap gap-4">
+        <label className="flex flex-col gap-1 text-sm font-medium">
+          Relationship
+          <select
+            className={SELECT_CLASS}
+            value={relationship}
+            onChange={(e) => setRelationship(e.target.value)}
+          >
+            <option value="">Choose…</option>
+            {OVERLAY_RELATIONSHIPS.map((r) => (
+              <option key={r} value={r}>
+                {strmStyle(r).label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-sm font-medium">
+          Strength (0 to 1)
+          <Input
+            type="number"
+            min={0}
+            max={1}
+            step={0.1}
+            value={strength}
+            onChange={(e) => setStrength(e.target.value)}
+            className="w-28"
+          />
+        </label>
+      </div>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-2 text-xs text-muted-foreground">
+        {OVERLAY_RELATIONSHIPS.map((r) => (
+          <div key={r} className="contents">
+            <dt className="font-medium">{strmStyle(r).label}</dt>
+            <dd>{RELATIONSHIP_HELP[r]}</dd>
+          </div>
+        ))}
+      </dl>
+      <label className="flex flex-col gap-1 text-sm font-medium">
+        Rationale
+        <textarea
+          className="min-h-20 rounded-md border bg-background px-2 py-1 text-sm font-normal"
+          value={rationale}
+          maxLength={4000}
+          onChange={(e) => setRationale(e.target.value)}
+        />
+      </label>
+      <label className="flex flex-col gap-1 text-sm font-medium">
+        Source
+        <Input
+          value={sourceRef}
+          maxLength={1000}
+          onChange={(e) => setSourceRef(e.target.value)}
+          className="max-w-sm"
+        />
+      </label>
+      {add.error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {add.error.message}
+        </p>
+      ) : null}
+      <Button type="submit" size="sm" disabled={!ready || add.isPending}>
+        Add mapping
+      </Button>
+    </form>
+  );
+}
