@@ -75,7 +75,8 @@ stateDiagram-v2
 ## Who can do what
 
 - **Attest** to a manual control: someone holding the control's owner
-  role, or an admin. Choose pass or fail (a fail needs a reason). The
+  role, the control's assigned owner (with the control owner, GRC engineer
+  or admin role), or an admin. Choose pass or fail (a fail needs a reason). The
   latest attestation wins, and one dated in the future is refused.
 - **Evaluate now**: the control's assigned owner, or an admin. Each
   person can run it a few times a minute.

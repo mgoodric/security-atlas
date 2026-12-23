@@ -60,6 +60,8 @@ export type NeedsAttentionParams = {
   // and may see everyone). The response's `for` says which it served.
   view?: NeedsAttentionView;
   types?: readonly string[];
+  // #3231: a user id; narrows the everyone view to that person's items.
+  owner?: string;
   limit?: number;
   offset?: number;
 };
@@ -104,6 +106,7 @@ export function needsAttentionQuery(p: NeedsAttentionParams): string {
   const q = new URLSearchParams();
   if (p.view) q.set("for", p.view);
   if (p.types && p.types.length > 0) q.set("type", p.types.join(","));
+  if (p.owner) q.set("owner", p.owner);
   if (p.limit != null) q.set("limit", String(p.limit));
   if (p.offset) q.set("offset", String(p.offset));
   const s = q.toString();

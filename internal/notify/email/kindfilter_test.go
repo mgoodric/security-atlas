@@ -192,8 +192,9 @@ func TestKindToEventMapping(t *testing.T) {
 		"control.drift":           "control_drift",
 		// Slice 566: the two formerly-unmapped kinds, now per-kind
 		// controllable. Note the dot→underscore normalization.
-		"audit_note.reply":   "audit_note_reply",
-		"evidence.staleness": "evidence_staleness",
+		"audit_note.reply":       "audit_note_reply",
+		"evidence.staleness":     "evidence_staleness",
+		"control.owner_assigned": "control_owner_assigned",
 	}
 	if !reflect.DeepEqual(kindToEvent, want) {
 		t.Fatalf("kindToEvent = %v, want %v", kindToEvent, want)

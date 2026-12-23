@@ -1,7 +1,7 @@
 // #2135 — BFF proxy for GET /v1/needs-attention (#2134).
 //
 // Reads the bearer cookie server-side and forwards only the parameters
-// the platform reads (for, type, limit, offset). Ranking, the view's
+// the platform reads (for, type, owner, limit, offset). Ranking, the view's
 // authz (for=all is admins and GRC leads) and module filtering are the
 // platform's; this route passes its answer, or its error status, through.
 
@@ -28,6 +28,7 @@ export async function GET(request: Request) {
   const search = needsAttentionQuery({
     view: (sp.get("for") as NeedsAttentionView | null) ?? undefined,
     types: type ? type.split(",") : undefined,
+    owner: sp.get("owner") ?? undefined,
     limit: limit != null ? Number(limit) : undefined,
     offset: offset != null ? Number(offset) : undefined,
   });

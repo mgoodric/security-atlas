@@ -242,6 +242,8 @@ test.describe("/settings user-facing page", () => {
       // Slice 566: per-kind opt-out for the two formerly-unmapped digest kinds.
       "audit_note_reply",
       "evidence_staleness",
+      // #3231: told when made a control's owner.
+      "control_owner_assigned",
     ]) {
       await expect(page.getByTestId(`settings-notif-row-${key}`)).toBeVisible();
       await expect(
@@ -292,6 +294,8 @@ test.describe("/settings user-facing page", () => {
       "control_drift",
       "audit_note_reply",
       "evidence_staleness",
+      // #3231: told when made a control's owner.
+      "control_owner_assigned",
     ];
     // Full default-on matrix across every event × {in_app,email,slack,webhook}.
     const preferences: Record<string, Record<string, boolean>> = {};
