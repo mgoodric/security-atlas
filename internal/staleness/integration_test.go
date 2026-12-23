@@ -171,11 +171,16 @@ func TestRollup_WritesStalenessAlertForStaleControl(t *testing.T) {
 
 	// weekly class = 30d max-age; evidence observed 60 days ago -> stale.
 	ctrl := seedControl(t, admin, tenant, "weekly")
+	setFreshness(t, admin, tenant, ctrl, stateFresh)
+	store := staleness.NewStore(app)
+	if _, err := store.RollupTenant(ctx); err != nil {
+		t.Fatalf("first RollupTenant: %v", err)
+	}
+
 	seedEvidence(t, admin, tenant, ctrl, time.Now().UTC().Add(-60*24*time.Hour))
 	refreshFreshness(t, app, ctx)
 
-	store := staleness.NewStore(app, freshness.NewStore(app))
-	rep, err := store.RollupTenant(ctx, false /* not weekly: alerts only */)
+	rep, err := store.RollupTenant(ctx)
 	if err != nil {
 		t.Fatalf("RollupTenant: %v", err)
 	}
@@ -218,8 +223,8 @@ func TestRollup_FreshControlProducesNoNotification(t *testing.T) {
 	seedEvidence(t, admin, tenant, ctrl, time.Now().UTC().Add(-2*24*time.Hour)) // 2d -> fresh
 	refreshFreshness(t, app, ctx)
 
-	store := staleness.NewStore(app, freshness.NewStore(app))
-	rep, err := store.RollupTenant(ctx, true)
+	store := staleness.NewStore(app)
+	rep, err := store.RollupTenant(ctx)
 	if err != nil {
 		t.Fatalf("RollupTenant: %v", err)
 	}
@@ -249,8 +254,8 @@ func TestRollup_WeeklyDigestSummarizes(t *testing.T) {
 	seedEvidence(t, admin, tenant, appr, time.Now().UTC().Add(-20*24*time.Hour))
 	refreshFreshness(t, app, ctx)
 
-	store := staleness.NewStore(app, freshness.NewStore(app))
-	rep, err := store.RollupTenant(ctx, true /* weekly */)
+	store := staleness.NewStore(app)
+	rep, err := store.RollupTenant(ctx)
 	if err != nil {
 		t.Fatalf("RollupTenant: %v", err)
 	}
@@ -311,20 +316,20 @@ func TestRollup_TenantIsolation_NoCrossTenantLeak(t *testing.T) {
 	seedEvidence(t, admin, tenantB, ctrlB, time.Now().UTC().Add(-1*24*time.Hour))
 	refreshFreshness(t, app, ctxB)
 
-	store := staleness.NewStore(app, freshness.NewStore(app))
+	store := staleness.NewStore(app)
 
-	repA, err := store.RollupTenant(ctxA, true)
+	repA, err := store.RollupTenant(ctxA)
 	if err != nil {
 		t.Fatalf("RollupTenant A: %v", err)
 	}
-	repB, err := store.RollupTenant(ctxB, true)
+	repB, err := store.RollupTenant(ctxB)
 	if err != nil {
 		t.Fatalf("RollupTenant B: %v", err)
 	}
 
 	// Tenant A's user got the alert + digest.
-	if repA.AlertsWritten < 1 {
-		t.Errorf("tenant A should have alerts; rep=%+v", repA)
+	if repA.DigestsWritten < 1 {
+		t.Errorf("tenant A should have a digest; rep=%+v", repA)
 	}
 	notesA := listNotifications(t, admin, tenantA, userA)
 	if len(notesA) == 0 {
@@ -364,8 +369,8 @@ func TestRollup_DoesNotAddressOtherTenantUsers(t *testing.T) {
 	seedEvidence(t, admin, tenantA, ctrlA, time.Now().UTC().Add(-90*24*time.Hour))
 	refreshFreshness(t, app, ctxA)
 
-	store := staleness.NewStore(app, freshness.NewStore(app))
-	rep, err := store.RollupTenant(ctxA, true)
+	store := staleness.NewStore(app)
+	rep, err := store.RollupTenant(ctxA)
 	if err != nil {
 		t.Fatalf("RollupTenant A: %v", err)
 	}
@@ -393,19 +398,19 @@ func TestRollup_Idempotent_NoDuplicateOnRerun(t *testing.T) {
 	seedEvidence(t, admin, tenant, ctrl, time.Now().UTC().Add(-60*24*time.Hour))
 	refreshFreshness(t, app, ctx)
 
-	store := staleness.NewStore(app, freshness.NewStore(app))
+	store := staleness.NewStore(app)
 
-	rep1, err := store.RollupTenant(ctx, true)
+	rep1, err := store.RollupTenant(ctx)
 	if err != nil {
 		t.Fatalf("RollupTenant run 1: %v", err)
 	}
-	if rep1.AlertsWritten != 1 || rep1.DigestsWritten != 1 {
-		t.Fatalf("run 1 should write 1 alert + 1 digest; rep=%+v", rep1)
+	if rep1.AlertsWritten != 0 || rep1.DigestsWritten != 1 {
+		t.Fatalf("first run should write the digest alone; rep=%+v", rep1)
 	}
 
-	// Second run in the same recompute period + same ISO-week: everything
+	// Second run in the same digest week: everything
 	// deduped, nothing newly written.
-	rep2, err := store.RollupTenant(ctx, true)
+	rep2, err := store.RollupTenant(ctx)
 	if err != nil {
 		t.Fatalf("RollupTenant run 2: %v", err)
 	}
@@ -418,8 +423,8 @@ func TestRollup_Idempotent_NoDuplicateOnRerun(t *testing.T) {
 
 	// Exactly one alert + one digest notification total.
 	notes := listNotifications(t, admin, tenant, user)
-	if len(notes) != 2 {
-		t.Fatalf("after two runs got %d notifications, want 2 (1 alert + 1 digest)", len(notes))
+	if len(notes) != 1 {
+		t.Fatalf("after two runs got %d notifications, want 1 (the digest)", len(notes))
 	}
 }
 
@@ -438,8 +443,8 @@ func TestRollup_OptOutSuppressesDelivery(t *testing.T) {
 	seedEvidence(t, admin, tenant, ctrl, time.Now().UTC().Add(-60*24*time.Hour))
 	refreshFreshness(t, app, ctx)
 
-	store := staleness.NewStore(app, freshness.NewStore(app))
-	rep, err := store.RollupTenant(ctx, true)
+	store := staleness.NewStore(app)
+	rep, err := store.RollupTenant(ctx)
 	if err != nil {
 		t.Fatalf("RollupTenant: %v", err)
 	}
@@ -477,6 +482,7 @@ func TestScheduler_SweepOnce_DrivesRollupPerTenant(t *testing.T) {
 
 	// migratorPool = admin (BYPASSRLS), appPool = app (RLS-enforced).
 	sched := staleness.New(admin, app, nil)
+	sched.SetClock(func() time.Time { return monday })
 	rep, err := sched.SweepOnce(context.Background())
 	if err != nil {
 		t.Fatalf("SweepOnce: %v", err)
@@ -484,8 +490,8 @@ func TestScheduler_SweepOnce_DrivesRollupPerTenant(t *testing.T) {
 	if rep.TenantFailures != 0 {
 		t.Errorf("SweepOnce had %d tenant failures; rep=%+v", rep.TenantFailures, rep)
 	}
-	if rep.AlertsWritten < 1 {
-		t.Errorf("SweepOnce should write at least one alert (tenant A stale); rep=%+v", rep)
+	if rep.DigestsWritten < 1 {
+		t.Errorf("SweepOnce should write at least one digest (tenant A stale); rep=%+v", rep)
 	}
 
 	// Tenant A's user got notifications; tenant B's user (fresh) got none —

@@ -46,8 +46,8 @@ const (
 	// (an alert fires only on the actual threshold crossing — BandStale).
 	BandApproaching
 	// BandStale: evidence is at/over its freshness threshold (valid_until has
-	// passed, or there is no evidence at all). Fires a per-control alert AND
-	// counts in the digest's "stale" total.
+	// passed, or there is no evidence at all). Counts in the digest's "stale"
+	// total; fires a per-control alert only if the control has evidence.
 	BandStale
 )
 
