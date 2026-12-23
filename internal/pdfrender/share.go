@@ -1,6 +1,8 @@
 // Fair shares of the render queue (#3271). One person, and one tenant, may
 // hold only part of the slots and of the queue, and a freed slot goes to the
-// waiting tenant, then person, served longest ago.
+// waiting tenant, then person, served longest ago. Their last turn is
+// remembered for one queue wait after they go idle, so one that exports again
+// at once does not count as never served.
 //
 // Like the slots, the shares are per process: each replica counts its own.
 
@@ -11,6 +13,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
@@ -71,16 +74,23 @@ func envSharesValue(slots int) Shares {
 // envIntAtLeast is the integer in env var name, or def when it is unset, not an
 // integer, or below floor.
 func envIntAtLeast(name string, floor, def int) int {
-	if n, err := strconv.Atoi(os.Getenv(name)); err == nil && n >= floor {
+	if n, ok := intAtLeast(os.Getenv(name), floor); ok {
 		return n
 	}
 	return def
 }
 
-// usage is what one person or tenant holds right now.
+func intAtLeast(v string, floor int) (int, bool) {
+	n, err := strconv.Atoi(v)
+	return n, err == nil && n >= floor
+}
+
+// usage is what one person or tenant holds right now, and when it last had a
+// turn.
 type usage struct {
 	running, waiting int
-	served           uint64 // Limiter.grants at its latest grant
+	served           uint64    // Limiter.grants at its latest grant
+	left             time.Time // when it last gave up a slot or a place in the queue
 }
 
 // owner is who a render counts against.
@@ -130,7 +140,7 @@ func (l *Limiter) acquire(ctx context.Context) (release func(), err error) {
 		refusal = errShareExhausted
 	}
 	if full || l.queueWait <= 0 {
-		l.forget(o)
+		l.prune()
 		l.mu.Unlock()
 		return nil, refusal
 	}
@@ -147,12 +157,15 @@ func (l *Limiter) acquire(ctx context.Context) (release func(), err error) {
 		return release, nil
 	case <-waitCtx.Done():
 	}
+	if l.gaveUp != nil {
+		l.gaveUp()
+	}
 
 	l.mu.Lock()
 	granted := w.granted
 	if !granted {
 		l.dequeue(slices.Index(l.waiting, w))
-		l.forget(o)
+		l.prune()
 	}
 	l.mu.Unlock()
 	// Distinguish "the caller went away" from "we waited out the queue budget".
@@ -173,15 +186,18 @@ func (l *Limiter) release(o owner) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.running--
-	l.tenants[o.tenant].running--
-	l.persons[o.person].running--
-	l.forget(o)
+	now := time.Now()
+	for _, u := range []*usage{l.tenants[o.tenant], l.persons[o.person]} {
+		u.running--
+		u.left = now
+	}
 	for i := l.next(); i >= 0; i = l.next() {
 		w := l.dequeue(i)
 		l.grant(l.tenants[w.owner.tenant], l.persons[w.owner.person])
 		w.granted = true
 		close(w.ready)
 	}
+	l.prune()
 }
 
 func (l *Limiter) canRun(tenant, person *usage) bool {
@@ -219,16 +235,25 @@ func (l *Limiter) next() int {
 func (l *Limiter) dequeue(i int) *waiter {
 	w := l.waiting[i]
 	l.waiting = slices.Delete(l.waiting, i, i+1)
-	l.tenants[w.owner.tenant].waiting--
-	l.persons[w.owner.person].waiting--
+	now := time.Now()
+	for _, u := range []*usage{l.tenants[w.owner.tenant], l.persons[w.owner.person]} {
+		u.waiting--
+		u.left = now
+	}
 	return w
 }
 
-// forget drops the usage entries of an owner that holds nothing, so the maps do
-// not grow with every requester ever seen.
-func (l *Limiter) forget(o owner) {
-	dropIdle(l.tenants, o.tenant)
-	dropIdle(l.persons, o.person)
+// prune drops the entries of owners that have held nothing for a queue wait,
+// or were never served, so the maps do not grow with every requester ever
+// seen.
+func (l *Limiter) prune() {
+	for _, m := range []map[string]*usage{l.tenants, l.persons} {
+		for key, u := range m {
+			if u.running == 0 && u.waiting == 0 && (u.served == 0 || time.Since(u.left) >= l.queueWait) {
+				delete(m, key)
+			}
+		}
+	}
 }
 
 func usageOf(m map[string]*usage, key string) *usage {
@@ -238,10 +263,4 @@ func usageOf(m map[string]*usage, key string) *usage {
 		m[key] = u
 	}
 	return u
-}
-
-func dropIdle(m map[string]*usage, key string) {
-	if u := m[key]; u != nil && u.running == 0 && u.waiting == 0 {
-		delete(m, key)
-	}
 }

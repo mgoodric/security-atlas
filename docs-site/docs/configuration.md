@@ -379,11 +379,20 @@ firewall or reverse proxy rather than binding them to `0.0.0.0`.
 | `ATLAS_PDF_RENDER_MAX_PER_PERSON`         | _(slots - 1, at least 1)_                   | no        | server    | How many renders one person (their sessions and the API keys they issued) may run at once (#3271). Never more than the slots.                                                                                                                                                                                                                                                                                                                                                                 |
 | `ATLAS_PDF_RENDER_MAX_PER_TENANT`         | _(slots - 1, at least 1)_                   | no        | server    | The same for one tenant. The server's own default keeps a slot free for another tenant, so a tenant renders one PDF at a time with 2 slots. The docker compose files set `2`, because a self-host usually holds one tenant. Set `1` there if the install hosts more than one tenant. On a single-tenant install with more slots, or without compose (Helm, a bare binary), set it to `ATLAS_PDF_RENDER_MAX_CONCURRENCY`.                                                                      |
 | `ATLAS_PDF_RENDER_QUEUE_PER_PERSON`       | `2`                                         | no        | server    | How many exports one person may have waiting for a slot. The next one answers 503 with `Retry-After` at once. `0` queues none.                                                                                                                                                                                                                                                                                                                                                                |
-| `ATLAS_PDF_RENDER_QUEUE_PER_TENANT`       | `4`                                         | no        | server    | The same for one tenant. A freed slot goes to the waiting tenant, then person, served longest ago.                                                                                                                                                                                                                                                                                                                                                                                            |
+| `ATLAS_PDF_RENDER_QUEUE_PER_TENANT`       | `4`                                         | no        | server    | The same for one tenant. A freed slot goes to the waiting tenant, then person, served longest ago; their last turn is remembered for one queue wait after they go idle.                                                                                                                                                                                                                                                                                                                       |
 
 The `ATLAS_PDF_RENDER_*` limits are kept in memory by each atlas process,
 so with N replicas the slots, queue and shares are each up to N times the
 configured value.
+
+A value the server cannot use leaves the default in place, and the server
+logs a warning naming it at startup. That covers text where a number or a
+duration belongs, a negative count, `0` for `ATLAS_PDF_RENDER_MAX_CONCURRENCY`,
+`_MAX_PER_PERSON` or `_MAX_PER_TENANT` (it does not mean "no limit"), and `0`
+or a negative `ATLAS_PDF_RENDER_TIMEOUT`. Where `0` is meaningful it is used:
+`_QUEUE_PER_PERSON` and `_QUEUE_PER_TENANT` queue nothing at `0`, and so does
+`ATLAS_PDF_RENDER_QUEUE_WAIT` at `0s` or less. A slot share above the number of
+slots counts as that number. An empty value is the same as unset.
 
 ### Rate limits are per replica
 

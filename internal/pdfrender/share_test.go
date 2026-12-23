@@ -3,10 +3,16 @@ package pdfrender
 // #3271 — fair shares of the render queue. Each test runs in a synctest
 // bubble: synctest.Wait returns once every goroutine is blocked, and time only
 // moves when all of them are, so nothing here depends on real time.
+//
+// Every limiter here is the test's own, so no state is shared. The synctest
+// tests skip t.Parallel only because each runs in its own bubble with a fake
+// clock and finishes at once: there is nothing to overlap.
 
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -86,9 +92,21 @@ func drain(t *testing.T, l *Limiter, exports ...*export) {
 		close(e.finish)
 	}
 	synctest.Wait()
-	if l.running != 0 || len(l.waiting) != 0 || len(l.tenants) != 0 || len(l.persons) != 0 {
-		t.Fatalf("limiter not empty: running=%d waiting=%d tenants=%d persons=%d",
-			l.running, len(l.waiting), len(l.tenants), len(l.persons))
+	idle(t, l)
+}
+
+// idle checks that nothing holds a slot or a place in the queue.
+func idle(t *testing.T, l *Limiter) {
+	t.Helper()
+	if l.running != 0 || len(l.waiting) != 0 {
+		t.Fatalf("limiter not idle: running=%d waiting=%d", l.running, len(l.waiting))
+	}
+	for _, m := range []map[string]*usage{l.tenants, l.persons} {
+		for key, u := range m {
+			if u.running != 0 || u.waiting != 0 {
+				t.Fatalf("%q still holds running=%d waiting=%d", key, u.running, u.waiting)
+			}
+		}
 	}
 }
 
@@ -179,6 +197,101 @@ func TestShares_TenantsTakeTurns(t *testing.T) {
 	})
 }
 
+// Three tenants that export again as soon as they finish do not keep passing
+// over a fourth that has had a turn before.
+func TestShares_AnIdleTenantKeepsItsPlace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const tenantC, tenantD = "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444"
+		l := New(1, time.Hour, time.Minute)
+		a, b := as(t, tenantA, "a"), as(t, tenantB, "b")
+		c, d := as(t, tenantC, "c"), as(t, tenantD, "d")
+
+		d1 := start(d, l)
+		d2 := start(d, l)
+		a1 := start(a, l)
+		d1.end()
+		b1 := start(b, l)
+		a1.end()
+		running(t, "b, never served", b1)
+		c1 := start(c, l) // never served, so ahead of d
+		b1.end()
+		running(t, "c", c1)
+		a2 := start(a, l) // a is back, having been idle
+		c1.end()
+		running(t, "d, served before a's last turn", d2)
+		queued(t, "a", a2)
+		drain(t, l, d2, a2)
+	})
+}
+
+// The last turn is forgotten a queue wait after going idle, so the maps do not
+// keep every requester ever seen.
+func TestShares_IdleHistoryExpires(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := New(1, time.Hour, time.Minute)
+		start(as(t, tenantA, "alice"), l).end()
+		time.Sleep(time.Minute) // fake clock
+		b := start(as(t, tenantB, "bob"), l)
+		b.end()
+		if len(l.tenants) != 1 || len(l.persons) != 1 {
+			t.Fatalf("tenants=%d persons=%d, want only the last requester", len(l.tenants), len(l.persons))
+		}
+		idle(t, l)
+	})
+}
+
+// The slot can be handed over just as a queued render stops waiting. A caller
+// who left gives it back; one whose queue wait ran out uses it.
+func TestShares_HandOverAsTheWaitEnds(t *testing.T) {
+	for name, cancelled := range map[string]bool{"caller gone": true, "queue wait over": false} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				l := New(1, time.Hour, time.Minute)
+				holder, err := l.acquire(as(t, tenantA, "alice"))
+				if err != nil {
+					t.Fatalf("acquire: %v", err)
+				}
+				l.gaveUp = holder // the holder finishes right here
+				ctx, cancel := context.WithCancel(as(t, tenantB, "bob"))
+				defer cancel()
+				w := start(ctx, l) // queued: the holder has the only slot
+
+				if cancelled {
+					cancel()
+					synctest.Wait()
+					if w.started || !errors.Is(w.err, context.Canceled) {
+						t.Fatalf("started=%v err=%v, want context.Canceled", w.started, w.err)
+					}
+					idle(t, l)
+					return
+				}
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				running(t, "bob", w)
+				drain(t, l, w)
+			})
+		})
+	}
+}
+
+// A render that panics gives its slot back.
+func TestShares_PanicReleasesTheSlot(t *testing.T) {
+	t.Parallel()
+	l := New(1, time.Hour, 0)
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the panic did not reach the caller")
+			}
+		}()
+		_, _ = l.Do(context.Background(), func(context.Context) ([]byte, error) { panic("chrome") })
+	}()
+	idle(t, l)
+	if _, err := l.Do(context.Background(), func(context.Context) ([]byte, error) { return nil, nil }); err != nil {
+		t.Fatalf("after a panic: %v", err)
+	}
+}
+
 // A queued render that times out or is abandoned gives up its place, and its
 // share of the queue with it.
 func TestShares_LeavingTheQueue(t *testing.T) {
@@ -252,5 +365,33 @@ func TestShares_Env(t *testing.T) {
 	}
 	if got := envSharesValue(2); got != DefaultShares(2) {
 		t.Errorf("invalid values: %+v, want the defaults %+v", got, DefaultShares(2))
+	}
+}
+
+func TestShares_WarnIgnoredSettings(t *testing.T) {
+	// Not parallel: mutates process env.
+	for name, v := range map[string]string{
+		envRenderTimeout: "0s", envQueueWait: "soon", envMaxConcurrency: "0",
+		envMaxPerPerson: "-1", envMaxPerTenant: "0", envQueuePerPerson: "-1", envQueuePerTenant: "many",
+	} {
+		t.Setenv(name, v)
+	}
+	var out strings.Builder
+	WarnIgnoredSettings(slog.New(slog.NewTextHandler(&out, nil)))
+	if got := strings.Count(out.String(), "level=WARN"); got != 7 {
+		t.Errorf("warnings = %d, want 7:\n%s", got, out.String())
+	}
+
+	// Values the limiter uses, and unset ones, are not reported.
+	for name, v := range map[string]string{
+		envRenderTimeout: "1m", envQueueWait: "-1s", envMaxConcurrency: "3",
+		envMaxPerPerson: "9", envMaxPerTenant: "", envQueuePerPerson: "0", envQueuePerTenant: "",
+	} {
+		t.Setenv(name, v)
+	}
+	out.Reset()
+	WarnIgnoredSettings(slog.New(slog.NewTextHandler(&out, nil)))
+	if out.Len() != 0 {
+		t.Errorf("unexpected warnings:\n%s", out.String())
 	}
 }

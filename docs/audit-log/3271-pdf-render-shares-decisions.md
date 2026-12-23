@@ -20,10 +20,11 @@ the browser, because 5xx bodies are masked there.
   or a few exports in a row. Over the share the refusal is immediate. The
   queue as a whole stays bounded by the queue wait only, as before.
 - **A freed slot goes to the tenant, then person, served longest ago**, not to
-  the oldest waiter, so a backlog does not go ahead of a newcomer. An entry is
-  dropped once its owner holds nothing, so a newcomer counts as never served.
-  So does a returning owner: two people who each export again as soon as they
-  finish can stay ahead of someone with an older backlog, who may time out.
+  the oldest waiter, so a backlog does not go ahead of a newcomer. The last
+  turn is remembered for one queue wait after its owner goes idle. Without
+  that (review of #3283), tenants that re-exported as soon as they finished
+  counted as never served each time and could pass another over until it timed
+  out. Longer history is not needed: nothing waits longer than the queue wait.
 - **A person is `credstore.PrincipalOf`**: their sessions and the keys they
   issued share one limit; an unbound key or OAuth client is its own.
 - **The identity is read from the request context inside the limiter**, so no

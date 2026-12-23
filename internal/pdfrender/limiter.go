@@ -36,6 +36,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strconv"
 	"sync"
@@ -115,6 +116,8 @@ type Limiter struct {
 	tenants map[string]*usage
 	persons map[string]*usage
 	grants  uint64 // counts grants, to order who was served last
+
+	gaveUp func() // tests only: runs when a queued render stops waiting
 }
 
 // New builds a Limiter from explicit values, with the default Shares.
@@ -254,22 +257,46 @@ func (l *Limiter) Do(ctx context.Context, fn renderFunc) ([]byte, error) {
 	return nil, err
 }
 
-func envRenderTimeoutValue() time.Duration {
-	if v := os.Getenv(envRenderTimeout); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			return d
+// WarnIgnoredSettings logs each ATLAS_PDF_RENDER_* variable that is set to a
+// value the limiter does not use, and so takes the default for. The server
+// calls it at startup; Default itself is built on the first export.
+func WarnIgnoredSettings(logger *slog.Logger) {
+	atLeast := func(floor int) func(string) bool {
+		return func(v string) bool { _, ok := intAtLeast(v, floor); return ok }
+	}
+	for _, s := range []struct {
+		name, want string
+		valid      func(string) bool
+	}{
+		{envRenderTimeout, "a positive duration such as 90s", func(v string) bool { _, ok := positiveDuration(v); return ok }},
+		{envQueueWait, "a duration such as 15s", func(v string) bool { _, err := time.ParseDuration(v); return err == nil }},
+		{envMaxConcurrency, "an integer, 1 or more", atLeast(1)},
+		{envMaxPerPerson, "an integer, 1 or more", atLeast(1)},
+		{envMaxPerTenant, "an integer, 1 or more", atLeast(1)},
+		{envQueuePerPerson, "an integer, 0 or more", atLeast(0)},
+		{envQueuePerTenant, "an integer, 0 or more", atLeast(0)},
+	} {
+		if v := os.Getenv(s.name); v != "" && !s.valid(v) {
+			logger.Warn("pdfrender: ignoring invalid env value; using default",
+				"key", s.name, "value", v, "want", s.want)
 		}
+	}
+}
+
+func positiveDuration(v string) (time.Duration, bool) {
+	d, err := time.ParseDuration(v)
+	return d, err == nil && d > 0
+}
+
+func envRenderTimeoutValue() time.Duration {
+	if d, ok := positiveDuration(os.Getenv(envRenderTimeout)); ok {
+		return d
 	}
 	return DefaultRenderTimeout
 }
 
 func envMaxConcurrencyValue() int {
-	if v := os.Getenv(envMaxConcurrency); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= 1 {
-			return n
-		}
-	}
-	return DefaultMaxConcurrency
+	return envIntAtLeast(envMaxConcurrency, 1, DefaultMaxConcurrency)
 }
 
 func envQueueWaitValue() time.Duration {
