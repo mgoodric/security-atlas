@@ -39,6 +39,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # #3380: nothing below publishes until ci.yml has a green full run on
+  # the tagged commit. docs/ci/NIGHTLY.md "Releases".
+  full-run:
+    name: Require a green full CI run
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the tagged commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: bash scripts/require-full-run.sh
+
   # #3114: start the stable, signed image build for this tag. It used to
   # start on `release: published`, which never fires when the release is
   # published with GITHUB_TOKEN (v2.0.0: GoReleaser published it after
@@ -50,6 +75,7 @@ jobs:
   # Decisions: docs/audit-log/3114-release-notes-overflow-decisions.md.
   container-images:
     name: Dispatch stable container images
+    needs: full-run
     runs-on: ubuntu-latest
     permissions:
       # actions:write — to create the workflow_dispatch run. Job-scoped.
@@ -72,6 +98,7 @@ jobs:
 
   goreleaser:
     name: GoReleaser · build · sign · publish
+    needs: full-run
     runs-on: ubuntu-latest
     permissions:
       # contents:write — to upload release assets.
