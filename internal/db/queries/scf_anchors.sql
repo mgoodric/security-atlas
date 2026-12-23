@@ -61,6 +61,16 @@ JOIN frameworks f ON f.id = fv.framework_id
 WHERE f.slug = $1 AND fv.tenant_id IS NULL
 ORDER BY fv.effective_from DESC NULLS LAST, fv.version DESC;
 
+-- name: ListVisibleFrameworkVersionsBySlug :many
+-- #3220: a slug's catalog versions plus the caller's own, for overlay edges.
+-- Catalog rows sort first, so a bundled framework wins a shared slug. RLS is
+-- the boundary; the tenant predicate is the ADR 0026 second leg.
+SELECT fv.*
+FROM framework_versions fv
+JOIN frameworks f ON f.id = fv.framework_id
+WHERE f.slug = sqlc.arg('slug') AND (fv.tenant_id IS NULL OR fv.tenant_id = sqlc.arg('tenant_id'))
+ORDER BY (fv.tenant_id IS NOT NULL), fv.effective_from DESC NULLS LAST, fv.version DESC;
+
 -- name: ListFrameworkVersionsForTenant :many
 -- #2414: every catalog version plus the caller's own tenant-private
 -- versions, for `GET /v1/frameworks?include=versions`, newest first within

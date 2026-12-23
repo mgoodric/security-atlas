@@ -22,8 +22,8 @@ var ErrEdgeNotFound = errors.New("crosswalktier: edge not found")
 // atlas_app role using the NARROW column-level UPDATE(mapping_tier) grant
 // (slice 483 D1) — it can flip the trust tier but not the STRM edge content.
 // No tenant GUC is applied, so RLS on fw_to_scf_edges (#3251) shows it bundled
-// edges only: a private framework's edge is ErrEdgeNotFound. The audit table
-// has no tenant_id and no RLS.
+// edges only: a private framework's edge is ErrEdgeNotFound. The audit table's
+// rows follow their edge's visibility.
 type Store struct {
 	pool *pgxpool.Pool
 }

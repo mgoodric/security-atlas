@@ -4521,7 +4521,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/frameworks/versions/{id}/requirements:
     get:
-      summary: GET /v1/frameworks/versions/{id}/requirements — one framework version's requirements, each marked mapped or not (#3219)
+      summary: "GET /v1/frameworks/versions/{id}/requirements — one framework version's requirements, each marked mapped or not on the current SCF release and needs_remap, with scf_release (#3219, #3220)"
       tags: [frameworks]
       operationId: get-v1-frameworks-versions-id-requirements
       security:
@@ -6512,7 +6512,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/requirements/{id}/coverage:
     get:
-      summary: GET /v1/requirements/{id}/coverage
+      summary: GET /v1/requirements/{id}/coverage — the requirement, its framework (organisation_owned for your own), anchors and coverage (#3220)
       tags: [ucf]
       operationId: get-v1-requirements-id-coverage
       security:

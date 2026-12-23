@@ -1765,8 +1765,15 @@ type Querier interface {
 	// is newer than it. Pending and failed claims do not count, so their rows are
 	// tried again. notify.SentHidden moves the mark back from here (#3315).
 	LastSentEmailDigestAt(ctx context.Context, arg LastSentEmailDigestAtParams) (pgtype.Timestamptz, error)
-	// The most recent successful backup run — what restore-verification restores.
+	// When a run of this kind last succeeded at this location, and the database's
+	// clock, which every replica shares. A success dated after now, left by a clock
+	// that was since set back, does not count (#3323).
+	LastSucceededRun(ctx context.Context, arg LastSucceededRunParams) (LastSucceededRunRow, error)
+	// The most recent successful backup run at any location.
 	LatestSucceededBackup(ctx context.Context) (BackupRun, error)
+	// The most recent successful backup at one location — what restore-verification
+	// restores (#3323).
+	LatestSucceededBackupAt(ctx context.Context, location string) (BackupRun, error)
 	// The most-recent reviewed_at for a vendor, used to keep vendors.last_review_date
 	// consistent with the ledger (AC-2, decisions log D2). Returns no row when the
 	// vendor has no reviews; the store treats pgx.ErrNoRows as "leave the scalar".
@@ -3389,6 +3396,9 @@ type Querier interface {
 	// /v1/approvals and its sidebar badge. A closed risk's acceptance cannot
 	// be approved until it is reopened, so it is not read.
 	ListRisksWithProposedAcceptance(ctx context.Context, tenantID pgtype.UUID) ([]Risk, error)
+	// Backups at this location still marked running. Read only while holding the
+	// backup lock, when no replica can be making one (#3323).
+	ListRunningBackupsAt(ctx context.Context, location string) ([]BackupRun, error)
 	// Paginated anchor list for a specific framework_version. Caller supplies
 	// limit + offset; default at the call site.
 	ListSCFAnchorsForVersion(ctx context.Context, arg ListSCFAnchorsForVersionParams) ([]ScfAnchor, error)
@@ -3810,9 +3820,16 @@ type Querier interface {
 	// pattern keeps the query plan stable and lets sqlc emit a *VendorCriticality
 	// parameter so callers can pass nil for "no filter".
 	ListVendors(ctx context.Context, arg ListVendorsParams) ([]Vendor, error)
-	// #3219: a version's requirements, each marked mapped when an edge the caller
-	// can see ties it to an SCF control.
+	// #3219: a version's requirements. #3220: mapped counts edges on the current
+	// SCF release only, as default coverage does (any release when none is
+	// current). needs_remap marks an active org mapping left on an older release
+	// with no live edge on the current anchor of the same code: it was not carried
+	// over, and coverage no longer counts it.
 	ListVersionRequirements(ctx context.Context, arg ListVersionRequirementsParams) ([]ListVersionRequirementsRow, error)
+	// #3220: a slug's catalog versions plus the caller's own, for overlay edges.
+	// Catalog rows sort first, so a bundled framework wins a shared slug. RLS is
+	// the boundary; the tenant predicate is the ADR 0026 second leg.
+	ListVisibleFrameworkVersionsBySlug(ctx context.Context, arg ListVisibleFrameworkVersionsBySlugParams) ([]FrameworkVersion, error)
 	// The visible vocabulary (defaults + the tenant's own) with each theme's
 	// usage (#1818): how many of the tenant's risks carry it, and how many of
 	// its aggregation rules target it. Same counts as ThemeUsage.

@@ -69,6 +69,7 @@ type Handler struct {
 	settings  SettingsStore
 	decisions controlimport.DecisionStore
 	exporter  BundleExporter
+	freshness FreshnessRefresher
 }
 
 func New(stager *controlimport.Stager) *Handler { return &Handler{stager: stager} }

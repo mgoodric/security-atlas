@@ -1859,6 +1859,7 @@ type BackupRun struct {
 	Detail       string             `json:"detail"`
 	StartedAt    pgtype.Timestamptz `json:"started_at"`
 	FinishedAt   pgtype.Timestamptz `json:"finished_at"`
+	Location     *string            `json:"location"`
 }
 
 type BoardBrief struct {

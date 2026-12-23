@@ -89,6 +89,16 @@ export type RequirementExclusion = {
 //     state. 0 when the tenant has no in-scope evaluated coverage.
 //   - confidence_band: the named bucket the score falls into.
 export type RequirementCoverage = {
+  // The version the requirement belongs to (#3220).
+  framework: {
+    slug: string;
+    name: string;
+    version: string;
+    version_id: string;
+    organisation_owned: boolean;
+  };
+  // The SCF release the read was pinned to.
+  scf_release: string | null;
   requirement: {
     id: string;
     code: string;

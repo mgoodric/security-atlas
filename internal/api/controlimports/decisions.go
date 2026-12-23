@@ -1,11 +1,14 @@
 package controlimports
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -161,6 +164,37 @@ func writeDecisionError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
+// FreshnessRefresher recomputes the freshness read model of the tenant in ctx.
+type FreshnessRefresher interface {
+	Refresh(ctx context.Context) (int, error)
+}
+
+// WithFreshness makes ApproveClear refresh the freshness read model once after
+// it creates controls, so they are not shown stale until the next scheduled
+// refresh (#3360).
+func (h *Handler) WithFreshness(f FreshnessRefresher) *Handler {
+	h.freshness = f
+	return h
+}
+
+// freshnessRefreshTimeout bounds the refresh after approve-clear: the response
+// waits for it, and a refresh stuck on a lock must not hold its connection.
+const freshnessRefreshTimeout = time.Minute
+
+// refreshFreshness is best-effort: the approvals it follows are committed, so
+// a failure is logged and the next scheduled refresh picks them up. A caller
+// that has gone away does not cancel it; freshnessRefreshTimeout does.
+func (h *Handler) refreshFreshness(ctx context.Context) {
+	if h.freshness == nil {
+		return
+	}
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), freshnessRefreshTimeout)
+	defer cancel()
+	if _, err := h.freshness.Refresh(rctx); err != nil {
+		slog.ErrorContext(ctx, "controlimports: freshness refresh after approve-clear", "err", err.Error())
+	}
+}
+
 // ApproveClear approves every pending row of the batch whose top candidate
 // is crosswalk-derived and reaches all of the row's tested criteria, with
 // that candidate. It takes no body. The response reports the rows approved,
@@ -175,6 +209,11 @@ func (h *Handler) ApproveClear(w http.ResponseWriter, r *http.Request) {
 		BatchID:  chi.URLParam(r, "id"),
 		Approver: approver,
 	})
+	// One refresh for the whole batch. A run that failed part-way still
+	// approved the rows before the failure.
+	if res.ApprovedCount > 0 {
+		h.refreshFreshness(r.Context())
+	}
 	if err != nil {
 		if errors.Is(err, controlimport.ErrBatchNotFound) {
 			httpresp.WriteError(w, http.StatusNotFound, "import batch not found")

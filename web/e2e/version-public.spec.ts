@@ -9,7 +9,7 @@
 // production bug was producing.
 //
 // AC-6: /api/version reachable without sign-in -> HTTP 200 with JSON.
-// AC-7: /api/admin/me still gated -> HTTP 307 to /login.
+// AC-7: /api/admin/me still gated -> HTTP 401 (#3302; a page redirects).
 //
 // Hard rule (P0-A9 from slice 069): no vendor-prefixed token strings.
 
@@ -45,20 +45,14 @@ test.describe("public /api/version reachability (slice 092)", () => {
     expect(typeof body.go_version).toBe("string");
   });
 
-  test("/api/admin/me still redirects unauthenticated requests (AC-7)", async ({
+  test("/api/admin/me still refuses unauthenticated requests (AC-7)", async ({
     request,
   }) => {
     const res = await request.get("/api/admin/me", {
       maxRedirects: 0,
     });
 
-    // The proxy redirects pre-route-handler with a 307 to /login.
-    // (The route handler itself would return JSON 401 if it ran, but
-    // the proxy fires first.)
-    expect(res.status()).toBe(307);
-    expect(res.headers()["location"] ?? "").toContain("/login");
-    expect(res.headers()["location"] ?? "").toContain(
-      "from=%2Fapi%2Fadmin%2Fme",
-    );
+    expect(res.status()).toBe(401);
+    expect(await res.json()).toEqual({ error: "unauthenticated" });
   });
 });

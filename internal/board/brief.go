@@ -142,7 +142,13 @@ type CoverageSummary struct {
 	// evidence is fresh [0,100], rounded. It is a freshness rate, not
 	// coverage, and is always labelled so.
 	EvidenceFreshnessRatePct int `json:"evidence_freshness_rate_pct"`
+	// FreshnessRefreshFailed marks a brief whose freshness read model could
+	// not be refreshed at generation, so the rate may be out of date (#3360).
+	FreshnessRefreshFailed bool `json:"freshness_refresh_failed,omitempty"`
 }
+
+// freshnessRefreshFailedNote is what the narrative and the PDF add to the rate.
+const freshnessRefreshFailedNote = "The freshness data could not be refreshed when this brief was generated, so this rate may be out of date."
 
 // NoScopedFrameworks reports that no framework has an activated scope, so
 // there is no coverage figure to state.

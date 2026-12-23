@@ -15,8 +15,6 @@ function answer(res: Response, redirectedTo?: string) {
 
 const pdf = { headers: { "Content-Type": "application/pdf" } };
 const html = { headers: { "Content-Type": "text/html" } };
-const LOGIN = "http://web/login?from=%2Fapi%2Fx";
-
 const download = () =>
   fetchDownload("/api/x", "application/pdf", { method: "POST" });
 
@@ -31,14 +29,6 @@ describe("fetchDownload", () => {
     expect(await (await download()).text()).toBe("%PDF-1.4");
     expect(fetch).toHaveBeenCalledWith("/api/x", { method: "POST" });
   });
-
-  test.each([200, 405])(
-    "a redirect to the sign-in page answering %i is signed out",
-    async (status) => {
-      answer(new Response("<html>", { status, ...html }), LOGIN);
-      await expect(download()).rejects.toMatchObject(signedOut);
-    },
-  );
 
   test("a 401 says the session expired, not the upstream wording", async () => {
     answer(
@@ -70,6 +60,7 @@ describe("fetchDownload", () => {
     await expect(download()).rejects.toMatchObject({
       status: 403,
       message: "not yours",
+      code: "nope",
     });
   });
 

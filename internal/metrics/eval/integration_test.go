@@ -25,8 +25,11 @@
 // error. A future evaluator whose SQL names a column or relation the schema
 // does not carry fails there rather than in the scheduler log.
 //
-// Strategy: pass the admin (BYPASSRLS) pool to NewRegistry so each
-// Compute() can see the seeded fixtures without tenant-GUC plumbing. The
+// Strategy: most tests here pass the admin (BYPASSRLS) pool to NewRegistry so
+// Compute() sees the seeded fixtures. evidence_freshness_pct and
+// audit_readiness_score also need the tenant on the context (#3360), and their
+// population tests (freshness_population_integration_test.go) run on the app
+// pool. The
 // scheduler's per-tenant RLS path is integration-tested in
 // internal/metrics/scheduler/integration_test.go (slice 295); this slice
 // exercises the evaluator's *query shape* against real schema.
@@ -34,8 +37,8 @@
 // Required env:
 //
 //   DATABASE_URL      — migration role DSN (BYPASSRLS). Used for seeding
-//                       AND for the evaluator pool (so queries see rows
-//                       regardless of which tenant_id was used to seed).
+//                       AND for most tests' evaluator pool.
+//   DATABASE_URL_APP  — application role DSN, for the population tests.
 //
 // Run via: go test -tags=integration -race ./internal/metrics/eval/...
 
@@ -386,7 +389,7 @@ func TestEvidenceFreshnessPct_EmptyAndPopulated(t *testing.T) {
 	}
 
 	// Empty / fixture-shared branch
-	res, err := e.Compute(context.Background())
+	res, err := e.Compute(tenantCtx(t, tenant))
 	if err != nil {
 		t.Fatalf("Compute(empty): %v", err)
 	}
@@ -399,7 +402,7 @@ func TestEvidenceFreshnessPct_EmptyAndPopulated(t *testing.T) {
 	ctrlStale := seedControl(t, admin, tenant)
 	seedFreshness(t, admin, tenant, ctrlFresh, false)
 	seedFreshness(t, admin, tenant, ctrlStale, true)
-	res2, err := e.Compute(context.Background())
+	res2, err := e.Compute(tenantCtx(t, tenant))
 	if err != nil {
 		t.Fatalf("Compute(populated): %v", err)
 	}
@@ -435,7 +438,7 @@ func TestAuditReadinessScore_EmptyAndPopulated(t *testing.T) {
 	}
 
 	// Branch 1: no activated framework scopes anywhere → empty sample.
-	res, err := e.Compute(context.Background())
+	res, err := e.Compute(tenantCtx(t, tenant))
 	if err != nil {
 		t.Fatalf("Compute(empty): %v", err)
 	}
@@ -449,7 +452,7 @@ func TestAuditReadinessScore_EmptyAndPopulated(t *testing.T) {
 	ctrlID := seedControl(t, admin, tenant)
 	seedFreshness(t, admin, tenant, ctrlID, false)
 
-	res2, err := e.Compute(context.Background())
+	res2, err := e.Compute(tenantCtx(t, tenant))
 	if err != nil {
 		t.Fatalf("Compute(populated): %v", err)
 	}
@@ -743,7 +746,7 @@ func TestAllRegisteredEvaluators_NoSQLError(t *testing.T) {
 			if !ok {
 				t.Fatalf("Names() returned %q but Get(%q) failed", name, name)
 			}
-			res, err := e.Compute(context.Background())
+			res, err := e.Compute(tenantCtx(t, tenant))
 			if err != nil {
 				t.Fatalf("Compute against the migrated schema: %v", err)
 			}

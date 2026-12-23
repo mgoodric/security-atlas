@@ -118,6 +118,11 @@ describe("isFrameworkSlug", () => {
       expect(isFrameworkSlug(bad)).toBe(false);
     }
   });
+
+  test("accepts an uploaded framework's slug up to its longest", () => {
+    expect(isFrameworkSlug(`org-${"é".repeat(200)}`)).toBe(true);
+    expect(isFrameworkSlug(`org-${"a".repeat(201)}`)).toBe(false);
+  });
 });
 
 describe("auditedUnderExportURL", () => {
