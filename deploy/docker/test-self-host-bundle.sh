@@ -818,6 +818,34 @@ if [ "${MODE}" = "bundled" ]; then
     done
     [ -n "${WEB_UP}" ] || fail "web /login never returned 200"
 
+    # #2024: web forwards these paths to the atlas named by ATLAS_HTTP_URL at
+    # runtime, never one fixed when the image was built.
+    log "web forwarding: /health, /v1, /oauth/token"
+    web_forwards() { # <want> <path> [curl args...]
+        local want="$1" path="$2" got
+        shift 2
+        got="$(curl -sS -o /dev/null -w "%{http_code}" "$@" "${WEB}${path}")"
+        [ "${got}" = "${want}" ] || fail "web ${path}: HTTP ${got} (want ${want}, #2024)"
+    }
+    web_forwards 200 /health
+    web_forwards 401 /v1/me
+    web_forwards 401 /oauth/token -X POST \
+        --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+        --data-urlencode subject_token_type=urn:security-atlas:oauth:token-type:api-key \
+        --data-urlencode subject_token=not-a-key
+    # The forwarding target is internal; no response names it.
+    RESP_HDRS="$(curl -sS -D - -o /dev/null "${WEB}/health")" || fail "web /health headers"
+    if grep -i '^x-middleware-rewrite' <<<"${RESP_HDRS}" >/dev/null; then
+        fail "web sends the internal atlas address in x-middleware-rewrite (#2024)"
+    fi
+    # The build's own record of its rewrites. A fixed destination there is
+    # the bug, whether or not it happens to resolve.
+    BAKED="$("${COMPOSE[@]}" exec -T web sh -c \
+        'cat web/.next/routes-manifest.json web/server.js')" || fail "could not read web's build output"
+    if grep -E 'localhost:8080/(v1|health|metrics|oauth)' <<<"${BAKED}" >/dev/null; then
+        fail "the web image has localhost:8080 fixed as a forwarding target (#2024)"
+    fi
+
     # The command docs-site/docs/cli.md gives for the client ID.
     ISSUE_OUT="$("${COMPOSE[@]}" run --rm -T --entrypoint atlas-cli atlas-bootstrap \
         oauth issue-client device-login-e2e --unbound)" || fail "oauth issue-client --unbound failed"
@@ -890,9 +918,12 @@ if [ "${MODE}" = "bundled" ]; then
         || fail "atlas-cli login did not report the denial: $(cat "${LOGIN_OUT}")"
     log "device login: deny was reported by the CLI"
 
-    # Web forwards only the two decision paths.
-    CODE="$(curl -sS -o /dev/null -w "%{http_code}" -X POST -b "atlas_jwt=${TOKEN}" "${WEB}/oauth/token")"
-    [ "${CODE}" = "404" ] || fail "POST /oauth/token on web: HTTP ${CODE}, want 404 (not forwarded)"
+    # Of atlas's /oauth/* endpoints web forwards only /oauth/token (#3224);
+    # the two decisions go through their own route handlers.
+    for p in /oauth/revoke /oauth/introspect /oauth/device_authorization; do
+        CODE="$(curl -sS -o /dev/null -w "%{http_code}" -X POST -b "atlas_jwt=${TOKEN}" "${WEB}${p}")"
+        [ "${CODE}" = "404" ] || fail "POST ${p} on web: HTTP ${CODE}, want 404 (not forwarded)"
+    done
     rm -f "${LOGIN_OUT}"
 fi
 

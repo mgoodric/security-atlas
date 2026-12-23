@@ -76,10 +76,13 @@ func notificationWireFrom(n notifications.Notification) notificationWire {
 //
 //	limit  (optional, default 50, max 200)
 //	offset (optional, default 0)
+//	cursor (optional) the next_cursor of the page before
 //
 // Returns the caller's notifications (unread first, then newest), plus
 // the unread count in the same payload so the UI can render an unread
-// badge without a second roundtrip.
+// badge without a second roundtrip. Kinds the caller turned off in the app
+// are in neither (#3284). next_cursor is present when the page is full;
+// unlike offset it does not skip rows once some are marked read.
 func (h *NotificationsHandler) List(w http.ResponseWriter, r *http.Request) {
 	ctx, cred, ok := authnContext(r)
 	if !ok {
@@ -123,7 +126,17 @@ func (h *NotificationsHandler) List(w http.ResponseWriter, r *http.Request) {
 		offset = int32(n)
 	}
 
-	rows, unread, err := h.store.ListForRecipient(ctx, userID.String(), limit, offset)
+	var after *notifications.Cursor
+	if v := r.URL.Query().Get("cursor"); v != "" {
+		c, err := notifications.ParseCursor(v)
+		if err != nil {
+			httpresp.WriteError(w, http.StatusBadRequest, "cursor is not one this API returned")
+			return
+		}
+		after = &c
+	}
+
+	rows, unread, err := h.store.ListForRecipient(ctx, userID.String(), limit, offset, after)
 	if err != nil {
 		httperr.WriteInternal(w, r, "list notifications", err)
 		return
@@ -132,12 +145,15 @@ func (h *NotificationsHandler) List(w http.ResponseWriter, r *http.Request) {
 	for i, n := range rows {
 		out[i] = notificationWireFrom(n)
 	}
-	httpresp.WriteJSON(w, http.StatusOK, map[string]any{
+	body := map[string]any{
 		"notifications": out,
 		"count":         len(out),
 		"unread_count":  unread,
-	})
-
+	}
+	if len(rows) == int(limit) {
+		body["next_cursor"] = notifications.CursorAfter(rows[len(rows)-1]).String()
+	}
+	httpresp.WriteJSON(w, http.StatusOK, body)
 }
 
 // MarkRead handles PATCH /v1/me/notifications/{id}/read.

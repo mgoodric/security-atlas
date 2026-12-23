@@ -158,6 +158,7 @@ GET /v1/mcp/write-proposals
 GET /v1/mcp/write-proposals/{id}
 GET /v1/me
 GET /v1/me/acknowledgments
+GET /v1/me/api-keys
 GET /v1/me/audit-period
 GET /v1/me/audit-periods
 GET /v1/me/email-channel

@@ -14,7 +14,8 @@ stabilizes.
 at `state='ai_proposed'`; no audit-binding artifact is published until
 a tenant admin calls `confirm_write` (or clicks Approve in the
 web UI). The schema-level CHECK constraint `mcp_wp_ai_assist_invariant`
-guarantees this contract at the database layer. See
+requires a named approver at the database layer. The exception, until #3230:
+an assistant holding an `admin` key can confirm its own proposals. See
 `docs/audit-log/173-mcp-write-tools-decisions.md` for the full design.
 
 ## What it does
@@ -22,7 +23,7 @@ guarantees this contract at the database layer. See
 `atlas-mcp` is a small Go binary that speaks
 [MCP](https://modelcontextprotocol.io) over stdin/stdout. An MCP
 client (Claude Desktop, Claude Code, or any other MCP-aware tool)
-launches it as a subprocess, passes credentials via env, and consumes
+launches it as a subprocess, passes credentials via env or a file, and consumes
 JSON-RPC responses from stdout.
 
 All twenty tools wrap existing security-atlas HTTP endpoints; nothing
@@ -141,49 +142,46 @@ go build -o /usr/local/bin/atlas-mcp ./cmd/atlas-mcp
 
 ## Configure credentials
 
-`atlas-mcp` reads the bearer token in one of two ways. **There is no
-`--token=<value>` CLI flag** — flags are visible in `ps`, which would
-leak the token to any process on the host (P0-A1).
+Create a personal API key in the web app under **Settings > AI assistants**.
+The full walk-through, including which role to give it, is in the
+[MCP server guide](../../docs-site/docs/mcp.md#setup).
 
-### Option 1: environment variable
+`atlas-mcp` takes the key from an environment variable or a file. **No flag
+takes a credential value**, because flags are visible in `ps` (P0-A1).
 
-```bash
-export ATLAS_BEARER_TOKEN="<your-bearer-token>"
-export ATLAS_BASE_URL="https://atlas.example.com"   # defaults to http://localhost:8080
+| Source                  | Holds                                 |
+| ----------------------- | ------------------------------------- |
+| `--api-key-file <path>` | A personal API key. `~/` is expanded. |
+| `ATLAS_API_KEY`         | A personal API key.                   |
+| `--token-file <path>`   | A fixed access token (JWT).           |
+| `ATLAS_BEARER_TOKEN`    | A fixed access token (JWT).           |
 
-# Slice 173 — write tool AI provenance (optional; defaults are placeholders).
-# Operators running a local Ollama model set these to the model tag + a
-# version string the audit log can reference. The write tool stores the
-# (name, version) pair on every proposal it files.
-export ATLAS_MCP_AI_MODEL_NAME="llama3.1:8b-instruct-q5"
-export ATLAS_MCP_AI_MODEL_VERSION="2026-05-01"
-atlas-mcp
-```
+A file flag beats the environment, and a key beats a token. Passing both
+file flags is an error.
 
-### Option 2: token file
+With a key, `atlas-mcp` exchanges it at `POST <base-url>/oauth/token` on the
+first tool call and replaces the token a minute before it expires, with no
+restart. A `401` to a token is retried once with a new one. A key the server
+refuses becomes a tool error that says so and where to create another. A
+fixed token is sent as it is and stops working when it expires, within an
+hour.
 
-```bash
-echo "$YOUR_BEARER_TOKEN" > ~/.config/atlas/mcp-token
-chmod 600 ~/.config/atlas/mcp-token
-atlas-mcp --token-file ~/.config/atlas/mcp-token --base-url https://atlas.example.com
-```
+`ATLAS_BASE_URL` (or `--base-url`) is the web app's address or the API's;
+both serve `/v1` and `/oauth/token`. It defaults to `http://localhost:8080`.
 
-The token is loaded once at startup. To rotate, restart the subprocess
-(your MCP client will spawn a fresh one on the next session).
+`ATLAS_MCP_AI_MODEL_NAME` and `ATLAS_MCP_AI_MODEL_VERSION` (optional) set the
+model identity the write tools store on every proposal.
 
 ## Claude Desktop config
-
-Add to your `claude_desktop_config.json` (location varies by OS — see
-[Anthropic docs](https://modelcontextprotocol.io/quickstart/user)):
 
 ```json
 {
   "mcpServers": {
     "security-atlas": {
       "command": "/usr/local/bin/atlas-mcp",
-      "args": ["--base-url", "https://atlas.example.com"],
       "env": {
-        "ATLAS_BEARER_TOKEN": "your-bearer-token-here"
+        "ATLAS_BASE_URL": "http://localhost:3000",
+        "ATLAS_API_KEY": "paste-your-key-here"
       }
     }
   }
@@ -192,16 +190,13 @@ Add to your `claude_desktop_config.json` (location varies by OS — see
 
 ## Claude Code config
 
-Use the [`claude mcp` CLI](https://docs.anthropic.com/en/docs/claude-code/mcp):
+Save the key to a file first (see the guide), then:
 
 ```bash
-claude mcp add security-atlas /usr/local/bin/atlas-mcp \
-  --env ATLAS_BEARER_TOKEN=your-bearer-token-here \
-  --env ATLAS_BASE_URL=https://atlas.example.com
+claude mcp add --scope user security-atlas -- /usr/local/bin/atlas-mcp \
+  --base-url http://localhost:3000 \
+  --api-key-file "$HOME/.config/atlas/assistant-key"
 ```
-
-Or hand-edit `~/.config/claude/mcp-servers.json` with the same shape
-as the Claude Desktop example above.
 
 ## What gets logged where
 
@@ -241,8 +236,7 @@ follow-on (see [`docs/audit-log/172-mcp-server-decisions.md`](../../docs/audit-l
 Slice 172 ships the foundation as **experimental**. While in soak:
 
 - The tool set is fixed per release. New tools require their own slice —
-  the read surface has already been widened once this way (the four
-  program-read tools above).
+  the read surface has been widened this way since slice 172.
 - Input schemas are governed by the snapshot at
   `internal/mcp/testdata/tools.golden.json`. The CI gate (slice 172
   AC-15) blocks unintentional drift; intentional changes must
@@ -276,18 +270,22 @@ audit:
 
 ## Troubleshooting
 
-`atlas-mcp: bearer token required: set ATLAS_BEARER_TOKEN env var or pass --token-file <path>`
-: The token resolver found nothing. Set the env var or pass
-`--token-file`.
+`atlas-mcp: credential required: set ATLAS_API_KEY or pass --api-key-file ...`
+: No key or token was found.
+
+`the security-atlas API key was refused: ...`
+: The key is revoked, expired or not a key for this server. Create a new one
+in **Settings > AI assistants** and restart the assistant.
 
 `atlas-mcp: init client: base url scheme must be http or https, got "..."`
 : The base URL doesn't have a valid scheme. Set `ATLAS_BASE_URL` to
 a full URL like `https://atlas.example.com`.
 
 `platform http 401: ...`
-: The bearer token is rejected by the platform. Confirm the token is
-valid by hitting the platform's `/v1/me` endpoint with the same
-bearer via curl.
+: With a fixed token, it has expired or been revoked; use an API key instead.
+
+`platform http 403: ...`
+: The key's role does not allow that tool. See the role table in the guide.
 
 `platform http 429 (retry after Ns): ...`
 : The platform rate-limited the request. The LLM agent should observe

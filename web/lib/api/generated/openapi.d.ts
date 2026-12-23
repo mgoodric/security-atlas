@@ -3972,7 +3972,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** List your own API keys and the roles you may give a new one */
+        get: operations["get-v1-me-api-keys"];
         put?: never;
         /** Issue your own API key, to exchange for an access token */
         post: operations["post-v1-me-api-keys"];
@@ -12214,6 +12215,26 @@ export interface operations {
         };
     };
     "get-v1-me-acknowledgments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "get-v1-me-api-keys": {
         parameters: {
             query?: never;
             header?: never;

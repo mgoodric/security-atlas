@@ -5,12 +5,12 @@
 
 import { forwardJSON } from "@/lib/api/bff";
 
-// #3256: the page asks for further pages with limit and offset; only those
-// two are forwarded.
+// #3256, #3284: the page asks for further pages with limit and cursor; only
+// those two are forwarded.
 export async function GET(req: Request) {
   const asked = new URL(req.url).searchParams;
   const q = new URLSearchParams();
-  for (const key of ["limit", "offset"]) {
+  for (const key of ["limit", "cursor"]) {
     const v = asked.get(key);
     if (v !== null) q.set(key, v);
   }

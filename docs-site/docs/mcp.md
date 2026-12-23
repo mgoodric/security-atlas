@@ -21,17 +21,18 @@ Once connected, the assistant can answer questions from your **live data**:
 
 ## How access and safety work
 
-- **It uses your existing auth.** `atlas-mcp` authenticates with a normal atlas
-  **bearer token**. The assistant sees exactly what that credential is allowed to
-  see — the same tenant isolation (row-level security) and role checks as the web
-  UI. Give the assistant a scoped, revocable token, not your most privileged one.
+- **It acts as you, with less.** `atlas-mcp` signs in with a **personal API
+  key** you create in Settings. It exchanges the key for a short-lived access
+  token and renews it by itself. The assistant holds your live roles, limited
+  to the role you give the key, inside your tenant (row-level security).
 - **Reads are read-only.** The read tools only call `GET` endpoints. Evidence
   reads never return raw evidence payloads.
 - **Writes are never unattended.** Every write tool files a **proposal**; nothing
   reaches your canonical records until a tenant admin confirms it (see
-  [The write-approval flow](#the-write-approval-flow)). This is enforced by a
-  database constraint, not just by convention — an AI cannot publish an
-  audit-binding change on its own.
+  [The write-approval flow](#the-write-approval-flow)). A database constraint
+  requires a named approver. The exception, until
+  [#3230](https://github.com/mgoodric/security-atlas/issues/3230): an assistant
+  holding an `admin` key can call `confirm_write` on its own proposals.
 
 ## What the assistant can do
 
@@ -134,9 +135,13 @@ refused until you withdraw one or a tenant admin approves or rejects one.
 
 ## Setup
 
+You need a running security-atlas (the self-host bundle serves the web app at
+`http://localhost:3000`) and a signed-in account.
+
 ### 1. Install the binary
 
-Download the signed release binary for macOS or Linux:
+Signing in with an API key needs an `atlas-mcp` newer than v2.1.0. Download
+the signed release binary for macOS or Linux, replacing `vX.Y.Z`:
 
 ```bash
 version="vX.Y.Z"
@@ -165,88 +170,119 @@ else
   grep "atlas-mcp_${version#v}_${os}_${arch}.tar.gz" "security-atlas_${version#v}_checksums.txt" | shasum -a 256 -c -
 fi
 tar -xzf "atlas-mcp_${version#v}_${os}_${arch}.tar.gz"
-install -m 0755 atlas-mcp /usr/local/bin/atlas-mcp
+sudo install -m 0755 atlas-mcp /usr/local/bin/atlas-mcp
 ```
 
-Fallback: build from source from a checked-out release tag:
+Or build it from a checkout of the repository:
 
 ```bash
-go build -o /usr/local/bin/atlas-mcp ./cmd/atlas-mcp
+go build -o atlas-mcp ./cmd/atlas-mcp
+sudo install -m 0755 atlas-mcp /usr/local/bin/atlas-mcp
 ```
 
-### 2. Get a bearer token
+### 2. Create a key for the assistant
 
-Use a scoped atlas API credential (see
-[Tenant membership & credentials](tenant-membership.md)). Prefer a token limited
-to what the assistant needs, and one you can revoke independently.
+In the web app, open **Settings > AI assistants** and choose **Connect an
+assistant**. Name it, pick the most it may do, pick an expiry (7, 30 or 90
+days), and choose **Create key**. The key is shown once, with the
+configuration below already filled in for your server.
 
-### 3. Provide the token — never on the command line
+Sign in to the web app to do this; an `atlas-cli` login cannot create keys.
 
-`atlas-mcp` reads the token from an environment variable or a file. **There is no
-`--token=<value>` flag**, because command-line flags are visible to every process
-on the host (`ps`), which would leak the token.
+#### Which role to give it
 
-=== "Environment variable"
+The default is the least role you hold, `viewer` for an admin.
+
+| Role            | Read tools it cannot use                                                                                                       | Write tools (proposals) |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------- |
+| `viewer`        | `list_evidence`, `list_audit_periods`, `list_exceptions`, `list_action_plans`                                                  | No                      |
+| `auditor`       | `list_risks`, `get_risk`, `list_risk_categories`, `list_evidence`, `list_vendors`, `list_action_plans`                         | No                      |
+| `control_owner` | `list_risks`, `get_risk`, `list_risk_categories`, `list_audit_periods`, `list_vendors`, `list_exceptions`, `list_action_plans` | No                      |
+| `grc_engineer`  | none                                                                                                                           | Yes                     |
+| `admin`         | none                                                                                                                           | Yes, and can confirm    |
+
+!!! warning "Do not give an assistant an `admin` key"
+
+    An `admin` key can call `confirm_write`, so the assistant could approve
+    its own proposals. Settings does not offer one. Use `grc_engineer` and
+    approve in the web app.
+
+### 3. Connect your assistant
+
+The key goes in a file or an environment variable, **never on a command
+line**: any process on the machine can read a command line. `ATLAS_BASE_URL`
+is the address you open the web app at.
+
+=== "Claude Code"
+
+    Save the key to a file only you can read. Run this, paste the key at the
+    silent prompt, and press Enter:
 
     ```bash
-    export ATLAS_BEARER_TOKEN="<your-bearer-token>"
-    export ATLAS_BASE_URL="https://atlas.example.com"   # defaults to http://localhost:8080
-    atlas-mcp
+    (umask 077; mkdir -p ~/.config/atlas; touch ~/.config/atlas/assistant-key; chmod 600 ~/.config/atlas/assistant-key; read -rs KEY; printf '%s\n' "$KEY" > ~/.config/atlas/assistant-key)
     ```
 
-=== "Token file"
+    Then add the server:
 
     ```bash
-    echo "$YOUR_BEARER_TOKEN" > ~/.config/atlas/mcp-token
-    chmod 600 ~/.config/atlas/mcp-token
-    atlas-mcp --token-file ~/.config/atlas/mcp-token --base-url https://atlas.example.com
+    claude mcp add --scope user security-atlas -- /usr/local/bin/atlas-mcp \
+      --base-url http://localhost:3000 \
+      --api-key-file "$HOME/.config/atlas/assistant-key"
     ```
-
-The token is read once at startup; to rotate it, restart the client so it spawns a
-fresh `atlas-mcp` subprocess.
-
-If your operators run write tools against a local model, set the optional
-`ATLAS_MCP_AI_MODEL_NAME` and `ATLAS_MCP_AI_MODEL_VERSION` variables — the write
-tools record that (name, version) pair on every proposal for the audit log.
-
-### 4. Connect your assistant
 
 === "Claude Desktop"
 
     Add to your `claude_desktop_config.json`
-    ([location by OS](https://modelcontextprotocol.io/quickstart/user)):
+    ([location by OS](https://modelcontextprotocol.io/quickstart/user)), then
+    restart Claude Desktop:
 
     ```json
     {
       "mcpServers": {
         "security-atlas": {
           "command": "/usr/local/bin/atlas-mcp",
-          "args": ["--base-url", "https://atlas.example.com"],
-          "env": { "ATLAS_BEARER_TOKEN": "your-bearer-token-here" }
+          "env": {
+            "ATLAS_BASE_URL": "http://localhost:3000",
+            "ATLAS_API_KEY": "paste-your-key-here"
+          }
         }
       }
     }
     ```
 
-=== "Claude Code"
+### 4. Check it works
 
-    ```bash
-    claude mcp add security-atlas /usr/local/bin/atlas-mcp \
-      --env ATLAS_BEARER_TOKEN=your-bearer-token-here \
-      --env ATLAS_BASE_URL=https://atlas.example.com
-    ```
+Ask the assistant _"what needs my attention?"_. It calls
+`list_needs_attention` and answers from your data.
 
-Restart the assistant. Ask it _"list my top risks"_ to confirm the connection.
+### Managing keys
+
+**Settings > AI assistants** lists your keys with their role, expiry and last
+use, and revokes them. "Last used" is when the key last signed in, so it can
+trail a running assistant by up to an hour. Revoking a key stops the assistant
+at its next call.
+
+When a key is revoked or has expired, every tool call answers that the key was
+refused and to create a new one. Create it, replace the file or the
+`ATLAS_API_KEY` value, and restart the assistant.
+
+If your operators run write tools against a local model, set the optional
+`ATLAS_MCP_AI_MODEL_NAME` and `ATLAS_MCP_AI_MODEL_VERSION` variables; the
+write tools record that (name, version) pair on every proposal for the audit
+log.
 
 ## Security notes
 
-- The token never appears on the command line (env or file only).
+- The key and the tokens never appear on a command line, and `atlas-mcp` never
+  writes them to its log.
+- A token from a key cannot create or revoke credentials, or change who can
+  sign in or tenant policy. See [API authentication](api-authentication.md).
+- Over plain `http://` the key crosses the network readable. Use `https://`
+  for anything that is not on your own machine.
 - Reads carry `User-Agent: atlas-mcp/<version> (mcp; ai_assisted=read-only)`; writes
   carry `(mcp; ai_assisted=write)`, so your audit aggregators can tell them apart.
-- The MCP server holds no state and adds no new mutation path — it is a thin veneer
-  over the same authenticated HTTP API the web UI uses.
-- Because tokens grant real access, treat the assistant like any other client that
-  holds a credential: scope it, rotate it, and revoke it when a teammate leaves.
+- The MCP server adds no new mutation path; it is a thin veneer over the same
+  HTTP API the web UI uses.
 
 ## Ready-made skills
 

@@ -3,7 +3,7 @@
 //
 // The binary speaks MCP over stdio (newline-delimited JSON-RPC 2.0).
 // Claude Desktop and Claude Code launch this binary as a subprocess,
-// pass the bearer token via env, and consume the JSON-RPC stream on
+// pass the API key (or a bearer token) via env or file, and consume the JSON-RPC stream on
 // stdout. See cmd/atlas-mcp/README.md for the client config snippets.
 //
 // Security posture (slice 172 anti-criteria):
@@ -32,6 +32,7 @@ import (
 	"io/fs"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -61,6 +62,7 @@ var (
 // Env-var names. Centralized so the README + tests reference one place.
 const (
 	envBearer      = "ATLAS_BEARER_TOKEN"
+	envAPIKey      = "ATLAS_API_KEY"
 	envURL         = "ATLAS_BASE_URL"
 	envAIModelName = "ATLAS_MCP_AI_MODEL_NAME"
 	envAIModelVer  = "ATLAS_MCP_AI_MODEL_VERSION"
@@ -82,6 +84,7 @@ func run(args []string, stdin *os.File, stdout, stderr *os.File) (int, error) {
 	fset.SetOutput(stderr)
 	showVersion := fset.Bool("version", false, "print version and exit")
 	tokenFile := fset.String("token-file", "", "path to a file containing the bearer token (alternative to ATLAS_BEARER_TOKEN env)")
+	apiKeyFile := fset.String("api-key-file", "", "path to a file containing your API key (alternative to ATLAS_API_KEY env)")
 	baseURL := fset.String("base-url", "", "platform base URL (alternative to ATLAS_BASE_URL env; default http://localhost:8080)")
 
 	if err := fset.Parse(args); err != nil {
@@ -102,16 +105,9 @@ func run(args []string, stdin *os.File, stdout, stderr *os.File) (int, error) {
 		baseAddr = "http://localhost:8080"
 	}
 
-	// Resolve bearer token: --token-file > ATLAS_BEARER_TOKEN env.
-	// P0-A1: NEVER a --token=<value> flag (visible in `ps`).
-	bearer, err := resolveBearer(*tokenFile)
+	client, err := newClient(baseAddr, *apiKeyFile, *tokenFile)
 	if err != nil {
 		return 2, err
-	}
-
-	client, err := mcp.NewClient(baseAddr, bearer, version)
-	if err != nil {
-		return 2, fmt.Errorf("init client: %w", err)
 	}
 
 	// Slice 173: AI provenance for write tools. Each write proposal
@@ -172,6 +168,70 @@ func run(args []string, stdin *os.File, stdout, stderr *os.File) (int, error) {
 	return 0, nil
 }
 
+// newClient builds the platform client from an API key, which it keeps
+// exchanging for short-lived tokens, or else from a fixed bearer token. A
+// file flag beats either env var; a key beats a token.
+//
+// P0-A1: a credential arrives by env var or file, never as a flag value.
+func newClient(baseAddr, apiKeyFile, tokenFile string) (*mcp.Client, error) {
+	if apiKeyFile != "" && tokenFile != "" {
+		return nil, errors.New("pass --api-key-file or --token-file, not both")
+	}
+	key := ""
+	switch {
+	case apiKeyFile != "":
+		k, err := readSecretFile("API key", apiKeyFile)
+		if err != nil {
+			return nil, err
+		}
+		key = k
+	case tokenFile == "":
+		key = strings.TrimSpace(os.Getenv(envAPIKey))
+	}
+	if key != "" {
+		client, err := mcp.NewAPIKeyClient(baseAddr, key, version)
+		if err != nil {
+			return nil, fmt.Errorf("init client: %w", err)
+		}
+		return client, nil
+	}
+	bearer, err := resolveBearer(tokenFile)
+	if err != nil {
+		return nil, err
+	}
+	client, err := mcp.NewClient(baseAddr, bearer, version)
+	if err != nil {
+		return nil, fmt.Errorf("init client: %w", err)
+	}
+	return client, nil
+}
+
+// readSecretFile reads a one-line secret. A leading "~/" is the home
+// directory: an MCP client config passes args without a shell to expand it.
+func readSecretFile(what, path string) (string, error) {
+	if rest, ok := strings.CutPrefix(path, "~/"); ok {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("%s file %s: %w", what, path, err)
+		}
+		path = filepath.Join(home, rest)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		// Distinguish "file missing" from "permission denied" so the
+		// operator gets actionable diagnostics.
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("%s file not found: %s", what, path)
+		}
+		return "", fmt.Errorf("read %s file %s: %w", what, path, err)
+	}
+	s := strings.TrimSpace(string(data))
+	if s == "" {
+		return "", fmt.Errorf("%s file %s is empty", what, path)
+	}
+	return s, nil
+}
+
 // resolveBearer returns the bearer token from the file path (if non-empty)
 // or from the ATLAS_BEARER_TOKEN env var. Returns a config error (exit 2)
 // when neither is set or the file is unreadable.
@@ -181,24 +241,11 @@ func run(args []string, stdin *os.File, stdout, stderr *os.File) (int, error) {
 // carries the token literal.
 func resolveBearer(tokenFile string) (string, error) {
 	if tokenFile != "" {
-		data, err := os.ReadFile(tokenFile)
-		if err != nil {
-			// Distinguish "file missing" from "permission denied"
-			// so the operator gets actionable diagnostics.
-			if errors.Is(err, fs.ErrNotExist) {
-				return "", fmt.Errorf("token file not found: %s", tokenFile)
-			}
-			return "", fmt.Errorf("read token file %s: %w", tokenFile, err)
-		}
-		t := strings.TrimSpace(string(data))
-		if t == "" {
-			return "", fmt.Errorf("token file %s is empty", tokenFile)
-		}
-		return t, nil
+		return readSecretFile("token", tokenFile)
 	}
 	t := strings.TrimSpace(os.Getenv(envBearer))
 	if t == "" {
-		return "", fmt.Errorf("bearer token required: set %s env var or pass --token-file <path>", envBearer)
+		return "", fmt.Errorf("credential required: set %s or pass --api-key-file <path> (or %s / --token-file for a bearer token)", envAPIKey, envBearer)
 	}
 	return t, nil
 }

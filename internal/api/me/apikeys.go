@@ -1,5 +1,6 @@
-// apikeys.go — a person issues and revokes their own API key (#3223):
-// POST /v1/me/api-keys and DELETE /v1/me/api-keys/{id}.
+// apikeys.go — a person issues, lists and revokes their own API keys
+// (#3223, #3224): GET and POST /v1/me/api-keys and
+// DELETE /v1/me/api-keys/{id}.
 //
 // The key can only be exchanged at POST /oauth/token. Its owner and tenant
 // come from the signed-in session, never from the request.
@@ -117,6 +118,81 @@ func keyRoles(requested []string, live []authz.Role) ([]string, string) {
 		}
 	}
 	return out, ""
+}
+
+// grantableRoles is every role the caller may cap a new key at, least access
+// first: the ones they hold, or all of them for an admin. The first is what
+// keyRoles picks when none is named.
+func grantableRoles(live []authz.Role) []string {
+	admin := slices.Contains(live, authz.RoleAdmin)
+	out := []string{}
+	for _, r := range leastRole {
+		if admin || slices.Contains(live, r) {
+			out = append(out, string(r))
+		}
+	}
+	return out
+}
+
+type apiKeyView struct {
+	ID         string   `json:"id"`
+	Label      string   `json:"label,omitempty"`
+	Last4      string   `json:"last4"`
+	Roles      []string `json:"roles"`
+	CreatedAt  string   `json:"created_at"`
+	ExpiresAt  string   `json:"expires_at"`
+	LastUsedAt string   `json:"last_used_at,omitempty"`
+}
+
+type listAPIKeysResponse struct {
+	Items          []apiKeyView `json:"items"`
+	GrantableRoles []string     `json:"grantable_roles"`
+}
+
+// ownedKeys is the caller's personal keys among a tenant's unrevoked keys.
+// Expired ones stay listed, so their owner can see why one stopped working.
+func ownedKeys(all []credstore.Credential, user uuid.UUID) []apiKeyView {
+	out := []apiKeyView{}
+	for _, c := range all {
+		if c.Purpose != credstore.PurposeAPIAccess || c.UserID != user.String() {
+			continue
+		}
+		v := apiKeyView{
+			ID:        c.ID,
+			Label:     c.Label,
+			Last4:     c.Last4,
+			Roles:     c.OwnerRoles,
+			CreatedAt: c.IssuedAt.UTC().Format(time.RFC3339),
+			ExpiresAt: c.ExpiresAt().UTC().Format(time.RFC3339),
+		}
+		if !c.LastUsedAt.IsZero() {
+			v.LastUsedAt = c.LastUsedAt.UTC().Format(time.RFC3339)
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// List handles GET /v1/me/api-keys. It never returns a key.
+func (h *APIKeyHandler) List(w http.ResponseWriter, r *http.Request) {
+	cred, user, ok := h.session(w, r)
+	if !ok {
+		return
+	}
+	live, err := h.roles.RolesFor(r.Context(), cred.TenantID, user.String())
+	if err != nil {
+		httperr.WriteInternal(w, r, "read roles", err)
+		return
+	}
+	all, err := h.store.List(r.Context(), cred.TenantID)
+	if err != nil {
+		httperr.WriteInternal(w, r, "list failed", err)
+		return
+	}
+	httpresp.WriteJSON(w, http.StatusOK, listAPIKeysResponse{
+		Items:          ownedKeys(all, user),
+		GrantableRoles: grantableRoles(live),
+	})
 }
 
 // Issue handles POST /v1/me/api-keys.

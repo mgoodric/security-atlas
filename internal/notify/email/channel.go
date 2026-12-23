@@ -150,16 +150,36 @@ func (c *Channel) DeliverDigest(ctx context.Context, userID uuid.UUID, recipient
 		rows, err := q.ListNotificationsForUser(ctx, dbx.ListNotificationsForUserParams{
 			TenantID:        pgUUID(tenantID),
 			RecipientUserID: recipientUserID,
-			Limit:           500,
-			Offset:          0,
+			RowLimit:        500,
 		})
 		if err != nil {
 			return fmt.Errorf("email: list notifications: %w", err)
+		}
+		prefs, err := q.ListUserNotificationPreferences(ctx, dbx.ListUserNotificationPreferencesParams{
+			TenantID: pgUUID(tenantID),
+			UserID:   pgUUID(userID),
+		})
+		if err != nil {
+			return fmt.Errorf("email: list notification preferences: %w", err)
+		}
+		rowsPref := make([]notify.ChannelPrefRow, 0, len(prefs))
+		for _, p := range prefs {
+			rowsPref = append(rowsPref, notify.ChannelPrefRow{Event: p.Event, Channel: p.Channel, Enabled: p.Enabled})
+		}
+		hiddenInApp := notify.HiddenInApp(notify.ChannelPrefMap(rowsPref, notify.InAppChannel))
+		lastSent, err := q.LastSentEmailDigestAt(ctx, dbx.LastSentEmailDigestAtParams{
+			TenantID: pgUUID(tenantID), RecipientUserID: recipientUserID,
+		})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("email: last sent digest: %w", err)
 		}
 		counts := map[string]int{}
 		for _, r := range rows {
 			if r.ReadAt.Valid {
 				continue // digest is unread-only
+			}
+			if notify.RepeatsHidden(r.Type, r.CreatedAt.Time, hiddenInApp, lastSent.Time) {
+				continue
 			}
 			counts[r.Type]++
 		}
@@ -171,13 +191,6 @@ func (c *Channel) DeliverDigest(ctx context.Context, userID uuid.UUID, recipient
 		// backward-compatible). This operates purely on the in-memory,
 		// already-RLS-scoped count map — recipient + tenant path are
 		// untouched (P0-542-2, threat-model I).
-		prefs, err := q.ListUserNotificationPreferences(ctx, dbx.ListUserNotificationPreferencesParams{
-			TenantID: pgUUID(tenantID),
-			UserID:   pgUUID(userID),
-		})
-		if err != nil {
-			return fmt.Errorf("email: list notification preferences: %w", err)
-		}
 		emailChannelByEvent := emailChannelPrefMap(prefs)
 		var unread int
 		counts, _ = filterCountsByEmailPref(counts, emailChannelByEvent)
