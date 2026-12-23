@@ -205,6 +205,8 @@ sql:
       # #3161: read by the unified audit log (#3179).
       - "migrations/sql/20261319000000_control_carry_forward_audit_log.sql"
       - "migrations/sql/20261321000000_exception_audit_control_carried_forward.sql"
+      # #3215: read by the unified audit log.
+      - "migrations/sql/20261343000000_control_anchor_choice_audit_log.sql"
       # security-atlas#3218: framework_requirements.tenant_id.
       - "migrations/sql/20261322000000_framework_requirements_tenant_rls.sql"
       - "migrations/sql/20261323000000_local_invites.sql"

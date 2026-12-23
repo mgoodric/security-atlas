@@ -69,6 +69,8 @@ func (s *Server) registerControlState(root *chi.Mux) {
 	// #2392: the control's SCF anchor history — every remap decision on
 	// any revision of its bundle.
 	root.Get("/v1/controls/{id}/anchor-history", controlDetailH.AnchorHistory)
+	// #3215: every revision of the control, with who made it and when.
+	root.Get("/v1/controls/{id}/versions", controlDetailH.Versions)
 	// Slice 444: AI gap-explanation v0 — the first AI-assist surface, the
 	// lowest-risk one. GET /v1/controls/{id}/gap-explanation returns the
 	// DETERMINISTIC freshness/evidence rollup ALWAYS, plus a plain-language,
