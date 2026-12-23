@@ -26,6 +26,10 @@ func TestResolvePublicURL(t *testing.T) {
 		if got != tc.want || (warning != "") != tc.warns || (err != nil) != tc.fails {
 			t.Errorf("%s: got (%q, %q, %v)", tc.name, got, warning, err)
 		}
+		// The warning must say what breaks, not only what to set.
+		if tc.warns && !strings.Contains(warning, "ATLAS_ISSUER_URL") {
+			t.Errorf("%s: warning does not name the effect: %q", tc.name, warning)
+		}
 	}
 }
 
