@@ -52,11 +52,12 @@ func (e *env3211) revoke(t *testing.T, id string) error {
 	return err
 }
 
-func (e *env3211) auditRows(t *testing.T, action string) (n int) {
+// auditRows counts the tenant's rows of action that name principal.
+func (e *env3211) auditRows(t *testing.T, action, principal string) (n int) {
 	t.Helper()
 	if err := e.admin.QueryRow(context.Background(),
-		`SELECT count(*) FROM me_audit_log WHERE tenant_id = $1 AND action = $2`,
-		e.tenant, action).Scan(&n); err != nil {
+		`SELECT count(*) FROM me_audit_log WHERE tenant_id = $1 AND action = $2 AND actor_principal = $3`,
+		e.tenant, action, principal).Scan(&n); err != nil {
 		t.Fatalf("count %s rows: %v", action, err)
 	}
 	return n
@@ -66,6 +67,11 @@ func TestGRPCAdmin3245_UIKeyListedRotatedRevoked(t *testing.T) {
 	// cmd/atlas builds the apikeystore with the 7-day default grace; gRPC
 	// Rotate must keep the server's.
 	e := newEnvKeyGrace3211(t, nil, nil, 0)
+	// Before any issue, the only key is the caller's own.
+	var caller string
+	for k := range e.listed(t) {
+		caller = k
+	}
 	cliToken := e.issueCLI(t)
 	id, token := e.issue(t, map[string]any{})
 
@@ -83,7 +89,7 @@ func TestGRPCAdmin3245_UIKeyListedRotatedRevoked(t *testing.T) {
 		}
 	}
 
-	rotations := e.auditRows(t, apikeystore.AuditActionKeyRotate)
+	rotations := e.auditRows(t, apikeystore.AuditActionKeyRotate, caller)
 	resp, err := e.rotate(t, id)
 	if err != nil {
 		t.Fatalf("gRPC Rotate of a UI key: %v", err)
@@ -91,7 +97,7 @@ func TestGRPCAdmin3245_UIKeyListedRotatedRevoked(t *testing.T) {
 	if got := time.Until(resp.GetPredecessorExpiresAt().AsTime()); got < grace3211-time.Minute || got > grace3211+time.Minute {
 		t.Errorf("predecessor expires in %s; want the server grace %s", got, grace3211)
 	}
-	if got := e.auditRows(t, apikeystore.AuditActionKeyRotate); got != rotations+1 {
+	if got := e.auditRows(t, apikeystore.AuditActionKeyRotate, caller); got != rotations+1 {
 		t.Errorf("rotate audit rows = %d; want %d", got, rotations+1)
 	}
 	successor := resp.GetHandle().GetId()
@@ -99,13 +105,13 @@ func TestGRPCAdmin3245_UIKeyListedRotatedRevoked(t *testing.T) {
 	e.requirePush(t, codes.OK, "predecessor within grace", token)
 	e.requirePush(t, codes.OK, "CLI key", cliToken)
 
-	revocations := e.auditRows(t, apikeystore.AuditActionKeyRevoke)
+	revocations := e.auditRows(t, apikeystore.AuditActionKeyRevoke, caller)
 	for _, k := range []string{id, successor} {
 		if err := e.revoke(t, k); err != nil {
 			t.Fatalf("gRPC Revoke %s: %v", k, err)
 		}
 	}
-	if got := e.auditRows(t, apikeystore.AuditActionKeyRevoke); got != revocations+2 {
+	if got := e.auditRows(t, apikeystore.AuditActionKeyRevoke, caller); got != revocations+2 {
 		t.Errorf("revoke audit rows = %d; want %d", got, revocations+2)
 	}
 	e.requirePush(t, codes.Unauthenticated, "revoked predecessor", token)

@@ -189,7 +189,9 @@ func (s *Store) RotateWithGrace(ctx context.Context, tenantID string, predecesso
 	if err != nil {
 		return credstore.Credential{}, "", time.Time{}, err
 	}
-	pred, err := q.GetAPIKeyByID(ctx, dbx.GetAPIKeyByIDParams{TenantID: tIDU, ID: pgtype.UUID{Bytes: predecessorID, Valid: true}})
+	// Locked, so a second rotate or a revoke of this key waits and then sees
+	// this one's outcome (#3245).
+	pred, err := q.GetAPIKeyByIDForUpdate(ctx, dbx.GetAPIKeyByIDForUpdateParams{TenantID: tIDU, ID: pgtype.UUID{Bytes: predecessorID, Valid: true}})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return credstore.Credential{}, "", time.Time{}, ErrUnknownKey

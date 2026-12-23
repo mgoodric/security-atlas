@@ -218,3 +218,56 @@ func (p *loadFailingPersister) LoadActive() ([]PersistedCredential, error) {
 	}
 	return p.fakePersister.LoadActive()
 }
+
+// #3245: a rotate that commits while RevokePurpose runs leaves a successor
+// the first scan cannot have seen. It is revoked too, for a key held in
+// memory and for one only the persister holds.
+func TestRevokePurpose_CatchesRotationCommittedMidRevoke(t *testing.T) {
+	t.Parallel()
+	s := New(time.Minute)
+	p := &rotatingPersister{fakePersister: newFakePersister(), successorOf: map[string]string{}}
+	attach(t, s, p)
+	mem, _, err := s.IssueRecoveryAdmin("t1", time.Hour, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := func(id string) PersistedCredential {
+		return PersistedCredential{
+			Cred:         Credential{ID: id, TenantID: "t1", Purpose: PurposeBootstrapRecovery, IssuedAt: time.Now().UTC()},
+			TokenHashHex: "hash-" + id,
+		}
+	}
+	if err := p.Insert(row("key_db")); err != nil {
+		t.Fatal(err)
+	}
+	p.successorOf[mem.ID] = "key_mem_successor"
+	p.successorOf["key_db"] = "key_db_successor"
+	p.row = row
+
+	got, err := s.RevokePurpose(PurposeBootstrapRecovery, "")
+	if err != nil {
+		t.Fatalf("RevokePurpose: %v", err)
+	}
+	slices.Sort(got)
+	want := []string{mem.ID, "key_db", "key_db_successor", "key_mem_successor"}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("revoked = %v; want %v", got, want)
+	}
+}
+
+// rotatingPersister commits a rotation of a key just before revoking it.
+type rotatingPersister struct {
+	*fakePersister
+	successorOf map[string]string
+	row         func(id string) PersistedCredential
+}
+
+func (p *rotatingPersister) Revoke(id, tenantID string) error {
+	if next, ok := p.successorOf[id]; ok {
+		if err := p.Insert(p.row(next)); err != nil {
+			return err
+		}
+	}
+	return p.fakePersister.Revoke(id, tenantID)
+}
