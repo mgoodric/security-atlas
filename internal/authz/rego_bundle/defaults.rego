@@ -183,7 +183,7 @@ me_self_read_paths := {
 #
 # Every signed-in role manages its own account: the profile (display name
 # and time zone), notification preferences, the three channel opt-ins,
-# revoking its own sessions, and marking its own notifications read.
+# changing its own password, revoking its own sessions, and marking its own notifications read.
 # Before this, viewer and control_owner could read these settings
 # (#2015) but not change them. Each handler takes the user from the
 # verified credential only, never from the body or the path: a session or
@@ -214,6 +214,8 @@ me_self_writes := {
     ["PUT", "/v1/me/slack-channel"],
     ["PUT", "/v1/me/webhook-channel"],
     ["DELETE", "/v1/me/sessions"],
+    # #3226: the handler requires the current password.
+    ["POST", "/v1/me/password"],
     # #3223: issue your own API key. The handler takes the owner from the
     # session and caps the key at roles that user holds.
     ["POST", "/v1/me/api-keys"],

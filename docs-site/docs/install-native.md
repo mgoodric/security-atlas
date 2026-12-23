@@ -256,7 +256,8 @@ browser.
 
 Open <http://localhost:3000> and sign in with `ATLAS_DEFAULT_USER_EMAIL`
 and `ATLAS_DEFAULT_USER_PASSWORD`. Change the password after the first
-sign-in. Keep `ATLAS_SECURE_COOKIES` unset while you serve plain HTTP;
+sign-in, under **Settings → Profile**
+([change, reset or recover a password](install.md#change-reset-or-recover-a-password)). Keep `ATLAS_SECURE_COOKIES` unset while you serve plain HTTP;
 set it to `true` once the host is behind TLS.
 
 ## Upgrades

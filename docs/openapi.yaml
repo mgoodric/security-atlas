@@ -158,6 +158,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Ack"
+  /auth/local/reset:
+    post:
+      summary: POST /auth/local/reset — set a password with a reset link; JSON body {token, password} (#3226)
+      tags: [auth]
+      operationId: post-auth-local-reset
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
   /auth/logout:
     post:
       summary: POST /auth/logout
@@ -1573,6 +1585,26 @@ paths:
       summary: PUT /v1/admin/users/{id}/module-access — set a member's module access and write an access audit-log row (#2172)
       tags: [admin-users]
       operationId: put-v1-admin-users-id-module-access
+      security:
+        - adminBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+  /v1/admin/users/{id}/password-reset:
+    post:
+      summary: POST /v1/admin/users/{id}/password-reset — issue a one-time password reset link; the token is returned once (#3226)
+      tags: [admin-users]
+      operationId: post-v1-admin-users-id-password-reset
       security:
         - adminBearer: []
       parameters:
@@ -4961,6 +4993,20 @@ paths:
           required: true
           schema:
             type: string
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+  /v1/me/password:
+    post:
+      summary: POST /v1/me/password — change your own local password; JSON body {current_password, new_password}; ends your other sessions (#3226)
+      tags: [me]
+      operationId: post-v1-me-password
+      security:
+        - bearer: []
       responses:
         default:
           description: Default response envelope.

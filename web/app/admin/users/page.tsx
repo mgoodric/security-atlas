@@ -78,6 +78,7 @@ import { InvitesCard } from "@/components/admin/invites-card";
 import { lastAdminReason } from "@/components/admin/last-holder";
 import { MintedKeysWarning } from "@/components/admin/minted-keys-warning";
 import { ModuleAccessControl } from "@/components/admin/module-access-control";
+import { PasswordResetDialog } from "@/components/admin/password-reset-dialog";
 import { RowActions } from "@/components/ui/row-actions";
 import type {
   AdminUserRow,
@@ -114,6 +115,8 @@ export default function UsersPage() {
     null,
   );
 
+  const [resetTarget, setResetTarget] = useState<AdminUserRow | null>(null);
+
   // Revoke confirm state.
   const [revokeTarget, setRevokeTarget] = useState<AdminUserRow | null>(null);
   const [revokeError, setRevokeError] = useState<string | null>(null);
@@ -149,10 +152,10 @@ export default function UsersPage() {
   // within-tenant revoke button is disabled (see below).
   const { data: me } = useQuery({
     queryKey: ["me", "session-tenant"],
-    queryFn: async (): Promise<{ tenant_id?: string }> => {
+    queryFn: async (): Promise<{ tenant_id?: string; user_id?: string }> => {
       const res = await fetch("/api/me", { cache: "no-store" });
       if (!res.ok) return {};
-      return (await res.json()) as { tenant_id?: string };
+      return (await res.json()) as { tenant_id?: string; user_id?: string };
     },
   });
 
@@ -490,6 +493,22 @@ export default function UsersPage() {
                             },
                             "data-testid": `revoke-user-${u.id}`,
                           },
+                          // #3226: only local accounts in this tenant, and
+                          // never yourself (Settings asks for the current
+                          // password).
+                          ...(u.has_local_password &&
+                          u.status === "active" &&
+                          (!u.tenant_id || u.tenant_id === me?.tenant_id) &&
+                          u.id !== me?.user_id
+                            ? [
+                                {
+                                  id: "reset-password",
+                                  label: "Reset password",
+                                  onSelect: () => setResetTarget(u),
+                                  "data-testid": `reset-password-${u.id}`,
+                                },
+                              ]
+                            : []),
                         ]}
                       />
                     </TableCell>
@@ -807,6 +826,15 @@ export default function UsersPage() {
           </DialogContent>
         </DialogPortal>
       </Dialog>
+
+      {resetTarget ? (
+        <PasswordResetDialog
+          key={resetTarget.id}
+          userID={resetTarget.id}
+          email={resetTarget.email}
+          onClose={() => setResetTarget(null)}
+        />
+      ) : null}
 
       {/* Revoke confirm (AC-3). */}
       <Dialog

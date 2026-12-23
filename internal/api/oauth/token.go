@@ -53,6 +53,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/auth/jwt"
 	"github.com/mgoodric/security-atlas/internal/auth/oauthclient"
 	"github.com/mgoodric/security-atlas/internal/auth/oauthcode"
+	"github.com/mgoodric/security-atlas/internal/auth/revocation"
 	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
 	"github.com/mgoodric/security-atlas/internal/auth/tokensign"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
@@ -113,9 +114,9 @@ type TokenEndpoint struct {
 	// superAdmins re-reads super_admins on token exchange (#1850).
 	// Nil fails closed: no exchanged token carries super_admin.
 	superAdmins superadmin.Checker
-	// revoked is the revocation list the JWT exchange consults, the one
-	// the request middleware reads. Nil fails closed: no exchange.
-	revoked RevocationChecker
+	// revoked refuses a revoked or cut-off subject_token on exchange
+	// (#3226). cmd/atlas always attaches it.
+	revoked *revocation.Store
 	// apiKeys, keyLimiter and clientIP serve the API key exchange (#3223).
 	apiKeys    APIKeyExchanger
 	keyLimiter *perMinuteLimiter
@@ -124,23 +125,18 @@ type TokenEndpoint struct {
 	clientIP    func(*http.Request) string
 }
 
+// AttachRevocationStore makes the token-exchange grant refuse a subject_token
+// that has been revoked, or ended by a password change or reset (#3226).
+// Without the check an ended token could be exchanged for a fresh one.
+func (t *TokenEndpoint) AttachRevocationStore(s *revocation.Store) {
+	t.revoked = s
+}
+
 // AttachSuperAdminChecker wires the live super_admins re-check used by
 // the token-exchange grant (#1850). Without it, exchange never
 // carries the super_admin claim forward.
 func (t *TokenEndpoint) AttachSuperAdminChecker(c superadmin.Checker) {
 	t.superAdmins = c
-}
-
-// RevocationChecker reports whether a token id is on the revocation list.
-// *revocation.Store satisfies it.
-type RevocationChecker interface {
-	IsRevoked(ctx context.Context, jti string) (bool, error)
-}
-
-// AttachRevocationChecker wires the revocation list into the JWT exchange.
-// Without it the exchange refuses every subject_token.
-func (t *TokenEndpoint) AttachRevocationChecker(c RevocationChecker) {
-	t.revoked = c
 }
 
 // TokenEndpointConfig is the constructor parameter bag for
@@ -418,28 +414,24 @@ func (t *TokenEndpoint) handleTokenExchange(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// A revoked token is refused here as it is on every request, and a
-	// failed lookup refuses too.
-	if t.revoked == nil {
-		writeOAuthError(w, http.StatusServiceUnavailable, "server_error",
-			"token exchange is not configured")
-		return
-	}
-	if claims.ID != "" {
-		revoked, err := t.revoked.IsRevoked(r.Context(), claims.ID)
-		if err != nil || revoked {
-			writeOAuthError(w, http.StatusUnauthorized, "invalid_token",
-				"subject_token claim validation failed")
-			return
-		}
-	}
-
 	// #3223: a token exchanged from a key cannot be exchanged again, which
 	// would drop the key marker and cap and restart the one-hour clock.
 	if claims.APIKey != nil {
 		writeOAuthError(w, http.StatusUnauthorized, "invalid_token",
 			"a token exchanged from an API key cannot be exchanged again")
 		return
+	}
+
+	if t.revoked != nil {
+		ended, rerr := t.revoked.IsRevoked(r.Context(), claims.ID)
+		if rerr == nil && !ended {
+			ended, rerr = t.revoked.IsCutOff(r.Context(), claims.Subject, claims.ID, claims.IssuedAt)
+		}
+		if rerr != nil || ended {
+			writeOAuthError(w, http.StatusUnauthorized, "invalid_token",
+				"subject_token is no longer valid")
+			return
+		}
 	}
 
 	// #1850: the subject_token's super_admin claim is a snapshot from
