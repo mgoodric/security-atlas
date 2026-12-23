@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -26,7 +27,8 @@ import (
 // the evidence ledger only by tombstone, and ADR-0020 rules out raw
 // BYPASSRLS deletes from it. A ledger table is one the application itself
 // cannot delete from: no permissive RLS policy grants DELETE, atlas_app
-// holds no DELETE privilege on it, or a BEFORE DELETE trigger refuses it.
+// holds no DELETE privilege on it, or a BEFORE DELETE trigger refuses it
+// (framework_requirements is the one named exception, see tenantpurge).
 // A table whose all-zeros rows a retained table still
 // references, by any foreign key, is retained too: deleting it would either
 // fail, or cascade into the ledger (ON DELETE CASCADE / SET NULL). Retained
@@ -200,6 +202,20 @@ func purgeUnboundRows(ctx context.Context, tx pgx.Tx, confirm string, osUser str
 			pending = append(pending, refs[i])
 		}
 	}
+	// Org mappings go first. Deleting a requirement or anchor fires a guard
+	// (#2240) that refuses while one is active and writes to their audit
+	// ledger while one is retired; neither is a foreign-key violation the
+	// loop below would retry.
+	overlay := tableRef{Schema: "public", Name: "fw_to_scf_overlay_edges"}
+	slices.SortStableFunc(pending, func(a, b tableRef) int {
+		switch {
+		case a == overlay:
+			return -1
+		case b == overlay:
+			return 1
+		}
+		return 0
+	})
 	for len(pending) > 0 {
 		var blocked []tableRef
 		for _, table := range pending {

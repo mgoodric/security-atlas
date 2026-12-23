@@ -12,9 +12,9 @@
 // single-tenant operators keep the capability. A caller without the claim gets
 // 403; the integration test asserts it.
 //
-// fw_to_scf_edges is a CATALOG table (no tenant_id, no RLS): the trust gate is
-// this admin-role authz check plus the append-only audit trail the store writes
-// in the same transaction — NOT the tenant-RLS pattern.
+// The route governs CATALOG edges: the trust gate is this admin-role authz check
+// plus the append-only audit trail the store writes in the same transaction. RLS
+// on fw_to_scf_edges (#3251) keeps private frameworks' edges out of its reach.
 package admincrosswalktier
 
 import (

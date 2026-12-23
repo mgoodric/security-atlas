@@ -7,10 +7,10 @@
 // (ADR 0018 §1 / P0-483-3): provenance says WHERE a mapping came from; the tier
 // says HOW TRUSTED it is now. This package owns only the trust dimension.
 //
-// Catalog-level, NOT tenant-scoped: fw_to_scf_edges and the audit table are
-// bundled catalog tables (no tenant_id, no RLS). The trust gate is admin-role
-// authz (enforced at the HTTP layer, internal/api/admincrosswalktier) plus this
-// append-only audit trail — never the four-policy tenant-RLS pattern.
+// Catalog-level: it governs bundled edges. RLS on fw_to_scf_edges (#3251) hides
+// a private framework's edges from it, and the audit table has no tenant_id and
+// no RLS. The trust gate is admin-role authz (enforced at the HTTP layer,
+// internal/api/admincrosswalktier) plus this append-only audit trail.
 package crosswalktier
 
 import (

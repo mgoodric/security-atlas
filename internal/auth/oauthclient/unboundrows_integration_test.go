@@ -606,3 +606,81 @@ func TestUnboundRows_LockedTableIsBusyNotAHang(t *testing.T) {
 		}
 	}
 }
+
+// A private framework of the all-zeros tenant is purged whole (#3251): its
+// requirements are not a ledger, and an active org mapping on one, whose
+// guard trigger refuses the requirement's delete while it exists, goes first,
+// as does a retired one, whose cascade record would change a ledger.
+func TestPurgeUnboundRows_RemovesPrivateFramework(t *testing.T) {
+	for _, overlay := range []string{"", "active", "retired"} {
+		t.Run("overlay="+overlay, func(t *testing.T) {
+			ctx := context.Background()
+			tx := beginRolledBack(t)
+			other := uuid.New()
+			anchorFramework, anchorVersion, anchor := uuid.New(), uuid.New(), uuid.New()
+			exec := func(sql string, args ...any) {
+				t.Helper()
+				if _, err := tx.Exec(ctx, sql, args...); err != nil {
+					t.Fatalf("seed: %v\n%s", err, sql)
+				}
+			}
+			seedFramework := func(framework, version uuid.UUID, tenant any) {
+				t.Helper()
+				exec(`INSERT INTO frameworks (id, tenant_id, name, slug, issuer) VALUES ($1, $2, 'p', $3, 'test')`,
+					framework, tenant, "purge-3251-"+framework.String())
+				exec(`INSERT INTO framework_versions (id, tenant_id, framework_id, version, status)
+				      VALUES ($1, $2, $3, '1', 'legacy')`, version, tenant, framework)
+			}
+			seedFramework(anchorFramework, anchorVersion, nil)
+			exec(`INSERT INTO scf_anchors (id, framework_version_id, scf_id, family, title)
+			      VALUES ($1, $2, 'PUR-01', 'PUR', 'purge anchor')`, anchor, anchorVersion)
+
+			reqs := map[uuid.UUID]uuid.UUID{uuid.Nil: uuid.New(), other: uuid.New()}
+			for tenant, req := range reqs {
+				version := uuid.New()
+				seedFramework(uuid.New(), version, tenant)
+				exec(`INSERT INTO framework_requirements (id, tenant_id, framework_version_id, code, title)
+				      VALUES ($1, $2, $3, 'P-1', 'p')`, req, tenant, version)
+				exec(`INSERT INTO fw_to_scf_edges
+				        (id, framework_requirement_id, scf_anchor_id, relationship_type, strength, source_attribution)
+				      VALUES (gen_random_uuid(), $1, $2, 'equal', 1, 'org_internal')`, req, anchor)
+			}
+			if overlay != "" {
+				// A second anchor: the overlay may not shadow the catalog edge.
+				second := uuid.New()
+				exec(`INSERT INTO scf_anchors (id, framework_version_id, scf_id, family, title)
+				      VALUES ($1, $2, 'PUR-02', 'PUR', 'purge anchor 2')`, second, anchorVersion)
+				exec(`INSERT INTO fw_to_scf_overlay_edges
+				        (tenant_id, framework_requirement_id, scf_anchor_id, relationship_type, strength, rationale, source_ref, created_by)
+				      VALUES ($1, $2, $3, 'equal', 1, 'org mapping', 'ref', 'test')`, uuid.Nil, reqs[uuid.Nil], second)
+			}
+			if overlay == "retired" {
+				exec(`UPDATE fw_to_scf_overlay_edges
+				      SET status = 'retired', retired_by = 'test', retired_at = now(), retirement_reason = 'done'
+				      WHERE tenant_id = $1 AND framework_requirement_id = $2`, uuid.Nil, reqs[uuid.Nil])
+			}
+
+			counts, err := oauthclient.ListUnboundRows(ctx, tx)
+			if err != nil {
+				t.Fatalf("ListUnboundRows: %v", err)
+			}
+			tables := []string{"frameworks", "framework_versions", "framework_requirements"}
+			for _, table := range tables {
+				if got := find(counts, table); got.Rows == 0 || got.Retained != "" {
+					t.Errorf("%s: rows=%d retained=%q, want purgeable", table, got.Rows, got.Retained)
+				}
+			}
+			if _, err := oauthclient.PurgeUnboundRows(ctx, tx, oauthclient.PurgeDigest(counts), "test"); err != nil {
+				t.Fatalf("PurgeUnboundRows: %v", err)
+			}
+			for _, table := range tables {
+				if n := countTenantRows(t, tx, table, uuid.Nil); n != 0 {
+					t.Errorf("%s: %d all-zeros rows left", table, n)
+				}
+				if n := countTenantRows(t, tx, table, other); n != 1 {
+					t.Errorf("%s: other tenant has %d rows, want 1", table, n)
+				}
+			}
+		})
+	}
+}
