@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/chromedp/chromedp"
 )
@@ -43,8 +44,14 @@ var lnaOff = chromedp.Flag("disable-features",
 // browser does (its flags are not ours to set).
 var noResolverBlock = chromedp.Flag("host-resolver-rules", false)
 
+// testLaunchLimit bounds only the wait for a cold Chrome to answer (#3239).
+// The first launch on a CI runner has taken up to 90s; this leaves room for a
+// slower one and stays well inside go test's 10m package timeout.
+const testLaunchLimit = 3 * time.Minute
+
 func printOrSkip(t *testing.T, htmlDoc string, r renderer) []byte {
 	t.Helper()
+	r.opts = append(slices.Clone(r.opts), chromedp.StartTimeout(testLaunchLimit))
 	pdf, err := r.print(t.Context(), htmlDoc)
 	if errors.Is(err, ErrChromeUnavailable) && !RequireRealPDF() {
 		t.Skipf("chrome unavailable: %v", err)

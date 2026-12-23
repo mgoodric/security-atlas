@@ -1,23 +1,28 @@
 // Slice 457 — unit coverage for the OSCAL signed-export download surface
 // constants (supersedes the slice-217 future-state disclosure test).
 //
-// Pure-data tests for the constants + URL builder exported by
-// `./oscal-export`. The DOM-level contract (the audits page renders a
-// working per-frozen-period download link) is covered by the Playwright
-// spec at `web/e2e/audits-list.spec.ts` (AC-3) and the download e2e at
-// `web/e2e/oscal-export-e2e.spec.ts`.
+// Pure tests for the constants, the file name and the failure messages in
+// `./oscal-export`. The DOM contract (both pages export, save the file and
+// show the failure) is covered by `web/e2e/oscal-export-e2e.spec.ts` and
+// `web/e2e/audit-period-detail.spec.ts`.
 //
 // Test environment is node-env, no JSX (per `web/vitest.config.ts`).
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, test } from "vitest";
+
+import { APIError } from "@/lib/api/base";
 
 import {
+  isOscalBridgeUnavailable,
   OSCAL_EXPORT_DOWNLOAD_LABEL,
   OSCAL_EXPORT_DOWNLOAD_TESTID,
   OSCAL_EXPORT_TOOLBAR_NOTE,
   OSCAL_EXPORT_TOOLBAR_TESTID,
+  OSCAL_SWITCHED_OFF_MESSAGE,
+  OSCAL_UNAVAILABLE_MESSAGE,
   oscalExportDownloadFilename,
-  oscalExportDownloadURL,
+  oscalExportErrorMessage,
+  PERIOD_NOT_FOUND_CODE,
 } from "./oscal-export";
 
 describe("OSCAL export download surface (slice 457)", () => {
@@ -48,25 +53,8 @@ describe("OSCAL export download surface (slice 457)", () => {
     expect(lc).not.toMatch(/slice \d+/);
   });
 
-  it("builds the BFF download URL for a period id", () => {
-    expect(oscalExportDownloadURL("abc-123")).toBe(
-      "/api/audits/abc-123/oscal-export",
-    );
-  });
-
-  it("percent-encodes the period id so a hostile id cannot escape the path segment", () => {
-    const url = oscalExportDownloadURL("../../etc/passwd");
-    expect(url).toBe("/api/audits/..%2F..%2Fetc%2Fpasswd/oscal-export");
-    // The encoded id never re-introduces a raw slash into the segment.
-    expect(url.split("/oscal-export")[0]).not.toContain("etc/passwd");
-  });
-
-  // The `download` attribute VALUE is the regression guard for the
-  // slice-457 e2e failure: a bare `download` attribute made the browser
-  // derive "oscal-export.txt" from the URL (same-origin precedence over
-  // the server Content-Disposition). The builder pins the deterministic
-  // filename. It MIRRORS the Go-side downloadFilename/frozenDate.
-  describe("oscalExportDownloadFilename (anchor download-attr value)", () => {
+  // The saved file's name MIRRORS the Go-side downloadFilename/frozenDate.
+  describe("oscalExportDownloadFilename", () => {
     const PID = "00000000-0000-0000-0000-0000000457bb";
 
     it("RFC-3339 frozen_at -> oscal-bundle-<id>-<YYYY-MM-DD>.json", () => {
@@ -117,5 +105,76 @@ describe("OSCAL export download surface (slice 457)", () => {
       );
       expect(oscalExportDownloadFilename(PID, null)).toMatch(/\.json$/);
     });
+  });
+});
+
+describe("isOscalBridgeUnavailable", () => {
+  test("a bare 404 means the export route is not mounted", () => {
+    expect(isOscalBridgeUnavailable(new APIError(404, "404 Not Found"))).toBe(
+      true,
+    );
+  });
+  test("the period's own 404 is not the bridge", () => {
+    expect(
+      isOscalBridgeUnavailable(
+        new APIError(404, "audit period not found", PERIOD_NOT_FOUND_CODE),
+      ),
+    ).toBe(false);
+  });
+  test("the period 404 is matched on its code, not its message (#2312)", () => {
+    expect(
+      isOscalBridgeUnavailable(
+        new APIError(404, "no such period", PERIOD_NOT_FOUND_CODE),
+      ),
+    ).toBe(false);
+    expect(
+      isOscalBridgeUnavailable(new APIError(404, "audit period not found")),
+    ).toBe(true);
+  });
+  test("502 reads as the bridge being down", () => {
+    expect(isOscalBridgeUnavailable(new APIError(502, "x"))).toBe(true);
+  });
+  test("a switched-off export is not the bridge", () => {
+    const err = new APIError(404, "feature disabled");
+    expect(isOscalBridgeUnavailable(err)).toBe(false);
+    expect(oscalExportErrorMessage(err)).toBe(OSCAL_SWITCHED_OFF_MESSAGE);
+  });
+  test("an unreachable database is not the bridge", () => {
+    const err = new APIError(503, "503 Service Unavailable");
+    expect(isOscalBridgeUnavailable(err)).toBe(false);
+    expect(oscalExportErrorMessage(err)).toMatch(/temporarily unavailable/);
+  });
+  test("the unavailable message names the bridge", () => {
+    expect(oscalExportErrorMessage(new APIError(404, "404 Not Found"))).toBe(
+      OSCAL_UNAVAILABLE_MESSAGE,
+    );
+  });
+});
+
+describe("oscalExportErrorMessage", () => {
+  test.each([
+    [401, "invalid_token", /session has expired\. Sign in again/],
+    [403, "forbidden", /don't have permission.*Ask an administrator/],
+    [409, "audit period is not frozen (invariant 10)", /Freeze it, then/],
+    [
+      422,
+      "compliance-trestle round-trip validation failed",
+      /OSCAL validation/,
+    ],
+    [500, "500 Internal Server Error", /Try again/],
+  ])("%i says what to do, not the platform's wording", (status, wire, says) => {
+    const msg = oscalExportErrorMessage(new APIError(status, wire));
+    expect(msg).toMatch(says);
+    expect(msg).not.toContain(wire);
+  });
+  test("a period that is gone says so", () => {
+    expect(
+      oscalExportErrorMessage(
+        new APIError(404, "audit period not found", PERIOD_NOT_FOUND_CODE),
+      ),
+    ).toBe("This audit period no longer exists.");
+  });
+  test("a non-API failure asks for a retry", () => {
+    expect(oscalExportErrorMessage(new Error("network"))).toMatch(/Try again/);
   });
 });
