@@ -227,6 +227,25 @@ describe("mapping overlay BFF routes for a framework page", () => {
     expect(res.status).toBe(400);
   });
 
+  test.each([
+    ["a name of 200 characters", `org-${"a".repeat(200)}`],
+    ["a non-ASCII name", "org-exigences-de-sécurité"],
+    ["200 non-ASCII characters", `org-${"é".repeat(200)}`],
+  ])("the list accepts the slug of %s", async (_, slug) => {
+    const spy = upstream(200, JSON.stringify({ overlay_edges: [] }));
+    const qs = new URLSearchParams({ framework: slug, requirement: "A.1" });
+    const res = await listEdges(new Request(`http://t/?${qs}`));
+    expect(res.status).toBe(200);
+    expect(new URL(call(spy).url).searchParams.get("framework")).toBe(slug);
+  });
+
+  test("the list refuses a slug longer than any framework has", async () => {
+    const res = await listEdges(
+      new Request(`http://t/?framework=${"a".repeat(205)}&requirement=A.1`),
+    );
+    expect(res.status).toBe(400);
+  });
+
   test("retire forwards only the reason and passes a refusal on", async () => {
     const spy = upstream(409, JSON.stringify({ error: "already retired" }));
     const res = await retireReq(ID, '{"reason":"wrong","extra":1}');

@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -300,5 +301,40 @@ func TestPrivateMapping_SCFReleaseChange(t *testing.T) {
 	}
 	if carried == 0 {
 		t.Fatal("the carry wrote no audit row")
+	}
+}
+
+// A long or non-ASCII name makes a long or non-ASCII slug. Its mappings are
+// still listed and retired, and one left behind is still flagged.
+func TestPrivateMapping_LongAndNonASCIINames(t *testing.T) {
+	e := newEnv(t)
+	scfreleasetest.LoadAB(t, e.migrate)
+	for label, name := range map[string]string{
+		"200 characters": strings.Repeat("a", 200),
+		"non-ASCII":      "Exigences de sécurité",
+	} {
+		t.Run(label, func(t *testing.T) {
+			a := e.tenant(t)
+			versionID, slug := e.privateFramework(t, a, name)
+			if r := e.json(t, overlayPath, a.grc, mapping(slug, "A.2", scfreleasetest.ReleaseA, "GOV-01")); r.status != http.StatusCreated {
+				t.Fatalf("map: %d %s", r.status, r.raw)
+			}
+			if got := e.browse(t, versionID, a.admin)["A.2"]; !got.needsRemap {
+				t.Fatalf("not flagged: %+v", got)
+			}
+			q := url.Values{"framework": {slug}, "requirement": {"A.2"}, "status": {"active"}}
+			list := e.get(t, overlayPath+"?"+q.Encode(), a.admin)
+			edges, _ := list.body["overlay_edges"].([]any)
+			if list.status != http.StatusOK || len(edges) != 1 {
+				t.Fatalf("list: %d %s", list.status, list.raw)
+			}
+			id := edges[0].(map[string]any)["id"].(string)
+			if r := e.json(t, overlayPath+"/"+id+"/retire", a.grc, map[string]any{"reason": "gone"}); r.status != http.StatusOK {
+				t.Fatalf("retire: %d %s", r.status, r.raw)
+			}
+			if got := e.browse(t, versionID, a.admin)["A.2"]; got.needsRemap {
+				t.Fatalf("still flagged after retire: %+v", got)
+			}
+		})
 	}
 }

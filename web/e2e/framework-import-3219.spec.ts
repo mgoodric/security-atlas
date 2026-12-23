@@ -80,7 +80,8 @@ test("upload, preview, confirm and browse a framework with no mappings", async (
 test("map an uploaded requirement to SCF and retire the mapping", async ({
   authedPage: page,
 }) => {
-  const name = `Mapped rules ${Date.now()}`;
+  // Long and non-ASCII: its slug must still list and retire.
+  const name = `Exigences de sécurité ${"très ".repeat(12)}${Date.now()}`;
   await signInToTenant(page, {
     tenantId: TENANT,
     userId: ADMIN,
@@ -106,8 +107,12 @@ test("map an uploaded requirement to SCF and retire the mapping", async ({
   const form = page.getByTestId("add-mapping-form");
   await form.getByLabel("SCF anchor").fill("ZZ-3220");
   await form.getByRole("button", { name: /^ZZ-3220 / }).click();
+  await expect(form.getByRole("button", { name: "Change" })).toBeFocused();
+  await form.getByRole("button", { name: "Change" }).click();
+  await expect(form.getByLabel("SCF anchor")).toBeFocused();
+  await form.getByRole("button", { name: /^ZZ-3220 / }).click();
   await form.getByLabel("Relationship").selectOption("equal");
-  await form.getByLabel("Strength (0 to 1)").fill("1");
+  await form.getByLabel("Strength (0 to 1)").fill("0.75");
   await form.getByLabel("Rationale").fill("Same intent");
   await form.getByRole("button", { name: "Add mapping" }).click();
 

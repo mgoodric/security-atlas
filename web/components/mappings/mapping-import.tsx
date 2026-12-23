@@ -81,22 +81,25 @@ export function MappingImport({
             <AlertDescription>{load.error.message}</AlertDescription>
           </Alert>
         ) : null}
-        {load.data ? (
-          <div data-testid="mapping-import-result" className="text-sm">
-            <p>
-              {load.data.written
-                ? `${load.data.created.length} mappings loaded.`
-                : `Nothing loaded: ${load.data.rejected.length} rows refused.`}
-            </p>
-            <ul>
-              {load.data.rejected.map((r) => (
-                <li key={r.row}>
-                  Row {r.row} (line {r.line}): {r.reason}
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
+        {/* Present before the result, so that it is announced. */}
+        <div role="status">
+          {load.data ? (
+            <div data-testid="mapping-import-result" className="text-sm">
+              <p>
+                {load.data.written
+                  ? `${load.data.created.length} mappings loaded.`
+                  : `Nothing loaded: ${load.data.rejected.length} rows refused.`}
+              </p>
+              <ul>
+                {load.data.rejected.map((r) => (
+                  <li key={r.row}>
+                    Row {r.row} (line {r.line}): {r.reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
       </CardContent>
     </Card>
   );

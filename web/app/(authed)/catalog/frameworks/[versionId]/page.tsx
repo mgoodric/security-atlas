@@ -46,7 +46,9 @@ export default function FrameworkVersionPage() {
     .filter((r) => `${r.code} ${r.title}`.toLowerCase().includes(needle))
     .sort((a, b) => byCode.compare(a.code, b.code));
   const mapped = all.filter((r) => r.mapped).length;
-  const stale = all.filter((r) => r.needs_remap).length;
+  // Only your own framework's requirements have the card that remaps one.
+  const own = Boolean(q.data?.framework.organisation_owned);
+  const stale = own ? all.filter((r) => r.needs_remap).length : 0;
 
   return (
     <PageShell
@@ -134,7 +136,7 @@ export default function FrameworkVersionPage() {
                     <Badge variant={r.mapped ? "secondary" : "outline"}>
                       {r.mapped ? "Mapped" : "Not mapped"}
                     </Badge>
-                    {r.needs_remap ? (
+                    {own && r.needs_remap ? (
                       <Badge variant="warning" className="ml-1">
                         Needs remapping
                       </Badge>

@@ -5,7 +5,7 @@
 // grc_engineer) and the validation; a refusal is shown inline.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { strmStyle } from "@/components/control/strm";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -72,6 +72,11 @@ export function RequirementMapping({
           <Alert variant="destructive">
             <AlertDescription>{q.error.message}</AlertDescription>
           </Alert>
+        ) : null}
+        {q.isLoading ? (
+          <p role="status" className="text-sm text-muted-foreground">
+            Loading your mappings…
+          </p>
         ) : null}
         {stale.length > 0 ? (
           <Alert data-testid="mapping-needs-remap">
@@ -210,6 +215,21 @@ function AddMapping({
   const [rationale, setRationale] = useState("");
   const [sourceRef, setSourceRef] = useState("Mapped in security-atlas");
 
+  // Choosing an anchor and "Change" each remove the focused control, so move
+  // focus to what replaces it.
+  const searchRef = useRef<HTMLInputElement>(null);
+  const changeRef = useRef<HTMLButtonElement>(null);
+  const moveFocus = useRef(false);
+  const choose = (next: SCFAnchor | null) => {
+    moveFocus.current = true;
+    setAnchor(next);
+  };
+  useEffect(() => {
+    if (!moveFocus.current) return;
+    moveFocus.current = false;
+    (anchor ? changeRef : searchRef).current?.focus();
+  }, [anchor]);
+
   const needle = search.trim();
   const results = useQuery({
     queryKey: ["scf-anchor-search", release, needle],
@@ -265,16 +285,18 @@ function AddMapping({
             <span className="font-mono text-xs">{anchor.scf_id}</span>
             <span>{anchor.name}</span>
             <Button
+              ref={changeRef}
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setAnchor(null)}
+              onClick={() => choose(null)}
             >
               Change
             </Button>
           </div>
         ) : (
           <Input
+            ref={searchRef}
             id={`${id}-anchor`}
             type="search"
             placeholder="Search SCF by code or title"
@@ -283,6 +305,11 @@ function AddMapping({
             className="max-w-sm"
           />
         )}
+        {!anchor && results.isFetching ? (
+          <p role="status" className="text-sm text-muted-foreground">
+            Searching…
+          </p>
+        ) : null}
         {!anchor && results.data ? (
           <ul className="space-y-1" data-testid="anchor-results">
             {results.data.anchors.map((a) => (
@@ -290,7 +317,7 @@ function AddMapping({
                 <button
                   type="button"
                   className="text-left text-sm underline-offset-3 hover:underline"
-                  onClick={() => setAnchor(a)}
+                  onClick={() => choose(a)}
                 >
                   <span className="font-mono text-xs">{a.scf_id}</span> {a.name}
                 </button>
@@ -335,7 +362,7 @@ function AddMapping({
             type="number"
             min={0}
             max={1}
-            step={0.1}
+            step="any"
             value={strength}
             onChange={(e) => setStrength(e.target.value)}
             className="w-28"
