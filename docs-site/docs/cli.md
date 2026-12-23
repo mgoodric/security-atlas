@@ -56,8 +56,10 @@ The saved sign-in is used only when:
 - **only you can read the file.** On macOS and Linux a file open to other
   users is refused until you `chmod 600` it.
 
-A command that uses the saved sign-in says so on stderr, with the user, tenant
-and issuer, and `login` prints the same when it succeeds. Stdout is unchanged.
+A command that sends a request with the saved sign-in says so on stderr, with
+the user, tenant and issuer, and `login` prints the same when it succeeds. The
+issuer is shown as scheme, host and port only, so a password in the URL is not
+printed. Stdout is unchanged.
 
 ### Plain `http://` for REST commands
 
