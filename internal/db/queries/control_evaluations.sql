@@ -14,7 +14,7 @@
 -- expression that would trip pgx type inference (SQLSTATE 42P08).
 
 -- name: InsertControlEvaluation :one
--- Append one evaluation row. The ONLY write this slice performs. Note the
+-- Append one evaluation row. The only write of results. Note the
 -- absence of any INSERT into evidence_records — the engine has no
 -- evidence-write surface (constitutional invariant #2).
 INSERT INTO control_evaluations (

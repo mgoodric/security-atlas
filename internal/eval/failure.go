@@ -138,15 +138,14 @@ func (e *Engine) EvaluationFailure(ctx context.Context, controlID uuid.UUID) (*F
 }
 
 // expireFreshness turns 'fresh' to 'stale' on states whose newest evidence is
-// past the window, the rule control_current_freshness applies in SQL. It is
-// used only while evaluation is failing, when nothing rewrites the stored
-// value.
-func expireFreshness(states []State, class string, now time.Time) {
-	maxAge, _ := freshnessMaxAge(class)
-	cutoff := now.Add(-maxAge)
+// past the window, the rule control_current_freshness applies in SQL. A live
+// read needs it because nothing rewrites the stored value until an evaluation
+// succeeds.
+func expireFreshness(states []State, now time.Time) {
 	for i := range states {
 		s := &states[i]
-		if s.FreshnessStatus == FreshnessFresh && s.LastObservedAt != nil && s.LastObservedAt.Before(cutoff) {
+		maxAge, _ := freshnessMaxAge(s.FreshnessClass)
+		if s.FreshnessStatus == FreshnessFresh && s.LastObservedAt != nil && s.LastObservedAt.Before(now.Add(-maxAge)) {
 			s.FreshnessStatus = FreshnessStale
 		}
 	}

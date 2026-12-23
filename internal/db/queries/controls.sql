@@ -522,7 +522,7 @@ latest_eval AS (
     CROSS JOIN LATERAL (
         SELECT
         ce.result,
-        control_current_freshness(ce.tenant_id, ce.control_id, ce.freshness_status, ce.last_observed_at)::text AS freshness_status,
+        control_current_freshness(ce.freshness_status, ce.freshness_class, ce.last_observed_at)::text AS freshness_status,
         ce.last_observed_at,
         ce.evaluated_at
         FROM control_evaluations ce
@@ -540,7 +540,7 @@ latest_eval AS (
     CROSS JOIN LATERAL (
         SELECT
         ce.result,
-        control_current_freshness(ce.tenant_id, ce.control_id, ce.freshness_status, ce.last_observed_at)::text AS freshness_status,
+        control_current_freshness(ce.freshness_status, ce.freshness_class, ce.last_observed_at)::text AS freshness_status,
         ce.last_observed_at,
         ce.evaluated_at
         FROM control_evaluations ce
@@ -743,7 +743,7 @@ latest_eval AS (
     CROSS JOIN LATERAL (
         SELECT
         ce.result,
-        control_current_freshness(ce.tenant_id, ce.control_id, ce.freshness_status, ce.last_observed_at)::text AS freshness_status,
+        control_current_freshness(ce.freshness_status, ce.freshness_class, ce.last_observed_at)::text AS freshness_status,
         ce.last_observed_at,
         ce.evaluated_at
         FROM control_evaluations ce
@@ -761,7 +761,7 @@ latest_eval AS (
     CROSS JOIN LATERAL (
         SELECT
         ce.result,
-        control_current_freshness(ce.tenant_id, ce.control_id, ce.freshness_status, ce.last_observed_at)::text AS freshness_status,
+        control_current_freshness(ce.freshness_status, ce.freshness_class, ce.last_observed_at)::text AS freshness_status,
         ce.last_observed_at,
         ce.evaluated_at
         FROM control_evaluations ce

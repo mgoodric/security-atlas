@@ -781,7 +781,8 @@ func EarliestInconclusive(rows []dbx.ListInconclusiveStreaksRow) map[uuid.UUID]t
 // ControlItems maps the controls list's rows to failing, evaluation_failed,
 // inconclusive and ownership_gap items. A control whose latest evaluation
 // failed or timed out is listed at once, from the first failure (#3263), and
-// not also as inconclusive. created holds the unowned controls' creation times; inconclusive
+// not also for a long inconclusive state. An owned control that never had
+// evidence keeps its own item: that is separate work. created holds the unowned controls' creation times; inconclusive
 // holds when each inconclusive control's run began, and one that began at
 // least InconclusiveDays before now is listed. pending holds the owned
 // controls that never had evidence: each is listed at once, as its owner's

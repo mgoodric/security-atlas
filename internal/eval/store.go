@@ -5,12 +5,13 @@
 // internal/tenancy, and runs queries inside that transaction so RLS policies
 // see the tenant id.
 //
-// CONSTITUTIONAL INVARIANT #2 — structural enforcement. This Store has
-// exactly ONE write method: appendEvaluation, whose sole INSERT target is
-// `control_evaluations`. There is NO method that issues INSERT / UPDATE /
-// DELETE against `evidence_records` or any other ingestion-side table. The
-// read methods (loadEvidence, loadControl, ...) are pure SELECTs. The engine
-// physically cannot mutate the evidence ledger because this package never
+// CONSTITUTIONAL INVARIANT #2 — structural enforcement. This package writes
+// two tables, both its own: `control_evaluations` (appendEvaluation) and
+// `control_evaluation_failures` (#3263, recordFailure and the clear on
+// success). There is NO method that issues INSERT / UPDATE / DELETE against
+// `evidence_records` or any other ingestion-side table. The read methods
+// (loadEvidence, loadControl, ...) are pure SELECTs. The engine physically
+// cannot mutate the evidence ledger because this package never
 // generated the code to do so — and slice 013 additionally blocks it at the
 // RLS layer (evidence_records has no UPDATE/DELETE policy under FORCE).
 package eval
@@ -187,7 +188,7 @@ func toActiveExceptions(rows []dbx.Exception) []activeException {
 }
 
 // appendEvaluation writes ONE row to control_evaluations. This is the
-// engine's ONLY write. There is no sibling method that touches
+// engine's only write of results. No sibling method touches
 // evidence_records — invariant #2 is enforced by the absence of that code.
 //
 // instant is the horizon the row was judged at. When it is earlier than

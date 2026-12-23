@@ -146,9 +146,9 @@ func TestEvaluationFailure_WhatIsNotRecorded(t *testing.T) {
 	}
 }
 
-// A stored 'fresh' must not outlive the evidence while evaluation keeps
-// failing: the state read and the controls list, its filter included, say
-// stale.
+// A stored 'fresh' must not outlive the evidence when no evaluation has
+// succeeded since: the state read and the controls list, its filter included,
+// say stale, with or without a recorded failure.
 func TestEvaluationFailure_ExpiredEvidenceIsNotFresh(t *testing.T) {
 	admin := dbtest.NewMigratePool(t)
 	app := dbtest.NewAppPool(t)
@@ -156,13 +156,14 @@ func TestEvaluationFailure_ExpiredEvidenceIsNotFresh(t *testing.T) {
 	ctx := ctxFor(t, tenant)
 	eng := newEngine(app)
 	ctrl := seedControl(t, admin, tenant, "automated", "monthly", queryJSON("rego", failurePassRego))
-	seedEvidence(t, admin, tenant, ctrl, "pass", time.Now().UTC().Add(-48*time.Hour))
+	seedEvidence(t, admin, tenant, ctrl, "pass", time.Now().UTC().Add(-time.Hour))
 	if _, err := eng.EvaluateControl(ctx, ctrl, eval.TriggerManual, eval.FarFuture); err != nil {
 		t.Fatalf("evaluate: %v", err)
 	}
-	// The window closes after that evaluation: two-day-old evidence, one-day window.
+	// Time passes with no further evaluation: what that run saw is now older
+	// than the 90-day window.
 	if _, err := admin.Exec(context.Background(),
-		`UPDATE controls SET freshness_class = 'realtime' WHERE id = $1`, ctrl); err != nil {
+		`UPDATE control_evaluations SET last_observed_at = now() - interval '91 days' WHERE control_id = $1`, ctrl); err != nil {
 		t.Fatal(err)
 	}
 	list := func(freshness string) int64 {
@@ -173,8 +174,7 @@ func TestEvaluationFailure_ExpiredEvidenceIsNotFresh(t *testing.T) {
 		}
 		return total
 	}
-	// Without a failure the stored value stands until the next run.
-	if got := stateOf(ctx, t, eng, ctrl)[0].FreshnessStatus; got != eval.FreshnessFresh || list("stale") != 0 {
+	if got := stateOf(ctx, t, eng, ctrl)[0].FreshnessStatus; got != eval.FreshnessStale || list("stale") != 1 {
 		t.Fatalf("before any failure: freshness %q, %d stale", got, list("stale"))
 	}
 
@@ -195,5 +195,43 @@ func TestEvaluationFailure_ExpiredEvidenceIsNotFresh(t *testing.T) {
 	}
 	if list("fresh") != 0 {
 		t.Errorf("the control is still listed as fresh")
+	}
+}
+
+// The third language: a JSON-path query that cannot run is recorded the same
+// way. Its time limit is unit-tested (TestEvalJSONPathQuery_SpentDeadlineIsATimeout).
+func TestEvaluationFailure_JSONPath(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, admin)
+	ctx := ctxFor(t, tenant)
+	eng := newEngine(app)
+	ctrl := seedControl(t, admin, tenant, "automated", "monthly", queryJSON("jsonpath", "$.ok"))
+	seedEvidenceWithPayload(t, admin, tenant, ctrl, "pass", time.Now().UTC().Add(-time.Hour), `{"ok":true}`)
+	evaluate := func() error {
+		_, err := eng.EvaluateControl(ctx, ctrl, eval.TriggerManual, eval.FarFuture)
+		return err
+	}
+	if err := evaluate(); err != nil {
+		t.Fatalf("first evaluation: %v", err)
+	}
+
+	setQueries(t, admin, ctrl, queryJSON("jsonpath", "$.["))
+	if err := evaluate(); !errors.Is(err, eval.ErrJSONPathQuery) {
+		t.Fatalf("err = %v; want a jsonpath failure", err)
+	}
+	if f := failureOf(ctx, t, eng, ctrl); f == nil || f.Reason != eval.FailureUnevaluable {
+		t.Fatalf("recorded failure = %+v", f)
+	}
+	if states := stateOf(ctx, t, eng, ctrl); len(states) != 1 || states[0].Result != eval.ResultPass {
+		t.Fatalf("states = %+v; want the last good pass", states)
+	}
+
+	setQueries(t, admin, ctrl, queryJSON("jsonpath", "$.ok"))
+	if err := evaluate(); err != nil {
+		t.Fatalf("recovery: %v", err)
+	}
+	if f := failureOf(ctx, t, eng, ctrl); f != nil {
+		t.Fatalf("failure survived a success: %+v", f)
 	}
 }

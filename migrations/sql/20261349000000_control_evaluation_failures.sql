@@ -36,30 +36,26 @@ CREATE POLICY tenant_delete ON control_evaluation_failures
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON control_evaluation_failures TO atlas_app;
 
--- A stored freshness_status is as old as the evaluation that wrote it. While
--- evaluation keeps failing nothing rewrites it, so the current-state reads
--- take it through this function: 'fresh' becomes 'stale' once the newest
--- evidence is past the control's window. The CASE mirrors
--- freshnessMaxAgeTable (calendar_freshness_sync_test.go pins it).
+-- A stored freshness_status is as old as the evaluation that wrote it. When
+-- no evaluation has succeeded since, nothing rewrites it, so the current-state
+-- reads take it through this function: 'fresh' becomes 'stale' once the newest
+-- evidence that evaluation saw is past its window. No table access, so the
+-- planner inlines it. The CASE mirrors freshnessMaxAgeTable
+-- (calendar_freshness_sync_test.go pins it).
 CREATE OR REPLACE FUNCTION control_current_freshness(
-    p_tenant UUID, p_control UUID, p_status TEXT, p_last_observed TIMESTAMPTZ
+    p_status TEXT, p_class TEXT, p_last_observed TIMESTAMPTZ
 ) RETURNS TEXT
 LANGUAGE sql STABLE AS $$
     SELECT CASE
-        WHEN p_status = 'fresh' AND EXISTS (
-            SELECT 1
-            FROM control_evaluation_failures f
-            JOIN controls c ON c.tenant_id = f.tenant_id AND c.id = f.control_id
-            WHERE f.tenant_id = p_tenant AND f.control_id = p_control
-              AND p_last_observed < now() - CASE c.freshness_class
-                    WHEN 'realtime'  THEN INTERVAL '1 day'
-                    WHEN 'daily'     THEN INTERVAL '7 days'
-                    WHEN 'weekly'    THEN INTERVAL '30 days'
-                    WHEN 'monthly'   THEN INTERVAL '90 days'
-                    WHEN 'quarterly' THEN INTERVAL '120 days'
-                    WHEN 'annual'    THEN INTERVAL '400 days'
-                    ELSE INTERVAL '90 days'
-                  END)
+        WHEN p_status = 'fresh' AND p_last_observed < now() - CASE p_class
+                WHEN 'realtime'  THEN INTERVAL '1 day'
+                WHEN 'daily'     THEN INTERVAL '7 days'
+                WHEN 'weekly'    THEN INTERVAL '30 days'
+                WHEN 'monthly'   THEN INTERVAL '90 days'
+                WHEN 'quarterly' THEN INTERVAL '120 days'
+                WHEN 'annual'    THEN INTERVAL '400 days'
+                ELSE INTERVAL '90 days'
+             END
         THEN 'stale'
         ELSE p_status
     END

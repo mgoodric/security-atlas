@@ -24,12 +24,13 @@ rest" is a second change; the ticket stays open for it.
   payload values.
 - **D3. Not recorded:** an unknown control, a caller that cancelled, and a
   replay of a past instant.
-- **D4. Freshness is corrected at read time only while the control is failing.**
-  A healthy control is re-evaluated by the hourly sweep and its stored value is
-  left alone. The current-state reads (controls list and count, anchor rollups,
-  `/state`) apply it. Point-in-time reads (history, board packs, OSCAL export,
-  `?as-of=`) do not.
+- **D4. Freshness is corrected at read time on every live read**, not only
+  while a failure is recorded: a stopped scheduler or a failure that could not
+  be written leaves the same stale `fresh`. The current-state reads (controls
+  list and count, anchor rollups, `/state`) apply it. Point-in-time reads
+  (history, board packs, OSCAL export, `?as-of=`) do not.
 - **D5. A failing control is listed at once** in needs-attention, as its own
-  band after `failing`, and is not also listed as inconclusive.
+  band after `failing`, and not also for a long inconclusive state. An owned
+  control that never had evidence keeps that item too.
 - **D6. No notification is sent.** The ticket asks for the mark and the
   needs-attention item.

@@ -97,7 +97,7 @@ type InsertControlEvaluationParams struct {
 // guarantee (canvas invariant #6). Every timestamp cutoff is computed in Go
 // and passed as an explicit parameter — never a single-placeholder
 // expression that would trip pgx type inference (SQLSTATE 42P08).
-// Append one evaluation row. The ONLY write this slice performs. Note the
+// Append one evaluation row. The only write of results. Note the
 // absence of any INSERT into evidence_records — the engine has no
 // evidence-write surface (constitutional invariant #2).
 func (q *Queries) InsertControlEvaluation(ctx context.Context, arg InsertControlEvaluationParams) (ControlEvaluation, error) {

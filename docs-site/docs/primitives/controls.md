@@ -70,8 +70,9 @@ failed, when, and a plain reason (timed out, cannot be evaluated as stored, a
 query returned an error, or could not be completed). It shows on the control's
 page and in the controls list, comes back as `evaluation_failure` on
 `GET /v1/controls/{id}/state`, and is listed under **Evaluation failed** in
-needs-attention. While it is failing, freshness turns `stale` once the newest
-evidence is past the control's window. The next successful evaluation clears
+needs-attention. Freshness also turns `stale` once the evidence behind the
+shown state is past the control's window, however long it has been since an
+evaluation succeeded. The next successful evaluation clears
 the mark. **Evaluate now** answers a timeout with `evaluation timed out`
 (504). No email or chat notification is sent.
 

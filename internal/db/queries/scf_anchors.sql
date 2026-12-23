@@ -214,7 +214,7 @@ WITH latest_eval AS (
         ce.control_id,
         ce.scope_cell_id,
         ce.result,
-        control_current_freshness(ce.tenant_id, ce.control_id, ce.freshness_status, ce.last_observed_at)::text AS freshness_status,
+        control_current_freshness(ce.freshness_status, ce.freshness_class, ce.last_observed_at)::text AS freshness_status,
         ce.last_observed_at,
         ce.evaluated_at
     FROM control_evaluations ce
@@ -372,7 +372,7 @@ WITH latest_eval AS (
         ce.control_id,
         ce.scope_cell_id,
         ce.result,
-        control_current_freshness(ce.tenant_id, ce.control_id, ce.freshness_status, ce.last_observed_at)::text AS freshness_status,
+        control_current_freshness(ce.freshness_status, ce.freshness_class, ce.last_observed_at)::text AS freshness_status,
         ce.last_observed_at,
         ce.evaluated_at
     FROM control_evaluations ce

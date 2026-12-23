@@ -17,7 +17,7 @@ import (
 )
 
 var (
-	calendarCaseStart = regexp.MustCompile(`(?i)CASE\s+c\.freshness_class\b`)
+	calendarCaseStart = regexp.MustCompile(`(?i)CASE\s+(c\.freshness_class|p_class)\b`)
 	calendarCaseEnd   = regexp.MustCompile(`(?i)\bEND\b`)
 	calendarWhen      = regexp.MustCompile(`(?i)\bWHEN\b`)
 	calendarWhenArm   = regexp.MustCompile(`(?i)\bWHEN\s+'([a-z_]+)'\s+THEN\s+INTERVAL\s+'(\d+)\s+days?'`)
@@ -76,7 +76,7 @@ func days(s string) time.Duration {
 func checkFreshnessCases(blocks []freshnessCase) []string {
 	var problems []string
 	if len(blocks) == 0 {
-		return []string{"no `CASE c.freshness_class` blocks found"}
+		return []string{"no `CASE <freshness class>` blocks found"}
 	}
 	for i, b := range blocks {
 		for _, class := range FreshnessClasses() {

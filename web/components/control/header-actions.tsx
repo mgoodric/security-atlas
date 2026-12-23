@@ -480,8 +480,10 @@ export function ControlStateStrip({
           >
             The latest evaluation failed{" "}
             <Timestamp value={state.evaluation_failure.failed_at} />.{" "}
-            {state.evaluation_failure.message} The state shown is the last one
-            that could be evaluated.
+            {state.evaluation_failure.message}
+            {state.states.length > 0
+              ? " The state shown is the last one that could be evaluated."
+              : null}
           </p>
         ) : null}
         {attestation.timedOut && (

@@ -7,8 +7,8 @@
 // recompute-from-ledger path.
 //
 // The engine is a READ-ONLY consumer of the evidence ledger. It reads
-// evidence_records and controls; it writes ONLY control_evaluations
-// (constitutional invariant #2). It holds no hidden state — every output is
+// evidence_records and controls; it writes ONLY control_evaluations and
+// control_evaluation_failures, never the ledger (constitutional invariant #2). It holds no hidden state — every output is
 // a deterministic function of the immutable ledger slice, so deleting
 // control_evaluations and re-running reproduces identical state (AC-7).
 package eval
