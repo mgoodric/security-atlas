@@ -5,7 +5,6 @@ package admin
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"time"
 
@@ -116,7 +115,8 @@ func (s *Service) Issue(ctx context.Context, req *adminv1.IssueRequest) (*adminv
 }
 
 // Rotate issues a successor token and starts the predecessor's grace window.
-// Some keys with an api_keys row are refused; see mayRotate.
+// Some keys with an api_keys row are refused; see mayRotate and
+// apikeystore.ErrCalendarTokenNotRotatable.
 func (s *Service) Rotate(ctx context.Context, req *adminv1.RotateRequest) (*adminv1.RotateResponse, error) {
 	caller, err := requireKeyID(ctx, req.GetId())
 	if err != nil {
@@ -144,6 +144,9 @@ func (s *Service) Rotate(ctx context.Context, req *adminv1.RotateRequest) (*admi
 		}
 		if unknownKey(err) {
 			return nil, status.Errorf(codes.NotFound, "unknown key id %q", req.GetId())
+		}
+		if errors.Is(err, credstore.ErrCalendarTokenNotRotatable) {
+			return nil, status.Error(codes.FailedPrecondition, credstore.CalendarTokenNotRotatableMsg)
 		}
 		if errors.Is(err, credstore.ErrPersonalKeyNotRotatable) {
 			return nil, status.Error(codes.FailedPrecondition, "a personal API key cannot be rotated; revoke it and create another")
@@ -245,9 +248,7 @@ func (s *Service) requireOwnKey(caller credstore.Credential, id string) error {
 
 // mayRotate refuses a rotation whose successor the caller must not get. A
 // rotate returns the new plaintext, so another user's key is refused: holding
-// it would be acting as that user. A calendar feed token is refused because
-// the feed reads only the credstore's memory, which a successor written to
-// api_keys does not reach. Both can still be revoked.
+// it would be acting as that user. Revoking it stays open.
 func mayRotate(caller credstore.Credential) func(credstore.Credential) error {
 	return func(key credstore.Credential) error {
 		if credstore.OwnedByUser(key) {
@@ -255,9 +256,6 @@ func mayRotate(caller credstore.Credential) func(credstore.Credential) error {
 			if self, isUser := credstore.CallerUserID(caller); !isUser || self != owner {
 				return status.Error(codes.PermissionDenied, "this key belongs to another user and cannot be rotated; revoke it instead")
 			}
-		}
-		if slices.Contains(key.Kinds, credstore.KindCalendarRead) {
-			return status.Error(codes.FailedPrecondition, "a calendar feed token cannot be rotated; revoke it and subscribe to the calendar again")
 		}
 		return nil
 	}
