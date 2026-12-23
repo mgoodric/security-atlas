@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
@@ -37,10 +38,13 @@ type BackupObject struct {
 type Target interface {
 	// Kind reports "local" or "s3" for the status row (D8).
 	Kind() string
-	// Put writes an artifact (and its .sha256 sidecar) under name.
-	Put(ctx context.Context, name string, body []byte) error
-	// Get reads an artifact's bytes back.
-	Get(ctx context.Context, name string) ([]byte, error)
+	// Put streams an artifact (and its .sha256 sidecar) to name. write
+	// produces the bytes; Put returns their count and sha256. The artifact
+	// appears under name only after write returns nil and the bytes are
+	// stored; on any error nothing is published.
+	Put(ctx context.Context, name string, write func(io.Writer) error) (size int64, hash string, err error)
+	// Get opens an artifact for reading. The caller closes it.
+	Get(ctx context.Context, name string) (io.ReadCloser, error)
 	// List enumerates backup artifacts (excludes .sha256 sidecars).
 	List(ctx context.Context) ([]BackupObject, error)
 	// Delete removes an artifact and its sidecar.
@@ -81,35 +85,87 @@ func NewLocalTarget(dir string) (*LocalTarget, error) {
 // Kind implements Target.
 func (t *LocalTarget) Kind() string { return "local" }
 
-// Put writes the artifact and a sidecar holding its sha256.
-func (t *LocalTarget) Put(_ context.Context, name string, body []byte) error {
+// Put streams the artifact to a temporary file, re-reads it to check the
+// sha256, writes the sidecar, then renames the file into place. A failure at
+// any step removes the temporary file, so a half-written dump never appears
+// under an artifact name.
+func (t *LocalTarget) Put(_ context.Context, name string, write func(io.Writer) error) (int64, string, error) {
 	if err := validateName(name); err != nil {
-		return err
+		return 0, "", err
 	}
+	t.removeStalePartials()
+
+	tmp, err := os.CreateTemp(t.dir, "."+name+".*"+partialSuffix)
+	if err != nil {
+		return 0, "", fmt.Errorf("backup: create temp for %s: %w", name, err)
+	}
+	// After a successful rename there is nothing left to remove.
+	defer func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
+	}()
+
+	h := newHashCounter()
+	if err := write(io.MultiWriter(tmp, h)); err != nil {
+		return 0, "", fmt.Errorf("backup: write %s: %w", name, err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return 0, "", fmt.Errorf("backup: sync %s: %w", name, err)
+	}
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		return 0, "", fmt.Errorf("backup: rewind %s: %w", name, err)
+	}
+	stored := newHashCounter()
+	if _, err := io.Copy(stored, tmp); err != nil {
+		return 0, "", fmt.Errorf("backup: re-read %s: %w", name, err)
+	}
+	hash := h.sum()
+	if got := stored.sum(); got != hash {
+		return 0, "", fmt.Errorf("backup: %s on disk does not match what was written: wrote=%s read=%s", name, hash, got)
+	}
+	if err := tmp.Close(); err != nil {
+		return 0, "", fmt.Errorf("backup: close %s: %w", name, err)
+	}
+
 	path := filepath.Join(t.dir, name)
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		return fmt.Errorf("backup: write %s: %w", name, err)
+	if err := os.WriteFile(path+sha256Suffix, []byte(hash+"\n"), 0o600); err != nil {
+		return 0, "", fmt.Errorf("backup: write sidecar %s: %w", name, err)
 	}
-	sidecar := []byte(HashBytes(body) + "\n")
-	if err := os.WriteFile(path+sha256Suffix, sidecar, 0o600); err != nil {
-		return fmt.Errorf("backup: write sidecar %s: %w", name, err)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		_ = os.Remove(path + sha256Suffix)
+		return 0, "", fmt.Errorf("backup: rename %s: %w", name, err)
 	}
-	return nil
+	return h.n, hash, nil
 }
 
-// Get reads the artifact bytes.
-func (t *LocalTarget) Get(_ context.Context, name string) ([]byte, error) {
+// removeStalePartials deletes temporary files left by a process that died
+// mid-dump. Rotation never sees them, so without this they would pile up. The
+// age check spares a file another writer is still filling.
+func (t *LocalTarget) removeStalePartials() {
+	matches, err := filepath.Glob(filepath.Join(t.dir, "."+namePrefix+"*"+partialSuffix))
+	if err != nil {
+		return
+	}
+	for _, m := range matches {
+		if info, err := os.Stat(m); err == nil && time.Since(info.ModTime()) > stalePartialAge {
+			_ = os.Remove(m)
+		}
+	}
+}
+
+// Get opens the artifact.
+func (t *LocalTarget) Get(_ context.Context, name string) (io.ReadCloser, error) {
 	if err := validateName(name); err != nil {
 		return nil, err
 	}
-	b, err := os.ReadFile(filepath.Join(t.dir, name))
+	f, err := os.Open(filepath.Join(t.dir, name))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("backup: read %s: %w", name, err)
 	}
-	return b, nil
+	return f, nil
 }
 
 // List enumerates backup artifacts (sidecars excluded).
@@ -120,7 +176,7 @@ func (t *LocalTarget) List(_ context.Context) ([]BackupObject, error) {
 	}
 	var out []BackupObject
 	for _, e := range entries {
-		if e.IsDir() || strings.HasSuffix(e.Name(), sha256Suffix) {
+		if e.IsDir() || strings.HasSuffix(e.Name(), sha256Suffix) || strings.HasSuffix(e.Name(), partialSuffix) {
 			continue
 		}
 		info, err := e.Info()
@@ -154,6 +210,10 @@ func (t *LocalTarget) Delete(_ context.Context, name string) error {
 type S3API interface {
 	PutObject(ctx context.Context, params *s3.PutObjectInput, optFns ...func(*s3.Options)) (*s3.PutObjectOutput, error)
 	GetObject(ctx context.Context, params *s3.GetObjectInput, optFns ...func(*s3.Options)) (*s3.GetObjectOutput, error)
+	CreateMultipartUpload(ctx context.Context, params *s3.CreateMultipartUploadInput, optFns ...func(*s3.Options)) (*s3.CreateMultipartUploadOutput, error)
+	UploadPart(ctx context.Context, params *s3.UploadPartInput, optFns ...func(*s3.Options)) (*s3.UploadPartOutput, error)
+	CompleteMultipartUpload(ctx context.Context, params *s3.CompleteMultipartUploadInput, optFns ...func(*s3.Options)) (*s3.CompleteMultipartUploadOutput, error)
+	AbortMultipartUpload(ctx context.Context, params *s3.AbortMultipartUploadInput, optFns ...func(*s3.Options)) (*s3.AbortMultipartUploadOutput, error)
 	ListObjectsV2(ctx context.Context, params *s3.ListObjectsV2Input, optFns ...func(*s3.Options)) (*s3.ListObjectsV2Output, error)
 	DeleteObject(ctx context.Context, params *s3.DeleteObjectInput, optFns ...func(*s3.Options)) (*s3.DeleteObjectOutput, error)
 }
@@ -188,21 +248,32 @@ func (t *S3Target) key(name string) string {
 	return t.prefix + "/" + name
 }
 
-// Put writes the artifact + sidecar object.
-func (t *S3Target) Put(ctx context.Context, name string, body []byte) error {
+// Put streams the artifact as a multipart upload, then writes the sidecar.
+// S3 makes the object visible only on CompleteMultipartUpload, which is sent
+// only after write returns nil; any failure aborts the upload.
+func (t *S3Target) Put(ctx context.Context, name string, write func(io.Writer) error) (int64, string, error) {
 	if err := validateName(name); err != nil {
-		return err
+		return 0, "", err
 	}
-	if _, err := t.client.PutObject(ctx, &s3.PutObjectInput{
-		Bucket:        aws.String(t.bucket),
-		Key:           aws.String(t.key(name)),
-		Body:          bytes.NewReader(body),
-		ContentLength: aws.Int64(int64(len(body))),
-		ContentType:   aws.String("application/sql"),
-	}); err != nil {
-		return fmt.Errorf("backup: s3 put %s: %w", name, err)
+	up := &s3Upload{ctx: ctx, client: t.client, bucket: t.bucket, key: t.key(name)}
+	committed := false
+	defer func() {
+		if !committed {
+			up.abort()
+		}
+	}()
+
+	h := newHashCounter()
+	if err := write(io.MultiWriter(up, h)); err != nil {
+		return 0, "", fmt.Errorf("backup: s3 put %s: %w", name, err)
 	}
-	sidecar := []byte(HashBytes(body) + "\n")
+	if err := up.complete(); err != nil {
+		return 0, "", fmt.Errorf("backup: s3 put %s: %w", name, err)
+	}
+	committed = true
+
+	hash := h.sum()
+	sidecar := []byte(hash + "\n")
 	if _, err := t.client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket:        aws.String(t.bucket),
 		Key:           aws.String(t.key(name) + sha256Suffix),
@@ -210,13 +281,13 @@ func (t *S3Target) Put(ctx context.Context, name string, body []byte) error {
 		ContentLength: aws.Int64(int64(len(sidecar))),
 		ContentType:   aws.String("text/plain"),
 	}); err != nil {
-		return fmt.Errorf("backup: s3 put sidecar %s: %w", name, err)
+		return 0, "", fmt.Errorf("backup: s3 put sidecar %s: %w", name, err)
 	}
-	return nil
+	return h.n, hash, nil
 }
 
-// Get reads the artifact bytes.
-func (t *S3Target) Get(ctx context.Context, name string) ([]byte, error) {
+// Get opens the artifact.
+func (t *S3Target) Get(ctx context.Context, name string) (io.ReadCloser, error) {
 	if err := validateName(name); err != nil {
 		return nil, err
 	}
@@ -230,12 +301,7 @@ func (t *S3Target) Get(ctx context.Context, name string) ([]byte, error) {
 		}
 		return nil, fmt.Errorf("backup: s3 get %s: %w", name, err)
 	}
-	defer func() { _ = out.Body.Close() }()
-	b, err := io.ReadAll(out.Body)
-	if err != nil {
-		return nil, fmt.Errorf("backup: s3 read %s: %w", name, err)
-	}
-	return b, nil
+	return out.Body, nil
 }
 
 // List enumerates backup artifacts under the prefix (sidecars excluded).
@@ -301,6 +367,28 @@ func (t *S3Target) Delete(ctx context.Context, name string) error {
 }
 
 // ----- shared helpers -----
+
+// partialSuffix marks a LocalTarget artifact that is still being written.
+const partialSuffix = ".partial"
+
+// stalePartialAge is how long a partial file must sit untouched before it is
+// treated as abandoned.
+const stalePartialAge = time.Hour
+
+// hashCounter is an io.Writer that keeps the sha256 and length of a stream.
+type hashCounter struct {
+	h hash.Hash
+	n int64
+}
+
+func newHashCounter() *hashCounter { return &hashCounter{h: sha256.New()} }
+
+func (c *hashCounter) Write(p []byte) (int, error) {
+	c.n += int64(len(p))
+	return c.h.Write(p)
+}
+
+func (c *hashCounter) sum() string { return hex.EncodeToString(c.h.Sum(nil)) }
 
 // validateName rejects names that could traverse out of the target (path
 // traversal guard — the writer always supplies a generated name, but the

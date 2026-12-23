@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"time"
 
@@ -77,17 +78,17 @@ func (b *Backuper) BackupOnce(ctx context.Context) (RunResult, error) {
 		return res, fmt.Errorf("backup: %s: %w", reason, cause)
 	}
 
-	dump, err := Dump(ctx, b.pool)
-	if err != nil {
-		return fail("dump", err)
-	}
 	name := ArtifactName(b.now())
-	hash := HashBytes(dump)
-	res.Name, res.Size, res.Hash = name, int64(len(dump)), hash
-
-	if err := b.target.Put(ctx, name, dump); err != nil {
-		return fail("write artifact", err)
+	res.Name = name
+	// The dump streams straight into the target; a dump error reaches Put,
+	// which then publishes nothing.
+	size, hash, err := b.target.Put(ctx, name, func(w io.Writer) error {
+		return Dump(ctx, b.pool, w)
+	})
+	if err != nil {
+		return fail("dump and write artifact", err)
 	}
+	res.Size, res.Hash = size, hash
 
 	// Rotation (P0-510-3). A rotation error does NOT fail the backup — the
 	// artifact is already durably written; we log + continue so a transient

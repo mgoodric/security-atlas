@@ -20,6 +20,7 @@ package backup_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -116,7 +117,8 @@ func TestBackupRestoreVerifyCycle_Local(t *testing.T) {
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO evidence_kind_schemas
 		  (id, kind, semver, major, minor, patch, schema_json, owner, default_scf_anchors, created_by)
-		VALUES (gen_random_uuid(), $1, '1.0.0', 1, 0, 0, '{"type":"object"}'::jsonb, 'tester',
+		VALUES (gen_random_uuid(), $1, '1.0.0', 1, 0, 0, '{"type":"object","d":"a;\\\"b"}'::jsonb,
+		        E'it''s; -- not\na comment \\ E\'x',
 		        ARRAY['SCF:IAC-01','SCF:IAC-02']::text[], 'backup-test')`, seedKind); err != nil {
 		t.Fatalf("seed array+jsonb row: %v", err)
 	}
@@ -246,7 +248,10 @@ func TestRotationBoundsGrowth(t *testing.T) {
 	base := time.Date(2026, 6, 7, 2, 0, 0, 0, time.UTC)
 	for i := 0; i < 10; i++ {
 		name := backup.ArtifactName(base.AddDate(0, 0, -i))
-		if err := target.Put(ctx, name, []byte(fmt.Sprintf("dump %d", i))); err != nil {
+		if _, _, err := target.Put(ctx, name, func(w io.Writer) error {
+			_, werr := fmt.Fprintf(w, "dump %d", i)
+			return werr
+		}); err != nil {
 			t.Fatalf("seed put: %v", err)
 		}
 	}
