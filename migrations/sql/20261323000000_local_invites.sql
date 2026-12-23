@@ -1,7 +1,7 @@
 -- security-atlas -- #3225: invite a person with a link and a local password.
 --
---   1. local_invites                  one row per invite. Only the sha256 of
---      the link's 256-bit secret is stored; the secret itself is returned once,
+--   1. local_invites                  one row per invite. Only the keyed HMAC of
+--      the link's 256-bit secret is stored (bearer.Hasher); the secret is returned once,
 --      by create and reissue. Reissue replaces the hash on the same row, so the
 --      old link stops working.
 --   2. tenants.local_invites_enabled  an organisation that requires SSO turns
