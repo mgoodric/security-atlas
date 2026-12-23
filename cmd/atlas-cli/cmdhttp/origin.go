@@ -20,8 +20,19 @@ var ErrOtherOrigin = errors.New("refusing to send the saved sign-in to another o
 var pinnedOrigin atomic.Pointer[string]
 
 // PinOrigin makes Guard refuse every request, redirects included, whose
-// origin is not origin (as Origin returns it). "" removes the pin.
-func PinOrigin(origin string) { pinnedOrigin.Store(&origin) }
+// origin is not origin (as Origin returns it). "" removes the pin. Either way
+// it drops a callback still waiting in OnFirstSend.
+func PinOrigin(origin string) {
+	onFirstSend.Store(nil)
+	pinnedOrigin.Store(&origin)
+}
+
+var onFirstSend atomic.Pointer[func()]
+
+// OnFirstSend makes Guard call f, once, when the next request it lets through
+// has a connection to be written to. A request that is refused, or cannot
+// connect, does not call it.
+func OnFirstSend(f func()) { onFirstSend.Store(&f) }
 
 // Origin is raw's scheme, host and port, with the default port filled in. ok
 // is false unless raw is an http or https URL with a host.

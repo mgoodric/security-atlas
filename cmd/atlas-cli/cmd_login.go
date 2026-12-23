@@ -134,6 +134,11 @@ type tokenResponse struct {
 // integration tests exercise the full end-to-end path).
 func runDeviceCodeLogin(ctx context.Context, w io.Writer, issuerURL, clientID string) error {
 	issuerURL = strings.TrimRight(issuerURL, "/")
+	// The value is not echoed: it can hold a password, and the URL parse
+	// errors further down quote it whole.
+	if _, ok := cmdhttp.Origin(issuerURL); !ok {
+		return errors.New("--issuer must be an http:// or https:// URL with a host")
+	}
 	// #2257: cmdhttp refuses a non-loopback http:// issuer, so neither the
 	// device code nor the token it redeems for crosses the wire in clear.
 	httpClient := cmdhttp.Client(30 * time.Second)

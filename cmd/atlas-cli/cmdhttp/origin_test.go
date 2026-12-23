@@ -49,6 +49,9 @@ func TestOrigin(t *testing.T) {
 		{"https://Atlas.example.test", "https://atlas.example.test:443/v1"},
 		{"HTTP://localhost/", "http://localhost:80"},
 		{"http://[::1]:8080", "http://[::1]:8080/x"},
+		{"https://user:pw@atlas.example.test", "https://atlas.example.test"},
+		// Userinfo that looks like a host does not change the host.
+		{"https://atlas.example.test@other.example.test", "https://other.example.test"},
 	}
 	for _, p := range same {
 		a, aok := Origin(p[0])
@@ -57,9 +60,22 @@ func TestOrigin(t *testing.T) {
 			t.Errorf("Origin(%q) = %q, Origin(%q) = %q; want equal", p[0], a, p[1], b)
 		}
 	}
+	// A trailing dot is another origin, so the pin refuses it.
+	if a, b := mustOrigin(t, "https://atlas.example.test."), mustOrigin(t, "https://atlas.example.test"); a == b {
+		t.Errorf("trailing dot: both are %q, want different origins", a)
+	}
 	for _, raw := range []string{"", "localhost:8080", "ftp://atlas.example.test", "https://", "http://[::1"} {
 		if got, ok := Origin(raw); ok {
 			t.Errorf("Origin(%q) = %q, want refusal", raw, got)
 		}
 	}
+}
+
+func mustOrigin(t *testing.T, raw string) string {
+	t.Helper()
+	origin, ok := Origin(raw)
+	if !ok {
+		t.Fatalf("Origin(%q) refused", raw)
+	}
+	return origin
 }
