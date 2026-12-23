@@ -12,10 +12,13 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/mgoodric/security-atlas/internal/api/schemaregistry"
 )
 
 // approve confirms with the version of the review shown.
@@ -91,6 +94,131 @@ func pick(r *rand.Rand, v ...string) string { return v[r.IntN(len(v))] }
 
 func words3229(v string) string { return strings.ReplaceAll(v, "_", " ") }
 
+// labels is what the page calls each risk column.
+var labels = map[string]string{
+	"title": "Title", "description": "Description", "category_id": "Category",
+	"methodology": "Methodology", "inherent_score": "Inherent score", "residual_score": "Residual score",
+	"treatment": "Treatment", "acceptance_status": "Acceptance",
+	"acceptance_justification": "Acceptance justification", "acceptance_proposed_by": "Acceptance proposed by",
+	"acceptance_proposed_until": "Acceptance proposed until", "acceptance_proposed_at": "Acceptance proposed at",
+	"accepted_until": "Accepted until", "accepter": "Accepted by", "acceptance_approved_at": "Acceptance approved at",
+	"owner_user_id": "Owner (user)", "treatment_owner": "Owner note (free text, not linked to a user)",
+	"level": "Level", "status": "Status", "review_due_at": "Review due",
+}
+
+// words is how the page writes the stored value v of a risk column; people
+// is the tenant's users by id. The admin who confirms is not among them.
+func words(column, v string, people map[string]string) string {
+	switch {
+	case v == "" && column == "inherent_score":
+		return "unscored"
+	case v == "":
+		return "none"
+	}
+	switch column {
+	case "category_id":
+		return `"Operational" (operational)`
+	case "owner_user_id", "acceptance_proposed_by":
+		if name, ok := people[v]; ok {
+			return name + " (" + v[:8] + ")"
+		}
+	case "methodology", "treatment", "acceptance_status", "level", "status":
+		return words3229(v)
+	}
+	return v
+}
+
+// same compares a shown value with the stored one; a score as parsed JSON.
+func same(column, shown, stored string) bool {
+	if !strings.HasSuffix(column, "_score") || !strings.HasPrefix(stored, "{") {
+		return shown == stored
+	}
+	var a, b any
+	return json.Unmarshal([]byte(shown), &a) == nil && json.Unmarshal([]byte(stored), &b) == nil &&
+		reflect.DeepEqual(a, b)
+}
+
+var fresh = map[string]bool{"review_due_at": true, "acceptance_proposed_at": true, "acceptance_approved_at": true}
+
+// checkRisk holds the page to the stored rows both ways: each column that
+// changed is shown with its value before and after, and each line that shows
+// a difference is a column that changed. before is nil for a new risk.
+func checkRisk(t *testing.T, name string, got review3229, before, after map[string]string, people map[string]string) {
+	t.Helper()
+	byLabel := map[string]string{}
+	for column, label := range labels {
+		byLabel[label] = column
+	}
+	lines := map[string]bool{}
+	for _, c := range got.Review.Changes {
+		column, ok := byLabel[c.Field]
+		if !ok {
+			if c.Field != "Risk" {
+				t.Errorf("%s: a line for no stored column: %q", name, c.Field)
+			}
+			continue
+		}
+		lines[column] = true
+		expect := func(shown string, row map[string]string, side string) {
+			want := words(column, row[column], people)
+			if side == "proposed" && fresh[column] && before[column] != after[column] && after[column] != "" {
+				want = "set at approval"
+			}
+			// The person approving is named by the platform; only the form
+			// of a name is known here.
+			if column == "acceptance_proposed_by" && row[column] != "" && people[row[column]] == "" {
+				if !strings.Contains(shown, row[column][:8]) && shown != row[column] {
+					t.Errorf("%s: %s %s %q, stored %q", name, c.Field, side, shown, row[column])
+				}
+				return
+			}
+			if !same(column, shown, want) {
+				t.Errorf("%s: %s %s %q, stored %q", name, c.Field, side, shown, want)
+			}
+		}
+		expect(c.Proposed, after, "proposed")
+		if before == nil {
+			if c.Current != nil {
+				t.Errorf("%s: %s has a current value on a new risk", name, c.Field)
+			}
+		} else if c.Current == nil {
+			t.Errorf("%s: %s lacks its current value", name, c.Field)
+		} else {
+			expect(*c.Current, before, "current")
+		}
+	}
+	for column := range labels {
+		changed := before[column] != after[column]
+		if changed && !lines[column] {
+			t.Errorf("%s: %s changed %q -> %q and is not shown", name, column, before[column], after[column])
+		}
+	}
+	for column := range after {
+		if _, ok := labels[column]; !ok && column != "id" && column != "tenant_id" && column != "created_at" && column != "updated_at" {
+			t.Errorf("%s: stored column %s is unknown to this test", name, column)
+		}
+	}
+}
+
+// decide files, reviews and approves, and returns the page with the risk as
+// stored before and after.
+func (f filing) decide(admin, tool, input string, risk uuid.UUID) (review3229, map[string]string, map[string]string) {
+	f.t.Helper()
+	var before map[string]string
+	if risk != uuid.Nil {
+		before = f.row("risks", risk)
+	}
+	id := f.mustFile(tool, input)
+	got := f.review(admin, id)
+	if status, body := f.approve(admin, id, got); status != http.StatusOK {
+		f.t.Fatalf("%s: %d %s", input, status, body)
+	}
+	subject := f.subject(id)
+	after := f.row("risks", subject)
+	f.exec(`DELETE FROM mcp_write_proposals WHERE id = $1`, id)
+	return got, before, after
+}
+
 // Every column create_risk stores is on the page as it is stored.
 func TestEffect3229_PropertyCreateRisk(t *testing.T) {
 	f := newFiling(t)
@@ -99,7 +227,7 @@ func TestEffect3229_PropertyCreateRisk(t *testing.T) {
 	seed := rand.Uint64()
 	t.Logf("seed %d", seed)
 	r := rand.New(rand.NewPCG(seed, 1))
-	for i := range 8 {
+	for range 8 {
 		in := map[string]any{"title": fmt.Sprintf("risk %d", r.IntN(1000)), "category": "operational"}
 		if r.IntN(2) == 0 {
 			in["description"] = pick(r, "plain", "two\nlines", "<b>x</b>")
@@ -127,43 +255,57 @@ func TestEffect3229_PropertyCreateRisk(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		id := f.mustFile("create_risk", string(raw))
-		got := f.review(admin, id)
-		if status, body := f.approve(admin, id, got); status != http.StatusOK {
-			t.Fatalf("case %d %s: %d %s", i, raw, status, body)
-		}
-		page := got.shown()
-		for column, value := range f.row("risks", f.subject(id)) {
-			want := ""
-			switch column {
-			case "id", "tenant_id", "created_at", "updated_at":
-				continue
-			case "review_due_at", "acceptance_proposed_at":
-				want = "at approval"
-			case "category_id":
-				want = `"Operational" (operational)`
-			case "owner_user_id":
-				want = "Jane Owner (" + value[:8] + ")"
-			case "methodology", "treatment", "acceptance_status", "level", "status":
-				want = words3229(value)
-			case "inherent_score", "residual_score":
-				want = "likelihood"
-				if in["methodology"] == "fair" {
-					want = "{"
-				}
-			case "acceptance_proposed_by":
-				want = "("
-			default:
-				want = value
-			}
-			if !strings.Contains(page, want) {
-				t.Errorf("case %d %s: stored %s=%q is not on the page:\n%s", i, raw, column, value, page)
-			}
-		}
-		if in["inherent_score"] == nil && !strings.Contains(page, "unscored") {
-			t.Errorf("case %d: unscored risk not said:\n%s", i, page)
-		}
-		f.exec(`DELETE FROM mcp_write_proposals WHERE id = $1`, id)
+		got, _, after := f.decide(admin, "create_risk", string(raw), uuid.Nil)
+		checkRisk(t, string(raw), got, nil, after, map[string]string{owner.String(): "Jane Owner"})
+	}
+}
+
+// G: a scored FAIR risk, whose residual score the platform copies.
+func TestEffect3229_FairScoreAndItsCopyAreShown(t *testing.T) {
+	f := newFiling(t)
+	input := `{"title":"Fair","category":"operational","methodology":"fair","inherent_score":{"lef":2,"lm":100000}}`
+	got, _, after := f.decide(f.admin3229(), "create_risk", input, uuid.Nil)
+	if after["residual_score"] == "" || got.line("Residual score") == "" {
+		t.Fatalf("residual stored %q, shown %q", after["residual_score"], got.line("Residual score"))
+	}
+	checkRisk(t, input, got, nil, after, nil)
+}
+
+// A: a free-text owner on a risk with a linked owner does not replace them.
+func TestEffect3229_OwnerNoteLeavesTheLinkedOwner(t *testing.T) {
+	f := newFiling(t)
+	jane := f.person("Jane Owner")
+	f.exec(`UPDATE risks SET owner_user_id = $2 WHERE id = $1`, f.riskID, jane)
+	input := fmt.Sprintf(`{"risk_id":%q,"treatment":"avoid","treatment_owner":"Ops"}`, f.riskID)
+	got, before, after := f.decide(f.admin3229(), "update_risk_treatment", input, f.riskID)
+	name := "Jane Owner (" + jane.String()[:8] + ")"
+	if after["owner_user_id"] != jane.String() || got.line("Owner (user)") != name+"|"+name {
+		t.Errorf("owner %q, stored %s", got.line("Owner (user)"), after["owner_user_id"])
+	}
+	if got.line("Owner note (free text, not linked to a user)") != "none|Ops" {
+		t.Errorf("note %q", got.line("Owner note (free text, not linked to a user)"))
+	}
+	checkRisk(t, input, got, before, after, map[string]string{jane.String(): "Jane Owner"})
+}
+
+// D: a kind's redaction rules show as they are applied.
+func TestEffect3229_RedactedValuesAreShownRedacted(t *testing.T) {
+	f := newFiling(t)
+	if _, err := f.reg.Register(context.Background(), schemaregistry.RegisterRequest{
+		TenantID: f.tenant, Kind: "acme.secret.v1", Semver: "1.0.0", Owner: "acme",
+		IsAdmin: true, HasCredential: true,
+		SchemaJSON: []byte(`{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object",
+			"x-redaction-rules":["$.api_key"],"additionalProperties":true,"properties":{"api_key":{"type":"string"}}}`),
+	}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	admin := f.admin3229()
+	input := fmt.Sprintf(`{"control_id":%q,"kind":"acme.secret.v1","result":"pass","payload":{"api_key":"hunter2-secret","label":"x"}}`, f.controlID)
+	got := f.review(admin, f.mustFile("push_evidence", input))
+	page := got.shown()
+	if !strings.Contains(page, "<<REDACTED>>") || !strings.Contains(page, "redacted before they are stored") ||
+		strings.Contains(page, "hunter2-secret") {
+		t.Errorf("page:\n%s", page)
 	}
 }
 
@@ -176,7 +318,7 @@ func TestEffect3229_PropertyRiskTreatment(t *testing.T) {
 	seed := rand.Uint64()
 	t.Logf("seed %d", seed)
 	r := rand.New(rand.NewPCG(seed, 2))
-	for i := range 10 {
+	for range 10 {
 		risk := seedLinkRisk(t, f.admin, f.tenant, "team")
 		if r.IntN(2) == 0 {
 			f.exec(`UPDATE risks SET owner_user_id = $2 WHERE id = $1`, risk, jane)
@@ -196,41 +338,13 @@ func TestEffect3229_PropertyRiskTreatment(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		before := f.row("risks", risk)
-		id := f.mustFile("update_risk_treatment", string(raw))
-		got := f.review(admin, id)
-		if status, body := f.approve(admin, id, got); status != http.StatusOK {
-			t.Fatalf("case %d %s: %d %s", i, raw, status, body)
-		}
-		after := f.row("risks", risk)
-		fields := map[string]string{
-			"treatment": "Treatment", "owner_user_id": "Owner (user)",
-			"treatment_owner":           "Owner note (free text, not linked to a user)",
-			"acceptance_status":         "Acceptance",
-			"acceptance_justification":  "Acceptance justification",
-			"acceptance_proposed_by":    "Acceptance proposed by",
-			"acceptance_proposed_until": "Acceptance proposed until",
-			"acceptance_proposed_at":    "Acceptance proposed at",
-		}
-		for column := range after {
-			if after[column] == before[column] || column == "updated_at" {
-				continue
-			}
-			if got.line(fields[column]) == "" {
-				t.Errorf("case %d %s: %s changed %q -> %q and is not shown:\n%s", i, raw, column, before[column], after[column], got.shown())
-			}
-		}
-		// A: the linked owner is whatever is stored afterwards.
-		if v := after["owner_user_id"]; v != "" {
-			if !strings.HasSuffix(got.line("Owner (user)"), "("+v[:8]+")") {
-				t.Errorf("case %d %s: owner line %q, stored %s", i, raw, got.line("Owner (user)"), v)
-			}
-		}
+		got, before, after := f.decide(admin, "update_risk_treatment", string(raw), risk)
+		checkRisk(t, string(raw), got, before, after,
+			map[string]string{jane.String(): "Jane Owner", bob.String(): "Bob Next"})
 		// E: the target is told apart from another of its title.
 		if !strings.Contains(got.Review.Summary, risk.String()[:8]) {
 			t.Errorf("summary %q lacks the risk's id", got.Review.Summary)
 		}
-		f.exec(`DELETE FROM mcp_write_proposals WHERE id = $1`, id)
 	}
 }
 
@@ -340,10 +454,18 @@ func TestEffect3229_SupersededControlIsNamedAsStored(t *testing.T) {
 	}
 	insert(active, "New control", 2, nil)
 	insert(old, "Old control", 1, &active)
+	for id, result := range map[uuid.UUID]string{old: "pass", active: "inconclusive"} {
+		f.exec(`INSERT INTO control_evaluations (id, tenant_id, control_id, eval_run_id, evaluated_at, result, freshness_status, trigger)
+			VALUES ($1, $2, $3, $4, now() - interval '1 hour', $5, 'fresh', 'manual')`,
+			uuid.New(), f.tenant, id, uuid.New(), result)
+	}
 	got, row := f.evidence(f.admin3229(), "update_control_state", fmt.Sprintf(`{"control_id":%q,"state":"fail"}`, old))
 	if row["control_id"] != active.String() || !strings.Contains(got.line("Control"), "New control") ||
 		!strings.Contains(got.line("Requested control"), "Old control") {
 		t.Errorf("control %q, requested %q, stored %s", got.line("Control"), got.line("Requested control"), row["control_id"])
+	}
+	if got.line("State") != "inconclusive|fail" {
+		t.Errorf("state %q; want the current state of the control it is stored on", got.line("State"))
 	}
 }
 

@@ -235,15 +235,13 @@ func effect(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, p Proposal, appl
 	}
 	d.out.Summary = d.summary()
 	before := d.snapshot(t, "")
-	var controlBefore string
-	if p.ToolName == ToolUpdateControlState {
-		controlBefore = d.controlResults(t.Control)
-	}
 	if d.err != nil {
 		return outcome{}, d.err
 	}
 	subject, err := apply(ctx, tx, p)
 	if err != nil {
+		// A value the database refused is named, not quoted.
+		err = refusedValue(err)
 		if fault(err) {
 			return outcome{}, err
 		}
@@ -268,21 +266,19 @@ func effect(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, p Proposal, appl
 			d.add("Unlinked risk", nil, d.riskName(t.Child))
 		}
 	default:
-		d.evidenceRow(t, controlBefore, after.row)
+		d.evidenceRow(t, after.row)
 	}
 	review, verr := d.finish(before)
 	return outcome{review: review, subject: subject}, verr
 }
 
 // fault reports an error that says nothing about the proposal: the database
-// or a dependency failed, or the run timed out.
+// or a dependency failed, or the run timed out. err has been through
+// refusedValue.
 func fault(err error) bool {
 	var pgErr *pgconn.PgError
-	if errors.As(refusedValue(err), &pgErr) && !errors.Is(refusedValue(err), ErrInvalidInput) {
-		return true
-	}
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
-		errors.Is(err, ErrIngestUnavailable)
+	return errors.As(err, &pgErr) || errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrIngestUnavailable)
 }
 
 // summary is the operation and its target.
@@ -624,7 +620,7 @@ func (d *describer) riskRow(before, after map[string]json.RawMessage) {
 
 // evidenceRow shows the record as it will be stored. The control is the one
 // ingest links, which need not be the one the input names.
-func (d *describer) evidenceRow(t target, controlBefore string, row map[string]json.RawMessage) {
+func (d *describer) evidenceRow(t target, row map[string]json.RawMessage) {
 	kind, linked, asked := text(row["evidence_kind"]), text(row["control_id"]), text(row["control_ref"])
 	switch {
 	case linked != "":
@@ -640,7 +636,10 @@ func (d *describer) evidenceRow(t target, controlBefore string, row map[string]j
 	var payload map[string]json.RawMessage
 	_ = json.Unmarshal(row["payload"], &payload)
 	if d.p.ToolName == ToolUpdateControlState {
-		d.add("State", &controlBefore, words(text(row["result"])))
+		// The current state of the control the record is stored on; the run
+		// writes no evaluation.
+		current := d.controlResults(linked)
+		d.add("State", &current, words(text(row["result"])))
 		if rationale := text(payload["rationale"]); rationale != "" {
 			d.add("Rationale", nil, rationale)
 		}

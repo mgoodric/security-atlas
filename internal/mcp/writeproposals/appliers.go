@@ -383,7 +383,8 @@ type recordChecker interface {
 
 // evidenceCheck is the filing check of an evidence tool: the record its
 // applier would build, the control it names, and ingest's content checks.
-// Ingest commits on its own, so these tools cannot be dry-run.
+// A filing has no approver to run ingest as, so these tools are checked
+// rather than dry-run.
 func evidenceCheck(ing EvidenceProcessor, tool string, build func(Proposal) (*evidencev1.EvidenceRecord, error)) Check {
 	return func(ctx context.Context, tx pgx.Tx, p Proposal) error {
 		rec, err := build(p)

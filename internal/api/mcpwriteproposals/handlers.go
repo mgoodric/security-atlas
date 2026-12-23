@@ -238,8 +238,16 @@ func (h *Handler) GetProposal(w http.ResponseWriter, r *http.Request) {
 		} else {
 			// A refusal from the records reads as confirm's does; one about
 			// the input keeps the reason naming the field.
-			if _, code, ok := applyErrStatus(review.Refusal); ok && code != "invalid_input" && applyMessages[code] != "" {
-				review.Blocked = applyMessages[code]
+			// One confirm would answer with a server error is only logged.
+			if review.Refusal != nil {
+				_, code, ok := applyErrStatus(review.Refusal)
+				switch {
+				case !ok:
+					slog.WarnContext(ctx, "describe proposal: apply failed", "proposal_id", p.ID, "error", review.Refusal.Error())
+					review.Blocked = "This proposal cannot be applied right now."
+				case code != "invalid_input" && applyMessages[code] != "":
+					review.Blocked = applyMessages[code]
+				}
 			}
 			body["review"] = review
 		}
