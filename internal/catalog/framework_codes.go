@@ -37,8 +37,7 @@ import "sort"
 //	hipaa     → HIPAA
 //	gdpr      → GDPR
 //
-// These align with the AC-2 list in `docs/issues/226-*.md` and the
-// FRAMEWORK_OPTIONS pill values in `web/app/(authed)/controls/page.tsx`.
+// These align with the AC-2 list in `docs/issues/226-*.md`.
 func FrameworkDisplayCode(slug string) string {
 	if v, ok := frameworkDisplayCodes[slug]; ok {
 		return v

@@ -15,6 +15,7 @@ export type FrameworkSummary = {
   slug: string;
   issuer: string;
   organisation_owned?: boolean;
+  latest_version_id?: string;
   versions?: FrameworkVersionSummary[];
 };
 
