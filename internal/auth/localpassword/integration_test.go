@@ -943,9 +943,7 @@ func setStatus(t *testing.T, p person, status string) {
 	exec(t, `UPDATE users SET status = $2 WHERE id = $1`, p.id, status)
 }
 
-// A disabled account can be enabled again, so for the TARGET a grant on it
-// still counts. Otherwise a tenant admin disables the granted account, resets
-// another one, restores it, and signs in as super-admin.
+// For the TARGET, a disabled account that still holds a grant stays protected.
 func TestSuperAdminGrantOnADisabledSiblingRow(t *testing.T) {
 	setup := func(t *testing.T) (stack, person, person, string) {
 		s, a, b := newStack(t), seedTenant(t), seedTenant(t)
@@ -971,59 +969,112 @@ func TestSuperAdminGrantOnADisabledSiblingRow(t *testing.T) {
 		expect(t, "redeem", s.reset(link, newPass), http.StatusBadRequest)
 	})
 
-	// The whole path, through the routes an admin of B really has.
-	t.Run("disable, reset, restore", func(t *testing.T) {
+	// The route an admin of B really has ends the grant (#3288): p is then an
+	// ordinary account, and nothing here hands super_admin back.
+	t.Run("remove, reset, restore", func(t *testing.T) {
 		s, p, inB, bossTok := setup(t)
 		bAdmin := s.token(t, member(t, inB.tenant, authz.RoleAdmin))
-		expect(t, "disable in B", s.do(bAdmin, http.MethodPost, "/v1/admin/users/revoke",
-			map[string]any{"user_id": inB.id, "tenant_id": inB.tenant, "remove_membership": true}), http.StatusNoContent)
-		if rr := s.issue(bossTok, p.id); rr.Code == http.StatusCreated {
-			var out issued
-			if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
-				t.Fatalf("decode: %v", err)
-			}
-			s.reset(out.Token, newPass)
+		// Removing the last active super_admin is refused, so there is another.
+		grantSuperAdmin(t, member(t, seedTenant(t), authz.RoleViewer))
+		if !loginSuperAdmin(t, s, p, oldPass) {
+			t.Fatal("before the removal the login token is not super_admin")
 		}
+
+		expect(t, "remove in B", s.do(bAdmin, http.MethodPost, "/v1/admin/users/revoke",
+			map[string]any{"user_id": inB.id, "tenant_id": inB.tenant, "remove_membership": true}), http.StatusOK)
+		expect(t, "redeem", s.reset(s.link(t, bossTok, p.id), newPass), http.StatusNoContent)
 		expect(t, "restore in B", s.do(bAdmin, http.MethodPost, "/v1/admin/users/assign",
 			map[string]any{"user_id": inB.id, "tenant_id": inB.tenant, "roles": []string{string(authz.RoleViewer)}}), http.StatusOK)
-		if got := str(t, `SELECT status FROM users WHERE id = $1`, inB.id); got != "active" {
-			t.Fatalf("status after restore = %q", got)
+
+		if got := str(t, `SELECT count(*)::text FROM super_admins WHERE user_id IN ($1, $2)`, p.id, inB.id); got != "0" {
+			t.Fatalf("grants after restore = %s, want 0", got)
 		}
-		rr := s.do("", http.MethodPost, "/auth/local/login",
-			map[string]string{"tenant_id": p.tenant.String(), "email": p.email, "password": newPass})
-		if rr.Code != http.StatusUnauthorized {
-			t.Errorf("login with the admin's password = %d, want 401: %.300s", rr.Code, rr.Body.String())
+		if loginSuperAdmin(t, s, p, newPass) {
+			t.Error("login after the restore is super_admin")
 		}
 	})
+}
+
+// loginSuperAdmin signs p in, expecting success, and returns the token's
+// super_admin claim.
+func loginSuperAdmin(t *testing.T, s stack, p person, pass string) bool {
+	t.Helper()
+	rr := s.do("", http.MethodPost, "/auth/local/login",
+		map[string]string{"tenant_id": p.tenant.String(), "email": p.email, "password": pass})
+	expect(t, "login", rr, http.StatusOK)
+	var out struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	parts := strings.Split(out.Token, ".")
+	if len(parts) != 3 {
+		t.Fatalf("login token is not a JWT: %d parts", len(parts))
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	var claims jwt.AtlasClaims
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		t.Fatalf("decode claims: %v", err)
+	}
+	return claims.SuperAdmin
 }
 
 // The guard finds sibling accounts by (idp_issuer, idp_subject). The routes a
 // tenant admin has over their own account row (disable it, restore it) never
 // rewrite that pair, and assigning an account with none only fills one in, so
-// neither takes the protection off.
+// neither takes off the protection of a grant on a sibling.
 func TestTenantAdminCannotChangeWhoASuperAdminGrantCovers(t *testing.T) {
 	s, a, b := newStack(t), seedTenant(t), seedTenant(t)
-	boss := member(t, a, authz.RoleAdmin)
-	bossTok := s.token(t, boss)
-	linked := member(t, a, authz.RoleViewer)
-	grantSuperAdmin(t, sibling(t, linked, b, authz.RoleViewer))
-	direct := member(t, a, authz.RoleViewer)
-	grantSuperAdmin(t, direct)
-	pair := func(p person) string {
+	bossTok := s.token(t, member(t, a, authz.RoleAdmin))
+	p := member(t, a, authz.RoleViewer)
+	grantSuperAdmin(t, sibling(t, p, b, authz.RoleViewer))
+	pair := func() string {
 		return str(t, `SELECT idp_issuer || '|' || idp_subject FROM users WHERE id = $1`, p.id)
 	}
 
-	for name, p := range map[string]person{"grant on a sibling": linked, "grant on this row": direct} {
-		before := pair(p)
-		expect(t, name+": disable", s.do(bossTok, http.MethodPost, "/v1/admin/users/revoke",
-			map[string]any{"user_id": p.id, "tenant_id": a, "remove_membership": true}), http.StatusNoContent)
-		expect(t, name+": restore", s.do(bossTok, http.MethodPost, "/v1/admin/users/assign",
-			map[string]any{"user_id": p.id, "tenant_id": a, "roles": []string{string(authz.RoleViewer)}}), http.StatusOK)
-		if after := pair(p); before != "|" && after != before {
-			t.Errorf("%s: pair %q became %q", name, before, after)
-		}
-		expect(t, name+": issue", s.issue(bossTok, p.id), http.StatusForbidden)
+	before := pair()
+	expect(t, "disable", s.do(bossTok, http.MethodPost, "/v1/admin/users/revoke",
+		map[string]any{"user_id": p.id, "tenant_id": a, "remove_membership": true}), http.StatusNoContent)
+	expect(t, "restore", s.do(bossTok, http.MethodPost, "/v1/admin/users/assign",
+		map[string]any{"user_id": p.id, "tenant_id": a, "roles": []string{string(authz.RoleViewer)}}), http.StatusOK)
+	if after := pair(); after != before {
+		t.Errorf("pair %q became %q", before, after)
 	}
+	expect(t, "issue", s.issue(bossTok, p.id), http.StatusForbidden)
+}
+
+// A grant on the removed account itself ends with the membership (#3288),
+// leaving an ordinary account a tenant admin can reset.
+func TestRemovingTheGrantedAccountEndsItsGrant(t *testing.T) {
+	s, a := newStack(t), seedTenant(t)
+	bossTok := s.token(t, member(t, a, authz.RoleAdmin))
+	p := member(t, a, authz.RoleViewer)
+	grantSuperAdmin(t, p)
+	// Removing the last active super_admin is refused, so there is another.
+	grantSuperAdmin(t, member(t, seedTenant(t), authz.RoleViewer))
+	outcome := func(what string, rr *httptest.ResponseRecorder, want string) {
+		t.Helper()
+		expect(t, what, rr, http.StatusOK)
+		var out struct {
+			SuperAdminGrant string `json:"super_admin_grant"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if out.SuperAdminGrant != want {
+			t.Errorf("%s super_admin_grant = %q, want %q", what, out.SuperAdminGrant, want)
+		}
+	}
+
+	outcome("remove", s.do(bossTok, http.MethodPost, "/v1/admin/users/revoke",
+		map[string]any{"user_id": p.id, "tenant_id": a, "remove_membership": true}), "ended")
+	outcome("restore", s.do(bossTok, http.MethodPost, "/v1/admin/users/assign",
+		map[string]any{"user_id": p.id, "tenant_id": a, "roles": []string{string(authz.RoleViewer)}}), "not_restored")
+	expect(t, "issue", s.issue(bossTok, p.id), http.StatusCreated)
 }
 
 // A calendar feed token has an owner and no minter. The password screens have

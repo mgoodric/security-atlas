@@ -75,7 +75,8 @@ const (
 //   - authPool : the BYPASSRLS atlas_migrate pool (slice 478). Backs the
 //     cross-tenant super-admin list/assign/revoke (the target tenant != the
 //     actor's session-tenant GUC, so atlas_app RLS would block the write).
-//     MAY be nil — cross-tenant operations then return 503; within-tenant
+//     MAY be nil — cross-tenant operations, and removing the membership of
+//     a super_admin grant holder, then return 503; other within-tenant
 //     operations continue to work.
 type Handler struct {
 	pool     *pgxpool.Pool
