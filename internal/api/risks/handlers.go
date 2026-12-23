@@ -157,6 +157,14 @@ type createReq struct {
 	ExternalRef string `json:"external_ref"`
 }
 
+// supersededControlWire is a linked control that has a newer version.
+// CurrentControlID is omitted when the bundle has no active version.
+type supersededControlWire struct {
+	ControlID        string `json:"control_id"`
+	Title            string `json:"title"`
+	CurrentControlID string `json:"current_control_id,omitempty"`
+}
+
 type riskWire struct {
 	ID          string `json:"id"`
 	Title       string `json:"title"`
@@ -189,6 +197,9 @@ type riskWire struct {
 	Accepter            string          `json:"accepter"`
 	InstrumentReference string          `json:"instrument_reference"`
 	LinkedControlIDs    []string        `json:"linked_control_ids"`
+	// SupersededControls (#3254), on GET /v1/risks/{id} only and present only
+	// when non-empty: linked controls a new version has replaced.
+	SupersededControls []supersededControlWire `json:"superseded_controls,omitempty"`
 	// ExternalRef is the organisation's own risk ID, or null (#2838).
 	ExternalRef *string   `json:"external_ref"`
 	CreatedAt   time.Time `json:"created_at"`
@@ -659,6 +670,18 @@ func (h *Handler) GetRisk(w http.ResponseWriter, r *http.Request) {
 	if rollUp != nil {
 		ru := rollUpWireFrom(*rollUp)
 		wire.RollUp = &ru
+	}
+	superseded, err := h.store.SupersededControls(ctx, id)
+	if err != nil {
+		httperr.WriteInternal(w, r, "risk superseded controls", err)
+		return
+	}
+	for _, c := range superseded {
+		sw := supersededControlWire{ControlID: c.ControlID.String(), Title: c.Title}
+		if c.CurrentControlID != uuid.Nil {
+			sw.CurrentControlID = c.CurrentControlID.String()
+		}
+		wire.SupersededControls = append(wire.SupersededControls, sw)
 	}
 	flagged := []riskWire{wire}
 	if err := h.flagOwners(r, flagged); err != nil {

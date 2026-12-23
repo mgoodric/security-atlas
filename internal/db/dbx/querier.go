@@ -392,6 +392,11 @@ type Querier interface {
 	CountSoleSourceGroupRolesForConfig(ctx context.Context, arg CountSoleSourceGroupRolesForConfigParams) (int64, error)
 	// Count claims for a recipient (tests assert no duplicate rows after a re-run).
 	CountStalenessRollupClaims(ctx context.Context, arg CountStalenessRollupClaimsParams) (int64, error)
+	// Issue #3254: the owner, risk and exception rows still keyed on a
+	// superseded control, which the upload response reports. They are three of
+	// the tables CarryForward moves; exceptions count in every status, as it
+	// moves them.
+	CountSupersededControlLinks(ctx context.Context, arg CountSupersededControlLinksParams) (CountSupersededControlLinksRow, error)
 	// #2446 — how many of the given control ids exist in the tenant. A policy's
 	// linked_control_ids must all resolve here on create and draft edit.
 	// A retired control is not counted (#2459): it no longer governs anything,
@@ -3310,6 +3315,10 @@ type Querier interface {
 	ListRiskIDsLinkedToControl(ctx context.Context, arg ListRiskIDsLinkedToControlParams) ([]pgtype.UUID, error)
 	// The parents a risk rolls up to, same shape as ListRiskChildLinks (#1748).
 	ListRiskParentLinks(ctx context.Context, arg ListRiskParentLinksParams) ([]ListRiskParentLinksRow, error)
+	// Issue #3254: the risk's linked controls that a new version has replaced.
+	// The current version is found through bundle_id, so a chain of any length
+	// lands on the head; current_control_id is NULL when the bundle has none.
+	ListRiskSupersededControls(ctx context.Context, arg ListRiskSupersededControlsParams) ([]ListRiskSupersededControlsRow, error)
 	// Enumerate all risks for the tenant, newest first. Filters are applied
 	// in the application layer because sqlc's static typing makes optional
 	// WHERE clauses noisy; the row count is bounded by tenant-size anyway.

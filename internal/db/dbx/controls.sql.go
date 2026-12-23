@@ -291,6 +291,38 @@ func (q *Queries) CountSCFRemapProposals(ctx context.Context, arg CountSCFRemapP
 	return count, err
 }
 
+const countSupersededControlLinks = `-- name: CountSupersededControlLinks :one
+SELECT
+    (SELECT count(*) FROM control_owner_assignments o
+      WHERE o.tenant_id = $1 AND o.control_id = $2)::bigint AS owners,
+    (SELECT count(*) FROM risk_control_links r
+      WHERE r.tenant_id = $1 AND r.control_id = $2)::bigint AS risks,
+    (SELECT count(*) FROM exceptions e
+      WHERE e.tenant_id = $1 AND e.control_id = $2)::bigint AS exceptions
+`
+
+type CountSupersededControlLinksParams struct {
+	TenantID  pgtype.UUID `json:"tenant_id"`
+	ControlID pgtype.UUID `json:"control_id"`
+}
+
+type CountSupersededControlLinksRow struct {
+	Owners     int64 `json:"owners"`
+	Risks      int64 `json:"risks"`
+	Exceptions int64 `json:"exceptions"`
+}
+
+// Issue #3254: the owner, risk and exception rows still keyed on a
+// superseded control, which the upload response reports. They are three of
+// the tables CarryForward moves; exceptions count in every status, as it
+// moves them.
+func (q *Queries) CountSupersededControlLinks(ctx context.Context, arg CountSupersededControlLinksParams) (CountSupersededControlLinksRow, error) {
+	row := q.db.QueryRow(ctx, countSupersededControlLinks, arg.TenantID, arg.ControlID)
+	var i CountSupersededControlLinksRow
+	err := row.Scan(&i.Owners, &i.Risks, &i.Exceptions)
+	return i, err
+}
+
 const getActiveControlByBundleID = `-- name: GetActiveControlByBundleID :one
 
 SELECT id, tenant_id, bundle_id, version, superseded_by, scf_id, scf_anchor_id,

@@ -174,6 +174,7 @@ jobs:
               - 'docker-compose*.yml'
               - 'deploy/**'
               - '.github/workflows/**'
+              - '.github/actions/**'
               - 'justfile'
               - '.golangci.yml'
               - 'pyproject.toml'
@@ -697,14 +698,14 @@ jobs:
         # Slice 413: the internal/oscal/cosign integration tests exercise
         # the real `cosign sign-blob`/`verify-blob` exec boundary (ADR-0010
         # Phase 1, Mode A). Pinned to the same cosign-installer + cosign
-        # v3.0.6 the release-signing job uses (.github/workflows/release.yml),
+        # v3.1.7 the release-signing job uses (.github/workflows/release.yml),
         # so the OSCAL-bundle signing tests and release signing track one
         # cosign version. Absent this step the cosign integration tests
         # self-skip (binary not on PATH) — installing it makes them run and
         # keeps the internal/oscal/cosign coverage floor honest.
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
         with:
-          cosign-release: "v3.0.6"
+          cosign-release: "v3.1.7"
       # Issue #1875: the bridge-dependent Go tests (internal/oscal on B5,
       # catalogimport + profileimport on B3, componentimport on B5) start the
       # Python oscal-bridge as a subprocess. Install it on those two legs and
@@ -1798,6 +1799,9 @@ jobs:
           disable-sudo: true
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Self-test the Playwright install script (#3343)
+        working-directory: .
+        run: bash scripts/install-playwright-chromium_test.sh
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
         with:
           node-version-file: .nvmrc
@@ -1911,7 +1915,9 @@ jobs:
     needs: [changes, build-atlas]
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # #3343 — 30 for the job plus the chromium step's 16-minute ceiling, so
+    # a slow install does not eat the tests' time.
+    timeout-minutes: 46
     # Slice 082 — un-quarantined. Slice 079's `continue-on-error: true`
     # is removed; the job again fails the PR on red. The seed-data
     # harness (`web/e2e/seed.ts`, `fixtures/e2e/*.sql`) supplies the
@@ -2020,8 +2026,8 @@ jobs:
         working-directory: web
         run: npm run build
       - name: Install Playwright chromium
-        working-directory: web
-        run: npx playwright install --with-deps chromium
+        uses: ./.github/actions/playwright-chromium
+        timeout-minutes: 16
       # Slice 418 — same action, services off / atlas on, sitting exactly
       # where the inlined `Start atlas server` step did. atlas-test-mode
       # mirrors this job's job-level env and is EXPLICIT (P0-2/P0-3): '1'
@@ -2147,7 +2153,9 @@ jobs:
     needs: [changes, build-atlas]
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # #3343 — 30 for the job plus the chromium step's 16-minute ceiling, so
+    # a slow install does not eat the tests' time.
+    timeout-minutes: 46
     # Slice 399 — BLOCKING. This leg builds + boots the Next.js
     # `output: "standalone"` server (slice 387 harness) and runs BOTH
     # prod-build-only regression specs against it with ATLAS_PROD_BUILD=1:
@@ -2270,8 +2278,8 @@ jobs:
         working-directory: web
         run: node scripts/check-forwarded-for.mjs
       - name: Install Playwright chromium
-        working-directory: web
-        run: npx playwright install --with-deps chromium
+        uses: ./.github/actions/playwright-chromium
+        timeout-minutes: 16
       # Slice 418 — same action, services off / atlas on, sitting exactly
       # where the inlined `Start atlas server` step did. atlas-test-mode /
       # atlas-issuer-url mirror this job's job-level env, EXPLICIT per
@@ -2383,7 +2391,9 @@ jobs:
     needs: [changes, build-atlas]
     if: github.event_name == 'pull_request' && needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # #3343 — 30 for the job plus the chromium step's 16-minute ceiling, so
+    # a slow install does not eat the tests' time.
+    timeout-minutes: 46
     continue-on-error: true
     permissions:
       contents: read
@@ -2469,8 +2479,8 @@ jobs:
         working-directory: web
         run: npm run build
       - name: Install Playwright chromium
-        working-directory: web
-        run: npx playwright install --with-deps chromium
+        uses: ./.github/actions/playwright-chromium
+        timeout-minutes: 16
       # Slice 418 — same action, services off / atlas on, sitting exactly
       # where the inlined `Start atlas server` step did. atlas-test-mode /
       # atlas-issuer-url are EXPLICITLY EMPTY (P0-2/P0-3) — this job's
@@ -4741,7 +4751,7 @@ jobs:
       - name: Install cosign
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
         with:
-          cosign-release: "v3.0.6"
+          cosign-release: "v3.1.7"
       # Issue #1875: same oscal-bridge install as the PR-time shard matrix.
       - name: Install uv (oscal-bridge — legs B3/B5 only)
         if: matrix.leg == 'B3' || matrix.leg == 'B5'
