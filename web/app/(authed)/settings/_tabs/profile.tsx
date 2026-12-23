@@ -31,6 +31,8 @@ import {
 } from "../profile-bearer-display";
 import { isCredentialBearer } from "../credential-bearer";
 
+import { ChangePasswordForm } from "./change-password";
+
 // --- Section 1: Profile ---------------------------------------------------
 
 export function ProfileSection({ isAdmin }: { isAdmin: boolean }) {
@@ -81,7 +83,9 @@ export function ProfileSection({ isAdmin }: { isAdmin: boolean }) {
         <CardDescription>
           {isCredential
             ? "Describes the credential currently signed in. Personal profile fields require an identity-provider sign-in."
-            : "Synced from your OIDC provider on sign-in. Display name and email are managed by your IdP."}
+            : profile?.has_local_password
+              ? "You sign in to this account with an email and password. Display name and email are read-only here."
+              : "Synced from your OIDC provider on sign-in. Display name and email are managed by your IdP."}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -123,7 +127,7 @@ export function ProfileSection({ isAdmin }: { isAdmin: boolean }) {
                 </div>
                 <div className="text-xs text-muted-foreground">
                   {profile?.email || "(no email synced)"}
-                  {profile?.idp_subject ? (
+                  {profile?.idp_subject && !profile.has_local_password ? (
                     <>
                       {" "}
                       &middot; OIDC subject{" "}
@@ -151,7 +155,9 @@ export function ProfileSection({ isAdmin }: { isAdmin: boolean }) {
                   <span className="text-muted-foreground">(unset)</span>
                 )}
                 <span className="ml-2 text-xs text-muted-foreground">
-                  (read-only · managed by IdP)
+                  {profile?.has_local_password
+                    ? "(read-only)"
+                    : "(read-only · managed by IdP)"}
                 </span>
               </dd>
               <dt className="text-muted-foreground">Tenant role</dt>
@@ -191,6 +197,12 @@ export function ProfileSection({ isAdmin }: { isAdmin: boolean }) {
                 ) : null}
               </dd>
             </dl>
+            {profile?.has_local_password ? (
+              <ChangePasswordForm
+                userId={profile.user_id}
+                canManageKeys={profile.is_admin || profile.is_tenant_admin}
+              />
+            ) : null}
           </>
         )}
       </CardContent>

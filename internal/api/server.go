@@ -35,6 +35,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/artifact"
 	"github.com/mgoodric/security-atlas/internal/auth/apikeystore"
 	"github.com/mgoodric/security-atlas/internal/auth/invites"
+	"github.com/mgoodric/security-atlas/internal/auth/localpassword"
 	"github.com/mgoodric/security-atlas/internal/auth/oidc"
 	"github.com/mgoodric/security-atlas/internal/auth/revocation"
 	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
@@ -86,6 +87,7 @@ type Server struct {
 	// startup with a BEARER_HASH_KEY-backed bearer.Hasher.
 	scimCredStore *scim.CredentialStore
 	inviteStore   *invites.Store
+	passwordStore *localpassword.Store
 	// Slice 034: user-facing auth routes (OIDC login/callback, local
 	// login, logout). Only mounted when set.
 	authHandler *authapi.Handler
@@ -468,6 +470,13 @@ func (s *Server) AttachCredstorePersistence(p credstore.Persister) (int, error) 
 // bearer.Hasher + the BYPASSRLS authPool (for the lookup-by-hash auth path).
 func (s *Server) AttachSCIM(store *scim.CredentialStore) {
 	s.scimCredStore = store
+}
+
+// AttachLocalPasswords wires password change and reset (#3226):
+// POST /v1/me/password, POST /v1/admin/users/{id}/password-reset and
+// POST /auth/local/reset.
+func (s *Server) AttachLocalPasswords(store *localpassword.Store) {
+	s.passwordStore = store
 }
 
 // AttachInvites wires local invites (#3225). The admin invite routes, and the

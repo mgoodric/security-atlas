@@ -82,6 +82,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/audit/sink"
 	"github.com/mgoodric/security-atlas/internal/audit/unifiedlog"
 	"github.com/mgoodric/security-atlas/internal/auth/jwtmw"
+	"github.com/mgoodric/security-atlas/internal/auth/localpassword"
 	"github.com/mgoodric/security-atlas/internal/auth/users"
 	"github.com/mgoodric/security-atlas/internal/authz"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
@@ -184,6 +185,9 @@ type CrossTenantUserResponse struct {
 	// all modules. It is set with PUT /v1/admin/users/{id}/module-access
 	// from inside that tenant.
 	ModuleAccess []string `json:"module_access"`
+	// HasLocalPassword is set only for rows in the caller's own tenant,
+	// the only ones a reset link can be issued from (#3226).
+	HasLocalPassword bool `json:"has_local_password"`
 }
 
 // CrossTenantListResponse is the super-admin GET /v1/admin/users response.
@@ -290,7 +294,43 @@ func (h *Handler) listCrossTenant(w http.ResponseWriter, r *http.Request) {
 		nextCursor = encodeCrossTenantCursor(last.TenantID, last.ID)
 		items = items[:limit]
 	}
+	if err := h.markLocalPasswords(r.Context(), items); err != nil {
+		httperr.WriteInternal(w, r, "list local passwords", err)
+		return
+	}
 	httpresp.WriteJSON(w, http.StatusOK, CrossTenantListResponse{Items: items, NextCursor: nextCursor})
+}
+
+// markLocalPasswords sets HasLocalPassword on the caller's own tenant's rows.
+func (h *Handler) markLocalPasswords(ctx context.Context, items []CrossTenantUserResponse) error {
+	tenantID, err := sessionTenantFromContext(ctx)
+	if err != nil {
+		return nil // no session tenant: no row can have a link issued
+	}
+	var ids []uuid.UUID
+	for _, it := range items {
+		if it.TenantID == tenantID.String() {
+			id, err := uuid.Parse(it.ID)
+			if err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+	}
+	has, err := localpassword.NewStore(h.pool, nil, nil).Has(ctx, tenantID, ids)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		if items[i].TenantID == tenantID.String() {
+			id, err := uuid.Parse(items[i].ID)
+			if err != nil {
+				return err
+			}
+			items[i].HasLocalPassword = has[id]
+		}
+	}
+	return nil
 }
 
 // --- assign ---
