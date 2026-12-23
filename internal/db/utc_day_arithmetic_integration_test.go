@@ -4,6 +4,9 @@
 // with the session in a daylight saving zone, on fixed dates whose window
 // starts and ends in different offsets, once across each change.
 //
+// #3290 — a DATE is a UTC day. Those cases run with the session east and west
+// of UTC.
+//
 // Lives in internal/db/ so the local `just test-integration` package set runs
 // it as well as CI.
 
@@ -73,21 +76,27 @@ func dstControl(ctx context.Context, t *testing.T, tx pgx.Tx, tenant uuid.UUID, 
 	return id
 }
 
-func calendarRows(ctx context.Context, t *testing.T, tx pgx.Tx, tenant uuid.UUID, now time.Time) map[string]dbx.ListCalendarEventsRow {
+func timestamptz(v time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: v, Valid: true} }
+
+func calendarWindow(ctx context.Context, t *testing.T, tx pgx.Tx, tenant uuid.UUID, from, to, now time.Time) []dbx.ListCalendarEventsRow {
 	t.Helper()
-	ts := func(v time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: v, Valid: true} }
 	rows, err := dbx.New(tx).ListCalendarEvents(ctx, dbx.ListCalendarEventsParams{
 		TenantID: pgtype.UUID{Bytes: tenant, Valid: true},
-		FromTs:   ts(utc(2020, 1, 1, 0, 0)),
-		ToTs:     ts(utc(2035, 1, 1, 0, 0)),
-		NowTs:    ts(now),
+		FromTs:   timestamptz(from),
+		ToTs:     timestamptz(to),
+		NowTs:    timestamptz(now),
 		RowLimit: 100,
 	})
 	if err != nil {
 		t.Fatalf("ListCalendarEvents: %v", err)
 	}
+	return rows
+}
+
+func calendarRows(ctx context.Context, t *testing.T, tx pgx.Tx, tenant uuid.UUID, now time.Time) map[string]dbx.ListCalendarEventsRow {
+	t.Helper()
 	out := map[string]dbx.ListCalendarEventsRow{}
-	for _, r := range rows {
+	for _, r := range calendarWindow(ctx, t, tx, tenant, utc(2020, 1, 1, 0, 0), utc(2035, 1, 1, 0, 0), now) {
 		out[r.RelatedEntityID] = r
 	}
 	return out
@@ -216,6 +225,97 @@ func TestChangeRollupLast30Days_IgnoresSessionTimeZone(t *testing.T) {
 	}
 }
 
+// One zone on each side of UTC.
+var eastAndWestOfUTC = []string{"Asia/Tokyo", "America/Los_Angeles"}
+
+func TestCalendarDateEvents_LandOnTheirUTCDay(t *testing.T) {
+	for _, zone := range eastAndWestOfUTC {
+		t.Run(zone, func(t *testing.T) {
+			ctx, tx, tenant, _, _ := dstTx(t)
+			mustExec(ctx, t, tx, `SELECT set_config('TimeZone', $1, true)`, zone)
+			periodEnd, renewal := utc(2027, 6, 30, 0, 0), utc(2027, 9, 15, 0, 0)
+			period := dateAuditPeriod(ctx, t, tx, tenant, utc(2027, 4, 1, 0, 0), periodEnd)
+			vendor := uuid.New()
+			mustExec(ctx, t, tx, `INSERT INTO vendors (id, tenant_id, name, renewal_date) VALUES ($1, $2, 'utc 3290', $3)`,
+				vendor, tenant, renewal)
+
+			for eventID, day := range map[string]time.Time{
+				period.String():              periodEnd,
+				"renewal-" + vendor.String(): renewal,
+			} {
+				find := func(from time.Time) (dbx.ListCalendarEventsRow, bool) {
+					for _, r := range calendarWindow(ctx, t, tx, tenant, from, from.Add(24*time.Hour), day) {
+						if r.EventID == eventID {
+							return r, true
+						}
+					}
+					return dbx.ListCalendarEventsRow{}, false
+				}
+				if r, ok := find(day); !ok {
+					t.Errorf("%s: not in the window of its own UTC day", eventID)
+				} else if !r.StartsAt.Time.Equal(day) {
+					t.Errorf("%s: starts_at = %s, want %s", eventID, r.StartsAt.Time.UTC(), day)
+				}
+				if _, ok := find(day.Add(-24 * time.Hour)); ok {
+					t.Errorf("%s: in the window of the day before", eventID)
+				}
+				if _, ok := find(day.Add(24 * time.Hour)); ok {
+					t.Errorf("%s: in the window of the day after", eventID)
+				}
+			}
+		})
+	}
+}
+
+func dateAuditPeriod(ctx context.Context, t *testing.T, tx pgx.Tx, tenant uuid.UUID, start, end time.Time) uuid.UUID {
+	t.Helper()
+	framework, version, period := uuid.New(), uuid.New(), uuid.New()
+	mustExec(ctx, t, tx, `INSERT INTO frameworks (id, tenant_id, slug, name, issuer) VALUES ($1, $2, $3, 'utc 3290', 'test')`,
+		framework, tenant, "utc-3290-"+framework.String())
+	mustExec(ctx, t, tx, `INSERT INTO framework_versions (id, tenant_id, framework_id, version) VALUES ($1, $2, $3, '1')`,
+		version, tenant, framework)
+	mustExec(ctx, t, tx, `
+		INSERT INTO audit_periods (id, tenant_id, name, framework_version_id, period_start, period_end,
+			status, frozen_at, frozen_hash, frozen_by, created_by)
+		VALUES ($1, $2, 'utc 3290', $3, $4, $5, 'frozen', now(), '\x00', 'tester', 'tester')`,
+		period, tenant, version, start, end)
+	return period
+}
+
+func TestFrozenPeriodOverlap_CountsUTCDays(t *testing.T) {
+	start, end := utc(2027, 4, 1, 0, 0), utc(2027, 6, 30, 0, 0)
+	after := end.Add(24 * time.Hour) // the first instant past the last day
+	for _, zone := range eastAndWestOfUTC {
+		t.Run(zone, func(t *testing.T) {
+			ctx, tx, tenant, _, _ := dstTx(t)
+			mustExec(ctx, t, tx, `SELECT set_config('TimeZone', $1, true)`, zone)
+			dateAuditPeriod(ctx, t, tx, tenant, start, end)
+
+			for name, w := range map[string]struct {
+				from     time.Time
+				overlaps bool
+			}{
+				"the hour before the first day": {start.Add(-time.Hour), false},
+				"the first hour":                {start, true},
+				"the last hour":                 {after.Add(-time.Hour), true},
+				"the hour after the last day":   {after, false},
+			} {
+				got, err := dbx.New(tx).MinFrozenAtOverlappingWindow(ctx, dbx.MinFrozenAtOverlappingWindowParams{
+					TenantID:   pgtype.UUID{Bytes: tenant, Valid: true},
+					WindowFrom: timestamptz(w.from),
+					WindowTo:   timestamptz(w.from.Add(time.Hour)),
+				})
+				if err != nil {
+					t.Fatalf("MinFrozenAtOverlappingWindow: %v", err)
+				}
+				if got.Valid != w.overlaps {
+					t.Errorf("%s: overlaps = %t, want %t", name, got.Valid, w.overlaps)
+				}
+			}
+		})
+	}
+}
+
 // writeException runs one write inside a savepoint and reports the constraint
 // that refused it ("" when it was accepted).
 func writeException(ctx context.Context, t *testing.T, tx pgx.Tx, sql string, args ...any) string {
@@ -262,6 +362,48 @@ func TestExceptionCap_IsCountedInUTC(t *testing.T) {
 				t.Errorf("expires_at a minute over the cap: refused by %q, want %q", got, capName)
 			}
 		})
+	}
+}
+
+func TestExceptionCap_AppliesWhenOnlyRequestedAtMoves(t *testing.T) {
+	ctx, tx, tenant, control, _ := dstTx(t)
+	requested := exceptionCapCases["a year an hour short in the zone"]
+	id := uuid.New()
+	if got := writeException(ctx, t, tx, insertExceptionSQL, id, tenant, control, requested, requested.Add(365*24*time.Hour)); got != "" {
+		t.Fatalf("expires_at at the cap refused by %q", got)
+	}
+	if got := writeException(ctx, t, tx, `UPDATE exceptions SET requested_at = requested_at - INTERVAL '1 minute' WHERE id = $1`, id); got != capName {
+		t.Errorf("moving requested_at back: refused by %q, want %q", got, capName)
+	}
+}
+
+// The restored CHECK counts in the session zone, so it refuses a row at the UTC
+// cap whose year is an hour short there. The down file must still run over it
+// (NOT VALID), and the row can then no longer be updated.
+func TestExceptionCapDown_RunsOverARowTheCheckRefuses(t *testing.T) {
+	down, err := os.ReadFile(exceptionCapDown)
+	if err != nil {
+		t.Fatalf("read down migration: %v", err)
+	}
+	ctx, tx, tenant, control, _ := dstTx(t)
+	requested := exceptionCapCases["a year an hour short in the zone"]
+	limit := requested.Add(365 * 24 * time.Hour)
+	id := uuid.New()
+	if got := writeException(ctx, t, tx, insertExceptionSQL, id, tenant, control, requested, limit); got != "" {
+		t.Fatalf("expires_at at the cap refused by %q", got)
+	}
+
+	mustExec(ctx, t, tx, string(down))
+
+	var expires time.Time
+	if err := tx.QueryRow(ctx, `SELECT expires_at FROM exceptions WHERE id = $1`, id).Scan(&expires); err != nil {
+		t.Fatalf("read expires_at: %v", err)
+	}
+	if !expires.Equal(limit) {
+		t.Errorf("expires_at = %s, want it unchanged at %s", expires.UTC(), limit)
+	}
+	if got := writeException(ctx, t, tx, `UPDATE exceptions SET status = 'approved', approved_by = 'approver', approved_at = now() WHERE id = $1`, id); got != capName {
+		t.Errorf("status update after the rollback: refused by %q, want %q", got, capName)
 	}
 }
 
