@@ -62,12 +62,12 @@ VALUES
      '00000000-0000-0000-0000-2755b0100b01', '2026', '2026-01-01', 'current')
 ON CONFLICT DO NOTHING;
 
-INSERT INTO framework_requirements (id, framework_version_id, code, title, body)
+INSERT INTO framework_requirements (id, tenant_id, framework_version_id, code, title, body)
 VALUES
-    ('00000000-0000-0000-0000-2755b0100a03', '00000000-0000-0000-0000-2755b0100a02',
-     'CD-ALPHA-1', 'Encrypt stored data', ''),
-    ('00000000-0000-0000-0000-2755b0100b03', '00000000-0000-0000-0000-2755b0100b02',
-     'CD-BETA-1', 'Protect stored data', '')
+    ('00000000-0000-0000-0000-2755b0100a03', '00000000-0000-0000-0000-2755b0100001',
+     '00000000-0000-0000-0000-2755b0100a02', 'CD-ALPHA-1', 'Encrypt stored data', ''),
+    ('00000000-0000-0000-0000-2755b0100b03', '00000000-0000-0000-0000-2755b0100001',
+     '00000000-0000-0000-0000-2755b0100b02', 'CD-BETA-1', 'Protect stored data', '')
 ON CONFLICT DO NOTHING;
 
 -- scf_anchors has no tenant. Hanging the anchor off the tenant-scoped Alpha
