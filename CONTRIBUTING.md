@@ -64,6 +64,8 @@ After `just install-hooks`, commits with malformed Go (or unformatted YAML / JSO
 | `just refresh-screenshots`  | Re-capture README screenshots — requires `ATLAS_DEMO_SEED=1` per slice 132 |
 | `just walkthroughs-refresh` | Apply walkthrough fixtures + sync docs-site walkthrough copies (slice 070) |
 
+Before changing a CHECK list in a migration, read [`migrations/README.md`](migrations/README.md): CI refuses one that drops a value (`just check-migration-check-lists`).
+
 ---
 
 ## Repository layout

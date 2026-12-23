@@ -287,15 +287,16 @@ function useStoredTenantSetting<T extends string | boolean>({
     return value;
   }
 
+  // null: the control has no unsaved edit.
+  const [edited, setEdited] = useState<T | null>(null);
   const current = useQuery({
     queryKey,
     queryFn: ({ signal }) => request({ signal }),
     staleTime: 0,
-    // A read hides the control, so don't start one under an open edit.
-    refetchOnWindowFocus: false,
+    // Another admin may have changed it. A read hides the control, so don't
+    // start one under an unsaved edit.
+    refetchOnWindowFocus: () => edited === null,
   });
-  // null: the operator has not touched the control.
-  const [edited, setEdited] = useState<T | null>(null);
 
   const mut = useMutation({
     mutationFn: (next: T) =>
@@ -338,7 +339,8 @@ function useStoredTenantSetting<T extends string | boolean>({
     mut,
     edit: (next: T) => {
       mut.reset();
-      setEdited(next);
+      // Put back to the stored value, there is nothing left to save.
+      setEdited(next === current.data ? null : next);
     },
   };
 }

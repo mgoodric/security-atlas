@@ -364,6 +364,64 @@ test.describe("#3210 — the Allow self-approval switch", () => {
     await expect(gate.getByRole("combobox")).toHaveValue("advisory");
   });
 
+  test("focus reads the settings again, except under an unsaved edit", async ({
+    page,
+  }) => {
+    const set = (allow_self_approval: boolean, bundle_gate_mode: string) =>
+      platform(admin, "PATCH", `/v1/tenants/${TENANT}`, {
+        allow_self_approval,
+        bundle_gate_mode,
+      });
+    // What TanStack Query listens for when the tab gets focus again.
+    const focus = () =>
+      page.evaluate(() => {
+        window.dispatchEvent(new Event("visibilitychange"));
+      });
+    await set(false, "strict");
+    await signInAs(page, admin);
+    await page.goto("/settings");
+    const approvals = page.getByTestId("settings-tenant-self-approval");
+    const box = approvals.getByRole("checkbox", {
+      name: "Allow self-approval",
+    });
+    const gate = page
+      .getByTestId("settings-tenant-gate-policy")
+      .getByRole("combobox");
+    await expect(box).not.toBeChecked();
+    await expect(gate).toHaveValue("strict");
+
+    // Another admin changes both.
+    await set(true, "advisory");
+    await focus();
+    await expect(box).toBeChecked();
+    await expect(gate).toHaveValue("advisory");
+
+    // An unsaved edit to one is kept; the other is still read.
+    await box.click();
+    await expect(box).not.toBeChecked();
+    await set(true, "strict");
+    let reads = 0;
+    page.on("request", (r) => {
+      if (r.method() !== "GET") return;
+      if (r.url().endsWith(`/api/tenants/${TENANT}`)) reads += 1;
+    });
+    await focus();
+    await expect(gate).toHaveValue("strict");
+    await expect(box).not.toBeChecked();
+    // Each setting reads for itself: only the gate policy did.
+    expect(reads).toBe(1);
+    await expect(
+      approvals.getByTestId("settings-tenant-self-approval-save"),
+    ).toBeEnabled();
+
+    // Put back, it is no longer an edit.
+    await box.click();
+    await expect(box).toBeChecked();
+    await set(false, "strict");
+    await focus();
+    await expect(box).not.toBeChecked();
+  });
+
   test("a read that started before a save finished cannot undo it", async ({
     page,
   }) => {

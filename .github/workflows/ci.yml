@@ -3763,6 +3763,13 @@ jobs:
   #
   # Local repro: `bash scripts/check-migration-timestamps.sh`
   #   self-test: `bash scripts/check-migration-timestamps_test.sh`
+  #
+  # #3265 adds a second check in the same job: a migration must not
+  # re-create a CHECK constraint without a value the newest earlier
+  # definition had, main's definitions included. It parses the SQL and
+  # needs no database. Local repro:
+  #   `go run ./cmd/scripts/migration-check-lists`
+  #   self-test: `go test ./cmd/scripts/migration-check-lists`
   # ====================================================================
   migration-timestamps-check:
     name: migration-timestamps-check
@@ -3791,6 +3798,19 @@ jobs:
         env:
           MIGRATIONS_BASE_REF: FETCH_HEAD
         run: bash scripts/check-migration-timestamps.sh
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+          cache: true
+
+      - name: Run migration-check-lists self-test
+        run: go test ./cmd/scripts/migration-check-lists
+
+      - name: Run migration-check-lists (#3265)
+        env:
+          MIGRATIONS_BASE_REF: FETCH_HEAD
+        run: go run ./cmd/scripts/migration-check-lists
 
   # ====================================================================
   # #2357 — changelog fragments (HARD FAIL).
