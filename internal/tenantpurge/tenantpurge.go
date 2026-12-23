@@ -67,8 +67,9 @@ func (t TableRef) String() string {
 // framework_requirements because it has no write grant there at all (#3218
 // D2), not because the rows are history: they are an organisation's own
 // requirements. Its BEFORE DELETE trigger (#2240) refuses only a requirement
-// with an active overlay edge, and a purge removes those edges first. Name a
-// table here only with the same facts; an unnamed one stays retained.
+// with an active overlay edge: the unbound-row purge removes those edges first,
+// and the framework delete refuses while one exists. Name a table here only
+// with the same facts; an unnamed one stays retained.
 const notLedger = "public.framework_requirements"
 
 // deleteGuardTrigger is the test for a user row-level BEFORE DELETE trigger on

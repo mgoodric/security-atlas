@@ -228,7 +228,8 @@ RLS-bound role sees none of these rows.
 When a purgeable table has a user `DELETE` or `UPDATE` trigger, the listing
 also prints a `trigger` line for it (table, trigger name, events). A table with
 a row-level `BEFORE DELETE` trigger is already retained, so it never appears
-here; the `(delete guard)` tag shows only in `catalog delete-framework`. The
+here, except `framework_requirements` (below); otherwise the `(delete guard)`
+tag shows only in `catalog delete-framework`. The
 purge's ledger check compares row counts, which a trigger that updates a
 ledger row, or deletes one and inserts another, does not move. The line is
 informational and does not change the digest.
@@ -239,7 +240,10 @@ informational and does not change the digest.
   (any table the application itself cannot delete from: no permissive
   RLS policy allows DELETE, `atlas_app` has no DELETE grant on it, or a
   trigger refuses it, as on
-  `action_plan_audit_log` and `change_audit_log`) are kept. ADR-0012
+  `action_plan_audit_log` and `change_audit_log`) are kept, with one named
+  exception: `framework_requirements` holds an organisation's own
+  requirements, not history, so the purge deletes them with the private
+  framework (after its org mappings). ADR-0012
   allows ledger disposal only by tombstone, and that path does not
   exist yet. (The `RESTRICT` keys from `sample_evidence` and
   `sample_annotations` would block deleting `evidence_records` in any
