@@ -44,4 +44,13 @@ describe("event day", () => {
       expect(eventTimeZone(ev)).toBeUndefined();
     }
   });
+
+  it("reads a type this version does not know as a UTC calendar day", () => {
+    const ev = event(
+      "not_a_known_type" as CalendarEventType,
+      "2027-03-01T00:00:00Z",
+    );
+    expect(eventTimeZone(ev)).toBe("UTC");
+    expect(eventDayKey(ev)).toBe("2027-03-01");
+  });
 });
