@@ -171,6 +171,8 @@ me_self_read_paths := {
     "/v1/me/notifications",
     "/v1/me/acknowledgments",
     "/v1/me/sessions",
+    # #3224: the caller's own API keys, never another user's.
+    "/v1/me/api-keys",
     "/v1/me/email-channel",
     "/v1/me/slack-channel",
     "/v1/me/webhook-channel",

@@ -60,6 +60,13 @@ type env3223 struct {
 
 func newEnv3223(t *testing.T) *env3223 {
 	t.Helper()
+	return newEnv3223With(t, 0)
+}
+
+// newEnv3223With is newEnv3223 with exchanged tokens living keyLifetime
+// (zero is the real lifetime).
+func newEnv3223With(t *testing.T, keyLifetime time.Duration) *env3223 {
+	t.Helper()
 	e := &env3223{admin: dbtest.NewMigratePool(t), app: dbtest.NewAppPool(t)}
 	e.tenant = e.seedTenant(t)
 	hasher, err := bearer.NewHasher([]byte("test-bearer-hash-key-at-least-32-bytes-long!!"))
@@ -80,9 +87,11 @@ func newEnv3223(t *testing.T) *env3223 {
 	liveroletest.Attach(t, e.srv, e.app)
 	e.srv.AttachJWTValidator(signer, revocation.New(e.app), issuer3223, issuer3223)
 	handler := oauth.New(ks, oauth.Config{Issuer: issuer3223})
-	handler.AttachTokenEndpoint(oauth.NewTokenEndpoint(signer, nil, oauth.TokenEndpointConfig{
-		Issuer: issuer3223, AuditPool: e.app,
-	}))
+	tokens := oauth.NewTokenEndpoint(signer, nil, oauth.TokenEndpointConfig{
+		Issuer: issuer3223, AuditPool: e.app, APIKeyTokenLifetime: keyLifetime,
+	})
+	tokens.AttachRevocationStore(revocation.New(e.app))
+	handler.AttachTokenEndpoint(tokens)
 	clients := oauthclient.New(e.app)
 	handler.AttachIntrospectionEndpoint(oauth.NewIntrospectionEndpoint(signer, revocation.New(e.app), clients,
 		oauth.IntrospectionEndpointConfig{Issuer: issuer3223}))
