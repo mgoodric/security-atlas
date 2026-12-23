@@ -2154,7 +2154,6 @@ jobs:
       # Slice 387 — un-skips bff-cookie-production-build.spec.ts +
       # logo-render-production-build.spec.ts (both `test.skip`-guarded
       # behind `!ATLAS_PROD_BUILD`). This is the ONLY job that sets it.
-      PW_DEPS_TIMEOUT: "3" # TEMPORARY #3343: force the apt retry path
       ATLAS_PROD_BUILD: "1"
       # #2062 — the opt-in leg for the developer token sign-in card. The
       # dev-server leg leaves it unset (the default: card absent); this
