@@ -253,10 +253,14 @@ func TestReview3229_ArchivedCategoryIsNotShownAsUsable(t *testing.T) {
 	f := newFiling(t)
 	admin := f.admin3229()
 	if _, err := f.admin.Exec(context.Background(),
-		`INSERT INTO org_risk_categories (tenant_id, slug, name, archived) VALUES ($1, 'retired', 'Retired', true)`, f.tenant); err != nil {
+		`INSERT INTO org_risk_categories (tenant_id, slug, name, archived) VALUES ($1, 'retired', 'Retired', false)`, f.tenant); err != nil {
 		t.Fatalf("insert category: %v", err)
 	}
 	id := f.mustFile("create_risk", `{"title":"Fine","category":"retired"}`)
+	if _, err := f.admin.Exec(context.Background(),
+		`UPDATE org_risk_categories SET archived = true WHERE tenant_id = $1 AND slug = 'retired'`, f.tenant); err != nil {
+		t.Fatalf("archive: %v", err)
+	}
 	got := f.review(admin, id)
 	if line := got.line("Category"); !strings.Contains(line, "cannot be used") {
 		t.Errorf("category %q; want it marked unusable", line)
