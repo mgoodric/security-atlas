@@ -60,3 +60,7 @@ rest" is a second change; the ticket stays open for it.
   has no loop of its own over the document; its `==` and `!=` use
   `reflect.DeepEqual`, which does not check the context, but one comparison is
   bounded by the document's size and the checks here run between elements.
+- **D11. The copy's licence ships with what contains it**: the server and CLI
+  release archives and the `atlas`, `atlas-cli` and `bootstrap` images. The
+  release SBOMs are built by `syft` from Go module data, which does not list
+  code copied into our own module, so jsonpath no longer appears in them.
