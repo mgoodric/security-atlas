@@ -492,10 +492,34 @@ With `--tenant-slug` it creates a separate demo tenant, which needs
 Device-code sign-in (RFC 8628) for a human at a terminal:
 
 ```sh
-security-atlas-cli login --issuer https://atlas.example.com --client-id cli-public
+security-atlas-cli login --issuer http://localhost:8080 --client-id <client id>
 ```
 
 Reads `ATLAS_ISSUER` and `ATLAS_OAUTH_CLIENT_ID` when the flags are omitted.
-`--timeout` bounds the wait for approval (default 15m). The operator
-registers the public client first with `oauth issue-client` — see
-[Migrating from API keys to OAuth](migration/oauth.md).
+`--timeout` bounds the wait for approval (default 15m).
+
+`--issuer` is the atlas HTTP API (`http://localhost:8080` on a local
+self-host install; a plain `http://` host other than loopback also needs
+`--allow-insecure-http`). The CLI prints a link to the web app's approval
+page. Open it, sign in if asked, and click **Approve** or **Deny**. The link
+comes from [`ATLAS_PUBLIC_URL`](configuration.md#web).
+
+### Getting the client ID
+
+An operator registers one public client per install. On the self-host
+bundle, from the repository root:
+
+```sh
+docker compose -f deploy/docker/docker-compose.yml run --rm \
+  --entrypoint atlas-cli atlas-bootstrap oauth issue-client cli --unbound
+```
+
+The `client_id:` line of the output is the value for `--client-id`. The
+device flow does not use the `client_secret:` line. Elsewhere, run
+`security-atlas-cli oauth issue-client cli --unbound` with `DATABASE_URL`
+set. `--unbound` is right here: the token carries the tenant of the person
+who approves.
+
+The token is saved to `~/.config/atlas/credentials.json` (mode `0600`).
+Other commands do not read that file yet; pass its `access_token` as their
+`--token`.

@@ -113,6 +113,10 @@ export function proxy(request: NextRequest) {
     pathname === "/metrics" ||
     pathname === "/api/version" ||
     pathname === "/api/install-state" ||
+    // #3232: these answer 401 JSON themselves; a redirect would hand the
+    // device page a 200 HTML login page instead.
+    pathname === "/api/oauth/device/approve" ||
+    pathname === "/api/oauth/device/deny" ||
     PUBLIC_STATIC_FILES.has(pathname)
   ) {
     return applySecurityHeaders(NextResponse.next());
@@ -122,7 +126,9 @@ export function proxy(request: NextRequest) {
   if (!token?.value) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
-    url.searchParams.set("from", pathname);
+    // #3232: keep the query, so /oauth/device?user_code= survives sign-in.
+    url.search = "";
+    url.searchParams.set("from", pathname + request.nextUrl.search);
     return applySecurityHeaders(NextResponse.redirect(url));
   }
   return applySecurityHeaders(NextResponse.next());

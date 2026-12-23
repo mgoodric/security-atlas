@@ -48,6 +48,7 @@ package oauth
 import (
 	"encoding/json"
 	"errors"
+	"mime"
 	"net/http"
 	"time"
 
@@ -258,6 +259,13 @@ func (e *DeviceApprovalEndpoint) ServeDeny(w http.ResponseWriter, r *http.Reques
 // response on failure. Returns (body, true) on success; (zero,
 // false) when the response has already been written.
 func decodeApproveRequest(w http.ResponseWriter, r *http.Request) (approveRequest, bool) {
+	// A cross-origin HTML form cannot send application/json without a
+	// preflight, and this route accepts the session cookie (#3232).
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		writeOAuthError(w, http.StatusUnsupportedMediaType, "invalid_request",
+			"Content-Type must be application/json")
+		return approveRequest{}, false
+	}
 	var body approveRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request",
