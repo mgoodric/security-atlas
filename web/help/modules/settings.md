@@ -28,17 +28,18 @@ whole tenant.
   issue a key with admin privileges or one that approves, and can't
   rotate another person's personal key, only revoke it.
 - **Organisation** renames the tenant and sets its defaults: how control
-  bundles are checked on upload, how often risks are reviewed, and when a
-  new vendor's first review is due. An admin of the tenant or a super
-  admin sees it, and every change is recorded in the audit log.
+  bundles are checked on upload, how often risks are reviewed, when a
+  new vendor's first review is due, and whether self-approval is allowed.
+  An admin of the tenant or a super admin sees it, and every change is
+  recorded in the audit log.
 
 ## Self-approval
 
 Approvals normally need a second person: whoever asked for a policy,
 framework scope, exception or risk acceptance can't approve it too. A
 small team can turn on **Allow self-approval** for the organisation, so
-the requester may approve their own record. Only a tenant admin or a
-super admin can change it, today through the API rather than this page,
-and each change is written to the audit log. A record approved this way
-is marked **Self-approved** everywhere it appears. An API key never
-approves, whatever the setting.
+the requester may approve their own record. A tenant admin or a super
+admin turns it on or off under **Organisation** on this page, and each
+change is written to the audit log. A record approved this way is marked
+**Self-approved** everywhere it appears, and keeps the mark if the setting
+is turned off again. An API key never approves, whatever the setting.
