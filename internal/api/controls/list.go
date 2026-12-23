@@ -40,6 +40,7 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
+	"github.com/mgoodric/security-atlas/internal/api/people"
 	"github.com/mgoodric/security-atlas/internal/catalog"
 	"github.com/mgoodric/security-atlas/internal/control"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
@@ -160,6 +161,9 @@ type controlWithStateWire struct {
 	// (#2128), or null when nobody is assigned. The manifest owner_role is
 	// the default owner role and is a separate field on the detail view.
 	OwnerUserID *string `json:"owner_user_id"`
+	// OwnerName is that person's display name, as GET /v1/people returns it
+	// (#3227). Omitted when nobody is assigned.
+	OwnerName string `json:"owner_name,omitempty"`
 	// LegacyAnchor is true while the control has an undecided SCF remap
 	// proposal (open or rejected): it is still on an older release's
 	// anchor and a reviewer has not settled it (#2392).
@@ -233,6 +237,8 @@ func parseListFilter(r *http.Request) (control.ListFilter, string) {
 		return f, "freshness must be one of fresh|stale|no_evidence"
 	}
 	f.Family = q.Get("family")
+	// #3227: ?ref= names one control the way a person would.
+	f.Ref = strings.TrimSpace(q.Get("ref"))
 	// The framework filter matches the catalog framework slugs the list's
 	// frameworks column shows; an unknown slug matches nothing.
 	f.Framework = q.Get("framework")
@@ -317,6 +323,14 @@ func controlWithStateWireFrom(row dbx.ListActiveControlsWithStateRow) controlWit
 	if row.OwnerUserID.Valid {
 		id := uuid.UUID(row.OwnerUserID.Bytes).String()
 		out.OwnerUserID = &id
+		var name, email string
+		if row.OwnerDisplayName != nil {
+			name = *row.OwnerDisplayName
+		}
+		if row.OwnerEmail != nil {
+			email = *row.OwnerEmail
+		}
+		out.OwnerName = people.DisplayName(name, email)
 	}
 	if len(row.FrameworkSlugs) > 0 {
 		out.Frameworks = catalog.SortedFrameworkDisplayCodes(row.FrameworkSlugs)

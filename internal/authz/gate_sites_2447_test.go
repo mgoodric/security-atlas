@@ -188,6 +188,8 @@ var gateSites2447 = func() map[string]gateSite2447 {
 		"checklist/handler.go Handler.LoadGeneration":    site(anyr, r2447(get, "/v1/controls/checklist/"+id)),
 		"controldetail/authz.go readsUnscopedEvidence": notRoute([]string{approver2447, ctlOwner2447},
 			"per-control evidence list (#2470): narrows a period-scoped caller to control_id resolution; never a refusal"),
+		"controlstate/explanation.go readsControlEvidence": notRoute([]string{approver2447, ctlOwner2447},
+			"record ids on the state explanation (#3227): withheld from a caller who does not read the control's evidence; never a refusal"),
 		"controlimports/settings.go requireTenantAdmin":      notRoute(adm, preRoute+" (control import LLM settings)"),
 		"controls/handlers.go Handler.UploadBundle":          site(adm, r2447(post, "/v1/controls:upload-bundle")),
 		"controls/heldback.go HeldBackHandler.List":          site(adm, r2447(get, "/v1/admin/controls/held-back")),

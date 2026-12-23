@@ -1,18 +1,11 @@
-// list_controls / get_control tools — wrap GET /v1/controls + the SCF
-// anchor reads from /v1/anchors. Slice 172 AC-6 + AC-7.
+// list_controls / get_control tools — wrap GET /v1/controls?include=state
+// and GET /v1/controls/{id}/state?include=explanation (#3227). Slice 172
+// AC-6 + AC-7.
 //
-// list_controls returns the tenant's active controls — canonical shape
-// matches the platform's /v1/controls endpoint (slice 151). The
-// framework_id / scope filter args from the slice doc are documented
-// but not server-supported in v1; the platform /v1/controls endpoint
-// returns all active tenant controls today. If an LLM passes either
-// arg, we surface a tool error explaining the limitation rather than
-// silently ignoring (P0-A3: don't relax validators).
-//
-// get_control returns one tenant control row plus its SCF anchor
-// resolution. The slice doc uses `anchor_id` semantically; the
-// underlying surface today is the tenant control_id (UUID) — we
-// document the alias in the input schema description.
+// Both read the tenant's own controls. State, freshness, owner and the
+// explanation come from the platform; the tools compute none of it, so they
+// cannot disagree with the web UI and cannot show a caller more than the
+// API would.
 
 package tools
 
@@ -21,6 +14,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strconv"
+	"strings"
 
 	"github.com/mgoodric/security-atlas/internal/mcp"
 )
@@ -31,30 +26,48 @@ const listControlsInputSchema = `{
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "state": {
+      "type": "string",
+      "enum": ["pass", "fail", "inconclusive", "excepted", "na"],
+      "description": "Keep controls in this current state (worst across scope cells). Use \"fail\" for what is failing. A never-evaluated control has no state and matches no value."
+    },
+    "freshness": {
+      "type": "string",
+      "enum": ["fresh", "stale", "no_evidence"],
+      "description": "Keep controls with this evidence freshness: \"stale\" (the newest evidence is too old) or \"no_evidence\". A never-evaluated control has no freshness and matches no value."
+    },
     "framework_id": {
       "type": "string",
-      "description": "Framework filter (NOT YET SUPPORTED in v1 — passing this returns a tool error so callers know the contract; v2 will land per-framework filtering)."
+      "description": "Framework filter (NOT YET SUPPORTED — passing this returns a tool error). Each row lists its mapped frameworks."
     },
     "scope": {
       "type": "string",
-      "description": "Scope cell filter (NOT YET SUPPORTED in v1 — same posture as framework_id)."
+      "description": "Scope cell filter (NOT YET SUPPORTED — passing this returns a tool error)."
     },
     "limit": {
       "type": "integer",
       "minimum": 1,
       "maximum": 500,
-      "description": "Result cap; default 100, max 500. Server-side cap is the bigger of these and the platform's own ceiling."
+      "description": "Result cap; default 100, max 500."
+    },
+    "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Rows to skip, to read past a capped result."
     }
   }
 }`
 
 type listControlsArgs struct {
+	State       string `json:"state"`
+	Freshness   string `json:"freshness"`
 	FrameworkID string `json:"framework_id"`
 	Scope       string `json:"scope"`
 	Limit       int    `json:"limit"`
+	Offset      int    `json:"offset"`
 }
 
-// ListControlsTool wraps GET /v1/controls.
+// ListControlsTool wraps GET /v1/controls?include=state.
 type ListControlsTool struct {
 	client *mcp.Client
 }
@@ -66,7 +79,7 @@ func NewListControls(c *mcp.Client) *ListControlsTool { return &ListControlsTool
 func (t *ListControlsTool) Definition() mcp.ToolDefinition {
 	return mcp.ToolDefinition{
 		Name:        "list_controls",
-		Description: "List the bearer tenant's active controls (UCF anchors with framework satisfactions joined). Returns canonical control rows.",
+		Description: "List the tenant's active controls with current state (result), evidence freshness, when last evaluated, owner and mapped frameworks, failing first. Filter by state and freshness. total counts every match; capped is true when rows were left out (page with offset).",
 		InputSchema: json.RawMessage(listControlsInputSchema),
 	}
 }
@@ -78,40 +91,57 @@ func (t *ListControlsTool) Handle(ctx context.Context, args json.RawMessage) (an
 		return nil, err
 	}
 	if in.FrameworkID != "" {
-		return nil, fmt.Errorf("framework_id filter not yet supported in v1: the platform /v1/controls endpoint returns all active tenant controls; filter results client-side")
+		return nil, fmt.Errorf("framework_id filter not yet supported: each row lists its mapped frameworks; filter on that")
 	}
 	if in.Scope != "" {
-		return nil, fmt.Errorf("scope filter not yet supported in v1: the platform /v1/controls endpoint does not accept a scope query param; filter results client-side")
+		return nil, fmt.Errorf("scope filter not yet supported")
 	}
 	limit, err := clampLimit(in.Limit)
 	if err != nil {
 		return nil, err
 	}
+	if in.Offset < 0 {
+		return nil, fmt.Errorf("offset must be 0 or more")
+	}
 
-	// The platform /v1/controls endpoint (slice 151) returns the
-	// tenant's active control rows in a flat list. The endpoint does
-	// not paginate; we cap at `limit` on the client side.
+	q := url.Values{
+		"include": {"state"},
+		"limit":   {strconv.Itoa(limit)},
+		"offset":  {strconv.Itoa(in.Offset)},
+	}
+	if in.State != "" {
+		q.Set("result", in.State)
+	}
+	if in.Freshness != "" {
+		q.Set("freshness", in.Freshness)
+	}
 	var resp struct {
 		Controls []controlRow `json:"controls"`
-		Count    int          `json:"count"`
+		Total    int          `json:"total"`
 	}
-	if err := t.client.Get(ctx, "/v1/controls", url.Values{}, &resp); err != nil {
+	if err := t.client.Get(ctx, "/v1/controls", q, &resp); err != nil {
 		return nil, err
 	}
 	out := resp.Controls
+	if out == nil {
+		out = []controlRow{}
+	}
 	if len(out) > limit {
 		out = out[:limit]
 	}
+	total := max(resp.Total, len(out))
 	return map[string]any{
 		"controls": out,
 		"count":    len(out),
+		"total":    total,
 		"limit":    limit,
-		"capped":   len(resp.Controls) > limit,
+		"offset":   in.Offset,
+		"capped":   in.Offset+len(out) < total,
 	}, nil
 }
 
-// controlRow mirrors the canonical /v1/controls response. Field names
-// match the platform's wire shape exactly (P0-A2).
+// controlRow mirrors the /v1/controls?include=state row. Field names match
+// the platform's wire shape (P0-A2).
 type controlRow struct {
 	ID             string `json:"id"`
 	Title          string `json:"title"`
@@ -119,6 +149,19 @@ type controlRow struct {
 	SCFID          string `json:"scf_id"`
 	LifecycleState string `json:"lifecycle_state"`
 	BundleID       string `json:"bundle_id"`
+	// State is null for a control never evaluated.
+	State      *controlState `json:"state"`
+	Frameworks []string      `json:"frameworks"`
+	// OwnerUserID is null when nobody is assigned.
+	OwnerUserID *string `json:"owner_user_id"`
+	OwnerName   string  `json:"owner_name,omitempty"`
+}
+
+type controlState struct {
+	Result          string  `json:"result"`
+	FreshnessStatus string  `json:"freshness_status"`
+	LastObservedAt  *string `json:"last_observed_at"`
+	EvaluatedAt     string  `json:"evaluated_at"`
 }
 
 // ===== get_control =====
@@ -130,7 +173,7 @@ const getControlInputSchema = `{
   "properties": {
     "anchor_id": {
       "type": "string",
-      "description": "The control identifier. Accepts either the tenant control UUID OR the SCF anchor short code (e.g., \"IAC-37\"). Required."
+      "description": "The control, named by its SCF code (e.g., \"IAC-37\"), the organisation's own control ID, its bundle ID or its internal UUID. A value that names no control, or more than one, is an error. Required."
     }
   }
 }`
@@ -139,8 +182,7 @@ type getControlArgs struct {
 	AnchorID string `json:"anchor_id"`
 }
 
-// GetControlTool wraps GET /v1/anchors/{id} for short-code lookups and
-// a single-row fetch from /v1/controls for UUID lookups.
+// GetControlTool reads one control and why it is in its current state.
 type GetControlTool struct {
 	client *mcp.Client
 }
@@ -152,10 +194,13 @@ func NewGetControl(c *mcp.Client) *GetControlTool { return &GetControlTool{clien
 func (t *GetControlTool) Definition() mcp.ToolDefinition {
 	return mcp.ToolDefinition{
 		Name:        "get_control",
-		Description: "Fetch a single control by UUID or SCF anchor short code. Returns the canonical control row plus its scope and current state.",
+		Description: "Fetch one control by SCF code, organisation control ID, bundle ID or UUID, and explain its current state: per scope cell states, each evidence query's outcome, evidence kinds that are missing, the last evidence date when all of it is too old, and the evidence records used (failures first). records_withheld is true when your role does not read evidence. Never returns evidence payloads.",
 		InputSchema: json.RawMessage(getControlInputSchema),
 	}
 }
+
+// ambiguousLimit bounds the candidates an ambiguous name lists.
+const ambiguousLimit = 20
 
 // Handle implements mcp.Tool.
 func (t *GetControlTool) Handle(ctx context.Context, args json.RawMessage) (any, error) {
@@ -163,52 +208,43 @@ func (t *GetControlTool) Handle(ctx context.Context, args json.RawMessage) (any,
 	if err := strictDecode(args, &in); err != nil {
 		return nil, err
 	}
-	if in.AnchorID == "" {
+	ref := strings.TrimSpace(in.AnchorID)
+	if ref == "" {
 		return nil, fmt.Errorf("anchor_id is required")
 	}
-
-	// Try UUID first; fall back to /v1/anchors/{shortcode}.
-	if _, err := parseUUIDArg("anchor_id", in.AnchorID); err == nil {
-		// UUID lookup: the platform doesn't expose a
-		// /v1/controls/{id} endpoint today, so we fetch the
-		// list and filter. This is acceptable for v1 (a
-		// 50-150-person org runs O(50-300) controls per CLAUDE.md
-		// canvas §2.2); slice-174 spillover can land a real
-		// /v1/controls/{id} if the list size grows.
-		var resp struct {
-			Controls []controlRow `json:"controls"`
-		}
-		if err := t.client.Get(ctx, "/v1/controls", url.Values{}, &resp); err != nil {
-			return nil, err
-		}
-		for _, c := range resp.Controls {
-			if c.ID == in.AnchorID {
-				return map[string]any{"control": c}, nil
-			}
-		}
-		return nil, fmt.Errorf("control not found: %s", in.AnchorID)
+	var list struct {
+		Controls []controlRow `json:"controls"`
+		Total    int          `json:"total"`
 	}
-
-	// Short-code path: /v1/anchors/{id} (slice 006).
-	var anchorResp struct {
-		Anchor anchorRow `json:"anchor"`
-	}
-	path := "/v1/anchors/" + url.PathEscape(in.AnchorID)
-	if err := t.client.Get(ctx, path, url.Values{}, &anchorResp); err != nil {
+	q := url.Values{"include": {"state"}, "ref": {ref}, "limit": {strconv.Itoa(ambiguousLimit)}}
+	if err := t.client.Get(ctx, "/v1/controls", q, &list); err != nil {
 		return nil, err
 	}
-	return map[string]any{"anchor": anchorResp.Anchor}, nil
-}
+	switch {
+	case len(list.Controls) == 0:
+		return nil, fmt.Errorf("control not found: no active control has the SCF code, organisation control ID, bundle ID or UUID %q", ref)
+	case len(list.Controls) > 1:
+		names := make([]string, len(list.Controls))
+		for i, c := range list.Controls {
+			names[i] = fmt.Sprintf("%s (bundle %s, %s)", c.ID, c.BundleID, c.Title)
+		}
+		total := max(list.Total, len(list.Controls))
+		return nil, fmt.Errorf("ambiguous control %q: %d controls match; call again with one UUID or bundle ID: %s", ref, total, strings.Join(names, "; "))
+	}
+	control := list.Controls[0]
 
-// anchorRow mirrors the canonical /v1/anchors/{id} response (slice 006).
-// We intentionally omit any fields not in the canonical platform shape;
-// adding fields is a slice-174 / future-slice concern, not a "wide
-// columns for MCP" workaround (P0-A2).
-type anchorRow struct {
-	ID             string `json:"id"`
-	ShortCode      string `json:"short_code"`
-	Title          string `json:"title"`
-	Family         string `json:"family"`
-	Description    string `json:"description,omitempty"`
-	CatalogVersion string `json:"catalog_version,omitempty"`
+	// The state read passes through as the platform sends it.
+	var state struct {
+		States      json.RawMessage `json:"states"`
+		Explanation json.RawMessage `json:"explanation"`
+	}
+	path := "/v1/controls/" + url.PathEscape(control.ID) + "/state"
+	if err := t.client.Get(ctx, path, url.Values{"include": {"explanation"}}, &state); err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"control":     control,
+		"states":      state.States,
+		"explanation": state.Explanation,
+	}, nil
 }

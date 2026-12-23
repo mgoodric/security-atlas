@@ -51,11 +51,17 @@ type controlEvaluator interface {
 // concrete store.
 type Handler struct {
 	evaluator controlEvaluator
+	explainer controlExplainer
+}
+
+// controlExplainer is the read seam of ?include=explanation (#3227).
+type controlExplainer interface {
+	Explain(ctx context.Context, controlID uuid.UUID, evaluatedAt time.Time) (eval.Explanation, error)
 }
 
 // New constructs a Handler. The slice-412 read seam (evaluator) is wired to
 // the engine — the public signature is unchanged (P0-409-2).
-func New(engine *eval.Engine) *Handler { return &Handler{evaluator: engine} }
+func New(engine *eval.Engine) *Handler { return &Handler{evaluator: engine, explainer: engine} }
 
 // newHandlerWithEvaluator constructs a Handler whose State/Effectiveness paths
 // read through an arbitrary read seam. It exists ONLY for the slice-412
@@ -113,6 +119,9 @@ func stateWireFrom(s eval.State) stateWire {
 //     to the cells the predicate resolves to. Omit for all cells.
 //   - ?as-of=<RFC3339>    point-in-time horizon; the latest evaluation row
 //     at or before this instant is returned. Omit for live (latest) state.
+//   - ?include=explanation (#3227) adds why the control evaluates as it
+//     does: the queries, what is missing and, for a caller who may read a
+//     control's evidence, the records used.
 //
 // The AC-1 contract: the response carries {result, evidence_count_in_window,
 // freshness_status, last_observed_at} per scope cell.
@@ -149,11 +158,26 @@ func (h *Handler) State(w http.ResponseWriter, r *http.Request) {
 	for i, s := range states {
 		out[i] = stateWireFrom(s)
 	}
-	httpresp.WriteJSON(w, http.StatusOK, map[string]any{
+	body := map[string]any{
 		"control_id": controlID.String(),
 		"states":     out,
 		"count":      len(out),
-	})
+	}
+	if r.URL.Query().Get("include") == "explanation" && h.explainer != nil {
+		var evaluatedAt time.Time
+		for _, s := range states {
+			if s.EvaluatedAt.After(evaluatedAt) {
+				evaluatedAt = s.EvaluatedAt
+			}
+		}
+		exp, err := h.explainer.Explain(ctx, controlID, evaluatedAt)
+		if err != nil {
+			writeStateErr(w, r, err)
+			return
+		}
+		body["explanation"] = explanationWireFrom(exp, !evaluatedAt.IsZero(), readsControlEvidence(r))
+	}
+	httpresp.WriteJSON(w, http.StatusOK, body)
 
 }
 

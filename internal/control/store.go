@@ -739,6 +739,9 @@ type ListFilter struct {
 	LegacyAnchorOnly bool
 	Sort             ListSortKey
 	SortDesc         bool
+	// Ref keeps the controls named by it: the control id, SCF code, bundle
+	// id or organisation control id (#3227).
+	Ref string
 }
 
 func optText(v string) *string {
@@ -776,6 +779,7 @@ func (s *Store) ListWithState(ctx context.Context, limit, offset int32, f ListFi
 			Family:           optText(f.Family),
 			Framework:        optText(f.Framework),
 			LegacyAnchorOnly: f.LegacyAnchorOnly,
+			Ref:              optText(f.Ref),
 			SortKey:          string(sortKey),
 			SortDesc:         f.SortDesc,
 		})
@@ -793,6 +797,7 @@ func (s *Store) ListWithState(ctx context.Context, limit, offset int32, f ListFi
 			Family:           optText(f.Family),
 			Framework:        optText(f.Framework),
 			LegacyAnchorOnly: f.LegacyAnchorOnly,
+			Ref:              optText(f.Ref),
 		})
 		if err != nil {
 			return fmt.Errorf("count active controls: %w", err)
