@@ -397,8 +397,9 @@ services:
       # re-runs (50 first run + 50 re-run within the same minute
       # window = 100 acquires, capped at 60). 600/min gives ample
       # headroom for the load-bearing self-host bundle e2e idempotency
-      # assertion. The rate-limit envelope is per-client_id so other
-      # OAuth clients are unaffected.
+      # assertion. The limit is per client_id; twice the value also limits
+      # client_credentials and device_code per source address, which
+      # clients behind one address share.
       ATLAS_OAUTH_TOKEN_RATE_PER_MIN: ${ATLAS_OAUTH_TOKEN_RATE_PER_MIN:-600}
       # #2041: client-auth limits on /oauth/introspect + /oauth/revoke.
       ATLAS_OAUTH_CLIENT_AUTH_RATE_PER_MIN: ${ATLAS_OAUTH_CLIENT_AUTH_RATE_PER_MIN:-60}

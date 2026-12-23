@@ -28,8 +28,8 @@
 //     unverified token cannot influence the allowlist check.
 //   - P0-188-9 (per-client rate limit): the client_credentials bucket
 //     is keyed on `client_id`. #3224 adds a per-source-address bucket on
-//     every grant, at twice the per-client rate, checked before the grant
-//     does its work.
+//     client_credentials and device_code, at twice the per-client rate,
+//     checked before the grant does its work.
 //   - P0-188-10 (signing goes through tokensign): every JWT minted
 //     by this handler goes through tokensign.Signer.Sign — there is
 //     no direct keystore access.
@@ -108,7 +108,8 @@ type TokenEndpoint struct {
 	issuer      string
 	auditPool   *pgxpool.Pool
 	limiter     *perMinuteLimiter
-	// addrLimiter bounds each grant per source address (#3224).
+	// addrLimiter bounds client_credentials and device_code per source
+	// address (#3224).
 	addrLimiter *perMinuteLimiter
 	now         func() time.Time
 	// superAdmins re-reads super_admins on token exchange (#1850).
@@ -257,8 +258,11 @@ func (t *TokenEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"the requested grant_type is not supported")
 		return
 	}
-	// Per grant, so that one grant's traffic does not use up another's.
-	if !t.addrLimiter.Allow(grant + " " + ratekey.IP(t.clientIP(r))) {
+	// These two grants only, one bucket each. The sign-in grants have no
+	// address limit: behind a proxy atlas does not trust, every caller has
+	// the proxy's address. The API key exchange has its own limit.
+	limited := grant == GrantTypeClientCredentials || grant == GrantTypeDeviceCode
+	if limited && !t.addrLimiter.Allow(grant+" "+ratekey.IP(t.clientIP(r))) {
 		writeRateLimited(w, t.addrLimiter.WindowSeconds())
 		return
 	}

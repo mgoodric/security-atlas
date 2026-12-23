@@ -22,7 +22,7 @@ import { ATLAS_JWT_COOKIE } from "@/lib/auth";
 // Exact-equality match per the P0-A1 discipline above.
 //
 // Slice 206: /v1/* and /metrics are exempt from the redirect-to-login
-// gate. The Next.js host proxies direct curl-style traffic to the Go
+// gate (#3224: /metrics only when WEB_FORWARD_METRICS is "true"). The Next.js host proxies direct curl-style traffic to the Go
 // platform (the deployed self-host setup terminates HTTP on the Next.js
 // process and reverse-proxies /v1/* to the atlas backend). Without this
 // exemption, an unauthenticated curl to /v1/me would 307 to /login
@@ -37,8 +37,8 @@ import { ATLAS_JWT_COOKIE } from "@/lib/auth";
 //   # → WWW-Authenticate: Bearer realm="atlas", error="invalid_token"
 //   # → {"error":"invalid_token"}
 //
-// /metrics is the slice-121 OTel runtime metrics endpoint; same
-// treatment — it's a platform surface, not a Next.js page.
+// /metrics is the slice-121 OTel runtime metrics endpoint. It asks for no
+// sign-in, so without the setting it gets the redirect like any page.
 //
 // Slice 123: PUBLIC_STATIC_FILES is the explicit allow-list of static
 // assets that live under web/public/ at the URL root and are referenced
