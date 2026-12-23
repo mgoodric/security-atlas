@@ -34,7 +34,7 @@ import (
 	evidencev1 "github.com/mgoodric/security-atlas/gen/proto/evidence/v1"
 	"github.com/mgoodric/security-atlas/internal/api"
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
-	"github.com/mgoodric/security-atlas/internal/api/testjwt"
+	"github.com/mgoodric/security-atlas/internal/api/liveroletest"
 	"github.com/mgoodric/security-atlas/internal/auth/apikeystore"
 	"github.com/mgoodric/security-atlas/internal/auth/bearer"
 	"github.com/mgoodric/security-atlas/internal/dbtest"
@@ -72,7 +72,7 @@ type env3211 struct {
 func newEnv3211(t *testing.T, authPool *pgxpool.Pool, preBoot func(*env3211)) *env3211 {
 	t.Helper()
 	e := &env3211{admin: dbtest.NewMigratePool(t), app: dbtest.NewAppPool(t)}
-	e.tenant = dbtest.SeedTenant(t, e.admin, "evidence_audit_log", "evidence_records", "api_keys", "me_audit_log", "users")
+	e.tenant = dbtest.SeedTenant(t, e.admin, "evidence_audit_log", "evidence_records", "api_keys", "me_audit_log", "decision_audit_log", "users")
 	var err error
 	if e.hasher, err = bearer.NewHasher([]byte("test-bearer-hash-key-at-least-32-bytes-long!!")); err != nil {
 		t.Fatalf("hasher: %v", err)
@@ -96,7 +96,8 @@ func newEnv3211(t *testing.T, authPool *pgxpool.Pool, preBoot func(*env3211)) *e
 	if _, err := srv.AttachCredstorePersistence(apikeystore.NewPersister(e.app, e.admin, e.hasher)); err != nil {
 		t.Fatalf("attach persistence: %v", err)
 	}
-	jwt := srv.IssueTestJWT(t, testjwt.AdminFor(uuid.MustParse(e.tenant)))
+	liveroletest.Attach(t, srv, e.app)
+	jwt := liveroletest.Bearer(t, srv, e.tenant, "admin")
 
 	listener := bufconn.Listen(1 << 20)
 	go func() { _ = srv.GRPC.Serve(listener) }()
