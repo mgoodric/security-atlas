@@ -144,6 +144,14 @@ export default function ProposalPage({
               </AlertDescription>
             </Alert>
           ) : null}
+          {pending && q.data?.can_decide && !review ? (
+            <Alert data-testid="proposal-unavailable">
+              <AlertTitle>The details could not be loaded</AlertTitle>
+              <AlertDescription>
+                Reload to try again, or reject the proposal.
+              </AlertDescription>
+            </Alert>
+          ) : null}
           {review ? <Changes changes={review.changes} /> : null}
           {pending ? null : <Outcome proposal={proposal} />}
           {failure ? (

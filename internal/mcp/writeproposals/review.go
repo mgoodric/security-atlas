@@ -102,11 +102,22 @@ func describe(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, p Proposal) (R
 	if refused != nil {
 		d.out = Review{
 			Summary: "This proposal cannot be applied. Reject it.",
-			Blocked: visible(refused.Error()),
+			Blocked: visible(blockedReason(p.ToolName, refused)),
 			Changes: []Change{{Field: "Input as filed", Proposed: jsonText(p.ToolInput)}},
 		}
 	}
 	return d.finish()
+}
+
+// blockedReason is a refusal in words for a person: what follows the
+// applier's "apply <tool>: " prefix, which names the field. A parser's or a
+// score validator's own wording is left to the server's log.
+func blockedReason(tool string, err error) string {
+	_, reason, ok := strings.Cut(err.Error(), "apply "+tool+": ")
+	if !ok || strings.HasPrefix(reason, "parse input: ") {
+		return "The input is not in the form this tool takes."
+	}
+	return reason
 }
 
 // finish writes out the invisible characters of every value and versions

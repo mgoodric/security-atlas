@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -55,7 +56,8 @@ func TestReview3229_MisleadingInputIsRefusedAtFilingAndConfirm(t *testing.T) {
 		}
 		id := f.pend(tc.tool, tc.input)
 		got := f.review(admin, id)
-		if got.Review == nil || !strings.Contains(got.Review.Blocked, tc.names) {
+		if got.Review == nil || !strings.Contains(got.Review.Blocked, tc.names) ||
+			strings.Contains(got.Review.Blocked, "apply ") || strings.Contains(got.Review.Blocked, "invalid mcp") {
 			t.Errorf("review %s: %+v; want it blocked, naming %q", tc.input, got.Review, tc.names)
 		}
 		if status, body := f.confirm(admin, id); status != http.StatusBadRequest || !strings.Contains(body, tc.names) {
@@ -183,5 +185,64 @@ func TestReview3229_OneFailedReviewDoesNotFailTheList(t *testing.T) {
 		if !strings.Contains(path, "counts") && (!strings.Contains(string(raw), good) || !strings.Contains(string(raw), bad)) {
 			t.Errorf("%s: %s; want both rows", path, raw)
 		}
+	}
+}
+
+// jsonb keeps one of two equal keys, so only filing can see the repeat.
+func TestReview3229_RepeatedKeyIsRefusedAtFiling(t *testing.T) {
+	f := newFiling(t)
+	input := fmt.Sprintf(`{"control_id":%q,"state":"fail","state":"pass"}`, f.controlID)
+	if status, body := f.file(f.userJWT, "update_control_state", input); status != http.StatusBadRequest || !strings.Contains(body, "twice") {
+		t.Errorf("file: %d %s; want 400, state twice", status, body)
+	}
+}
+
+// A review whose lookup fails keeps the row, on the list and on its page,
+// where it can still be rejected.
+func TestReview3229_FailedLookupKeepsTheProposalRejectable(t *testing.T) {
+	f := newFiling(t)
+	admin := f.admin3229()
+	id := f.mustFile("create_risk", `{"title":"Fine","category":"operational"}`)
+	ctx := context.Background()
+	if _, err := f.admin.Exec(ctx, `REVOKE SELECT ON org_risk_categories FROM atlas_app`); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := f.admin.Exec(ctx, `GRANT SELECT ON org_risk_categories TO atlas_app`); err != nil {
+			t.Errorf("grant: %v", err)
+		}
+	})
+	base := strings.TrimSuffix(f.url, "/v1/mcp/write-proposals")
+	resp, raw := doJSON(t, http.MethodGet, base+"/v1/approvals", admin, "")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), id) || !strings.Contains(string(raw), "details unavailable") {
+		t.Errorf("list: %d %s", resp.StatusCode, raw)
+	}
+	got := f.review(admin, id)
+	if !got.CanDecide || got.Review != nil {
+		t.Errorf("get: %+v; want can_decide and no review", got)
+	}
+	if status, body := f.reject(admin, id, "no"); status != http.StatusOK {
+		t.Errorf("reject: %d %s", status, body)
+	}
+}
+
+// A version sent without a Content-Length is still compared.
+func TestReview3229_ChunkedConfirmStillComparesTheVersion(t *testing.T) {
+	f := newFiling(t)
+	admin := f.admin3229()
+	id := f.mustFile("create_risk", `{"title":"Fine","category":"operational"}`)
+	req, err := http.NewRequest(http.MethodPost, f.url+"/"+id+"/confirm",
+		struct{ io.Reader }{strings.NewReader(`{"review_version":"stale"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+admin)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusConflict {
+		t.Errorf("confirm: %d; want 409", resp.StatusCode)
 	}
 }

@@ -37,6 +37,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -229,12 +230,14 @@ func (h *Handler) GetProposal(w http.ResponseWriter, r *http.Request) {
 	canDecide := authz.IsTenantAdmin(cred)
 	body := map[string]any{"proposal": proposalWireFrom(p), "can_decide": canDecide}
 	if canDecide && p.State == writeproposals.StateAIProposed {
+		// A review that fails is left out, not fatal: the page then offers
+		// rejection only.
 		review, err := h.store.Review(ctx, p)
 		if err != nil {
-			httperr.WriteInternal(w, r, "describe proposal", err)
-			return
+			slog.WarnContext(ctx, "describe proposal", "proposal_id", p.ID, "error", err.Error())
+		} else {
+			body["review"] = review
 		}
-		body["review"] = review
 	}
 	httpresp.WriteJSON(w, http.StatusOK, body)
 }
@@ -262,11 +265,9 @@ func (h *Handler) ConfirmProposal(w http.ResponseWriter, r *http.Request) {
 	// #3229: the web app sends the version of the review it showed. An MCP
 	// confirm_write sends no body.
 	var req confirmReq
-	if r.ContentLength > 0 {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			httpresp.WriteError(w, http.StatusBadRequest, "invalid JSON body")
-			return
-		}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		httpresp.WriteError(w, http.StatusBadRequest, "invalid JSON body")
+		return
 	}
 	confirmed, err := h.store.ConfirmAs(ctx, id, cred.ID, writeproposals.Confirmer{
 		ReviewVersion: req.ReviewVersion,
@@ -416,6 +417,9 @@ func (h *Handler) writeTransitionErr(w http.ResponseWriter, r *http.Request, err
 				return
 			}
 			body := transitionErrBody{Error: err.Error(), Code: code, Message: applyMessages[code]}
+			if body.Message == "" {
+				body.Message = "The change could not be applied."
+			}
 			if errors.Is(err, risk.ErrAcceptanceSelfApproval) {
 				body.Reason = httpresp.CodeSelfApproval
 				body.Message = "You cannot approve your own request."
@@ -458,6 +462,7 @@ var applyMessages = map[string]string{
 	"oversized_payload":           "The evidence is too large.",
 	"scope_violation":             "Your credential is not allowed to add this evidence.",
 	"idempotency_mismatch":        "Different evidence was already recorded for this proposal.",
+	"ingest_unavailable":          "Evidence cannot be added right now. Try again.",
 	httpresp.CodeConcurrentFreeze: "An audit period was being frozen. Try again.",
 }
 
