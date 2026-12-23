@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 #
 # test-helm-bootstrap-paths.sh — helm template test for the bootstrap path
-# variables on the migrate Job (security-atlas#3163).
+# variables on the bootstrap Job (security-atlas#3163).
 #
 # bootstrap.sh reads SCF_CATALOG, CONTROLS_DIR and SOC2_CROSSWALK; the chart
 # exposes them as bootstrap.scfCatalog / controlsDir / soc2Crosswalk.
 #
 #   1. defaults render Compose's defaults (SOC2_CROSSWALK empty).
-#   2. values set render into the migrate Job env.
+#   2. values set render into the bootstrap Job env.
 #   3. soc2Crosswalk=none renders the literal `none`.
 #   4. values-production.yaml renders the same defaults.
 #
@@ -20,7 +20,7 @@ chart="${CHART:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../deploy/helm" && pwd)}"
 failures=0
 
 render() {
-  helm template t "$chart" --show-only templates/migrate-job.yaml "$@"
+  helm template t "$chart" --show-only templates/bootstrap-job.yaml "$@"
 }
 
 # expect_env NAME OUT VAR WANT: the value on the line after `- name: VAR`.

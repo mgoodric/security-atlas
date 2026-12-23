@@ -1,0 +1,23 @@
+{{/*
+oauth-keys-pvc.yaml — where a single atlas replica keeps the OAuth signing key
+it generates, so a restart does not sign everyone out (#3295). Not rendered with
+oauth.signingKey.existingSecret. The chart never generates a key itself.
+*/}}
+{{- $key := .Values.oauth.signingKey -}}
+{{- if and (not $key.existingSecret) $key.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "security-atlas.fullname" . }}-oauth-keys
+  labels:
+    {{- include "security-atlas.componentLabels" (dict "context" . "component" "atlas") | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with $key.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $key.persistence.size | quote }}
+{{- end }}
