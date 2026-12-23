@@ -1,7 +1,7 @@
 // Package staleness is the PRODUCER of `evidence.staleness` notifications
-// (slice 439). It is a read-only consumer of the slice-016 freshness read
+// (slice 439). It consumes the slice-016 freshness read
 // model: a scheduled rollup (reusing the slice-076 metrics/scheduler cadence
-// pattern) reads every control's derived freshness per tenant, classifies each
+// pattern) refreshes that model and reads every control's derived freshness per tenant, classifies each
 // into a stale / approaching / fresh band, and writes in-app notifications
 // (the slice-029 `notifications` store) — a per-control alert when a control
 // crosses the staleness threshold, plus a weekly digest summarizing the

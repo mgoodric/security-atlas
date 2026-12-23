@@ -910,8 +910,15 @@ in-app notifications store and both delivered through any configured channel
 
 A control alerts again only after it has been fresh again; uploading a new
 version of it does not count. A new version that has no evidence yet still alerts
-if an earlier one had some, and it counts as stale from the moment it is
-uploaded, before the next freshness refresh. One known limit: if a version is
+if an earlier one had some. Each staleness run refreshes freshness first, so a
+new version that already has its evidence is not reported; if that refresh
+fails, the run sends nothing for that tenant and tries again next time.
+
+Between an upload or import and the next refresh (the next evidence push,
+staleness run or daily sweep, so at most about 6 hours while refreshes succeed)
+the dashboard counts the new version as stale even when its evidence is already
+there. A board brief generated in that window stores the lower freshness rate
+and keeps it. One known limit: if a version is
 replaced before any refresh saw its evidence, the new version leads to a digest
 line, not an alert. A control that never had evidence does not alert: it never went from fresh to stale, and a newly
 imported catalog would otherwise raise one alert per control. It is counted in

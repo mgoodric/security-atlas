@@ -8,6 +8,7 @@ package staleness_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -270,6 +271,81 @@ func TestRollup_ControlWithNoClass(t *testing.T) {
 	if rep := r.sweep(); rep.StaleControls != 2 {
 		t.Errorf("StaleControls = %d, want 2", rep.StaleControls)
 	}
+}
+
+// routedControl is a control whose evidence is matched by a routed kind: the
+// record names no control, so a new version has it from the moment of upload.
+func (r *rig) routedControl() uuid.UUID {
+	r.t.Helper()
+	const kind = "github.repo_protection.v2"
+	ctrl := seedControl(r.t, r.admin, r.tenant, "weekly")
+	bg := context.Background()
+	if _, err := r.admin.Exec(bg,
+		`UPDATE controls SET evidence_queries = jsonb_build_array(jsonb_build_object('evidence_kind', $2::text)) WHERE id = $1`,
+		ctrl, kind); err != nil {
+		r.t.Fatalf("declare kind: %v", err)
+	}
+	if _, err := r.admin.Exec(bg, `
+		INSERT INTO evidence_records
+			(id, tenant_id, evidence_kind, observed_at, ingested_at, provenance, result, payload, hash, control_ref)
+		VALUES ($1, $2, $3, now(), now(), '{}'::jsonb, 'pass', '{}'::jsonb, $4, 'scf:CHG-02')
+	`, uuid.New(), r.tenant, kind, "hash-3321-"+uuid.NewString()[:8]); err != nil {
+		r.t.Fatalf("seed routed evidence: %v", err)
+	}
+	return ctrl
+}
+
+func (r *rig) scheduledSweep(s *staleness.Scheduler) staleness.SweepReport {
+	r.t.Helper()
+	rep, err := s.SweepOnce(context.Background())
+	if err != nil {
+		r.t.Fatalf("SweepOnce: %v", err)
+	}
+	return rep
+}
+
+// The sweep refreshes before it rolls up, so a new version that already has its
+// evidence is not reported stale.
+func TestScheduler_NewVersionWithRoutedEvidenceDoesNotAlert(t *testing.T) {
+	r := newRig(t)
+	ctrl := r.routedControl()
+	refreshFreshness(t, r.app, ctxFor(t, r.tenant)) // the daily sweep has run
+	sched := staleness.New(r.admin, r.app, nil)
+	r.scheduledSweep(sched)
+	r.want("fresh v1", 0, 0)
+
+	r.newVersion(ctrl)
+	r.scheduledSweep(sched)
+	r.want("v2 uploaded", 0, 0)
+}
+
+// The refresh still lets a version that lost its evidence alert.
+func TestScheduler_NewVersionThatLostItsEvidenceAlerts(t *testing.T) {
+	r := newRig(t)
+	ctrl := seedControl(t, r.admin, r.tenant, "weekly")
+	seedEvidence(t, r.admin, r.tenant, ctrl, time.Now().UTC().Add(-24*time.Hour))
+	sched := staleness.New(r.admin, r.app, nil)
+	r.scheduledSweep(sched)
+
+	r.newVersion(ctrl)
+	r.scheduledSweep(sched)
+	r.want("v2 lost the evidence", 1, 0)
+}
+
+// Without a refresh the read model cannot be trusted: no rollup, no alert.
+func TestScheduler_RefreshFailureSendsNothing(t *testing.T) {
+	r := newRig(t)
+	ctrl := r.routedControl()
+	refreshFreshness(t, r.app, ctxFor(t, r.tenant)) // the daily sweep has run
+	sched := staleness.New(r.admin, r.app, nil)
+	r.scheduledSweep(sched)
+
+	r.newVersion(ctrl)
+	sched.SetRefresh(func(context.Context) error { return errors.New("refresh down") })
+	if rep := r.scheduledSweep(sched); rep.TenantFailures == 0 || rep.TenantsSwept != 0 {
+		t.Errorf("report = %+v, want every tenant failed and none swept", rep)
+	}
+	r.want("refresh failed", 0, 0)
 }
 
 func (r *rig) freshnessRows() []freshness.ControlFreshness {

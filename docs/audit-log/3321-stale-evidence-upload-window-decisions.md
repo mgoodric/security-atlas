@@ -22,16 +22,31 @@ just after an upload has only the superseded version's row.
 
 `freshness.Store.List` also feeds the dashboard export and the board brief's
 freshness rate. Both describe current controls, so they follow the same rule.
-Frozen or already generated board packs are not recomputed.
+Stored board briefs keep the numbers they were generated with.
 
-## Known edge - early alert for kind-matched evidence
+## D3 - The staleness sweep refreshes before it rolls up
 
-A control upload does not trigger a refresh; evidence ingest and the daily sweep
-do. A new version whose evidence is matched by kind (#2817) rather than by
-control id counts as stale until then, so it can alert although the next refresh
-finds it fresh. The claim is released at the first sweep that sees it fresh.
-Carrying the previous version's row forward would avoid this, but would hide a
-new version that lost its evidence for the same window.
+A routed kind (`internal/evidence/routed`) or unbound kind matches a control by
+its evidence queries, so a new version has its evidence at upload and lacks only
+the read-model row. Counting it stale there sent a false "is now stale" alert
+(found in review of PR #3353). `Scheduler.SweepOnce` now runs
+`freshness.Store.Refresh` for the tenant first. The LEFT JOIN stays as the
+fallback for a version uploaded between the refresh and the rollup.
+
+If the refresh fails, the tenant is skipped for that sweep: no alert and no
+digest from rows that may be wrong. Nothing is claimed, so the digest is still
+owed. A refresh that keeps failing therefore stops that tenant's notifications;
+it is logged each sweep and counted as a tenant failure.
+
+## D4 - Upload and import do not refresh
+
+`Refresh` recomputes every active control of the tenant. Bootstrap uploads 65
+stock bundles one request at a time, so a refresh per upload would be 65 full
+recomputes. A one-control refresh needs a new query and a post-commit hook in
+each path that creates a version, with its own failure handling. Without it the
+dashboard and a board brief generated before the next refresh can count a new
+version as stale; D3 bounds that at about 6 hours, and the next evidence push
+ends it sooner.
 
 ## Not changed
 
