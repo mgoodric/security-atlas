@@ -16,6 +16,10 @@
 // says so on its row alone. A caller who may not write risks (canEdit
 // false) sees the list without Link or Unlink. A control the list cannot
 // name reads "Unknown control", never its id.
+//
+// #3254: a link to a superseded control says so, with the current version,
+// because the residual still reads the old one. The names list holds active
+// controls only, so the title comes from the risk itself.
 
 import {
   useMutation,
@@ -38,6 +42,7 @@ import {
 } from "@/components/ui/row-actions";
 import { useToast } from "@/components/ui/toast";
 import { fetchControlState } from "@/lib/api/control-detail";
+import { CARRY_FORWARD_DOCS_URL } from "@/lib/carry-forward";
 import { fetchTenantControlsList } from "@/lib/api/controls-list";
 import { linkRiskControl, unlinkRiskControl, type Risk } from "@/lib/api/risks";
 import type { EntityKind } from "@/lib/entity-picker";
@@ -49,7 +54,10 @@ import { ownControlLabel } from "@/lib/control-label";
 const CONTROL_KINDS: readonly EntityKind[] = ["control"];
 
 type Props = {
-  risk: Pick<Risk, "id" | "linked_control_ids" | "status">;
+  risk: Pick<
+    Risk,
+    "id" | "linked_control_ids" | "status" | "superseded_controls"
+  >;
   canEdit: boolean;
 };
 
@@ -64,6 +72,9 @@ export function RiskControls({ risk, canEdit }: Props) {
   const closed = risk.status === "closed";
   const editable = canEdit && !closed;
   const linked = risk.linked_control_ids ?? [];
+  const superseded = new Map(
+    (risk.superseded_controls ?? []).map((c) => [c.control_id, c]),
+  );
 
   const states = useQueries({
     queries: linked.map((cid) => ({
@@ -179,10 +190,30 @@ export function RiskControls({ risk, canEdit }: Props) {
                     href={`/controls/${encodeURIComponent(cid)}`}
                     className="text-primary hover:underline"
                   >
-                    {titles.get(cid) ??
+                    {superseded.get(cid)?.title ??
+                      titles.get(cid) ??
                       (controls.isLoading ? "Loading…" : "Unknown control")}
                   </Link>
+                  {superseded.has(cid) ? (
+                    <Badge
+                      variant="warning"
+                      data-testid={`risk-controls-superseded-${cid}`}
+                    >
+                      Superseded
+                    </Badge>
+                  ) : null}
                   <ControlStateBadge q={states[i]} />
+                  {superseded.get(cid)?.current_control_id ? (
+                    <Link
+                      href={`/controls/${encodeURIComponent(
+                        superseded.get(cid)!.current_control_id!,
+                      )}`}
+                      className="text-xs text-primary hover:underline"
+                      data-testid={`risk-controls-current-${cid}`}
+                    >
+                      Current version
+                    </Link>
+                  ) : null}
                 </span>
                 {!editable ? null : confirming === cid ? (
                   <ConfirmInline
@@ -217,6 +248,26 @@ export function RiskControls({ risk, canEdit }: Props) {
             ))}
           </ul>
         )}
+
+        {superseded.size > 0 ? (
+          <p
+            className="text-xs text-muted-foreground"
+            data-testid="risk-controls-superseded-note"
+          >
+            A new version has replaced a linked control. This risk&apos;s
+            residual still reads the old version, while new evidence goes to the
+            new one, so the score can drift back towards inherent.{" "}
+            <a
+              href={CARRY_FORWARD_DOCS_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="text-primary hover:underline"
+            >
+              How to carry links forward
+            </a>{" "}
+            (tenant admin).
+          </p>
+        ) : null}
 
         {picking && editable ? (
           <div className="space-y-2" data-testid="risk-controls-picker-panel">

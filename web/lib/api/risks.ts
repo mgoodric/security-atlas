@@ -46,6 +46,12 @@ export type Risk = {
   // Unique within the tenant.
   external_ref?: string | null;
   linked_control_ids: string[];
+  // #3254: GET /v1/risks/{id} only; linked controls a new version replaced.
+  superseded_controls?: {
+    control_id: string;
+    title: string;
+    current_control_id?: string;
+  }[];
   created_at: string;
   updated_at: string;
   // Slice 067 additions — surfaced by the same handler.

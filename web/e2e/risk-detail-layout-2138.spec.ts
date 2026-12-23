@@ -503,3 +503,41 @@ test.describe("/risks/[id] layout (#2138)", () => {
     ).toHaveText("Open");
   });
 });
+
+// #3254 — a link to a superseded control says so, for a viewer too.
+test("#3254 a superseded linked control is marked, with its current version", async ({
+  authedPage: page,
+}) => {
+  const CURRENT = "00000000-0000-4000-8000-000000003254";
+  await mockPage(page, { approver: false });
+  await page.route(`**/api/risks/${RISK_ID}`, (route: Route) =>
+    route.fulfill(
+      json({
+        risk: {
+          ...risk(),
+          superseded_controls: [
+            {
+              control_id: CONTROL_FAIL,
+              title: "Edge egress filtering v1",
+              current_control_id: CURRENT,
+            },
+          ],
+        },
+      }),
+    ),
+  );
+
+  await openPage(page);
+  const row = page.getByTestId(`risk-controls-row-${CONTROL_FAIL}`);
+  await expect(row).toContainText("Edge egress filtering v1");
+  await expect(row).toContainText("Superseded");
+  await expect(
+    page.getByTestId(`risk-controls-current-${CONTROL_FAIL}`),
+  ).toHaveAttribute("href", `/controls/${CURRENT}`);
+  await expect(page.getByTestId("risk-controls-superseded-note")).toContainText(
+    "drift back towards inherent",
+  );
+  await expect(
+    page.getByTestId(`risk-controls-row-${CONTROL_PASS}`),
+  ).not.toContainText("Superseded");
+});
