@@ -207,3 +207,14 @@ func TestSavedSignInNotAJWTNeverGoesOverGRPC(t *testing.T) {
 		t.Fatalf("authorization = %q", fake.gotAuth)
 	}
 }
+
+// A claim is shown escaped, so it cannot write to the terminal. The control
+// characters are JSON escapes: raw ones would make the claims unreadable.
+func TestSignInIdentityEscapesControlCharactersInAClaim(t *testing.T) {
+	token := testJWT(`{"sub":"a\u001b[2J\nb","atlas:current_tenant_id":"t\r\u0007"}`)
+	got := signInIdentity(token, "https://a")
+	want := `user "a\x1b[2J\nb", tenant "t\r\a", issuer https://a:443`
+	if got != want {
+		t.Fatalf("signInIdentity = %q, want %q", got, want)
+	}
+}
