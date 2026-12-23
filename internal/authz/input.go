@@ -234,6 +234,17 @@ func boundKeyCeiling(cred credstore.Credential) []Role {
 	return out
 }
 
+// CapRoles narrows live, a user's user_roles, to what cred may hold: for a
+// labelled API key bound to a user, the part inside its ceiling. Any other
+// credential gets live back. A reader of user_roles outside Decide applies
+// this, or a capped key counts roles it may not use (#3223).
+func CapRoles(cred credstore.Credential, live []Role) []Role {
+	if ceiling := boundKeyCeiling(cred); ceiling != nil {
+		return capRoles(ceiling, live)
+	}
+	return live
+}
+
 // capRoles is the part of live inside ceiling, in ceiling order. A live admin
 // gets the whole ceiling (#2431).
 func capRoles(ceiling, live []Role) []Role {

@@ -62,6 +62,16 @@ func (t TableRef) String() string {
 	return t.Schema + "." + t.Name
 }
 
+// notLedger is the one table the first two signals below would misread and a
+// purge deletes from anyway. atlas_app holds no DELETE on
+// framework_requirements because it has no write grant there at all (#3218
+// D2), not because the rows are history: they are an organisation's own
+// requirements. Its BEFORE DELETE trigger (#2240) refuses only a requirement
+// with an active overlay edge: the unbound-row purge removes those edges first,
+// and the framework delete refuses while one exists. Name a table here only
+// with the same facts; an unnamed one stays retained.
+const notLedger = "public.framework_requirements"
+
 // deleteGuardTrigger is the test for a user row-level BEFORE DELETE trigger on
 // a pg_trigger row aliased tg: the kind that can refuse a row. A table with
 // one is retained (RetainedDeleteTrigger), and UserTriggers flags it as a
@@ -81,6 +91,8 @@ const deleteGuardTrigger = `(tg.tgtype & 1) <> 0  -- ROW
 //     role to ask about;
 //   - a user BEFORE DELETE row trigger.
 //
+// notLedger is exempt from the DELETE privilege and trigger signals only.
+//
 // The first two make it 'ledger'. The trigger alone makes it
 // 'delete_trigger': atlas_app may delete from it, but the trigger can
 // refuse a row. Any other table gets the empty string.
@@ -93,9 +105,10 @@ SELECT n.nspname, c.relname,
        ) OR NOT EXISTS (
            SELECT 1 FROM pg_roles r
            WHERE r.rolname = 'atlas_app'
-             AND has_table_privilege(r.oid, c.oid, 'DELETE')
+             AND (has_table_privilege(r.oid, c.oid, 'DELETE')
+                  OR n.nspname || '.' || c.relname = '` + notLedger + `')
        ) THEN 'ledger'
-       WHEN EXISTS (
+       WHEN n.nspname || '.' || c.relname <> '` + notLedger + `' AND EXISTS (
            SELECT 1 FROM pg_trigger tg
            WHERE tg.tgrelid = c.oid AND NOT tg.tgisinternal
              AND ` + deleteGuardTrigger + `

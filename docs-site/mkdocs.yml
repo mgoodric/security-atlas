@@ -166,6 +166,7 @@ nav:
   - REST API reference: api/index.md
   - CLI reference: cli.md
   - MCP server (assistant access): mcp.md
+  - API authentication: api-authentication.md
   - OAuth grants map: oauth-grants.md
   - Migrating from API keys to OAuth: migration/oauth.md
   - Troubleshooting:

@@ -60,7 +60,7 @@ func (h *Handler) ActivityActors(w http.ResponseWriter, r *http.Request) {
 		httpresp.WriteError(w, http.StatusBadRequest, perr.Error())
 		return
 	}
-	privileged, err := h.callerAllowedUnified(r.Context(), tenantID, cred.UserID, authz.IsTenantAdmin(cred))
+	privileged, err := h.callerAllowedUnified(r.Context(), tenantID, cred, authz.IsTenantAdmin(cred))
 	if err != nil {
 		httperr.WriteInternal(w, r, "role probe", err)
 		return
