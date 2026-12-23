@@ -23,6 +23,7 @@ import type { CalendarEvent } from "@/lib/api/calendar";
 import { eventDayKey, isoDay } from "./event-day";
 import { isToday } from "./is-today";
 import { linkFor } from "./link-for";
+import { monthGridDays } from "./month-days";
 
 type Props = {
   events: CalendarEvent[];
@@ -44,22 +45,6 @@ const TYPE_COLOR: Record<string, string> = {
 };
 
 const WEEKDAY_HEADERS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
-function startOfWeek(d: Date): Date {
-  const r = new Date(d);
-  r.setDate(d.getDate() - d.getDay());
-  return r;
-}
-
-function endOfWeek(d: Date): Date {
-  const r = new Date(d);
-  r.setDate(d.getDate() + (6 - d.getDay()));
-  return r;
-}
-
-function lastOfMonth(anchor: Date): Date {
-  return new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0);
-}
 
 function eventsByDay(events: CalendarEvent[]): Map<string, CalendarEvent[]> {
   const m = new Map<string, CalendarEvent[]>();
@@ -86,14 +71,7 @@ export function MonthGridView({ events, anchor, onPrev, onNext }: Props) {
     month: "long",
   });
 
-  const gridStart = startOfWeek(anchor);
-  const gridEnd = endOfWeek(lastOfMonth(anchor));
-  const days: Date[] = [];
-  const cur = new Date(gridStart);
-  while (cur <= gridEnd) {
-    days.push(new Date(cur));
-    cur.setDate(cur.getDate() + 1);
-  }
+  const days = monthGridDays(anchor);
 
   return (
     <div className="rounded-md border bg-card">

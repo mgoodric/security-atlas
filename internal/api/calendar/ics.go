@@ -3,7 +3,7 @@
 //
 // We hand-roll the encoder rather than pulling a library because the
 // surface is tiny (a VCALENDAR containing N VEVENTs, no recurrence /
-// alarms / timezones beyond UTC). The encoder produces VEVENTs whose
+// alarms / timezones beyond UTC and all-day dates). The encoder produces VEVENTs whose
 // UID:`{type}-{id}@security-atlas.example` is stable across re-renders,
 // so Google / Apple / Outlook dedupe correctly when the same client
 // re-fetches the URL.
@@ -35,6 +35,16 @@ const icsLineMaxOctets = 75
 // this is a free-form string; convention is `-//org//product//lang`.
 const icsProductID = "-//security-atlas//compliance-calendar//EN"
 
+// icsInstantTypes names the event types whose starts_at is a real instant.
+// Every other type, an unknown one included, is a calendar day: its UTC
+// date is the day, and the feed sends it as an all-day DATE so that a
+// subscriber west of UTC does not see it a day early (#3326). The web app
+// makes the same split in web/components/calendar/event-day.ts.
+var icsInstantTypes = map[string]bool{
+	// last evaluation + cadence, or now() for a never-evaluated control.
+	"control": true,
+}
+
 // icsUIDDomain is the trailing "@<domain>" on UID values. It is a
 // deliberate placeholder for self-host installs that want to disambiguate
 // multiple calendars in their own client; the slice's narrative explicitly
@@ -59,14 +69,7 @@ func renderICS(rows []dbx.ListCalendarEventsRow, calName string, now time.Time) 
 		writeLine(&b, "BEGIN:VEVENT")
 		writeLine(&b, "UID:"+uid)
 		writeLine(&b, "DTSTAMP:"+formatUTC(now))
-		writeLine(&b, "DTSTART:"+formatUTC(row.StartsAt.Time))
-		// All-day-style fallback: VEVENTs without DTEND default to the same
-		// instant as DTSTART, which most calendar clients render as a single
-		// point. Acceptable for a deadline-style reminder. Only emit DTEND
-		// when an explicit end is present.
-		if row.EndsAt.Valid {
-			writeLine(&b, "DTEND:"+formatUTC(row.EndsAt.Time))
-		}
+		writeEventTime(&b, row)
 		writeLine(&b, "SUMMARY:"+escapeText(row.Title))
 		desc := buildDescription(row)
 		if desc != "" {
@@ -79,6 +82,32 @@ func renderICS(rows []dbx.ListCalendarEventsRow, calName string, now time.Time) 
 
 	writeLine(&b, "END:VCALENDAR")
 	return b.String()
+}
+
+// writeEventTime writes a VEVENT's time properties. A calendar day is a
+// DATE with no DTEND, which RFC 5545 §3.6.1 defines as lasting that one
+// day. It is marked TRANSPARENT so an all-day deadline does not show the
+// subscriber as busy. An instant keeps its UTC timestamp, with DTEND only
+// when the row has an end.
+func writeEventTime(b *strings.Builder, row dbx.ListCalendarEventsRow) {
+	if !icsInstantTypes[row.EventType] {
+		writeLine(b, "DTSTART;VALUE=DATE:"+formatDate(row.StartsAt.Time))
+		// DTEND is exclusive. No query branch sets ends_at today.
+		if row.EndsAt.Valid {
+			writeLine(b, "DTEND;VALUE=DATE:"+formatDate(row.EndsAt.Time.UTC().AddDate(0, 0, 1)))
+		}
+		writeLine(b, "TRANSP:TRANSPARENT")
+		return
+	}
+	writeLine(b, "DTSTART:"+formatUTC(row.StartsAt.Time))
+	if row.EndsAt.Valid {
+		writeLine(b, "DTEND:"+formatUTC(row.EndsAt.Time))
+	}
+}
+
+// formatDate returns the RFC 5545 §3.3.4 DATE of t's UTC day ("20260516").
+func formatDate(t time.Time) string {
+	return t.UTC().Format("20060102")
 }
 
 // buildDescription gives calendar clients a one-line context blurb. We
