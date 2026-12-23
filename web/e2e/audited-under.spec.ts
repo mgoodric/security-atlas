@@ -245,7 +245,7 @@ test.describe("Audited under report", () => {
         status: 200,
         contentType: "application/json",
         body: JSON.stringify(
-          report([{ ...GAP, anchor_id: null, anchor_code: null }]),
+          report([{ ...GAP, anchor_id: null, anchor_code: undefined }]),
         ),
       });
     });
