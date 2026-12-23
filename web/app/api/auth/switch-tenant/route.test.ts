@@ -19,10 +19,10 @@ import { POST } from "./route";
 
 const TENANT = "11111111-1111-4111-8111-111111111111";
 
-function request(headers: Record<string, string> = {}) {
+function request() {
   return new Request("http://web.test/api/auth/switch-tenant", {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...headers },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ target_tenant_id: TENANT }),
   });
 }

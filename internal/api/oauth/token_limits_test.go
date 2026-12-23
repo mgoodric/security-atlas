@@ -38,8 +38,9 @@ func TestTokenEndpoint_LimitsClientAndDeviceGrantsPerAddress(t *testing.T) {
 	}
 }
 
-// Junk requests from an address do not stop a valid tenant switch, or an
-// authorization_code redemption, from the same address.
+// The sign-in grants have no address limit: neither junk requests nor a spent
+// API key exchange limit stops a valid tenant switch from the same address.
+// authorization_code is only shown not to be limited; no code is redeemed.
 func TestTokenEndpoint_JunkDoesNotLimitSignInGrants(t *testing.T) {
 	t.Parallel()
 	srv, signer, _ := newTokenTestServer(t) // 60/min per client_id
@@ -48,6 +49,16 @@ func TestTokenEndpoint_JunkDoesNotLimitSignInGrants(t *testing.T) {
 			if got := postJunk(t, srv.URL, grant, i); got == http.StatusTooManyRequests {
 				t.Fatalf("%s: junk request %d limited", grant, i+1)
 			}
+		}
+	}
+	for i := range oauth.APIKeyExchangeRatePerMin + 1 {
+		resp, _ := postForm(t, srv.URL, url.Values{
+			"grant_type":         {oauth.GrantTypeTokenExchange},
+			"subject_token":      {"x"},
+			"subject_token_type": {oauth.SubjectTokenTypeAPIKey},
+		})
+		if limited := resp.StatusCode == http.StatusTooManyRequests; limited != (i == oauth.APIKeyExchangeRatePerMin) {
+			t.Fatalf("API key exchange %d = %d; the allowance is %d", i+1, resp.StatusCode, oauth.APIKeyExchangeRatePerMin)
 		}
 	}
 	tenant := uuid.New()
