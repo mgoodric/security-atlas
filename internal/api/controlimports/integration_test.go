@@ -52,6 +52,7 @@ import (
 func freshTenant(t *testing.T, admin *pgxpool.Pool) string {
 	t.Helper()
 	return dbtest.SeedTenant(t, admin,
+		"evidence_freshness",
 		"control_import_candidates",
 		"control_import_rejected_rows",
 		"control_import_rows",

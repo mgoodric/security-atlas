@@ -188,8 +188,9 @@ func (s *Store) RollupTenant(ctx context.Context) (TenantReport, error) {
 				continue
 			}
 			// No row: nobody has looked for this version's evidence, so the
-			// next sweep decides. A first run claims it all the same, since
-			// its digest already lists it.
+			// next sweep decides. A first run claims it all the same: its
+			// digest lists it, unless this week's digest went out before the
+			// upgrade, and then nothing does.
 			if !c.hasRow && !firstRun {
 				continue
 			}

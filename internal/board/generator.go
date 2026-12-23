@@ -1,9 +1,11 @@
 // generator.go — assembles a Brief from live program metrics and persists
 // it as a frozen, append-only snapshot.
 //
-// The Generator is a pure READER of upstream state — the slice-016 freshness
-// + drift read models and the risks + frameworks tables — plus an APPEND of
-// the frozen `board_briefs` row (constitutional invariant 2). It computes
+// The Generator reads upstream state — the slice-016 freshness + drift read
+// models and the risks + frameworks tables — and APPENDS the frozen
+// `board_briefs` row (constitutional invariant 2). Generate first refreshes the
+// freshness read model, so a brief does not store a rate that predates the last
+// control upload (#3360); Assemble stays a pure read. It computes
 // the structured Brief, renders the templated narrative (NO LLM — narrative.go),
 // and writes both into one append-only row.
 //
@@ -17,6 +19,7 @@ package board
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sort"
 	"time"
 
@@ -29,6 +32,7 @@ import (
 // An interface (not the concrete type) keeps the Generator unit-testable
 // without a live DB.
 type freshnessLister interface {
+	Refresh(ctx context.Context) (int, error)
 	List(ctx context.Context) ([]freshness.ControlFreshness, error)
 }
 
@@ -82,10 +86,18 @@ func (g *Generator) Generate(ctx context.Context, periodEnd string) (StoredBrief
 	}
 	generatedAt := g.now()
 
+	// A refresh that fails leaves the read model as it was. The brief is still
+	// generated, and says the freshness rate may be out of date.
+	_, refreshErr := g.freshness.Refresh(ctx)
+	if refreshErr != nil {
+		slog.ErrorContext(ctx, "board: freshness refresh before brief", "err", refreshErr.Error())
+	}
+
 	brief, err := g.assemble(ctx, periodEndDate, generatedAt)
 	if err != nil {
 		return StoredBrief{}, err
 	}
+	brief.Coverage.FreshnessRefreshFailed = refreshErr != nil
 	narrativeMd, err := RenderNarrative(brief)
 	if err != nil {
 		return StoredBrief{}, fmt.Errorf("board: render narrative: %w", err)
@@ -208,13 +220,8 @@ func exceptionSummary(agg exceptionAggRow, now time.Time) ExceptionSummary {
 // (fresh controls / controls with evidence). That figure is gone: coverage is
 // the posture query's, and this rate is only ever labelled a freshness rate.
 func evidenceFreshnessRate(rows []freshness.ControlFreshness) int {
-	fresh := 0
-	for _, cf := range rows {
-		if !cf.IsStale {
-			fresh++
-		}
-	}
-	return roundPct(fresh, len(rows))
+	total, fresh := freshness.Counts(rows)
+	return roundPct(fresh, total)
 }
 
 // roundPct computes round(100 * num / den) with den > 0. den == 0 -> 0.

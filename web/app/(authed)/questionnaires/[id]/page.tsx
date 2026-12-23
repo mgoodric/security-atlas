@@ -63,7 +63,8 @@ async function exportPDF(id: string, name: string): Promise<void> {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  // Let the click's download start before the URL goes away.
+  setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 async function fetchRunDetail(

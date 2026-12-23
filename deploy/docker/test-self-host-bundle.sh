@@ -491,6 +491,11 @@ RC="$(docker inspect -f '{{.State.ExitCode}}' "${BOOTSTRAP_CID}")"
     fail "atlas-bootstrap exited ${RC}, want 0"
 }
 log "atlas-bootstrap exited 0"
+# security-atlas#3360: the refresh at the end of bootstrap is only a warning
+# when it fails, so look for its success line.
+REFRESH_LOG="$("${COMPOSE[@]}" logs --no-color atlas-bootstrap 2>&1 || true)"
+grep -qF -- "evidence freshness refreshed for" <<<"${REFRESH_LOG}" ||
+    fail "atlas-bootstrap did not log a successful evidence freshness refresh"
 
 # ---------------------------------------------------------------------
 # Assertion 2: atlas /health returns 200.
