@@ -59,7 +59,7 @@ Not every run that holds the lock is bounded: `LocalTarget` makes plain file
 calls, which ignore the context and on a dead mount do not return, while the
 ping keeps the session alive. So a replica that has waited on one holder for
 four times `ATLAS_BACKUP_MAX_DURATION` plus five minutes records a failed run,
-raises the alert and keeps waiting. It does not take the lock away: the hung
+raises the alert and keeps waiting, repeating the report once per interval. It does not take the lock away: the hung
 call could still finish and delete. The restore check stops waiting for a first
 sweep after the same time, so that a lone replica hung in its first backup still
 gets the report. Such a lone replica is reported after about twice that time

@@ -36,10 +36,20 @@ const lockStuckGrace = 5 * time.Minute
 // verifyLimitFactor times the limit on a backup; a backup takes at most three.
 func stuckAfter(limit time.Duration) time.Duration { return limit + lockStuckGrace }
 
-// lockWaiter says when and how a wait for the lock is reported.
+// lockWaiter says when and how a wait for the lock is reported: first after
+// after, then again every every for as long as the same holder keeps it.
 type lockWaiter struct {
 	after  time.Duration
+	every  time.Duration
 	report func(ctx context.Context, summary string)
+}
+
+// reportEvery is the interval a stuck lock is reported at.
+func reportEvery(interval time.Duration) time.Duration {
+	if interval <= 0 {
+		return DefaultInterval
+	}
+	return interval
 }
 
 // errLockLost cancels the work when the lock's session is gone.
@@ -66,7 +76,7 @@ func (h *lockHold) check() error {
 // withBackupLock waits for the backup lock and runs work while holding it. The
 // wait has no end: a holder that hangs without dying (a dead mount, which file
 // calls do not leave) keeps the lock, so one that outlasts waiter.after is
-// reported, once, while the wait goes on. The context given to work is cancelled if the lock's session is lost. The server
+// reported, and again every waiter.every, while the wait goes on. The context given to work is cancelled if the lock's session is lost. The server
 // releases the lock when the session ends, however the replica stopped.
 func withBackupLock(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger, waiter lockWaiter, work func(context.Context, *lockHold) error) error {
 	conn, err := pgx.ConnectConfig(ctx, pool.Config().ConnConfig)
@@ -89,8 +99,7 @@ func withBackupLock(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger
 	// Timed per holder, so a queue of replicas each taking its turn is not
 	// mistaken for one that is stuck.
 	var holder int32
-	var since time.Time
-	reported := false
+	var since, reported time.Time
 	for waited := false; ; waited = true {
 		got, err := advisorylock.TrySessionLock(ctx, conn, advisorylock.Backup, 0)
 		if err != nil {
@@ -108,9 +117,10 @@ func withBackupLock(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger
 		}
 		switch {
 		case pid != holder:
-			holder, since, reported = pid, time.Now(), false
-		case pid != 0 && !reported && time.Since(since) >= waiter.after:
-			reported = true
+			holder, since, reported = pid, time.Now(), time.Time{}
+		case pid != 0 && time.Since(since) >= waiter.after &&
+			(reported.IsZero() || time.Since(reported) >= waiter.every):
+			reported = time.Now()
 			summary := fmt.Sprintf("the backup lock has been held for more than %s; the replica holding it may be stuck", waiter.after)
 			logger.Error("backup lock", "err", summary, "holder_pid", pid)
 			waiter.report(ctx, summary)

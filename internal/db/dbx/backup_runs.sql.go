@@ -154,6 +154,7 @@ const latestSucceededBackupAt = `-- name: LatestSucceededBackupAt :one
 SELECT id, kind, target_kind, artifact_name, outcome, size_bytes, content_hash, detail, started_at, finished_at, location
 FROM backup_runs
 WHERE kind = 'backup' AND outcome = 'succeeded' AND location = $1::text
+  AND started_at <= now()
 ORDER BY started_at DESC
 LIMIT 1
 `

@@ -163,6 +163,7 @@ func TestLocalPutRemovesOnlyStalePartials(t *testing.T) {
 type fakeS3 struct {
 	S3API
 	listErr     error
+	readable    bool
 	condErr     error
 	listed      []string
 	getErr      error
@@ -349,6 +350,7 @@ func TestS3LocationWritesTheMarkerOnlyWhenMissing(t *testing.T) {
 	cases := map[string]struct {
 		getErr, condErr, listErr error
 		listed                   []string
+		readable                 bool
 		want                     []string
 		fails                    bool
 	}{
@@ -357,16 +359,22 @@ func TestS3LocationWritesTheMarkerOnlyWhenMissing(t *testing.T) {
 		// not found.
 		"other error": {getErr: errors.New("reset, request id 404"), want: []string{get}, fails: true},
 		// Without s3:ListBucket a missing key reads as refused.
-		"refused, absent":             {getErr: denied, want: []string{get, cput}},
-		"refused, present":            {getErr: denied, condErr: code("PreconditionFailed"), want: []string{get, cput}, fails: true},
-		"no conditional put, absent":  {getErr: denied, condErr: code("NotImplemented"), listed: []string{"p/a.sql"}, want: []string{get, cput, list, put}},
+		"refused, absent": {getErr: denied, readable: true, want: []string{get, cput, get}},
+		// The SDK retried a write whose answer was lost, and the retry is
+		// refused by what the first one wrote.
+		"refused, own write retried": {getErr: denied, condErr: code("PreconditionFailed"), readable: true, want: []string{get, cput, get}},
+		// A store that ignores the condition, and an identity that cannot
+		// read: without the read back, every run would write a new marker.
+		"refused, unreadable":         {getErr: denied, want: []string{get, cput, get}, fails: true},
+		"refused, present":            {getErr: denied, condErr: code("PreconditionFailed"), want: []string{get, cput, get}, fails: true},
+		"no conditional put, absent":  {getErr: denied, condErr: code("NotImplemented"), listed: []string{"p/a.sql"}, readable: true, want: []string{get, cput, list, put, get}},
 		"no conditional put, present": {getErr: denied, condErr: code("NotImplemented"), listed: []string{key}, want: []string{get, cput, list}, fails: true},
 		"no conditional put or list":  {getErr: denied, condErr: code("NotImplemented"), listErr: denied, want: []string{get, cput, list}, fails: true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			fake := &fakeS3{getErr: tc.getErr, condErr: tc.condErr, listErr: tc.listErr, listed: tc.listed}
+			fake := &fakeS3{getErr: tc.getErr, condErr: tc.condErr, listErr: tc.listErr, listed: tc.listed, readable: tc.readable}
 			target, err := NewS3Target(fake, "b", "p")
 			if err != nil {
 				t.Fatal(err)
@@ -382,8 +390,14 @@ func TestS3LocationWritesTheMarkerOnlyWhenMissing(t *testing.T) {
 	}
 }
 
+// GetObject fails with getErr until something has been written, if what is
+// written can be read.
 func (f *fakeS3) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+	wrote := len(f.calls) > 0 && strings.HasPrefix(f.calls[len(f.calls)-1], "put")
 	f.calls = append(f.calls, "get "+*in.Key)
+	if f.readable && wrote {
+		return &s3.GetObjectOutput{Body: io.NopCloser(strings.NewReader("stored-id\n"))}, nil
+	}
 	return nil, f.getErr
 }
 

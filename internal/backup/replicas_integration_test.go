@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -44,6 +46,17 @@ type gatedTarget struct {
 	onPut    func(ctx context.Context)
 	onGet    func(ctx context.Context)
 	onDelete func(name string)
+	// onLocation, when set, is what the target answers Location with.
+	onLocation func(ctx context.Context) error
+}
+
+func (h *gatedTarget) Location(ctx context.Context) (string, error) {
+	if h.onLocation != nil {
+		if err := h.onLocation(ctx); err != nil {
+			return "", err
+		}
+	}
+	return h.LocalTarget.Location(ctx)
 }
 
 func (h *gatedTarget) Put(ctx context.Context, name string, write func(io.Writer) error) (int64, string, error) {
@@ -557,5 +570,114 @@ func TestNotDueSaysWhenToLookAgain(t *testing.T) {
 	setAge("-2 days")
 	if res, err := a.bk.BackupIfDue(ctx, 24*time.Hour); err != nil || res.Outcome != "succeeded" {
 		t.Fatalf("with a success dated in the future: %+v, %v", res, err)
+	}
+}
+
+// A stuck lock that was reported is reported again, once per interval, while it
+// stays stuck.
+func TestStuckHolderIsReportedEveryInterval(t *testing.T) {
+	t.Cleanup(backup.SetLockTimings(20*time.Millisecond, time.Second))
+	a, b, c := newReplica(t, t.TempDir()), newReplica(t, t.TempDir()), newReplica(t, t.TempDir())
+	backup.SetStuckAfter(b.bk, 100*time.Millisecond)
+	backup.SetVerifyStuckAfter(c.vf, 100*time.Millisecond)
+
+	hook, inPut, release := pauseFirst()
+	defer release()
+	a.target.onPut = func(context.Context) { hook() }
+	aDone := goBackup(func() (backup.RunResult, error) { return a.bk.BackupOnce(context.Background()) })
+	await(t, inPut, "A's backup to start")
+
+	// When each was raised, not when it is read below.
+	backups, checks := make(chan time.Time, 64), make(chan time.Time, 64)
+	b.bk.SetAlertHook(func(context.Context, string) { backups <- time.Now() })
+	c.vf.SetAlertHook(func(context.Context, string) { checks <- time.Now() })
+	const interval = 300 * time.Millisecond
+	bDone := goBackup(func() (backup.RunResult, error) { return b.bk.BackupIfDue(context.Background(), interval) })
+	verified := make(chan error, 1)
+	go func() {
+		_, err := c.vf.VerifyIfDue(context.Background(), interval)
+		verified <- err
+	}()
+	for _, reports := range []chan time.Time{backups, checks} {
+		first := await(t, reports, "the first report")
+		second := await(t, reports, "the second report")
+		if gap := second.Sub(first); gap < interval/2 {
+			t.Fatalf("reported again after %s, want one per %s", gap, interval)
+		}
+	}
+	release()
+	await(t, aDone, "A")
+	await(t, bDone, "B")
+	await(t, verified, "C")
+}
+
+// A check whose time runs out while it is still reaching the target is recorded
+// and alerted like any other failure.
+func TestRestoreCheckStuckReachingTheTargetFails(t *testing.T) {
+	a := newReplica(t, t.TempDir())
+	a.backUp(t)
+	a.vf.SetBackupLimit(250 * time.Millisecond)
+	a.target.onLocation = func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	if _, err := a.vf.VerifyOnce(context.Background()); err == nil {
+		t.Fatal("a restore check past its limit succeeded")
+	}
+	want := "restore-verification failed: exceeded the 1s time limit (4 times ATLAS_BACKUP_MAX_DURATION)"
+	if len(a.alerts) != 1 || a.alerts[0] != want {
+		t.Fatalf("alerts = %q, want %q", a.alerts, want)
+	}
+	assertLatestRun(t, a.pool, "verify", "failed")
+}
+
+// refusingS3 refuses every read and takes every write, as a store that ignores
+// If-None-Match does for an identity without s3:GetObject.
+type refusingS3 struct{ backup.S3API }
+
+func (refusingS3) GetObject(context.Context, *s3.GetObjectInput, ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+	return nil, &smithy.GenericAPIError{Code: "AccessDenied"}
+}
+
+func (refusingS3) PutObject(context.Context, *s3.PutObjectInput, ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
+	return &s3.PutObjectOutput{}, nil
+}
+
+// A marker that cannot be read fails the restore check, loudly: a new marker
+// each run would skip it for ever.
+func TestRestoreCheckAlertsWhenTheMarkerCannotBeRead(t *testing.T) {
+	a := newReplica(t, t.TempDir())
+	a.backUp(t)
+	target, err := backup.NewS3Target(refusingS3{}, "b", "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vf := backup.NewVerifier(a.pool, target, migratorDSN(t), "postgres", nil)
+	var alerts []string
+	vf.SetAlertHook(func(_ context.Context, summary string) { alerts = append(alerts, summary) })
+	res, err := vf.VerifyOnce(context.Background())
+	if err == nil || res.Outcome != "failed" || len(alerts) != 1 {
+		t.Fatalf("verify = %+v, %v, alerts %q; want a failed check and one alert", res, err, alerts)
+	}
+}
+
+// A run dated in the future, left by a clock since set back, is not the latest.
+func TestRestoreCheckIgnoresAFutureDatedBackup(t *testing.T) {
+	a := newReplica(t, t.TempDir())
+	older, newer := a.backUp(t), a.backUp(t)
+	if _, err := a.pool.Exec(context.Background(),
+		`UPDATE backup_runs SET started_at = now() + interval '2 days' WHERE id = $1`, newer.RunID); err != nil {
+		t.Fatal(err)
+	}
+	// Rotation keeps one backup a day, so the older artifact is put back.
+	if _, _, err := a.target.Put(context.Background(), older.Name, func(w io.Writer) error {
+		_, err := io.WriteString(w, "x")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res, _ := a.vf.VerifyOnce(context.Background())
+	if res.Name != older.Name {
+		t.Fatalf("checked %q, want %q", res.Name, older.Name)
 	}
 }

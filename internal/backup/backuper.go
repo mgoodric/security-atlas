@@ -77,7 +77,11 @@ func (b *Backuper) BackupIfDue(ctx context.Context, interval time.Duration) (Run
 }
 
 func (b *Backuper) backup(ctx context.Context, interval time.Duration) (res RunResult, err error) {
-	waiter := lockWaiter{after: b.StuckAfter(), report: b.reportStuck}
+	every := interval
+	if every <= 0 {
+		every = b.cfg.Interval
+	}
+	waiter := lockWaiter{after: b.StuckAfter(), every: reportEvery(every), report: b.reportStuck}
 	err = withBackupLock(ctx, b.pool, b.logger, waiter, func(ctx context.Context, hold *lockHold) error {
 		var werr error
 		res, werr = b.backupLocked(ctx, hold, interval)

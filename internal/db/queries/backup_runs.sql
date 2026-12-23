@@ -55,6 +55,7 @@ LIMIT 1;
 SELECT *
 FROM backup_runs
 WHERE kind = 'backup' AND outcome = 'succeeded' AND location = sqlc.arg(location)::text
+  AND started_at <= now()
 ORDER BY started_at DESC
 LIMIT 1;
 

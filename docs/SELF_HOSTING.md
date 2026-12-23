@@ -889,7 +889,11 @@ advisory lock: one at a time backs up, rotates or runs the restore check.
 - A replica that hangs without stopping (a dead network mount) keeps the lock.
   A replica that has waited for it longer than any backup or restore check may
   take (four times `ATLAS_BACKUP_MAX_DURATION`, plus five minutes) records a
-  failed run, raises the backup alert and goes on waiting. Restart the hung one.
+  failed run, raises the backup alert and goes on waiting, and does so again
+  once per interval. Restart the hung one: until then **no replica backs up or
+  runs restore checks**, including those with healthy targets. A lone replica
+  hung in its first backup is reported only after about 8 h at the default
+  settings.
 - In a shared `s3` bucket, give each install (each database) its own
   `ATLAS_BACKUP_S3_PREFIX`: installs do not take turns with one another, and
   each would rotate the other's backups.

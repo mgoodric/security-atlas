@@ -99,7 +99,7 @@ func (v *Verifier) VerifyIfDue(ctx context.Context, interval time.Duration) (Ver
 }
 
 func (v *Verifier) verify(ctx context.Context, interval time.Duration) (res VerifyResult, err error) {
-	waiter := lockWaiter{after: v.stuckAfter, report: v.reportStuck}
+	waiter := lockWaiter{after: v.stuckAfter, every: reportEvery(interval), report: v.reportStuck}
 	if waiter.after <= 0 {
 		waiter.after = stuckAfter(v.limit)
 	}
@@ -131,7 +131,7 @@ func (v *Verifier) verifyLocked(parent context.Context, interval time.Duration) 
 	if lookupErr == nil {
 		at = &location
 		if interval > 0 {
-			wait, due, err := nextDue(ctx, q, "verify", location, interval)
+			wait, due, err := nextDue(parent, q, "verify", location, interval)
 			if err != nil {
 				return VerifyResult{}, fmt.Errorf("verify: look for a recent check: %w", err)
 			}
@@ -140,11 +140,11 @@ func (v *Verifier) verifyLocked(parent context.Context, interval time.Duration) 
 				return VerifyResult{Outcome: "skipped", NextIn: wait}, nil
 			}
 		}
-		latest, lookupErr = q.LatestSucceededBackupAt(ctx, location)
+		latest, lookupErr = q.LatestSucceededBackupAt(parent, location)
 		lookupReason = "lookup latest backup"
 		if errors.Is(lookupErr, pgx.ErrNoRows) {
 			lookupReason = "no backup to verify"
-			switch _, err := q.LatestSucceededBackup(ctx); {
+			switch _, err := q.LatestSucceededBackup(parent); {
 			case err == nil:
 				v.logger.Warn("restore-verification skipped: no successful backup at this target yet", "location", location)
 				return VerifyResult{Outcome: "skipped"}, nil
@@ -154,7 +154,7 @@ func (v *Verifier) verifyLocked(parent context.Context, interval time.Duration) 
 		}
 	}
 
-	startRow, err := q.StartBackupRun(ctx, dbx.StartBackupRunParams{Kind: "verify", Location: at})
+	startRow, err := q.StartBackupRun(parent, dbx.StartBackupRunParams{Kind: "verify", Location: at})
 	if err != nil {
 		return VerifyResult{}, fmt.Errorf("verify: start run: %w", err)
 	}

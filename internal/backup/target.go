@@ -287,22 +287,14 @@ func (t *S3Target) key(name string) string {
 // replicas pointed at different endpoints.
 func (t *S3Target) Location(ctx context.Context) (string, error) {
 	key := t.key(locationMarker)
-	id := ""
-	out, err := t.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(t.bucket), Key: aws.String(key)})
+	id, err := t.readMarker(ctx, key)
 	var missing *types.NoSuchKey
 	switch {
-	case err == nil:
-		raw, rerr := io.ReadAll(io.LimitReader(out.Body, 128))
-		_ = out.Body.Close()
-		if rerr != nil {
-			return "", fmt.Errorf("backup: s3 read location marker: %w", rerr)
-		}
-		id = strings.TrimSpace(string(raw))
 	case accessDenied(err):
 		// What a missing key reads as to an identity that may not list the
 		// bucket.
 		return t.createMarker(ctx, key, err)
-	case !errors.As(err, &missing):
+	case err != nil && !errors.As(err, &missing):
 		// Not isS3NotFound: replacing the marker on a doubtful error would
 		// orphan every backup recorded under the old one.
 		return "", fmt.Errorf("backup: s3 read location marker: %w", err)
@@ -314,6 +306,20 @@ func (t *S3Target) Location(ctx context.Context) (string, error) {
 		}
 	}
 	return t.location(id), nil
+}
+
+// readMarker returns the identifier the marker holds.
+func (t *S3Target) readMarker(ctx context.Context, key string) (string, error) {
+	out, err := t.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(t.bucket), Key: aws.String(key)})
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = out.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(out.Body, 128))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(raw)), nil
 }
 
 func (t *S3Target) location(id string) string { return "s3://" + t.bucket + "/" + t.prefix + "#" + id }
@@ -334,7 +340,11 @@ func (t *S3Target) putMarker(ctx context.Context, key, id string, ifNoneMatch *s
 // createMarker writes the marker after reading it was refused. The write is
 // conditional on there being none, which needs no permission to list and cannot
 // replace one. A store without conditional writes has to show by listing that
-// there is none. readErr is returned when neither can tell.
+// there is none. The marker is then read back, and that is the identifier: a
+// write whose answer was lost and was retried is refused by its own marker, and
+// an identity that cannot read the marker must fail here, not write a new one
+// every run on a store that ignores the condition. readErr is returned when
+// there is no marker to read.
 func (t *S3Target) createMarker(ctx context.Context, key string, readErr error) (string, error) {
 	id := uuid.NewString()
 	err := t.putMarker(ctx, key, id, aws.String("*"))
@@ -342,10 +352,17 @@ func (t *S3Target) createMarker(ctx context.Context, key string, readErr error) 
 	if errors.As(err, &api) && api.ErrorCode() == "NotImplemented" && t.absent(ctx, key) {
 		err = t.putMarker(ctx, key, id, nil)
 	}
-	if err != nil {
+	if err != nil && (!errors.As(err, &api) || api.ErrorCode() != "PreconditionFailed") {
 		return "", fmt.Errorf("backup: s3 read location marker: %w (writing one: %w)", readErr, err)
 	}
-	return t.location(id), nil
+	stored, err := t.readMarker(ctx, key)
+	if err != nil {
+		return "", fmt.Errorf("backup: s3 read location marker: %w", err)
+	}
+	if stored == "" {
+		return "", fmt.Errorf("backup: s3 location marker %s is empty", key)
+	}
+	return t.location(stored), nil
 }
 
 func accessDenied(err error) bool {
