@@ -156,8 +156,8 @@ func configFromLookup(lookup func(string) (string, bool)) Config {
 			cfg.VerifyInterval = d
 		}
 	}
-	// Logged, unlike the other settings: a value that is too small to be
-	// replaced fails every backup.
+	// Logged, unlike the other settings: if an operator's longer limit is
+	// ignored, every backup may fail at the default.
 	if v, ok := lookup(envMaxDuration); ok && v != "" {
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
 			cfg.MaxDuration = d

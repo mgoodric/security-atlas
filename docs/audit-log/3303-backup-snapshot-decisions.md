@@ -80,6 +80,11 @@ cleanup could delete the other's backup. Names are now
 and rotate. An image older than this change does not recognise the new names,
 so after a downgrade its rotation leaves them in place.
 
+The suffix only separates the files. Replicas sharing a target are still not
+safe: rotation keeps one backup a day and runs before the run is recorded as
+succeeded, so one replica can delete another's new artifact, and the restore
+check then looks for a file that is gone. That is open.
+
 **Confidence:** high.
 
 ## Known bounds
