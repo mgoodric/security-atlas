@@ -11,11 +11,11 @@ just save your team from re-explaining the same workflow each time.
 
 ## What's here
 
-| Skill                   | Ask it to…                                                   | Tools used                                                                                     |
-| ----------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| `atlas-risk-briefing`   | Summarize your top open risks, ranked, with treatment status | `list_risks`, `get_risk`                                                                       |
-| `atlas-freshness-sweep` | Find controls whose evidence is stale or missing             | `list_controls`, `list_evidence`                                                               |
-| `atlas-audit-readiness` | Produce an audit-readiness snapshot for the current period   | `list_audit_periods`, `list_controls`, `list_evidence`, `list_exceptions`, `list_action_plans` |
+| Skill                   | Ask it to…                                                   | Tools used                                                                                   |
+| ----------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `atlas-risk-briefing`   | Summarize your top open risks, ranked, with treatment status | `list_risks`, `get_risk`                                                                     |
+| `atlas-freshness-sweep` | Find controls whose evidence is stale or missing             | `list_controls`, `get_control`                                                               |
+| `atlas-audit-readiness` | Produce an audit-readiness snapshot for the current period   | `list_audit_periods`, `list_controls`, `get_control`, `list_exceptions`, `list_action_plans` |
 
 All three are **read-only** — they only query your program. If a briefing suggests
 a change (say, re-treating a risk), the assistant uses the MCP **write tools**,
