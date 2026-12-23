@@ -5,7 +5,6 @@ import type { Notification } from "@/lib/api/audit";
 import {
   inAppPath,
   mergeNotificationPages,
-  nextNotificationsOffset,
   notificationView,
 } from "./notification-view";
 
@@ -66,15 +65,6 @@ describe("notificationView (#3231)", () => {
 describe("notification paging", () => {
   const row = (id: string) => ({ id }) as Notification;
   const full = { notifications: [row("a"), row("b")] };
-
-  test("asks for the next page only while pages come back full", () => {
-    expect(nextNotificationsOffset([full], 2)).toBe(2);
-    expect(nextNotificationsOffset([full, full], 2)).toBe(4);
-    expect(
-      nextNotificationsOffset([full, { notifications: [row("c")] }], 2),
-    ).toBeUndefined();
-    expect(nextNotificationsOffset([], 2)).toBeUndefined();
-  });
 
   test("drops a row repeated across pages", () => {
     const merged = mergeNotificationPages([

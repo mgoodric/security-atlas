@@ -79,6 +79,54 @@ func TestOscalCLI_SignVerifyEmbeddedRoundTrip(t *testing.T) {
 	}
 }
 
+// A keyless OK names the identity and issuer the reader has to compare.
+func TestOscalCLI_VerifyKeylessPrintsIdentityAndIssuer(t *testing.T) {
+	dir := writeUnsignedBundle(t)
+	t.Setenv("ATLAS_OSCAL_SIGNING_MODE", "embedded-ed25519")
+	t.Setenv("OSCAL_SIGNING_KEY", "")
+	if out, err := runOscalSignCmd(t, "sign", dir); err != nil {
+		t.Fatalf("sign: %v\n%s", err, out)
+	}
+	// Keep the signed digest and relabel the signature as keyless; a stub
+	// cosign accepts it.
+	manifest := filepath.Join(dir, "manifest.json")
+	raw, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	edited := strings.NewReplacer(
+		`"mode": "embedded-ed25519"`, `"mode": "cosign-keyless"`,
+		`"algorithm": "ed25519"`, `"algorithm": "cosign-keyless", "keyless": {
+      "certificate": "cert", "certificate_identity": "https://atlas.example/oscal-signer",
+      "certificate_oidc_issuer": "https://atlas.example", "rekor_log_index": 1,
+      "fulcio_url": "https://fulcio.example", "rekor_url": "https://rekor.example"}`,
+	).Replace(string(raw))
+	if err := os.WriteFile(manifest, []byte(edited), 0o600); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+	stub := filepath.Join(t.TempDir(), "cosign")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { //nolint:gosec // test stub
+		t.Fatalf("write stub: %v", err)
+	}
+	t.Setenv("ATLAS_OSCAL_SIGNING_MODE", "")
+	t.Setenv("ATLAS_COSIGN_BINARY", stub)
+
+	out, err := runOscalSignCmd(t, "verify", dir)
+	if err != nil {
+		t.Fatalf("verify: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"mode=cosign-keyless",
+		"certificate_identity: https://atlas.example/oscal-signer\n",
+		"certificate_oidc_issuer: https://atlas.example\n",
+		"Compare both",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("verify output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestOscalCLI_VerifyDetectsTamper(t *testing.T) {
 	t.Setenv("ATLAS_OSCAL_SIGNING_MODE", "embedded-ed25519")
 	t.Setenv("OSCAL_SIGNING_KEY", "")

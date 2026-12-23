@@ -8,9 +8,18 @@
 # reference, never anything taken from the bundle.
 #
 # Nothing in the bundle is written. The bundle is verified only if the last
-# line starts with OK and the exit status is 0.
+# line starts with OK and the exit status is 0. If a tool is missing, the
+# script says the bundle was not checked.
 set -euo pipefail
 export LC_ALL=C
+
+# Before the STOP trap: a missing tool says nothing about the bundle.
+for tool in jq sha256sum cosign; do
+  command -v "$tool" >/dev/null || {
+    echo "$tool is not installed; the bundle was not checked" >&2
+    exit 1
+  }
+done
 
 verified=no
 work=
@@ -34,14 +43,14 @@ fail() {
 bundle=$1
 key=$2
 [ -n "$key" ] || fail "no public key given"
-for tool in jq sha256sum cosign; do
-  command -v "$tool" >/dev/null || fail "$tool is not installed"
-done
 
 manifest=$bundle/manifest.json
 [ -f "$manifest" ] || fail "no manifest.json in the bundle directory"
 jq -e -s 'length == 1 and (.[0] | type == "object")' "$manifest" >/dev/null ||
   fail "manifest.json is not one JSON object"
+# With each of the four names matched once below, this leaves no room for more.
+jq -e '.members | type == "array" and length == 4' "$manifest" >/dev/null ||
+  fail "manifest.json does not list exactly four documents"
 
 work=$(mktemp -d)
 hex64='^[0-9a-f]{64}$'
@@ -49,6 +58,7 @@ hex64='^[0-9a-f]{64}$'
 # The signature covers one "name:sha256" line per document, plus the freeze
 # revision line, in this order. The hashes come from the files themselves.
 : >"$work/lines"
+frozen="no freeze revision (an export from before freeze revisions)"
 for name in assessment-plan.json assessment-results.json freeze_revision poam.json ssp.json; do
   if [ "$name" = freeze_revision ]; then
     # Bundles from before freeze revisions have neither field.
@@ -61,6 +71,7 @@ for name in assessment-plan.json assessment-results.json freeze_revision poam.js
       "$manifest" >/dev/null || fail "revision_hash is not 64 hex characters"
     revision_hash=$(jq -r .revision_hash "$manifest" | tr -d '\r')
     echo "freeze_revision:$revision:$revision_hash" >>"$work/lines"
+    frozen="freeze_revision $revision (revision_hash $revision_hash)"
     continue
   fi
   file=$bundle/$name
@@ -98,4 +109,6 @@ cosign verify-blob --key "$key" --signature "$work/signature" \
 }
 
 verified=yes
-echo "OK: assessment-plan.json, assessment-results.json, poam.json and ssp.json are signed by $key"
+# The freeze values are printed as signed: another reader of a manifest with a
+# repeated key may show different ones.
+echo "OK: assessment-plan.json, assessment-results.json, poam.json and ssp.json, with $frozen, are signed by $key"
