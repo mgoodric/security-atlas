@@ -8,9 +8,10 @@
 --      like oauth_revoked_tokens it is consulted before any tenant context,
 --      and a user id is the only thing it names.
 --   3. me_audit_log gains four actions. The CHECK is rewritten in full from
---      20261323000000: every existing value is kept.
+--      20261323000000 plus 'api_key_exchange' from 20261326000000 (#3223),
+--      which lands first, so that neither drops the other's values.
 --
--- ADR-0030. Reversible via 20261324000000_local_password_resets.down.sql.
+-- ADR-0030. Reversible via 20261328000000_local_password_resets.down.sql.
 
 CREATE TABLE local_password_resets (
     id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -113,6 +114,7 @@ ALTER TABLE me_audit_log
         'local_invite_cancel',
         'local_invite_accept',
         'tenant_local_invites_update',
+        'api_key_exchange',
         'local_password_change',
         'local_password_reset_issue',
         'local_password_reset_accept',
