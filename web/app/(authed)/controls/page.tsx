@@ -70,6 +70,7 @@ import {
   type ListColumn,
 } from "@/components/list";
 import { DemoBadge } from "@/components/demo-badge";
+import { UnknownFrameworkNotice } from "@/components/list/unknown-framework-notice";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -101,6 +102,13 @@ import { useSeesPage } from "@/components/modules-context";
 import { getMe } from "@/lib/api/me";
 import { useDebounced } from "@/lib/use-debounced";
 import { APIError } from "@/lib/api/base";
+import { listFrameworksWithVersions } from "@/lib/api/framework-import";
+import {
+  frameworkFilterOptions,
+  namesNoFramework,
+  resolveFrameworkFilter,
+  unloadedFrameworkOptions,
+} from "@/lib/framework-filter";
 import {
   CONTROLS_EXPORT_FORMATS,
   CONTROLS_EXPORT_FORMAT_LABELS,
@@ -300,16 +308,6 @@ const FRESHNESS_OPTIONS: { value: string; label: string }[] = [
   ...enumOptions("FreshnessState"),
 ];
 
-const FRAMEWORK_OPTIONS: { value: string; label: string }[] = [
-  { value: ALL, label: "All frameworks" },
-  { value: "soc2", label: "SOC 2" },
-  { value: "iso27001", label: "ISO 27001" },
-  { value: "nist_csf", label: "NIST CSF" },
-  { value: "pci_dss", label: "PCI DSS" },
-  { value: "hipaa", label: "HIPAA" },
-  { value: "gdpr", label: "GDPR" },
-];
-
 // Slice 468 — convert a server saved-view (flat string-map filters) to the
 // page's typed SavedView. sanitizeFilters narrows the map to the slice-224
 // ControlFilters shape (unknown keys dropped, missing keys -> ALL) so a row
@@ -340,14 +338,33 @@ function ControlsPageInner() {
   //
   // #2131: each value is checked against what the platform accepts, so a
   // hand-edited URL widens the list rather than failing it with a 400.
+  // #3221: the framework options are the loaded frameworks plus the
+  // organisation's own. SCF is left out: the framework filter matches the
+  // frameworks mapped onto SCF, never SCF itself.
+  const frameworksQ = useQuery({
+    queryKey: ["frameworks", "versions"],
+    queryFn: listFrameworksWithVersions,
+  });
+  const loadedFrameworks = useMemo(
+    () => frameworksQ.data && frameworkFilterOptions(frameworksQ.data, ["scf"]),
+    [frameworksQ.data],
+  );
+  const rawFramework = search.get("framework") ?? ALL;
+  // SCF is loaded though not offered here, so naming it gets no notice.
+  const unknownFramework =
+    !!frameworksQ.data &&
+    namesNoFramework(rawFramework, frameworkFilterOptions(frameworksQ.data));
   const filters: ControlFilters = useMemo(() => {
     const out = { ...DEFAULT_FILTERS };
     for (const k of FILTER_KEYS) {
       const v = search.get(k);
       if (v) out[k] = v;
     }
+    out.framework = resolveFrameworkFilter(out.framework, loadedFrameworks);
     return normalizeFilters(out);
-  }, [search]);
+  }, [search, loadedFrameworks]);
+  const frameworkOptions =
+    loadedFrameworks ?? unloadedFrameworkOptions(filters.framework);
 
   // Slice 227 — current page index. URL is the source of truth so the
   // page is bookmarkable and survives refresh. Invalid / missing /
@@ -927,7 +944,7 @@ function ControlsPageInner() {
             id: "framework",
             label: "Framework",
             value: filters.framework,
-            options: FRAMEWORK_OPTIONS,
+            options: frameworkOptions,
           },
           {
             id: "family",
@@ -1527,6 +1544,12 @@ function ControlsPageInner() {
           bar (shown only when a selection exists). The save affordance
           is enabled only when at least one filter is active (saving the
           all-default filter set is meaningless). */}
+      {view === "mine" && unknownFramework ? (
+        <UnknownFrameworkNotice
+          value={rawFramework}
+          onClear={() => updateFilter("framework", ALL)}
+        />
+      ) : null}
       <SavedViewsBar
         views={savedViews}
         activeViewId={activeViewId}

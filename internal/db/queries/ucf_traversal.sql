@@ -236,10 +236,13 @@ ORDER BY f.slug, fv.version, r.code;
 -- Resolves "?framework_version=slug:version" into a framework_versions
 -- row. Used by both the anchor->requirements and control->coverage
 -- handlers to translate the URL param into a stable id for the pinned
--- traversal. NULL tenant_id constraint scopes to the global catalog.
+-- traversal. Resolves a bundled framework or the caller's own (#3221); own
+-- wins a shared slug. Run in a tenant transaction, or RLS hides own rows.
 SELECT fv.*
 FROM framework_versions fv
 JOIN frameworks f ON f.id = fv.framework_id
-WHERE f.slug = $1
-  AND fv.version = $2
-  AND f.tenant_id IS NULL;
+WHERE f.slug = sqlc.arg(slug)
+  AND fv.version = sqlc.arg(version)
+  AND (f.tenant_id IS NULL OR f.tenant_id = sqlc.arg(tenant_id))
+ORDER BY f.tenant_id NULLS LAST
+LIMIT 1;

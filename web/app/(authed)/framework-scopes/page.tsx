@@ -24,26 +24,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { listFrameworksWithVersions } from "@/lib/api/framework-import";
 import { pageTitle } from "@/lib/page-titles";
 import { Term } from "@/components/help/term";
 
 import { newScopeHref } from "./wizard";
-
-type Framework = {
-  id: string;
-  name: string;
-  slug: string;
-  issuer: string;
-  latest_version_id?: string;
-};
-
-async function fetchFrameworks(): Promise<Framework[]> {
-  const res = await fetch("/api/frameworks");
-  if (!res.ok) {
-    throw new Error(`${res.status} ${res.statusText}`);
-  }
-  return ((await res.json()) as { frameworks: Framework[] }).frameworks;
-}
 
 const SUBTITLE = (
   <>
@@ -56,8 +41,9 @@ const SUBTITLE = (
 
 export default function FrameworkScopesIndexPage() {
   const frameworksQ = useQuery({
-    queryKey: ["frameworks"],
-    queryFn: fetchFrameworks,
+    // #3221: the organisation's own frameworks come with `include=versions`.
+    queryKey: ["frameworks", "versions"],
+    queryFn: listFrameworksWithVersions,
   });
 
   return (
