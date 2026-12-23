@@ -92,6 +92,8 @@ type Row struct {
 // counts.
 type Parsed struct {
 	Headers []string `json:"headers"`
+	// HeaderRow is the file row the headers were read from.
+	HeaderRow int `json:"header_row"`
 	// Mapping is field -> header for each field a column was found for.
 	Mapping map[string]string `json:"mapping"`
 	// Missing lists the required fields no column was found for. While it is
@@ -153,6 +155,7 @@ func Parse(filename string, raw []byte, columnMap map[string]string) (*Parsed, e
 	if err != nil {
 		return nil, err
 	}
+	p.HeaderRow = content[header].n
 	for _, h := range content[header].cells {
 		p.Headers = append(p.Headers, strings.TrimSpace(h))
 	}

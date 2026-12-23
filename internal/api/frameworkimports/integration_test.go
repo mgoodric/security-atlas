@@ -295,7 +295,22 @@ func TestFrameworkImport_ACorrectionIsANewVersion(t *testing.T) {
 	if current != "2" || legacy != "1" || latest != "2" {
 		t.Fatalf("current=%s legacy=%s latest=%s", current, legacy, latest)
 	}
-	if n := e.count(t, a.id, "framework_requirements"); n != 4 {
+	// A bundled framework that later takes the name does not stop corrections.
+	fwID := uuid.New()
+	if _, err := e.migrate.Exec(context.Background(),
+		`INSERT INTO frameworks (id, name, slug, issuer) VALUES ($1, 'Late Arrival', $2, 'x')`,
+		fwID, "late_"+fwID.String()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = e.migrate.Exec(context.Background(), `DELETE FROM frameworks WHERE id = $1`, fwID) })
+	if _, err := e.migrate.Exec(context.Background(),
+		`UPDATE frameworks SET name = 'House Rules' WHERE id = $1`, fwID); err != nil {
+		t.Fatal(err)
+	}
+	if third := e.add(t, a.admin, "House Rules", "3"); third.status != http.StatusCreated {
+		t.Fatalf("correction after a bundled namesake: %d %s", third.status, third.raw)
+	}
+	if n := e.count(t, a.id, "framework_requirements"); n != 6 {
 		t.Fatalf("version 1's requirements must be untouched: %d rows", n)
 	}
 }

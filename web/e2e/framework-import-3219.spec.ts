@@ -31,7 +31,7 @@ test("upload, preview, confirm and browse a framework with no mappings", async (
   await page.getByRole("button", { name: "Preview" }).click();
 
   await expect(page.getByTestId("framework-import-summary")).toContainText(
-    "2 rows accepted, 2 rejected.",
+    "Headers read from row 1. 2 rows accepted, 2 rejected.",
   );
   await expect(page.getByTestId("framework-import-row")).toHaveCount(4);
   await expect(page.getByText("code already used on row 2")).toBeVisible();

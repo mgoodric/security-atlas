@@ -241,24 +241,6 @@ WITH unified AS (
 
     UNION ALL
 
-    -- 19. framework_import_audit_log (#3219): an organisation's own
-    -- framework or version added from a file.
-    SELECT
-        occurred_at,
-        actor          AS actor_id,
-        tenant_id,
-        'framework_import'::text AS kind,
-        'framework_version'::text AS target_type,
-        framework_version_id::text AS target_id,
-        action,
-        id             AS row_id,
-        subject_module,
-        (to_jsonb(fi) - 'tenant_id' - 'occurred_at' - 'actor'
-            - 'action' - 'framework_version_id' - 'subject_module')::jsonb AS payload_json
-    FROM framework_import_audit_log fi
-
-    UNION ALL
-
     -- 14. risk_audit_log (#1954): a risk moved between org units or
     -- levels, moved onto another category, or its record fields edited.
     -- The action is the row's action_type (placement_changed,
@@ -366,6 +348,24 @@ WITH unified AS (
         (to_jsonb(cf) - 'tenant_id' - 'occurred_at' - 'actor'
             - 'old_control_id' - 'subject_module')::jsonb AS payload_json
     FROM control_carry_forward_audit_log cf
+
+    UNION ALL
+
+    -- 19. framework_import_audit_log (#3219): an organisation's own
+    -- framework or version added from a file.
+    SELECT
+        occurred_at,
+        actor          AS actor_id,
+        tenant_id,
+        'framework_import'::text AS kind,
+        'framework_version'::text AS target_type,
+        framework_version_id::text AS target_id,
+        action,
+        id             AS row_id,
+        subject_module,
+        (to_jsonb(fi) - 'tenant_id' - 'occurred_at' - 'actor'
+            - 'action' - 'framework_version_id' - 'subject_module')::jsonb AS payload_json
+    FROM framework_import_audit_log fi
 )
 SELECT
     unified.occurred_at,
@@ -647,9 +647,6 @@ WITH unified AS (
     SELECT occurred_at, actor, 'control_import', action, '', ''
     FROM control_import_audit_log
     UNION ALL
-    SELECT occurred_at, actor, 'framework_import', action, '', ''
-    FROM framework_import_audit_log
-    UNION ALL
     SELECT created_at, actor, 'risk', action_type, '', ''
     FROM risk_audit_log
     UNION ALL
@@ -664,6 +661,9 @@ WITH unified AS (
     UNION ALL
     SELECT occurred_at, actor, 'control_carry_forward', 'carry_forward', '', ''
     FROM control_carry_forward_audit_log
+    UNION ALL
+    SELECT occurred_at, actor, 'framework_import', action, '', ''
+    FROM framework_import_audit_log
 ),
 tuples AS (
     SELECT DISTINCT

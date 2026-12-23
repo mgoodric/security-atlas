@@ -1,4 +1,4 @@
--- Reverses 20261343000000. Frameworks already uploaded stay; only the app
+-- Reverses 20261344000000. Frameworks already uploaded stay; only the app
 -- role's ability to add more goes. The audit log is dropped only when empty.
 REVOKE INSERT ON framework_requirements FROM atlas_app;
 

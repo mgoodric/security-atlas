@@ -82,7 +82,7 @@ func TestParse_ColumnsMatchedByHand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Accepted != 1 || p.Rows[1].Title != "Erste" || p.Rows[0].Reason != "above the header row" {
+	if p.Accepted != 1 || p.HeaderRow != 2 || p.Rows[1].Title != "Erste" || p.Rows[0].Reason != "above the header row" {
 		t.Fatalf("%+v", p)
 	}
 	for name, m := range map[string]map[string]string{

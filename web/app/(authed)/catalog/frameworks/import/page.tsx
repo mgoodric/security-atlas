@@ -6,7 +6,7 @@
 // rejected with the reason, and columns the platform did not recognise are
 // matched by hand. Confirm re-sends the same file with the preview's hash.
 
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
@@ -43,6 +43,7 @@ export default function FrameworkImportPage() {
   const router = useRouter();
   const { toast } = useToast();
   const ids = useId();
+  const queryClient = useQueryClient();
   const [file, setFile] = useState<File | null>(null);
   const [name, setName] = useState("");
   const [version, setVersion] = useState("");
@@ -63,6 +64,7 @@ export default function FrameworkImportPage() {
   const addM = useMutation({
     mutationFn: () => addFramework(upload(mapping), preview!.file_sha256),
     onSuccess: (added) => {
+      void queryClient.invalidateQueries({ queryKey: ["frameworks"] });
       toast(`Framework added: ${added.requirements} requirements`);
       router.push(`/catalog/frameworks/${added.framework_version_id}`);
     },
@@ -204,7 +206,8 @@ export default function FrameworkImportPage() {
           ) : (
             <>
               <p className="text-sm" data-testid="framework-import-summary">
-                {preview.accepted} rows accepted, {preview.rejected} rejected.
+                Headers read from row {preview.header_row}. {preview.accepted}{" "}
+                rows accepted, {preview.rejected} rejected.
                 {preview.blank_rows > 0
                   ? ` ${preview.blank_rows} blank rows skipped.`
                   : ""}
@@ -224,7 +227,9 @@ export default function FrameworkImportPage() {
               ) : null}
               <Button
                 onClick={() => addM.mutate()}
-                disabled={busy || preview.accepted === 0}
+                // A failed re-preview leaves the last one on screen, matched
+                // to other columns than a confirm would now send.
+                disabled={busy || previewM.isError || preview.accepted === 0}
               >
                 {addM.isPending
                   ? "Adding…"

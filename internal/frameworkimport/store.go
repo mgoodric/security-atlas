@@ -129,6 +129,27 @@ func (s *Store) Target(ctx context.Context, name, version string) (Target, error
 	return t, err
 }
 
+// refuseBundledName refuses a new framework that reads as a bundled one. An
+// organisation's existing framework is not re-checked: a later release that
+// bundles its name must not stop its corrections.
+func refuseBundledName(ctx context.Context, tx pgx.Tx, name string) error {
+	rows, err := tx.Query(ctx, `SELECT slug, name FROM frameworks WHERE tenant_id IS NULL`)
+	if err != nil {
+		return fmt.Errorf("frameworkimport: list bundled frameworks: %w", err)
+	}
+	bundled, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ Slug, Name string }])
+	if err != nil {
+		return fmt.Errorf("frameworkimport: list bundled frameworks: %w", err)
+	}
+	for _, b := range bundled {
+		if clashes(name, b.Slug, b.Name) {
+			return ErrBundledName
+		}
+	}
+
+	return nil
+}
+
 // resolveTarget validates name and version against the catalog and the
 // tenant's frameworks. lock takes the existing framework row FOR UPDATE so two
 // uploads of new versions run one after the other.
@@ -143,27 +164,13 @@ func resolveTarget(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, name, ver
 		return t, ErrVersion
 	}
 
-	rows, err := tx.Query(ctx, `SELECT slug, name FROM frameworks WHERE tenant_id IS NULL`)
-	if err != nil {
-		return t, fmt.Errorf("frameworkimport: list bundled frameworks: %w", err)
-	}
-	bundled, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ Slug, Name string }])
-	if err != nil {
-		return t, fmt.Errorf("frameworkimport: list bundled frameworks: %w", err)
-	}
-	for _, b := range bundled {
-		if clashes(t.Name, b.Slug, b.Name) {
-			return t, ErrBundledName
-		}
-	}
-
 	q := `SELECT id, name FROM frameworks WHERE tenant_id = $1 AND slug = $2`
 	if lock {
 		q += ` FOR UPDATE`
 	}
-	err = tx.QueryRow(ctx, q, tenantID, t.Slug).Scan(&t.frameworkID, &t.Name)
+	err := tx.QueryRow(ctx, q, tenantID, t.Slug).Scan(&t.frameworkID, &t.Name)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return t, nil
+		return t, refuseBundledName(ctx, tx, t.Name)
 	}
 	if err != nil {
 		return t, fmt.Errorf("frameworkimport: read framework: %w", err)

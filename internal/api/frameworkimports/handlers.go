@@ -115,8 +115,12 @@ func (h *Handler) read(w http.ResponseWriter, r *http.Request) (upload, bool) {
 		refuse(w, r, err)
 		return up, false
 	}
+	actor := cred.UserID
+	if actor == "" {
+		actor = cred.ID // a machine credential names no user
+	}
 	return upload{
-		actor:    cred.UserID,
+		actor:    actor,
 		fileName: strings.ToValidUTF8(filepath.Base(header.Filename), "?"),
 		sha256:   frameworkimport.Digest(raw),
 		name:     r.FormValue("name"),

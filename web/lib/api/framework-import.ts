@@ -45,6 +45,7 @@ export type ImportRow = {
 
 export type ImportPreview = {
   headers: string[];
+  header_row: number;
   mapping: Partial<Record<ImportField, string>>;
   missing_fields: ImportField[];
   rows: ImportRow[];
