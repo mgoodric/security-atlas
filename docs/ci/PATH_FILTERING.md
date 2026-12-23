@@ -74,8 +74,8 @@ The filter list lives inline in `.github/workflows/ci.yml` under the
   `data/crosswalks/**` (#2676)
 - Containers + deploy: `Dockerfile*`, `**/Dockerfile`,
   `docker-compose*.yml`, `deploy/**`
-- Build / tool config: `.github/workflows/**`, `justfile`,
-  `.golangci.yml`, `.pre-commit-config.yaml`, `scripts/**`
+- Build / tool config: `.github/workflows/**`, `.github/actions/**`,
+  `justfile`, `.golangci.yml`, `.pre-commit-config.yaml`, `scripts/**`
 
 Anything else is `code: false`. The big buckets are `*.md`,
 `Plans/**`, `docs/**`, `LICENSE`, `CHANGELOG.md`, `.gitignore`,

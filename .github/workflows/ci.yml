@@ -174,6 +174,7 @@ jobs:
               - 'docker-compose*.yml'
               - 'deploy/**'
               - '.github/workflows/**'
+              - '.github/actions/**'
               - 'justfile'
               - '.golangci.yml'
               - 'pyproject.toml'
@@ -1743,6 +1744,9 @@ jobs:
           disable-sudo: true
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Self-test the Playwright install script (#3343)
+        working-directory: .
+        run: bash scripts/install-playwright-chromium_test.sh
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
         with:
           node-version-file: .nvmrc
@@ -1856,7 +1860,9 @@ jobs:
     needs: [changes, build-atlas]
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # #3343 — 30 for the job plus the chromium step's 16-minute ceiling, so
+    # a slow install does not eat the tests' time.
+    timeout-minutes: 45
     # Slice 082 — un-quarantined. Slice 079's `continue-on-error: true`
     # is removed; the job again fails the PR on red. The seed-data
     # harness (`web/e2e/seed.ts`, `fixtures/e2e/*.sql`) supplies the
@@ -1965,8 +1971,8 @@ jobs:
         working-directory: web
         run: npm run build
       - name: Install Playwright chromium
-        working-directory: web
-        run: npx playwright install --with-deps chromium
+        uses: ./.github/actions/playwright-chromium
+        timeout-minutes: 16
       # Slice 418 — same action, services off / atlas on, sitting exactly
       # where the inlined `Start atlas server` step did. atlas-test-mode
       # mirrors this job's job-level env and is EXPLICIT (P0-2/P0-3): '1'
@@ -2092,7 +2098,9 @@ jobs:
     needs: [changes, build-atlas]
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # #3343 — 30 for the job plus the chromium step's 16-minute ceiling, so
+    # a slow install does not eat the tests' time.
+    timeout-minutes: 45
     # Slice 399 — BLOCKING. This leg builds + boots the Next.js
     # `output: "standalone"` server (slice 387 harness) and runs BOTH
     # prod-build-only regression specs against it with ATLAS_PROD_BUILD=1:
@@ -2215,8 +2223,8 @@ jobs:
         working-directory: web
         run: node scripts/check-forwarded-for.mjs
       - name: Install Playwright chromium
-        working-directory: web
-        run: npx playwright install --with-deps chromium
+        uses: ./.github/actions/playwright-chromium
+        timeout-minutes: 16
       # Slice 418 — same action, services off / atlas on, sitting exactly
       # where the inlined `Start atlas server` step did. atlas-test-mode /
       # atlas-issuer-url mirror this job's job-level env, EXPLICIT per
@@ -2328,7 +2336,9 @@ jobs:
     needs: [changes, build-atlas]
     if: github.event_name == 'pull_request' && needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # #3343 — 30 for the job plus the chromium step's 16-minute ceiling, so
+    # a slow install does not eat the tests' time.
+    timeout-minutes: 45
     continue-on-error: true
     permissions:
       contents: read
@@ -2414,8 +2424,8 @@ jobs:
         working-directory: web
         run: npm run build
       - name: Install Playwright chromium
-        working-directory: web
-        run: npx playwright install --with-deps chromium
+        uses: ./.github/actions/playwright-chromium
+        timeout-minutes: 16
       # Slice 418 — same action, services off / atlas on, sitting exactly
       # where the inlined `Start atlas server` step did. atlas-test-mode /
       # atlas-issuer-url are EXPLICITLY EMPTY (P0-2/P0-3) — this job's
