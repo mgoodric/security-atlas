@@ -22,10 +22,12 @@ const routeModulesGolden = "../testdata/routes_modules.golden"
 func TestApproveRoutes_ResolveToOwningModule(t *testing.T) {
 	t.Parallel()
 	golden := readRouteOwners(t)
-	if len(approveRoutes) != len(Types) {
-		t.Fatalf("approveRoutes has %d entries, Types has %d", len(approveRoutes), len(Types))
+	// An AI proposal is listed whatever its module (#3229), so only the
+	// record types have an approve route here.
+	if len(approveRoutes) != len(recordTypes) {
+		t.Fatalf("approveRoutes has %d entries, recordTypes has %d", len(approveRoutes), len(recordTypes))
 	}
-	for _, typ := range Types {
+	for _, typ := range recordTypes {
 		path, ok := approveRoutes[typ]
 		if !ok {
 			t.Errorf("%s: no approveRoutes entry", typ)

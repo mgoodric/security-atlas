@@ -157,6 +157,7 @@ GET /v1/mcp/write-proposals 11
 GET /v1/mcp/write-proposals/{id} 11
 GET /v1/me 11
 GET /v1/me/acknowledgments 11
+GET /v1/me/api-keys 11
 GET /v1/me/audit-period 11
 GET /v1/me/audit-periods 11
 GET /v1/me/email-channel 11

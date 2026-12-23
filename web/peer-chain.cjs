@@ -5,7 +5,7 @@
 //
 // Why a preload: Next.js 16 fills X-Forwarded-For with the socket peer
 // only when the header is absent (base-server.js: `??=`), and its
-// rewrite proxy (/v1/*, /health, /metrics) forwards the header verbatim,
+// rewrite proxy (the paths proxy.ts forwards to atlas) forwards the header verbatim,
 // for plain requests and for WebSocket upgrades alike (httpxy `ws: true`).
 // A browser that sends its own X-Forwarded-For therefore both erases the
 // socket peer and reaches atlas unchanged, which atlas trusts because it
@@ -141,6 +141,17 @@ const REQUEST_EVENTS = new Set([
   "checkExpectation",
 ]);
 
+// #2024: proxy.ts forwards to atlas with a middleware rewrite, and Next
+// copies the destination onto the response as x-middleware-rewrite. That is
+// the internal atlas address, so it never leaves web.
+function withholdRewriteTarget(proto) {
+  const setHeader = proto.setHeader;
+  proto.setHeader = function (name, value) {
+    if (String(name).toLowerCase() === "x-middleware-rewrite") return this;
+    return setHeader.call(this, name, value);
+  };
+}
+
 function wrapEmit(proto, trusted) {
   const emit = proto.emit;
   proto.emit = function (event, req, ...rest) {
@@ -157,6 +168,7 @@ if (!globalThis[PEER_CHAIN_INSTALLED]) {
   if (https.Server.prototype.emit !== http.Server.prototype.emit) {
     wrapEmit(https.Server.prototype, trusted);
   }
+  withholdRewriteTarget(http.ServerResponse.prototype);
   globalThis[PEER_CHAIN_INSTALLED] = true;
 }
 

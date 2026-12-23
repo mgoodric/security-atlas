@@ -3,16 +3,15 @@
 //
 // Runs the standalone build (`npm run build:standalone`) the way
 // web.Dockerfile does, with the web/peer-chain.cjs preload, in front of a
-// stand-in atlas on :8080 that records the X-Forwarded-For it receives.
+// stand-in atlas that records the X-Forwarded-For it receives.
 // It drives every path that reaches atlas:
 //
 //   - the /v1/* rewrite (Next's proxy forwards headers verbatim);
 //   - a WebSocket upgrade on the same rewrite (httpxy `ws: true`);
 //   - the /login server action (signInLocal's server-side fetch).
 //
-// Port 8080 is the build-time rewrite destination (next.config.ts
-// defaults ATLAS_HTTP_URL to http://localhost:8080), so CI runs this
-// before the real atlas starts. Exit 0 on pass, 1 on any failed
+// The build has no ATLAS_HTTP_URL; the server is given one at start, on a
+// port the fallback does not name. Exit 0 on pass, 1 on any failed
 // assertion.
 //
 // Usage (from web/): node scripts/check-forwarded-for.mjs
@@ -22,7 +21,9 @@ import http from "node:http";
 import { fileURLToPath } from "node:url";
 
 const WEB_DIR = fileURLToPath(new URL("..", import.meta.url));
-const ATLAS_PORT = 8080;
+// Not 8080, the fallback: reaching it shows the built web image reads
+// ATLAS_HTTP_URL at runtime (#2024).
+const ATLAS_PORT = 18999;
 const WEB_PORT = 13999;
 const WEB = `http://127.0.0.1:${WEB_PORT}`;
 
@@ -74,6 +75,7 @@ function startWeb(env) {
         PORT: String(WEB_PORT),
         HOSTNAME: "127.0.0.1",
         ATLAS_HTTP_URL: `http://127.0.0.1:${ATLAS_PORT}`,
+        WEB_FORWARD_METRICS: "",
         ...env,
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -182,12 +184,32 @@ const forged = {
   "X-Atlas-Peer-Chain": "198.51.100.67",
 };
 
+// #3224: /metrics is forwarded only when the running server is told to.
+const metrics = async () => {
+  const before = seen.length;
+  const res = await fetch(`${WEB}/metrics`, { redirect: "manual" });
+  return [res.status, seen.length - before];
+};
 try {
   // 1. Browsers connect to web directly: a forged header is replaced by
   //    the socket peer on every path.
   let web = await launch({ WEB_TRUSTED_PROXY_CIDRS: "" });
   if (!(await waitReady(web)))
     throw new Error(`web did not start:\n${web.log()}`);
+  // #2024: the forwarding target is internal; the response must not name it.
+  const forwardedResponse = await fetch(`${WEB}/v1/me`);
+  check(
+    "forwarded response withholds the atlas address",
+    forwardedResponse.headers.get("x-middleware-rewrite"),
+    null,
+  );
+
+  check(
+    "/metrics unset: sign-in redirect, not forwarded",
+    await metrics(),
+    [307, 0],
+  );
+
   check("rewrite, direct browser, forged XFF", await viaRewrite(forged), [
     "127.0.0.1",
   ]);
@@ -231,6 +253,12 @@ try {
     await viaRewrite({ "X-Forwarded-For": "6.6.6.6, 198.51.100.1" }),
     ["198.51.100.1"],
   );
+  await stopWeb(web);
+
+  web = await launch({ WEB_FORWARD_METRICS: "true" });
+  if (!(await waitReady(web)))
+    throw new Error(`web did not start:\n${web.log()}`);
+  check("/metrics true: forwarded", await metrics(), [401, 1]);
   await stopWeb(web);
 
   // 3. A malformed allowlist stops web at boot instead of trusting the

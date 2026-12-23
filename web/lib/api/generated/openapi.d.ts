@@ -1523,7 +1523,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/approvals — what the caller can approve now (requested exceptions, proposed risk acceptances, policies under review and framework scopes in review), each under its approve handler's gate; counts per type (#2119) */
+        /** GET /v1/approvals — what the caller can approve now (requested exceptions, proposed risk acceptances, policies under review and framework scopes in review), each under its approve handler's gate, plus the pending AI write proposals a tenant admin may decide; counts per type (#2119, #3229) */
         get: operations["get-v1-approvals"];
         put?: never;
         post?: never;
@@ -3972,7 +3972,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** List your own API keys and the roles you may give a new one */
+        get: operations["get-v1-me-api-keys"];
         put?: never;
         /** Issue your own API key, to exchange for an access token */
         post: operations["post-v1-me-api-keys"];
@@ -12214,6 +12215,26 @@ export interface operations {
         };
     };
     "get-v1-me-acknowledgments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "get-v1-me-api-keys": {
         parameters: {
             query?: never;
             header?: never;

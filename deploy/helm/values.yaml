@@ -121,6 +121,9 @@ web:
   #    web takes its direct peer as the client, which behind an Ingress is
   #    the controller. A malformed value stops web at boot.
   trustedProxyCIDRs: ""
+  # -- WEB_FORWARD_METRICS: forward /metrics through web to atlas. It asks
+  #    for no sign-in, so leave it off unless the network restricts it.
+  forwardMetrics: false
   nodeSelector: {}
   tolerations: []
   affinity: {}

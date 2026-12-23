@@ -2,7 +2,7 @@
 //
 //   GET /api/policies/{id}/pdf -> GET /v1/policies/{id}/pdf
 //
-// Why a route and not the /v1 rewrite in next.config.ts: Next cuts a
+// Why a route and not the /v1 rewrite in web/proxy.ts: Next cuts a
 // rewritten request off after 30s without a response, which is shorter than
 // the platform's render deadline, so a slow render ended as a plain-text 500
 // with neither the PDF nor the platform's 503.

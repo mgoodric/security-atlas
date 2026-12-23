@@ -78,6 +78,11 @@ spec:
                 configMapKeyRef:
                   name: {{ include "security-atlas.configMapName" . }}
                   key: WEB_TRUSTED_PROXY_CIDRS
+            - name: WEB_FORWARD_METRICS
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "security-atlas.configMapName" . }}
+                  key: WEB_FORWARD_METRICS
             {{- with .Values.web.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

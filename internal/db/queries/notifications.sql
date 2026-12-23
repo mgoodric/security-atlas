@@ -21,23 +21,41 @@ VALUES ($1, $2, $3, $4, $5, now())
 RETURNING *;
 
 -- name: ListNotificationsForUser :many
--- Recipient-scoped list. Unread first (NULLS FIRST on read_at), then
--- newest first within each read-status bucket. The index
--- idx_notifications_recipient_unread_first directly serves this order.
--- $3 is the limit and $4 the offset for paging.
+-- Recipient-scoped list: unread first, then newest first within each
+-- read-status bucket, id as the tie-break. The (tenant_id,
+-- recipient_user_id) prefix of idx_notifications_recipient_unread_first
+-- narrows the rows; the order is sorted per recipient.
+--
+-- hidden_types leaves out the kinds the recipient turned off in the app
+-- (#3284). A nil slice arrives as NULL, hence the COALESCE: `<> ALL(NULL)`
+-- would return nothing.
+--
+-- Paging is by row_limit with row_offset, or with the after_* cursor: the
+-- read flag, created_at and id of the last row already returned (all three
+-- together). A cursor does not shift when rows are marked read.
 SELECT * FROM notifications
-WHERE tenant_id         = $1
-  AND recipient_user_id = $2
-ORDER BY read_at NULLS FIRST, created_at DESC, id ASC
-LIMIT $3 OFFSET $4;
+WHERE tenant_id         = sqlc.arg(tenant_id)
+  AND recipient_user_id = sqlc.arg(recipient_user_id)
+  AND type <> ALL(COALESCE(sqlc.narg(hidden_types)::text[], '{}'))
+  AND (
+    sqlc.narg(after_id)::uuid IS NULL
+    OR (read_at IS NOT NULL) > sqlc.narg(after_read)::boolean
+    OR ((read_at IS NOT NULL) = sqlc.narg(after_read)::boolean
+        AND (created_at < sqlc.narg(after_created_at)::timestamptz
+             OR (created_at = sqlc.narg(after_created_at)::timestamptz
+                 AND id > sqlc.narg(after_id)::uuid)))
+  )
+ORDER BY (read_at IS NOT NULL), created_at DESC, id ASC
+LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
 
 -- name: CountUnreadNotificationsForUser :one
 -- Used by the /v1/me/notifications response to surface the unread count
--- in the page header.
+-- in the page header. hidden_types: as ListNotificationsForUser.
 SELECT COUNT(*) AS unread_count
 FROM notifications
-WHERE tenant_id         = $1
-  AND recipient_user_id = $2
+WHERE tenant_id         = sqlc.arg(tenant_id)
+  AND recipient_user_id = sqlc.arg(recipient_user_id)
+  AND type <> ALL(COALESCE(sqlc.narg(hidden_types)::text[], '{}'))
   AND read_at IS NULL;
 
 -- name: MarkNotificationRead :one

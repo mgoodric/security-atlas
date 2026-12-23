@@ -157,6 +157,7 @@ GET /v1/mcp/write-proposals settings_admin
 GET /v1/mcp/write-proposals/{id} settings_admin
 GET /v1/me settings_admin
 GET /v1/me/acknowledgments policies
+GET /v1/me/api-keys settings_admin
 GET /v1/me/audit-period audit_periods
 GET /v1/me/audit-periods audit_periods
 GET /v1/me/email-channel settings_admin

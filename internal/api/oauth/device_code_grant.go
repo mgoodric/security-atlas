@@ -26,6 +26,7 @@
 package oauth
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -70,6 +71,14 @@ func (t *TokenEndpoint) handleDeviceCode(w http.ResponseWriter, r *http.Request)
 	if deviceCode == "" || clientID == "" {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request",
 			"device_code and client_id are required")
+		return
+	}
+
+	// Anything that is not the shape this server issues names no code, and
+	// is refused before it is remembered or looked up.
+	if !wellFormedDeviceCode(deviceCode) {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_grant",
+			"the device code is invalid")
 		return
 	}
 
@@ -202,11 +211,26 @@ func buildDeviceCodeClaims(issuer string, row *DeviceCodeRow, now time.Time) (jw
 	}, nil
 }
 
+// wellFormedDeviceCode reports whether code has the length and alphabet of
+// generateDeviceCode's output.
+func wellFormedDeviceCode(code string) bool {
+	if len(code) != base64.RawURLEncoding.EncodedLen(DeviceCodeByteLen) {
+		return false
+	}
+	_, err := base64.RawURLEncoding.Strict().DecodeString(code)
+	return err == nil
+}
+
+// maxDevicePollEntries caps the codes the poll tracker remembers at once.
+const maxDevicePollEntries = 10_000
+
 // devicePollTracker enforces the RFC 8628 §3.5 5-second poll floor
-// per device_code. Bounded by entries-expire-with-device-code-TTL.
+// per device_code. An entry older than the floor decides nothing, so it is
+// dropped; the map holds at most maxDevicePollEntries.
 type devicePollTracker struct {
 	mu        sync.Mutex
 	lastPoll  map[string]time.Time
+	prunedAt  time.Time
 	now       func() time.Time
 	minWindow time.Duration
 }
@@ -225,15 +249,26 @@ func newDevicePollTracker(now func() time.Time) *devicePollTracker {
 // Allow returns true iff at least DevicePollInterval seconds have
 // elapsed since the last successful poll for device_code, OR no
 // prior poll has been recorded. First poll always passes (RFC 8628
-// §3.5: the CLI's first poll is allowed immediately).
+// §3.5: the CLI's first poll is allowed immediately). A new code that
+// arrives while the tracker is full passes unrecorded: refusing it would
+// stop real sign-ins.
 func (p *devicePollTracker) Allow(deviceCode string, now time.Time) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if last, ok := p.lastPoll[deviceCode]; ok {
-		if now.Sub(last) < p.minWindow {
-			return false
+	if now.Sub(p.prunedAt) >= p.minWindow {
+		for code, last := range p.lastPoll {
+			if now.Sub(last) >= p.minWindow {
+				delete(p.lastPoll, code)
+			}
 		}
+		p.prunedAt = now
 	}
-	p.lastPoll[deviceCode] = now
+	last, seen := p.lastPoll[deviceCode]
+	if seen && now.Sub(last) < p.minWindow {
+		return false
+	}
+	if seen || len(p.lastPoll) < maxDevicePollEntries {
+		p.lastPoll[deviceCode] = now
+	}
 	return true
 }

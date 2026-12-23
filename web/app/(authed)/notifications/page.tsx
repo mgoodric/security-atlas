@@ -18,11 +18,10 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Timestamp } from "@/components/ui/timestamp";
-import { listNotifications, NOTIFICATIONS_PAGE_SIZE } from "@/lib/api/audit";
+import { listNotifications } from "@/lib/api/audit";
 import { APIError } from "@/lib/api/base";
 import {
   mergeNotificationPages,
-  nextNotificationsOffset,
   notificationView,
 } from "@/lib/notification-view";
 import { PAGE_TITLES } from "@/lib/page-titles";
@@ -40,9 +39,10 @@ export default function NotificationsPage() {
   const q = useInfiniteQuery({
     queryKey: ["notifications"],
     queryFn: ({ pageParam }) => listNotifications(pageParam),
-    initialPageParam: 0,
-    getNextPageParam: (_last, pages) =>
-      nextNotificationsOffset(pages, NOTIFICATIONS_PAGE_SIZE),
+    // A cursor on the last row, not an offset: marking rows read here or in
+    // another tab does not make the next page skip any (#3284).
+    initialPageParam: "",
+    getNextPageParam: (last) => last.next_cursor,
   });
   const read = useMutation({
     mutationFn: markRead,
@@ -144,7 +144,9 @@ export default function NotificationsPage() {
         <Button
           variant="outline"
           size="sm"
-          disabled={q.isFetchingNextPage}
+          // Loading more during a refetch would cancel it and leave a
+          // marked row showing as unread.
+          disabled={q.isFetching}
           onClick={() => q.fetchNextPage()}
           data-testid="notifications-load-more"
         >

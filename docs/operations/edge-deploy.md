@@ -58,8 +58,9 @@ cd ~/security-atlas && git pull
 ```
 
 You only need the repo for the compose template + `.env.example` —
-the actual binaries come from GHCR. A `git pull` once per docs-update
-is enough; Watchtower handles image updates.
+the actual binaries come from GHCR. Watchtower updates only the images,
+so it does not replace a `git pull`; see
+[Upgrading](#upgrading-pull-the-compose-not-just-the-image).
 
 ### 2. Create the edge .env file
 
@@ -144,23 +145,23 @@ The `/v1` API path that the browser hits will land at `web-edge`
 which proxies it through the BFF to `atlas-edge` on the internal
 Docker network — same shape as stable.
 
-**Note (slice 208):** the browser-side `/v1/*`, `/health`, and
-`/metrics` paths are now forwarded to the atlas backend by Next.js
-rewrites declared in `web/next.config.ts`, using the existing
-`ATLAS_HTTP_URL` env var. **No reverse-proxy path-routing config is
-required** for these three prefixes. If you previously added
-`Location /v1/`, `Location /health`, or `Location /metrics` blocks
+**Note:** the web app forwards the browser-side `/v1/*` and `/health` paths
+to the atlas backend named by `ATLAS_HTTP_URL`, read when each request
+arrives (`web/proxy.ts`), and `/metrics` when `WEB_FORWARD_METRICS=true`.
+**No reverse-proxy path-routing config is required** for them. If you
+previously added `Location /v1/`, `Location /health`, or `Location /metrics`
+blocks
 to NPM (or equivalent in Caddy/Traefik/nginx) pointing at the atlas
 backend port, you can either:
 
 - **Keep them.** One fewer in-app proxy hop on the data path;
   marginal latency benefit. Harmless if both routing layers point
   at the same atlas backend.
-- **Remove them.** Simpler reverse-proxy config; the Next.js
-  rewrite handles forwarding. This is the recommended config for
+- **Remove them.** Simpler reverse-proxy config; the web app
+  handles forwarding. This is the recommended config for
   new deployments.
 
-Either path works. The Next.js rewrite is the in-repo default; the
+Either path works. Forwarding by the web app is the in-repo default; the
 NPM path-routing is the operator escape hatch.
 
 ### 5. Watchtower
@@ -285,12 +286,18 @@ Never promote a commit to stable until edge has confirmed it green.
 
 ## Upgrading: pull the compose, not just the image
 
-**The rule:** an edge upgrade means pulling the updated
-`docker-compose.edge.yml` (+ `.env.example` deltas) and re-running
-`up -d` — not relying on Watchtower alone.
+**The rule:** update the compose file and the images together. An edge
+upgrade means pulling the updated `docker-compose.edge.yml`
+(+ `.env.example` deltas) and the images, then re-running `up -d`, not
+relying on Watchtower alone.
 
 ```sh
 cd ~/security-atlas && git pull        # refresh the compose template + .env.example
+docker compose \
+  -f deploy/docker/docker-compose.edge.yml \
+  --env-file deploy/docker/.env.edge \
+  -p security-atlas-edge \
+  pull                                 # refresh the images; `up -d` keeps cached ones
 docker compose \
   -f deploy/docker/docker-compose.edge.yml \
   --env-file deploy/docker/.env.edge \
@@ -300,8 +307,8 @@ docker compose \
 
 **New image: `security-atlas-oscal-bridge`.** The compose file now runs the
 OSCAL bridge, so this upgrade is how an existing box gets it; Watchtower
-does not add services. Before you run `up -d`, confirm the image is
-published and pullable:
+does not add services. Before you run the commands above, confirm the image
+is published and pullable:
 
 ```sh
 docker pull ghcr.io/mgoodric/security-atlas-oscal-bridge:edge
@@ -324,6 +331,26 @@ schema (the confirmed 2026-06-05 and 2026-06-07 incidents).
 This is the slice-473 mechanism that
 [`docs/SELF_HOSTING.md`](../SELF_HOSTING.md#upgrading-pull-the-compose-not-just-the-image)
 documents for the stable channel; the edge channel works the same way.
+
+### A compose file that stops the newer image from starting
+
+A `docker-compose.edge.yml` taken from `main` between
+[#3241](https://github.com/mgoodric/security-atlas/pull/3241) and
+[#3253](https://github.com/mgoodric/security-atlas/pull/3253) sets
+`ATLAS_PUBLIC_BASE_URL` to `http://localhost:${EDGE_WEB_PORT}` when you
+have not set it. If `EDGE_WEB_PORT` holds an address
+(`127.0.0.1:3100`), that value is not a URL. An image from #3253 or later
+refuses to start on it, and Watchtower alone can bring that image in.
+`atlas-edge` exits, and its log names a variable you never set:
+
+```text
+atlas: ATLAS_PUBLIC_BASE_URL must be an absolute http:// or https:// URL ...
+```
+
+Pull the compose file and the images and run `up -d`, as above. The current
+file passes the port-built value as `ATLAS_PUBLIC_BASE_URL_DEFAULT`, which
+atlas ignores with a warning. Set `ATLAS_PUBLIC_BASE_URL` in `.env.edge` to
+the address your browser uses, so that login and notification links work.
 
 ### Symptom of drift
 

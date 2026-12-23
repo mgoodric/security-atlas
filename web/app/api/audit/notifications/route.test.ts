@@ -25,9 +25,9 @@ describe("GET /api/audit/notifications", () => {
     process.env.ATLAS_HTTP_URL = "http://atlas:8080";
   });
 
-  test("forwards limit and offset", async () => {
-    expect(await upstreamURL("?limit=50&offset=100")).toBe(
-      "http://atlas:8080/v1/me/notifications?limit=50&offset=100",
+  test("forwards limit and cursor", async () => {
+    expect(await upstreamURL("?limit=50&cursor=0_1_abc")).toBe(
+      "http://atlas:8080/v1/me/notifications?limit=50&cursor=0_1_abc",
     );
   });
 
