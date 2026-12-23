@@ -11,9 +11,9 @@
 //     #6); every write runs on the atlas_app pool inside a
 //     tenancy.ApplyTenant transaction;
 //   - only LoadActive uses the BYPASSRLS authPool, mirroring the existing
-//     GetAPIKeyByHash posture: it runs once at boot, before any tenant
-//     context exists, and the tenant_id each row carries is what every
-//     subsequent authorization decision is scoped by.
+//     GetAPIKeyByHash posture: it scans every tenant, at boot and when
+//     recovery keys are revoked (#3245), and the tenant_id each row carries
+//     is what every subsequent authorization decision is scoped by.
 
 package apikeystore
 
@@ -40,7 +40,7 @@ import (
 // forever; issuance is rare and 5s is generous for a single-row tx.
 const persistTimeout = 5 * time.Second
 
-// loadTimeout bounds the one-shot boot scan.
+// loadTimeout bounds a LoadActive scan.
 const loadTimeout = 30 * time.Second
 
 // Persister implements credstore.Persister over api_keys.
@@ -52,7 +52,7 @@ type Persister struct {
 
 // NewPersister constructs a Persister. `pool` is the RLS-enforced
 // application pool (atlas_app) used for all writes; `authPool` is the
-// BYPASSRLS pool used ONLY by the LoadActive boot scan. If authPool is nil
+// BYPASSRLS pool used ONLY by the LoadActive scan. If authPool is nil
 // it falls back to pool — under which the scan sees zero rows (FORCE RLS
 // with no tenant context), so cmd/atlas warns loudly in that configuration.
 func NewPersister(pool, authPool *pgxpool.Pool, hasher *bearer.Hasher) *Persister {
@@ -223,8 +223,9 @@ func (p *Persister) RevokeAudited(ctx context.Context, cred credstore.Credential
 
 // LoadActive returns every credential that should authenticate right now:
 // not revoked, not expired, not past its rotation grace. Runs on the
-// BYPASSRLS authPool because it executes at boot, before any tenant
-// context exists (same posture as the GetAPIKeyByHash auth path).
+// BYPASSRLS authPool because it reads every tenant: at boot, before any
+// tenant context exists, and when credstore.RevokePurpose looks for recovery
+// keys it does not hold in memory (#3245).
 func (p *Persister) LoadActive() ([]credstore.PersistedCredential, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), loadTimeout)
 	defer cancel()

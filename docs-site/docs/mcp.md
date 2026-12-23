@@ -28,11 +28,13 @@ Once connected, the assistant can answer questions from your **live data**:
 - **Reads are read-only.** The read tools only call `GET` endpoints. Evidence
   reads never return raw evidence payloads.
 - **Writes are never unattended.** Every write tool files a **proposal**; nothing
-  reaches your canonical records until a tenant admin confirms it (see
-  [The write-approval flow](#the-write-approval-flow)). A database constraint
-  requires a named approver. The exception, until
-  [#3230](https://github.com/mgoodric/security-atlas/issues/3230): an assistant
-  holding an `admin` key can call `confirm_write` on its own proposals.
+  reaches your canonical records until a tenant admin confirms it **in the web
+  app** (see [The write-approval flow](#the-write-approval-flow)). No tool
+  confirms, and the server refuses confirmation from a key, a machine token or
+  a command-line login, whatever its roles. A database constraint requires a
+  named approver.
+- **One limit.** The server can't tell a person from an assistant that holds
+  that person's browser session or password. Do not give an assistant either.
 
 ## What the assistant can do
 
@@ -99,17 +101,16 @@ default, so a parent and the children it summarises are not counted twice. Pass
 
 ### Write tools (human-approved)
 
-| Tool                    | Proposes…                                                        |
-| ----------------------- | ---------------------------------------------------------------- |
-| `create_risk`           | A new risk (draft)                                               |
-| `update_control_state`  | A control-state override record; the state may not change        |
-| `push_evidence`         | A new evidence record                                            |
-| `update_risk_treatment` | A change to a risk's treatment and owner                         |
-| `link_child_risks`      | Attaching existing risks under an existing parent risk           |
-| `unlink_child_risk`     | Detaching a child risk from its parent                           |
-| `confirm_write`         | **Tenant-admin-only** — approves a pending proposal, applying it |
-| `list_my_proposals`     | Nothing: lists the proposals you filed, with their state         |
-| `withdraw_proposal`     | Nothing: withdraws your own pending proposal (audit-logged)      |
+| Tool                    | Proposes…                                                   |
+| ----------------------- | ----------------------------------------------------------- |
+| `create_risk`           | A new risk (draft)                                          |
+| `update_control_state`  | A control-state override record; the state may not change   |
+| `push_evidence`         | A new evidence record                                       |
+| `update_risk_treatment` | A change to a risk's treatment and owner                    |
+| `link_child_risks`      | Attaching existing risks under an existing parent risk      |
+| `unlink_child_risk`     | Detaching a child risk from its parent                      |
+| `list_my_proposals`     | Nothing: lists the proposals you filed, with their state    |
+| `withdraw_proposal`     | Nothing: withdraws your own pending proposal (audit-logged) |
 
 To show a proposal, the platform runs it and rolls it back: the page lists what
 would be stored, and approving refuses if the records have changed since.
@@ -130,7 +131,9 @@ refused with an error naming the field, and nothing is stored.
    proposed for an existing record), who the assistant was acting for, the
    model name and version, and when it was filed.
 3. A tenant admin decides: **Approve** or **Reject** (with a reason) on that
-   page, or the assistant calling `confirm_write` with the proposal ID. Only on
+   page. The assistant's reply links to it (`approval_url`). Approving needs a
+   web sign-in (local password or SSO); if you signed in before this rule
+   shipped, sign out and in again. Only on
    approval does the platform apply the change, inside a single transaction. If
    applying fails, the reason is shown and the proposal stays pending. The
    decision is recorded in Activity.
@@ -208,13 +211,14 @@ The default is the least role you hold, `viewer` for an admin.
 | `auditor`       | `list_risks`, `get_risk`, `list_risk_categories`, `list_evidence`, `list_vendors`, `list_action_plans`                         | No                      |
 | `control_owner` | `list_risks`, `get_risk`, `list_risk_categories`, `list_audit_periods`, `list_vendors`, `list_exceptions`, `list_action_plans` | No                      |
 | `grc_engineer`  | none                                                                                                                           | Yes                     |
-| `admin`         | none                                                                                                                           | Yes, and can confirm    |
+| `admin`         | none                                                                                                                           | Yes                     |
 
-!!! warning "Do not give an assistant an `admin` key"
+!!! warning "Do not give an assistant your browser session or password"
 
-    An `admin` key can call `confirm_write`, so the assistant could approve
-    its own proposals. Settings does not offer one. Use `grc_engineer` and
-    approve in the web app.
+    No key can confirm a proposal, but a browser session or a password signs
+    in as you, and the server can't tell the difference. An `admin` key also
+    lets the assistant make other admin changes; `grc_engineer` is enough to
+    file proposals.
 
 ### 3. Connect your assistant
 

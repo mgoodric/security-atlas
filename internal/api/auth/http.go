@@ -280,6 +280,7 @@ func (h *Handler) startLocalSession(ctx context.Context, w http.ResponseWriter, 
 			AvailableTenants: identity.AvailableTenants,
 			Roles:            identity.Roles,
 			SuperAdmin:       identity.SuperAdmin,
+			WebSignIn:        true,
 		}
 		token, signErr := h.localAS.Signer.Sign(ctx, claims)
 		if signErr != nil {

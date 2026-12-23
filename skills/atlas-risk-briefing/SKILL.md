@@ -8,7 +8,8 @@ description: Produce a ranked briefing of the security program's top open risks 
 Produce a concise, decision-ready briefing of the tenant's most significant open
 risks from security-atlas, using the MCP read tools. **Read-only** — this skill
 never changes data. If the briefing warrants a change, use the write tools, which
-require your approval (a proposal you confirm) before anything is committed.
+require your approval (a proposal you confirm in the web app) before anything is
+committed. No tool approves it.
 
 ## Prerequisite
 
@@ -54,7 +55,8 @@ Bottom line: <one sentence>
 
 - Read-only. Do NOT create or modify risks in this skill. If the operator asks to
   change a treatment or owner, hand off to the write tool (`update_risk_treatment`)
-  and explain that it files a proposal for their approval.
+  and explain that it files a proposal for their approval in the web app (share
+  the reply's `approval_url`; never ask for their browser session or password).
 - Report only what the tools return — never invent a residual score, an owner, or a
   control link that isn't in the data.
 - Do not widen the token's access; you see exactly what the operator's credential
