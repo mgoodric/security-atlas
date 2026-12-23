@@ -235,7 +235,8 @@ replaces the chart's.
 ### Replicas
 
 Any number of atlas replicas may run. Every replica runs every scheduled job,
-and the jobs are safe to run at once: notices and digests are sent once. Three
+and the jobs are safe to run at once: overdue notices and digests are sent once
+(stale-evidence alerts repeat over time, see below). Three
 things are repeated per replica: each metrics sweep (every 15 minutes) writes
 one observation per metric, each hourly control re-evaluation writes its
 evaluation rows, and each daily drift sweep writes a snapshot row (reports read
@@ -243,6 +244,11 @@ the latest one for a day).
 
 The in-process backup is off (`ATLAS_BACKUP_ENABLED: "false"`). If you turn it
 on, every replica takes its own backup and runs its own restore check.
+
+Stale-evidence alerts are claimed once per 6-hour window, not once per stale
+control: each active user gets one in-app alert for each stale control every 6
+hours for as long as it stays stale, and a control with no evidence counts as
+stale. A user can turn them off under Settings, Notifications, "Stale evidence".
 
 ### Connections
 
@@ -282,8 +288,11 @@ pool was off. The [install guide](../../docs-site/docs/install.md#upgrading-a-he
 lists what turns on. Before you upgrade:
 
 - **Use an atlas image newer than 2.1.0.** Images 1.18.0 to 2.1.0 ignore
-  `ATLAS_BACKUP_ENABLED`, so with `DATABASE_URL` set they start backing up
-  into the pod.
+  `ATLAS_BACKUP_ENABLED`, so with `DATABASE_URL` set they would start backing up
+  into the pod. The chart refuses to render a version tag in that range (and
+  `1`), unless `atlas.extraEnv` sets `ATLAS_BACKUP_ENABLED=true` or
+  `DATABASE_URL`. Tags that are not versions, such as `latest`, and the floating
+  tag `2` are not checked.
 - **If you already set `DATABASE_URL` yourself** (in `atlas.extraEnv`, or as a
   key in your own Secret), backups are running today and this turns them off.
   To keep them, add `ATLAS_BACKUP_ENABLED=true` to `atlas.extraEnv`, and give

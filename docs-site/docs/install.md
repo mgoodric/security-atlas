@@ -287,6 +287,13 @@ so these were off and turn on with the upgrade:
 | Deleting old exception idempotency keys         | hourly           |
 | Email, Slack and webhook digests, if configured | daily            |
 
+Stale-evidence alerts are not sent only once: each active user gets one in-app
+alert for each stale control every 6 hours for as long as it stays stale, and a
+control with no evidence counts as stale. A user can turn them off under
+Settings, Notifications, "Stale evidence". The weekly digest is sent only if one
+of the 6-hourly checks lands between 09:00 and 10:00 UTC on a Monday, so
+depending on when the server started it may never be sent.
+
 Most jobs also run once as soon as the server starts. Expect the first start
 after the upgrade to expire every exception already past its end date, raise
 notices for everything already overdue, and send digests.
@@ -295,7 +302,10 @@ The in-process database backup stays **off**: keep backing up Postgres yourself
 (see [Backup and restore](backup-restore.md)).
 
 Use an atlas image newer than 2.1.0 (`image.tag`). Images 1.18.0 to 2.1.0
-ignore the backup switch and start backing up into the pod. If you already set
+ignore the backup switch and would start backing up into the pod, so the chart
+refuses them unless `atlas.extraEnv` sets `ATLAS_BACKUP_ENABLED=true` or
+`DATABASE_URL`. The chart also now requires `DATABASE_URL_APP` in the Secret (or
+in `atlas.extraEnv`). If you already set
 `DATABASE_URL` on this chart yourself, backups are running today and the
 upgrade turns them off; set `ATLAS_BACKUP_ENABLED=true` in `atlas.extraEnv` to
 keep them. Only an

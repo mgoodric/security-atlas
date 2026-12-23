@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # test-helm-database-url.sh — helm template test for the atlas server's
-# second database connection (security-atlas#3289).
+# database connections (security-atlas#3289).
 #
 #   1. by default DATABASE_URL comes from the Secret key the migration Job
 #      uses, and the in-process backup is off.
@@ -9,6 +9,9 @@
 #   3. an atlas.extraEnv DATABASE_URL leaves exactly one entry: the
 #      operator's. Two entries of one name make the API refuse the upgrade.
 #   4. an unrelated extraEnv entry, or the OIDC key mount, keeps it.
+#   5. DATABASE_URL_APP is required from the Secret the same way.
+#   6. atlas images 1.18.0 to 2.1.0 are refused, except where the operator
+#      asked for backups or set DATABASE_URL.
 #
 # Needs helm on PATH. Exit 0 = all assertions pass, 1 = one failed.
 
@@ -73,6 +76,45 @@ check "OIDC key mount: file env kept" "$(grep -cE '^ +- name: ATLAS_OIDC_SECRET_
 
 out="$(render -f "$chart/values-production.yaml")"
 check "production: from its Secret" "$(entry "$out")" "$(from_secret security-atlas-prod-secrets)"
+
+app_entries() { grep -cE '^ +- name: DATABASE_URL_APP$' <<<"$1" || true; }
+app_entry() {
+  grep -A4 -E '^ +- name: DATABASE_URL_APP$' <<<"$1" | tr -d ' ' | tr '\n' ' ' || true
+}
+app_from_secret() {
+  echo "-name:DATABASE_URL_APP valueFrom: secretKeyRef: name:$1 key:DATABASE_URL_APP "
+}
+
+out="$(render)"
+check "app DSN: from the chart Secret" "$(app_entry "$out")" "$(app_from_secret t-security-atlas-secrets)"
+out="$(render --set secrets.existingSecret=mine)"
+check "app DSN: from existingSecret" "$(app_entry "$out")" "$(app_from_secret mine)"
+out="$(render --set 'atlas.extraEnv[0].name=DATABASE_URL_APP' --set 'atlas.extraEnv[0].value=postgres://app')"
+check "app DSN in extraEnv: one entry" "$(app_entries "$out")" 1
+check "app DSN in extraEnv: the operator's" \
+  "$(grep -A1 -E '^ +- name: DATABASE_URL_APP$' <<<"$out" | grep -c 'value: postgres://app' || true)" 1
+check "app DSN in extraEnv: DATABASE_URL kept" "$(entries "$out")" 1
+
+renders() {
+  if render "$@" >/dev/null 2>&1; then echo yes; else echo no; fi
+}
+for tag in 1.18.0 v1.18.0 1.21.0 2.0.3 2.1.0 v2.1.0 2.1 1.18 1; do
+  check "image $tag refused" "$(renders --set-string "image.tag=$tag")" no
+done
+for tag in 1.5.0 1.17.9 2.1.1 2.2.0 v3.0.0 latest edge main-abc1234 2; do
+  check "image $tag accepted" "$(renders --set-string "image.tag=$tag")" yes
+done
+check "atlas.image.tag refused too" "$(renders --set-string atlas.image.tag=2.1.0)" no
+check "atlas.image.tag overrides image.tag" \
+  "$(renders --set-string image.tag=2.1.0 --set-string atlas.image.tag=2.2.0)" yes
+refusal="$(render --set-string image.tag=2.1.0 2>&1 || true)"
+check "refusal says why" "$(grep -c 'would start backups' <<<"$refusal" || true)" 1
+check "refused image, backups asked for" \
+  "$(renders --set-string image.tag=2.1.0 --set 'atlas.extraEnv[0].name=ATLAS_BACKUP_ENABLED' --set-string 'atlas.extraEnv[0].value=true')" yes
+check "refused image, backups asked off" \
+  "$(renders --set-string image.tag=2.1.0 --set 'atlas.extraEnv[0].name=ATLAS_BACKUP_ENABLED' --set-string 'atlas.extraEnv[0].value=false')" no
+check "refused image, own DATABASE_URL" \
+  "$(renders --set-string image.tag=2.1.0 --set 'atlas.extraEnv[0].name=DATABASE_URL' --set 'atlas.extraEnv[0].value=postgres://own')" yes
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures assertion(s) failed"

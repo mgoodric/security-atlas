@@ -40,6 +40,14 @@ Change this password immediately after first sign-in.
 OIDC is configured against issuer {{ .Values.oidc.issuer }}.
 {{- end }}
 
+{{ if .Release.IsUpgrade -}}
+The server now has DATABASE_URL. On its first start it expires every exception
+already past its end date, raises notices for everything already overdue and
+sends digests. Stale-evidence alerts start too: one in-app alert per active user
+per stale control every 6 hours. See "Upgrading a Helm install" in the install
+guide.
+
+{{ end -}}
 The in-process database backup is OFF on this chart: back up Postgres yourself
 (see the backup and restore guide).
 

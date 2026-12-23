@@ -58,16 +58,42 @@ spec:
             - secretRef:
                 name: {{ include "security-atlas.secretName" . }}
           {{- /*
-          #3289: the atlas_migrate (BYPASSRLS) pool. A name may appear only
-          once in env (the API refuses the upgrade otherwise), so an
-          extraEnv DATABASE_URL replaces this entry.
+          #3289: the two DSNs are named here so a Secret without either key
+          stops the pod from starting. A name may appear only once in env (the
+          API refuses the upgrade otherwise), so an extraEnv entry replaces the
+          chart's.
           */}}
-          {{- $setDatabaseURL := true }}
+          {{- $extraEnvNames := list }}
+          {{- $backupsChosen := false }}
           {{- range .Values.atlas.extraEnv }}
-          {{- if eq .name "DATABASE_URL" }}{{- $setDatabaseURL = false }}{{- end }}
+          {{- $extraEnvNames = append $extraEnvNames .name }}
+          {{- if eq .name "DATABASE_URL" }}{{- $backupsChosen = true }}{{- end }}
+          {{- if and (eq .name "ATLAS_BACKUP_ENABLED") (has (toString .value) (list "1" "t" "T" "true" "TRUE" "True")) }}{{- $backupsChosen = true }}{{- end }}
           {{- end }}
-          {{- if or $setDatabaseURL .Values.oidc.secretKey.existingSecret .Values.atlas.extraEnv }}
+          {{- /*
+          Images 1.18.0 to 2.1.0 have the in-process backup but not its switch,
+          so DATABASE_URL would start it. A tag that is not a version cannot be
+          judged and passes. "1" is the last 1.x release, which is in range.
+          */}}
+          {{- $version := $imageTag | toString | splitList "@" | first | trimPrefix "v" }}
+          {{- if regexMatch "^[0-9]+\\.[0-9]+$" $version }}{{- $version = printf "%s.0" $version }}{{- end }}
+          {{- if eq $version "1" }}{{- $version = "1.21.0" }}{{- end }}
+          {{- if and (not $backupsChosen) (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+$" $version) }}
+          {{- if semverCompare ">=1.18.0, <=2.1.0" $version }}
+          {{- fail (printf "atlas image %v: images 1.18.0 to 2.1.0 ignore ATLAS_BACKUP_ENABLED and would start backups inside the pod. Use an image newer than 2.1.0 (image.tag), or set ATLAS_BACKUP_ENABLED=true in atlas.extraEnv to run backups on purpose." $imageTag) }}
+          {{- end }}
+          {{- end }}
+          {{- $setAppURL := not (has "DATABASE_URL_APP" $extraEnvNames) }}
+          {{- $setDatabaseURL := not (has "DATABASE_URL" $extraEnvNames) }}
+          {{- if or $setAppURL $setDatabaseURL .Values.oidc.secretKey.existingSecret .Values.atlas.extraEnv }}
           env:
+            {{- if $setAppURL }}
+            - name: DATABASE_URL_APP
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "security-atlas.secretName" . }}
+                  key: DATABASE_URL_APP
+            {{- end }}
             {{- if $setDatabaseURL }}
             - name: DATABASE_URL
               valueFrom:
