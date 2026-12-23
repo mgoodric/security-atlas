@@ -128,6 +128,14 @@ test("pick an anchor, then confirm nothing fits", async ({
   await expect(page.getByTestId("anchor-fit-partial")).not.toBeChecked();
   await expect(page.getByTestId("anchor-fit-confirm")).toBeDisabled();
   expect(captured).toEqual([]);
+  // #3319: the question takes focus, and Cancel hands it back to the pick.
+  await expect(page.getByTestId("anchor-fit-question")).toBeFocused();
+  await page
+    .getByTestId("anchor-fit-question")
+    .getByRole("button", { name: "Cancel" })
+    .click();
+  await expect(page.getByTestId("unmapped-pick")).toBeFocused();
+  await page.getByTestId("unmapped-pick").click();
   // A partial fit needs its note.
   await page.getByTestId("anchor-fit-partial").check();
   await expect(page.getByTestId("anchor-fit-confirm")).toBeDisabled();
@@ -176,6 +184,11 @@ test("a link opens a control confirmed as having no fit", async ({
     "Nothing covered ethics lunches.",
   );
   await expect(linked.getByTestId("unmapped-no-fit")).toHaveCount(0);
+  // #3319: the note is in the question too, which takes focus.
+  await linked.getByTestId("unmapped-pick").click();
+  await expect(linked.getByTestId("unmapped-question-note")).toContainText(
+    "Nothing covered ethics lunches.",
+  );
 });
 
 test("a caller who may not change controls gets no choices", async ({

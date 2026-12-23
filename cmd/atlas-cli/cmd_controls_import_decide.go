@@ -23,7 +23,10 @@ func newControlsImportApproveCmd() *cobra.Command {
 	var (
 		candidate  int
 		scfID      string
+		expectID   string
 		notMapped  bool
+		fit        string
+		fitNote    string
 		implType   string
 		applExpr   string
 		jsonOutput bool
@@ -34,7 +37,11 @@ func newControlsImportApproveCmd() *cobra.Command {
 		Long: "Approve one staged control of an import batch. --candidate N picks the row's " +
 			"candidate of rank N (see `controls import show`); --scf-id picks any anchor of the " +
 			"batch's SCF release; --not-mapped approves it as not mapped yet, with no SCF anchor " +
-			"and no framework credit. The control is created with the row's title and description, " +
+			"and no framework credit. With --candidate or --scf-id, say how well the anchor fits: " +
+			"--fit exact, or --fit partial with --fit-note saying what it misses. With --candidate also " +
+			"give --expect-scf-id, the code that candidate showed; a changed candidate is refused. " +
+			"From the release that includes #3329 (3.0.0), approving needs a web sign-in, and this " +
+			"command is refused with an API key or CLI token. The control is created with the row's title and description, " +
 			"the organisation control ID and tested-under criteria as external references, and " +
 			"--implementation-type / --applicability-expr when given (otherwise the row's, then " +
 			"manual_attested and applicable everywhere). <row> is the row's ID or its sheet row " +
@@ -50,6 +57,12 @@ func newControlsImportApproveCmd() *cobra.Command {
 			if choices != 1 {
 				return fmt.Errorf("give exactly one of --candidate, --scf-id or --not-mapped")
 			}
+			if (candidate > 0) != (strings.TrimSpace(expectID) != "") {
+				return fmt.Errorf("--candidate and --expect-scf-id go together: give the SCF code the candidate showed")
+			}
+			if !notMapped && fit == "" {
+				return fmt.Errorf("--fit is required: exact, or partial with --fit-note saying what the anchor misses")
+			}
 			return resolveHTTP()
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -59,8 +72,15 @@ func newControlsImportApproveCmd() *cobra.Command {
 				body["not_mapped"] = true
 			case candidate > 0:
 				body["candidate_rank"] = candidate
+				body["expected_scf_id"] = strings.TrimSpace(expectID)
 			default:
 				body["scf_id"] = strings.TrimSpace(scfID)
+			}
+			if fit != "" {
+				body["anchor_fit"] = fit
+			}
+			if fitNote != "" {
+				body["anchor_fit_note"] = fitNote
 			}
 			if implType != "" {
 				body["implementation_type"] = implType
@@ -76,8 +96,11 @@ func newControlsImportApproveCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().IntVar(&candidate, "candidate", 0, "approve with the row's candidate of this rank")
+	cmd.Flags().StringVar(&expectID, "expect-scf-id", "", "the SCF code the --candidate showed (required with it)")
 	cmd.Flags().StringVar(&scfID, "scf-id", "", "approve with this SCF anchor code from the batch's SCF release")
 	cmd.Flags().BoolVar(&notMapped, "not-mapped", false, "approve as not mapped yet, with no SCF anchor")
+	cmd.Flags().StringVar(&fit, "fit", "", "how well the anchor covers the control: exact or partial (no default)")
+	cmd.Flags().StringVar(&fitNote, "fit-note", "", "what the anchor misses, with --fit partial")
 	cmd.Flags().StringVar(&implType, "implementation-type", "", "automated, semi_automated, manual_attested or manual_periodic")
 	cmd.Flags().StringVar(&applExpr, "applicability-expr", "", "applicability expression as JSON (default: applies everywhere)")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the API response as JSON")
@@ -147,24 +170,45 @@ func decideImportRow(out io.Writer, batch, row, verb string, body map[string]any
 // resolveImportRowID returns row as given when it is not a number, and
 // otherwise looks up the staged row with that sheet row number.
 func resolveImportRowID(batch, row string) (string, error) {
-	n, err := strconv.Atoi(row)
-	if err != nil {
-		return row, nil
-	}
-	raw, err := getControlImport("/v1/controls/imports/" + url.PathEscape(batch) + "/rows")
+	ids, err := resolveImportRowIDs(batch, []string{row})
 	if err != nil {
 		return "", err
 	}
-	var list controlimport.RowList
-	if err := json.Unmarshal(raw, &list); err != nil {
-		return "", fmt.Errorf("decode rows: %w", err)
-	}
-	for _, r := range list.Rows {
-		if r.RowNumber == n {
-			return r.ID, nil
+	return ids[0], nil
+}
+
+// resolveImportRowIDs resolves several rows, reading the batch's row list
+// once, and only when one of them is a sheet row number.
+func resolveImportRowIDs(batch string, rows []string) ([]string, error) {
+	out := make([]string, len(rows))
+	var byNumber map[int]string
+	for i, row := range rows {
+		n, err := strconv.Atoi(row)
+		if err != nil {
+			out[i] = row
+			continue
 		}
+		if byNumber == nil {
+			raw, err := getControlImport("/v1/controls/imports/" + url.PathEscape(batch) + "/rows")
+			if err != nil {
+				return nil, err
+			}
+			var list controlimport.RowList
+			if err := json.Unmarshal(raw, &list); err != nil {
+				return nil, fmt.Errorf("decode rows: %w", err)
+			}
+			byNumber = make(map[int]string, len(list.Rows))
+			for _, r := range list.Rows {
+				byNumber[r.RowNumber] = r.ID
+			}
+		}
+		id, ok := byNumber[n]
+		if !ok {
+			return nil, fmt.Errorf("import batch %s has no staged row %d", batch, n)
+		}
+		out[i] = id
 	}
-	return "", fmt.Errorf("import batch %s has no staged row %d", batch, n)
+	return out, nil
 }
 
 func renderRowDecision(out io.Writer, d controlimport.RowDecision) {
