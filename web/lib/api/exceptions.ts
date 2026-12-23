@@ -3,7 +3,7 @@
 // the pre-existing `lib/api/exceptions-export.ts` (data-export client).
 
 import { APIError } from "./base";
-import { upstreamErrorMessage } from "./_shared";
+import { upstreamErrorMessage, upstreamAPIError } from "./_shared";
 
 // ----- Slice 177: /exceptions list view -----
 //
@@ -157,8 +157,7 @@ export type CreateExceptionInput = {
 export type ExceptionTransition = "approve" | "deny" | "activate" | "revoke";
 
 async function throwAPIError(res: Response): Promise<never> {
-  const msg = await upstreamErrorMessage(res);
-  throw new APIError(res.status, msg);
+  throw await upstreamAPIError(res);
 }
 
 function exceptionPath(id: string): string {

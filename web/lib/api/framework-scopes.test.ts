@@ -44,6 +44,15 @@ describe("framework-scope errors", () => {
     expect((err as APIError).message).toBe(msg);
   });
 
+  it("approve carries the platform's refusal code (#3210)", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ error: "refused", code: "self_approval" }, 403),
+    );
+    await expect(
+      transitionFrameworkScope("b", ID, "approve"),
+    ).rejects.toMatchObject({ code: "self_approval" });
+  });
+
   it("create and patch carry the message too", async () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse({ error: "predicate is required" }, 409),
