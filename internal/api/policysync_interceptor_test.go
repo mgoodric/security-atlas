@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
+	"github.com/mgoodric/security-atlas/internal/auth/apikeystore"
 )
 
 // fixedPersister rehydrates a credstore with fixed credentials, the way
@@ -42,7 +43,7 @@ func TestAuthInterceptor_RefusesPolicySyncKey(t *testing.T) {
 	}}); err != nil {
 		t.Fatalf("AttachPersistence: %v", err)
 	}
-	intercept := authInterceptor(store)
+	intercept := authInterceptor(store, func() *apikeystore.Store { return nil })
 	call := func(token string) (bool, error) {
 		ran := false
 		ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+token))
