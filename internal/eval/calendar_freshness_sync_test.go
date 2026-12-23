@@ -17,7 +17,7 @@ import (
 )
 
 var (
-	calendarCaseStart = regexp.MustCompile(`(?i)CASE\s+c\.freshness_class\b`)
+	calendarCaseStart = regexp.MustCompile(`(?i)CASE\s+(c\.freshness_class|p_class)\b`)
 	calendarCaseEnd   = regexp.MustCompile(`(?i)\bEND\b`)
 	calendarWhen      = regexp.MustCompile(`(?i)\bWHEN\b`)
 	calendarWhenArm   = regexp.MustCompile(`(?i)\bWHEN\s+'([a-z_]+)'\s+THEN\s+INTERVAL\s+'(\d+)\s+days?'`)
@@ -76,7 +76,7 @@ func days(s string) time.Duration {
 func checkFreshnessCases(blocks []freshnessCase) []string {
 	var problems []string
 	if len(blocks) == 0 {
-		return []string{"no `CASE c.freshness_class` blocks found"}
+		return []string{"no `CASE <freshness class>` blocks found"}
 	}
 	for i, b := range blocks {
 		for _, class := range FreshnessClasses() {
@@ -110,6 +110,22 @@ func TestCalendarSQL_FreshnessCaseMatchesFreshnessMaxAge(t *testing.T) {
 	blocks, err := parseFreshnessCases(string(raw))
 	if err != nil {
 		t.Fatalf("parse calendar.sql: %v", err)
+	}
+	for _, p := range checkFreshnessCases(blocks) {
+		t.Error(p)
+	}
+}
+
+// #3263: control_current_freshness carries the same mapping.
+func TestControlCurrentFreshnessSQL_MatchesFreshnessMaxAge(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "migrations", "sql", "20261349000000_control_evaluation_failures.sql"))
+	if err != nil {
+		t.Fatalf("read migration: %v", err)
+	}
+	blocks, err := parseFreshnessCases(string(raw))
+	if err != nil {
+		t.Fatalf("parse migration: %v", err)
 	}
 	for _, p := range checkFreshnessCases(blocks) {
 		t.Error(p)

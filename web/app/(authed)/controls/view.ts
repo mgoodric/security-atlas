@@ -78,6 +78,7 @@ export function rowsFromControls(controls: ControlWithState[]): AnchorRow[] {
       description: "",
     },
     state: toRowState(c.state),
+    evaluationFailure: c.evaluation_failure,
     frameworks: c.frameworks ?? [],
     // Issue #1736: an omitted fit is the platform's `exact` default.
     anchorFit: c.anchor_fit ?? "exact",

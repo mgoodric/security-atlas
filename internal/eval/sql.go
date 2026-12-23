@@ -165,13 +165,20 @@ func validateSQLEvidenceQuery(expr string) error {
 //
 // The author never names a base table, so RLS + the read-only txn together
 // foreclose cross-tenant / non-evidence reach (P0-495-2).
-func evalSQLQuery(ctx context.Context, tx pgx.Tx, expr string, records []inWindowRecord, evaluatedAt time.Time) (string, error) {
+func evalSQLQuery(ctx context.Context, tx pgx.Tx, expr string, records []inWindowRecord, evaluatedAt time.Time) (_ string, retErr error) {
 	if err := validateSQLEvidenceQuery(expr); err != nil {
 		return "", unevaluable(err)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, sqlStatementTimeout)
 	defer cancel()
+	// The context deadline and statement_timeout are the same length, so
+	// whichever call was running when the deadline passed reports a timeout.
+	defer func() {
+		if retErr != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) && !errors.Is(retErr, ErrTimeout) {
+			retErr = classifySQLError(context.DeadlineExceeded)
+		}
+	}()
 
 	recordsJSON, err := inWindowRecordsToJSON(records)
 	if err != nil {
@@ -556,8 +563,8 @@ func classifySQLError(err error) error {
 		return nil
 	}
 	msg := err.Error()
-	if strings.Contains(msg, "statement timeout") || strings.Contains(msg, "57014") || strings.Contains(strings.ToLower(msg), "canceling statement due to") {
-		return fmt.Errorf("%w: statement timeout after %s", ErrSQLQuery, sqlStatementTimeout)
+	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(msg, "statement timeout") || strings.Contains(msg, "57014") || strings.Contains(strings.ToLower(msg), "canceling statement due to") {
+		return timedOut(fmt.Errorf("%w: statement timeout after %s", ErrSQLQuery, sqlStatementTimeout))
 	}
 	return fmt.Errorf("%w: exec: %v", ErrSQLQuery, err)
 }

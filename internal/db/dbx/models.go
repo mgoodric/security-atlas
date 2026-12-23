@@ -2075,6 +2075,15 @@ type ControlEvaluation struct {
 	EvaluatedAsOf         pgtype.Timestamptz `json:"evaluated_as_of"`
 }
 
+type ControlEvaluationFailure struct {
+	TenantID      pgtype.UUID        `json:"tenant_id"`
+	ControlID     pgtype.UUID        `json:"control_id"`
+	Reason        string             `json:"reason"`
+	Trigger       string             `json:"trigger"`
+	FailedAt      pgtype.Timestamptz `json:"failed_at"`
+	FirstFailedAt pgtype.Timestamptz `json:"first_failed_at"`
+}
+
 type ControlImportAuditLog struct {
 	ID            pgtype.UUID        `json:"id"`
 	TenantID      pgtype.UUID        `json:"tenant_id"`
