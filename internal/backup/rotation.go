@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // namePrefix + nameTimeLayout build/parse a backup artifact name. The
@@ -21,13 +23,22 @@ func ArtifactName(t time.Time) string {
 	return namePrefix + t.UTC().Format(nameTimeLayout) + nameSuffix
 }
 
+// uniqueArtifactName is ArtifactName with a random suffix, so two replicas
+// that share a target and start in the same second do not write, or clean up
+// after, the same artifact.
+func uniqueArtifactName(t time.Time) string {
+	return strings.TrimSuffix(ArtifactName(t), nameSuffix) + "-" + uuid.NewString()[:8] + nameSuffix
+}
+
 // parseArtifactTime extracts the embedded timestamp from a backup name.
 func parseArtifactTime(name string) (time.Time, bool) {
 	if !strings.HasPrefix(name, namePrefix) || !strings.HasSuffix(name, nameSuffix) {
 		return time.Time{}, false
 	}
 	mid := strings.TrimSuffix(strings.TrimPrefix(name, namePrefix), nameSuffix)
-	t, err := time.Parse(nameTimeLayout, mid)
+	// Names written since #3303 carry "-<suffix>" after the timestamp.
+	stamp, _, _ := strings.Cut(mid, "-")
+	t, err := time.Parse(nameTimeLayout, stamp)
 	if err != nil {
 		return time.Time{}, false
 	}

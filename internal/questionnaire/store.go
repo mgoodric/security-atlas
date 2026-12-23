@@ -15,6 +15,7 @@ package questionnaire
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -143,8 +144,11 @@ func (s *Store) GetQuestionnaire(ctx context.Context, id string) (*Questionnaire
 		TenantID: pgUUID(tenant),
 		ID:       pgUUID(id),
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrQuestionnaireNotFound
+	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("get questionnaire: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err

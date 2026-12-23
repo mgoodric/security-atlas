@@ -41,7 +41,9 @@ type Target interface {
 	// Put streams an artifact (and its .sha256 sidecar) to name. write
 	// produces the bytes; Put returns their count and sha256. The artifact
 	// appears under name only after write returns nil and the bytes are
-	// stored; on any error nothing is published.
+	// stored; on an error from write nothing is published. If storing fails
+	// after that, Put removes whatever may have been stored, but cannot
+	// promise it: a target it can no longer reach may keep a complete artifact.
 	Put(ctx context.Context, name string, write func(io.Writer) error) (size int64, hash string, err error)
 	// Get opens an artifact for reading. The caller closes it.
 	Get(ctx context.Context, name string) (io.ReadCloser, error)
@@ -129,6 +131,7 @@ func (t *LocalTarget) Put(_ context.Context, name string, write func(io.Writer) 
 
 	path := filepath.Join(t.dir, name)
 	if err := os.WriteFile(path+sha256Suffix, []byte(hash+"\n"), 0o600); err != nil {
+		_ = os.Remove(path + sha256Suffix)
 		return 0, "", fmt.Errorf("backup: write sidecar %s: %w", name, err)
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
@@ -250,7 +253,9 @@ func (t *S3Target) key(name string) string {
 
 // Put streams the artifact as a multipart upload, then writes the sidecar.
 // S3 makes the object visible only on CompleteMultipartUpload, which is sent
-// only after write returns nil; any failure aborts the upload.
+// only after write returns nil; any failure aborts the upload. A request that
+// publishes can succeed and lose its answer, so a failure from then on also
+// deletes the object.
 func (t *S3Target) Put(ctx context.Context, name string, write func(io.Writer) error) (int64, string, error) {
 	if err := validateName(name); err != nil {
 		return 0, "", err
@@ -268,7 +273,9 @@ func (t *S3Target) Put(ctx context.Context, name string, write func(io.Writer) e
 		return 0, "", fmt.Errorf("backup: s3 put %s: %w", name, err)
 	}
 	if err := up.complete(); err != nil {
-		return 0, "", fmt.Errorf("backup: s3 put %s: %w", name, err)
+		committed = true // cleaned up here, abort before delete
+		up.abort()
+		return 0, "", fmt.Errorf("backup: s3 put %s: %w", name, errors.Join(err, t.discard(ctx, name)))
 	}
 	committed = true
 
@@ -281,14 +288,17 @@ func (t *S3Target) Put(ctx context.Context, name string, write func(io.Writer) e
 		ContentLength: aws.Int64(int64(len(sidecar))),
 		ContentType:   aws.String("text/plain"),
 	}); err != nil {
-		// The run is recorded as failed, so do not leave the artifact behind.
-		// On its own context: a cancelled backup must still clean up.
-		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s3AbortTimeout)
-		defer cancel()
-		_ = t.Delete(dctx, name)
-		return 0, "", fmt.Errorf("backup: s3 put sidecar %s: %w", name, err)
+		return 0, "", fmt.Errorf("backup: s3 put sidecar %s: %w", name, errors.Join(err, t.discard(ctx, name)))
 	}
 	return h.n, hash, nil
+}
+
+// discard deletes an artifact whose run is recorded as failed, on its own
+// context: a cancelled backup must still clean up.
+func (t *S3Target) discard(ctx context.Context, name string) error {
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s3AbortTimeout)
+	defer cancel()
+	return t.Delete(dctx, name)
 }
 
 // Get opens the artifact.

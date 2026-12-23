@@ -2019,6 +2019,21 @@ type Control struct {
 	AnchorFitNote *string `json:"anchor_fit_note"`
 }
 
+type ControlAnchorChoiceAuditLog struct {
+	ID            pgtype.UUID        `json:"id"`
+	TenantID      pgtype.UUID        `json:"tenant_id"`
+	OccurredAt    pgtype.Timestamptz `json:"occurred_at"`
+	Actor         string             `json:"actor"`
+	Action        string             `json:"action"`
+	OldControlID  pgtype.UUID        `json:"old_control_id"`
+	NewControlID  pgtype.UUID        `json:"new_control_id"`
+	AnchorFit     string             `json:"anchor_fit"`
+	AnchorFitNote *string            `json:"anchor_fit_note"`
+	ScfID         *string            `json:"scf_id"`
+	ScfRelease    *string            `json:"scf_release"`
+	SubjectModule string             `json:"subject_module"`
+}
+
 type ControlCarryForwardAuditLog struct {
 	ID            pgtype.UUID        `json:"id"`
 	TenantID      pgtype.UUID        `json:"tenant_id"`
@@ -2892,6 +2907,8 @@ type LocalInvite struct {
 	AcceptedAt     pgtype.Timestamptz `json:"accepted_at"`
 	AcceptedUserID pgtype.UUID        `json:"accepted_user_id"`
 	CancelledAt    pgtype.Timestamptz `json:"cancelled_at"`
+	// #3262: when the sender stopped being an active admin. The link never works again; a reissue clears it.
+	EndedAt pgtype.Timestamptz `json:"ended_at"`
 }
 
 type LocalPasswordReset struct {

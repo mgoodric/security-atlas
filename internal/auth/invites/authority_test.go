@@ -110,6 +110,26 @@ func TestStaleAdminSessionCannotIssue(t *testing.T) {
 	}
 }
 
+// waitUntilBlockedBy returns once some session waits on a lock the backend
+// pid holds. An accept that answers first never waited.
+func waitUntilBlockedBy(t *testing.T, pid int, done <-chan int) {
+	t.Helper()
+	deadline := time.After(30 * time.Second)
+	for {
+		if str(t, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+		            WHERE $1::int = ANY(pg_blocking_pids(pid)))::text`, pid) == "true" {
+			return
+		}
+		select {
+		case code := <-done:
+			t.Fatalf("accept answered %d without waiting for the open transaction", code)
+		case <-deadline:
+			t.Fatal("accept never blocked on the open transaction")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
 // acceptDuring starts an accept while a transaction holding sql is still
 // open, then commits it, and returns the accept's status.
 func (s stack) acceptDuring(t *testing.T, token, sql string, args ...any) int {
@@ -123,29 +143,17 @@ func (s stack) acceptDuring(t *testing.T, token, sql string, args ...any) int {
 	if _, err := tx.Exec(ctx, sql, args...); err != nil {
 		t.Fatal(err)
 	}
+	var pid int
+	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan int, 1)
 	go func() { done <- s.accept(token, goodPass).Code }()
-	select {
-	case code := <-done:
-		t.Fatalf("accept answered %d without waiting for the open transaction", code)
-	case <-time.After(1500 * time.Millisecond):
-	}
+	waitUntilBlockedBy(t, pid, done)
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	return <-done
-}
-
-func TestDemotionInFlightIsSeenByAccept(t *testing.T) {
-	s, tenant := newStack(t), seedTenant(t)
-	boss := s.member(t, tenant, authz.RoleAdmin)
-	got := s.invite(t, boss, "inflight@example.test", authz.RoleAdmin)
-	code := s.acceptDuring(t, got.Token,
-		`DELETE FROM user_roles WHERE tenant_id = $1 AND user_id = $2`,
-		tenant, issuerOf(t, got.Invite.ID).String())
-	if code != http.StatusBadRequest {
-		t.Errorf("accept = %d, want 400", code)
-	}
 }
 
 // SSO or SCIM committing the same address while a link is being accepted is

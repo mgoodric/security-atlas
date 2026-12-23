@@ -81,6 +81,60 @@ test.describe("#3225 — invite a second person with a link", () => {
     await platform(admin, "PATCH", `/v1/framework-scopes/${scope.id}/submit`);
   });
 
+  // #3262. The bundle has no mail server, so the browser's invite calls are
+  // answered here: the two reissue buttons differ only in what they send.
+  test("Reissue and email asks for email; Reissue does not", async ({
+    page,
+  }) => {
+    await page.context().addCookies([
+      {
+        name: ATLAS_JWT_COOKIE,
+        value: admin,
+        url: webBaseURL(),
+        httpOnly: true,
+        sameSite: "Lax",
+      },
+    ]);
+    const invite = {
+      id: "55555555-5555-5555-5555-555555553262",
+      email: "pending-3262-e2e@example.invalid",
+      display_name: "Pending Person",
+      role: "viewer",
+      expires_at: "2030-01-01T00:00:00Z",
+      created_at: "2026-01-01T00:00:00Z",
+      expired: false,
+      invited_by: "admin@example.invalid",
+      unusable: "sender_not_admin",
+    };
+    const sent: unknown[] = [];
+    await page.route("**/api/admin/users/invites", (route) =>
+      route.fulfill({
+        json: { items: [invite], enabled: true, email_available: true },
+      }),
+    );
+    await page.route("**/api/admin/users/invites/*/reissue", (route) => {
+      const body = route.request().postDataJSON() as { send_email: boolean };
+      sent.push(body);
+      return route.fulfill({
+        json: { invite, token: "t.neutral", email_sent: body.send_email },
+      });
+    });
+
+    await page.goto("/admin/users");
+    const row = page.getByTestId(`invite-row-${invite.email}`);
+    await expect(row.getByTestId("invite-unusable")).toContainText(
+      "stopped being an admin",
+    );
+    const card = page.getByTestId("invites-card");
+    await row.getByRole("button", { name: "Reissue and email" }).click();
+    await expect(card.getByText("It was also emailed.")).toBeVisible();
+    await row.getByRole("button", { name: "Reissue", exact: true }).click();
+    await expect(card.getByText("It was also emailed.")).toBeHidden();
+    await expect
+      .poll(() => sent)
+      .toEqual([{ send_email: true }, { send_email: false }]);
+  });
+
   test("the invited person signs in and approves the admin's scope", async ({
     page,
     browser,

@@ -38,6 +38,7 @@ package unifiedlog_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -481,5 +482,47 @@ func TestIntegration_Query_ControlCarryForwardKind(t *testing.T) {
 	}
 	if got := queryUnderTenant(t, app, tenantB, params); len(got) != 0 {
 		t.Errorf("RLS leak: tenant B sees %d carry-forward entries", len(got))
+	}
+}
+
+// TestIntegration_Query_ControlAnchorChoiceKind (#3215): a
+// control_anchor_choice_audit_log row reads as kind `control_anchor_choice`.
+// Another tenant does not see it, and the row cannot be changed.
+func TestIntegration_Query_ControlAnchorChoiceKind(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	tenantA := freshTenant(t, admin)
+	tenantB := freshTenant(t, admin)
+	app := dbtest.NewAppPool(t)
+	oldID, newID := uuid.New(), uuid.New()
+
+	var when time.Time
+	if err := admin.QueryRow(context.Background(), `
+		INSERT INTO control_anchor_choice_audit_log
+		    (tenant_id, actor, action, old_control_id, new_control_id, anchor_fit, scf_id, scf_release)
+		VALUES ($1, 'key_3215', 'mapped', $2, $3, 'exact', 'IAC-06', '2026.1')
+		RETURNING occurred_at`, tenantA, oldID, newID).Scan(&when); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	params := unifiedlog.QueryParams{
+		From:       when.Add(-time.Minute),
+		To:         when.Add(time.Minute),
+		KindFilter: []unifiedlog.Kind{unifiedlog.KindControlAnchorChoice},
+		Limit:      100,
+	}
+	entries := queryUnderTenant(t, app, tenantA, params)
+	if len(entries) != 1 {
+		t.Fatalf("got %d entries, want 1: %+v", len(entries), entries)
+	}
+	e := entries[0]
+	if e.TargetType != "control" || e.TargetID != oldID.String() || e.Action != "mapped" || e.ActorID != "key_3215" ||
+		!strings.Contains(string(e.PayloadJSON), newID.String()) {
+		t.Errorf("entry = %+v payload %s", e, e.PayloadJSON)
+	}
+	if got := queryUnderTenant(t, app, tenantB, params); len(got) != 0 {
+		t.Errorf("RLS leak: tenant B sees %d entries", len(got))
+	}
+	if _, err := admin.Exec(context.Background(),
+		`UPDATE control_anchor_choice_audit_log SET actor = 'x' WHERE tenant_id = $1`, tenantA); err == nil {
+		t.Error("UPDATE succeeded, want the append-only trigger to refuse")
 	}
 }

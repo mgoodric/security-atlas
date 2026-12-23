@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -27,6 +28,7 @@ const wait = 30 * time.Second
 // AssertCancelStopsRender serves h, sends it req, cancels the request while the
 // render is in progress, and fails t unless the render drops its browser and
 // gives its slot back, and the handler answers 499 without logging an error.
+// The limiter's line about the abandoned render must name the export.
 // The browser is a CHROME_DEBUG_URL that reads and never answers. req's scheme
 // and host are replaced by those of the server it starts.
 //
@@ -35,7 +37,7 @@ const wait = 30 * time.Second
 func AssertCancelStopsRender(t *testing.T, h http.Handler, req *http.Request) {
 	t.Helper()
 
-	errorLog := captureErrors(t)
+	readLog := captureLog(t)
 	answered := make(chan int, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := &statusRecorder{ResponseWriter: w}
@@ -115,8 +117,15 @@ func AssertCancelStopsRender(t *testing.T, h http.Handler, req *http.Request) {
 	case <-time.After(wait):
 		t.Fatal("the handler never returned")
 	}
-	if logged := errorLog(); logged != "" {
+	logged := readLog()
+	if strings.Contains(logged, "level=ERROR") {
 		t.Errorf("a cancelled request logged an error:\n%s", logged)
+	}
+	_, line, _ := strings.Cut(logged, `msg="pdf render abandoned by caller"`)
+	line, _, _ = strings.Cut(line, "\n")
+	if !strings.Contains(line, "path="+req.URL.Path+" ") || strings.Contains(line, `artifact=""`) ||
+		strings.Contains(line, `request_id=""`) {
+		t.Errorf("the abandoned render's log line does not name the export:\n%s", logged)
 	}
 }
 
@@ -130,9 +139,9 @@ func (s *statusRecorder) WriteHeader(code int) {
 	s.ResponseWriter.WriteHeader(code)
 }
 
-// captureErrors sends the default logger's ERROR records to a buffer until the
-// test ends, and returns a reader of it.
-func captureErrors(t *testing.T) func() string {
+// captureLog sends the default logger's records to a buffer until the test
+// ends, and returns a reader of it.
+func captureLog(t *testing.T) func() string {
 	t.Helper()
 	var mu sync.Mutex
 	var buf bytes.Buffer
@@ -143,7 +152,7 @@ func captureErrors(t *testing.T) func() string {
 			defer mu.Unlock()
 			return buf.Write(p)
 		}),
-		&slog.HandlerOptions{Level: slog.LevelError},
+		nil,
 	)))
 	t.Cleanup(func() {
 		slog.SetDefault(prev)

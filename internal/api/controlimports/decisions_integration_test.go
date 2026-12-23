@@ -36,6 +36,7 @@ type decisionEnv struct {
 	user    uuid.UUID
 	machine string
 	nouser  string
+	srv     *api.Server
 }
 
 func decisionServer(t *testing.T, app *pgxpool.Pool, tenant string) decisionEnv {
@@ -59,6 +60,7 @@ func decisionServer(t *testing.T, app *pgxpool.Pool, tenant string) decisionEnv 
 		user:    user,
 		machine: srv.IssueTestJWT(t, machine),
 		nouser:  srv.IssueTestJWT(t, testjwt.AdminFor(tenantID)),
+		srv:     srv,
 	}
 	env.server = httptest.NewServer(srv.HTTPHandlerForTests())
 	t.Cleanup(env.server.Close)

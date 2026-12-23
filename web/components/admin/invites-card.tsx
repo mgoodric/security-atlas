@@ -35,6 +35,13 @@ import { inviteLink, type InviteList, type IssuedInvite } from "@/lib/invites";
 
 const BASE = "/api/admin/users/invites";
 
+const UNUSABLE = {
+  sender_not_admin:
+    "Link no longer works: the sender stopped being an admin. Reissue it for a new link.",
+  account_exists:
+    "Link no longer works: an account with this email exists. Cancel the invite.",
+};
+
 async function send(
   path: string,
   method: string,
@@ -261,6 +268,16 @@ export function InvitesCard() {
                     <div className="text-xs text-muted-foreground">
                       {i.email}
                     </div>
+                    {i.unusable || !enabled ? (
+                      <div
+                        className="text-xs text-destructive"
+                        data-testid="invite-unusable"
+                      >
+                        {i.unusable
+                          ? UNUSABLE[i.unusable]
+                          : "Link does not work while local invites are off."}
+                      </div>
+                    ) : null}
                   </TableCell>
                   <TableCell>
                     <RoleBadge role={i.role as Role} />
@@ -274,7 +291,11 @@ export function InvitesCard() {
                     <Button
                       variant="secondary"
                       size="sm"
-                      disabled={!enabled || mutation.isPending}
+                      disabled={
+                        !enabled ||
+                        mutation.isPending ||
+                        i.unusable === "account_exists"
+                      }
                       onClick={() => reissue(i.id, false)}
                     >
                       Reissue
@@ -283,7 +304,11 @@ export function InvitesCard() {
                       <Button
                         variant="secondary"
                         size="sm"
-                        disabled={!enabled || mutation.isPending}
+                        disabled={
+                          !enabled ||
+                          mutation.isPending ||
+                          i.unusable === "account_exists"
+                        }
                         onClick={() => reissue(i.id, true)}
                       >
                         Reissue and email
