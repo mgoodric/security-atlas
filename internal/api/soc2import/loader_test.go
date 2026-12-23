@@ -262,3 +262,33 @@ func writeTemp(t *testing.T, body string) string {
 	_ = f.Close()
 	return f.Name()
 }
+
+// #3333: a crosswalk under the SCF's own slug would add a second global
+// 'scf' framework row.
+func TestLoad_RejectsTheSCFSlug(t *testing.T) {
+	t.Parallel()
+	for _, slug := range []string{"scf", "SCF", " Scf "} {
+		tmp := writeTemp(t, `
+schema_version: "1.0"
+framework_slug: "`+slug+`"
+framework_name: "Not the SCF importer"
+framework_issuer: "Test"
+framework_version: "1"
+source_attribution: "community_draft"
+requirements:
+  - code: X-1
+    title: Requirement
+    body: body
+mappings:
+  - requirement_code: X-1
+    scf_anchor: IAC-01
+    relationship_type: equal
+    strength: 1.0
+    rationale: "ok"
+`)
+		_, err := soc2import.Load(tmp)
+		if err == nil || !strings.Contains(err.Error(), `framework_slug "scf" is reserved`) {
+			t.Errorf("Load(framework_slug %q) = %v, want the reserved-slug refusal", slug, err)
+		}
+	}
+}
