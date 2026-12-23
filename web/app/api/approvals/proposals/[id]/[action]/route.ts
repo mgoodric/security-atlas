@@ -2,7 +2,8 @@
 // POST /v1/mcp/write-proposals/{id}/{confirm|reject}.
 //
 // The id must be a UUID and the action one of the two verbs, so nothing
-// else reaches the upstream path. Only a rejection's reason is forwarded.
+// else reaches the upstream path. Only a rejection's reason and the version
+// of the review an approval was shown are forwarded.
 // The platform decides who may do either.
 
 import { NextResponse } from "next/server";
@@ -21,10 +22,22 @@ export async function POST(
   if (!ACTIONS.has(action)) {
     return NextResponse.json({ error: "unknown action" }, { status: 404 });
   }
-  let body: { reason: string } | undefined;
-  if (action === "reject") {
-    const raw: unknown = await req.json().catch(() => null);
-    const reason = (raw as { reason?: unknown } | null)?.reason;
+  const raw = (await req.json().catch(() => null)) as {
+    reason?: unknown;
+    review_version?: unknown;
+  } | null;
+  let body: { reason: string } | { review_version: string };
+  if (action === "confirm") {
+    const version = raw?.review_version;
+    if (typeof version !== "string" || !version) {
+      return NextResponse.json(
+        { error: "review_version is required" },
+        { status: 400 },
+      );
+    }
+    body = { review_version: version };
+  } else {
+    const reason = raw?.reason;
     if (typeof reason !== "string" || !reason.trim()) {
       return NextResponse.json(
         { error: "a reason is required" },

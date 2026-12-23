@@ -37,6 +37,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -72,6 +73,10 @@ type createReq struct {
 	ToolInput      json.RawMessage `json:"tool_input"`
 	AIModelName    string          `json:"ai_model_name"`
 	AIModelVersion string          `json:"ai_model_version"`
+}
+
+type confirmReq struct {
+	ReviewVersion string `json:"review_version"`
 }
 
 type rejectReq struct {
@@ -254,7 +259,17 @@ func (h *Handler) ConfirmProposal(w http.ResponseWriter, r *http.Request) {
 	// acceptance approval runs the approval rule against them (#2105). The
 	// principal is the actor the applier records, as REST records it
 	// (#2371).
+	// #3229: the web app sends the version of the review it showed. An MCP
+	// confirm_write sends no body.
+	var req confirmReq
+	if r.ContentLength > 0 {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			httpresp.WriteError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+	}
 	confirmed, err := h.store.ConfirmAs(ctx, id, cred.ID, writeproposals.Confirmer{
+		ReviewVersion: req.ReviewVersion,
 		Approver: approval.Approver{
 			UserID:       credstore.MinterUserID(cred),
 			CredentialID: cred.ID,
@@ -373,6 +388,11 @@ func (h *Handler) writeTransitionErr(w http.ResponseWriter, r *http.Request, err
 			body.State = ws.State
 		}
 		httpresp.WriteJSON(w, http.StatusConflict, body)
+	case errors.Is(err, writeproposals.ErrReviewChanged):
+		httpresp.WriteJSON(w, http.StatusConflict, transitionErrBody{
+			Error: "This changed since you opened it. Check the values and decide again.",
+			Code:  "review_changed",
+		})
 	case errors.Is(err, writeproposals.ErrUnknownTool):
 		httpresp.WriteError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, writeproposals.ErrModuleOff):
@@ -387,14 +407,18 @@ func (h *Handler) writeTransitionErr(w http.ResponseWriter, r *http.Request, err
 		httperr.WriteCodedStatus(w, r, http.StatusServiceUnavailable, "module switch", err, "module_state_unavailable")
 	default:
 		if status, code, ok := applyErrStatus(err); ok {
+			// #3229: the chain goes to the log; a person reads Message.
+			slog.WarnContext(r.Context(), "mcp proposal confirm refused",
+				"proposal_id", chi.URLParam(r, "id"), "code", code, "error", err.Error())
 			if status >= http.StatusInternalServerError {
 				// CWE-209: a 5xx body never carries the wrapped error.
 				httpresp.WriteJSON(w, status, transitionErrBody{Error: "evidence ingest unavailable", Code: code})
 				return
 			}
-			body := transitionErrBody{Error: err.Error(), Code: code}
+			body := transitionErrBody{Error: err.Error(), Code: code, Message: applyMessages[code]}
 			if errors.Is(err, risk.ErrAcceptanceSelfApproval) {
 				body.Reason = httpresp.CodeSelfApproval
+				body.Message = "You cannot approve your own request."
 			}
 			httpresp.WriteJSON(w, status, body)
 			return
@@ -412,6 +436,29 @@ type transitionErrBody struct {
 	Code   string `json:"code"`
 	Reason string `json:"reason,omitempty"`
 	State  string `json:"state,omitempty"`
+	// Message is the refusal in plain words, for a person (#3229).
+	Message string `json:"message,omitempty"`
+}
+
+// applyMessages is the plain sentence of each applyErrStatus code.
+var applyMessages = map[string]string{
+	"score_validation_failed":     "The score is not valid for this methodology.",
+	"treatment_validation_failed": "The risk does not meet what this treatment needs. Mitigate needs a linked control or action plan.",
+	"invalid_input":               "Part of this proposal is not valid, or names a record that does not exist.",
+	"transition_not_allowed":      "The risk is no longer in a state that allows this change.",
+	"approval_refused":            "You are not allowed to approve this change.",
+	"hierarchy_cycle":             "This link would put a risk beneath itself.",
+	"hierarchy_validation_failed": "These risks cannot be linked. Check their levels.",
+	"risk_not_found":              "A risk this proposal names no longer exists.",
+	"link_not_found":              "These two risks are not linked.",
+	"observed_at_skew":            "The evidence was observed too long ago, or in the future, to be accepted now.",
+	"schema_validation_failed":    "The evidence does not have the content its kind requires.",
+	"unknown_evidence_kind":       "This kind of evidence is not registered.",
+	"missing_field":               "The evidence is missing a required value.",
+	"oversized_payload":           "The evidence is too large.",
+	"scope_violation":             "Your credential is not allowed to add this evidence.",
+	"idempotency_mismatch":        "Different evidence was already recorded for this proposal.",
+	httpresp.CodeConcurrentFreeze: "An audit period was being frozen. Try again.",
 }
 
 // CodeAlreadyDecided is the code of a confirm, reject or withdraw of a

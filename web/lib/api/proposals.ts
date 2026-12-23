@@ -38,7 +38,14 @@ export type ProposalDetail = {
   proposal: Proposal;
   can_decide: boolean;
   /** Sent to those who can decide, while the proposal is pending. */
-  review?: { summary: string; changes: ProposalChange[] };
+  review?: {
+    summary: string;
+    changes: ProposalChange[];
+    /** Names this content; an approval sends it back. */
+    version: string;
+    /** Why the platform would refuse the input; absent when it can be tried. */
+    blocked?: string;
+  };
 };
 
 export type ProposalDecision = "confirm" | "reject";
@@ -60,25 +67,33 @@ export async function fetchProposal(id: string): Promise<ProposalDetail> {
 /**
  * The outcome of a decision. "already_decided" is someone else getting
  * there first: the caller reads the proposal again to say what they did.
- * Any other refusal throws with the platform's reason, and the proposal
- * stays pending.
+ * Any other refusal throws with the platform's plain message, and the
+ * proposal stays pending. reason goes with a rejection; reviewVersion, the
+ * review on screen, with an approval.
  */
 export async function decideProposal(
   id: string,
   decision: ProposalDecision,
-  reason?: string,
+  { reason, reviewVersion }: { reason?: string; reviewVersion?: string },
 ): Promise<"done" | "already_decided"> {
   const res = await fetch(`${path(id)}/${decision}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(decision === "reject" ? { reason } : {}),
+    body: JSON.stringify(
+      decision === "reject" ? { reason } : { review_version: reviewVersion },
+    ),
   });
-  if (res.status === 409) {
+  if (!res.ok) {
     const body = (await res
       .clone()
       .json()
-      .catch(() => null)) as { code?: string } | null;
-    if (body?.code === "already_decided") return "already_decided";
+      .catch(() => null)) as { code?: string; message?: string } | null;
+    if (res.status === 409 && body?.code === "already_decided") {
+      return "already_decided";
+    }
+    if (body?.message) {
+      throw new APIError(res.status, body.message, body.code);
+    }
   }
   await readProposal(res);
   return "done";

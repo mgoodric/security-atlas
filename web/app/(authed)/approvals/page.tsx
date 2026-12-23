@@ -31,6 +31,7 @@ import {
 import { useSessionTenant } from "@/components/session-tenant-context";
 import { pageTitle } from "@/lib/page-titles";
 import { Term } from "@/components/help/term";
+import { visible } from "@/lib/visible";
 
 export default function ApprovalsPage() {
   const tenantId = useSessionTenant();
@@ -126,7 +127,8 @@ function ApprovalGroups({ data }: { data: ApprovalsResponse }) {
                         AI-assisted
                       </Badge>
                       <span className="text-xs text-muted-foreground">
-                        {item.ai_model_name} {item.ai_model_version}
+                        {visible(item.ai_model_name ?? "")}{" "}
+                        {visible(item.ai_model_version ?? "")}
                       </span>
                     </>
                   ) : null}

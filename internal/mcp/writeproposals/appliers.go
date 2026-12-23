@@ -107,9 +107,9 @@ func checkOwnerUser(ctx context.Context, q *dbx.Queries, tool string, tenantID u
 // ApplyCreateRisk inserts a new risk row using the proposal's tool_input.
 // Returns the new risk's UUID for applied_subject.
 func ApplyCreateRisk(ctx context.Context, tx pgx.Tx, p Proposal) (string, error) {
-	var in CreateRiskInput
-	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
-		return "", fmt.Errorf("%w: apply create_risk: parse input: %w", ErrInvalidInput, err)
+	in, err := createRiskDecode(p.ToolInput)
+	if err != nil {
+		return "", err
 	}
 	if in.Title == "" {
 		return "", fmt.Errorf("%w: apply create_risk: title is required", ErrInvalidInput)
@@ -259,9 +259,9 @@ func validateToolInput(tool string, input json.RawMessage) error {
 	if tool != ToolCreateRisk {
 		return nil
 	}
-	var in CreateRiskInput
-	if err := json.Unmarshal(input, &in); err != nil {
-		return fmt.Errorf("%w: create_risk tool_input: %v", ErrInvalidInput, err)
+	in, err := createRiskDecode(input)
+	if err != nil {
+		return err
 	}
 	if _, _, err := createRiskScores(in); err != nil {
 		return err
@@ -328,8 +328,8 @@ func NewUpdateControlStateApplier(ing EvidenceProcessor) Applier {
 // proposal ingests.
 func controlStateRecord(p Proposal) (*evidencev1.EvidenceRecord, error) {
 	var in UpdateControlStateInput
-	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
-		return nil, fmt.Errorf("%w: apply update_control_state: parse input: %w", ErrInvalidInput, err)
+	if err := decodeInput(ToolUpdateControlState, p.ToolInput, &in); err != nil {
+		return nil, err
 	}
 	if in.ControlID == "" {
 		return nil, fmt.Errorf("%w: apply update_control_state: control_id is required", ErrInvalidInput)
@@ -447,8 +447,8 @@ func NewPushEvidenceApplier(ing EvidenceProcessor) Applier {
 // pushEvidenceRecord is the record a push_evidence proposal ingests.
 func pushEvidenceRecord(p Proposal) (*evidencev1.EvidenceRecord, error) {
 	var in PushEvidenceInput
-	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
-		return nil, fmt.Errorf("%w: apply push_evidence: parse input: %w", ErrInvalidInput, err)
+	if err := decodeInput(ToolPushEvidence, p.ToolInput, &in); err != nil {
+		return nil, err
 	}
 	if in.ControlID == "" {
 		return nil, fmt.Errorf("%w: apply push_evidence: control_id is required", ErrInvalidInput)
@@ -600,9 +600,9 @@ type UpdateRiskTreatmentInput struct {
 // treatment_owner, when set, is changed as a record field and audit-logged
 // as PATCH logs it; the owner_user_id is checked as PATCH checks it.
 func ApplyUpdateRiskTreatment(ctx context.Context, tx pgx.Tx, p Proposal) (string, error) {
-	var in UpdateRiskTreatmentInput
-	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
-		return "", fmt.Errorf("%w: apply update_risk_treatment: parse input: %w", ErrInvalidInput, err)
+	in, err := riskTreatmentDecode(p.ToolInput)
+	if err != nil {
+		return "", err
 	}
 	if in.RiskID == "" {
 		return "", fmt.Errorf("%w: apply update_risk_treatment: risk_id is required", ErrInvalidInput)
@@ -696,8 +696,8 @@ type LinkChildRisksInput struct {
 // (#2958). It returns the parent's id for applied_subject.
 func ApplyLinkChildRisks(ctx context.Context, tx pgx.Tx, p Proposal) (string, error) {
 	var in LinkChildRisksInput
-	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
-		return "", fmt.Errorf("%w: apply link_child_risks: parse input: %w", ErrInvalidInput, err)
+	if err := decodeInput(ToolLinkChildRisks, p.ToolInput, &in); err != nil {
+		return "", err
 	}
 	parentID, err := uuid.Parse(in.ParentRiskID)
 	if err != nil {
@@ -734,8 +734,8 @@ type UnlinkChildRiskInput struct {
 // applied_subject.
 func ApplyUnlinkChildRisk(ctx context.Context, tx pgx.Tx, p Proposal) (string, error) {
 	var in UnlinkChildRiskInput
-	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
-		return "", fmt.Errorf("%w: apply unlink_child_risk: parse input: %w", ErrInvalidInput, err)
+	if err := decodeInput(ToolUnlinkChildRisk, p.ToolInput, &in); err != nil {
+		return "", err
 	}
 	parentID, err := uuid.Parse(in.ParentRiskID)
 	if err != nil {

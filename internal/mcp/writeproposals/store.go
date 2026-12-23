@@ -97,6 +97,7 @@ var (
 	ErrUnknownTool        = errors.New("unknown mcp write tool")
 	ErrPendingCapExceeded = errors.New("pending mcp write proposal cap exceeded for caller")
 	ErrInvalidInput       = errors.New("invalid mcp write proposal input")
+	ErrReviewChanged      = errors.New("this changed since you opened it")
 	ErrNotOwner           = errors.New("only the person who filed a proposal can withdraw it")
 )
 
@@ -143,6 +144,9 @@ type Proposal struct {
 type Confirmer struct {
 	approval.Approver
 	Principal string
+	// ReviewVersion, when set, is the Review.Version the person was shown:
+	// confirm refuses with ErrReviewChanged if the review now differs.
+	ReviewVersion string
 }
 
 // Actor is the confirmer's principal, falling back to the credential id
@@ -556,6 +560,15 @@ func (s *Store) ConfirmAs(ctx context.Context, id uuid.UUID, approver string, by
 		// post-update for the return shape.
 		now := time.Now().UTC()
 		current.Confirmer = by
+		if by.ReviewVersion != "" {
+			now, err := describe(ctx, tx, tenantUUID, current)
+			if err != nil {
+				return err
+			}
+			if now.Version != by.ReviewVersion {
+				return ErrReviewChanged
+			}
+		}
 		subject, applyErr := applier(ctx, tx, current)
 		if applyErr != nil {
 			return fmt.Errorf("apply: %w", refusedValue(applyErr))

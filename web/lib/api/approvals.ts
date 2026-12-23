@@ -123,3 +123,22 @@ export async function fetchApprovals(): Promise<ApprovalsResponse> {
   }
   return (await res.json()) as ApprovalsResponse;
 }
+
+/**
+ * The badge's read (#3229): counts only, so the platform describes no AI
+ * proposal for it. It sits under the same prefix, so a decision refreshes
+ * it with the page.
+ */
+export function approvalCountsQuery(tenantId: string | undefined) {
+  const q = approvalsQuery(tenantId);
+  return { ...q, queryKey: [...q.queryKey, "counts"] };
+}
+
+export async function fetchApprovalCounts(): Promise<ApprovalsResponse> {
+  const res = await fetch("/api/approvals?counts=true");
+  if (!res.ok) {
+    const msg = await upstreamErrorMessage(res);
+    throw new APIError(res.status, msg);
+  }
+  return (await res.json()) as ApprovalsResponse;
+}

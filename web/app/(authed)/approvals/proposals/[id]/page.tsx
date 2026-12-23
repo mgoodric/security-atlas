@@ -11,7 +11,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { use, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 
 import { useSessionTenant } from "@/components/session-tenant-context";
 import { PageShell } from "@/components/shell/page-shell";
@@ -30,6 +30,7 @@ import {
   type ProposalChange,
   type ProposalDecision,
 } from "@/lib/api/proposals";
+import { visible } from "@/lib/visible";
 
 const DECIDED_TITLES = {
   applied: "Approved and applied",
@@ -50,6 +51,16 @@ export default function ProposalPage({
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [beaten, setBeaten] = useState(false);
+  // #3229: Reject and Cancel remove the button that had focus, so focus
+  // moves to the reason box, and back to Reject.
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
+  const rejectRef = useRef<HTMLButtonElement>(null);
+  const wasRejecting = useRef(false);
+  useEffect(() => {
+    if (rejecting) reasonRef.current?.focus();
+    else if (wasRejecting.current) rejectRef.current?.focus();
+    wasRejecting.current = rejecting;
+  }, [rejecting]);
 
   const q = useQuery({
     queryKey: ["ai-proposal", tenantId ?? "", id],
@@ -74,11 +85,16 @@ export default function ProposalPage({
     setFailure(null);
     setBusy(true);
     try {
-      const out = await decideProposal(id, decision, reason.trim());
+      const out = await decideProposal(id, decision, {
+        reason: reason.trim(),
+        reviewVersion: review?.version,
+      });
       setBeaten(out === "already_decided");
       await q.refetch();
     } catch (err) {
       setFailure((err as Error).message);
+      // The values may be what moved: show them as they are now.
+      await q.refetch();
     } finally {
       setBusy(false);
       void invalidateApprovals(qc);
@@ -120,6 +136,14 @@ export default function ProposalPage({
               </AlertDescription>
             </Alert>
           ) : null}
+          {review?.blocked ? (
+            <Alert variant="destructive" data-testid="proposal-blocked">
+              <AlertTitle>This proposal cannot be applied</AlertTitle>
+              <AlertDescription className="break-words">
+                {review.blocked}
+              </AlertDescription>
+            </Alert>
+          ) : null}
           {review ? <Changes changes={review.changes} /> : null}
           {pending ? null : <Outcome proposal={proposal} />}
           {failure ? (
@@ -142,6 +166,7 @@ export default function ProposalPage({
                   </label>
                   <textarea
                     id="proposal-reason"
+                    ref={reasonRef}
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}
                     rows={3}
@@ -172,14 +197,17 @@ export default function ProposalPage({
                   </>
                 ) : (
                   <>
+                    {review && !review.blocked ? (
+                      <Button
+                        disabled={busy}
+                        onClick={() => void decide("confirm")}
+                        data-testid="proposal-approve"
+                      >
+                        Approve
+                      </Button>
+                    ) : null}
                     <Button
-                      disabled={busy}
-                      onClick={() => void decide("confirm")}
-                      data-testid="proposal-approve"
-                    >
-                      Approve
-                    </Button>
-                    <Button
+                      ref={rejectRef}
                       variant="outline"
                       disabled={busy}
                       onClick={() => setRejecting(true)}
@@ -207,8 +235,9 @@ function Provenance({ proposal }: { proposal: Proposal }) {
         <Person id={proposal.created_by_principal ?? proposal.created_by} />
       </p>
       <p className="text-muted-foreground">
-        Model {proposal.ai_model_name}, version {proposal.ai_model_version}.
-        Filed <Timestamp value={proposal.created_at} />
+        Model {visible(proposal.ai_model_name)}, version{" "}
+        {visible(proposal.ai_model_version)}. Filed{" "}
+        <Timestamp value={proposal.created_at} />
       </p>
     </div>
   );
@@ -250,7 +279,7 @@ function Outcome({ proposal }: { proposal: Proposal }) {
       <AlertTitle>{DECIDED_TITLES[state]}</AlertTitle>
       <AlertDescription className="break-words">
         {state === "rejected" && proposal.reject_reason
-          ? `Reason: ${proposal.reject_reason}`
+          ? `Reason: ${visible(proposal.reject_reason)}`
           : null}
         {state === "withdrawn"
           ? "The person it was filed for withdrew it."

@@ -110,7 +110,9 @@ default, so a parent and the children it summarises are not counted twice. Pass
 | `list_my_proposals`     | Nothing: lists the proposals you filed, with their state         |
 | `withdraw_proposal`     | Nothing: withdraws your own pending proposal (audit-logged)      |
 
-A proposal is checked when it is filed. Input that could not be applied is
+A proposal takes only the fields its tool lists, spelled exactly, once each,
+and none that would not be stored. A proposal is checked when it is filed.
+Input that could not be applied is
 refused with an error naming the field, and nothing is stored.
 
 ## The write-approval flow

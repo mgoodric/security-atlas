@@ -37,6 +37,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sort"
 	"time"
@@ -170,7 +171,10 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		httpresp.WriteError(w, http.StatusInternalServerError, "invalid tenant in credential")
 		return
 	}
-	items, err := h.Pending(r, cred, tenantID)
+	// #3229: ?counts=true is the sidebar badge. It needs no titles, so no
+	// proposal is described.
+	countsOnly := r.URL.Query().Get("counts") == "true"
+	items, err := h.pendingItems(r, cred, tenantID, !countsOnly)
 	if errors.Is(err, ErrNoDatabase) {
 		httpresp.WriteError(w, http.StatusServiceUnavailable, "approvals unavailable: no database")
 		return
@@ -179,7 +183,11 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		moduleaccess.WriteError(w, r, "list approvals", err)
 		return
 	}
-	httpresp.WriteJSON(w, http.StatusOK, Build(items))
+	out := Build(items)
+	if countsOnly {
+		out.Items, out.Truncated = []Item{}, false
+	}
+	httpresp.WriteJSON(w, http.StatusOK, out)
 }
 
 // ErrNoDatabase is Pending's answer to an approver on a server with no
@@ -191,6 +199,11 @@ var ErrNoDatabase = errors.New("approvals: no database")
 // an approver, or has no person behind it, gets none. GET
 // /v1/needs-attention (#2134) lists the same rows as its approvals band.
 func (h *Handler) Pending(r *http.Request, cred credstore.Credential, tenantID uuid.UUID) ([]Item, error) {
+	return h.pendingItems(r, cred, tenantID, true)
+}
+
+// pendingItems is Pending; titles is false when only counts are wanted.
+func (h *Handler) pendingItems(r *http.Request, cred credstore.Credential, tenantID uuid.UUID, titles bool) ([]Item, error) {
 	approver := approval.Approver{UserID: credstore.MinterUserID(cred), CredentialID: cred.ID}
 	// Gates 2 and "only people approve": nothing to read.
 	if !authz.IsTenantApprover(cred) || approver.UserID == "" {
@@ -219,7 +232,7 @@ func (h *Handler) Pending(r *http.Request, cred credstore.Credential, tenantID u
 	if err != nil {
 		return nil, err
 	}
-	proposals, err := h.pendingProposals(r.Context(), cred)
+	proposals, err := h.pendingProposals(r.Context(), cred, titles)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +240,7 @@ func (h *Handler) Pending(r *http.Request, cred credstore.Credential, tenantID u
 }
 
 // pendingProposals lists the AI proposals cred may confirm or reject.
-func (h *Handler) pendingProposals(ctx context.Context, cred credstore.Credential) ([]Item, error) {
+func (h *Handler) pendingProposals(ctx context.Context, cred credstore.Credential, titles bool) ([]Item, error) {
 	if h.proposals == nil || !authz.IsTenantAdmin(cred) {
 		return nil, nil
 	}
@@ -237,9 +250,17 @@ func (h *Handler) pendingProposals(ctx context.Context, cred credstore.Credentia
 	}
 	out := make([]Item, 0, len(rows))
 	for _, p := range rows {
-		review, err := h.proposals.Review(ctx, p)
-		if err != nil {
-			return nil, err
+		var title string
+		if titles {
+			// One proposal that cannot be described keeps its row, so it
+			// can be opened and rejected, and leaves the list standing.
+			review, err := h.proposals.Review(ctx, p)
+			if err != nil {
+				slog.WarnContext(ctx, "describe proposal", "proposal_id", p.ID, "error", err.Error())
+				title = "AI proposal (details unavailable)"
+			} else {
+				title = review.Summary
+			}
 		}
 		by := p.CreatedBy
 		if p.CreatedByPrincipal != nil {
@@ -247,7 +268,7 @@ func (h *Handler) pendingProposals(ctx context.Context, cred credstore.Credentia
 		}
 		at := p.CreatedAt.UTC()
 		out = append(out, Item{
-			Type: TypeAIProposal, ID: p.ID.String(), Title: review.Summary,
+			Type: TypeAIProposal, ID: p.ID.String(), Title: title,
 			RequestedBy: by, RequestedAt: &at,
 			AIModelName: p.AIModelName, AIModelVersion: p.AIModelVersion,
 		})

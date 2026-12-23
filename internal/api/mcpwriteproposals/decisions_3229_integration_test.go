@@ -29,6 +29,8 @@ type review3229 struct {
 	} `json:"proposal"`
 	Review *struct {
 		Summary string `json:"summary"`
+		Version string `json:"version"`
+		Blocked string `json:"blocked"`
 		Changes []struct {
 			Field    string  `json:"field"`
 			Current  *string `json:"current"`
@@ -92,9 +94,9 @@ func TestDecisions3229_ReviewNamesWhatWouldChange(t *testing.T) {
 		// want is "field|current|proposed"; "-" for no current value.
 		want []string
 	}{
-		{"create_risk", `{"title":"Vendor <b>x</b>","category":"operational","surprise":{"a":1}}`,
+		{"create_risk", `{"title":"Vendor <b>x</b>","category":"operational"}`,
 			`Create the risk "Vendor <b>x</b>"`,
-			[]string{"Title|-|Vendor <b>x</b>", "Treatment|-|untreated", "Category|-|Operational", "Other input surprise|-|{\n  \"a\": 1\n}"}},
+			[]string{"Title|-|Vendor <b>x</b>", "Treatment|-|untreated", "Category|-|Operational"}},
 		{"update_risk_treatment", fmt.Sprintf(`{"risk_id":%q,"treatment":"avoid","treatment_owner":"Ops"}`, r),
 			"Change the treatment of the risk", []string{"Treatment|untreated|avoid", "Owner|none|Ops"}},
 		{"update_control_state", fmt.Sprintf(`{"control_id":%q,"state":"fail","rationale":"why"}`, c),

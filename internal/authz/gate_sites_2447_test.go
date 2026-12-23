@@ -171,7 +171,7 @@ var gateSites2447 = func() map[string]gateSite2447 {
 			r2447(get, "/v1/admin/users/"+id),
 			r2447(patch, "/v1/admin/users/"+id+"/roles")),
 		"approvals/handler.go Handler.pendingProposals":  notRoute(adm, "approvals list (#3229): AI proposals are listed only for those their confirm and reject admit"),
-		"approvals/handler.go Handler.Pending":           notRoute(apr, "approvals list (#2119, and the needs-attention approvals band, #2134): filters what the caller can approve; a non-approver gets an empty 200, never a refusal"),
+		"approvals/handler.go Handler.pendingItems":      notRoute(apr, "approvals list (#2119, and the needs-attention approvals band, #2134): filters what the caller can approve; a non-approver gets an empty 200, never a refusal"),
 		"needsattention/handler.go Handler.List":         site(apr, r2447(get, "/v1/needs-attention?for=all")),
 		"auditperiods/auditors.go AuditorsHandler.admit": notRoute(adm, preRoute+" (period auditors, #2118)"),
 		"auditperiods/handlers.go canReadControlState":   site(apr, r2447(get, "/v1/audit-periods/"+id+"/control-state")),

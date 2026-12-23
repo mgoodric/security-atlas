@@ -21,7 +21,9 @@ afterEach(() => vi.unstubAllGlobals());
 describe("decideProposal", () => {
   it("sends a rejection's reason and reports done", async () => {
     const fetchMock = answer(200, { proposal: {} });
-    await expect(decideProposal(ID, "reject", "no")).resolves.toBe("done");
+    await expect(decideProposal(ID, "reject", { reason: "no" })).resolves.toBe(
+      "done",
+    );
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
       `/api/approvals/proposals/${ID}/reject`,
     );
@@ -30,14 +32,28 @@ describe("decideProposal", () => {
 
   it("tells a decision someone else made from a failed apply", async () => {
     answer(409, { error: "not pending", code: "already_decided" });
-    await expect(decideProposal(ID, "confirm")).resolves.toBe(
+    await expect(decideProposal(ID, "confirm", {})).resolves.toBe(
       "already_decided",
     );
     answer(409, {
       error: "The module is switched off.",
       code: "module_switched_off",
     });
-    await expect(decideProposal(ID, "confirm")).rejects.toThrow(/switched off/);
+    await expect(decideProposal(ID, "confirm", {})).rejects.toThrow(
+      /switched off/,
+    );
+  });
+
+  it("sends the reviewed version and prefers the plain message", async () => {
+    const fetchMock = answer(400, {
+      error: "apply: apply create_risk: title is required",
+      message: "Part of this proposal is not valid.",
+      code: "invalid_input",
+    });
+    await expect(
+      decideProposal(ID, "confirm", { reviewVersion: "abc" }),
+    ).rejects.toThrow("Part of this proposal is not valid.");
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe('{"review_version":"abc"}');
   });
 });
 
