@@ -254,6 +254,9 @@ type ListItem struct {
 	// Purpose is why the key exists when it is not an ordinary key
 	// (#2849): "policy-sync" or "bootstrap-recovery". Absent otherwise.
 	Purpose string `json:"purpose,omitempty"`
+	// RetiresAt is set on a rotated-out key: when it stops, or stopped,
+	// working. Such a key cannot be rotated again (#3391).
+	RetiresAt *time.Time `json:"retires_at,omitempty"`
 }
 
 // ListResponse is the GET /v1/admin/credentials shape.
@@ -338,6 +341,10 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		}
 		if exp := c.ExpiresAt(); !exp.IsZero() {
 			item.ExpiresAt = &exp
+		}
+		if !c.RetiresAt.IsZero() {
+			ra := c.RetiresAt
+			item.RetiresAt = &ra
 		}
 		items = append(items, item)
 	}

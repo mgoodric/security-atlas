@@ -21,6 +21,7 @@ import {
   calendarRotateReason,
   isAnyKind,
   kindsLabel,
+  rotatedRotateReason,
 } from "./allowed-kinds-display";
 
 describe("kindsLabel", () => {
@@ -103,5 +104,26 @@ describe("calendarRotateReason (#3384)", () => {
     expect(calendarRotateReason(undefined)).toBeUndefined();
     expect(calendarRotateReason([])).toBeUndefined();
     expect(calendarRotateReason(["sast.scan.v1"])).toBeUndefined();
+  });
+});
+
+describe("rotatedRotateReason (#3391)", () => {
+  const now = new Date("2026-12-23T12:00:00Z");
+
+  test("a key that was not rotated may be rotated", () => {
+    expect(rotatedRotateReason(undefined, now)).toBeUndefined();
+    expect(rotatedRotateReason(null, now)).toBeUndefined();
+  });
+
+  test("in its grace period, it says until when it works", () => {
+    expect(rotatedRotateReason("2026-12-24T09:30:00+01:00", now)).toBe(
+      "This key was already rotated. It works until 2026-12-24 08:30 UTC.",
+    );
+  });
+
+  test("past its grace period, it says it stopped", () => {
+    expect(rotatedRotateReason("2026-12-22T09:30:00Z", now)).toBe(
+      "This key was already rotated. It stopped working at 2026-12-22 09:30 UTC.",
+    );
   });
 });

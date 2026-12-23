@@ -233,6 +233,43 @@ func TestRotateGivesSuccessor(t *testing.T) {
 
 // #2384: a label given at mint is trimmed, stored, listed back and kept by
 // the rotate successor; a key minted without one lists none.
+// #3391: the list marks a rotated-out key, so the UI can withhold Rotate from
+// it even when its successor is no longer listed.
+func TestList_RetiresAtOnRotatedKeyOnly(t *testing.T) {
+	tenantID := uuid.New()
+	_, _, handler := newHandler(t, tenantID)
+	defer cleanupTenant(tenantID)
+	do := func(method, path, body string) []byte {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		if w.Code >= http.StatusMultipleChoices {
+			t.Fatalf("%s %s = %d: %s", method, path, w.Code, w.Body)
+		}
+		return w.Body.Bytes()
+	}
+	var orig admincreds.IssueResponse
+	if err := json.Unmarshal(do(http.MethodPost, "/v1/admin/credentials", `{"ttl_seconds":3600}`), &orig); err != nil {
+		t.Fatalf("decode issue: %v", err)
+	}
+	var successor admincreds.RotateResponse
+	if err := json.Unmarshal(do(http.MethodPost, "/v1/admin/credentials/"+orig.ID+"/rotate", ""), &successor); err != nil {
+		t.Fatalf("decode rotate: %v", err)
+	}
+	do(http.MethodPost, "/v1/admin/credentials/"+successor.ID+"/revoke", "")
+
+	var list admincreds.ListResponse
+	if err := json.Unmarshal(do(http.MethodGet, "/v1/admin/credentials", ""), &list); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if len(list.Items) != 1 || list.Items[0].ID != orig.ID {
+		t.Fatalf("items = %+v; want only the predecessor", list.Items)
+	}
+	if list.Items[0].RetiresAt == nil || !list.Items[0].RetiresAt.After(time.Now()) {
+		t.Fatalf("retires_at = %v; want a time in the grace window", list.Items[0].RetiresAt)
+	}
+}
+
 func TestIssue_LabelListsAndSurvivesRotate(t *testing.T) {
 	tenantID := uuid.New()
 	_, _, handler := newHandler(t, tenantID)

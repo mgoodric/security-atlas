@@ -29,14 +29,14 @@ import {
   AdminCredentialIssueRequest,
   AdminCredentialIssueResponse,
   AdminCredentialListResponse,
-  AdminCredentialRotateResponse,
 } from "@/lib/api/admin";
-import { upstreamErrorMessage } from "@/lib/api/_shared";
+import { revokeKey, rotateKey } from "@/lib/api/key-actions";
 
 import {
   calendarRotateReason,
   isAnyKind,
   kindsLabel,
+  rotatedRotateReason,
 } from "../allowed-kinds-display";
 
 import { initialState, reduce } from "../token-state";
@@ -68,34 +68,6 @@ async function issueCred(
     throw new Error(`issue credential: ${res.status}`);
   }
   return (await res.json()) as AdminCredentialIssueResponse;
-}
-
-async function revokeCred(id: string): Promise<void> {
-  const res = await fetch(
-    `/api/admin/credentials/${encodeURIComponent(id)}/revoke`,
-    { method: "POST" },
-  );
-  if (!res.ok) {
-    throw new Error(`revoke credential: ${res.status}`);
-  }
-}
-
-// Slice 163: rotateCred mirrors revokeCred but hits the
-// already-shipped /api/admin/credentials/:id/rotate BFF route (slice
-// 060). The successor's bearer plaintext is returned ONCE and is the
-// caller's only chance to capture it -- the reducer holds it for the
-// duration of the callout, then DISMISS clears it.
-async function rotateCred(id: string): Promise<AdminCredentialRotateResponse> {
-  const res = await fetch(
-    `/api/admin/credentials/${encodeURIComponent(id)}/rotate`,
-    { method: "POST" },
-  );
-  if (!res.ok) {
-    throw new Error(
-      await upstreamErrorMessage(res, `rotate credential: ${res.status}`),
-    );
-  }
-  return (await res.json()) as AdminCredentialRotateResponse;
 }
 
 // --- Section 4: API tokens ------------------------------------------------
@@ -130,8 +102,11 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
     },
   });
 
+  // #3391: "always", so an offline browser fails with a message instead of
+  // holding the request and sending it on reconnect.
   const revokeMut = useMutation({
-    mutationFn: revokeCred,
+    mutationFn: revokeKey,
+    networkMode: "always",
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["settings-creds"] });
     },
@@ -144,7 +119,8 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
   // state ONCE and is GC'd on DISMISS (P0-163-1).
   const rotateMut = useMutation({
     mutationFn: (args: { id: string; predecessor_last4: string }) =>
-      rotateCred(args.id),
+      rotateKey(args.id),
+    networkMode: "always",
     onSuccess: (out, args) => {
       dispatch({
         kind: "ROTATED",
@@ -342,9 +318,9 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
                           {
                             id: "rotate",
                             label: "Rotate",
-                            disabledReason: calendarRotateReason(
-                              c.allowed_kinds,
-                            ),
+                            disabledReason:
+                              rotatedRotateReason(c.retires_at) ??
+                              calendarRotateReason(c.allowed_kinds),
                             onSelect: () => {
                               // Drop an earlier token's refusal.
                               rotateMut.reset();

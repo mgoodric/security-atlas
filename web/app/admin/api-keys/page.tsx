@@ -56,15 +56,15 @@ import {
   calendarRotateReason,
   isAnyKind,
   kindsLabel,
+  rotatedRotateReason,
 } from "@/app/(authed)/settings/allowed-kinds-display";
 import {
   AdminCredential,
   AdminCredentialIssueRequest,
   AdminCredentialIssueResponse,
   AdminCredentialListResponse,
-  AdminCredentialRotateResponse,
 } from "@/lib/api/admin";
-import { upstreamErrorMessage } from "@/lib/api/_shared";
+import { revokeKey, rotateKey } from "@/lib/api/key-actions";
 import { PageShell } from "@/components/shell/page-shell";
 import { Term } from "@/components/help/term";
 
@@ -87,24 +87,7 @@ async function issueCred(
   return (await res.json()) as AdminCredentialIssueResponse;
 }
 
-async function rotateCred(id: string): Promise<AdminCredentialRotateResponse> {
-  const res = await fetch(
-    `/api/admin/credentials/${encodeURIComponent(id)}/rotate`,
-    { method: "POST" },
-  );
-  if (!res.ok) {
-    throw new Error(await upstreamErrorMessage(res, `rotate: ${res.status}`));
-  }
-  return (await res.json()) as AdminCredentialRotateResponse;
-}
-
-async function revokeCred(id: string): Promise<void> {
-  const res = await fetch(
-    `/api/admin/credentials/${encodeURIComponent(id)}/revoke`,
-    { method: "POST" },
-  );
-  if (!res.ok) throw new Error(`revoke: ${res.status}`);
-}
+type KeyRef = { id: string; last4: string };
 
 type FreshSecret =
   | { kind: "none" }
@@ -160,8 +143,12 @@ export default function APIKeysPage() {
     },
   });
 
+  // #3391: the variables carry the last 4 so a failure can name its key.
+  // "always", so an offline browser fails with a message instead of holding
+  // the request and sending it on reconnect.
   const rotateMut = useMutation({
-    mutationFn: rotateCred,
+    mutationFn: (key: KeyRef) => rotateKey(key.id),
+    networkMode: "always",
     onSuccess: (out) => {
       setFreshSecret({
         kind: "rotated",
@@ -174,11 +161,19 @@ export default function APIKeysPage() {
   });
 
   const revokeMut = useMutation({
-    mutationFn: revokeCred,
+    mutationFn: (key: KeyRef) => revokeKey(key.id),
+    networkMode: "always",
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admin-creds"] });
     },
   });
+
+  // An earlier failure's alert goes when another action starts. Only a failed
+  // mutation is reset: resetting one in flight would drop its outcome.
+  function clearKeyAlerts() {
+    if (rotateMut.isError) rotateMut.reset();
+    if (revokeMut.isError) revokeMut.reset();
+  }
 
   return (
     <PageShell
@@ -198,7 +193,10 @@ export default function APIKeysPage() {
 
       <IssueForm
         allowAdmin={platform}
-        onSubmit={(body) => issueMut.mutate(body)}
+        onSubmit={(body) => {
+          clearKeyAlerts();
+          issueMut.mutate(body);
+        }}
         submitting={issueMut.isPending}
         error={issueMut.error ? (issueMut.error as Error).message : null}
       />
@@ -214,7 +212,9 @@ export default function APIKeysPage() {
         <CardContent className="space-y-3">
           {rotateMut.error ? (
             <Alert variant="destructive" aria-live="polite">
-              <AlertTitle>Rotate failed</AlertTitle>
+              <AlertTitle>
+                Rotate failed for the key ending {rotateMut.variables.last4}
+              </AlertTitle>
               <AlertDescription data-testid="cred-rotate-error">
                 {rotateMut.error.message}
               </AlertDescription>
@@ -222,9 +222,11 @@ export default function APIKeysPage() {
           ) : null}
           {revokeMut.error ? (
             <Alert variant="destructive" aria-live="polite">
-              <AlertTitle>Revoke failed</AlertTitle>
+              <AlertTitle>
+                Revoke failed for the key ending {revokeMut.variables.last4}
+              </AlertTitle>
               <AlertDescription data-testid="cred-revoke-error">
-                {(revokeMut.error as Error).message}
+                {revokeMut.error.message}
               </AlertDescription>
             </Alert>
           ) : null}
@@ -307,13 +309,17 @@ export default function APIKeysPage() {
                             id: "rotate",
                             label: "Rotate",
                             disabledReason:
+                              rotatedRotateReason(c.retires_at) ??
                               calendarRotateReason(c.allowed_kinds) ??
                               (!platform && (c.is_admin || c.is_approver)
                                 ? PLATFORM_KEY_REASON
                                 : rotateMut.isPending
                                   ? "A rotation is already running."
                                   : undefined),
-                            onSelect: () => rotateMut.mutate(c.id),
+                            onSelect: () => {
+                              clearKeyAlerts();
+                              rotateMut.mutate({ id: c.id, last4: c.last4 });
+                            },
                             "data-testid": `cred-rotate-${c.id}`,
                           },
                           {
@@ -330,7 +336,10 @@ export default function APIKeysPage() {
                               c.last_used_at ?? "never"
                             }.`,
                             confirmLabel: "Revoke now",
-                            onSelect: () => revokeMut.mutate(c.id),
+                            onSelect: () => {
+                              clearKeyAlerts();
+                              revokeMut.mutate({ id: c.id, last4: c.last4 });
+                            },
                             "data-testid": `cred-revoke-${c.id}`,
                           },
                         ]}

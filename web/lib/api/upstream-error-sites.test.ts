@@ -15,7 +15,9 @@ import {
   patchAdminSSO,
   postAdminDemoSeed,
   postAdminDemoTeardown,
+  revokeAdminCredential,
   revokeAdminUser,
+  rotateAdminCredential,
 } from "./admin";
 import { fetchApprovals } from "./approvals";
 import { fetchAuditPeriods } from "./audit-periods";
@@ -45,6 +47,8 @@ const LEAK = "pq: relation tenants does not exist";
 const REFUSAL = "reason is required";
 
 const SITES: [string, () => Promise<unknown>][] = [
+  ["admin rotateAdminCredential", () => rotateAdminCredential("b", "k1")],
+  ["admin revokeAdminCredential", () => revokeAdminCredential("b", "k1")],
   ["admin grantSuperAdmin", () => grantSuperAdmin("b", "u1")],
   ["admin demoteSuperAdmin", () => demoteSuperAdmin("b", "u1")],
   [

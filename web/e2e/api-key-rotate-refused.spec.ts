@@ -95,3 +95,139 @@ test.describe("refused key rotation (#3384)", () => {
     await expect(page.getByTestId("cred-rotate-error")).toHaveText(REFUSAL);
   });
 });
+
+// #3391: server errors and dropped connections read as plain text, the admin
+// alert names its key, and a rotated-out key offers no Rotate.
+test.describe("failed rotate and revoke (#3391)", () => {
+  const FAILED = {
+    rotate: "The server could not rotate this key. Try again.",
+    revoke: "The server could not revoke this key. Try again.",
+  };
+  const DROPPED = {
+    rotate:
+      "The connection failed, so this key may or may not have been rotated. Reload the page to check.",
+    revoke:
+      "The connection failed, so this key may or may not have been revoked. Reload the page to check.",
+  };
+
+  // key_one's actions answer 500; key_two's connection drops; key_old is a
+  // rotated-out key still in grace, with no successor listed.
+  async function mockFailures(page: Page) {
+    await page.route("**/api/admin/credentials", (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            cred("key_one", "one1", []),
+            cred("key_two", "two2", []),
+            {
+              ...cred("key_old", "old3", []),
+              retires_at: "2099-01-02T03:04:00Z",
+            },
+          ],
+        },
+      }),
+    );
+    for (const action of ["rotate", "revoke"]) {
+      await page.route(`**/api/admin/credentials/key_one/${action}`, (route) =>
+        route.fulfill({
+          status: 500,
+          json: { error: "500 Internal Server Error" },
+        }),
+      );
+      await page.route(`**/api/admin/credentials/key_two/${action}`, (route) =>
+        route.abort(),
+      );
+    }
+  }
+
+  const GRACE =
+    "This key was already rotated. It works until 2099-01-02 03:04 UTC.";
+
+  test("settings API tokens", async ({ authedPage: page }) => {
+    await mockFailures(page);
+    await page.goto("/settings");
+    const row = (last4: string) =>
+      page.getByTestId("settings-token-row").filter({ hasText: last4 });
+    const modal = page.getByTestId("settings-token-rotate-modal");
+
+    for (const [last4, text] of [
+      ["one1", FAILED.rotate],
+      ["two2", DROPPED.rotate],
+    ]) {
+      await row(last4).getByTestId("settings-token-actions").click();
+      await page.getByTestId("settings-token-rotate-button").click();
+      await modal.getByRole("button", { name: "Rotate now" }).click();
+      await expect(modal.getByTestId("settings-token-rotate-error")).toHaveText(
+        text,
+      );
+      await modal.getByRole("button", { name: "Cancel" }).click();
+    }
+
+    for (const [last4, text] of [
+      ["one1", FAILED.revoke],
+      ["two2", DROPPED.revoke],
+    ]) {
+      await row(last4).getByTestId("settings-token-actions").click();
+      await page.getByTestId("settings-token-revoke-button").click();
+      await row(last4).getByTestId("settings-token-actions-confirm-ok").click();
+      await expect(page.getByTestId("settings-token-revoke-error")).toHaveText(
+        text,
+      );
+    }
+
+    await row("old3").getByTestId("settings-token-actions").click();
+    await expect(
+      page.getByTestId("settings-token-rotate-button"),
+    ).toHaveAttribute("aria-disabled", "true");
+    await expect(
+      page.getByTestId("settings-token-rotate-button-reason"),
+    ).toHaveText(GRACE);
+  });
+
+  test("admin API keys", async ({ authedPage: page }) => {
+    await mockFailures(page);
+    await page.goto("/admin/api-keys");
+    const rotateError = page.getByTestId("cred-rotate-error");
+    const revokeError = page.getByTestId("cred-revoke-error");
+    const rotate = async (id: string) => {
+      await page.getByTestId(`cred-actions-${id}`).click();
+      await page.getByTestId(`cred-rotate-${id}`).click();
+    };
+    const revoke = async (id: string) => {
+      await page.getByTestId(`cred-actions-${id}`).click();
+      await page.getByTestId(`cred-revoke-${id}`).click();
+      await page.getByTestId(`cred-actions-${id}-confirm-ok`).click();
+    };
+
+    await rotate("key_one");
+    await expect(rotateError).toHaveText(FAILED.rotate);
+    await expect(
+      page.getByText("Rotate failed for the key ending one1"),
+    ).toBeVisible();
+
+    // Another action clears the earlier alert.
+    await revoke("key_two");
+    await expect(revokeError).toHaveText(DROPPED.revoke);
+    await expect(
+      page.getByText("Revoke failed for the key ending two2"),
+    ).toBeVisible();
+    await expect(rotateError).toHaveCount(0);
+
+    await rotate("key_two");
+    await expect(rotateError).toHaveText(DROPPED.rotate);
+    await expect(revokeError).toHaveCount(0);
+
+    await revoke("key_one");
+    await expect(revokeError).toHaveText(FAILED.revoke);
+    await expect(rotateError).toHaveCount(0);
+
+    await page.getByTestId("cred-actions-key_old").click();
+    await expect(page.getByTestId("cred-rotate-key_old")).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await expect(page.getByTestId("cred-rotate-key_old-reason")).toHaveText(
+      GRACE,
+    );
+  });
+});
