@@ -121,6 +121,10 @@ type IssueInput struct {
 	// Purpose is api_keys.purpose (credstore.PurposePolicySync, #2849).
 	// Empty is an ordinary key. The column's CHECK refuses any other value.
 	Purpose string
+	// MaxOwnedLive, with IssuedBy, refuses the issue (ErrTooManyKeys) when
+	// that user already holds this many live keys of the same purpose.
+	// Zero is no limit.
+	MaxOwnedLive int
 }
 
 // Issue creates a new api_keys row and returns the bearer plaintext exactly
@@ -141,6 +145,9 @@ func (s *Store) Issue(ctx context.Context, tenantID string, in IssueInput, by Ac
 		return credstore.Credential{}, "", err
 	}
 	q := dbx.New(tx)
+	if err := checkOwnedLimit(ctx, tx, tenantID, in, s.clock()); err != nil {
+		return credstore.Credential{}, "", err
+	}
 	row, err := s.insert(ctx, q, tenantID, plain, in, uuid.Nil)
 	if err != nil {
 		return credstore.Credential{}, "", err

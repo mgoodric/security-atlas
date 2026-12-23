@@ -168,6 +168,8 @@ func (s *Server) buildRouter() *chi.Mux {
 			// requireCredential still runs, so without the gate (no
 			// apikeyStore) the path answers 401.
 			policySyncPath))
+		// #3223: a token exchanged from an API key mints no credential.
+		root.Use(refuseKeyTokenMinting)
 		// Slice 197: fail-closed credential requirement. The slice 190
 		// JWT middleware passes through requests with NO JWT shape
 		// (e.g. malformed bearers or no Authorization header); without

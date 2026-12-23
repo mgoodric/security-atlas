@@ -490,6 +490,10 @@ func writeOperation(w io.Writer, r RouteSpec) error {
 		_, err := io.WriteString(w, resetBootstrapOperationDetails)
 		return err
 	}
+	if r.Method == "POST" && r.Path == "/oauth/token" {
+		_, err := io.WriteString(w, tokenOperationDetails)
+		return err
+	}
 	if isSoAExportOperation(r) {
 		_, err := io.WriteString(w, soaExportOperationDetails)
 		return err
@@ -559,6 +563,57 @@ func isSearchOperation(r RouteSpec) bool {
 func isResetBootstrapOperation(r RouteSpec) bool {
 	return r.Method == "POST" && r.Path == "/v1/admin/install/reset-bootstrap"
 }
+
+// tokenOperationDetails documents the token endpoint's form body, including
+// the API key exchange (#3223).
+const tokenOperationDetails = `      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type]
+              properties:
+                grant_type:
+                  type: string
+                subject_token:
+                  type: string
+                  description: Token exchange only. An access token, or a personal API key.
+                subject_token_type:
+                  type: string
+                  enum:
+                    - urn:ietf:params:oauth:token-type:jwt
+                    - urn:security-atlas:oauth:token-type:api-key
+                "atlas:target_tenant_id":
+                  type: string
+                  description: Required to exchange an access token. Optional for an API key.
+                client_id:
+                  type: string
+                client_secret:
+                  type: string
+      responses:
+        "200":
+          description: An access token (RFC 6749 section 5.1).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token:
+                    type: string
+                  token_type:
+                    type: string
+                  expires_in:
+                    type: integer
+                  scope:
+                    type: string
+        default:
+          description: An OAuth error (RFC 6749 section 5.2).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+`
 
 // resetBootstrapOperationDetails documents the reset endpoint's body and
 // responses (#1892) in place of the generic Ack.

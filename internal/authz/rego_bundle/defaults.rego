@@ -212,6 +212,21 @@ me_self_writes := {
     ["PUT", "/v1/me/slack-channel"],
     ["PUT", "/v1/me/webhook-channel"],
     ["DELETE", "/v1/me/sessions"],
+    # #3223: issue your own API key. The handler takes the owner from the
+    # session and caps the key at roles that user holds.
+    ["POST", "/v1/me/api-keys"],
+}
+
+# DELETE /v1/me/api-keys/{id}
+me_self_id_write if {
+    input.request.method == "DELETE"
+    parts := split(input.request.path, "/")
+    count(parts) == 5
+    parts[0] == ""
+    parts[1] == "v1"
+    parts[2] == "me"
+    parts[3] == "api-keys"
+    parts[4] != ""
 }
 
 # DELETE /v1/me/sessions/{id}

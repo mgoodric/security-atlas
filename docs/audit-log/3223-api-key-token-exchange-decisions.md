@@ -1,0 +1,63 @@
+# #3223 decisions: exchange a personal API key for an access token
+
+detection_tier_actual: integration
+detection_tier_target: integration
+
+The one bug found while building was in the first draft of a test (an admin
+route that needs a query parameter), not in the product.
+
+## D1. The ticket also adds issue and revoke-own
+
+No route issued a key bound to a person except the calendar feed, so nothing a
+user could create was exchangeable. `POST /v1/me/api-keys` and
+`DELETE /v1/me/api-keys/{id}` were added (dispatcher's call, 2026-12-22). The
+Settings UI, the list with last use and the client configuration are #3224.
+
+## D2. Personal keys are exchange-only
+
+They carry `purpose = 'api-access'`. gRPC refuses them. Without this, a key with
+no kind restriction could push evidence over gRPC whatever its role cap, so a
+viewer could write to the ledger.
+
+## D3. A key-derived token is the key, not a session
+
+`jwtmw` gives it the credential shape of a user-bound key (`key_<id>`, the
+owner's user id, the cap as the label), so the existing #2431 ceiling applies
+with no second rule. Two readers of `user_roles` outside `Decide` now apply the
+cap too (`authz.CapRoles`): module access and `GET /v1/me`.
+
+## D4. Refused at exchange
+
+Anything a token could not carry is refused rather than dropped: a kind list, a
+scope predicate, the admin and approver flags, and any other purpose. A rotated
+key stays exchangeable until its grace window ends, as it authenticates
+everywhere else until then; its token expires no later than the window.
+
+## D5. Revoking a key revokes its tokens, by trigger
+
+`api_key_access_tokens` records each token's `jti`. A trigger on `api_keys`
+(revoke and delete) writes those to `oauth_revoked_tokens`. A trigger rather
+than Go code so that self, admin, gRPC, deactivation and purge paths cannot
+miss it. The exchange locks the key row `FOR SHARE`, so a concurrent revoke
+cannot leave a token behind.
+
+## D6. What a key-derived token may not do
+
+Writes on credential-minting routes answer 403
+(`credentialMintingPaths` in `internal/api/keytoken_gate.go`), and the JWT
+token exchange refuses it. It may still do everything else its roles allow,
+including approvals. Refusing AI-proposal confirmation is #3230, which can read
+the `atlas:api_key` claim.
+
+## D7. Defaults
+
+90-day maximum expiry, required. 10 live personal keys per person. With no
+roles named, the least powerful role held. 30 exchanges a minute per source IP,
+counted whether they succeed or not: the limiter has no failures-only mode, and
+a working client needs a few an hour.
+
+## D8. Command-line logins can issue keys
+
+A device-flow token is a person's sign-in and carries no mark that separates it
+from a browser session, so it can create a key. #3230 adds token origin; if key
+creation should be web-only, that is where to decide it.

@@ -1,0 +1,81 @@
+# API authentication
+
+> How a script or an assistant calls the `/v1` API as you.
+
+`/v1` accepts only short-lived access tokens. An API key sent to `/v1` is
+refused with `401`. A script keeps a **personal API key** and exchanges it
+at `/oauth/token` for a token whenever it needs one. The key goes to the
+token endpoint and nowhere else.
+
+## 1. Create a personal API key
+
+Create it from a signed-in session. [Getting started](getting-started.md#3-sign-in-and-get-credentials)
+shows how to get `$TOKEN` from a script.
+
+```sh
+export ATLAS=http://localhost:8080
+umask 077
+curl -fsS -X POST "$ATLAS/v1/me/api-keys" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"label": "reporting script", "ttl_seconds": 2592000, "roles": ["viewer"]}' \
+  | jq -r .bearer_token > ~/.atlas-api-key
+```
+
+The key is shown once. The response also carries its `id`, which you need
+to revoke it.
+
+| Field         | Rule                                                                                                                              |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `ttl_seconds` | Required. At most `7776000` (90 days).                                                                                            |
+| `roles`       | The most the key may do. Each role must be one you hold. Left out, the key gets your least powerful role (`viewer` for an admin). |
+| `label`       | Optional, at most 100 characters.                                                                                                 |
+
+You can hold 10 live personal keys.
+
+## 2. Exchange the key for a token
+
+`curl` reads the key from the file, so it stays out of your shell history
+and the process list.
+
+```sh
+ACCESS=$(curl -fsS -X POST "$ATLAS/oauth/token" \
+  --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:token-exchange' \
+  --data-urlencode 'subject_token_type=urn:security-atlas:oauth:token-type:api-key' \
+  --data-urlencode "subject_token@$HOME/.atlas-api-key" \
+  | jq -r .access_token)
+
+curl -fsS -H "Authorization: Bearer $ACCESS" "$ATLAS/v1/risks"
+```
+
+The token lasts an hour at most, and never past the key's expiry;
+`expires_in` in the response says how long. There is no refresh token:
+exchange the key again.
+
+## What the token can do
+
+- It acts as you, in the key's tenant.
+- It holds your live roles, limited to the key's `roles`. A role taken from
+  you stops working on tokens already issued.
+- It cannot create, rotate or revoke credentials, create a calendar feed
+  URL, approve a device sign-in, or be exchanged again.
+- It never carries super-admin.
+
+## 3. Revoke a key
+
+```sh
+curl -fsS -X DELETE "$ATLAS/v1/me/api-keys/$KEY_ID" -H "Authorization: Bearer $TOKEN"
+```
+
+Revoking a key also ends every token issued from it. The same happens when
+an admin revokes it, or when you are deactivated or removed from the tenant.
+
+## Refusals
+
+| Response              | Meaning                                                                                                       |
+| --------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `401 invalid_grant`   | The key cannot be exchanged: unknown, revoked, expired, rotated out, or not a personal key.                   |
+| `403 invalid_target`  | `atlas:target_tenant_id` named a tenant other than the key's.                                                 |
+| `429 invalid_request` | More than 30 exchanges a minute from one address. Wait for `Retry-After`, and reuse a token until it expires. |
+
+Keys with no owner (`atlas-cli credentials issue`, the Settings API tokens
+page), calendar feed tokens and policy sync keys cannot be exchanged.

@@ -195,6 +195,15 @@ func (s *Server) AttachDeprecationMigrationURL(url string) {
 // Unit servers that don't need the AS endpoints leave it unset.
 func (s *Server) AttachOAuthHandler(h *oauth.Handler) {
 	s.oauthHandler = h
+	s.wireAPIKeyExchange()
+}
+
+// wireAPIKeyExchange gives the token endpoint the key store once both are
+// attached, in either order (#3223).
+func (s *Server) wireAPIKeyExchange() {
+	if s.oauthHandler != nil && s.apikeyStore != nil {
+		s.oauthHandler.AttachAPIKeyExchanger(s.apikeyStore)
+	}
 }
 
 // AttachJWTValidator wires the slice-190 JWT validation middleware
@@ -435,6 +444,7 @@ func (s *Server) AttachAPIKeyStore(store *apikeystore.Store) {
 	if store != nil && s.credStore != nil {
 		s.credStore.SetUserGate(store)
 	}
+	s.wireAPIKeyExchange()
 }
 
 // AttachCredstorePersistence wires a durability backend into the
@@ -546,6 +556,9 @@ func authInterceptor(store *credstore.Store, apikeys func() *apikeystore.Store) 
 		}
 		if cred.PolicySyncOnly() {
 			return nil, status.Error(codes.PermissionDenied, "a policy-sync key may only sync policies")
+		}
+		if cred.ExchangeOnly() {
+			return nil, status.Error(codes.PermissionDenied, "exchange a personal API key for an access token at /oauth/token")
 		}
 		ctx = authctx.WithCredential(ctx, cred)
 		return handler(ctx, req)

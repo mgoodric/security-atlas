@@ -86,6 +86,11 @@ func (s *Server) registerMe(root *chi.Mux) {
 	meSessionsH := meapi.NewSessions(sessionsStore, s.dbPool)
 	root.Get("/v1/me", meProfileH.GetMe)
 	root.Patch("/v1/me", meProfileH.PatchMe)
+	// #3223: the caller's own API keys. The key can only be exchanged at
+	// /oauth/token.
+	meAPIKeysH := meapi.NewAPIKeyHandler(s.apikeyStore, authz.NewDBRolesResolver(s.dbPool))
+	root.Post("/v1/me/api-keys", meAPIKeysH.Issue)
+	root.Delete("/v1/me/api-keys/{id}", meAPIKeysH.Revoke)
 	root.Get("/v1/me/preferences", mePrefsH.GetPreferences)
 	root.Patch("/v1/me/preferences", mePrefsH.PatchPreferences)
 	// Slice 445: GET/PUT /v1/me/email-channel — the per-user master
