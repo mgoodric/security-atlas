@@ -19,11 +19,15 @@ The README and the `RENAME CONSTRAINT` error say a new name is not compared.
 
 A marker that skipped the statement would drop the table's history, and later
 removals would pass. So the check follows the rename, and copies what `LIKE`
-copies. A removal through either still takes the usual removal marker. This
-supersedes the `RENAME TO` refusal in 3265 D1.
+copies. This supersedes the `RENAME TO` refusal in 3265 D1.
 
-History already under the new name is kept, so building `t_new` and renaming
-it over `t` is compared with `t`.
+A removal in a renamed table takes the usual removal marker. A copy made by
+`LIKE` has no history until the file that makes it has run, so a list shortened
+on the copy in that same file is not reported; the source keeps its own list.
+
+A rename onto a name that already has history is refused, which includes
+building `t_new` and renaming it over `t`. Comparing with both histories is
+possible, but refusing is simpler and no migration renames a table.
 
 ### D3 — a policy string needs no marker
 
@@ -37,3 +41,6 @@ down file, and merged down files have been edited before (#2075, #2335,
 applied up files. Only the `super_admin_audit_log` list changed; the
 `me_audit_log` half already matched the state before its up file. Its
 exceptions line is gone.
+
+This departs from 3265 D4 ("historical removals are listed, not edited") for
+this one down file.

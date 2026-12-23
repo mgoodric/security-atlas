@@ -99,7 +99,9 @@ func run(migrations []migration, exceptions map[allow]bool) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", file, err)
 		}
-		carry(newest, up.renames)
+		if err := carry(newest, up.renames); err != nil {
+			return nil, fmt.Errorf("%s: %w", file, err)
+		}
 		last := lastDefs(up.defs)
 		if err := c.compare(file, comments, last, newest); err != nil {
 			return nil, err
@@ -131,18 +133,23 @@ func run(migrations []migration, exceptions map[allow]bool) ([]string, error) {
 	return c.problems, nil
 }
 
-// carry copies a renamed table's history to its new name. History already
-// there wins, and the old name keeps its own, so renaming a new table over
-// an old one is still compared with the old one.
-func carry(newest map[key]remembered, renames []rename) {
+// carry copies a renamed table's history to its new name. The old name keeps
+// its own, so a new table under it is still compared. A new name that already
+// has history is refused: the two cannot be merged safely.
+func carry(newest map[key]remembered, renames []rename) error {
 	for _, r := range renames {
+		for k := range newest {
+			if k.table == r.to {
+				return fmt.Errorf("table %s: RENAME TO %s is not supported by this check; an earlier migration has a CHECK under that name. Use a name no migration has used", r.from, r.to)
+			}
+		}
 		for k, v := range maps.Clone(newest) {
-			to := key{r.to, k.name}
-			if _, ok := newest[to]; k.table == r.from && !ok {
-				newest[to] = v
+			if k.table == r.from {
+				newest[key{r.to, k.name}] = v
 			}
 		}
 	}
+	return nil
 }
 
 func lastDefs(defs []defined) map[key]checkDef {

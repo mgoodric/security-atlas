@@ -56,7 +56,8 @@ Constraints are matched by table and constraint name. **A list re-added under a
 new constraint name is not compared with the old one**, so copy the newest list
 yourself.
 
-`ALTER TABLE ... RENAME TO` carries the table's history to the new name.
+`ALTER TABLE ... RENAME TO` carries the table's history to the new name. The
+new name must be one no earlier migration had a CHECK under.
 `CREATE TABLE (LIKE ...)` copies columns, and with `INCLUDING CONSTRAINTS` or
 `INCLUDING ALL` the CHECKs; the source table must be one the migrations create.
 
@@ -67,5 +68,7 @@ The check reads SQL without a database. Write constraint changes as plain
   is not one, so a string that enables row-level security and creates a policy
   is allowed.
 - `RENAME CONSTRAINT` and domain CHECKs.
-- A string inside `ANY (...)` or `ALL (...)` that is not an `ARRAY[...]`
+- `RENAME TO` onto a name that already has CHECK history, or inside an
+  `EXECUTE` string.
+- A string inside `ANY (...)`, `SOME (...)` or `ALL (...)` that is not an `ARRAY[...]`
   element, such as `'{a,b}'::text[]` or `string_to_array('a,b', ',')`.

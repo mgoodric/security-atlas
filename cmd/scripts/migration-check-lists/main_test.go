@@ -221,6 +221,7 @@ func TestUnreadableFormsAreErrors(t *testing.T) {
 		"dynamic body":      `DO $$ BEGIN EXECUTE $q$ALTER TABLE t ADD CHECK (s = 'a')$q$; END $$;`,
 		"rename constraint": `ALTER TABLE t RENAME CONSTRAINT a TO b;`,
 		"domain":            `CREATE DOMAIN d AS TEXT CHECK (VALUE IN ('a'));`,
+		"rename in string":  `DO $$ BEGIN EXECUTE 'ALTER TABLE IF EXISTS t RENAME TO u'; END $$;`,
 		"like unknown":      `CREATE TABLE u (LIKE t INCLUDING ALL);`,
 		"unterminated":      `SELECT 'a`,
 		"array string":      `CREATE TABLE u (s TEXT CHECK (s = ANY ('{a,b}'::text[])));`,
@@ -322,11 +323,6 @@ func TestRenameTableKeepsHistory(t *testing.T) {
 		"stale before":     {create, mig("2", onlyA+toU)},
 		"dropped earlier":  {create, mig("2", `ALTER TABLE t DROP CONSTRAINT c;`), mig("3", toU), mig("4", `ALTER TABLE u ADD CONSTRAINT c CHECK (s IN ('a'));`)},
 		"stale after down": {create, mig("2", toU, `ALTER TABLE u RENAME TO t;`+onlyA)},
-		"swapped in, one file": {create, mig("2",
-			`CREATE TABLE t_new (s TEXT, CONSTRAINT c CHECK (s IN ('a'))); DROP TABLE t; ALTER TABLE t_new RENAME TO t;`)},
-		"swapped in, later file": {create,
-			mig("2", `CREATE TABLE t_new (s TEXT, CONSTRAINT c CHECK (s IN ('a')));`),
-			mig("3", `DROP TABLE t; ALTER TABLE t_new RENAME TO t;`)},
 		"new table under the old name": {create, mig("2", toU),
 			mig("3", `CREATE TABLE t (s TEXT, CONSTRAINT c CHECK (s IN ('a')));`)},
 		"other schema": {mig("1", `CREATE TABLE x.t (s TEXT, CONSTRAINT c CHECK (s IN ('a', 'b')));`),
@@ -337,6 +333,42 @@ func TestRenameTableKeepsHistory(t *testing.T) {
 			t.Parallel()
 			wantProblem(t, mustRun(t, nil, ms...), "without 'b'")
 		})
+	}
+
+	// Onto a name with history: the two cannot be merged, so refused.
+	list := func(tbl, values string) string {
+		return `ALTER TABLE ` + tbl + ` DROP CONSTRAINT c, ADD CONSTRAINT c CHECK (s IN (` + values + `));`
+	}
+	for name, ms := range map[string][]migration{
+		"back, after a value was added": {create, mig("2", toU), mig("3", list("u", "'a', 'b', 'd'")),
+			mig("4", list("u", "'a', 'b'")+`ALTER TABLE u RENAME TO t;`)},
+		"swapped in, one file": {create, mig("2",
+			`CREATE TABLE t_new (s TEXT, CONSTRAINT c CHECK (s IN ('a'))); DROP TABLE t; ALTER TABLE t_new RENAME TO t;`)},
+		"swapped in, later file": {create,
+			mig("2", `CREATE TABLE t_new (s TEXT, CONSTRAINT c CHECK (s IN ('a')));`),
+			mig("3", `DROP TABLE t; ALTER TABLE t_new RENAME TO t;`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := run(ms, nil); err == nil || !strings.Contains(err.Error(), "has a CHECK under that name") {
+				t.Errorf("err = %v", err)
+			}
+		})
+	}
+}
+
+// IF EXISTS on a missing table leaves the live one alone.
+func TestRenameOfAnUnknownTableIsSkipped(t *testing.T) {
+	t.Parallel()
+	s := schema{}
+	_, _, err := s.apply(`CREATE TABLE u (s TEXT);
+ALTER TABLE IF EXISTS missing RENAME TO u;
+ALTER TABLE u ADD CHECK (s <> '');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s["u"].checks["u_s_check"]; !ok {
+		t.Errorf("checks = %v, want u_s_check", s["u"].checks)
 	}
 }
 
@@ -386,6 +418,7 @@ func TestListsHiddenInStrings(t *testing.T) {
 		`s = ANY (('{a,b}')::text[])`,
 		`s = ANY (string_to_array('a,b', ','))`,
 		`s <> ALL (CAST('{a,b}' AS text[]))`,
+		`s = SOME ('{a,b}'::text[])`,
 		`s = ANY (ARRAY['a'] || '{b}')`,
 	} {
 		if _, err := run(create(expr), nil); err == nil || !strings.Contains(err.Error(), "written as a string") {

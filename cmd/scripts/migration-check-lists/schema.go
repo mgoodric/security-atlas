@@ -99,9 +99,13 @@ func (s schema) statement(st []token, out *changes) error {
 	}
 	// SQL assembled at run time: nothing here can say which constraint it
 	// writes, so refuse rather than skip it.
+	executes := slices.ContainsFunc(st, func(t token) bool { return t.is("execute") })
 	for _, t := range st {
 		if (t.kind == str || t.kind == dollar) && dynamicCheck(t.text) {
 			return fmt.Errorf("cannot attribute a CHECK built from a string: %.120q; write the ALTER TABLE as plain SQL", t.text)
+		}
+		if executes && (t.kind == str || t.kind == dollar) && reRenameTable.MatchString(t.text) {
+			return fmt.Errorf("cannot follow a table rename built from a string: %.120q; write the ALTER TABLE as plain SQL", t.text)
 		}
 	}
 	// Inside a DO block a statement can follow BEGIN or IF ... THEN, so
@@ -130,9 +134,10 @@ func (s schema) statement(st []token, out *changes) error {
 }
 
 var (
-	reAddCheck = regexp.MustCompile(`(?i)\badd\s+(constraint|check)\b`)
-	reTableDDL = regexp.MustCompile(`(?i)\b(create|alter)\s+table\b`)
-	reCheck    = regexp.MustCompile(`(?i)\bcheck\s*\(`)
+	reAddCheck    = regexp.MustCompile(`(?i)\badd\s+(constraint|check)\b`)
+	reTableDDL    = regexp.MustCompile(`(?i)\b(create|alter)\s+table\b`)
+	reCheck       = regexp.MustCompile(`(?i)\bcheck\s*\(`)
+	reRenameTable = regexp.MustCompile(`(?i)\balter\s+table\b[^;]*\brename\s+to\b`)
 	// WITH is reserved, so this is a row-security policy, never a CHECK
 	// constraint.
 	rePolicyCheck = regexp.MustCompile(`(?i)\bwith\s+check\s*\(`)
@@ -237,14 +242,17 @@ func (s schema) like(tbl string, toks []token, out *changes) error {
 	return nil
 }
 
-// renameTable moves a table's history to its new name. Its CHECKs count as
-// created under that name, so they are compared with any history there.
-func (s schema) renameTable(from string, toks []token, out *changes) error {
+// renameTable moves a table to its new name. Its CHECKs count as created
+// under that name.
+func (s schema) renameTable(from string, toks []token, out *changes) {
+	t := s[from]
+	if t == nil {
+		return // IF EXISTS on a missing table does nothing
+	}
 	to, _ := name(toks)
 	if i := strings.LastIndexByte(from, '.'); i >= 0 {
 		to = from[:i+1] + to // RENAME TO keeps the schema
 	}
-	t := s.table(from)
 	delete(s, from)
 	s[to] = t
 	for i := range out.defs {
@@ -256,7 +264,6 @@ func (s schema) renameTable(from string, toks []token, out *changes) error {
 		out.defs = append(out.defs, defined{key{to, n}, t.checks[n]})
 	}
 	out.renames = append(out.renames, rename{from, to})
-	return nil
 }
 
 func isColumn(el []token) bool {
@@ -320,11 +327,12 @@ func (s schema) addCheck(tbl, constraint string, expr []token, out *changes) err
 	return nil
 }
 
-// hiddenList returns a string inside ANY (...) or ALL (...) that is not an
+// hiddenList returns a string inside ANY, SOME or ALL (...) that is not an
 // element of an ARRAY[...].
 func hiddenList(expr []token) (string, bool) {
 	for i := 0; i+1 < len(expr); i++ {
-		if (!expr[i].is("any") && !expr[i].is("all")) || !expr[i+1].is("(") {
+		quantifier := expr[i].is("any") || expr[i].is("some") || expr[i].is("all")
+		if !quantifier || !expr[i+1].is("(") {
 			continue
 		}
 		end := closing(expr, i+1)
@@ -394,6 +402,11 @@ func (s schema) alterTable(toks []token, out *changes) error {
 	if tbl == "" {
 		return nil
 	}
+	// Before s.table, which would create the source.
+	if r := skip(rest, "*"); len(r) > 2 && r[0].is("rename") && r[1].is("to") {
+		s.renameTable(tbl, r[2:], out)
+		return nil
+	}
 	t := s.table(tbl)
 	for _, a := range split(skip(rest, "*"), ",") {
 		if len(a) < 2 {
@@ -403,8 +416,6 @@ func (s schema) alterTable(toks []token, out *changes) error {
 		switch {
 		case verb.is("rename"):
 			switch {
-			case obj[0].is("to"):
-				return s.renameTable(tbl, obj[1:], out)
 			case obj[0].is("constraint"):
 				return fmt.Errorf("table %s: RENAME CONSTRAINT is not supported by this check; drop and re-add it with the full list. A new name is not compared with the old one, so copy the newest list yourself", tbl)
 			}
