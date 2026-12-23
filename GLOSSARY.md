@@ -20,7 +20,7 @@ A person's signed statement that a manually operated control did or did not work
 
 - **Pass or fail.** Schema 1.2.0 carries `result` (`pass` / `fail`) and `fail_reason`, which a fail must have. A record with no `result` (every 1.0.0 and 1.1.0 attestation) is a pass. The record's ledger `result` is the attested one.
 - **The latest attestation wins.** In the freshness window, only the latest attestation speaks for the attestation outcome: a later pass clears an earlier fail, and a later fail overrides an earlier pass. "Latest" is the greatest `observed_at`, then `ingested_at`, then record id, so equal timestamps resolve the same way every time. Automated evidence keeps "any fail in the window fails", so an automated fail still fails the control whatever the last attestation said.
-- **Who attests.** A credential holding the control's **Owner role**, or a tenant admin. This is not the same check as Evaluate now, which takes the control's assigned **Owner** or an admin.
+- **Who attests.** A credential holding the control's **Owner role**, the control's assigned **Owner**, or a tenant admin. The assigned Owner still needs a role that may attest (`control_owner`, `grc_engineer` or admin); being named owner grants no role. Evaluate now is narrower: the assigned Owner or an admin.
 - **Evaluated at once.** The attest handler writes the ledger directly, not through the message bus, so it evaluates the control itself as soon as the record lands. The control page shows "Evaluating…" until that state arrives, for at most 30 seconds.
 - **Human only.** `actor_type` is always `human`; the handler never takes it from the request (AI-assist boundary).
 

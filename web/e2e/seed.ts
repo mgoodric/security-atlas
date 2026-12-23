@@ -206,6 +206,7 @@ export type FixtureName =
   | "evidence-pagination"
   | "exceptions-list"
   | "metrics-dashboard"
+  | "owner-assign"
   | "policies-list"
   | "risks-list";
 

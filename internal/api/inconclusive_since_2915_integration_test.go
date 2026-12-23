@@ -112,6 +112,12 @@ func seed2915(t *testing.T, admin *pgxpool.Pool) fixture2915 {
 	fx.recent = control("recently inconclusive")
 	evaluate(fx.recent, nil, "pass", 20*d)
 	evaluate(fx.recent, nil, "inconclusive", 2*d)
+	// Lapsed evidence as the engine records it: stale, with the record's
+	// time. no_evidence would say the control never had any (#3231).
+	exec("lapsed evidence", `
+		UPDATE control_evaluations SET freshness_status = 'stale', last_observed_at = $3
+		 WHERE tenant_id = $1 AND control_id = $2 AND result = 'inconclusive'`,
+		fx.tenant, fx.recent, fx.now.Add(-20*d))
 
 	fx.twoCells = control("two cells")
 	evaluate(fx.twoCells, nil, "fail", 13*d)

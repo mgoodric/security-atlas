@@ -72,6 +72,19 @@ func newNAEnv2134(t *testing.T) *naEnv2134 {
 	t.Helper()
 	e := newCombinedViewsEnv(t)
 	ctx := context.Background()
+	// The waived control as the engine leaves it (#2112). Unevaluated, it
+	// would read as an owned control with no evidence yet (#3231).
+	for _, tn := range []attention.Tenant{e.fx.A, e.fx.B} {
+		if _, err := e.migrate.Exec(ctx, `
+			INSERT INTO control_evaluations (
+				id, tenant_id, control_id, eval_run_id, evaluated_at,
+				result, freshness_status, evidence_count_in_window, trigger
+			)
+			VALUES ($1, $2, $3, $4, $5, 'excepted', 'fresh', 1, 'manual')
+		`, uuid.New(), tn.ID, tn.WaiverControl, uuid.New(), e.fx.Now.Add(-time.Hour)); err != nil {
+			t.Fatalf("evaluate waived control: %v", err)
+		}
+	}
 	grant := func(tn attention.Tenant, u uuid.UUID, role string) string {
 		t.Helper()
 		if _, err := e.migrate.Exec(ctx,

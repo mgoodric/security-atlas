@@ -47,6 +47,7 @@ export const NAV_GROUPS: readonly {
     routes: [
       "/dashboard",
       "/approvals",
+      "/notifications",
       "/calendar",
       "/dashboards/metrics",
       "/activity",

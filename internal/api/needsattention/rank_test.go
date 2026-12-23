@@ -210,7 +210,7 @@ func TestControlItems(t *testing.T) {
 		ctl(&fail, false, dbx.ControlLifecycleStateDraft),  // not in scope
 	}
 	bands := map[string]int{}
-	for _, it := range ControlItems(rows, nil, nil, now2134) {
+	for _, it := range ControlItems(rows, nil, nil, nil, now2134) {
 		bands[it.Band]++
 		if it.Band == BandFailing && it.Since == nil {
 			t.Errorf("failing item without since: %+v", it)
@@ -239,7 +239,7 @@ func TestControlItems_LongInconclusive(t *testing.T) {
 		draft.ID.Bytes:       *days(-30),
 	}
 	got := map[uuid.UUID]Item{}
-	for _, it := range ControlItems([]dbx.ListActiveControlsWithStateRow{long, atThreshold, recent, unknown, draft}, nil, since, now2134) {
+	for _, it := range ControlItems([]dbx.ListActiveControlsWithStateRow{long, atThreshold, recent, unknown, draft}, nil, since, nil, now2134) {
 		if it.Band != BandInconclusive {
 			t.Fatalf("unexpected item %+v", it)
 		}

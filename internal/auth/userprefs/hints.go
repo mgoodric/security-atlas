@@ -68,6 +68,8 @@ var HintModules = []string{
 	// #2592: auditor workspace and requirement detail.
 	"audit-workspace",
 	"requirements",
+	// #3231: the notifications page.
+	"notifications",
 }
 
 // HintChange is one PATCH's worth of hint edits. Reset clears every

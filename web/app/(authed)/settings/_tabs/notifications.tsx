@@ -45,7 +45,8 @@ type NotifEvent =
   // opt-out surface. Backed by the same slice-108 event whitelist (extended in
   // the same slice's migration + internal/auth/userprefs.Events).
   | "audit_note_reply"
-  | "evidence_staleness";
+  | "evidence_staleness"
+  | "control_owner_assigned";
 
 const NOTIF_EVENTS: { key: NotifEvent; label: string; description: string }[] =
   [
@@ -84,6 +85,11 @@ const NOTIF_EVENTS: { key: NotifEvent; label: string; description: string }[] =
       key: "evidence_staleness",
       label: "Stale evidence",
       description: "Digest of evidence whose freshness window has lapsed",
+    },
+    {
+      key: "control_owner_assigned",
+      label: "New control ownership",
+      description: "When someone makes you the owner of a control",
     },
   ];
 
