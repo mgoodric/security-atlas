@@ -4761,13 +4761,57 @@ paths:
       operationId: post-v1-me-api-keys
       security:
         - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ttl_seconds]
+              properties:
+                label:
+                  type: string
+                  maxLength: 100
+                roles:
+                  type: array
+                  items:
+                    type: string
+                  description: The most the key may do. Defaults to the least powerful role held.
+                ttl_seconds:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  maximum: 7776000
       responses:
-        default:
-          description: Default response envelope.
+        "201":
+          description: The key. bearer_token is returned only here.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Ack"
+                type: object
+                required: [id, bearer_token, last4, roles, expires_at]
+                properties:
+                  id:
+                    type: string
+                  bearer_token:
+                    type: string
+                  last4:
+                    type: string
+                  label:
+                    type: string
+                  roles:
+                    type: array
+                    items:
+                      type: string
+                  expires_at:
+                    type: string
+                    format: date-time
+        "400":
+          description: Invalid body, role or lifetime.
+        "403":
+          description: Not a web or password sign-in.
+        "409":
+          description: The limit of live personal keys is reached.
   /v1/me/api-keys/{id}:
     delete:
       summary: Revoke your own API key and the tokens issued from it

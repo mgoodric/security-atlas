@@ -23,8 +23,9 @@ viewer could write to the ledger.
 
 `jwtmw` gives it the credential shape of a user-bound key (`key_<id>`, the
 owner's user id, the cap as the label), so the existing #2431 ceiling applies
-with no second rule. Two readers of `user_roles` outside `Decide` now apply the
-cap too (`authz.CapRoles`): module access and `GET /v1/me`.
+with no second rule. Three readers of `user_roles` outside `Decide` now apply
+the cap too (`authz.CapRoles`): module access, `GET /v1/me` and the unified
+audit log's role probe.
 
 ## D4. Refused at exchange
 
@@ -44,10 +45,17 @@ cannot leave a token behind.
 ## D6. What a key-derived token may not do
 
 Writes on credential-minting routes answer 403
-(`credentialMintingPaths` in `internal/api/keytoken_gate.go`), and the JWT
+(`keyTokenRefusedPaths` in `internal/api/keytoken_gate.go`), and the JWT
 token exchange refuses it. It may still do everything else its roles allow,
 including approvals. Refusing AI-proposal confirmation is #3230, which can read
 the `atlas:api_key` claim.
+
+Added after review: the same refusal covers writes whose effect outlasts the
+key: `/v1/admin/users` (assign, revoke, roles, module access, invites),
+group role mappings, SSO settings, super-admins and tenants.
+`keytoken_gate_test.go` makes every `/v1/admin` write declare itself. Approvals
+and attestations stay allowed for now (dispatcher's call); #3230 covers
+confirming AI proposals.
 
 ## D7. Defaults
 

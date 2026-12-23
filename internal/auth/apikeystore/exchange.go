@@ -26,7 +26,7 @@ var ErrTooManyKeys = errors.New("apikeystore: too many live keys")
 
 // ErrPersonalKeyNotRotatable is Rotate's refusal of a personal key: the owner
 // revokes it and creates another.
-var ErrPersonalKeyNotRotatable = errors.New("apikeystore: a personal API key cannot be rotated")
+var ErrPersonalKeyNotRotatable = credstore.ErrPersonalKeyNotRotatable
 
 // checkOwnedLimit enforces IssueInput.MaxOwnedLive inside the issuing
 // transaction. The advisory lock serializes one user's concurrent issues.

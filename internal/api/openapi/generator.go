@@ -490,6 +490,10 @@ func writeOperation(w io.Writer, r RouteSpec) error {
 		_, err := io.WriteString(w, resetBootstrapOperationDetails)
 		return err
 	}
+	if r.Method == "POST" && r.Path == "/v1/me/api-keys" {
+		_, err := io.WriteString(w, apiKeyIssueOperationDetails)
+		return err
+	}
 	if r.Method == "POST" && r.Path == "/oauth/token" {
 		_, err := io.WriteString(w, tokenOperationDetails)
 		return err
@@ -563,6 +567,60 @@ func isSearchOperation(r RouteSpec) bool {
 func isResetBootstrapOperation(r RouteSpec) bool {
 	return r.Method == "POST" && r.Path == "/v1/admin/install/reset-bootstrap"
 }
+
+// apiKeyIssueOperationDetails documents personal key creation (#3223).
+const apiKeyIssueOperationDetails = `      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ttl_seconds]
+              properties:
+                label:
+                  type: string
+                  maxLength: 100
+                roles:
+                  type: array
+                  items:
+                    type: string
+                  description: The most the key may do. Defaults to the least powerful role held.
+                ttl_seconds:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  maximum: 7776000
+      responses:
+        "201":
+          description: The key. bearer_token is returned only here.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, bearer_token, last4, roles, expires_at]
+                properties:
+                  id:
+                    type: string
+                  bearer_token:
+                    type: string
+                  last4:
+                    type: string
+                  label:
+                    type: string
+                  roles:
+                    type: array
+                    items:
+                      type: string
+                  expires_at:
+                    type: string
+                    format: date-time
+        "400":
+          description: Invalid body, role or lifetime.
+        "403":
+          description: Not a web or password sign-in.
+        "409":
+          description: The limit of live personal keys is reached.
+`
 
 // tokenOperationDetails documents the token endpoint's form body, including
 // the API key exchange (#3223).

@@ -35,6 +35,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/auth/apikeystore"
 	"github.com/mgoodric/security-atlas/internal/auth/bearer"
 	"github.com/mgoodric/security-atlas/internal/auth/keystore/fsstore"
+	"github.com/mgoodric/security-atlas/internal/auth/oauthclient"
 	"github.com/mgoodric/security-atlas/internal/auth/revocation"
 	"github.com/mgoodric/security-atlas/internal/auth/tokensign"
 	"github.com/mgoodric/security-atlas/internal/auth/users"
@@ -47,6 +48,7 @@ import (
 const issuer3223 = "https://atlas.test"
 
 type env3223 struct {
+	inspector  *url.Userinfo
 	admin, app *pgxpool.Pool
 	srv        *api.Server
 	keys       *apikeystore.Store
@@ -81,6 +83,14 @@ func newEnv3223(t *testing.T) *env3223 {
 	handler.AttachTokenEndpoint(oauth.NewTokenEndpoint(signer, nil, oauth.TokenEndpointConfig{
 		Issuer: issuer3223, AuditPool: e.app,
 	}))
+	clients := oauthclient.New(e.app)
+	handler.AttachIntrospectionEndpoint(oauth.NewIntrospectionEndpoint(signer, revocation.New(e.app), clients,
+		oauth.IntrospectionEndpointConfig{Issuer: issuer3223}))
+	client, secret, err := clients.Issue(context.Background(), "it-3223-"+uuid.NewString())
+	if err != nil {
+		t.Fatalf("issue client: %v", err)
+	}
+	e.inspector = url.UserPassword(client.ClientID, secret)
 	e.srv.AttachOAuthHandler(handler)
 	e.srv.AttachAPIKeyStore(e.keys)
 
@@ -305,6 +315,38 @@ func TestAPIKeyExchange3223_PersonalKeyCannotBeRotated(t *testing.T) {
 	}
 }
 
+func TestAPIKeyExchange3223_IntrospectionAfterRevoke(t *testing.T) {
+	e := newEnv3223(t)
+	_, session := e.person(t, e.tenant, "viewer")
+	id, key := e.issue(t, session, hour3223)
+	tok := e.token(t, key)
+	active := func() any {
+		t.Helper()
+		u, err := url.Parse(e.url + "/oauth/introspect")
+		if err != nil {
+			t.Fatalf("url: %v", err)
+		}
+		u.User = e.inspector
+		resp, err := http.PostForm(u.String(), url.Values{"token": {tok}})
+		if err != nil {
+			t.Fatalf("introspect: %v", err)
+		}
+		defer resp.Body.Close()
+		out := map[string]any{}
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatalf("decode %d: %v", resp.StatusCode, err)
+		}
+		return out["active"]
+	}
+	if got := active(); got != true {
+		t.Fatalf("active before revoke = %v; want true", got)
+	}
+	e.want(t, http.StatusNoContent, "revoke", http.MethodDelete, "/v1/me/api-keys/"+id, session)
+	if got := active(); got != false {
+		t.Errorf("active after revoke = %v; want false", got)
+	}
+}
+
 func TestAPIKeyExchange3223_Refusals(t *testing.T) {
 	e := newEnv3223(t)
 	user, session := e.person(t, e.tenant, "admin")
@@ -447,6 +489,12 @@ func TestAPIKeyExchange3223_TokenCannotOutgrowItsKey(t *testing.T) {
 		{http.MethodPost, "/v1/admin/credentials/" + id + "/rotate"},
 		{http.MethodPost, "/v1/admin/scim-credentials"},
 		{http.MethodPost, "/v1/admin/install/reset-bootstrap"},
+		{http.MethodPost, "/v1/admin/users/invites"},
+		{http.MethodPost, "/v1/admin/users/invites/00000000-0000-0000-0000-000000000001/reissue"},
+		{http.MethodPost, "/v1/admin/users/assign"},
+		{http.MethodPatch, "/v1/admin/users/00000000-0000-0000-0000-000000000001/roles"},
+		{http.MethodPost, "/v1/admin/group-role-mappings"},
+		{http.MethodPatch, "/v1/admin/sso"},
 		{http.MethodPost, "/v1/calendar/subscription"},
 		{http.MethodPost, "/oauth/device_authorization/approve"},
 	} {

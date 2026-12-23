@@ -9,6 +9,10 @@ BEGIN
     IF n > 0 THEN
         RAISE EXCEPTION 'api_keys holds % personal key(s); refusing to narrow the purpose CHECK', n;
     END IF;
+    SELECT count(*) INTO n FROM me_audit_log WHERE action = 'api_key_exchange';
+    IF n > 0 THEN
+        RAISE EXCEPTION 'me_audit_log holds % exchange row(s); refusing to narrow the action CHECK', n;
+    END IF;
 END $$;
 
 DROP TRIGGER IF EXISTS api_keys_revoke_access_tokens_trg ON api_keys;
@@ -72,5 +76,10 @@ ALTER TABLE me_audit_log
         'api_key_rotate',
         'api_key_revoke',
         'metric_target_set',
-        'tenant_sso_config_delete'
+        'tenant_sso_config_delete',
+        'local_invite_create',
+        'local_invite_reissue',
+        'local_invite_cancel',
+        'local_invite_accept',
+        'tenant_local_invites_update'
     ));

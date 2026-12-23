@@ -12092,16 +12092,55 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    label?: string;
+                    /** @description The most the key may do. Defaults to the least powerful role held. */
+                    roles?: string[];
+                    /** Format: int64 */
+                    ttl_seconds: number;
+                };
+            };
+        };
         responses: {
-            /** @description Default response envelope. */
-            default: {
+            /** @description The key. bearer_token is returned only here. */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Ack"];
+                    "application/json": {
+                        id: string;
+                        bearer_token: string;
+                        last4: string;
+                        label?: string;
+                        roles: string[];
+                        /** Format: date-time */
+                        expires_at: string;
+                    };
                 };
+            };
+            /** @description Invalid body, role or lifetime. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a web or password sign-in. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The limit of live personal keys is reached. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

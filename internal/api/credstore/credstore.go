@@ -557,6 +557,9 @@ func (s *Store) Rotate(id string) (successor Credential, bearer string, predeces
 	})
 }
 
+// ErrPersonalKeyNotRotatable is the refusal to rotate a personal key.
+var ErrPersonalKeyNotRotatable = errors.New("credstore: a personal API key cannot be rotated")
+
 // rotateLocked builds the successor of id and, when a Persister is
 // attached, hands it to persist before either key changes in memory.
 // Caller must hold s.mu.
@@ -568,6 +571,11 @@ func (s *Store) rotateLocked(id string, persist func(pc PersistedCredential, pre
 	}
 	if !pred.retiresAt.IsZero() {
 		err = ErrUnknownKey
+		return
+	}
+	// #3223: a personal key is revoked and recreated, never rotated.
+	if pred.cred.Purpose == PurposeAPIAccess {
+		err = ErrPersonalKeyNotRotatable
 		return
 	}
 

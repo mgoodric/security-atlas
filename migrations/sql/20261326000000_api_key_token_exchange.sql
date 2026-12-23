@@ -9,7 +9,7 @@
 --    revocation path (self, admin, gRPC, deactivation, purge) does it in the
 --    same transaction without its own code.
 -- 4. me_audit_log gains the 'api_key_exchange' action. The CHECK is rewritten
---    in full from 20261272000001_sso_config_delete_audit.sql.
+--    in full from 20261323000000_local_invites.sql.
 
 ALTER TABLE api_keys DROP CONSTRAINT IF EXISTS api_keys_purpose_chk;
 
@@ -132,5 +132,10 @@ ALTER TABLE me_audit_log
         'api_key_revoke',
         'metric_target_set',
         'tenant_sso_config_delete',
+        'local_invite_create',
+        'local_invite_reissue',
+        'local_invite_cancel',
+        'local_invite_accept',
+        'tenant_local_invites_update',
         'api_key_exchange'
     ));

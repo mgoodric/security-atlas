@@ -39,6 +39,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
+	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
 	"github.com/mgoodric/security-atlas/internal/audit/sink"
@@ -179,7 +180,7 @@ func (h *Handler) UnifiedList(w http.ResponseWriter, r *http.Request) {
 	// IsAdmin is on the credential; the other two require a user_roles
 	// lookup. The upstream slice-035 OPA middleware is the canonical
 	// gate; this is the second leg.
-	allowed, err := h.callerAllowedUnified(r.Context(), tenantID, cred.UserID, authz.IsTenantAdmin(cred))
+	allowed, err := h.callerAllowedUnified(r.Context(), tenantID, cred, authz.IsTenantAdmin(cred))
 	if err != nil {
 		httperr.WriteInternal(w, r, "role probe", err)
 		return
@@ -311,15 +312,21 @@ func (h *Handler) UnifiedList(w http.ResponseWriter, r *http.Request) {
 
 // callerAllowedUnified is the defense-in-depth role probe. isAdmin short-circuits
 // (admin always allowed); callers pass authz.IsTenantAdmin, so a tenant admin
-// by its live roles reads its own tenant's log (#2503 D5). Otherwise we probe user_roles for either auditor or
-// grc_engineer membership under the caller's tenant context. The query goes
-// through ApplyTenant so RLS on user_roles enforces tenant scoping. userID is
-// the raw credential principal; identity.RolesKey reads a "user:<uuid>" JWT
-// subject as the bare uuid role assignment stores (#2239).
-func (h *Handler) callerAllowedUnified(ctx context.Context, tenantID uuid.UUID, userID string, isAdmin bool) (bool, error) {
+// by its live roles reads its own tenant's log (#2503 D5). Otherwise we probe
+// user_roles for either auditor or grc_engineer membership under the caller's
+// tenant context, inside any API key cap. The query goes through ApplyTenant so
+// RLS on user_roles enforces tenant scoping. cred.UserID is the raw credential
+// principal; identity.RolesKey reads a "user:<uuid>" JWT subject as the bare
+// uuid role assignment stores (#2239).
+func (h *Handler) callerAllowedUnified(ctx context.Context, tenantID uuid.UUID, cred credstore.Credential, isAdmin bool) (bool, error) {
 	if isAdmin {
 		return true, nil
 	}
+	// A capped key may not use a role its owner holds outside the cap (#3223).
+	if len(authz.CapRoles(cred, []authz.Role{authz.RoleAuditor, authz.RoleGRCEngineer})) == 0 {
+		return false, nil
+	}
+	userID := cred.UserID
 	if userID == "" {
 		return false, nil
 	}
