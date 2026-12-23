@@ -210,6 +210,7 @@ sql:
       - "migrations/sql/20261323000000_local_invites.sql"
       # #3214: anchor_fit not_mapped_yet; import approvals without an anchor.
       - "migrations/sql/20261325000000_control_not_mapped_yet.sql"
+      - "migrations/sql/20261336000000_local_password_resets.sql"
     queries: "internal/db/queries"
     gen:
       go:

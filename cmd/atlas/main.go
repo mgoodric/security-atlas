@@ -36,6 +36,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/auth/invites"
 	"github.com/mgoodric/security-atlas/internal/auth/keystore"
 	"github.com/mgoodric/security-atlas/internal/auth/keystore/fsstore"
+	"github.com/mgoodric/security-atlas/internal/auth/localpassword"
 	"github.com/mgoodric/security-atlas/internal/auth/oauthclient"
 	"github.com/mgoodric/security-atlas/internal/auth/oauthcode"
 	"github.com/mgoodric/security-atlas/internal/auth/oidc"
@@ -64,6 +65,7 @@ import (
 	notifywebhook "github.com/mgoodric/security-atlas/internal/notify/webhook"
 	atlasotel "github.com/mgoodric/security-atlas/internal/observability/otel"
 	"github.com/mgoodric/security-atlas/internal/oscal"
+	"github.com/mgoodric/security-atlas/internal/pdfrender"
 	"github.com/mgoodric/security-atlas/internal/personnelsecurity"
 	"github.com/mgoodric/security-atlas/internal/platform"
 	"github.com/mgoodric/security-atlas/internal/risk"
@@ -240,6 +242,7 @@ func main() {
 	// NATS_URL, the platform runs in dev mode where push goes
 	// straight to Service.Process (slice 013's path).
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	pdfrender.WarnIgnoredSettings(logger)
 	var streamConn *streambuf.Conn
 	var streamPub *streambuf.JetStreamPublisher
 	var streamConsumer *streambuf.Consumer
@@ -510,6 +513,8 @@ func main() {
 			// unauthenticated, so each throttles per client_id and per
 			// caller IP (resolved through TRUSTED_PROXY_CIDRS) first.
 			revokedStore := revocation.New(pool)
+			// #3226: token exchange must not revive an ended token.
+			ep.AttachRevocationStore(revokedStore)
 			clientAuthRate := positiveIntEnv(logger, "ATLAS_OAUTH_CLIENT_AUTH_RATE_PER_MIN", oauthapi.DefaultClientAuthRatePerMin)
 			clientAuthIPRate := positiveIntEnv(logger, "ATLAS_OAUTH_CLIENT_AUTH_IP_RATE_PER_MIN", oauthapi.DefaultClientAuthIPRatePerMin)
 			revokeEP := oauthapi.NewRevocationEndpoint(signer, revokedStore, clients, oauthapi.RevocationEndpointConfig{
@@ -725,7 +730,7 @@ func main() {
 		// the FORCE-RLS app pool and sees zero rows, so previously
 		// persisted credentials cannot be rehydrated.
 		if authPool == nil {
-			fmt.Fprintf(os.Stderr, "atlas: WARNING: DATABASE_URL unset — persisted push credentials cannot be loaded at boot; credentials issued now still persist, but will only be rehydrated on a boot with DATABASE_URL set\n")
+			fmt.Fprintf(os.Stderr, "atlas: WARNING: DATABASE_URL unset — persisted push credentials cannot be loaded at boot; credentials issued now still persist, but will only be rehydrated on a boot with DATABASE_URL set; password reset links are unavailable (they answer 503): reset a password with `atlas-cli users reset-password` instead\n")
 		}
 		credsLoaded, cpErr := srv.AttachCredstorePersistence(apikeystore.NewPersister(pool, authPool, hasher))
 		if cpErr != nil {
@@ -745,6 +750,8 @@ func main() {
 		srv.AttachSCIM(scimCredSvc)
 		// #3225: local invite links are hashed with the same hasher.
 		srv.AttachInvites(invites.NewStore(pool, hasher))
+		// #3226: reset links too.
+		srv.AttachLocalPasswords(localpassword.NewStore(pool, hasher, superadmin.NewDBChecker(authPool)))
 		fmt.Fprintf(os.Stderr, "atlas: scim_credentials store wired (SCIM provisioning ready)\n")
 
 		// Slice 192: wire the BYPASSRLS authPool into the Server so

@@ -271,6 +271,7 @@ PATCH /v1/themes/{ref} 11
 PATCH /v1/vendors/{id} 11
 POST /auth/local/invite 11
 POST /auth/local/login 11
+POST /auth/local/reset 11
 POST /auth/logout 11
 POST /oauth/device_authorization 11
 POST /oauth/device_authorization/approve 11
@@ -311,6 +312,7 @@ POST /v1/admin/users/invites 11
 POST /v1/admin/users/invites/{id}/cancel 11
 POST /v1/admin/users/invites/{id}/reissue 11
 POST /v1/admin/users/revoke 11
+POST /v1/admin/users/{id}/password-reset 11
 POST /v1/aggregation-rules 11
 POST /v1/aggregation-rules/evaluate 11
 POST /v1/audit-notes 11
@@ -371,6 +373,7 @@ POST /v1/mcp/write-proposals/{id}/confirm 11
 POST /v1/mcp/write-proposals/{id}/reject 11
 POST /v1/mcp/write-proposals/{id}/withdraw 11
 POST /v1/me/api-keys 11
+POST /v1/me/password 11
 POST /v1/metrics/{id}/inputs 11
 POST /v1/org_units 11
 POST /v1/oscal/component-claims/{id}:accept 11

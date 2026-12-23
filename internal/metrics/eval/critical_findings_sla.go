@@ -3,6 +3,7 @@ package eval
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -20,7 +21,13 @@ import (
 // evaluator by design — it ships in v1 because the cron pipeline shape
 // is the load-bearing piece; the actual finding-severity query is a
 // follow-on with a tiny migration.
-type criticalFindingsSLAEvaluator struct{ pool *pgxpool.Pool }
+type criticalFindingsSLAEvaluator struct {
+	pool *pgxpool.Pool
+	// asOf fixes the window's reference time for tests; nil is the database
+	// clock. Windows are written in hours so the session TimeZone cannot move
+	// them across a daylight saving change (#3278).
+	asOf *time.Time
+}
 
 func (e *criticalFindingsSLAEvaluator) Name() string { return "critical_findings_sla" }
 
@@ -29,10 +36,10 @@ func (e *criticalFindingsSLAEvaluator) Compute(ctx context.Context) (Result, err
 	const query = `
 		SELECT COUNT(*) FROM audit_notes
 		WHERE scope_type = 'finding'
-		  AND created_at >= now() - INTERVAL '90 days'
+		  AND created_at >= COALESCE($1::timestamptz, now()) - INTERVAL '2160 hours'
 	`
 	var findings int
-	if err := e.pool.QueryRow(ctx, query).Scan(&findings); err != nil {
+	if err := e.pool.QueryRow(ctx, query, e.asOf).Scan(&findings); err != nil {
 		return Result{}, fmt.Errorf("critical_findings_sla: query: %w", err)
 	}
 	return criticalFindingsSLAResult(findings), nil

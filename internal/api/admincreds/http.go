@@ -288,6 +288,18 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		}
 		mintedBy = u.String()
 	}
+	// #3226: ?owned_by= is wider than minted_by. It also takes the keys that
+	// act as the user with no minter recorded, such as a calendar feed token,
+	// which is what a password reset has to be able to show.
+	ownedBy := r.URL.Query().Get("owned_by")
+	if ownedBy != "" {
+		u, perr := uuid.Parse(ownedBy)
+		if perr != nil {
+			httpresp.WriteError(w, http.StatusBadRequest, "owned_by must be a user uuid")
+			return
+		}
+		ownedBy = u.String()
+	}
 	// requireAdmin returning true guarantees the credential is in context.
 	cred, _ := authctx.CredentialFromContext(r.Context())
 	creds, err := h.store.List(r.Context(), cred.TenantID)
@@ -297,6 +309,11 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	if mintedBy != "" {
 		creds = liveMintedBy(creds, mintedBy, time.Now())
+	}
+	if ownedBy != "" {
+		creds = liveWhere(creds, time.Now(), func(c credstore.Credential) bool {
+			return c.UserID == ownedBy || c.MintedBy == ownedBy
+		})
 	}
 	items := make([]ListItem, 0, len(creds))
 	for _, c := range creds {
@@ -421,9 +438,13 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 // revoked rows; this also drops a rotated-out key past its grace window
 // (retires_at) and a key past its expiry.
 func liveMintedBy(creds []credstore.Credential, userID string, now time.Time) []credstore.Credential {
+	return liveWhere(creds, now, func(c credstore.Credential) bool { return c.MintedBy == userID })
+}
+
+func liveWhere(creds []credstore.Credential, now time.Time, match func(credstore.Credential) bool) []credstore.Credential {
 	out := make([]credstore.Credential, 0, len(creds))
 	for _, c := range creds {
-		if c.MintedBy != userID {
+		if !match(c) {
 			continue
 		}
 		if !c.RetiresAt.IsZero() && now.After(c.RetiresAt) {
