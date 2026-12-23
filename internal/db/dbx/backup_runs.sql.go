@@ -17,7 +17,7 @@ SET outcome     = 'failed',
     detail      = $2,
     finished_at = now()
 WHERE id = $1
-RETURNING id, kind, target_kind, artifact_name, outcome, size_bytes, content_hash, detail, started_at, finished_at
+RETURNING id, kind, target_kind, artifact_name, outcome, size_bytes, content_hash, detail, started_at, finished_at, location
 `
 
 type FinishBackupRunFailedParams struct {
@@ -40,6 +40,7 @@ func (q *Queries) FinishBackupRunFailed(ctx context.Context, arg FinishBackupRun
 		&i.Detail,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.Location,
 	)
 	return i, err
 }
@@ -53,7 +54,7 @@ SET outcome      = 'succeeded',
     detail       = $5,
     finished_at  = now()
 WHERE id = $1
-RETURNING id, kind, target_kind, artifact_name, outcome, size_bytes, content_hash, detail, started_at, finished_at
+RETURNING id, kind, target_kind, artifact_name, outcome, size_bytes, content_hash, detail, started_at, finished_at, location
 `
 
 type FinishBackupRunSucceededParams struct {
@@ -85,19 +86,46 @@ func (q *Queries) FinishBackupRunSucceeded(ctx context.Context, arg FinishBackup
 		&i.Detail,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.Location,
 	)
 	return i, err
 }
 
+const hasSucceededRunSince = `-- name: HasSucceededRunSince :one
+SELECT EXISTS (
+    SELECT 1
+    FROM backup_runs
+    WHERE kind = $1::text
+      AND outcome = 'succeeded'
+      AND location = $2::text
+      AND started_at > now() - make_interval(secs => $3::float8)
+)
+`
+
+type HasSucceededRunSinceParams struct {
+	Kind          string  `json:"kind"`
+	Location      string  `json:"location"`
+	WithinSeconds float64 `json:"within_seconds"`
+}
+
+// Whether a run of this kind succeeded at this location within the window, by
+// the database's clock, which every replica shares (#3323).
+func (q *Queries) HasSucceededRunSince(ctx context.Context, arg HasSucceededRunSinceParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasSucceededRunSince, arg.Kind, arg.Location, arg.WithinSeconds)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const latestSucceededBackup = `-- name: LatestSucceededBackup :one
-SELECT id, kind, target_kind, artifact_name, outcome, size_bytes, content_hash, detail, started_at, finished_at
+SELECT id, kind, target_kind, artifact_name, outcome, size_bytes, content_hash, detail, started_at, finished_at, location
 FROM backup_runs
 WHERE kind = 'backup' AND outcome = 'succeeded'
 ORDER BY started_at DESC
 LIMIT 1
 `
 
-// The most recent successful backup run — what restore-verification restores.
+// The most recent successful backup run at any location.
 func (q *Queries) LatestSucceededBackup(ctx context.Context) (BackupRun, error) {
 	row := q.db.QueryRow(ctx, latestSucceededBackup)
 	var i BackupRun
@@ -112,12 +140,42 @@ func (q *Queries) LatestSucceededBackup(ctx context.Context) (BackupRun, error) 
 		&i.Detail,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.Location,
+	)
+	return i, err
+}
+
+const latestSucceededBackupAt = `-- name: LatestSucceededBackupAt :one
+SELECT id, kind, target_kind, artifact_name, outcome, size_bytes, content_hash, detail, started_at, finished_at, location
+FROM backup_runs
+WHERE kind = 'backup' AND outcome = 'succeeded' AND location = $1::text
+ORDER BY started_at DESC
+LIMIT 1
+`
+
+// The most recent successful backup at one location — what restore-verification
+// restores (#3323).
+func (q *Queries) LatestSucceededBackupAt(ctx context.Context, location string) (BackupRun, error) {
+	row := q.db.QueryRow(ctx, latestSucceededBackupAt, location)
+	var i BackupRun
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.TargetKind,
+		&i.ArtifactName,
+		&i.Outcome,
+		&i.SizeBytes,
+		&i.ContentHash,
+		&i.Detail,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.Location,
 	)
 	return i, err
 }
 
 const listRecentBackupRuns = `-- name: ListRecentBackupRuns :many
-SELECT id, kind, target_kind, artifact_name, outcome, size_bytes, content_hash, detail, started_at, finished_at
+SELECT id, kind, target_kind, artifact_name, outcome, size_bytes, content_hash, detail, started_at, finished_at, location
 FROM backup_runs
 WHERE kind = $1
 ORDER BY started_at DESC
@@ -150,6 +208,47 @@ func (q *Queries) ListRecentBackupRuns(ctx context.Context, arg ListRecentBackup
 			&i.Detail,
 			&i.StartedAt,
 			&i.FinishedAt,
+			&i.Location,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunningBackupsAt = `-- name: ListRunningBackupsAt :many
+SELECT id, kind, target_kind, artifact_name, outcome, size_bytes, content_hash, detail, started_at, finished_at, location
+FROM backup_runs
+WHERE kind = 'backup' AND outcome = 'running' AND location = $1::text
+`
+
+// Backups at this location still marked running. Read only while holding the
+// backup lock, when no replica can be making one (#3323).
+func (q *Queries) ListRunningBackupsAt(ctx context.Context, location string) ([]BackupRun, error) {
+	rows, err := q.db.Query(ctx, listRunningBackupsAt, location)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BackupRun
+	for rows.Next() {
+		var i BackupRun
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.TargetKind,
+			&i.ArtifactName,
+			&i.Outcome,
+			&i.SizeBytes,
+			&i.ContentHash,
+			&i.Detail,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.Location,
 		); err != nil {
 			return nil, err
 		}
@@ -163,15 +262,16 @@ func (q *Queries) ListRecentBackupRuns(ctx context.Context, arg ListRecentBackup
 
 const startBackupRun = `-- name: StartBackupRun :one
 
-INSERT INTO backup_runs (kind, target_kind, artifact_name)
-VALUES ($1, $2, $3)
-RETURNING id, kind, target_kind, artifact_name, outcome, size_bytes, content_hash, detail, started_at, finished_at
+INSERT INTO backup_runs (kind, target_kind, artifact_name, location)
+VALUES ($1, $2, $3, $4)
+RETURNING id, kind, target_kind, artifact_name, outcome, size_bytes, content_hash, detail, started_at, finished_at, location
 `
 
 type StartBackupRunParams struct {
 	Kind         string  `json:"kind"`
 	TargetKind   *string `json:"target_kind"`
 	ArtifactName *string `json:"artifact_name"`
+	Location     *string `json:"location"`
 }
 
 // backup_runs — slice 510 automated-backup status/audit ledger.
@@ -183,7 +283,12 @@ type StartBackupRunParams struct {
 // narrow Finish* updates transition outcome once; no DELETE query exists.
 // Insert a run in the `running` state. kind is 'backup' or 'verify'.
 func (q *Queries) StartBackupRun(ctx context.Context, arg StartBackupRunParams) (BackupRun, error) {
-	row := q.db.QueryRow(ctx, startBackupRun, arg.Kind, arg.TargetKind, arg.ArtifactName)
+	row := q.db.QueryRow(ctx, startBackupRun,
+		arg.Kind,
+		arg.TargetKind,
+		arg.ArtifactName,
+		arg.Location,
+	)
 	var i BackupRun
 	err := row.Scan(
 		&i.ID,
@@ -196,6 +301,7 @@ func (q *Queries) StartBackupRun(ctx context.Context, arg StartBackupRunParams) 
 		&i.Detail,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.Location,
 	)
 	return i, err
 }

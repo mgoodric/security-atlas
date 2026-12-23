@@ -19,6 +19,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -103,6 +104,9 @@ const (
 	// (#3262, lock_user_email in migration 20261342000000). Key:
 	// hashtext(tenant uuid || ':' || lower(email)).
 	UserEmail Namespace = 18
+	// Backup lets one replica at a time make, rotate or restore-check a
+	// backup (#3323, internal/backup). Singleton: key 0.
+	Backup Namespace = 19
 )
 
 // Keys within IntegrationTestSeed. Distinct values; never reuse one.
@@ -142,6 +146,7 @@ func All() []Entry {
 		{DecisionOverdue, "decision_overdue"},
 		{PersonnelOverdue, "personnel_overdue"},
 		{UserEmail, "user_email"},
+		{Backup, "backup"},
 	}
 }
 
@@ -186,6 +191,22 @@ func SessionLock(ctx context.Context, ex Execer, ns Namespace, key int32) error 
 		return fmt.Errorf("advisorylock: session lock %d/%d: %w", ns, key, err)
 	}
 	return nil
+}
+
+// RowQueryer is the QueryRow method shared by pgx.Tx, *pgxpool.Conn and
+// *pgx.Conn.
+type RowQueryer interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// TrySessionLock is SessionLock without the wait: it reports whether the lock
+// was free. Use it where a blocked statement would hold a snapshot too long.
+func TrySessionLock(ctx context.Context, q RowQueryer, ns Namespace, key int32) (bool, error) {
+	var got bool
+	if err := q.QueryRow(ctx, `SELECT pg_try_advisory_lock($1::int4, $2::int4)`, int32(ns), key).Scan(&got); err != nil {
+		return false, fmt.Errorf("advisorylock: try session lock %d/%d: %w", ns, key, err)
+	}
+	return got, nil
 }
 
 // SessionUnlock releases a lock SessionLock took on the same connection.

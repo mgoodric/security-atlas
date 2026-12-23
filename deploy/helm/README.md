@@ -243,10 +243,12 @@ evaluation rows, and each daily drift sweep writes a snapshot row (reports read
 the latest one for a day).
 
 The in-process backup is off (`ATLAS_BACKUP_ENABLED: "false"`). If you turn it
-on, every replica takes its own backup and runs its own restore check, so turn
-it on only with `replicaCount: 1`. With more replicas, leave it off and back up
-Postgres separately: on a shared target they can delete each other's backups,
-and with separate targets the restore check looks for another replica's file.
+on, replicas take turns: one at a time backs up, rotates or runs the restore
+check. Replicas that share a target (the `s3` target, or a volume they all
+mount) make one backup per interval between them; replicas with their own
+target each make and check their own. Releases up to 2.1.0 do not do this: with
+more than one replica, use a newer image (see
+[Self-hosting](../../docs/SELF_HOSTING.md)).
 
 Each active user gets one in-app alert for each stale control every 6
 hours for as long as it stays stale, and a control with no evidence counts as
@@ -257,13 +259,13 @@ stale. A user can turn them off under Settings, Notifications, "Stale evidence".
 Each replica opens a separate pool per user of a DSN. A pool opens connections
 only as it needs them, up to `max(4, CPUs on the node)` each.
 
-| Pools per replica          | Role            | When                               |
-| -------------------------- | --------------- | ---------------------------------- |
-| 1                          | `atlas_app`     | always                             |
-| 11                         | `atlas_migrate` | always                             |
-| 1                          | `atlas_migrate` | an email, Slack or webhook channel |
-| 1                          | `atlas_migrate` | `ATLAS_ISSUER_URL` is set          |
-| 1 (+ 2 direct per restore) | `atlas_migrate` | backups turned on                  |
+| Pools per replica                            | Role            | When                               |
+| -------------------------------------------- | --------------- | ---------------------------------- |
+| 1                                            | `atlas_app`     | always                             |
+| 11                                           | `atlas_migrate` | always                             |
+| 1                                            | `atlas_migrate` | an email, Slack or webhook channel |
+| 1                                            | `atlas_migrate` | `ATLAS_ISSUER_URL` is set          |
+| 1 (+ 2 direct for the lock, + 2 per restore) | `atlas_migrate` | backups turned on                  |
 
 So the ceiling per replica is 12 to 15 pools times `max(4, node CPUs)`: 48
 connections for the default 12 pools on a node with 4 CPUs or fewer, 192 on a
@@ -299,8 +301,7 @@ lists what turns on. Before you upgrade:
 - **If you already set `DATABASE_URL` yourself** (in `atlas.extraEnv`, or as a
   key in your own Secret), backups are running today and this turns them off.
   To keep them, add `ATLAS_BACKUP_ENABLED=true` to `atlas.extraEnv`, and give
-  them a mounted volume or the `s3` target. Use backups only with
-  `replicaCount: 1` ([Replicas](#database-connections-and-replicas)). Only an `atlas.extraEnv` entry
+  them a mounted volume or the `s3` target. Only an `atlas.extraEnv` entry
   keeps your own DSN: the chart's entry overrides a `DATABASE_URL` key in your
   own Secret.
 

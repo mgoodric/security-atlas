@@ -77,8 +77,8 @@ atlas:
   affinity: {}
   # -- Extra environment variables (list of core-v1 EnvVar). A DATABASE_URL
   #    here replaces the chart's. ATLAS_BACKUP_ENABLED=true turns the
-  #    in-process backup on; mount storage for it or use its s3 target. Turn it
-  #    on only with replicaCount 1 (README "Replicas").
+  #    in-process backup on; mount storage for it or use its s3 target. Replicas
+  #    take turns (README "Replicas").
   extraEnv: []
 
 # ---------------------------------------------------------------------------

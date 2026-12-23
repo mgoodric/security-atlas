@@ -17,6 +17,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/google/uuid"
 )
 
 // BackupObject describes one stored backup artifact in a Target.
@@ -38,6 +40,12 @@ type BackupObject struct {
 type Target interface {
 	// Kind reports "local" or "s3" for the status row (D8).
 	Kind() string
+	// Location identifies where artifacts are stored, for the status row. Two
+	// replicas that see the same artifacts get the same value, and two that do
+	// not get different ones. It is read from a marker stored beside the
+	// artifacts, written on first use; call it only while holding the backup
+	// lock.
+	Location(ctx context.Context) (string, error)
 	// Put streams an artifact (and its .sha256 sidecar) to name. write
 	// produces the bytes; Put returns their count and sha256. The artifact
 	// appears under name only after write returns nil and the bytes are
@@ -86,6 +94,29 @@ func NewLocalTarget(dir string) (*LocalTarget, error) {
 
 // Kind implements Target.
 func (t *LocalTarget) Kind() string { return "local" }
+
+// Location implements Target. A path alone would not tell two pods' volumes
+// apart, nor a hostname two pods sharing one.
+func (t *LocalTarget) Location(context.Context) (string, error) {
+	path := filepath.Join(t.dir, locationMarker)
+	raw, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("backup: read location marker: %w", err)
+	}
+	id := strings.TrimSpace(string(raw))
+	if id == "" {
+		id = uuid.NewString()
+		// Renamed into place, so a crash never leaves a partial identifier.
+		tmp := path + partialSuffix
+		if err := os.WriteFile(tmp, []byte(id+"\n"), 0o600); err != nil {
+			return "", fmt.Errorf("backup: write location marker: %w", err)
+		}
+		if err := os.Rename(tmp, path); err != nil {
+			return "", fmt.Errorf("backup: write location marker: %w", err)
+		}
+	}
+	return "local:" + t.dir + "#" + id, nil
+}
 
 // Put streams the artifact to a temporary file, re-reads it to check the
 // sha256, writes the sidecar, then renames the file into place. A failure at
@@ -179,7 +210,7 @@ func (t *LocalTarget) List(_ context.Context) ([]BackupObject, error) {
 	}
 	var out []BackupObject
 	for _, e := range entries {
-		if e.IsDir() || strings.HasSuffix(e.Name(), sha256Suffix) || strings.HasSuffix(e.Name(), partialSuffix) {
+		if e.IsDir() || strings.HasSuffix(e.Name(), sha256Suffix) || strings.HasSuffix(e.Name(), partialSuffix) || e.Name() == locationMarker {
 			continue
 		}
 		info, err := e.Info()
@@ -249,6 +280,42 @@ func (t *S3Target) key(name string) string {
 		return name
 	}
 	return t.prefix + "/" + name
+}
+
+// Location implements Target. Bucket and prefix alone would not tell apart two
+// replicas pointed at different endpoints.
+func (t *S3Target) Location(ctx context.Context) (string, error) {
+	key := t.key(locationMarker)
+	id := ""
+	out, err := t.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(t.bucket), Key: aws.String(key)})
+	var missing *types.NoSuchKey
+	switch {
+	case err == nil:
+		raw, rerr := io.ReadAll(io.LimitReader(out.Body, 128))
+		_ = out.Body.Close()
+		if rerr != nil {
+			return "", fmt.Errorf("backup: s3 read location marker: %w", rerr)
+		}
+		id = strings.TrimSpace(string(raw))
+	case !errors.As(err, &missing):
+		// Not isS3NotFound: replacing the marker on a doubtful error would
+		// orphan every backup recorded under the old one.
+		return "", fmt.Errorf("backup: s3 read location marker: %w", err)
+	}
+	if id == "" {
+		id = uuid.NewString()
+		body := []byte(id + "\n")
+		if _, err := t.client.PutObject(ctx, &s3.PutObjectInput{
+			Bucket:        aws.String(t.bucket),
+			Key:           aws.String(key),
+			Body:          bytes.NewReader(body),
+			ContentLength: aws.Int64(int64(len(body))),
+			ContentType:   aws.String("text/plain"),
+		}); err != nil {
+			return "", fmt.Errorf("backup: s3 write location marker: %w", err)
+		}
+	}
+	return "s3://" + t.bucket + "/" + t.prefix + "#" + id, nil
 }
 
 // Put streams the artifact as a multipart upload, then writes the sidecar.
@@ -338,7 +405,7 @@ func (t *S3Target) List(ctx context.Context) ([]BackupObject, error) {
 		}
 		for _, obj := range page.Contents {
 			key := aws.ToString(obj.Key)
-			if strings.HasSuffix(key, sha256Suffix) {
+			if strings.HasSuffix(key, sha256Suffix) || key == t.key(locationMarker) {
 				continue
 			}
 			name := key
@@ -382,6 +449,9 @@ func (t *S3Target) Delete(ctx context.Context, name string) error {
 }
 
 // ----- shared helpers -----
+
+// locationMarker is the file, or object, holding a target's identifier.
+const locationMarker = ".atlas-backup-location"
 
 // partialSuffix marks a LocalTarget artifact that is still being written.
 const partialSuffix = ".partial"

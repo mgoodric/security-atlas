@@ -18,3 +18,13 @@ func SetSnapshotAttempts(n int) func() {
 	snapshotAttempts = n
 	return func() { snapshotAttempts = old }
 }
+
+// LocationMarker is the name of the target's identifier file.
+const LocationMarker = locationMarker
+
+// SetLockTimings shortens the backup lock's poll and ping and returns the undo.
+func SetLockTimings(poll, ping time.Duration) func() {
+	oldPoll, oldPing := lockPollInterval, lockPingInterval
+	lockPollInterval, lockPingInterval = poll, ping
+	return func() { lockPollInterval, lockPingInterval = oldPoll, oldPing }
+}

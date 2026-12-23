@@ -38,6 +38,7 @@ func startBackups(ctx context.Context, run *runGroup, logger *slog.Logger, migra
 	// composes with the slice-445 email channel. Targets the
 	// configured alert tenant + recipient (defaults to the
 	// bootstrap tenant); inert (log-only) when unconfigured.
+	verifier.SetBackupLimit(bcfg.MaxDuration)
 	alertTenant, alertRecipient := backup.AlertConfigFromEnv(os.LookupEnv)
 	alerter := backup.NewNotificationAlerter(bkPool, alertTenant, alertRecipient, logger)
 	backuper.SetAlertHook(alerter)
@@ -59,6 +60,11 @@ func startBackups(ctx context.Context, run *runGroup, logger *slog.Logger, migra
 	}()
 	go func() {
 		defer bkWG.Done()
+		select {
+		case <-backuper.FirstSweep():
+		case <-ctx.Done():
+			return
+		}
 		fmt.Fprintf(os.Stderr, "atlas: restore-verification scheduler ticking every %s\n",
 			bcfg.VerifyInterval.String())
 		verifier.RunVerify(ctx, bcfg.VerifyInterval)

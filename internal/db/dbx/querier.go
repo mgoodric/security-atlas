@@ -1364,6 +1364,9 @@ type Querier interface {
 	// by the resolver so a group-derived grant does not duplicate a manual row, and
 	// so a revoke never deletes a role the user also holds manually.
 	HasManualRole(ctx context.Context, arg HasManualRoleParams) (bool, error)
+	// Whether a run of this kind succeeded at this location within the window, by
+	// the database's clock, which every replica shares (#3323).
+	HasSucceededRunSince(ctx context.Context, arg HasSucceededRunSinceParams) (bool, error)
 	// Slice 124 — defense-in-depth role probe for the unified audit-log endpoint.
 	//
 	// Returns TRUE when the caller holds 'auditor' OR 'grc_engineer' in user_roles
@@ -1749,8 +1752,11 @@ type Querier interface {
 	// is newer than it. Pending and failed claims do not count, so their rows are
 	// tried again.
 	LastSentEmailDigestAt(ctx context.Context, arg LastSentEmailDigestAtParams) (pgtype.Timestamptz, error)
-	// The most recent successful backup run — what restore-verification restores.
+	// The most recent successful backup run at any location.
 	LatestSucceededBackup(ctx context.Context) (BackupRun, error)
+	// The most recent successful backup at one location — what restore-verification
+	// restores (#3323).
+	LatestSucceededBackupAt(ctx context.Context, location string) (BackupRun, error)
 	// The most-recent reviewed_at for a vendor, used to keep vendors.last_review_date
 	// consistent with the ledger (AC-2, decisions log D2). Returns no row when the
 	// vendor has no reviews; the store treats pgx.ErrNoRows as "leave the scalar".
@@ -3356,6 +3362,9 @@ type Querier interface {
 	// /v1/approvals and its sidebar badge. A closed risk's acceptance cannot
 	// be approved until it is reopened, so it is not read.
 	ListRisksWithProposedAcceptance(ctx context.Context, tenantID pgtype.UUID) ([]Risk, error)
+	// Backups at this location still marked running. Read only while holding the
+	// backup lock, when no replica can be making one (#3323).
+	ListRunningBackupsAt(ctx context.Context, location string) ([]BackupRun, error)
 	// Paginated anchor list for a specific framework_version. Caller supplies
 	// limit + offset; default at the call site.
 	ListSCFAnchorsForVersion(ctx context.Context, arg ListSCFAnchorsForVersionParams) ([]ScfAnchor, error)

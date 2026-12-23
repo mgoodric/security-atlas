@@ -1,0 +1,410 @@
+//go:build integration
+
+package backup_test
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/mgoodric/security-atlas/internal/backup"
+	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
+	"github.com/mgoodric/security-atlas/internal/dbtest"
+)
+
+// --- #3323: two replicas against one database ---
+
+// replica is one atlas instance's backup half: its own pool and target.
+type replica struct {
+	pool    *pgxpool.Pool
+	target  *gatedTarget
+	cfg     backup.Config
+	bk      *backup.Backuper
+	vf      *backup.Verifier
+	waiting chan struct{}
+	alerts  []string
+}
+
+// gatedTarget lets a test stop a replica inside a call on its target.
+type gatedTarget struct {
+	*backup.LocalTarget
+	onPut    func(ctx context.Context)
+	onGet    func()
+	onDelete func(name string)
+}
+
+func (h *gatedTarget) Put(ctx context.Context, name string, write func(io.Writer) error) (int64, string, error) {
+	if h.onPut != nil {
+		h.onPut(ctx)
+	}
+	return h.LocalTarget.Put(ctx, name, write)
+}
+
+func (h *gatedTarget) Get(ctx context.Context, name string) (io.ReadCloser, error) {
+	if h.onGet != nil {
+		h.onGet()
+	}
+	return h.LocalTarget.Get(ctx, name)
+}
+
+func (h *gatedTarget) Delete(ctx context.Context, name string) error {
+	if h.onDelete != nil {
+		h.onDelete(name)
+	}
+	return h.LocalTarget.Delete(ctx, name)
+}
+
+// waitSignal closes ch the first time the replica logs that it is waiting.
+type waitSignal struct {
+	slog.Handler
+	ch   chan struct{}
+	once *sync.Once
+}
+
+func (w waitSignal) Handle(_ context.Context, r slog.Record) error {
+	if strings.Contains(r.Message, "waiting for another replica") {
+		w.once.Do(func() { close(w.ch) })
+	}
+	return nil
+}
+
+func newReplica(t *testing.T, dir string) *replica {
+	t.Helper()
+	dsn := migratorDSN(t)
+	pool := dbtest.NewMigratePool(t)
+	cleanupBackupRuns(t, pool)
+	local, err := backup.NewLocalTarget(dir)
+	if err != nil {
+		t.Fatalf("NewLocalTarget: %v", err)
+	}
+	r := &replica{pool: pool, target: &gatedTarget{LocalTarget: local}, waiting: make(chan struct{})}
+	r.cfg = backup.Config{TargetKind: "local", Dir: dir, KeepDaily: 7, KeepWeekly: 4}
+	logger := slog.New(waitSignal{slog.NewTextHandler(io.Discard, nil), r.waiting, &sync.Once{}})
+	r.bk = backup.NewBackuper(pool, r.target, r.cfg, logger)
+	r.vf = backup.NewVerifier(pool, r.target, dsn, "postgres", logger)
+	alert := func(_ context.Context, summary string) { r.alerts = append(r.alerts, summary) }
+	r.bk.SetAlertHook(alert)
+	r.vf.SetAlertHook(alert)
+	return r
+}
+
+func (r *replica) backUp(t *testing.T) backup.RunResult {
+	t.Helper()
+	res, err := r.bk.BackupOnce(context.Background())
+	if err != nil {
+		t.Fatalf("BackupOnce: %v", err)
+	}
+	return res
+}
+
+func (r *replica) location(t *testing.T) string {
+	t.Helper()
+	loc, err := r.target.Location(context.Background())
+	if err != nil {
+		t.Fatalf("Location: %v", err)
+	}
+	return loc
+}
+
+func (r *replica) count(t *testing.T, where string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := r.pool.QueryRow(context.Background(), `SELECT count(*) FROM backup_runs WHERE `+where, args...).Scan(&n); err != nil {
+		t.Fatalf("count backup_runs: %v", err)
+	}
+	return n
+}
+
+// await receives from ch, with a bound so a broken lock fails and does not hang.
+func await[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(60 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+	panic("unreachable")
+}
+
+// pauseFirst returns a hook that blocks its first caller until release.
+func pauseFirst() (hook func(), reached chan struct{}, release func()) {
+	reached = make(chan struct{})
+	gate := make(chan struct{})
+	var first, open sync.Once
+	hook = func() {
+		first.Do(func() {
+			close(reached)
+			<-gate
+		})
+	}
+	return hook, reached, func() { open.Do(func() { close(gate) }) }
+}
+
+type backupOutcome struct {
+	res backup.RunResult
+	err error
+}
+
+func goBackup(run func() (backup.RunResult, error)) <-chan backupOutcome {
+	out := make(chan backupOutcome, 1)
+	go func() {
+		res, err := run()
+		out <- backupOutcome{res, err}
+	}()
+	return out
+}
+
+func TestReplicasSharingATargetMakeOneBackup(t *testing.T) {
+	t.Cleanup(backup.SetLockTimings(20*time.Millisecond, time.Second))
+	dir := t.TempDir()
+	a, b := newReplica(t, dir), newReplica(t, dir)
+	ctx := context.Background()
+
+	hook, inPut, release := pauseFirst()
+	defer release()
+	a.target.onPut = func(context.Context) { hook() }
+	aDone := goBackup(func() (backup.RunResult, error) { return a.bk.BackupIfDue(ctx, time.Hour) })
+	await(t, inPut, "A's backup to start")
+	bDone := goBackup(func() (backup.RunResult, error) { return b.bk.BackupIfDue(ctx, time.Hour) })
+	await(t, b.waiting, "B to wait for A")
+	release()
+
+	got, other := await(t, aDone, "A"), await(t, bDone, "B")
+	if got.err != nil || other.err != nil {
+		t.Fatalf("A: %v, B: %v", got.err, other.err)
+	}
+	if got.res.Outcome != "succeeded" || other.res.Outcome != "skipped" {
+		t.Fatalf("outcomes = %s, %s; want one backup", got.res.Outcome, other.res.Outcome)
+	}
+	if a.location(t) != b.location(t) {
+		t.Fatalf("one directory has two locations: %s, %s", a.location(t), b.location(t))
+	}
+	// Either replica can check it, and then neither does so again.
+	if res, err := b.vf.VerifyIfDue(ctx, time.Hour); err != nil || res.Name != got.res.Name {
+		t.Fatalf("B verify = %+v, %v", res, err)
+	}
+	if res, err := a.vf.VerifyIfDue(ctx, time.Hour); err != nil || res.Outcome != "skipped" {
+		t.Fatalf("A verify = %+v, %v; want skipped", res, err)
+	}
+}
+
+func TestScheduledBackupRunsAgainOnceTheLastIsOld(t *testing.T) {
+	a := newReplica(t, t.TempDir())
+	ctx := context.Background()
+	a.backUp(t)
+	if res, err := a.bk.BackupIfDue(ctx, time.Hour); err != nil || res.Outcome != "skipped" {
+		t.Fatalf("right after a backup: %+v, %v", res, err)
+	}
+	if _, err := a.pool.Exec(ctx, `UPDATE backup_runs SET started_at = now() - interval '46 minutes'`); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := a.bk.BackupIfDue(ctx, time.Hour); err != nil || res.Outcome != "succeeded" {
+		t.Fatalf("46 minutes into a 1h interval: %+v, %v", res, err)
+	}
+}
+
+// The ticket's first case: B's rotation deleted A's backup, the only other one
+// that day, while A was about to read it.
+func TestRotationWaitsForAnotherReplicasRestoreCheck(t *testing.T) {
+	t.Cleanup(backup.SetLockTimings(20*time.Millisecond, time.Second))
+	dir := t.TempDir()
+	a, b := newReplica(t, dir), newReplica(t, dir)
+	first := a.backUp(t)
+
+	hook, inGet, release := pauseFirst()
+	defer release()
+	a.target.onGet = hook
+	verified := make(chan error, 1)
+	go func() {
+		_, err := a.vf.VerifyOnce(context.Background())
+		verified <- err
+	}()
+	await(t, inGet, "A's restore check to open the artifact")
+	bDone := goBackup(func() (backup.RunResult, error) { return b.bk.BackupOnce(context.Background()) })
+	select {
+	case <-b.waiting:
+	case got := <-bDone:
+		t.Errorf("B backed up and rotated %v during A's restore check", got.res.Rotated)
+		bDone = goBackup(func() (backup.RunResult, error) { return got.res, got.err })
+	}
+	release()
+
+	if err := await(t, verified, "A's restore check"); err != nil {
+		t.Fatalf("A's restore check: %v", err)
+	}
+	got := await(t, bDone, "B")
+	if got.err != nil {
+		t.Fatalf("B: %v", got.err)
+	}
+	if len(got.res.Rotated) != 1 || got.res.Rotated[0] != first.Name {
+		t.Fatalf("B rotated %v, want %s", got.res.Rotated, first.Name)
+	}
+}
+
+// The ticket's second case: the newest backup is in another replica's target.
+func TestReplicasWithSeparateTargetsCheckTheirOwn(t *testing.T) {
+	a, b := newReplica(t, t.TempDir()), newReplica(t, t.TempDir())
+	ctx := context.Background()
+	mine := a.backUp(t)
+	// B is due although A's backup is recent: A's is not in B's target.
+	theirs, err := b.bk.BackupIfDue(ctx, time.Hour)
+	if err != nil || theirs.Outcome != "succeeded" {
+		t.Fatalf("B: %+v, %v", theirs, err)
+	}
+	for r, want := range map[*replica]string{a: mine.Name, b: theirs.Name} {
+		res, err := r.vf.VerifyOnce(ctx)
+		if err != nil || res.Name != want {
+			t.Fatalf("verify = %+v, %v; want %s", res, err, want)
+		}
+		if n := r.count(t, `kind = 'backup' AND artifact_name = $1 AND location = $2`, want, r.location(t)); n != 1 {
+			t.Fatalf("the run for %s does not record its location", want)
+		}
+	}
+	if a.location(t) == b.location(t) {
+		t.Fatalf("two directories share the location %s", a.location(t))
+	}
+
+	// A replica with nothing in its target yet raises no alarm.
+	c := newReplica(t, t.TempDir())
+	before := c.count(t, `kind = 'verify'`)
+	res, err := c.vf.VerifyOnce(ctx)
+	if err != nil || res.Outcome != "skipped" || len(c.alerts) != 0 {
+		t.Fatalf("C verify = %+v, %v, alerts %q; want skipped", res, err, c.alerts)
+	}
+	if n := c.count(t, `kind = 'verify'`); n != before {
+		t.Fatalf("a skipped check recorded %d rows", n-before)
+	}
+}
+
+// A replica whose lock session ends mid-backup stops, leaves nothing that
+// counts as a good backup, and does not block the next one.
+func TestReplicaThatLosesTheLockStops(t *testing.T) {
+	t.Cleanup(backup.SetLockTimings(20*time.Millisecond, 50*time.Millisecond))
+	dir := t.TempDir()
+	a, b := newReplica(t, dir), newReplica(t, dir)
+
+	inPut := make(chan struct{})
+	a.target.onPut = func(ctx context.Context) {
+		close(inPut)
+		<-ctx.Done()
+	}
+	aDone := goBackup(func() (backup.RunResult, error) { return a.bk.BackupOnce(context.Background()) })
+	await(t, inPut, "A's backup to start")
+	bDone := goBackup(func() (backup.RunResult, error) { return b.bk.BackupOnce(context.Background()) })
+	await(t, b.waiting, "B to wait for A")
+
+	var killed bool
+	if err := a.pool.QueryRow(context.Background(), `
+		SELECT pg_terminate_backend(pid) FROM pg_locks
+		WHERE locktype = 'advisory' AND granted AND classid = $1 AND objsubid = 2
+		  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+		int32(advisorylock.Backup)).Scan(&killed); err != nil || !killed {
+		t.Fatalf("terminate the lock holder: %v killed=%v", err, killed)
+	}
+
+	if got := await(t, bDone, "B"); got.err != nil || got.res.Outcome != "succeeded" {
+		t.Fatalf("B after A lost the lock: %+v, %v", got.res, got.err)
+	}
+	if got := await(t, aDone, "A"); got.err == nil {
+		t.Fatalf("A kept going without the lock: %+v", got.res)
+	}
+	if n := a.count(t, `kind = 'backup' AND outcome = 'succeeded'`); n != 1 {
+		t.Fatalf("%d successful backups, want B's only", n)
+	}
+	if left := leftovers(dir); len(left) != 2 {
+		t.Fatalf("target holds %v, want B's artifact and sidecar", left)
+	}
+}
+
+// A replica killed between publishing its artifact and recording it leaves a
+// run marked running. The next backup at that target clears both.
+func TestAbandonedBackupIsRemoved(t *testing.T) {
+	dir := t.TempDir()
+	a, other := newReplica(t, dir), newReplica(t, t.TempDir())
+	ctx := context.Background()
+	abandon := func(r *replica) (string, string) {
+		// A day old, so that rotation alone would keep it.
+		name := backup.ArtifactName(time.Now().Add(-24 * time.Hour))
+		if _, _, err := r.target.Put(ctx, name, func(w io.Writer) error {
+			_, err := io.WriteString(w, "unrecorded")
+			return err
+		}); err != nil {
+			t.Fatalf("put: %v", err)
+		}
+		id := uuid.NewString()
+		if _, err := r.pool.Exec(ctx, `
+			INSERT INTO backup_runs (id, kind, target_kind, artifact_name, location)
+			VALUES ($1, 'backup', 'local', $2, $3)`, id, name, r.location(t)); err != nil {
+			t.Fatalf("insert: %v", err)
+		}
+		return id, name
+	}
+	id, name := abandon(a)
+	elsewhere, _ := abandon(other)
+
+	a.backUp(t)
+
+	if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+		t.Errorf("the abandoned artifact is still there: %v", err)
+	}
+	if n := a.count(t, `id = $1 AND outcome = 'failed'`, id); n != 1 {
+		t.Error("the abandoned run is not marked failed")
+	}
+	if n := a.count(t, `id = $1 AND outcome = 'running'`, elsewhere); n != 1 {
+		t.Error("a run at another target was touched")
+	}
+}
+
+// A replica that stops during rotation must already have recorded its backup,
+// or it may have deleted the last recorded one.
+func TestBackupIsRecordedBeforeRotating(t *testing.T) {
+	a := newReplica(t, t.TempDir())
+	a.backUp(t)
+	recorded := -1
+	a.target.onDelete = func(string) {
+		recorded = a.count(t, `kind = 'backup' AND outcome = 'succeeded'`)
+	}
+	res := a.backUp(t)
+	if recorded != 2 {
+		t.Fatalf("%d backups recorded when rotation deleted, want 2", recorded)
+	}
+	if len(res.Rotated) != 1 {
+		t.Fatalf("rotated %v, want the first backup", res.Rotated)
+	}
+}
+
+func TestS3LocationFollowsThePrefix(t *testing.T) {
+	cli, bucket := newMinioClient(t)
+	ctx := context.Background()
+	at := func(prefix string) (string, *backup.S3Target) {
+		target, err := backup.NewS3Target(cli, bucket, prefix)
+		if err != nil {
+			t.Fatalf("NewS3Target: %v", err)
+		}
+		loc, err := target.Location(ctx)
+		if err != nil {
+			t.Fatalf("Location: %v", err)
+		}
+		return loc, target
+	}
+	prefix := "loc-" + uuid.NewString()[:8]
+	first, target := at(prefix)
+	again, _ := at(prefix)
+	other, _ := at(prefix + "-other")
+	if first != again || first == other {
+		t.Fatalf("locations: %s, again %s, other prefix %s", first, again, other)
+	}
+	if objs, err := target.List(ctx); err != nil || len(objs) != 0 {
+		t.Fatalf("the marker is listed as a backup: %v %v", objs, err)
+	}
+}

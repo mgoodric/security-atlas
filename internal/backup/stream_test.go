@@ -161,6 +161,7 @@ func TestLocalPutRemovesOnlyStalePartials(t *testing.T) {
 // fakeS3 records the upload calls. Unused S3API methods panic.
 type fakeS3 struct {
 	S3API
+	getErr      error
 	calls       []string
 	uploaded    bytes.Buffer
 	failPart    bool
@@ -325,5 +326,41 @@ func TestLocalPutLeavesNoSidecarWhenItsWriteFails(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(target.dir); len(left) != 0 {
 		t.Fatalf("failed Put left files behind: %v", left)
+	}
+}
+
+func (f *fakeS3) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+	f.calls = append(f.calls, "get "+*in.Key)
+	return nil, f.getErr
+}
+
+// A marker is written only when the target says there is none. Replacing it on
+// any other error would orphan every backup recorded under the old one.
+func TestS3LocationWritesTheMarkerOnlyWhenMissing(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		getErr error
+		want   string
+	}{
+		"missing": {&types.NoSuchKey{}, "get p/.atlas-backup-location,put p/.atlas-backup-location"},
+		// "404" in a request id must not read as not found.
+		"refused": {errors.New("access denied, request id 404"), "get p/.atlas-backup-location"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeS3{getErr: tc.getErr}
+			target, err := NewS3Target(fake, "b", "p")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = target.Location(context.Background())
+			if (err != nil) != (name == "refused") {
+				t.Fatalf("err = %v", err)
+			}
+			if got := strings.Join(fake.calls, ","); got != tc.want {
+				t.Fatalf("calls = %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
