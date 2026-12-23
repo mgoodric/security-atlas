@@ -150,8 +150,11 @@ type controlRow struct {
 	LifecycleState string `json:"lifecycle_state"`
 	BundleID       string `json:"bundle_id"`
 	// State is null for a control never evaluated.
-	State      *controlState `json:"state"`
-	Frameworks []string      `json:"frameworks"`
+	State *controlState `json:"state"`
+	// EvaluationFailure is present while the latest evaluation failed or
+	// timed out; State is then the last good one.
+	EvaluationFailure json.RawMessage `json:"evaluation_failure,omitempty"`
+	Frameworks        []string        `json:"frameworks"`
 	// OwnerUserID is null when nobody is assigned.
 	OwnerUserID *string `json:"owner_user_id"`
 	OwnerName   string  `json:"owner_name,omitempty"`
@@ -238,11 +241,16 @@ func (t *GetControlTool) Handle(ctx context.Context, args json.RawMessage) (any,
 	// The state read passes through as the platform sends it.
 	var state struct {
 		States      json.RawMessage `json:"states"`
+		Failure     json.RawMessage `json:"evaluation_failure"`
 		Explanation json.RawMessage `json:"explanation"`
 	}
 	path := "/v1/controls/" + url.PathEscape(control.ID) + "/state"
 	if err := t.client.Get(ctx, path, url.Values{"include": {"explanation"}}, &state); err != nil {
 		return nil, err
+	}
+	// The control row carries the failure; the state read is the newer one.
+	if state.Failure != nil {
+		control.EvaluationFailure = state.Failure
 	}
 	return map[string]any{
 		"control":     control,

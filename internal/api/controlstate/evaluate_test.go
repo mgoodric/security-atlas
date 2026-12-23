@@ -8,8 +8,10 @@ package controlstate
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -280,5 +282,17 @@ func TestEvaluate_PerPrincipalRateLimit(t *testing.T) {
 	now = now.Add(30 * time.Second)
 	if rec := doEvaluate(t, h, owner); rec.Code != http.StatusOK {
 		t.Fatalf("after 30s status = %d; want 200", rec.Code)
+	}
+}
+
+// #3263: a query's own time limit, well inside evaluateTimeout, is a timeout
+// too, not a generic 500.
+func TestEvaluate_QueryTimeoutIs504(t *testing.T) {
+	t.Parallel()
+	r := &stubRunner{evalErr: fmt.Errorf("control x rego query: %w", eval.ErrTimeout)}
+	cred := credstore.Credential{ID: "key_admin", UserID: "key_admin", TenantID: evalTenantID, IsAdmin: true}
+	rec := doEvaluate(t, newEvalTestHandler(r, ""), cred)
+	if rec.Code != http.StatusGatewayTimeout || !strings.Contains(rec.Body.String(), "evaluation timed out") {
+		t.Fatalf("status = %d body %s; want 504 evaluation timed out", rec.Code, rec.Body)
 	}
 }

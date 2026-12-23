@@ -140,6 +140,16 @@ export type ControlStateResponse = {
   control_id: string;
   states: ControlStateEntry[];
   count: number;
+  // #3263: present while the latest evaluation failed or timed out; the
+  // states are then the last good ones.
+  evaluation_failure?: EvaluationFailure;
+};
+
+export type EvaluationFailure = {
+  reason: string;
+  message: string;
+  failed_at: string;
+  failing_since: string;
 };
 
 // effectivenessWire mirrors `effectivenessWire` in the controlstate handler.

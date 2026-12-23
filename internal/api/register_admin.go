@@ -185,7 +185,8 @@ func (s *Server) registerAdmin(root *chi.Mux, featureFlagStore *featureflag.Stor
 	// cross-tenant writes (the target tenant != the actor's session tenant,
 	// so atlas_app RLS would block the INSERT — slice 478 D2, mirroring
 	// admintenants.Create). When authPool is nil (unit-server harness),
-	// cross-tenant ops return 503 and within-tenant ops keep working.
+	// cross-tenant ops, and removing the membership of a super_admin grant
+	// holder, return 503 and other within-tenant ops keep working.
 	// ListDispatch routes super-admins to the cross-tenant view and
 	// everyone else to the slice-062 within-tenant List (P0-478-3: a
 	// tenant-admin's view is never widened).

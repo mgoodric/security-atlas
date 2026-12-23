@@ -6,9 +6,10 @@
 // evaluator and persists the result to metric_observations.
 //
 // All evaluators share the same signature so the scheduler can call them
-// uniformly. RLS context is injected via the supplied ctx (the scheduler
-// applies tenancy.WithTenant before invoking); evaluators do NOT take
-// tenant ids in their parameters (P0-A6 in the slice doc).
+// uniformly. The tenant travels on ctx (tenancy.WithTenant); evaluators do
+// NOT take tenant ids in their parameters (P0-A6 in the slice doc). Each
+// read runs in its own transaction with the tenant GUC set from ctx, through
+// tenantDB or a store that does the same, so RLS scopes it.
 package eval
 
 import (
@@ -16,6 +17,8 @@ import (
 	"sort"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/mgoodric/security-atlas/internal/freshness"
 )
 
 // Result is one evaluator's per-tenant output. Dimensions carry any
@@ -70,8 +73,8 @@ type Registry struct {
 }
 
 // NewRegistry constructs a Registry with the supplied app-role pool.
-// Every starter evaluator gets the same pool — the scheduler applies
-// tenant context per-call before invoking Compute.
+// Every starter evaluator reads through the same pool, one tenant-scoped
+// transaction per read.
 func NewRegistry(pool *pgxpool.Pool) *Registry {
 	r := &Registry{
 		pool:       pool,
@@ -86,15 +89,17 @@ func NewRegistry(pool *pgxpool.Pool) *Registry {
 // interface, (b) a r.register(...) call here, AND (c) a corresponding
 // catalog YAML entry with compute_evaluator matching Name().
 func (r *Registry) registerStarters() {
-	r.register(&programEffectivenessEvaluator{pool: r.pool})
-	r.register(&evidenceFreshnessPctEvaluator{pool: r.pool})
-	r.register(&auditReadinessScoreEvaluator{pool: r.pool})
-	r.register(&openRiskFinancialExposureEvaluator{pool: r.pool})
-	r.register(&policyAttestationRateEvaluator{pool: r.pool})
-	r.register(&trainingCompletionRateEvaluator{pool: r.pool})
-	r.register(&vendorRiskConcentrationEvaluator{pool: r.pool})
-	r.register(&exceptionExpirationRunwayEvaluator{pool: r.pool})
-	r.register(&criticalFindingsSLAEvaluator{pool: r.pool})
+	db := tenantDB{pool: r.pool}
+	fresh := freshness.NewStore(r.pool)
+	r.register(&programEffectivenessEvaluator{db: db})
+	r.register(&evidenceFreshnessPctEvaluator{freshness: fresh})
+	r.register(&auditReadinessScoreEvaluator{db: db, freshness: fresh})
+	r.register(&openRiskFinancialExposureEvaluator{db: db})
+	r.register(&policyAttestationRateEvaluator{db: db})
+	r.register(&trainingCompletionRateEvaluator{db: db})
+	r.register(&vendorRiskConcentrationEvaluator{db: db})
+	r.register(&exceptionExpirationRunwayEvaluator{db: db})
+	r.register(&criticalFindingsSLAEvaluator{db: db})
 }
 
 func (r *Registry) register(e Evaluator) {

@@ -57,6 +57,7 @@ import {
   useState,
 } from "react";
 
+import { RowEvaluationFailureNote } from "@/components/control/evaluation-failure";
 import {
   EmptyState,
   FilterPills,
@@ -1221,22 +1222,28 @@ function ControlsPageInner() {
       // token on its soft tint — >=4.5:1 (WCAG AA). The raw enum value
       // remains the visible text, so screen readers and existing filters
       // read the same token.
-      cell: (row) =>
-        row.state ? (
-          <Badge
-            variant={resultBadgeVariant(row.state.result)}
-            data-testid="controls-row-state"
-            data-result={row.state.result}
-          >
-            <span
-              aria-hidden="true"
-              className="size-1.5 shrink-0 rounded-full bg-current"
-            />
-            {resultLabel(row.state.result)}
-          </Badge>
-        ) : (
-          <span className="text-muted-foreground">—</span>
-        ),
+      cell: (row) => (
+        <>
+          {row.state ? (
+            <Badge
+              variant={resultBadgeVariant(row.state.result)}
+              data-testid="controls-row-state"
+              data-result={row.state.result}
+            >
+              <span
+                aria-hidden="true"
+                className="size-1.5 shrink-0 rounded-full bg-current"
+              />
+              {resultLabel(row.state.result)}
+            </Badge>
+          ) : (
+            <span className="text-muted-foreground">—</span>
+          )}
+          {row.evaluationFailure ? (
+            <RowEvaluationFailureNote failure={row.evaluationFailure} />
+          ) : null}
+        </>
+      ),
     },
     {
       id: "freshness_status",

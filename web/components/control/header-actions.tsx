@@ -71,6 +71,7 @@ import {
 } from "@tanstack/react-query";
 import { useEffect, useId, useState, type ReactNode } from "react";
 
+import { ControlEvaluationFailureNote } from "@/components/control/evaluation-failure";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -257,6 +258,10 @@ export function ControlHeaderActions({
         queryKey: ["control", controlID],
         predicate: (q) => q.queryKey[2] !== "state",
       });
+    },
+    // #3263: a failed run is recorded on the control; read it back.
+    onError: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["control", controlID] });
     },
   });
 
@@ -521,6 +526,12 @@ export function ControlStateStrip({
           </StripCell>
           {children}
         </dl>
+        {state?.evaluation_failure ? (
+          <ControlEvaluationFailureNote
+            failure={state.evaluation_failure}
+            hasStates={state.states.length > 0}
+          />
+        ) : null}
         {attestation.timedOut && (
           <p
             role="alert"

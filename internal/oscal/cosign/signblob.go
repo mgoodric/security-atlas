@@ -78,9 +78,9 @@ func (c *Client) SignBlob(ctx context.Context, kmsRef string, blob []byte) ([]by
 //	    --insecure-ignore-tlog=true --signature-digest-algorithm <hash> -
 //
 // A detached signature does not record its hash. Older cosign releases let
-// the key service choose it (Vault: SHA-256; AWS and Azure: the key's own);
-// cosign v3.1.7 chooses it from the key (SHA-384 for P-384, SHA-512 for
-// P-521). So each is tried in turn, and the first that verifies wins. A
+// the key service choose it (Vault: SHA-256; AWS, Azure and GCP: the key's
+// own); cosign v3.1.7 chooses it from the key (SHA-384 for P-384, SHA-512
+// for P-521). So each is tried in turn, and the first that verifies wins. A
 // failure reports every different answer, so a key service that drops out on a
 // later try does not read as a signature that does not match (#3355).
 //

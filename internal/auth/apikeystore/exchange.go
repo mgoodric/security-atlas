@@ -28,6 +28,9 @@ var ErrTooManyKeys = errors.New("apikeystore: too many live keys")
 // revokes it and creates another.
 var ErrPersonalKeyNotRotatable = credstore.ErrPersonalKeyNotRotatable
 
+// ErrCalendarTokenNotRotatable is the refusal to rotate a calendar feed token.
+var ErrCalendarTokenNotRotatable = credstore.ErrCalendarTokenNotRotatable
+
 // checkOwnedLimit enforces IssueInput.MaxOwnedLive inside the issuing
 // transaction. The advisory lock serializes one user's concurrent issues.
 func checkOwnedLimit(ctx context.Context, tx pgx.Tx, tenantID string, in IssueInput, now time.Time) error {

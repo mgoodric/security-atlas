@@ -3,8 +3,6 @@ package eval
 import (
 	"context"
 	"fmt"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // vendorRiskConcentrationEvaluator scores the top-5 vendors' criticality
@@ -16,7 +14,7 @@ import (
 // formula; v1's vendor schema doesn't carry those columns yet so the
 // proxy uses the existing `criticality` enum. Documented in the slice's
 // decisions log (D7).
-type vendorRiskConcentrationEvaluator struct{ pool *pgxpool.Pool }
+type vendorRiskConcentrationEvaluator struct{ db tenantDB }
 
 func (e *vendorRiskConcentrationEvaluator) Name() string { return "vendor_risk_concentration" }
 
@@ -42,7 +40,7 @@ func (e *vendorRiskConcentrationEvaluator) Compute(ctx context.Context) (Result,
 	`
 	var concentration float64
 	var topN int
-	if err := e.pool.QueryRow(ctx, query).Scan(&concentration, &topN); err != nil {
+	if err := e.db.scanRow(ctx, []any{&concentration, &topN}, query); err != nil {
 		return Result{}, fmt.Errorf("vendor_risk_concentration: query: %w", err)
 	}
 	return vendorRiskConcentrationResult(concentration, topN), nil

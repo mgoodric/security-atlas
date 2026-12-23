@@ -143,7 +143,7 @@ func (h *EvaluateHandler) Evaluate(w http.ResponseWriter, r *http.Request) {
 		return h.runner.ControlState(ctx, controlID, "", eval.FarFuture)
 	})
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, eval.ErrTimeout) {
 			httpresp.WriteError(w, http.StatusGatewayTimeout, "evaluation timed out")
 			return
 		}

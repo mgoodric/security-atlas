@@ -51,6 +51,7 @@ func freshTenant(t *testing.T, admin *pgxpool.Pool) string {
 	t.Helper()
 	return dbtest.SeedTenant(t, admin,
 		"control_evaluations",
+		"control_evaluation_failures",
 		"evidence_records",
 		"scope_cells",
 		"scope_dimensions",

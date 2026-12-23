@@ -64,7 +64,7 @@ func NewListNeedsAttention(c *mcp.Client) *ListNeedsAttentionTool {
 func (t *ListNeedsAttentionTool) Definition() mcp.ToolDefinition {
 	return mcp.ToolDefinition{
 		Name:        "list_needs_attention",
-		Description: "The ranked needs-attention list the dashboard shows: failing and long-inconclusive controls, approvals, policy source problems, overdue and due-soon work and ownership gaps. The \"me\" view holds only your own items; for every failing control use list_controls with state=fail. capped is true when items were left out.",
+		Description: "The ranked needs-attention list the dashboard shows: failing controls, controls whose latest evaluation failed or timed out, long-inconclusive controls, owned controls that never had evidence, approvals, policy source problems, overdue and due-soon work and ownership gaps. The \"me\" view holds only your own items; for every failing control use list_controls with state=fail. capped is true when items were left out.",
 		InputSchema: json.RawMessage(listNeedsAttentionInputSchema),
 	}
 }
