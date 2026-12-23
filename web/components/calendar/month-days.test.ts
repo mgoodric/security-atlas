@@ -8,7 +8,8 @@ import { monthGridDays } from "./month-days";
 
 const zone = process.env.TZ;
 afterEach(() => {
-  process.env.TZ = zone;
+  if (zone === undefined) delete process.env.TZ;
+  else process.env.TZ = zone;
 });
 
 // Every calendar day from `first` to `last`, stepped in UTC.

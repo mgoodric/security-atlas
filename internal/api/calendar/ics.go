@@ -39,7 +39,8 @@ const icsProductID = "-//security-atlas//compliance-calendar//EN"
 // Every other type, an unknown one included, is a calendar day: its UTC
 // date is the day, and the feed sends it as an all-day DATE so that a
 // subscriber west of UTC does not see it a day early (#3326). The web app
-// makes the same split in web/components/calendar/event-day.ts.
+// makes the same split in web/components/calendar/event-day.ts, and
+// event_day_sync_test.go fails if the two drift.
 var icsInstantTypes = map[string]bool{
 	// last evaluation + cadence, or now() for a never-evaluated control.
 	"control": true,
