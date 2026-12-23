@@ -20,6 +20,7 @@ type keylessFakeRunner struct {
 	wantErr      error
 	sigContents  string
 	certContents string
+	bundle       string
 
 	gotArgs  []string
 	gotStdin []byte
@@ -41,6 +42,8 @@ func (f *keylessFakeRunner) run(_ context.Context, _ string, env []string, stdin
 		switch args[i] {
 		case "--output-signature":
 			_ = os.WriteFile(args[i+1], []byte(f.sigContents), 0o600)
+		case "--bundle":
+			_ = os.WriteFile(args[i+1], []byte(f.bundle), 0o600)
 		case "--output-certificate":
 			_ = os.WriteFile(args[i+1], []byte(f.certContents), 0o600)
 		}
@@ -82,7 +85,7 @@ func TestSignBlobKeyless_HappyPath(t *testing.T) {
 	// The blob is on stdin; the token must NOT appear on the argv (it is
 	// passed by file).
 	joined := strings.Join(fr.gotArgs, " ")
-	for _, want := range []string{"sign-blob", "--fulcio-url", testFulcio, "--rekor-url", testRekor, "--identity-token", "--tlog-upload=true"} {
+	for _, want := range []string{"sign-blob", "--fulcio-url", testFulcio, "--rekor-url", testRekor, "--identity-token", "--tlog-upload=true", "--new-bundle-format=false"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("argv %q missing %q", joined, want)
 		}
@@ -92,6 +95,31 @@ func TestSignBlobKeyless_HappyPath(t *testing.T) {
 	}
 	if string(fr.gotStdin) != "digest-bytes" {
 		t.Errorf("blob must be on stdin, got %q", fr.gotStdin)
+	}
+}
+
+// #3355: cosign v3.1.7 prints no index, so it comes from the bundle file.
+func TestSignBlobKeyless_RekorIndexFromBundle(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		bundle string
+		want   int64
+	}{
+		"index":          {`{"base64Signature":"s","rekorBundle":{"SignedEntryTimestamp":"","Payload":{"body":"","logIndex":77}}}`, 77},
+		"index zero":     {`{"rekorBundle":{"Payload":{"logIndex":0}}}`, 0},
+		"no rekor entry": {`{"base64Signature":"s"}`, -1},
+		"not JSON":       {`nope`, -1},
+	} {
+		fr := &keylessFakeRunner{sigContents: "SIG", certContents: "CERT", bundle: tc.bundle}
+		out, err := New(withRunner(fr)).SignBlobKeyless(context.Background(), KeylessSignParams{
+			Blob: []byte("d"), IdentityToken: "t", FulcioURL: testFulcio, RekorURL: testRekor,
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if out.RekorLogIndex != tc.want {
+			t.Errorf("%s: rekor log index = %d, want %d", name, out.RekorLogIndex, tc.want)
+		}
 	}
 }
 

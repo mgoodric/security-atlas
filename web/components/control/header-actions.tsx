@@ -63,7 +63,12 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  skipToken,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -89,6 +94,11 @@ import {
   inconclusiveSince,
   rollupResult,
 } from "@/lib/attest-evaluation";
+import {
+  CARRY_FORWARD_DOCS_URL,
+  leftBehindSummary,
+  type LinksLeftBehind,
+} from "@/lib/carry-forward";
 import { enumLabel } from "@/lib/labels/enum-labels";
 import { relativeTimeOrNever } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
@@ -211,6 +221,8 @@ function useNow(intervalMs = 60_000): number | null {
   return now;
 }
 
+type UploadLeftBehind = { oldControlID: string; links: LinksLeftBehind };
+
 export interface ControlHeaderActionsProps {
   controlID: string;
   // The control's implementation_type; manual controls get Attest (#2111).
@@ -248,6 +260,15 @@ export function ControlHeaderActions({
     },
   });
 
+  // #3254: the upload's counts, handed to the new version's page through
+  // the query cache so they survive the redirect below.
+  const { data: leftBehind } = useQuery<UploadLeftBehind>({
+    queryKey: ["upload-links-left", controlID],
+    queryFn: skipToken,
+    gcTime: Infinity,
+  });
+  const leftSummary = leftBehind ? leftBehindSummary(leftBehind.links) : "";
+
   const upload = useMutation({
     mutationFn: (f: File) => uploadControlBundle(f),
     onSuccess: async (res) => {
@@ -255,6 +276,12 @@ export function ControlHeaderActions({
       setUploadOpen(false);
       if (res.control_id && res.control_id !== controlID) {
         // The upload superseded this control: its new version has a new id.
+        if (res.superseded_id && res.links_left_behind) {
+          queryClient.setQueryData<UploadLeftBehind>(
+            ["upload-links-left", res.control_id],
+            { oldControlID: res.superseded_id, links: res.links_left_behind },
+          );
+        }
         router.push(`/controls/${encodeURIComponent(res.control_id)}`);
         return;
       }
@@ -352,6 +379,32 @@ export function ControlHeaderActions({
             {upload.isPending ? "Uploading…" : "Upload"}
           </Button>
         </form>
+      )}
+
+      {leftBehind && leftSummary && (
+        <div
+          role="status"
+          className="max-w-md space-y-1 rounded-md border border-amber-500/50 p-3 text-xs"
+          data-testid="control-upload-left-behind"
+        >
+          <p>
+            Still attached to the previous version: {leftSummary}. A tenant
+            admin can carry them forward with{" "}
+            <code className="break-all">
+              security-atlas-cli controls carry-forward{" "}
+              {leftBehind.oldControlID}
+            </code>
+          </p>
+          <a
+            href={CARRY_FORWARD_DOCS_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="text-primary hover:underline"
+            data-testid="control-upload-carry-forward-link"
+          >
+            How to carry links forward
+          </a>
+        </div>
       )}
 
       {evaluate.isError && (

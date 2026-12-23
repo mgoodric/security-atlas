@@ -86,6 +86,51 @@ func TestCrosswalkTierStore_CannotReachPrivateEdge(t *testing.T) {
 	}
 }
 
+// #3220: a transition row follows its edge, so a private edge's history is its
+// organisation's alone.
+func TestEdgeTierTransitionsRLS_FollowTheEdge(t *testing.T) {
+	f := seedRequirementFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, edge := range []string{f.privateEdge, f.bundledEdge} {
+		if _, err := adminPool.Exec(ctx, `
+			INSERT INTO fw_to_scf_edge_tier_transitions (edge_id, reviewer_id, from_tier, to_tier, note)
+			VALUES ($1, gen_random_uuid(), 'draft', 'under_review', 'why')`, edge); err != nil {
+			t.Fatalf("seed transition: %v", err)
+		}
+	}
+	const (
+		visible = `SELECT edge_id::text FROM fw_to_scf_edge_tier_transitions
+		           WHERE edge_id = ANY($1::uuid[])`
+		insert = `INSERT INTO fw_to_scf_edge_tier_transitions (edge_id, reviewer_id, from_tier, to_tier, note)
+		          VALUES ($1, gen_random_uuid(), 'draft', 'under_review', 'x')`
+	)
+	all := slices.Sorted(slices.Values([]string{f.privateEdge, f.bundledEdge}))
+	for _, tc := range []struct {
+		name, tenant string
+		want         []string
+	}{
+		{"owner", f.tenantA, all},
+		{"other tenant", f.tenantB, []string{f.bundledEdge}},
+		{"no tenant", "", []string{f.bundledEdge}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			appTx(t, tc.tenant, func(ctx context.Context, tx pgx.Tx) {
+				if got := visibleIDs(ctx, t, tx, visible, f.privateEdge, f.bundledEdge); !slices.Equal(got, tc.want) {
+					t.Errorf("got %v, want %v", got, tc.want)
+				}
+				if tc.tenant != f.tenantA {
+					refused(ctx, t, tx, "42501", insert, f.privateEdge)
+				}
+				// The tier route sets no tenant and writes bundled rows.
+				if _, err := tx.Exec(ctx, insert, f.bundledEdge); err != nil {
+					t.Errorf("bundled transition: %v", err)
+				}
+			})
+		})
+	}
+}
+
 func TestFrameworksRLS_AppRoleCannotInsertCatalogRows(t *testing.T) {
 	f := seedRequirementFixture(t)
 	const (

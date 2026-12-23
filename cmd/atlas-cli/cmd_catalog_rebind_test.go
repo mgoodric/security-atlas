@@ -46,6 +46,17 @@ func TestPrintEdgeRemapCounts(t *testing.T) {
 	}
 }
 
+// #3264: the SCF import says how many private edges it left on older releases.
+func TestPrintEdgeCarryReport(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	printEdgeCarryReport(&buf, scfimport.EdgeRemapReport{Carried: 3, Closed: 1, PrivateLeftOut: 2})
+	want := "crosswalk_edges carried_forward=3 closed=1 private_left_out=2\n"
+	if got := buf.String(); got != want {
+		t.Fatalf("output = %q; want %q", got, want)
+	}
+}
+
 // #1804: the SCF import reports the overlay-edge remap queue by class.
 func TestPrintOverlayRemapCounts(t *testing.T) {
 	t.Parallel()

@@ -383,6 +383,38 @@ the [BCP/DR plan §10](https://github.com/mgoodric/security-atlas/blob/main/docs
 
 ---
 
+## Export signing with cosign v3.1
+
+This applies if you sign OSCAL exports with `cosign-kms` or `cosign-keyless`.
+security-atlas is now tested with cosign v3.1.7, and still works with v3.0.6.
+`cosign-keyless` was not tried against a live Sigstore. With a private one,
+check that your trusted root holds the Rekor public key: when cosign can load a
+trusted root, v3.1.7 checks the finished bundle against it after the Rekor
+upload, so signing fails without that key.
+
+1. **Upgrade security-atlas first, then cosign.** An older security-atlas
+   cannot sign with cosign v3.1.7 (`must specify --bundle`).
+2. **Check your key before you upgrade cosign.** From cosign's source code (not
+   tried live), v3.1.7 cannot sign with an Azure RSA-3072 or RSA-4096 key or a
+   GCP RSA-4096 SHA-512 key. Switch signing to an EC P-256 or RSA-2048 key
+   first, and keep the old key so that earlier bundles can still be checked.
+   On Azure, switch to EC P-256: what cosign v3.0.6 signs with any Azure RSA
+   key does not verify with v3.1.7.
+3. **Run `atlas oscal config-check --probe`** after the upgrade.
+4. **Give auditors the new
+   [`verify-export.sh`](audit/verify-export.md).** With cosign v3.1.7, a P-384 or
+   P-521 key signs with SHA-384 or SHA-512, and the old script can refuse those
+   good bundles. An older `atlas oscal verify` can too. The new ones verify
+   bundles from before and after the upgrade.
+5. **Azure RSA keys only:** bundles signed with cosign v3.1.3 or older do not
+   verify with v3.1.7. Either export those periods again with cosign v3.1.7 and
+   an RSA-2048 or EC P-256 key, or check them with cosign v3.0.6 and the Azure
+   key reference. That second way needs the Key Vault key permissions `get` and
+   `verify`, and can still refuse a few good bundles. See
+   [Verify a signed OSCAL export](audit/verify-export.md).
+
+---
+
 ## Major Postgres version upgrades
 
 A **minor** Postgres patch (e.g. `16.4` → `16.5`) is an image bump

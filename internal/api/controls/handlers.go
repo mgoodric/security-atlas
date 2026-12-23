@@ -77,7 +77,10 @@ type uploadResp struct {
 	BundleID     string `json:"bundle_id"`
 	Version      int32  `json:"version"`
 	SupersededID string `json:"superseded_id,omitempty"`
-	IsNewBundle  bool   `json:"is_new_bundle"`
+	// LinksLeftBehind is set with SupersededID (#3254): what is still on the
+	// old control, and where to carry it forward.
+	LinksLeftBehind *linksLeftBehindResp `json:"links_left_behind,omitempty"`
+	IsNewBundle     bool                 `json:"is_new_bundle"`
 	// GateWarning carries a non-fatal note from the slice-574 upload test-gate
 	// — e.g. "the bundle declares no tests". Empty (dropped) when the gate had
 	// nothing to say.
@@ -99,6 +102,15 @@ type uploadResp struct {
 	// of a control.yaml with no scf_release (#1770), or a bundle test record
 	// without evidence_kind in a two-kind bundle (#2882).
 	Warnings []string `json:"warnings,omitempty"`
+}
+
+// linksLeftBehindResp counts the links a superseding upload left on the old
+// control. CarryForwardPath is the POST that moves them (tenant admin).
+type linksLeftBehindResp struct {
+	Owners           int64  `json:"owners"`
+	Risks            int64  `json:"risks"`
+	Exceptions       int64  `json:"exceptions"`
+	CarryForwardPath string `json:"carry_forward_path"`
 }
 
 // gateRejectionResp is the 400 body returned when the slice-574 upload test-
@@ -294,6 +306,12 @@ func (h *Handler) UploadBundle(w http.ResponseWriter, r *http.Request) {
 	// cases leave the field empty so `omitempty` drops it.
 	if result.SupersededID != (uuid.UUID{}) {
 		resp.SupersededID = result.SupersededID.String()
+		resp.LinksLeftBehind = &linksLeftBehindResp{
+			Owners:           result.LeftOnSuperseded.Owners,
+			Risks:            result.LeftOnSuperseded.Risks,
+			Exceptions:       result.LeftOnSuperseded.Exceptions,
+			CarryForwardPath: "/v1/controls/" + resp.SupersededID + "/carry-forward",
+		}
 	}
 	httpresp.WriteJSON(w, status, resp)
 }
