@@ -8,6 +8,7 @@
 // fails (#3212).
 
 import { APIError } from "@/lib/api/base";
+import { SIGNED_OUT_MESSAGE } from "@/lib/api/download";
 import { isFeatureDisabledError } from "@/lib/feature-nav";
 
 /**
@@ -78,8 +79,10 @@ function frozenDateSegment(frozenAt: string | null | undefined): string {
 
 /** The platform's stable `code` on the 404 for a period that is not
  *  there (or is another tenant's); `CodePeriodNotFound` in
- *  internal/api/oscalexport. Any other 404 from the export route means
- *  the route itself is not mounted: the OSCAL bridge isn't running. */
+ *  internal/api/oscalexport. A switched-off export is a second exception:
+ *  its 404 carries the module gate's "feature disabled" error. Any other
+ *  404 from the export route means the route itself is not mounted: the
+ *  OSCAL bridge isn't running. */
 export const PERIOD_NOT_FOUND_CODE = "audit_period_not_found";
 
 export const OSCAL_UNAVAILABLE_MESSAGE =
@@ -88,8 +91,7 @@ export const OSCAL_UNAVAILABLE_MESSAGE =
 export const OSCAL_SWITCHED_OFF_MESSAGE =
   "OSCAL export is switched off. Ask an administrator to turn it on.";
 
-export const OSCAL_SIGNED_OUT_MESSAGE =
-  "Your session has expired. Sign in again.";
+export const OSCAL_SIGNED_OUT_MESSAGE = SIGNED_OUT_MESSAGE;
 
 const RETRY_MESSAGE =
   "Could not export the OSCAL bundle. Try again; if it keeps failing, ask your administrator to check the platform logs.";
