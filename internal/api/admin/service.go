@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	adminv1 "github.com/mgoodric/security-atlas/gen/proto/admin/v1"
+	"github.com/mgoodric/security-atlas/internal/api/admincreds"
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/scope"
@@ -80,7 +81,14 @@ func (s *Service) Issue(ctx context.Context, req *adminv1.IssueRequest) (*adminv
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	cred, bearer, err := s.store.IssueMintedAudited(ctx, caller, tenant, predicate, req.GetKinds(), ttl)
+	// The same mint guard as POST /v1/admin/credentials (#3162). RequireAdmin
+	// admits only IsAdmin callers, for whom the guard always passes today; it
+	// is kept so that a gate widened to tenant admins stays guarded. is_admin
+	// and is_approver are not in this request, so they are false.
+	if msg := admincreds.MintWithinCaller(caller, false, false, req.GetOwnerRoles()); msg != "" {
+		return nil, status.Error(codes.PermissionDenied, msg)
+	}
+	cred, bearer, err := s.store.IssueMintedAudited(ctx, caller, tenant, predicate, req.GetKinds(), ttl, req.GetOwnerRoles())
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "issue: %v", err)
 	}

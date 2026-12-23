@@ -109,6 +109,9 @@ func printConvergeResults(stdout, stderr io.Writer, results []soc2import.Converg
 		if w := rep.LegacyPointsOfFocusWarning(); w != "" {
 			_, _ = fmt.Fprintf(stderr, "warning: converge framework=%s: %s\n", r.FrameworkSlug, w)
 		}
+		if w := rep.StaleISOSectionsWarning(); w != "" {
+			_, _ = fmt.Fprintf(stderr, "warning: converge framework=%s: %s\n", r.FrameworkSlug, w)
+		}
 	}
 	return errors.Join(errs...)
 }

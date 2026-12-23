@@ -48,14 +48,14 @@ func (s *Store) auditor() (AuditedPersister, error) {
 // taken from by and the api_key_issue audit row written in the same
 // transaction as the key (#2652). The gRPC AdminCredentialsService.Issue
 // path.
-func (s *Store) IssueMintedAudited(ctx context.Context, by Credential, tenantID, scope string, kinds []string, ttl time.Duration) (Credential, string, error) {
+func (s *Store) IssueMintedAudited(ctx context.Context, by Credential, tenantID, scope string, kinds []string, ttl time.Duration, ownerRoles []string) (Credential, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a, err := s.auditor()
 	if err != nil {
 		return Credential{}, "", err
 	}
-	cred, token, r, err := s.buildLocked(tenantID, scope, kinds, ttl, "", false, false, nil)
+	cred, token, r, err := s.buildLocked(tenantID, scope, kinds, ttl, "", false, false, ownerRoles)
 	if err != nil {
 		return Credential{}, "", err
 	}

@@ -28,6 +28,15 @@ RETURNING *;
 SELECT * FROM walkthroughs
 WHERE tenant_id = $1 AND id = $2;
 
+-- name: GetWalkthroughByIDForUpdate :one
+-- Row-locking read for the mutation paths (AddAttachment, Finalize,
+-- CheckAttachable). Serialises concurrent mutations of one walkthrough so
+-- the stored-hash verification never races a commit that re-stamps the hash
+-- between the row read and the attachment read (#3184).
+SELECT * FROM walkthroughs
+WHERE tenant_id = $1 AND id = $2
+FOR UPDATE;
+
 -- name: ListWalkthroughsByTenant :many
 SELECT * FROM walkthroughs
 WHERE tenant_id = $1

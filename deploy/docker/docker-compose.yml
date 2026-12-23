@@ -296,6 +296,9 @@ services:
       # "Bring your own SCF release".
       SCF_CATALOG: ${SCF_CATALOG:-/repo/migrations/fixtures/scf-sample.json}
       CONTROLS_DIR: ${CONTROLS_DIR:-/repo/controls/soc2}
+      # security-atlas#3125: the SOC 2 crosswalk to import. Empty = the
+      # bundled file; a path = your own file instead; `none` = no import.
+      SOC2_CROSSWALK: ${SOC2_CROSSWALK:-}
       # security-atlas#1888: bootstrap.sh prints the opt-in crosswalk
       # import commands with these, so they run from the repo root.
       ATLAS_COMPOSE_ARGS: -f deploy/docker/docker-compose.yml

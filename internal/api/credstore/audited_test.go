@@ -57,7 +57,7 @@ func TestAudited_PassesCallerToPersister(t *testing.T) {
 	attach(t, s, p)
 	ctx := context.Background()
 
-	cred, _, err := s.IssueMintedAudited(ctx, auditCaller, auditTenant, "", nil, 0)
+	cred, _, err := s.IssueMintedAudited(ctx, auditCaller, auditTenant, "", nil, 0, nil)
 	if err != nil {
 		t.Fatalf("issue: %v", err)
 	}
@@ -97,13 +97,13 @@ func TestAudited_FailedAuditChangesNothing(t *testing.T) {
 	p := &auditingFake{fakePersister: newFakePersister()}
 	attach(t, s, p)
 	ctx := context.Background()
-	seed, seedTok, err := s.IssueMintedAudited(ctx, auditCaller, auditTenant, "", nil, 0)
+	seed, seedTok, err := s.IssueMintedAudited(ctx, auditCaller, auditTenant, "", nil, 0, nil)
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 	p.auditErr = errors.New("audit insert failed")
 
-	if _, _, err := s.IssueMintedAudited(ctx, auditCaller, auditTenant, "", nil, 0); err == nil {
+	if _, _, err := s.IssueMintedAudited(ctx, auditCaller, auditTenant, "", nil, 0, nil); err == nil {
 		t.Error("issue succeeded with a failing audit write")
 	}
 	if _, _, _, err := s.RotateAudited(ctx, auditCaller, seed.ID); err == nil {
@@ -131,7 +131,7 @@ func TestAudited_NonAuditingPersisterFailsClosed(t *testing.T) {
 	s := New(time.Minute)
 	attach(t, s, newFakePersister())
 	ctx := context.Background()
-	if _, _, err := s.IssueMintedAudited(ctx, auditCaller, auditTenant, "", nil, 0); !errors.Is(err, ErrAuditUnavailable) {
+	if _, _, err := s.IssueMintedAudited(ctx, auditCaller, auditTenant, "", nil, 0, nil); !errors.Is(err, ErrAuditUnavailable) {
 		t.Errorf("issue err = %v, want ErrAuditUnavailable", err)
 	}
 	cred, _, err := s.Issue(auditTenant, "", nil, 0)
@@ -152,7 +152,7 @@ func TestAudited_NoPersisterIsMemoryOnly(t *testing.T) {
 	t.Parallel()
 	s := New(time.Minute)
 	ctx := context.Background()
-	cred, _, err := s.IssueMintedAudited(ctx, auditCaller, auditTenant, "", nil, 0)
+	cred, _, err := s.IssueMintedAudited(ctx, auditCaller, auditTenant, "", nil, 0, nil)
 	if err != nil {
 		t.Fatalf("issue: %v", err)
 	}

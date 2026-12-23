@@ -202,6 +202,9 @@ sql:
       - "migrations/sql/20261308000000_control_evaluation_evaluated_as_of.sql"
       # #3066: the control set each freeze hashed.
       - "migrations/sql/20261311000000_audit_period_frozen_controls.sql"
+      # #3161: read by the unified audit log (#3179).
+      - "migrations/sql/20261319000000_control_carry_forward_audit_log.sql"
+      - "migrations/sql/20261321000000_exception_audit_control_carried_forward.sql"
     queries: "internal/db/queries"
     gen:
       go:

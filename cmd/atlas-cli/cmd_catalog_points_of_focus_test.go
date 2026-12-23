@@ -27,6 +27,22 @@ func TestDifferedPhrase(t *testing.T) {
 	}
 }
 
+// #3154: --strict also fails an import whose target version keeps A.1-A.4
+// requirement rows from 27002 sections 1-4.
+func TestStrictStaleISOSectionsErr(t *testing.T) {
+	t.Parallel()
+	if err := strictStaleISOSectionsErr(false, []string{"A.3.0"}); err != nil {
+		t.Fatalf("lenient: err = %v", err)
+	}
+	if err := strictStaleISOSectionsErr(true, nil); err != nil {
+		t.Fatalf("strict, none: err = %v", err)
+	}
+	err := strictStaleISOSectionsErr(true, []string{"A.3.0", "A.3.1"})
+	if err == nil || !strings.Contains(err.Error(), "A.3.0, A.3.1") || !strings.Contains(err.Error(), "--framework-version") {
+		t.Fatalf("strict with stale rows: err = %v", err)
+	}
+}
+
 // #2026: --strict also fails an import whose target version keeps
 // point-of-focus requirement rows from before the roll-up.
 func TestStrictLegacyPointsOfFocusErr(t *testing.T) {

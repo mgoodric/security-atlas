@@ -585,7 +585,7 @@ func TestSeed_ReleaseRequiredAndLoaded(t *testing.T) {
 		wantInMsg     []string
 	}{
 		{"declares none", "", seed.ErrSCFReleaseRequired, []string{"scf_release:", "frontmatter"}},
-		{"declares an unloaded release", "test-1774-not-loaded", scfrelease.ErrUnknownRelease, []string{"test-1774-not-loaded", "catalog import-scf"}},
+		{"declares an unloaded release", "test-1774-not-loaded", scfrelease.ErrUnknownRelease, []string{"test-1774-not-loaded", "catalog import-scf", "--keep-current"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := seed.Seed(context.Background(), app, tenant,

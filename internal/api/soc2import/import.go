@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/mgoodric/security-atlas/internal/catalog"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/scfrelease"
 )
@@ -54,6 +54,14 @@ type Report struct {
 	// roll-up moved them to the criterion, so the retire pass (#1971) dropped
 	// them. The rows they leave behind count as uncovered.
 	LegacyPointsOfFocusEdgesRetired int
+
+	// StaleISOSections lists the requirement rows of the target version whose
+	// code is `A.1.x`-`A.4.x` and that the crosswalk does not list, sorted.
+	// An import before #3133 read 27002 sections 1-4 under the `A.` prefix;
+	// the rows stay in a frozen version, unmapped, and count toward
+	// requirement_count and coverage. Only an import into a new framework
+	// version drops them (#3154).
+	StaleISOSections []string
 
 	EdgesCreated   int
 	EdgesUpdated   int
@@ -432,6 +440,12 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 		return Report{}, err
 	}
 
+	// 0a. #3147: refuse a malformed release date before anything is written.
+	effectiveFrom, err := catalog.ParseReleaseDate(cw.ReleaseDate)
+	if err != nil {
+		return Report{}, fmt.Errorf("crosswalk: %w", err)
+	}
+
 	// 0b. #3132: a slug no framework carries yet, whose issuer and version a
 	//     differently-slugged framework already carries, is probably the same
 	//     standard under a second slug (soc2 vs general-aicpa-tsc-2017). Warn,
@@ -480,7 +494,7 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 		ID:            versionID,
 		FrameworkID:   framework.ID,
 		Version:       cw.FrameworkVersion,
-		EffectiveFrom: parseDate(cw.ReleaseDate),
+		EffectiveFrom: effectiveFrom,
 		EffectiveTo:   pgtype.Date{},
 		Status:        dbx.FrameworkVersionStatusCurrent,
 	})
@@ -488,11 +502,16 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 		return Report{}, fmt.Errorf("crosswalk: upsert framework_version: %w", err)
 	}
 
-	if err := q.SetLatestVersion(ctx, dbx.SetLatestVersionParams{
-		ID:              framework.ID,
-		LatestVersionID: pgtype.UUID{Bytes: version.ID.Bytes, Valid: true},
-	}); err != nil {
-		return Report{}, fmt.Errorf("crosswalk: set latest version: %w", err)
+	// The upsert keeps a stored status (#3147), so re-importing a legacy
+	// version leaves it legacy; only a current version is the framework's
+	// latest.
+	if version.Status == dbx.FrameworkVersionStatusCurrent {
+		if err := q.SetLatestVersion(ctx, dbx.SetLatestVersionParams{
+			ID:              framework.ID,
+			LatestVersionID: pgtype.UUID{Bytes: version.ID.Bytes, Valid: true},
+		}); err != nil {
+			return Report{}, fmt.Errorf("crosswalk: set latest version: %w", err)
+		}
 	}
 
 	report := Report{
@@ -506,8 +525,8 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 	}
 	if len(siblings) > 0 {
 		report.Warnings = append(report.Warnings, fmt.Sprintf(
-			"framework slug %q is new, but %s already carries issuer %q at version %q. This import has committed %q as a new framework. If it is the same standard, re-import with --framework-slug %s (or --titles <bundled yaml>), then remove the %q framework (no command removes a stray framework yet: see issue #3147)",
-			cw.FrameworkSlug, strings.Join(siblings, ", "), cw.FrameworkIssuer, cw.FrameworkVersion, cw.FrameworkSlug, siblings[0], cw.FrameworkSlug))
+			"framework slug %q is new, but %s already carries issuer %q at version %q. This import has committed %q as a new framework. If it is the same standard, re-import with --framework-slug %s (or --titles <bundled yaml>), then remove the %q framework (`atlas-cli catalog delete-framework %s`)",
+			cw.FrameworkSlug, strings.Join(siblings, ", "), cw.FrameworkIssuer, cw.FrameworkVersion, cw.FrameworkSlug, siblings[0], cw.FrameworkSlug, cw.FrameworkSlug))
 	}
 
 	// 3. Upsert requirement rows. Track ids for the mapping pass. The
@@ -567,6 +586,15 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 			}
 			report.RequirementsUpdated++
 		case errors.Is(lookupErr, pgx.ErrNoRows):
+			// #3147: the immutability trigger blocks UPDATE only, so an
+			// INSERT would slip a new requirement into a frozen version.
+			// A requirement that is only its own code (--allow-code-titles)
+			// cannot be retitled later, so it may not join a version that
+			// already exists; a titled one may, since a version can gain a
+			// requirement a later bundled YAML ships.
+			if !isNew && r.Title == r.Code {
+				return Report{}, fmt.Errorf("crosswalk: requirement %s of %s %s has no title but its code, and that version already exists; a framework version cannot be retitled once imported. Pass --titles <yaml> with its title, or import into a new --framework-version", r.Code, cw.FrameworkSlug, cw.FrameworkVersion)
+			}
 			row, err := q.UpsertFrameworkRequirement(ctx, dbx.UpsertFrameworkRequirementParams{
 				ID:                 reqID,
 				FrameworkVersionID: version.ID,
@@ -589,11 +617,18 @@ func importIntoTx(ctx context.Context, tx pgx.Tx, cw *Crosswalk) (Report, error)
 	//     (#1731). The importer never deletes a requirement, so they stay in
 	//     the denominator; report them so the operator imports into a new
 	//     framework version instead (#2026).
-	legacyPOF, err := legacyPointsOfFocus(ctx, q, version.ID, cw)
+	legacyPOF, err := storedUnlisted(ctx, q, version.ID, cw, isPointOfFocusCode)
 	if err != nil {
 		return Report{}, err
 	}
 	report.LegacyPointsOfFocus = legacyPOF
+	if cw.FrameworkSlug == iso27001Slug {
+		stale, err := storedUnlisted(ctx, q, version.ID, cw, isStaleISOSectionCode)
+		if err != nil {
+			return Report{}, err
+		}
+		report.StaleISOSections = stale
+	}
 
 	// 4. Keep framework_versions.requirement_count in sync.
 	count, err := q.CountFrameworkRequirementsForVersion(ctx, version.ID)
@@ -901,9 +936,14 @@ func differedFields(existing dbx.FrameworkRequirement, r Requirement) []string {
 	return fields
 }
 
-// legacyPointsOfFocus lists the version's stored requirement codes that are
-// point-of-focus codes the crosswalk does not list, sorted.
-func legacyPointsOfFocus(ctx context.Context, q *dbx.Queries, versionID pgtype.UUID, cw *Crosswalk) ([]string, error) {
+// iso27001Slug is the framework whose A.1-A.4 rows are stale (#3154).
+const iso27001Slug = "iso27001"
+
+// storedUnlisted lists the version's stored requirement codes that the
+// crosswalk does not list and that match, sorted. Both the legacy
+// point-of-focus warning (#2026) and the stale ISO section warning (#3154)
+// call it: one helper, two predicates (each call lists the version once).
+func storedUnlisted(ctx context.Context, q *dbx.Queries, versionID pgtype.UUID, cw *Crosswalk, match func(code string) bool) ([]string, error) {
 	stored, err := q.ListFrameworkRequirementsForVersion(ctx, versionID)
 	if err != nil {
 		return nil, fmt.Errorf("crosswalk: list requirements: %w", err)
@@ -917,12 +957,48 @@ func legacyPointsOfFocus(ctx context.Context, q *dbx.Queries, versionID pgtype.U
 		if _, ok := listed[s.Code]; ok {
 			continue
 		}
-		if _, _, ok := parsePointOfFocus(s.Code); ok {
+		if match(s.Code) {
 			codes = append(codes, s.Code)
 		}
 	}
 	slices.Sort(codes)
 	return codes, nil
+}
+
+// isPointOfFocusCode reports a SOC 2 point-of-focus code (`CC1.1-POF1`).
+func isPointOfFocusCode(code string) bool {
+	_, _, ok := parsePointOfFocus(code)
+	return ok
+}
+
+// isStaleISOSectionCode reports an `A.<1-4>.<n>` code. ISO 27001's Annex A has
+// no such controls: they came from 27002 sections 1-4 imported before #3133.
+// Callers apply it to the iso27001 framework only; other standards' Annex A
+// (42001, 27018) use these codes legitimately.
+func isStaleISOSectionCode(code string) bool {
+	rest, ok := strings.CutPrefix(code, "A.")
+	if !ok {
+		return false
+	}
+	section, _, ok := strings.Cut(rest, ".")
+	if !ok {
+		return false
+	}
+	switch section {
+	case "1", "2", "3", "4":
+		return true
+	}
+	return false
+}
+
+// StaleISOSectionsWarning renders StaleISOSections as one operator warning,
+// or "" when there are none (#3154).
+func (r Report) StaleISOSectionsWarning() string {
+	if len(r.StaleISOSections) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("framework version %s keeps %d requirement row(s) from ISO 27002 sections 1-4 imported as Annex A (%s); they still count toward requirement_count and coverage; import into a new --framework-version to drop them (docs/operator/scf-crosswalk-import.md#combining-columns-iso-27001)",
+		r.FrameworkVersion, len(r.StaleISOSections), strings.Join(r.StaleISOSections, ", "))
 }
 
 // LegacyPointsOfFocusWarning renders LegacyPointsOfFocus as one operator
@@ -971,17 +1047,6 @@ func uuidString(u pgtype.UUID) string {
 		return ""
 	}
 	return uuid.UUID(u.Bytes).String()
-}
-
-func parseDate(s string) pgtype.Date {
-	if s == "" {
-		return pgtype.Date{}
-	}
-	t, err := time.Parse("2006-01-02", s)
-	if err != nil {
-		return pgtype.Date{}
-	}
-	return pgtype.Date{Time: t, Valid: true}
 }
 
 // siblingFrameworkSlugs lists global frameworks under a different slug that

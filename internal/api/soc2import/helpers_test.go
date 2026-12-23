@@ -91,51 +91,6 @@ func TestUUIDString_InvalidReturnsEmpty(t *testing.T) {
 	}
 }
 
-// parseDate accepts "" and the YYYY-MM-DD form; anything else returns an
-// invalid pgtype.Date so the importer's UpsertFrameworkVersion call still
-// succeeds when the YAML omits release_date.
-func TestParseDate_Empty(t *testing.T) {
-	t.Parallel()
-	got := parseDate("")
-	if got.Valid {
-		t.Fatalf("empty string should produce invalid pgtype.Date; got %+v", got)
-	}
-}
-
-func TestParseDate_Valid(t *testing.T) {
-	t.Parallel()
-	got := parseDate("2017-04-01")
-	if !got.Valid {
-		t.Fatal("valid ISO date should produce a valid pgtype.Date")
-	}
-	if got.Time.Year() != 2017 || got.Time.Month() != 4 || got.Time.Day() != 1 {
-		t.Fatalf("parsed date wrong: %+v", got.Time)
-	}
-}
-
-func TestParseDate_Malformed(t *testing.T) {
-	t.Parallel()
-	// Each of these is malformed and should fall through to the zero
-	// pgtype.Date. The importer treats Valid=false as "no release date"
-	// so a bad string never blows up a transaction.
-	for _, bad := range []string{
-		"not-a-date",
-		"2017/04/01",
-		"April 1 2017",
-		"2017-13-01", // month 13
-		"2017-04",    // missing day
-	} {
-		bad := bad
-		t.Run(bad, func(t *testing.T) {
-			t.Parallel()
-			got := parseDate(bad)
-			if got.Valid {
-				t.Fatalf("parseDate(%q) should be invalid; got %+v", bad, got)
-			}
-		})
-	}
-}
-
 // edgeContentEqual returns true only when every one of the four content
 // attributes match. Used by importIntoTx to decide Unchanged vs Updated
 // on a re-import. Each branch must reject if its field differs.

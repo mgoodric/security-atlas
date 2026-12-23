@@ -150,6 +150,7 @@ nav:
   - Operations:
       - Backup and restore: backup-restore.md
       - Upgrade: upgrade.md
+      - Upgrading from v1.x to v2: upgrade-v1-to-v2.md
   - CI hardening: ci-hardening.md
   - Connector authoring: connector-authoring.md
   - Walkthroughs:
