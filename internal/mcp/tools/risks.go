@@ -120,6 +120,7 @@ func (t *ListRisksTool) Handle(ctx context.Context, args json.RawMessage) (any, 
 	if len(out) > limit {
 		out = out[:limit]
 	}
+	nameLinkedControls(ctx, t.client, out)
 	capped := len(resp.Risks) > limit
 	if resp.Total != nil {
 		capped = *resp.Total > len(out)
@@ -157,12 +158,15 @@ type riskRow struct {
 	Accepter            string          `json:"accepter"`
 	InstrumentReference string          `json:"instrument_reference"`
 	LinkedControlIDs    []string        `json:"linked_control_ids"`
-	OrgUnitID           *string         `json:"org_unit_id,omitempty"`
-	Themes              []string        `json:"themes"`
-	Severity            int             `json:"severity"`
-	ChildCount          int             `json:"child_count,omitempty"`
-	CreatedAt           time.Time       `json:"created_at"`
-	UpdatedAt           time.Time       `json:"updated_at"`
+	// LinkedControlOrgIDs maps a linked control's UUID to the
+	// organisation's own ID, for those that have one (#3344).
+	LinkedControlOrgIDs map[string]string `json:"linked_control_org_ids,omitempty"`
+	OrgUnitID           *string           `json:"org_unit_id,omitempty"`
+	Themes              []string          `json:"themes"`
+	Severity            int               `json:"severity"`
+	ChildCount          int               `json:"child_count,omitempty"`
+	CreatedAt           time.Time         `json:"created_at"`
+	UpdatedAt           time.Time         `json:"updated_at"`
 }
 
 // ===== list_risk_categories =====
@@ -295,7 +299,9 @@ func (t *GetRiskTool) Handle(ctx context.Context, args json.RawMessage) (any, er
 	if err := t.client.Get(ctx, "/v1/risks/"+id.String(), url.Values{}, &resp); err != nil {
 		return nil, err
 	}
-	out := map[string]any{"risk": resp.Risk}
+	risks := []riskRow{resp.Risk}
+	nameLinkedControls(ctx, t.client, risks)
+	out := map[string]any{"risk": risks[0]}
 	if len(resp.Residual) > 0 && string(resp.Residual) != "null" {
 		out["residual"] = resp.Residual
 	}

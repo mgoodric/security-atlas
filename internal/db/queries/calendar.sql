@@ -244,7 +244,11 @@ FROM (
     SELECT
         c.id::text                                                    AS event_id,
         'control'::text                                               AS event_type,
-        ('Control review: ' || c.title)::text                         AS title,
+        ('Control review: ' || CASE
+            WHEN control_own_id(c.external_refs) <> ''
+                THEN control_own_id(c.external_refs) || ' — ' || c.title
+            ELSE c.title
+        END)::text                                                    AS title,
         CASE
             WHEN le.last_evaluated_at IS NULL THEN sqlc.arg(now_ts)::timestamptz
             ELSE ((le.last_evaluated_at AT TIME ZONE 'UTC') +

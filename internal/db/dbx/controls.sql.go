@@ -1523,6 +1523,49 @@ func (q *Queries) ListActiveControlsWithState(ctx context.Context, arg ListActiv
 	return items, nil
 }
 
+const listControlNames = `-- name: ListControlNames :many
+SELECT id, title, scf_id, bundle_id, control_own_id(external_refs) AS org_control_id
+FROM controls
+WHERE tenant_id = $1
+ORDER BY bundle_id, id
+`
+
+type ListControlNamesRow struct {
+	ID           pgtype.UUID `json:"id"`
+	Title        string      `json:"title"`
+	ScfID        *string     `json:"scf_id"`
+	BundleID     string      `json:"bundle_id"`
+	OrgControlID string      `json:"org_control_id"`
+}
+
+// #3344: GetControlName for every version the tenant holds, so a screen that
+// has only a control id can name a superseded version too.
+func (q *Queries) ListControlNames(ctx context.Context, tenantID pgtype.UUID) ([]ListControlNamesRow, error) {
+	rows, err := q.db.Query(ctx, listControlNames, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListControlNamesRow
+	for rows.Next() {
+		var i ListControlNamesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.ScfID,
+			&i.BundleID,
+			&i.OrgControlID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listControlVersionsByBundle = `-- name: ListControlVersionsByBundle :many
 SELECT id, tenant_id, bundle_id, version, superseded_by, scf_id, scf_anchor_id,
        title, lifecycle_state, bundle_manifest_hash, created_at

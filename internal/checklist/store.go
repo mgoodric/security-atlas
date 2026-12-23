@@ -105,13 +105,14 @@ func (s *Store) InScopeControls(ctx context.Context) ([]ControlInput, error) {
 			}
 
 			out = append(out, ControlInput{
-				ID:          controlID.String(),
-				Title:       r.Title,
-				Description: r.Description,
-				Role:        role,
-				SCFID:       scf,
-				PolicyIDs:   polIDs,
-				HasEvidence: r.HasEvidence,
+				ID:           controlID.String(),
+				Title:        r.Title,
+				Description:  r.Description,
+				Role:         role,
+				SCFID:        scf,
+				OrgControlID: r.OrgControlID,
+				PolicyIDs:    polIDs,
+				HasEvidence:  r.HasEvidence,
 			})
 		}
 		return nil

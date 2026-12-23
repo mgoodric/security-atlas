@@ -2411,6 +2411,9 @@ type Querier interface {
 	// recorded in audit_period_frozen_controls and every replay reads that
 	// (#3066), never the live catalog.
 	ListControlIDsForPeriodHash(ctx context.Context, tenantID pgtype.UUID) ([]pgtype.UUID, error)
+	// #3344: GetControlName for every version the tenant holds, so a screen that
+	// has only a control id can name a superseded version too.
+	ListControlNames(ctx context.Context, tenantID pgtype.UUID) ([]ListControlNamesRow, error)
 	// Newest first. Includes superseded rows so callers see the supersession chain.
 	ListControlVersionsByBundle(ctx context.Context, arg ListControlVersionsByBundleParams) ([]ListControlVersionsByBundleRow, error)
 	// AC-1 (controls arm). Given a list of SCF anchor ids, return every
@@ -2807,6 +2810,7 @@ type Querier interface {
 	// writes one row per scope cell the control applies to at that moment, so
 	// a cell that stopped applying has no row in the latest run, and its older
 	// failing row is not an open finding.
+	// #3344: the pack stamps the control's own ID as it reads at generation.
 	ListFailingEvaluationsForPack(ctx context.Context, arg ListFailingEvaluationsForPackParams) ([]ListFailingEvaluationsForPackRow, error)
 	// AC-10 read accessor. Returns every audit-log row for the tenant, newest
 	// first. The application paginates in-memory when needed (audit-log

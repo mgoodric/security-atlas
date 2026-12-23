@@ -76,6 +76,14 @@ SELECT id, title, scf_id, bundle_id, control_own_id(external_refs) AS org_contro
 FROM controls
 WHERE tenant_id = $1 AND id = $2;
 
+-- name: ListControlNames :many
+-- #3344: GetControlName for every version the tenant holds, so a screen that
+-- has only a control id can name a superseded version too.
+SELECT id, title, scf_id, bundle_id, control_own_id(external_refs) AS org_control_id
+FROM controls
+WHERE tenant_id = $1
+ORDER BY bundle_id, id;
+
 -- name: TenantHasOwnControlID :one
 -- #3216: whether any active control has an own ID, so the list names its
 -- ID column the same on every page.

@@ -68,9 +68,12 @@ type ControlInput struct {
 	Title       string
 	Description string
 	Role        Role
-	SCFID       string   // empty when the control links no SCF anchor
-	PolicyIDs   []string // tenant-owned policy ids linked to this control
-	HasEvidence bool
+	SCFID       string // empty when the control links no SCF anchor
+	// OrgControlID is the control's own ID, "" when it has none (#3344).
+	// It names the control in task text written here, never in the prompt.
+	OrgControlID string
+	PolicyIDs    []string // tenant-owned policy ids linked to this control
+	HasEvidence  bool
 }
 
 // Item is one generated, cited task statement in a role section.

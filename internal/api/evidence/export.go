@@ -88,6 +88,7 @@ type evidenceExportRow struct {
 	ID              uuid.UUID
 	EvidenceQueryID string // empty when null
 	ControlID       uuid.UUID
+	OrgControlID    string // the control\'s own ID, "" when it has none
 	ScopeID         string // empty when null
 	ObservedAt      time.Time
 	IngestedAt      time.Time
@@ -293,6 +294,8 @@ func evidenceExportHeader() []string {
 		"valid_until",
 		"created_at",
 		"demo",
+		// #3344: appended, like demo, so earlier columns keep their position.
+		"org_control_id",
 	}
 }
 
@@ -313,6 +316,7 @@ func evidenceToRowIter(rows []evidenceExportRow) iter.Seq[[]string] {
 				r.ValidUntil,
 				r.CreatedAt.UTC().Format(time.RFC3339),
 				strconv.FormatBool(r.Demo),
+				r.OrgControlID,
 			}
 			if !yield(row) {
 				return
@@ -379,7 +383,11 @@ func (h *ExportHandler) listEvidenceDirect(ctx context.Context, limit int) ([]ev
 				WHERE d.tenant_id = evidence_records.tenant_id
 				  AND d.table_name = 'evidence_records'
 				  AND d.row_key = jsonb_build_object('id', evidence_records.id)
-			) AS demo
+			) AS demo,
+			COALESCE((
+				SELECT control_own_id(c.external_refs) FROM controls c
+				WHERE c.tenant_id = evidence_records.tenant_id AND c.id = evidence_records.control_id
+			), '') AS org_control_id
 		FROM evidence_records
 		WHERE tenant_id = $1
 		ORDER BY observed_at DESC, id ASC
@@ -406,17 +414,19 @@ func (h *ExportHandler) listEvidenceDirect(ctx context.Context, limit int) ([]ev
 			validUntil      pgtype.Timestamptz
 			createdAt       time.Time
 			demo            bool
+			orgControlID    string
 		)
 		if err := rs.Scan(
 			&id, &controlID, &scopeID, &evidenceQueryID,
 			&observedAt, &ingestedAt, &result, &freshnessClass,
-			&contentHash, &payloadURI, &validUntil, &createdAt, &demo,
+			&contentHash, &payloadURI, &validUntil, &createdAt, &demo, &orgControlID,
 		); err != nil {
 			return nil, false, fmt.Errorf("scan evidence row: %w", err)
 		}
 		row := evidenceExportRow{
 			ID:             id,
 			ControlID:      controlID,
+			OrgControlID:   orgControlID,
 			ObservedAt:     observedAt,
 			IngestedAt:     ingestedAt,
 			Result:         result,

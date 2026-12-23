@@ -52,6 +52,8 @@ type programListTool struct {
 	desc     string
 	endpoint string
 	listKey  string
+	// annotate, when set, adds to the capped rows before they are returned.
+	annotate func(context.Context, *mcp.Client, []json.RawMessage) []json.RawMessage
 }
 
 // Definition implements mcp.Tool.
@@ -93,6 +95,9 @@ func (t *programListTool) Handle(ctx context.Context, args json.RawMessage) (any
 		rows = rows[:limit]
 		capped = true
 	}
+	if t.annotate != nil {
+		rows = t.annotate(ctx, t.client, rows)
+	}
 
 	return map[string]any{
 		t.listKey: rows,
@@ -132,6 +137,7 @@ func NewListExceptions(c *mcp.Client) mcp.Tool {
 		desc:     "List the bearer tenant's exceptions (accepted non-compliance with compensating controls and an expiry). Returns canonical exception rows.",
 		endpoint: "/v1/exceptions",
 		listKey:  "exceptions",
+		annotate: withOwnControlID,
 	}
 }
 

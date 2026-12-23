@@ -295,7 +295,7 @@ func (s *Service) persistUnassigned(ctx context.Context, generationID uuid.UUID,
 		}
 		items = append(items, Item{
 			ControlID:   c.ID,
-			Task:        "Assign an owning team for control " + oneLine(c.Title) + " (no role could be derived from its owner_role).",
+			Task:        "Assign an owning team for control " + oneLine(ownLead(c)) + " (no role could be derived from its owner_role).",
 			Citations:   []Citation{{Kind: KindControl, ID: cid.String(), Ref: cid.String()}},
 			NoEvidence:  !c.HasEvidence,
 			ControlText: c.Title,
@@ -370,4 +370,12 @@ func marshalCitations(cites []Citation) ([]byte, error) {
 		return nil, fmt.Errorf("checklist: refusing to persist an item with no citations")
 	}
 	return json.Marshal(cites)
+}
+
+// ownLead names a control "<own id> — <title>", or by title alone (#3344).
+func ownLead(c ControlInput) string {
+	if c.OrgControlID == "" {
+		return c.Title
+	}
+	return c.OrgControlID + " — " + c.Title
 }

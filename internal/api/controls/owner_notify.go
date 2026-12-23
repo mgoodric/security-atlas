@@ -45,7 +45,8 @@ func notifyNewOwner(
 	}
 
 	rows, err := tx.Query(ctx,
-		`SELECT id, COALESCE(scf_id, ''), title, implementation_type::text
+		`SELECT id, COALESCE(NULLIF(control_own_id(external_refs), ''), scf_id, ''),
+		        title, implementation_type::text
 		   FROM controls WHERE tenant_id = $1 AND id = ANY($2::uuid[])
 		  ORDER BY scf_id NULLS LAST, title, id`, tenantID, controlIDs)
 	if err != nil {
@@ -55,14 +56,15 @@ func notifyNewOwner(
 	payload := notifications.ControlOwnerPayload{AssignedBy: actorID.String()}
 	for rows.Next() {
 		var (
-			id                 uuid.UUID
-			scfID, title, impl string
+			id                   uuid.UUID
+			shownID, title, impl string
 		)
-		if err := rows.Scan(&id, &scfID, &title, &impl); err != nil {
+		if err := rows.Scan(&id, &shownID, &title, &impl); err != nil {
 			return fmt.Errorf("scan owner notification control: %w", err)
 		}
-		if scfID != "" {
-			title = scfID + " — " + title
+		// #3344: the control's own ID leads, else its SCF code.
+		if shownID != "" {
+			title = shownID + " — " + title
 		}
 		action, link := attestation.Need(id.String(), impl)
 		payload.Controls = append(payload.Controls, notifications.OwnedControl{

@@ -54,6 +54,7 @@ type exceptionsExportSource interface {
 type exceptionExportRow struct {
 	ID                   uuid.UUID
 	ControlID            uuid.UUID
+	OrgControlID         string // the control\'s own ID, "" when it has none
 	Status               string
 	Justification        string
 	CompensatingControls string // joined "|"
@@ -260,6 +261,8 @@ func exceptionsExportHeader() []string {
 		"duration_days",
 		"created_at",
 		"updated_at",
+		// #3344: appended so every earlier column keeps its position.
+		"org_control_id",
 	}
 }
 
@@ -288,6 +291,7 @@ func exceptionsToRowIter(rows []exceptionExportRow) iter.Seq[[]string] {
 				fmt.Sprintf("%d", r.DurationDays),
 				r.CreatedAt.UTC().Format(time.RFC3339),
 				r.UpdatedAt.UTC().Format(time.RFC3339),
+				r.OrgControlID,
 			}
 			if !yield(row) {
 				return
@@ -344,7 +348,11 @@ func (h *ExportHandler) listExceptionsDirect(ctx context.Context, limit int) ([]
 			expires_at,
 			expired_at,
 			created_at,
-			updated_at
+			updated_at,
+			COALESCE((
+				SELECT control_own_id(c.external_refs) FROM controls c
+				WHERE c.tenant_id = exceptions.tenant_id AND c.id = exceptions.control_id
+			), '') AS org_control_id
 		FROM exceptions
 		WHERE tenant_id = $1
 		ORDER BY requested_at DESC, id ASC
@@ -378,6 +386,7 @@ func (h *ExportHandler) listExceptionsDirect(ctx context.Context, limit int) ([]
 			expiredAt     pgtype.Timestamptz
 			createdAt     time.Time
 			updatedAt     time.Time
+			orgControlID  string
 		)
 		if err := rs.Scan(
 			&id, &controlID, &status, &justification,
@@ -387,13 +396,14 @@ func (h *ExportHandler) listExceptionsDirect(ctx context.Context, limit int) ([]
 			&deniedBy, &deniedAt,
 			&activatedBy, &activatedAt,
 			&effectiveFrom, &expiresAt, &expiredAt,
-			&createdAt, &updatedAt,
+			&createdAt, &updatedAt, &orgControlID,
 		); err != nil {
 			return nil, false, fmt.Errorf("scan exception row: %w", err)
 		}
 		row := exceptionExportRow{
 			ID:                   id,
 			ControlID:            controlID,
+			OrgControlID:         orgControlID,
 			Status:               status,
 			Justification:        justification,
 			CompensatingControls: strings.Join(compensating, "|"),

@@ -869,6 +869,21 @@ func (s *Store) ListFamilies(ctx context.Context) ([]string, error) {
 	return out, err
 }
 
+// ListNames returns what names each of the tenant's controls, superseded
+// versions included (#3344).
+func (s *Store) ListNames(ctx context.Context) ([]dbx.ListControlNamesRow, error) {
+	var rows []dbx.ListControlNamesRow
+	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+		var err error
+		rows, err = q.ListControlNames(ctx, pgUUID(tenantID))
+		if err != nil {
+			return fmt.Errorf("list control names: %w", err)
+		}
+		return nil
+	})
+	return rows, err
+}
+
 // ListOnLegacySCFAnchors returns the active tenant's active controls still
 // bound to an anchor of an SCF release that is no longer current (#2176).
 // The query is filtered by the explicit tenant id as well as by RLS. The
