@@ -1,7 +1,7 @@
 // #3219 — the organisation's own frameworks: list, browse and upload.
 
 import { APIError } from "./base";
-import { upstreamErrorMessage } from "./_shared";
+import { upstreamErrorMessage, upstreamErrorText } from "./_shared";
 
 export type FrameworkVersionSummary = {
   id: string;
@@ -141,5 +141,94 @@ export async function addFramework(
       method: "POST",
       body: importForm(upload, previewSha256),
     }),
+  );
+}
+
+// #3327 — rename or remove one of the organisation's own frameworks.
+
+export type FrameworkUse = {
+  kind: string;
+  count: number;
+  names: string[];
+};
+
+export type FrameworkRemoval = {
+  framework: string;
+  // What the delete request restates.
+  confirm: string;
+  whole_framework: boolean;
+  versions: string[];
+  requirements: number;
+  retired_mappings: number;
+  targets: number;
+  new_current?: string;
+  uses: FrameworkUse[];
+  way_out?: string;
+};
+
+// What to remove: a whole framework, or one version of it.
+export type FrameworkTarget = { frameworkId: string } | { versionId: string };
+
+// A refused change carries what uses the framework.
+export class FrameworkInUseError extends Error {
+  constructor(
+    message: string,
+    public removal: FrameworkRemoval,
+  ) {
+    super(message);
+  }
+}
+
+function targetPath(target: FrameworkTarget): string {
+  return "frameworkId" in target
+    ? `/api/frameworks/${encodeURIComponent(target.frameworkId)}`
+    : `/api/frameworks/versions/${encodeURIComponent(target.versionId)}`;
+}
+
+async function changed(res: Response): Promise<void> {
+  if (res.ok) return;
+  if (res.status === 409) {
+    const body = await res
+      .clone()
+      .json()
+      .catch(() => null);
+    if (body?.uses?.length) {
+      throw new FrameworkInUseError(
+        upstreamErrorText(res.status, body, "this framework is in use"),
+        body as FrameworkRemoval,
+      );
+    }
+  }
+  throw new APIError(res.status, await upstreamErrorMessage(res));
+}
+
+export async function previewRemoval(
+  target: FrameworkTarget,
+): Promise<FrameworkRemoval> {
+  return json(await fetch(`${targetPath(target)}/removal`, { method: "POST" }));
+}
+
+export async function renameFramework(
+  frameworkId: string,
+  name: string,
+): Promise<void> {
+  await changed(
+    await fetch(targetPath({ frameworkId }), {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    }),
+  );
+}
+
+export async function removeFramework(
+  target: FrameworkTarget,
+  confirm: string,
+): Promise<void> {
+  await changed(
+    await fetch(
+      `${targetPath(target)}?confirm=${encodeURIComponent(confirm)}`,
+      { method: "DELETE" },
+    ),
   );
 }

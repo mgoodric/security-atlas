@@ -2548,15 +2548,16 @@ type FrameworkImportAuditLog struct {
 	FrameworkID        pgtype.UUID        `json:"framework_id"`
 	FrameworkVersionID pgtype.UUID        `json:"framework_version_id"`
 	FrameworkName      string             `json:"framework_name"`
-	Version            string             `json:"version"`
+	Version            *string            `json:"version"`
 	Action             string             `json:"action"`
 	Actor              string             `json:"actor"`
-	FileName           string             `json:"file_name"`
-	FileSha256         string             `json:"file_sha256"`
+	FileName           *string            `json:"file_name"`
+	FileSha256         *string            `json:"file_sha256"`
 	RequirementCount   int32              `json:"requirement_count"`
 	RejectedCount      int32              `json:"rejected_count"`
 	OccurredAt         pgtype.Timestamptz `json:"occurred_at"`
 	SubjectModule      string             `json:"subject_module"`
+	PreviousName       *string            `json:"previous_name"`
 }
 
 type FrameworkPostureTarget struct {

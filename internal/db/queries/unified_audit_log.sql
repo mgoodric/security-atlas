@@ -426,14 +426,14 @@ WITH unified AS (
     UNION ALL
 
     -- 20. framework_import_audit_log (#3219): an organisation's own
-    -- framework or version added from a file.
+    -- framework or version added from a file, renamed or removed (#3327).
     SELECT
         occurred_at,
         actor          AS actor_id,
         tenant_id,
         'framework_import'::text AS kind,
-        'framework_version'::text AS target_type,
-        framework_version_id::text AS target_id,
+        CASE WHEN framework_version_id IS NULL THEN 'framework' ELSE 'framework_version' END::text AS target_type,
+        COALESCE(framework_version_id, framework_id)::text AS target_id,
         action,
         id             AS row_id,
         subject_module,

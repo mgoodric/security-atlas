@@ -220,6 +220,7 @@ sql:
       - "migrations/sql/20261346000000_session_versions.sql"
       - "migrations/sql/20261347000000_backup_runs_location.sql"
       - "migrations/sql/20261349000000_control_evaluation_failures.sql"
+      - "migrations/sql/20261354000000_tenant_framework_rename_remove.sql"
     queries: "internal/db/queries"
     gen:
       go:

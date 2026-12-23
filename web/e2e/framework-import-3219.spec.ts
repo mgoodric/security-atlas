@@ -282,3 +282,81 @@ test("the mapping card says when it is loading and searching", async ({
   await expect(card.getByText("Loading your mappings…")).toHaveCount(0);
   await expect(card.getByText("Searching…")).toHaveCount(0);
 });
+
+// #3327 — "None" for the description column, and the inputs locked while a
+// request is in flight.
+test("description can be matched to no column, inputs locked meanwhile", async ({
+  authedPage: page,
+}) => {
+  await signInToTenant(page, {
+    tenantId: TENANT,
+    userId: ADMIN,
+    roles: ["admin"],
+  });
+  await page.goto("/catalog/frameworks/import");
+  await page.getByLabel("Framework name").fill(`No notes ${Date.now()}`);
+  await page.getByLabel("Version").fill("1");
+  await page.getByLabel("Requirements file").setInputFiles({
+    name: "rules.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("Code,Title,Description\nA.1,Use two factors,Secret"),
+  });
+  await page.getByRole("button", { name: "Preview" }).click();
+  await expect(page.getByText("Secret")).toBeVisible();
+
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/frameworks/imports/preview", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const description = page.getByLabel("Description (optional)");
+  await description.selectOption({ label: "None" });
+  await expect(page.getByLabel("Framework name")).toBeDisabled();
+  await expect(page.getByLabel("Requirements file")).toBeDisabled();
+  await expect(description).toBeDisabled();
+  release();
+  await expect(description).toBeEnabled();
+  await expect(page.getByText("Secret")).toHaveCount(0);
+});
+
+// #3327 — rename, then remove, an uploaded framework.
+test("rename and remove an uploaded framework", async ({
+  authedPage: page,
+}) => {
+  const typo = `Huose rules ${Date.now()}`;
+  const name = typo.replace("Huose", "House");
+  await signInToTenant(page, {
+    tenantId: TENANT,
+    userId: ADMIN,
+    roles: ["admin"],
+  });
+  await page.goto("/catalog/frameworks/import");
+  await page.getByLabel("Framework name").fill(typo);
+  await page.getByLabel("Version").fill("1");
+  await page.getByLabel("Requirements file").setInputFiles({
+    name: "rules.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("Code,Title\nA.1,Use two factors"),
+  });
+  await page.getByRole("button", { name: "Preview" }).click();
+  await page.getByRole("button", { name: "Add 1 requirements" }).click();
+  await expect(page).toHaveURL(/\/catalog\/frameworks\/[0-9a-f-]{36}$/);
+
+  await page.goto("/catalog/frameworks");
+  await page.getByRole("button", { name: `Rename ${typo}` }).click();
+  await page.getByLabel("New name").fill(name);
+  await page.getByRole("button", { name: "Save name" }).click();
+  const remove = page.getByRole("button", {
+    name: `Remove ${name}`,
+    exact: true,
+  });
+  await expect(remove).toBeVisible();
+
+  await remove.click();
+  const dialog = page.getByTestId("framework-remove-dialog");
+  await expect(dialog).toContainText(`${name}, with its version 1`);
+  await expect(dialog).toContainText("1 requirement");
+  await dialog.getByRole("button", { name: "Remove framework" }).click();
+  await expect(page.getByText(name)).toHaveCount(0);
+});
