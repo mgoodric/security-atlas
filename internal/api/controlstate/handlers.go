@@ -4,9 +4,10 @@
 //	GET /v1/controls/{id}/state          AC-1: current evaluated state
 //	GET /v1/controls/{id}/effectiveness  AC-6: rolling 30-day pass rate
 //
-// Both endpoints are pure reads over the control_evaluations ledger — a GET
-// never triggers evaluation (the engine's NATS consumer + scheduler own
-// that) and never has a write side-effect. The handlers run with the tenant
+// Both endpoints are reads over the control_evaluations ledger — a GET
+// never records an evaluation (the engine's NATS consumer + scheduler own
+// that) and never has a write side-effect. ?include=explanation (#3227) does
+// run the control's evidence queries to say why, and writes nothing. The handlers run with the tenant
 // set by upstream auth middleware; the eval.Engine opens its own per-call
 // transaction and applies the tenant GUC so RLS is enforced.
 package controlstate

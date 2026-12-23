@@ -240,17 +240,13 @@ func TestListEvidence_NamesControlsAndReportsCapped(t *testing.T) {
 	t.Parallel()
 
 	client, srv := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/controls" {
-			_, _ = fmt.Fprint(w, `{"controls":[{"id":"c1","title":"One","scf_id":"IAC-01","bundle_id":"b1"},{"id":"c2","title":"Two","scf_id":"IAC-01","bundle_id":"b2"}]}`)
-			return
-		}
 		if got := r.URL.Query().Get("limit"); got != "200" {
 			t.Errorf("limit = %q, want the API maximum 200", got)
 		}
 		if got := r.URL.Query().Get("since"); got != "2025-01-01T00:00:00Z" {
 			t.Errorf("since = %q", got)
 		}
-		_, _ = fmt.Fprint(w, `{"evidence":[{"evidence_id":"e1","control_id":"c1","payload":{"secret":"SENTINEL"}},{"evidence_id":"e2","control_ref":"b2"},{"evidence_id":"e3","control_ref":"IAC-01"}],"next_cursor":"more"}`)
+		_, _ = fmt.Fprint(w, `{"evidence":[{"evidence_id":"e1","control_id":"c1","control":{"id":"c1","title":"One"},"payload":{"secret":"SENTINEL"}},{"evidence_id":"e2","control_ref":"b2","control":null}],"next_cursor":"more"}`)
 	})
 	defer srv.Close()
 
@@ -262,7 +258,7 @@ func TestListEvidence_NamesControlsAndReportsCapped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"title":"One"`, `"title":"Two"`, `"control":null`, `"capped":true`} {
+	for _, want := range []string{`"title":"One"`, `"control":null`, `"capped":true`} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("output lacks %s: %s", want, raw)
 		}

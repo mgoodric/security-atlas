@@ -51,7 +51,7 @@
     },
     {
       "name": "get_control",
-      "description": "Fetch one control by SCF code, organisation control ID, bundle ID or UUID, and explain its current state: per scope cell states, each evidence query's outcome, evidence kinds that are missing, the last evidence date when all of it is too old, and the evidence records used (failures first). records_withheld is true when your role does not read evidence. Never returns evidence payloads.",
+      "description": "Fetch one control by SCF code, organisation control ID, bundle ID or UUID, and explain its current state: per scope cell states, each evidence query's outcome, evidence kinds that are missing, the last evidence date when all of it is too old, and the evidence records used (failures first). records_withheld is true when your role does not read evidence. A state of excepted means an active exception overrides recomputed_result; see list_exceptions. A query with result error could not be evaluated. Never returns evidence payloads.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

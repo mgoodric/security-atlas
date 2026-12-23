@@ -163,9 +163,6 @@ func (t *ListEvidenceTool) Handle(ctx context.Context, args json.RawMessage) (an
 	if len(out) > limit {
 		out = out[:limit]
 	}
-	if err := t.nameControls(ctx, resp.ControlID, out); err != nil {
-		return nil, err
-	}
 	return map[string]any{
 		"control_id":  resp.ControlID,
 		"evidence":    out,
@@ -190,7 +187,7 @@ type evidenceRow struct {
 	ScopeCell    *string         `json:"scope_cell"`
 	Result       string          `json:"result"`
 	// ControlID and ControlRef are the platform's binding of the record;
-	// Control names it, and is null for a record bound to no control.
+	// Control is the control it is evidence of, null when it is none.
 	ControlID  *string       `json:"control_id"`
 	ControlRef string        `json:"control_ref,omitempty"`
 	Control    *namedControl `json:"control"`
@@ -201,55 +198,6 @@ type namedControl struct {
 	Title    string `json:"title"`
 	SCFID    string `json:"scf_id"`
 	BundleID string `json:"bundle_id"`
-}
-
-// nameControls fills each row's Control from the tenant's control list.
-// queried is the control_id the list was filtered to: every row of that
-// page is that control's evidence, however it was bound.
-func (t *ListEvidenceTool) nameControls(ctx context.Context, queried string, rows []evidenceRow) error {
-	if len(rows) == 0 {
-		return nil
-	}
-	var resp struct {
-		Controls []namedControl `json:"controls"`
-	}
-	if err := t.client.Get(ctx, "/v1/controls", url.Values{}, &resp); err != nil {
-		return fmt.Errorf("name evidence controls: %w", err)
-	}
-	byID := make(map[string]*namedControl, len(resp.Controls))
-	// A control_ref may hold a control's UUID, bundle id or SCF code; a
-	// value two controls share names neither.
-	byRef := map[string]*namedControl{}
-	addRef := func(ref string, c *namedControl) {
-		if prev, seen := byRef[ref]; ref != "" && (!seen || prev == c) {
-			byRef[ref] = c
-		} else if ref != "" {
-			byRef[ref] = nil
-		}
-	}
-	for i := range resp.Controls {
-		c := &resp.Controls[i]
-		byID[c.ID] = c
-		addRef(c.ID, c)
-		addRef(c.BundleID, c)
-		addRef(c.SCFID, c)
-	}
-	for i := range rows {
-		r := &rows[i]
-		switch {
-		case queried != "":
-			r.Control = byID[queried]
-		case r.ControlID != nil:
-			r.Control = byID[*r.ControlID]
-			if r.Control == nil {
-				// A superseded or unlisted control: keep the id.
-				r.Control = &namedControl{ID: *r.ControlID}
-			}
-		default:
-			r.Control = byRef[r.ControlRef]
-		}
-	}
-	return nil
 }
 
 // scrubEvidenceRows returns the input slice unchanged after re-marshal /

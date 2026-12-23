@@ -13,6 +13,14 @@ import (
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 )
 
+// QueryResultError is the QueryOutcome result of a query that could not be
+// evaluated. It is not an evidence result and its error text is not kept.
+const QueryResultError = "error"
+
+// errRollback leaves Explain's transaction after a failed query, which may
+// have left it unusable, without failing the call.
+var errRollback = errors.New("eval: roll back explain")
+
 // MaxExplainRecords caps the records one Explanation lists.
 const MaxExplainRecords = 50
 
@@ -41,8 +49,9 @@ type Explanation struct {
 	WindowStart    time.Time
 	FreshnessClass string
 	Freshness      string
-	// Result is the recomputed result before any exception. It is "" when
-	// the stored queries cannot be evaluated (Unevaluable).
+	// Result is the recomputed result before any exception. It is "" when a
+	// stored query cannot be evaluated (Unevaluable); Queries then ends with
+	// that query, and later ones were not run.
 	Result      string
 	Unevaluable bool
 	// Queries is empty when the control declares none: the result is then
@@ -111,12 +120,21 @@ func (e *Engine) Explain(ctx context.Context, controlID uuid.UUID, evaluatedAt t
 		var results []inWindowRecord
 		for _, query := range meta.queries {
 			res, err := e.runQuery(ctx, tx, meta, query, winners, instant)
-			if errors.Is(err, ErrUnevaluable) {
-				out.Unevaluable, out.Queries = true, nil
-				return nil
-			}
 			if err != nil {
-				return err
+				// A compile error, a runtime error and a timeout all leave
+				// "why" answerable from what is already read. A cancelled
+				// request does not.
+				if ctx.Err() != nil {
+					return err
+				}
+				out.Unevaluable = true
+				out.Queries = append(out.Queries, QueryOutcome{
+					EvidenceKind: query.EvidenceKind,
+					Language:     query.Language,
+					Result:       QueryResultError,
+					RecordCount:  len(recordsOfKind(winners, query.EvidenceKind, false)),
+				})
+				return errRollback
 			}
 			results = append(results, inWindowRecord{result: res})
 			out.Queries = append(out.Queries, QueryOutcome{
@@ -136,7 +154,7 @@ func (e *Engine) Explain(ctx context.Context, controlID uuid.UUID, evaluatedAt t
 		}
 		return nil
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, errRollback) {
 		return Explanation{}, fmt.Errorf("explain control %s: %w", controlID, err)
 	}
 	return out, nil

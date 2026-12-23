@@ -20,6 +20,7 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/api/testjwt"
 	"github.com/mgoodric/security-atlas/internal/eval"
+	"github.com/mgoodric/security-atlas/internal/evidence/routed"
 	"github.com/mgoodric/security-atlas/internal/mcp"
 	"github.com/mgoodric/security-atlas/internal/mcp/tools"
 	"github.com/mgoodric/security-atlas/internal/scope"
@@ -31,7 +32,8 @@ const sentinel3227 = "SENTINEL-3227-raw-payload"
 
 type mcpSeed3227 struct {
 	*naEnv2134
-	queryFail, recordFail, stale, missing, excepted, twinA, twinB, imported, viaRef uuid.UUID
+	queryFail, recordFail, stale, missing, excepted, twinA, twinB, imported, superseded uuid.UUID
+	badSyntax, badRuntime                                                               uuid.UUID
 }
 
 func seedMCP3227(t *testing.T) *mcpSeed3227 {
@@ -106,9 +108,39 @@ func seedMCP3227(t *testing.T) *mcpSeed3227 {
 	s.imported = control("Visitor access is logged", "PES-03", "org-ac-7-visitors", "[]",
 		`[{"system":"organisation","kind":"reference","id":"AC.7 (visitors)"},{"system":"soc2","kind":"tested_under","id":"CC6.4"}]`)
 	bound(s.imported, "test.visitor.v1", "pass", day)
-	// Evidence bound to its control only by the string it was pushed with.
-	s.viaRef = s.imported
-	evidence(nil, "org-ac-7-visitors", "test.byref.v1", "pass", day)
+	// Records with no control_id. Only the control's UUID in control_ref
+	// makes one count, and never for a routed kind.
+	evidence(nil, s.imported.String(), "test.byuuid.v1", "pass", day)
+	evidence(nil, "org-ac-7-visitors", "test.byslug.v1", "pass", day)
+	evidence(nil, s.imported.String(), routed.Kinds()[0], "pass", day)
+	// A replaced control version keeps its ledger rows.
+	s.superseded = uuid.New()
+	exec(`INSERT INTO controls (id, tenant_id, scf_id, title, control_family, implementation_type,
+			bundle_id, evidence_queries, applicability_expr, freshness_class, lifecycle_state, superseded_by)
+		VALUES ($1, $2, 'PES-03', 'Visitor log, first version', 'IAC', 'automated', 'org-ac-7-visitors',
+			'[]'::jsonb, 'true', 'monthly', 'active', $3)`, s.superseded, tenant, s.imported)
+	bound(s.superseded, "test.oldversion.v1", "pass", day)
+
+	// Queries that cannot run. The engine can write no evaluation for them,
+	// so the stored state is seeded.
+	broken := func(title, scfID, expr string) uuid.UUID {
+		t.Helper()
+		queries, err := json.Marshal([]map[string]string{{"id": "q", "language": "sql", "expression": expr, "evidence_kind": "test.broken.v1"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := control(title, scfID, "broken-"+scfID, string(queries), "[]")
+		mine = mine[:len(mine)-1]
+		bound(id, "test.broken.v1", "pass", day)
+		exec(`INSERT INTO control_evaluations (id, tenant_id, control_id, eval_run_id, evaluated_at,
+				result, freshness_status, evidence_count_in_window, trigger)
+			VALUES ($1, $2, $3, $4, now(), 'inconclusive', 'fresh', 1, 'manual')`,
+			uuid.New(), tenant, id, uuid.New())
+		return id
+	}
+	s.badSyntax = broken("Query with a syntax error", "BRK-01", "SELECT FROM WHERE")
+	s.badRuntime = broken("Query with a runtime error", "BRK-02",
+		"SELECT CASE WHEN (payload->>'note')::int > 0 THEN 'pass' ELSE 'fail' END FROM evidence")
 
 	exec(`INSERT INTO control_owner_assignments (tenant_id, control_id, owner_user_id, assigned_by)
 		VALUES ($1, $2, $3, $3)`, tenant, s.queryFail, s.fx.A.Owner)
@@ -314,6 +346,7 @@ func TestMCPAnswers3227_Naming(t *testing.T) {
 		Evidence []struct {
 			ID      string `json:"evidence_id"`
 			Kind    string `json:"evidence_kind"`
+			Ref     string `json:"control_ref"`
 			Control *struct {
 				ID    string `json:"id"`
 				Title string `json:"title"`
@@ -324,19 +357,43 @@ func TestMCPAnswers3227_Naming(t *testing.T) {
 	}
 	var all evidenceList
 	ai.call(t, "list_evidence", `{}`, &all)
-	kinds := map[string]string{}
+	kinds, titles := map[string]string{}, map[string]string{}
 	for _, row := range all.Evidence {
-		if row.Control == nil || row.Control.Title == "" {
-			t.Errorf("evidence %s names no control", row.ID)
-			continue
+		kinds[row.Kind] = ""
+		if row.Control != nil {
+			kinds[row.Kind], titles[row.Kind] = row.Control.ID, row.Control.Title
 		}
-		kinds[row.Kind] = row.Control.ID
 	}
-	if kinds["test.byref.v1"] != s.viaRef.String() || kinds["test.disk.v1"] != s.queryFail.String() {
-		t.Errorf("evidence controls = %v", kinds)
+	for kind, want := range map[string]string{
+		"test.disk.v1":       s.queryFail.String(),
+		"test.byuuid.v1":     s.imported.String(),
+		"test.byslug.v1":     "",
+		routed.Kinds()[0]:    "",
+		"test.oldversion.v1": s.superseded.String(),
+	} {
+		got, listed := kinds[kind]
+		if !listed || got != want {
+			t.Errorf("%s: control %q (listed %v); want %q", kind, got, listed, want)
+		}
 	}
-	if kinds["test.review.v1"] != "" {
+	if titles["test.oldversion.v1"] != "Visitor log, first version" {
+		t.Errorf("superseded control title = %q", titles["test.oldversion.v1"])
+	}
+	if _, ok := kinds["test.review.v1"]; ok {
 		t.Errorf("a 200-day-old record is in the default 30-day window")
+	}
+	// The per-control list agrees with what the evaluator counts.
+	var own evidenceList
+	ai.call(t, "list_evidence", fmt.Sprintf(`{"control_id":%q}`, s.imported), &own)
+	var counted mcpGet3227
+	ai.call(t, "get_control", fmt.Sprintf(`{"anchor_id":%q}`, s.imported), &counted)
+	if len(own.Evidence) != counted.Explanation.RecordTotal {
+		t.Errorf("list_evidence %d rows, evaluator counts %d", len(own.Evidence), counted.Explanation.RecordTotal)
+	}
+	for _, row := range own.Evidence {
+		if row.Control == nil || row.Control.ID != s.imported.String() {
+			t.Errorf("per-control row %s control = %+v", row.ID, row.Control)
+		}
 	}
 	var old evidenceList
 	ai.call(t, "list_evidence", fmt.Sprintf(`{"control_id":%q,"since":"2000-01-01T00:00:00Z"}`, s.stale), &old)
@@ -357,6 +414,38 @@ func TestMCPAnswers3227_Naming(t *testing.T) {
 	ai.call(t, "list_controls", `{"limit":10}`, &few)
 	if !few.Capped || few.Total < 60 || len(few.Controls) != 10 {
 		t.Errorf("limit 10: capped=%v total=%d rows=%d", few.Capped, few.Total, len(few.Controls))
+	}
+}
+
+// A query that cannot run still leaves "why?" answered, without its error
+// text, which can quote a payload.
+func TestMCPAnswers3227_BrokenQuery(t *testing.T) {
+	s := seedMCP3227(t)
+	ai := s.session(t, s.owner)
+
+	for _, id := range []uuid.UUID{s.badSyntax, s.badRuntime} {
+		var one struct {
+			Control     mcpControl3227 `json:"control"`
+			Explanation struct {
+				Unevaluable bool   `json:"unevaluable"`
+				Recomputed  string `json:"recomputed_result"`
+				Queries     []struct {
+					Kind     string `json:"evidence_kind"`
+					Language string `json:"language"`
+					Result   string `json:"result"`
+				} `json:"queries"`
+				RecordTotal int `json:"record_total"`
+			} `json:"explanation"`
+		}
+		ai.call(t, "get_control", fmt.Sprintf(`{"anchor_id":%q}`, id), &one)
+		x := one.Explanation
+		if !x.Unevaluable || x.Recomputed != "" || x.RecordTotal != 1 || len(x.Queries) != 1 ||
+			x.Queries[0].Result != "error" || x.Queries[0].Language != "sql" || x.Queries[0].Kind != "test.broken.v1" {
+			t.Errorf("%s explanation = %+v; want one unevaluable sql query over 1 record", id, x)
+		}
+		if one.Control.State == nil || one.Control.State.Result != "inconclusive" {
+			t.Errorf("%s lost its stored state: %+v", id, one.Control.State)
+		}
 	}
 }
 

@@ -76,7 +76,9 @@ so it matches neither the `state` nor the `freshness` filter.
 - the records the evaluation used, failures first, at most 50.
 
 The stored state is authoritative. `recomputed_result` is the result before any
-exception, recomputed from the records as of the last evaluation.
+exception, recomputed from the records as of the last evaluation. A state of
+`excepted` means an active exception overrides it; `list_exceptions` shows which.
+A query that cannot be evaluated has the result `error`.
 
 The records are listed only for admins, GRC engineers, approvers and control
 owners. Viewers and auditors get the rest with `records_withheld: true`, as they
