@@ -148,6 +148,8 @@ To list what is left to map, filter the Controls page by **Anchor fit:
 Not mapped yet**. To map one, re-upload its bundle with `scf_anchor_id`,
 `scf_release` and `anchor_fit: exact` or `partial`. That creates a new
 version of the control, as any change of fit does.
+Owner, risk and exception links stay on the old version until you move
+them with `POST /v1/controls/{id}/carry-forward`.
 
 A bundle declares the state like this:
 
