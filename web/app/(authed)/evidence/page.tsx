@@ -105,6 +105,7 @@ import { pageTitle } from "@/lib/page-titles";
 import { enumLabel } from "@/lib/labels/enum-labels";
 import { Term } from "@/components/help/term";
 import { Timestamp } from "@/components/ui/timestamp";
+import { fetchTenantControlsList } from "@/lib/api/controls-list";
 
 // URL parameter names mirror the upstream + BFF FORWARD_PARAMS so the
 // browser URL is a faithful echo of the request that the BFF will
@@ -269,7 +270,15 @@ function EvidencePageInner() {
     queryFn: () => fetchControlsList(undefined, true, ANCHORS_PAGE_LIMIT),
   });
   const anchors = useMemo(() => anchorsQ.data?.anchors ?? [], [anchorsQ.data]);
-  const controlOptions = useMemo(() => buildControlOptions(anchors), [anchors]);
+  const tenantControlsQ = useQuery({
+    queryKey: ["controls-list", "tenant"],
+    queryFn: fetchTenantControlsList,
+    staleTime: 30_000,
+  });
+  const controlOptions = useMemo(
+    () => buildControlOptions(anchors, tenantControlsQ.data),
+    [anchors, tenantControlsQ.data],
+  );
   const resultOptions = useMemo(() => buildResultOptions(), []);
 
   // Slice 234 — scope cells drive the Scope pill option list. Failure

@@ -148,6 +148,8 @@ type controlExportRow struct {
 	UpdatedAt          time.Time
 	AnchorFit          string
 	AnchorFitNote      string
+	// OrgControlID is the organisation's own control ID (#3216).
+	OrgControlID string
 	// Demo is true for a control the in-place demo seed added (#2043).
 	Demo bool
 }
@@ -422,6 +424,8 @@ func controlsExportHeader() []string {
 		"anchor_fit",
 		"anchor_fit_note",
 		"demo",
+		// #3216: appended so every earlier column keeps its position.
+		"org_control_id",
 	}
 }
 
@@ -466,6 +470,7 @@ func controlsToRowIter(rows []controlExportRow) iter.Seq[[]string] {
 				r.AnchorFit,
 				r.AnchorFitNote,
 				strconv.FormatBool(r.Demo),
+				r.OrgControlID,
 			}
 			if !yield(row) {
 				return
@@ -567,6 +572,7 @@ func (h *ExportHandler) listControlsDirect(ctx context.Context, limit int) ([]co
 			FreshnessClass:     freshness,
 			BundleManifestHash: r.BundleManifestHash,
 			AnchorFit:          r.AnchorFit,
+			OrgControlID:       r.OrgControlID,
 			Demo:               demo.Has(uuid.UUID(r.ID.Bytes)),
 		}
 		if r.AnchorFitNote != nil {

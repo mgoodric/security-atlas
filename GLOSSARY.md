@@ -4,6 +4,10 @@
 
 This file is created lazily as terms are resolved during design work. Most of the canon lives under `Plans/canvas/` — this is the short index plus the precise definitions that don't have a single-paragraph home there.
 
+## Own control ID (#3216)
+
+The organisation's own identifier for a control (`ACME-01`): the first `external_refs` entry with `system: organisation` and `kind: reference`, computed by the SQL function `control_own_id` and served as `org_control_id`. It names the control first, with the **SCF code** second. An auditor's reference under another `system` is not one. See `docs/spec/control-bundle.md` §2.5.
+
 ## Control evaluation (slice 012)
 
 The output of the **evaluation stage** (canvas §4.3) — the read-only engine that consumes the append-only evidence ledger and computes per-control state. Lives in `internal/eval`. Always:
