@@ -170,6 +170,8 @@ export type TenantControl = {
   scf_id: string;
   lifecycle_state: string;
   bundle_id: string;
+  /** #3216: the organisation's own control ID; absent when it has none. */
+  org_control_id?: string;
 };
 
 export type TenantControlsListResponse = {
@@ -234,6 +236,8 @@ export type ControlsWithStateResponse = {
   // #2131 — every family of the tenant's active controls, unfiltered, for
   // the Family filter. Optional because hand-rolled fixtures predate it.
   families?: string[];
+  // #3216 — true when any active control has its own ID; omitted otherwise.
+  has_org_control_ids?: boolean;
 };
 
 /** The platform's page cap for `GET /v1/controls?include=state`. */
@@ -251,6 +255,7 @@ export const CONTROLS_WITH_STATE_PARAMS = [
   "framework",
   "anchor_fit",
   "legacy_anchor",
+  "ref",
   "sort",
 ] as const;
 
@@ -280,6 +285,7 @@ export async function fetchTenantControlsWithState(
     count: body.count ?? 0,
     total: body.total ?? 0,
     families: body.families ?? [],
+    ...(body.has_org_control_ids ? { has_org_control_ids: true } : {}),
   };
 }
 

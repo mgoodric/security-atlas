@@ -64,6 +64,7 @@ import {
   unmappedPendingCount,
   unmappedValues,
 } from "@/lib/api/risk-imports";
+import { fetchTenantControlsList } from "@/lib/api/controls-list";
 
 // ValueMappings lists the batch's distinct category and theme values and
 // what each maps to (#2844), with how many map to nothing. A row carrying
@@ -561,6 +562,12 @@ function ImportRow({
   const busy = approveM.isPending || rejectM.isPending;
   const flags = row.flags ?? [];
   const unmapped = unmappedEntries(row);
+  const controls = useQuery({
+    queryKey: ["controls-list", "tenant"],
+    queryFn: fetchTenantControlsList,
+    staleTime: 30_000,
+    enabled: Boolean(row.linked_control_ids?.length),
+  });
 
   return (
     <li
@@ -597,7 +604,7 @@ function ImportRow({
         className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm"
         data-testid="risk-import-row-fields"
       >
-        {mappedFields(row).map(([k, v]) => (
+        {mappedFields(row, controls.data).map(([k, v]) => (
           <div key={k} className="contents">
             <dt className="text-muted-foreground">{k}</dt>
             <dd className={k === "Risk ID" ? "font-mono" : undefined}>

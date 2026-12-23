@@ -302,6 +302,7 @@ func TestSlice137_ControlsExportReturnsCanonicalColumns(t *testing.T) {
 		"created_at", "updated_at",
 		"anchor_fit", "anchor_fit_note",
 		"demo",
+		"org_control_id",
 	}
 	if len(header) != len(expectedCols) {
 		t.Errorf("header column count = %d; want %d; header=%v", len(header), len(expectedCols), header)

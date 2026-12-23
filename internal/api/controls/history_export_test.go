@@ -31,9 +31,9 @@ import (
 	"github.com/mgoodric/security-atlas/internal/export"
 )
 
-// Slice 175 P0-A-175-1: the 17-column history-export header MUST be
+// Slice 175 P0-A-175-1: the history-export header MUST be
 // the slice 137 15 columns IN THE SAME ORDER followed by the two new
-// supersession columns. Locks the canonical shape so a contributor
+// supersession columns, then org_control_id (#3216, appended). Locks the canonical shape so a contributor
 // who reorders columns surfaces this test failure rather than a
 // downstream-consumer regression.
 func TestSlice175_HistoryHeader_LockedShape(t *testing.T) {
@@ -48,14 +48,17 @@ func TestSlice175_HistoryHeader_LockedShape(t *testing.T) {
 		t.Fatalf("slice 137 header length = %d; want at least 15 (slice 137 D2 baseline)", len(slice137))
 	}
 	slice137 = slice137[:15]
-	if len(got) != 17 {
-		t.Fatalf("slice 175 header length = %d; want 17 (slice 175 AC-2)", len(got))
+	if len(got) != 18 {
+		t.Fatalf("slice 175 header length = %d; want 18 (slice 175 AC-2 + #3216)", len(got))
 	}
 	for i, want := range slice137 {
 		if got[i] != want {
 			t.Errorf("history header[%d] = %q; want %q (slice 137 column shift)",
 				i, got[i], want)
 		}
+	}
+	if got[17] != "org_control_id" {
+		t.Errorf("history header[17] = %q; want %q", got[17], "org_control_id")
 	}
 	// Two new columns at positions 15 and 16.
 	if got[15] != "superseded_by" {
@@ -134,8 +137,8 @@ func TestSlice175_HistoryRowIter_ActiveAndSupersededShapes(t *testing.T) {
 
 	// Active row: index 0; superseded_by + superseded_at empty.
 	active := collected[0]
-	if len(active) != 17 {
-		t.Fatalf("active row cell count = %d; want 17", len(active))
+	if len(active) != 18 {
+		t.Fatalf("active row cell count = %d; want 18", len(active))
 	}
 	if active[0] != activeID.String() {
 		t.Errorf("active[0] (id) = %q; want %q", active[0], activeID.String())
