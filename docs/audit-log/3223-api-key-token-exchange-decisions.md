@@ -23,9 +23,10 @@ viewer could write to the ledger.
 
 `jwtmw` gives it the credential shape of a user-bound key (`key_<id>`, the
 owner's user id, the cap as the label), so the existing #2431 ceiling applies
-with no second rule. Three readers of `user_roles` outside `Decide` now apply
-the cap too (`authz.CapRoles`): module access, `GET /v1/me` and the unified
-audit log's role probe.
+with no second rule. Two readers of `user_roles` outside `Decide` now apply
+the cap too (`authz.CapRoles`): module access and `GET /v1/me`. The unified
+audit log's role probe answers a capped key from its capped live roles
+(`authz.IsTenantAuditReader`, #3268).
 
 ## D4. Refused at exchange
 
@@ -55,6 +56,12 @@ key or changes tenant policy: `/v1/admin/users` (assign, revoke, roles, module
 access, invites), group role mappings, SSO settings, super-admins, tenants,
 AI provider routing (it stores a cloud provider key), `PATCH /v1/tenants/{id}`
 (self-approval, gate mode) and audit-period auditor assignment.
+#3268 added `PATCH /v1/admin/features/{key}` (module switches) and
+`PUT /v1/controls/imports/settings` (the local-LLM opt-in), both tenant policy
+(dispatcher's call). `POST /v1/schemas` stays allowed: it is admin-only
+tenant content, treated like `POST /v1/controls:upload-bundle`.
+`POST /v1/artifacts:upload` stays allowed: it creates no credential and changes
+neither access nor tenant policy.
 `testdata/keytoken_writes.golden` makes every write route declare itself.
 Approvals and attestations stay allowed for now (dispatcher's call); #3230
 covers confirming AI proposals.

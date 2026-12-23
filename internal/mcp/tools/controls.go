@@ -224,12 +224,14 @@ func (t *GetControlTool) Handle(ctx context.Context, args json.RawMessage) (any,
 	case len(list.Controls) == 0:
 		return nil, fmt.Errorf("control not found: no active control has the SCF code, organisation control ID, bundle ID or UUID %q", ref)
 	case len(list.Controls) > 1:
-		names := make([]string, len(list.Controls))
+		// UUIDs only: titles and bundle IDs are tenant-written text,
+		// which does not belong in error prose.
+		ids := make([]string, len(list.Controls))
 		for i, c := range list.Controls {
-			names[i] = fmt.Sprintf("%s (bundle %s, %s)", c.ID, c.BundleID, c.Title)
+			ids[i] = c.ID
 		}
 		total := max(list.Total, len(list.Controls))
-		return nil, fmt.Errorf("ambiguous control %q: %d controls match; call again with one UUID or bundle ID: %s", ref, total, strings.Join(names, "; "))
+		return nil, fmt.Errorf("ambiguous control %q: %d controls match; call again with one UUID (the result shows its title): %s", ref, total, strings.Join(ids, ", "))
 	}
 	control := list.Controls[0]
 

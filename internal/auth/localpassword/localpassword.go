@@ -95,14 +95,13 @@ type Store struct {
 	// superAdmins answers for a person, not for one of their per-tenant
 	// rows, so it reads through the BYPASSRLS pool.
 	superAdmins SuperAdmins
-	now         func() time.Time
 }
 
 // NewStore returns a Store. hasher hashes link secrets and superAdmins guards
 // them; both may be nil for a caller that only uses OperatorSet. Without
 // superAdmins no link is issued or redeemed.
 func NewStore(pool *pgxpool.Pool, hasher *bearer.Hasher, superAdmins SuperAdmins) *Store {
-	return &Store{pool: pool, hasher: hasher, superAdmins: superAdmins, now: time.Now}
+	return &Store{pool: pool, hasher: hasher, superAdmins: superAdmins}
 }
 
 func (s *Store) inTenant(ctx context.Context, tenantID uuid.UUID, fn func(context.Context, pgx.Tx) error) error {
@@ -171,8 +170,9 @@ type keep struct {
 }
 
 // endSessions ends every sign-in the user holds except kept: session rows,
-// issued JWTs (by cutoff), authorization and device codes not yet redeemed,
-// and open reset links. API keys are not sessions and are left alone.
+// issued JWTs and sign-ins still in flight (by session version),
+// authorization and device codes not yet redeemed, and open reset links. API
+// keys are not sessions and are left alone.
 func (s *Store) endSessions(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID, kept keep) error {
 	steps := []struct {
 		what, sql string
@@ -181,11 +181,17 @@ func (s *Store) endSessions(ctx context.Context, tx pgx.Tx, tenantID, userID uui
 		{"revoke sessions", `UPDATE sessions SET revoked_at = now()
 			WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL AND id <> $3`,
 			[]any{tenantID, userID, kept.sessionID}},
-		{"cut off tokens", `INSERT INTO user_session_cutoffs (user_id, not_before, keep_jti)
-			VALUES ($1, $2, NULLIF($3, ''))
+		// Every earlier sign-in, finished or not, now has an old version.
+		// not_before is a record only, on the database's clock.
+		{"cut off tokens", `INSERT INTO user_session_cutoffs (user_id, version, not_before, keep_jti)
+			VALUES ($1, 1, now(), NULLIF($2, ''))
 			ON CONFLICT (user_id) DO UPDATE SET keep_jti = EXCLUDED.keep_jti,
-				not_before = GREATEST(user_session_cutoffs.not_before, EXCLUDED.not_before)`,
-			[]any{userID, s.now().UTC(), kept.jti}},
+				version = user_session_cutoffs.version + 1, not_before = now()`,
+			[]any{userID, kept.jti}},
+		{"keep the caller's session", `UPDATE sessions SET session_version =
+				(SELECT version FROM user_session_cutoffs WHERE user_id = $2)
+			WHERE tenant_id = $1 AND user_id = $2 AND id = $3`,
+			[]any{tenantID, userID, kept.sessionID}},
 		{"drop authorization codes", `UPDATE oauth_auth_codes SET consumed_at = now()
 			WHERE user_id = $1 AND consumed_at IS NULL`, []any{userID}},
 		{"drop device codes", `UPDATE oauth_device_codes SET consumed_at = now()

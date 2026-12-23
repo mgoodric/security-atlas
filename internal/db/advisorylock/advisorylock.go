@@ -19,6 +19,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -107,6 +108,9 @@ const (
 	// no replica acts on a freshness read older than another's writes
 	// (#3306). Key: hashtext(tenant uuid text).
 	StalenessRollup Namespace = 19
+	// Backup lets one replica at a time make, rotate or restore-check a
+	// backup (#3323, internal/backup). Singleton: key 0.
+	Backup Namespace = 20
 )
 
 // Keys within IntegrationTestSeed. Distinct values; never reuse one.
@@ -147,6 +151,7 @@ func All() []Entry {
 		{PersonnelOverdue, "personnel_overdue"},
 		{UserEmail, "user_email"},
 		{StalenessRollup, "staleness_rollup"},
+		{Backup, "backup"},
 	}
 }
 
@@ -191,6 +196,38 @@ func SessionLock(ctx context.Context, ex Execer, ns Namespace, key int32) error 
 		return fmt.Errorf("advisorylock: session lock %d/%d: %w", ns, key, err)
 	}
 	return nil
+}
+
+// RowQueryer is the QueryRow method shared by pgx.Tx, *pgxpool.Conn and
+// *pgx.Conn.
+type RowQueryer interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// TrySessionLock is SessionLock without the wait: it reports whether the lock
+// was free. Use it where a blocked statement would hold a snapshot too long.
+func TrySessionLock(ctx context.Context, q RowQueryer, ns Namespace, key int32) (bool, error) {
+	var got bool
+	if err := q.QueryRow(ctx, `SELECT pg_try_advisory_lock($1::int4, $2::int4)`, int32(ns), key).Scan(&got); err != nil {
+		return false, fmt.Errorf("advisorylock: try session lock %d/%d: %w", ns, key, err)
+	}
+	return got, nil
+}
+
+// SessionHolder returns the backend holding the lock (ns, key) in this
+// database, or 0 when nothing does.
+func SessionHolder(ctx context.Context, q RowQueryer, ns Namespace, key int32) (int32, error) {
+	var pid int32
+	err := q.QueryRow(ctx, `
+		SELECT coalesce(max(pid), 0) FROM pg_locks
+		WHERE locktype = 'advisory' AND granted AND objsubid = 2
+		  AND classid = $1::int4::oid AND objid = $2::int4::oid
+		  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+		int32(ns), key).Scan(&pid)
+	if err != nil {
+		return 0, fmt.Errorf("advisorylock: holder of %d/%d: %w", ns, key, err)
+	}
+	return pid, nil
 }
 
 // SessionUnlock releases a lock SessionLock took on the same connection.

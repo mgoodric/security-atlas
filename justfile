@@ -323,6 +323,11 @@ check-coverage-excludes:
 test-helm-artifacts:
     bash scripts/test-helm-artifacts.sh
 
+# Install, upgrade and scale the chart on a throwaway kind cluster, with images
+# built from this checkout. Needs docker, kind, kubectl and helm. #3295.
+test-helm-kind:
+    bash scripts/test-helm-kind.sh
+
 # Refuse a migration whose timestamp prefix another migration already uses;
 # the prefixes that collided before the check are grandfathered. #1880.
 # Self-test: scripts/check-migration-timestamps_test.sh

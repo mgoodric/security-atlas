@@ -24,6 +24,7 @@ import {
   type DirectoryApiKey,
   type DirectoryUser,
 } from "./person";
+import { ownControlLabel } from "./control-label";
 
 export type EntityKind =
   | "framework"
@@ -39,6 +40,8 @@ export interface EntityOption {
   value: string;
   // What the list and the input show. Never a raw ID for a listed entity.
   label: string;
+  // The record's own title, when `label` adds to it (#3216).
+  title?: string;
   // Secondary text beside the label (a version's status, an owner).
   hint?: string;
   // Text the search also matches but the list does not show (a
@@ -158,7 +161,8 @@ export function machineActorOptions(refs: readonly string[]): EntityOption[] {
 }
 
 /**
- * The tenant's controls, labelled by title. The SCF code and family are
+ * The tenant's controls, labelled by title, with the organisation's own
+ * control ID first when there is one (#3216). The SCF code and family are
  * the hint; the bundle is searchable too.
  */
 export function controlOptions(
@@ -166,7 +170,9 @@ export function controlOptions(
 ): EntityOption[] {
   return controls.map((c) => ({
     value: c.id,
-    label: c.title,
+    label: ownControlLabel(c) ?? c.title,
+    // A citation keeps the control's title, not the picker's label.
+    ...(c.org_control_id ? { title: c.title } : {}),
     kind: "control" as const,
     hint: [c.scf_id, c.control_family].filter(Boolean).join(" · ") || undefined,
     keywords: c.bundle_id ? [c.bundle_id] : undefined,

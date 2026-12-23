@@ -300,7 +300,7 @@ func TestBackupGivesUpOnALockedTable(t *testing.T) {
 		t.Fatalf("err = %v, want a bounded lock failure", err)
 	}
 	assertLatestRun(t, f.pool, "backup", "failed")
-	if left, _ := os.ReadDir(f.dir); len(left) != 0 {
+	if left := leftovers(f.dir); len(left) != 0 {
 		t.Fatalf("failed backup left files behind: %v", left)
 	}
 }

@@ -10,6 +10,7 @@
 
 import Link from "next/link";
 
+import { dueDateStyle } from "@/components/needs-attention/due-date-style";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Person } from "@/components/ui/person";
@@ -68,10 +69,15 @@ export function NeedsAttentionList({
           >
             {it.title}
           </Link>
+          {/* The server orders a band by due instant, and a control review
+              shows the viewer's day, so two rows of one band can show their
+              days out of order. No re-sort here: the list is paged on the
+              server (#3342). */}
           <span className="text-xs text-muted-foreground">
             {it.due_at ? (
               <>
-                Due <Timestamp value={it.due_at} style="date" />
+                Due{" "}
+                <Timestamp value={it.due_at} style={dueDateStyle(it.type)} />
               </>
             ) : it.since ? (
               <>

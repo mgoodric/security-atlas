@@ -49,6 +49,8 @@ export type RequirementControlWire = {
   version: number;
   scf_id?: string;
   scf_anchor_id?: string;
+  /** #3216: the organisation's own control ID; absent when it has none. */
+  org_control_id?: string;
   title: string;
   control_family: string;
   implementation_type: string;

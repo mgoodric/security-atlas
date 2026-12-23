@@ -41,6 +41,7 @@ import {
   resultBadgeVariant,
   safeHttpUrl,
 } from "./view";
+import { ownControlLabel } from "@/lib/control-label";
 
 export default function EvidenceDetailPage({
   params,
@@ -206,7 +207,8 @@ function RecordCard({ evidence: ev }: { evidence: EvidenceDetail }) {
                 href={`/controls/${encodeURIComponent(ev.control_id)}`}
                 className="font-mono underline hover:text-foreground"
               >
-                {ev.control_ref || ev.control_id}
+                {ownControlLabel(ev.control) ??
+                  (ev.control_ref || ev.control_id)}
               </Link>
             ) : (
               <span className="font-mono">{ev.control_ref || "—"}</span>

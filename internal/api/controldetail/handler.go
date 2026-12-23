@@ -157,13 +157,14 @@ type evidenceWire struct {
 }
 
 type namedControlWire struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	SCFID    string `json:"scf_id"`
-	BundleID string `json:"bundle_id"`
+	OrgControlID string `json:"org_control_id,omitempty"`
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	SCFID        string `json:"scf_id"`
+	BundleID     string `json:"bundle_id"`
 }
 
-func namedControl(id pgtype.UUID, title, scfID, bundleID *string) *namedControlWire {
+func namedControl(id pgtype.UUID, title, scfID, bundleID *string, orgControlID string) *namedControlWire {
 	if !id.Valid {
 		return nil
 	}
@@ -173,7 +174,7 @@ func namedControl(id pgtype.UUID, title, scfID, bundleID *string) *namedControlW
 		}
 		return *s
 	}
-	return &namedControlWire{ID: uuidString(id), Title: deref(title), SCFID: deref(scfID), BundleID: deref(bundleID)}
+	return &namedControlWire{ID: uuidString(id), Title: deref(title), SCFID: deref(scfID), BundleID: deref(bundleID), OrgControlID: orgControlID}
 }
 
 // policyWire is the AC-2 row shape: one linked policy.
@@ -572,7 +573,7 @@ func evidenceWireFrom(rec dbx.ListEvidenceForControlPagedRow) evidenceWire {
 		EvidenceKind:      rec.EvidenceKind,
 		ControlID:         uuidPtr(rec.ControlID),
 		ControlRef:        rec.ControlRef,
-		Control:           namedControl(rec.NamedControlID, rec.NamedTitle, rec.NamedScfID, rec.NamedBundleID),
+		Control:           namedControl(rec.NamedControlID, rec.NamedTitle, rec.NamedScfID, rec.NamedBundleID, rec.NamedOrgControlID),
 		ObservedAt:        tsString(rec.ObservedAt),
 		Source:            jsonOrNull(rec.Provenance),
 		SourceAttribution: jsonOrNull(rec.SourceAttribution),
@@ -592,7 +593,7 @@ func evidenceWireFromListRow(rec dbx.ListEvidencePagedRow) evidenceWire {
 		EvidenceKind:      rec.EvidenceKind,
 		ControlID:         uuidPtr(rec.ControlID),
 		ControlRef:        rec.ControlRef,
-		Control:           namedControl(rec.NamedControlID, rec.NamedTitle, rec.NamedScfID, rec.NamedBundleID),
+		Control:           namedControl(rec.NamedControlID, rec.NamedTitle, rec.NamedScfID, rec.NamedBundleID, rec.NamedOrgControlID),
 		ObservedAt:        tsString(rec.ObservedAt),
 		Source:            jsonOrNull(rec.Provenance),
 		SourceAttribution: jsonOrNull(rec.SourceAttribution),

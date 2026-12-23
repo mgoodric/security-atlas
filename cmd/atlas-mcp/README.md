@@ -32,6 +32,15 @@ new is mutated at the platform layer without a corresponding handler.
 RLS-based tenant isolation is enforced by the platform; the MCP server
 is a 1-tenant-per-process veneer over that surface.
 
+### Untrusted data (#3249)
+
+Every successful `tools/call` result, and every platform error with a body, is a
+JSON object carrying a `_untrusted_data` notice, added in `internal/mcp` where
+all calls pass, so a tool does not opt in. Such an error is returned as
+`{"_untrusted_data", "error", "platform_response"}`. Other errors (bad
+arguments, "control not found", a refused API key) stay plain text.
+`initialize` states the rule in `instructions`.
+
 ### Read tools
 
 The read surface started with six tools in slice 172 and widened
@@ -281,13 +290,13 @@ in **Settings > AI assistants** and restart the assistant.
 : The base URL doesn't have a valid scheme. Set `ATLAS_BASE_URL` to
 a full URL like `https://atlas.example.com`.
 
-`platform http 401: ...`
+`{"error": "platform http 401", "platform_response": ..., ...}`
 : With a fixed token, it has expired or been revoked; use an API key instead.
 
-`platform http 403: ...`
+`{"error": "platform http 403", "platform_response": ..., ...}`
 : The key's role does not allow that tool. See the role table in the guide.
 
-`platform http 429 (retry after Ns): ...`
+`{"error": "platform http 429 (retry after Ns)", "platform_response": ..., ...}`
 : The platform rate-limited the request. The LLM agent should observe
 this and back off; restarting `atlas-mcp` does not help (the
 bucket is per-credential, server-side).

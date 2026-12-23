@@ -45,29 +45,10 @@ func seedSCFAnchor(t *testing.T, admin *pgxpool.Pool, code, family string) (uuid
 	ctx := context.Background()
 
 	// Ensure we have a scf framework + version. Idempotent.
-	var frameworkID uuid.UUID
-	err := admin.QueryRow(ctx, `
-		SELECT id FROM frameworks WHERE slug = 'scf' AND tenant_id IS NULL
-	`).Scan(&frameworkID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		frameworkID = uuid.New()
-		// frameworks columns: (id, tenant_id, name, slug, issuer,
-		// description, ...). `issuer` is NOT NULL; there is no `source`
-		// column. (This helper had bit-rotted against a pre-slice-002
-		// schema because internal/control was never wired into the CI
-		// integration job — slice 068 wires it in.)
-		if _, err := admin.Exec(ctx, `
-			INSERT INTO frameworks (id, tenant_id, slug, name, issuer)
-			VALUES ($1, NULL, 'scf', 'Secure Controls Framework', 'Secure Controls Framework Council')
-		`, frameworkID); err != nil {
-			t.Fatalf("insert framework: %v", err)
-		}
-	} else if err != nil {
-		t.Fatalf("lookup framework: %v", err)
-	}
+	frameworkID := dbtest.SCFFrameworkID(t, admin)
 
 	var versionID uuid.UUID
-	err = admin.QueryRow(ctx, `
+	err := admin.QueryRow(ctx, `
 		SELECT id FROM framework_versions
 		WHERE framework_id = $1 AND status = 'current'
 	`, frameworkID).Scan(&versionID)

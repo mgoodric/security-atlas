@@ -426,10 +426,14 @@ func (t *TokenEndpoint) handleTokenExchange(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	// The new token takes the session version the subject_token was accepted
+	// at. Reading it again later would pick up a reset that committed in
+	// between (#3285).
+	sessionVersion := claims.SessionVersion
 	if t.revoked != nil {
 		ended, rerr := t.revoked.IsRevoked(r.Context(), claims.ID)
 		if rerr == nil && !ended {
-			ended, rerr = t.revoked.IsCutOff(r.Context(), claims.Subject, claims.ID, claims.IssuedAt)
+			sessionVersion, ended, rerr = t.revoked.CheckSession(r.Context(), claims.Subject, claims.ID, claims.SessionVersion)
 		}
 		if rerr != nil || ended {
 			writeOAuthError(w, http.StatusUnauthorized, "invalid_token",
@@ -482,6 +486,7 @@ func (t *TokenEndpoint) handleTokenExchange(w http.ResponseWriter, r *http.Reque
 		AvailableTenants: claims.AvailableTenants,
 		Roles:            claims.Roles,
 		SuperAdmin:       superAdmin,
+		SessionVersion:   sessionVersion,
 		// #3230: copied, never set.
 		WebSignIn: claims.WebSignIn,
 	}

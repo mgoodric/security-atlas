@@ -243,6 +243,7 @@ func (h *Handler) startLocalSession(ctx context.Context, w http.ResponseWriter, 
 		UserID:    usr.ID,
 		UserAgent: userAgent(r),
 		IPAddress: clientIP(r),
+		Version:   usr.SessionVersion,
 	})
 	if err != nil {
 		writeAuthError(w, http.StatusInternalServerError, "session create failed")
@@ -280,6 +281,7 @@ func (h *Handler) startLocalSession(ctx context.Context, w http.ResponseWriter, 
 			AvailableTenants: identity.AvailableTenants,
 			Roles:            identity.Roles,
 			SuperAdmin:       identity.SuperAdmin,
+			SessionVersion:   usr.SessionVersion,
 			WebSignIn:        true,
 		}
 		token, signErr := h.localAS.Signer.Sign(ctx, claims)
@@ -516,7 +518,13 @@ func (h *Handler) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	version, err := h.users.SessionVersion(ctx, usr.ID)
+	if err != nil {
+		writeAuthError(w, http.StatusInternalServerError, "session create: "+err.Error())
+		return
+	}
 	sess, err := h.sessions.Create(ctx, sessions.CreateInput{
+		Version:    version,
 		TenantID:   usr.TenantID,
 		UserID:     usr.ID,
 		IdpIssuer:  result.Issuer,

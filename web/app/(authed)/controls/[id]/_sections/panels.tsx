@@ -156,14 +156,14 @@ export function OverviewPanel({
         <Card data-testid="coverage-section">
           <CardHeader className="border-b">
             <CardTitle>Frameworks and requirements</CardTitle>
-            <CardDescription>
-              Routed through{" "}
-              <span className="font-mono">
-                {anchor ? anchor.scf_id : "no anchor"}
-              </span>{" "}
-              · weighted by STRM strength × 30-day effectiveness, intersected
-              with FrameworkScope
-            </CardDescription>
+            {anchor ? (
+              <CardDescription>
+                Routed through{" "}
+                <span className="font-mono">{anchor.scf_id}</span> · weighted by
+                STRM strength × 30-day effectiveness, intersected with
+                FrameworkScope
+              </CardDescription>
+            ) : null}
           </CardHeader>
           <CardContent className="space-y-3">
             {excepted ? (
@@ -173,13 +173,16 @@ export function OverviewPanel({
               >
                 <Badge variant="info">Covered by exception</Badge>
                 <span className="text-muted-foreground">
-                  An active exception covers part of this control&apos;s scope,
-                  so that part&apos;s credit stands on the exception, not on
-                  evidence.
+                  An active exception covers part of this control&apos;s scope
+                  {requirements.length > 0
+                    ? ", so that part's credit stands on the exception, not on evidence."
+                    : "."}
                 </span>
               </div>
             ) : null}
             <CoverageTable
+              controlId={id}
+              anchored={anchor !== null}
               requirements={requirements}
               outOfScopeFvIds={outOfScopeFvIds}
             />

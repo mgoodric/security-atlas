@@ -30,6 +30,12 @@ spec:
     metadata:
       labels:
         {{- include "security-atlas.componentLabels" (dict "context" . "component" "minio") | nindent 8 }}
+      {{- if not .Values.secrets.existingSecret }}
+      annotations:
+        # atlas signs in with these, and restarts when they change, so MinIO
+        # must too.
+        checksum/root-credentials: {{ include "security-atlas.secretChecksum" (dict "context" . "values" (list .Values.secrets.minioRootUser .Values.secrets.minioRootPassword)) }}
+      {{- end }}
     spec:
       serviceAccountName: {{ include "security-atlas.serviceAccountName" . }}
       {{- with .Values.imagePullSecrets }}
@@ -37,11 +43,15 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       securityContext:
-        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+        {{- include "security-atlas.fsGroupContext" (dict "context" . "gid" 65532 "user" .Values.minio.securityContext) | nindent 8 }}
       containers:
         - name: minio
           image: "{{ .Values.minio.image.repository }}:{{ .Values.minio.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.minio.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           args:
             - server
             - /data

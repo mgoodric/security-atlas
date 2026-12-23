@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 )
 
 // TestEnabledForKind covers the per-kind composition decision GIVEN the master
@@ -166,5 +167,34 @@ func TestHiddenInApp(t *testing.T) {
 	}
 	if got := HiddenInApp(nil); got == nil || len(got) != 0 {
 		t.Fatalf("HiddenInApp(nil) = %#v; want an empty, non-nil slice", got)
+	}
+}
+
+func TestSentHidden(t *testing.T) {
+	t.Parallel()
+	sent := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
+	before := sent.Add(-DigestOverlap)
+	off := ChannelPrefRow{Event: "audit_note_reply", Channel: InAppChannel}
+	email := func(at time.Time) ChannelPrefRow {
+		return ChannelPrefRow{Event: "audit_note_reply", Channel: "email", Enabled: true, UpdatedAt: at}
+	}
+	for name, tc := range map[string]struct {
+		rows     []ChannelPrefRow
+		lastSent time.Time
+		want     []string
+	}{
+		"never sent":                        {[]ChannelPrefRow{off}, time.Time{}, nil},
+		"hidden":                            {[]ChannelPrefRow{off}, sent, []string{"audit_note.reply"}},
+		"switch unchanged since":            {[]ChannelPrefRow{off, email(before)}, sent, []string{"audit_note.reply"}},
+		"switch changed inside the overlap": {[]ChannelPrefRow{off, email(before.Add(time.Second))}, sent, nil},
+		"nothing hidden":                    {[]ChannelPrefRow{email(sent)}, sent, nil},
+	} {
+		got, sentBefore := SentHidden(tc.rows, "email", tc.lastSent)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: kinds %v; want %v", name, got, tc.want)
+		}
+		if !tc.lastSent.IsZero() && !sentBefore.Equal(before) {
+			t.Errorf("%s: sentBefore %v; want %v", name, sentBefore, before)
+		}
 	}
 }

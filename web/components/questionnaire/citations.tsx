@@ -24,7 +24,11 @@ const CITE_KINDS: readonly EntityKind[] = ["control", "evidence"];
 /** The citation a picked option becomes; null for a kind it cannot cite. */
 export function citationFromOption(option: EntityOption): Citation | null {
   if (option.kind === "control") {
-    return { id: option.value, type: "controls", title: option.label };
+    return {
+      id: option.value,
+      type: "controls",
+      title: option.title ?? option.label,
+    };
   }
   if (option.kind === "evidence") {
     return { id: option.value, type: "evidence", title: option.label };

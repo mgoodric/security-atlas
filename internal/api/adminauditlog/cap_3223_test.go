@@ -19,7 +19,10 @@ func TestCallerAllowedUnifiedHonoursKeyCap(t *testing.T) {
 	}{
 		"capped auditor, owner only grc_engineer": {[]string{"auditor"}, nil, false},
 		"capped auditor, owner auditor":           {[]string{"auditor"}, []string{"auditor"}, true},
-		"capped viewer":                           {[]string{"viewer"}, []string{"viewer"}, false},
+		// #3268: an owner who is only an admin gets the whole cap.
+		"capped to both, owner admin":  {[]string{"auditor", "grc_engineer"}, []string{"auditor", "grc_engineer"}, true},
+		"capped to both, no live role": {[]string{"auditor", "grc_engineer"}, nil, false},
+		"capped viewer":                {[]string{"viewer"}, []string{"viewer"}, false},
 	} {
 		cred := credstore.Credential{ID: "key_1", UserID: uuid.NewString(), OwnerRoles: c.cap, TenantRoles: c.live}
 		got, err := (&Handler{}).callerAllowedUnified(context.Background(), uuid.New(), cred, false)

@@ -37,6 +37,9 @@ import { AuditPeriodBar } from "@/components/audit/audit-period-bar";
 import { ControlNav, type NavControl } from "@/components/audit/control-nav";
 import { ControlWorkspace } from "@/components/audit/control-workspace";
 import { AnnotationDraftProvider } from "@/components/audit/annotation-draft-store";
+import { useQuery } from "@tanstack/react-query";
+import { fetchTenantControlsList } from "@/lib/api/controls-list";
+import { ownControlLabel } from "@/lib/control-label";
 
 export function AuditShell({
   period,
@@ -53,6 +56,12 @@ export function AuditShell({
     selectedControlId ? [{ controlId: selectedControlId }] : [],
   );
   const [controlIdInput, setControlIdInput] = useState("");
+  // #3216: a control with its own ID is named by it, not by UUID.
+  const tenantControls = useQuery({
+    queryKey: ["controls-list", "tenant"],
+    queryFn: fetchTenantControlsList,
+    staleTime: 30_000,
+  });
 
   function addControl(id: string) {
     const trimmed = id.trim();
@@ -75,7 +84,13 @@ export function AuditShell({
         <div className="flex flex-1 flex-col overflow-hidden sm:flex-row">
           <div className="flex flex-col sm:w-64 sm:shrink-0">
             <ControlNav
-              controls={controls}
+              controls={controls.map((c) => ({
+                ...c,
+                label:
+                  ownControlLabel(
+                    tenantControls.data?.find((t) => t.id === c.controlId),
+                  ) ?? c.label,
+              }))}
               selectedControlId={selectedControlId}
             />
             <form

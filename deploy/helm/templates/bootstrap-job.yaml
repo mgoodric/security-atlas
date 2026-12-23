@@ -1,0 +1,96 @@
+{{/*
+bootstrap-job.yaml — the post-install / post-upgrade bootstrap Hook Job.
+
+The K8s analogue of Compose's `atlas-bootstrap` service: bootstrap.sh seeds the
+default tenant, scope and user, imports the SCF catalog and crosswalk, waits
+for atlas /health and uploads the control bundles over OAuth. It runs after the
+server is created, because the upload needs it (#3295). Every step is safe to
+run again, so an upgrade re-runs it.
+
+It gets no ATLAS_BOOTSTRAP_TOKEN, as in Compose: the script only printed it.
+*/}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "security-atlas.fullname" . }}-bootstrap
+  labels:
+    {{- include "security-atlas.componentLabels" (dict "context" . "component" "bootstrap") | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "5"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        {{- include "security-atlas.componentSelectorLabels" (dict "context" . "component" "bootstrap") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "security-atlas.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: bootstrap
+          image: "{{ include "security-atlas.bootstrapImage" . }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.bootstrap.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            # bootstrap.sh reads DATABASE_URL as the atlas_migrate DSN.
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "security-atlas.secretName" . }}
+                  key: DATABASE_URL_MIGRATE
+            - name: ATLAS_DEFAULT_USER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "security-atlas.secretName" . }}
+                  key: ATLAS_DEFAULT_USER_PASSWORD
+            - name: ATLAS_HTTP_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "security-atlas.configMapName" . }}
+                  key: ATLAS_HTTP_URL
+            # #2353: the one http:// host bootstrap.sh may send the client
+            # secret and bearer to: the in-cluster atlas Service, the host
+            # of ATLAS_HTTP_URL in the ConfigMap.
+            - name: ATLAS_BOOTSTRAP_PLAINTEXT_HOST
+              value: {{ printf "%s-atlas" (include "security-atlas.fullname" .) | quote }}
+            - name: ATLAS_BOOTSTRAP_TENANT
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "security-atlas.configMapName" . }}
+                  key: ATLAS_BOOTSTRAP_TENANT
+            - name: ATLAS_DEFAULT_USER_EMAIL
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "security-atlas.configMapName" . }}
+                  key: ATLAS_DEFAULT_USER_EMAIL
+            # The image bakes the repo at /repo; bootstrap.sh defaults
+            # REPO_ROOT to /repo but we set it explicitly for clarity.
+            - name: REPO_ROOT
+              value: /repo
+            # security-atlas#3163: the bootstrap path variables, as in the
+            # Compose bundle. See `bootstrap.*` in values.yaml.
+            - name: SCF_CATALOG
+              value: {{ .Values.bootstrap.scfCatalog | quote }}
+            - name: CONTROLS_DIR
+              value: {{ .Values.bootstrap.controlsDir | quote }}
+            - name: SOC2_CROSSWALK
+              value: {{ .Values.bootstrap.soc2Crosswalk | quote }}
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi

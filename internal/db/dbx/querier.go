@@ -265,6 +265,14 @@ type Querier interface {
 	// DL-YYYY-MM-DD-NNNN identifier. $2 is the start-of-day (inclusive), $3 the
 	// start of the next day (exclusive).
 	CountDecisionsByDecidedDate(ctx context.Context, arg CountDecisionsByDecidedDateParams) (int64, error)
+	// What an email, Slack or webhook digest counts (#3315): the recipient's
+	// unread rows per type. It has no row limit, so no set of rows can crowd
+	// out another.
+	//
+	// sent_types are the kinds hidden in the app whose rows up to sent_before
+	// the channel has already sent (notify.SentHidden). With no sent_types,
+	// every unread row counts.
+	CountDigestNotificationsForUser(ctx context.Context, arg CountDigestNotificationsForUserParams) ([]CountDigestNotificationsForUserRow, error)
 	// #2470: the `total` of GET /v1/evidence?control_id=. Counts the rows
 	// ListEvidenceForControlPaged pages through, before the cursor: the same
 	// control resolution (id_only included) and [since, until] window. The
@@ -957,6 +965,9 @@ type Querier interface {
 	// which the handler maps to 404; RLS and the explicit tenant id both bind.
 	GetControlBundleForDetail(ctx context.Context, arg GetControlBundleForDetailParams) (string, error)
 	GetControlByID(ctx context.Context, arg GetControlByIDParams) (GetControlByIDRow, error)
+	// #3216: what names one control, superseded versions included: evidence
+	// stays on the version it was pushed against.
+	GetControlName(ctx context.Context, arg GetControlNameParams) (GetControlNameRow, error)
 	// Slice 468: server-backed control owner-assignment + saved filter-views.
 	//
 	// Every query here is tenant-scoped on tenant_id ($1 or sqlc.arg) AND runs
@@ -1750,10 +1761,17 @@ type Querier interface {
 	// claim's, which defaults to now(), the start of the transaction that also
 	// reads the rows, not sent_at: a row written while the digest was being sent
 	// is newer than it. Pending and failed claims do not count, so their rows are
-	// tried again.
+	// tried again. notify.SentHidden moves the mark back from here (#3315).
 	LastSentEmailDigestAt(ctx context.Context, arg LastSentEmailDigestAtParams) (pgtype.Timestamptz, error)
-	// The most recent successful backup run — what restore-verification restores.
+	// When a run of this kind last succeeded at this location, and the database's
+	// clock, which every replica shares. A success dated after now, left by a clock
+	// that was since set back, does not count (#3323).
+	LastSucceededRun(ctx context.Context, arg LastSucceededRunParams) (LastSucceededRunRow, error)
+	// The most recent successful backup run at any location.
 	LatestSucceededBackup(ctx context.Context) (BackupRun, error)
+	// The most recent successful backup at one location — what restore-verification
+	// restores (#3323).
+	LatestSucceededBackupAt(ctx context.Context, location string) (BackupRun, error)
 	// The most-recent reviewed_at for a vendor, used to keep vendors.last_review_date
 	// consistent with the ledger (AC-2, decisions log D2). Returns no row when the
 	// vendor has no reviews; the store treats pgx.ErrNoRows as "leave the scalar".
@@ -1979,6 +1997,10 @@ type Querier interface {
 	// RLS posture: `WHERE c.tenant_id = sqlc.arg(tenant_id)` is
 	// belt-and-suspenders alongside the GUC-driven RLS on `controls` and
 	// `control_evaluations` (invariant #6).
+	//
+	// #3216: sort_key 'scf_id' sorts by the ID the list shows, the
+	// organisation's own control ID when there is one and the SCF code
+	// otherwise. The key keeps its name so saved URLs and views still work.
 	// #2128: the person-owner "assign owner" writes (slice 468).
 	// #2131: the owner's name, read by the owner sort only.
 	ListActiveControlsWithState(ctx context.Context, arg ListActiveControlsWithStateParams) ([]ListActiveControlsWithStateRow, error)
@@ -2474,6 +2496,7 @@ type Querier interface {
 	// 013), so evidence pushed under an SCF-anchor string is still counted.
 	// #2817: plus the tenant's unbound records of a kind in unbound_kinds that
 	// the control's evidence_queries declare (internal/evidence/unbound).
+	// One order, so concurrent refreshes lock the upserted rows alike.
 	ListControlsWithLatestEvidence(ctx context.Context, arg ListControlsWithLatestEvidenceParams) ([]ListControlsWithLatestEvidenceRow, error)
 	// Newest first. Exposed for the audit trail + integration assertions.
 	ListCsfAssessmentAudit(ctx context.Context, arg ListCsfAssessmentAuditParams) ([]CsfAssessmentAudit, error)
@@ -2599,11 +2622,14 @@ type Querier interface {
 	// The freeze hash (ADR 0003) is tenant-wide, not per control, so this leg
 	// cannot change it.
 	ListEvidenceForPeriodControl(ctx context.Context, arg ListEvidenceForPeriodControlParams) ([]ListEvidenceForPeriodControlRow, error)
-	// AC-1 / AC-2 read: every freshness row for the tenant. The handler buckets
-	// by freshness_class and counts is_stale in Go — a flat list keeps the query
-	// single-purpose and lets the handler shape both the ?bucket=class
-	// distribution and the per-class stale counts from one read.
-	ListEvidenceFreshness(ctx context.Context, tenantID pgtype.UUID) ([]EvidenceFreshness, error)
+	// AC-1 / AC-2 read: the freshness of every ACTIVE control version. The handler
+	// buckets by freshness_class and counts is_stale in Go — a flat list keeps the
+	// query single-purpose and lets the handler shape both the ?bucket=class
+	// distribution and the per-class stale counts from one read. Same population
+	// and rules as ListStalenessControls, so the dashboard and the digest agree
+	// (#3321): superseded versions are left out, a version with no read-model row
+	// is stale, and there are no rows until the read model has one.
+	ListEvidenceFreshness(ctx context.Context, tenantID pgtype.UUID) ([]ListEvidenceFreshnessRow, error)
 	// Hash-input ingredient #1 (ADR 0003): the sorted UUIDs of evidence records
 	// visible at the period's horizon. The frozen-at filter is parameterized so
 	// a verifier can replay the hash for any horizon. The horizon bounds
@@ -3366,6 +3392,9 @@ type Querier interface {
 	// /v1/approvals and its sidebar badge. A closed risk's acceptance cannot
 	// be approved until it is reopened, so it is not read.
 	ListRisksWithProposedAcceptance(ctx context.Context, tenantID pgtype.UUID) ([]Risk, error)
+	// Backups at this location still marked running. Read only while holding the
+	// backup lock, when no replica can be making one (#3323).
+	ListRunningBackupsAt(ctx context.Context, location string) ([]BackupRun, error)
 	// Paginated anchor list for a specific framework_version. Caller supplies
 	// limit + offset; default at the call site.
 	ListSCFAnchorsForVersion(ctx context.Context, arg ListSCFAnchorsForVersionParams) ([]ScfAnchor, error)
@@ -3533,10 +3562,14 @@ type Querier interface {
 	// #3256: a deactivated user (disabled, or deprovisioned by SCIM) gets
 	// no digest; their opt-in row stays for reactivation.
 	ListSlackOptInUsers(ctx context.Context) ([]ListSlackOptInUsersRow, error)
-	// The rollup's freshness read: one row per ACTIVE control version that has a
-	// read-model row. A superseded version's row is never refreshed again, so it
-	// says nothing about the control today. earlier_had_evidence reports whether
-	// any other version in the bundle had evidence: a new version starts with none.
+	// The rollup's freshness read: one row per ACTIVE control version. A version
+	// with no read-model row (uploaded or imported since the last refresh) is
+	// stale (#3321); has_row is false for it, and it is not alerted until a
+	// refresh has looked for its evidence. A superseded version's row is never refreshed again, so it
+	// says nothing about the control today. No rows at all until the tenant has a
+	// read-model row of any version: the read model is not populated yet.
+	// earlier_had_evidence reports whether any other version in the bundle had
+	// evidence: a new version starts with none.
 	ListStalenessControls(ctx context.Context, tenantID pgtype.UUID) ([]ListStalenessControlsRow, error)
 	// Issue #2358: the tenant's stock controls whose shipped update the boot
 	// seed holds back. Each row names the active revision, the approved
@@ -4368,6 +4401,9 @@ type Querier interface {
 	// imported_by and imported_at are cleared, as policies_imported_fields_chk
 	// requires off imported rows.
 	TakeOverImportedPolicy(ctx context.Context, arg TakeOverImportedPolicyParams) (Policy, error)
+	// #3216: whether any active control has an own ID, so the list names its
+	// ID column the same on every page.
+	TenantHasOwnControlID(ctx context.Context, tenantID pgtype.UUID) (bool, error)
 	// Names are unique across the built-ins and the tenant's own themes; the
 	// two partial unique indexes only cover each namespace on its own.
 	ThemeNameTaken(ctx context.Context, arg ThemeNameTakenParams) (bool, error)

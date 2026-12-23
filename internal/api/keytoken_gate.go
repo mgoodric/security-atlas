@@ -26,6 +26,9 @@ var keyTokenRefusedPaths = []string{
 	"/v1/admin/super-admins",
 	"/v1/admin/tenants",
 	"/v1/admin/llm-routing",
+	// #3268: tenant policy (module switches, the import local-LLM opt-in).
+	"/v1/admin/features/",
+	"/v1/controls/imports/settings",
 	"/v1/tenants",
 	"/v1/calendar/subscription",
 	"/v1/me/api-keys",

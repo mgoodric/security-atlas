@@ -41,6 +41,7 @@ const FRESH_VIEW_FILTERS = {
   scope: ALL,
   anchor_fit: ALL,
   owner: ALL,
+  ref: ALL,
   sort: ALL,
 };
 
@@ -54,6 +55,7 @@ describe("sanitizeFilters", () => {
       scope: "00000000-0000-4000-8000-000000002131",
       anchor_fit: "none",
       owner: "none",
+      ref: "ACME-01",
       sort: "-last_observed_at",
       // Injection attempt — an arbitrary key that must NOT survive.
       malicious: "DROP TABLE controls",
@@ -67,6 +69,7 @@ describe("sanitizeFilters", () => {
       scope: "00000000-0000-4000-8000-000000002131",
       anchor_fit: "none",
       owner: "none",
+      ref: "ACME-01",
       sort: "-last_observed_at",
     });
     expect((out as Record<string, unknown>).malicious).toBeUndefined();

@@ -525,6 +525,7 @@ func controlWiresFromRows(rows []dbx.ListControlsForAnchorsRow) []controlWire {
 			BundleID:           c.BundleID,
 			Version:            c.Version,
 			SCFAnchorID:        uuidStr(c.ScfAnchorID),
+			OrgControlID:       c.OrgControlID,
 			Title:              c.Title,
 			ControlFamily:      c.ControlFamily,
 			ImplementationType: string(c.ImplementationType),
