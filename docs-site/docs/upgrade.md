@@ -218,23 +218,25 @@ fails. It changes no account. Resolve them, then run the migration again.
    account is used (`sso`, `scim`, `password`, `super_admin`).
 
 2. For each address, keep the account the person signs in with. Give every
-   other account of that address a different address and disable it. Disabling
-   alone is not enough, because the account still holds the address.
+   other account of that address a different one. The command below adds the
+   account's own id, so two changed accounts cannot collide:
 
    ```sh
    $COMPOSE exec -T postgres psql -U atlas_migrate -d security_atlas \
      -v ON_ERROR_STOP=1 -v id='<USER ID from the list>' <<'SQL'
-   UPDATE users SET email = email || '.duplicate', status = 'disabled', active = false,
-          updated_at = now() WHERE id = :'id';
-   UPDATE sessions SET revoked_at = now() WHERE user_id = :'id' AND revoked_at IS NULL;
+   UPDATE users SET email = email || '.duplicate-' || id, updated_at = now()
+    WHERE id = :'id';
    SQL
    ```
 
-   Nothing moves to the kept account: give it any roles or ownership it needs
-   once the server is up.
-
 3. Run the list again until it prints `no duplicate email addresses`, then
    `$COMPOSE up -d`.
+
+4. Changing the address does not end the other account's access. Once the
+   server is up, remove it under **Admin, Users**: **Revoke roles** with
+   remove membership ticked, which disables the account and revokes its
+   sessions and API keys. Nothing moves to the kept account, so give that one
+   any roles or ownership it needs.
 
 If your identity provider still sends the old address for an account you
 changed, its next sign-in or SCIM update for that account is refused. Remove

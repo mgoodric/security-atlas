@@ -37,9 +37,8 @@ const FieldOwner = "owner"
 // resolveOwners maps each owner cell, lowercased, to the active user of
 // the caller's tenant whose email it is. A cell that names no such user is
 // absent from the result. Another tenant's users are invisible under RLS
-// and excluded by the tenant predicate besides; an address held by two
-// users of the tenant (users_email_per_tenant_unique is case-sensitive)
-// matches neither.
+// and excluded by the tenant predicate besides. A tenant holds one user per
+// address in any letter case (#3312).
 func (s *Store) resolveOwners(ctx context.Context, owners []string) (map[string]uuid.UUID, error) {
 	out := map[string]uuid.UUID{}
 	var emails []string
