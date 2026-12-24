@@ -164,7 +164,7 @@ export function MappingRemaps() {
               }
             >
               {sending.length < offered.length
-                ? `Approve first ${sending.length} of ${unchanged.length} unchanged edges`
+                ? `Approve first ${sending.length} of ${offered.length} unchanged edges`
                 : held > 0
                   ? `Approve ${sending.length} of ${unchanged.length} unchanged edges`
                   : `Approve all unchanged edges (${sending.length})`}

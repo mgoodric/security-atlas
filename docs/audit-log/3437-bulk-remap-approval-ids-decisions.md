@@ -10,8 +10,9 @@ D2 (the confirmation by number), and the "selects the tenant's `open`,
 
 ## D1: A call without ids is refused (breaking)
 
-`approve-unchanged` with no `proposal_ids`, or an empty list, is a 400 that
-says what to send. Keeping "approve whatever is open" for a call without ids
+`approve-unchanged` with no list (`proposal_ids` for controls, `proposals` for
+edges), or an empty one, is a 400 that says what to send. So is an edge
+approval, bulk or single, without a `content_digest` (D3). Keeping "approve whatever is open" for a call without ids
 would leave the unsafe behaviour one omitted field away, and since #3329 and
 #3451 only a web sign-in can approve, so no script depends on it. The web app
 is the one caller and sends the list. `atlas-cli catalog remap
@@ -47,7 +48,9 @@ single approval. A missing digest is a 400.
 A control proposal needs no digest. The card shows the control's title and
 bundle id, the two anchors and the releases. A re-import never rewrites a
 proposal's class or successors (it only marks an open control proposal
-`rebound`), imported anchors are frozen, and a title change makes a new control
+`rebound`). An imported release's anchors are frozen: the trigger of
+`20260916000000_scf_anchor_immutability.sql` rejects a change to their code,
+family, title, description or subtopics. And a title change makes a new control
 version, which the approval already skips. In-place control updates change the
 description, references, fit note and query descriptions, none of which the
 card shows, and the approval carries the control's current manifest forward.

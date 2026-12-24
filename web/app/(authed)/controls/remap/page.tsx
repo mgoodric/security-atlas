@@ -207,7 +207,7 @@ export default function RemapReviewPage() {
                   }
                 >
                   {sending.length < offered.length
-                    ? `Approve first ${sending.length} of ${open.length} unchanged`
+                    ? `Approve first ${sending.length} of ${offered.length} unchanged`
                     : held > 0
                       ? `Approve ${sending.length} of ${open.length} unchanged`
                       : `Approve all unchanged (${sending.length})`}
