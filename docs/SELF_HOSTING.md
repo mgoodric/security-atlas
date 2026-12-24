@@ -617,13 +617,21 @@ curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8080/re
 ```
 
 Sign in with a password, as an administrator of the tenant who is also a super
-admin if you need to grant super admin. `TENANT`, `KEPT` and `CHANGED` are the
-tenant and user IDs from the duplicate list:
+admin if you need to grant super admin. If that administrator is the account
+you renamed, `ADMIN` is its new address. The commands need `jq` and bash or
+zsh. `TENANT`, `KEPT` and `CHANGED` are the tenant and user IDs from the
+duplicate list, and `ROLE` is the role the kept account needs. Paste this, then
+type the password:
 
 ```sh
 TENANT='<tenant ID>' KEPT='<user ID you kept>' CHANGED='<user ID you renamed>'
-export TENANT ADMIN='<administrator email>'
+export TENANT ROLE='<role>' ADMIN='<administrator email>'
 printf 'Password: '; read -rs PW; echo; export PW
+```
+
+Then step 4, giving the kept account its role (expect `[200]`):
+
+```sh
 TOKEN=$(jq -n '{tenant_id: env.TENANT, email: env.ADMIN, password: env.PW}' |
   curl -fsS -H 'Content-Type: application/json' -d @- \
     http://localhost:8080/auth/local/login | jq -r .token)
@@ -634,18 +642,26 @@ api() {
     -H 'Content-Type: application/json' -d "$2" "http://localhost:8080$1"
 }
 
-# Step 4: the roles the kept account needs (here, admin).
 api /v1/admin/users/assign \
-  "{\"tenant_id\":\"$TENANT\",\"user_id\":\"$KEPT\",\"roles\":[\"admin\"]}"
-# Step 4, only if the changed account was a super admin.
+  "{\"tenant_id\":\"$TENANT\",\"user_id\":\"$KEPT\",\"roles\":[\"$ROLE\"]}"
+```
+
+Only if the changed account was a super admin, make the kept one a super admin
+too (expect `[200]`):
+
+```sh
 api /v1/admin/super-admins "{\"user_id\":\"$KEPT\"}"
-# Step 5: disable the changed account; revokes its sessions and API keys.
+```
+
+Then step 5, which disables the changed account and revokes its sessions and
+API keys (expect `[204]`):
+
+```sh
 api /v1/admin/users/revoke \
   "{\"tenant_id\":\"$TENANT\",\"user_id\":\"$CHANGED\",\"remove_membership\":true}"
 ```
 
-The first two answer `[200]` and the last `[204]`. Then turn the sign-in off
-again:
+Then turn the sign-in off again:
 
 ```sh
 docker compose up -d atlas && rm admin-api.yml
