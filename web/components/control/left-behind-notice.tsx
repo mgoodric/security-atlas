@@ -8,7 +8,11 @@ import {
 } from "@/lib/carry-forward";
 
 // links is optional so a body without the field renders nothing.
-export function LeftBehindNotice({ links }: { links?: LinksLeftBehind }) {
+export function LeftBehindNotice({
+  links,
+}: {
+  links?: LinksLeftBehind | null;
+}) {
   if (!links) return null;
   const summary = leftBehindSummary(links);
   if (!summary) return null;

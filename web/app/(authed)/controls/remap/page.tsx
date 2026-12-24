@@ -19,6 +19,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 
+import { LeftBehindNotice } from "@/components/control/left-behind-notice";
 import { PageShell } from "@/components/shell/page-shell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -30,7 +31,9 @@ import {
   fetchEdgeRemapProposals,
   fetchRemapProposals,
   type RemapClass,
+  type RemapDecision,
 } from "@/lib/api/remap";
+import { leftBehindSummary } from "@/lib/carry-forward";
 import {
   REMAP_CLASS_LABELS,
   edgesFor,
@@ -72,6 +75,12 @@ export default function RemapReviewPage() {
     mutationFn: bulkApproveUnchanged,
     onSuccess: () => qc.invalidateQueries({ queryKey: ["remap-proposals"] }),
   });
+
+  // #3373: what each approval on this visit left on earlier versions.
+  const [approved, setApproved] = useState<RemapDecision[]>([]);
+  const leftBehind = [...approved, ...(bulk.data?.approved ?? [])].filter(
+    (d) => d.links_left_behind && leftBehindSummary(d.links_left_behind) !== "",
+  );
 
   const groups = proposalsQ.data
     ? pendingByClass(proposalsQ.data.proposals)
@@ -141,6 +150,24 @@ export default function RemapReviewPage() {
             </Alert>
           ) : null}
 
+          {leftBehind.map((d) => (
+            <div
+              key={d.proposal_id}
+              className="space-y-1 text-sm"
+              data-testid="remap-left-behind"
+            >
+              <Link
+                href={`/controls/${encodeURIComponent(
+                  d.new_control_id ?? d.legacy_control_id,
+                )}`}
+                className="underline underline-offset-3"
+              >
+                {ownLabel(d.legacy_control_id) ?? d.bundle_id}
+              </Link>
+              <LeftBehindNotice links={d.links_left_behind} />
+            </div>
+          ))}
+
           <div role="tabpanel" className="space-y-4">
             {canDecide && tab === "unchanged" && active.length > 0 ? (
               <div className="flex items-center gap-3">
@@ -190,6 +217,7 @@ export default function RemapReviewPage() {
               active.map((p) => (
                 <ProposalCard
                   canDecide={canDecide}
+                  onApproved={(d) => setApproved((prev) => [...prev, d])}
                   key={p.id}
                   proposal={p}
                   edges={edges ? edgesFor(p, edges) : null}
