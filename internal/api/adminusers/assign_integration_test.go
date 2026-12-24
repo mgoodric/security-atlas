@@ -560,3 +560,28 @@ func assertSyntheticBackfill(t *testing.T, originUserID uuid.UUID) {
 		t.Errorf("origin %s idp_subject = %q; want %q (origin user id)", originUserID, subject, originUserID.String())
 	}
 }
+
+// #3312: another principal in the destination tenant holds the address in
+// another letter case. The assign is refused and writes no membership.
+func TestAssign_AddressHeldInAnotherCaseIsAConflict(t *testing.T) {
+	skipIfNoAdminPool(t)
+	sessionTenant := seedTenant478(t, "test-3312-session")
+	destTenant := seedTenant478(t, "test-3312-dest")
+	actorID := seedUser478(t, sessionTenant, "actor-3312@example.com", "Actor", "https://idp.test/", "actor-3312")
+	seedSuperAdmin(t, actorID)
+	targetID := seedUser478(t, sessionTenant, "held-3312@example.com", "Target", "https://idp.test/", "target-3312")
+	seedUser478(t, destTenant, "Held-3312@example.com", "Other", "https://idp.test/", "other-3312")
+
+	rr := doJSON(t, newRouter478(t, sessionTenant, actorID, true), http.MethodPost, "/v1/admin/users/assign",
+		map[string]any{"user_id": targetID.String(), "tenant_id": destTenant.String(), "roles": []string{"viewer"}})
+	if rr.Code != http.StatusConflict {
+		t.Fatalf("assign = %d %s, want 409", rr.Code, rr.Body.String())
+	}
+	var n int
+	if err := adminPool.QueryRow(context.Background(), `SELECT count(*) FROM users WHERE tenant_id = $1`, destTenant).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Errorf("accounts in the destination tenant = %d, want 1", n)
+	}
+}

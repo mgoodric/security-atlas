@@ -1,6 +1,6 @@
 # #3344 — own control ID in the remaining exports, reports and messages
 
-detection_tier_actual: none
+detection_tier_actual: manual_review
 detection_tier_target: none
 
 ## Decisions

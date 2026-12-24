@@ -17,6 +17,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
+	"github.com/mgoodric/security-atlas/internal/control"
 	"github.com/mgoodric/security-atlas/internal/controlimport"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
@@ -292,6 +293,10 @@ func writeDecisionError(w http.ResponseWriter, r *http.Request, err error) {
 		errors.Is(err, controlimport.ErrReasonRequired):
 		httpresp.WriteError(w, http.StatusBadRequest, msg)
 	default:
+		if changed, ok := control.FrameworkChanged(err); ok {
+			httpresp.WriteError(w, http.StatusConflict, changed)
+			return
+		}
 		httperr.WriteInternal(w, r, "controlimports", err)
 	}
 }
