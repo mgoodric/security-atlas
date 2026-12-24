@@ -14,16 +14,18 @@ func TestCheckSignVersion(t *testing.T) {
 		err     error
 		refused bool
 	}{
-		"the minimum":         {out: `{"gitVersion":"v3.1.7"}`},
-		"a later patch":       {out: `{"gitVersion":"v3.1.10"}`},
-		"a later minor":       {out: `{"gitVersion":"v3.2.0"}`},
-		"a later major":       {out: `{"gitVersion":"v4.0.0"}`},
-		"the patch before":    {out: `{"gitVersion":"v3.1.6"}`, refused: true},
-		"v3.0.6":              {out: `{"gitVersion":"v3.0.6"}`, refused: true},
-		"an older major":      {out: `{"gitVersion":"v2.9.9"}`, refused: true},
-		"a development build": {out: `{"gitVersion":"devel"}`},
-		"no JSON":             {out: "GitVersion: v3.0.6"},
-		"no answer":           {err: errors.New("exit status 1")},
+		"the minimum":                      {out: `{"gitVersion":"v3.1.7"}`},
+		"a later patch":                    {out: `{"gitVersion":"v3.1.10"}`},
+		"a later minor":                    {out: `{"gitVersion":"v3.2.0"}`},
+		"a later major":                    {out: `{"gitVersion":"v4.0.0"}`},
+		"the patch before":                 {out: `{"gitVersion":"v3.1.6"}`, refused: true},
+		"v3.0.6":                           {out: `{"gitVersion":"v3.0.6"}`, refused: true},
+		"an older major":                   {out: `{"gitVersion":"v2.9.9"}`, refused: true},
+		"a development build":              {out: `{"gitVersion":"devel"}`},
+		"a pseudo-version":                 {out: `{"gitVersion":"v3.0.0-20260101120000-0123456789ab"}`},
+		"a pseudo-version after a release": {out: `{"gitVersion":"v3.0.7-0.20260101120000-0123456789ab+dirty"}`},
+		"no JSON":                          {out: "GitVersion: v3.0.6"},
+		"no answer":                        {err: errors.New("exit status 1")},
 	} {
 		c := New(withRunner(runnerFunc(func(context.Context, string, []string, []byte, ...string) ([]byte, []byte, error) {
 			return []byte(tc.out), nil, tc.err

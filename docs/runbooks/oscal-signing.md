@@ -52,7 +52,7 @@ is signed** differs.
 | ------------------ | ---------------------------------- | ------------------------- | -------------------------------- | ------- | ------------------------------------ |
 | `embedded-ed25519` | none (Go binary only)              | none                      | raw public key in manifest       | YES     | `atlas oscal verify` (bespoke)       |
 | `cosign-kms`       | `cosign` v3.1.7+ and a KMS         | KMS endpoint only         | the KMS key + its IAM policy     | no      | stock `cosign verify-blob`           |
-| `cosign-keyless`   | `cosign` + your own Fulcio + Rekor | your Sigstore (and Rekor) | an OIDC identity in a short cert | no      | `atlas oscal verify` (runs `cosign`) |
+| `cosign-keyless`   | `cosign` v3.1.7+, own Fulcio/Rekor | your Sigstore (and Rekor) | an OIDC identity in a short cert | no      | `atlas oscal verify` (runs `cosign`) |
 
 `embedded-ed25519` and `cosign-kms` use no Fulcio, Rekor or OIDC identity, and
 never upload to a transparency log. `cosign-keyless` uses all three, and only

@@ -305,6 +305,16 @@ func newOscalVerifyCmd() *cobra.Command {
 	return cmd
 }
 
+// signingCosignVersion is the version config-check prints, or the refusal
+// signing would give.
+func signingCosignVersion(ctx context.Context, client *cosign.Client) (string, error) {
+	version, err := client.CheckSignVersion(ctx)
+	if version == "" {
+		version = "not reported"
+	}
+	return escapeText(version), err
+}
+
 func newOscalConfigCheckCmd() *cobra.Command {
 	var probe bool
 	cmd := &cobra.Command{
@@ -314,7 +324,8 @@ func newOscalConfigCheckCmd() *cobra.Command {
 whether its prerequisites are met. For cosign-kms it checks that the cosign
 binary is present and (with --probe) that the configured KMS key is usable
 for signing right now. For cosign-keyless it checks that the binary is
-present and reports whether the identity token is set.`,
+present and reports whether the identity token is set. Both cosign modes
+report the cosign version, and fail if it is too old to sign with.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := oscal.ResolveSigningConfig(os.LookupEnv)
@@ -332,6 +343,11 @@ present and reports whether the identity token is set.`,
 						"(install cosign, set %s, or switch to embedded-ed25519)", oscal.EnvCosignBinary)
 				}
 				lw.printf("  cosign binary:  present\n")
+				version, err := signingCosignVersion(cmd.Context(), client)
+				if err != nil {
+					return err
+				}
+				lw.printf("  cosign version: %s\n", version)
 				if probe {
 					ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
 					defer cancel()
@@ -349,6 +365,11 @@ present and reports whether the identity token is set.`,
 						"(install cosign, set %s, or switch to embedded-ed25519)", oscal.EnvCosignBinary)
 				}
 				lw.printf("  cosign binary:    present\n")
+				version, err := signingCosignVersion(cmd.Context(), client)
+				if err != nil {
+					return err
+				}
+				lw.printf("  cosign version:   %s\n", version)
 				lw.printf("  fulcio (private): %s\n", cfg.FulcioURL)
 				lw.printf("  rekor (private):  %s\n", cfg.RekorURL)
 				if _, terr := (envIdentityTokenSource{}).IdentityToken(cmd.Context()); terr != nil {
