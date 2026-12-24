@@ -138,6 +138,21 @@ The `before` / `after` JSONB pair makes diff reconstruction trivial.
 All nine ride the same append-only RLS pattern and all are tenant-
 isolated.
 
+## Identity provider changes
+
+Two more tables are part of the unified log, the Activity feed and the
+export:
+
+| Table                  | `kind`       | What it records                                    |
+| ---------------------- | ------------ | -------------------------------------------------- |
+| `scim_audit_log`       | `scim`       | A user added, changed or deactivated over SCIM.    |
+| `group_role_audit_log` | `group_role` | A role granted or revoked by an IdP group mapping. |
+
+Neither row names a person as its actor. The actor is `system:scim` or
+`system:group-mapping`; the SCIM credential id, or the role and group,
+are in the payload. Admins, auditors and GRC engineers see these rows;
+viewers and control owners do not. Only an admin sees their payload.
+
 ## Querying the unified API
 
 The aggregator (slice 124) provides a single endpoint that UNIONs across

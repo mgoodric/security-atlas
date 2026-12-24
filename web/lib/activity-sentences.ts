@@ -4,8 +4,9 @@
 // an event-kind -> template map. A template sees only the row's envelope
 // (kind, action, target_type, target_id). payload_json is null for rows
 // whose source the caller cannot read (#2379) and carries only
-// changed-field names for risk rows (#2367), so the one template that reads
-// it (a role change, #3311) has a sentence for its absence. The actor is
+// changed-field names for risk rows (#2367), so a template that reads it (a
+// role change, #3311; a group-mapped role, #3412) has a sentence for its
+// absence. The actor is
 // rendered by <Person> on the page, not here.
 //
 // Every known kind is either given a template or mapped explicitly to
@@ -191,6 +192,46 @@ function roleChange(row: SentenceRow): Sentence {
   };
 }
 
+// scim_audit_log.action and group_role_audit_log.change (#3412). The
+// subject renders as "System", so each phrase names where the change came
+// from. The target is the affected user.
+const SCIM_PHRASES: Record<string, string> = {
+  "user.provision": "added, from the identity provider, the account of",
+  "user.replace":
+    "replaced, from the identity provider, the account details of",
+  "user.patch": "updated, from the identity provider, the account of",
+  "user.deprovision": "deactivated, from the identity provider, the account of",
+  "user.reprovision": "reactivated, from the identity provider, the account of",
+  "user.delete": "removed, from the identity provider, the account of",
+  tenant_last_admin_deprovisioned:
+    "left no active admin, after an identity provider change, by deactivating",
+};
+
+const GROUP_ROLE_PHRASES: Record<string, string> = {
+  grant: "granted, from a group mapping, a role to",
+  revoke: "removed, from a group mapping, a role from",
+};
+
+// A change to the user named by target_id, which a SCIM row may lack.
+function userChange(row: SentenceRow, phrase: string): Sentence {
+  if (!row.target_id) return sentence(row, `${phrase} a user`, "");
+  return { ...sentence(row, phrase, ""), person: true };
+}
+
+// The role is in the payload, which only a tenant admin receives.
+function groupRole(row: SentenceRow): Sentence {
+  const phrase = GROUP_ROLE_PHRASES[row.action];
+  if (!phrase)
+    return userChange(row, "recorded a group-mapping change affecting");
+  const role = (row.payload_json as { role?: unknown } | null)?.role;
+  return userChange(
+    row,
+    typeof role === "string"
+      ? phrase.replace("a role", `the ${nounOf(role)} role`)
+      : phrase,
+  );
+}
+
 const FLAG_PHRASES: Record<string, string> = {
   "feature_flag.enable": "enabled",
   "feature_flag.disable": "disabled",
@@ -276,6 +317,13 @@ export const KIND_TEMPLATES: Record<AuditLogKind, Template | typeof GENERIC> = {
       row.action === "no_fit" ? "confirmed no SCF fit for" : "mapped",
       "control",
     ),
+  scim: (row) =>
+    userChange(
+      row,
+      SCIM_PHRASES[row.action] ??
+        "recorded an identity provider event affecting",
+    ),
+  group_role: groupRole,
 };
 
 function isKnownKind(kind: string): kind is AuditLogKind {

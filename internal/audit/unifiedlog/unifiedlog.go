@@ -99,6 +99,12 @@ const (
 	// KindControlAnchorChoice is control_anchor_choice_audit_log (#3215):
 	// a person mapped an unanchored control, or confirmed nothing fits.
 	KindControlAnchorChoice Kind = "control_anchor_choice"
+	// KindSCIM is scim_audit_log (#3412): a user changed by the identity
+	// provider over SCIM.
+	KindSCIM Kind = "scim"
+	// KindGroupRole is group_role_audit_log (#3412): a role granted or
+	// revoked by an IdP group mapping.
+	KindGroupRole Kind = "group_role"
 )
 
 // SubjectModule constants (slice 180). The module identifier tagged onto
@@ -138,6 +144,8 @@ var AllKinds = []Kind{
 	KindControlCarryForward,
 	KindControlAnchorChoice,
 	KindFrameworkImport,
+	KindSCIM,
+	KindGroupRole,
 }
 
 // IsCanonical reports whether k is one of the canonical kinds in [AllKinds].

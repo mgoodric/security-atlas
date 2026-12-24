@@ -259,3 +259,61 @@ describe("groupByDay", () => {
     expect(groups[0].label).toBe("Unknown date");
   });
 });
+
+describe("identity provider and group mapping rows (#3412)", () => {
+  const user = "6f1c2d3e-4b5a-4c6d-8e7f-901234567890";
+
+  it("gives each SCIM action its own sentence about the person", () => {
+    const actions = [
+      "user.provision",
+      "user.replace",
+      "user.patch",
+      "user.deprovision",
+      "user.reprovision",
+      "user.delete",
+      "tenant_last_admin_deprovisioned",
+    ];
+    const sentences = actions.map((a) =>
+      describeEvent(row("scim", a, "user", user)),
+    );
+    expect(new Set(sentences.map((s) => s.phrase)).size).toBe(actions.length);
+    for (const s of sentences) {
+      expect(s).toMatchObject({ noun: "", targetId: user, person: true });
+      expect(s.phrase).toContain("identity provider");
+    }
+  });
+
+  it("names the group-mapped role only when the payload is sent", () => {
+    const grant = row("group_role", "grant", "user", user);
+    expect(describeEvent(grant).phrase).toBe(
+      "granted, from a group mapping, a role to",
+    );
+    expect(
+      describeEvent({ ...grant, payload_json: { role: "grc_engineer" } })
+        .phrase,
+    ).toBe("granted, from a group mapping, the grc engineer role to");
+    expect(
+      describeEvent(row("group_role", "revoke", "user", user)),
+    ).toMatchObject({
+      phrase: "removed, from a group mapping, a role from",
+      person: true,
+    });
+  });
+
+  it("reads an unknown action as a neutral text", () => {
+    expect(describeEvent(row("scim", "user.x", "user", user)).phrase).toBe(
+      "recorded an identity provider event affecting",
+    );
+    expect(describeEvent(row("group_role", "x", "user", user)).phrase).toBe(
+      "recorded a group-mapping change affecting",
+    );
+  });
+
+  it("says 'a user' when the row names none", () => {
+    const s = describeEvent(row("scim", "user.delete", "user", ""));
+    expect(s.phrase).toBe(
+      "removed, from the identity provider, the account of a user",
+    );
+    expect(s.person).toBeUndefined();
+  });
+});

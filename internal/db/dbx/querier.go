@@ -3672,7 +3672,7 @@ type Querier interface {
 	ListThreadForScope(ctx context.Context, arg ListThreadForScopeParams) ([]ListThreadForScopeRow, error)
 	// Slice 124 — unified audit-log aggregation query.
 	//
-	// One SQL statement: UNION ALL across the nine per-domain audit-log tables,
+	// One SQL statement: UNION ALL across the per-domain audit-log tables,
 	// each projected to the canonical Entry shape
 	// (occurred_at, actor_id, tenant_id, kind, target_type, target_id, action,
 	//  payload_json, subject_module),
@@ -3761,7 +3761,7 @@ type Querier interface {
 	// for the Activity page's actor picker. A person or API key is listed
 	// from /v1/people instead, so only these shapes are returned.
 	//
-	// The branches mirror ListUnifiedAuditLog's seventeen sources, projected to
+	// The branches mirror ListUnifiedAuditLog's sources, projected to
 	// what the visibility rules read: the same window, the slice 270
 	// non-privileged predicate and the slice 669 read-telemetry predicate.
 	// `TestMachineActorsQueryMirrorsUnifiedLog` fails when a source is added
