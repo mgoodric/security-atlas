@@ -264,3 +264,77 @@ func TestBootstrapAndRecoveryKeys_UnauthorizedOverHTTP(t *testing.T) {
 		t.Fatalf("super_admin JWT: mark-first-signin = %d, want 200", got)
 	}
 }
+
+// After a real reset, an ordinary user's sign-in leaves the recovery key, its
+// file and the marker alone; an admin's sign-in ends all three.
+func TestFirstSignin_OrdinaryUserAfterRealReset(t *testing.T) {
+	ctx := context.Background()
+	app := dbtest.NewAppPool(t)
+	admin := dbtest.NewShadowMigratePool(t, "tenants", "users")
+
+	resetPlatformStatus(t, admin)
+	t.Cleanup(func() { resetPlatformStatus(t, admin) })
+	tenant, viewer, adminUser := uuid.New(), uuid.New(), uuid.New()
+	if _, err := admin.Exec(ctx,
+		`INSERT INTO tenants (id, name, is_bootstrap_tenant) VALUES ($1, 'Default Tenant', TRUE)`, tenant); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	for id, role := range map[uuid.UUID]string{viewer: "viewer", adminUser: "admin"} {
+		if _, err := admin.Exec(ctx,
+			`INSERT INTO users (id, tenant_id, email, display_name) VALUES ($1, $2, $3, 'Sample')`,
+			id, tenant, role+"@example.test"); err != nil {
+			t.Fatalf("seed user: %v", err)
+		}
+		if _, err := admin.Exec(ctx,
+			`INSERT INTO user_roles (tenant_id, user_id, role) VALUES ($1, $2, $3)`,
+			tenant, id.String(), role); err != nil {
+			t.Fatalf("seed role: %v", err)
+		}
+	}
+	status_ := platform.NewStatus(app, admin)
+	if _, err := status_.MarkFirstSignin(ctx, time.Now()); err != nil {
+		t.Fatalf("MarkFirstSignin: %v", err)
+	}
+	srv := New(Config{})
+	srv.AttachPlatformStatus(status_)
+	srv.AttachPlatformResetter(status_)
+	tokenPath := filepath.Join(t.TempDir(), "bootstrap-token")
+	srv.AttachBootstrapTokenPath(tokenPath)
+	if _, err := srv.IssueBootstrapFixedAdminCredential(tenant.String(), recoveryEnvToken); err != nil {
+		t.Fatalf("IssueBootstrapFixedAdminCredential: %v", err)
+	}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	go func() { _ = srv.GRPC.Serve(lis) }()
+	t.Cleanup(srv.GRPC.Stop)
+	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	resp, err := adminv1.NewAdminCredentialsServiceClient(conn).
+		ResetBootstrap(adminCall(recoveryEnvToken), &adminv1.ResetBootstrapRequest{Force: true})
+	if err != nil {
+		t.Fatalf("ResetBootstrap: %v", err)
+	}
+
+	check := func(who string, ended bool) {
+		t.Helper()
+		srv.signInCleanup.Wait()
+		first, err := status_.IsFirstInstall(ctx)
+		if err != nil {
+			t.Fatalf("IsFirstInstall: %v", err)
+		}
+		_, statErr := os.Stat(tokenPath)
+		_, authErr := srv.credStore.Authenticate(resp.GetBearerToken())
+		if first == ended || os.IsNotExist(statErr) != ended || (authErr != nil) != ended {
+			t.Fatalf("after %s: first_install=%t file err=%v key err=%v; want ended=%t", who, first, statErr, authErr, ended)
+		}
+	}
+	srv.endFirstInstallOnSignIn(ctx, viewer, tenant)
+	check("a viewer", false)
+	srv.endFirstInstallOnSignIn(ctx, adminUser, tenant)
+	check("an admin", true)
+}

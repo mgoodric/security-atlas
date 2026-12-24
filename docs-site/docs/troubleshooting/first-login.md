@@ -2,7 +2,7 @@
 
 A first-time user installing the docker-compose self-host bundle (slice 037) or the Helm chart (slice 038) lands on `/login`. On a single-tenant install (the default) the page asks only for an email and password: sign in with `ATLAS_DEFAULT_USER_EMAIL` / `ATLAS_DEFAULT_USER_PASSWORD`, with no tenant ID. The email/password form stays available after the first sign-in. If you are locked out of that account, [set its password on the server](../install.md#change-reset-or-recover-a-password) with `atlas-cli users reset-password` (from release 3.0.0). This page walks through every common failure mode.
 
-The bootstrap admin token is the `ATLAS_BOOTSTRAP_TOKEN` you configured, an API key that administers API keys and other gRPC and CLI calls. **It does not sign in to the web app**: the HTTP API accepts only JWTs and answers 401 to it. The server registers it at startup and never writes it to its log. An empty value, or a placeholder such as `changeme`, registers none.
+The bootstrap admin token is the `ATLAS_BOOTSTRAP_TOKEN` you configured, an API key. The server registers it at startup and never writes it to its log. An empty value, or a placeholder such as `changeme`, registers none. It administers API keys and other gRPC and CLI calls. **It does not sign in to the web app**: the HTTP API accepts only JWTs and answers 401 to it.
 
 | Path                  | Command                                                                                              |
 | --------------------- | ---------------------------------------------------------------------------------------------------- |
@@ -12,13 +12,13 @@ The bootstrap admin token is the `ATLAS_BOOTSTRAP_TOKEN` you configured, an API 
 
 The token is **not single-use**: it is an admin API key that stays valid until you [change the configured value](https://github.com/mgoodric/security-atlas/blob/main/docs/SELF_HOSTING.md#bootstrap-credential--rotate-it). Only the file is temporary.
 
-The **Developer sign-in** card on `/login` takes an atlas JWT only. That card is offered only while the install is in first-install state, which means no one has signed in yet, or a `--reset-bootstrap` (below) has put the install back into it. Set `ATLAS_WEB_DEV_TOKEN_SIGNIN=true` on the `web` service to keep it available afterwards. See the [configuration reference](../configuration.md#web). If the web server cannot read the install state, it hides the card and refuses token sign-in.
+The **Developer sign-in** card on `/login` takes an atlas JWT only. That card is offered only while the install is in first-install state, which means no admin of the bootstrap tenant and no super admin has signed in yet, or a `--reset-bootstrap` (below) has put the install back into it. After such a sign-in (password, invite or SSO; another user's sign-in does not count), `/login` shows only the email and password form, and the web server refuses a pasted token. Set `ATLAS_WEB_DEV_TOKEN_SIGNIN=true` on the `web` service to keep the card available afterwards. See the [configuration reference](../configuration.md#web). If the web server cannot read the install state, it hides the card and refuses token sign-in. The role is checked for the tenant the sign-in names: signing in to another tenant and then switching to the bootstrap tenant does not end the state (a super admin does, from any tenant).
 
 ---
 
 ## Reading the token file
 
-The server writes the file at each start until someone has signed in, and removes it at the first start after that. If you change the token or turn it off, delete an existing file yourself.
+The server writes the file at each start until someone has signed in. It removes it when an admin signs in as above, and at every later start, whatever the file holds, so a replica that did not handle that sign-in drops its copy when it restarts. Until an admin has signed in, if you change the token or turn it off, delete an existing file yourself.
 
 **Verified on docker-compose:**
 
@@ -40,7 +40,7 @@ If the file is also gone (someone signed in already) but you have no admin sessi
 
 ## Locked out of the web app { #token-was-already-consumed-but-no-session-was-established }
 
-The file is deleted when someone calls `/v1/install/mark-first-signin`, typically on a successful sign-in, and `platform_status.first_signin_at` is set.
+An admin has signed in, or someone called `/v1/install/mark-first-signin`, so `platform_status.first_signin_at` is set and the file is deleted.
 
 **To get back into the web app**, run `atlas-cli users reset-password --email <address>` on the server. The commands for docker-compose and Helm are under [Change, reset or recover a password](../install.md#change-reset-or-recover-a-password). It needs release 3.0.0 or later, and works only for an existing local account, not an SSO-only one.
 
@@ -71,15 +71,13 @@ The `--force` flag is the foot-gun gate: without it the CLI refuses because re-i
 
 `--token` must be an admin API key on an install with one tenant, or a super_admin JWT (with `--http-endpoint http://atlas:8080`) on any install. On an install with more than one tenant an admin API key is refused. `--scope` and `--kinds` are refused with `--reset-bootstrap`.
 
-**A recovery key is not a web sign-in.** It does not sign in to the web app, and
-it cannot change who has access or how people sign in: roles, super admins, module access, group-role
-mappings, audit-period auditors, invites, password-reset links or SSO. If that is what you need, set your password with
-`atlas-cli users reset-password` (it connects to the database, see
-`--dsn`) and sign in with email and password.
+**A recovery key is not a web sign-in.** The HTTP API refuses the key.
+To get into the web UI, set your password with `atlas-cli users reset-password`
+(it connects to the database, see `--dsn`) and sign in with email and password.
 
 **The recovery key expires.** It lasts 24h by default. Pass `--ttl` to change that, up to `168h` (7 days). The key cannot be made non-expiring.
 
-**Revoke it after you sign in.** If the first sign-in uses another credential, the platform revokes the recovery key itself. Once you can sign in another way (local password or SSO), revoke it:
+**Revoke it after you sign in.** When an admin of the bootstrap tenant or a super admin signs in with a password, an invite or SSO, the platform revokes the recovery key itself. To revoke it yourself:
 
 ```sh
 atlas-cli credentials revoke --id <credential_id> --endpoint atlas:50051 --insecure --token <your admin token>

@@ -227,7 +227,14 @@ func (p *Persister) RevokeAudited(ctx context.Context, cred credstore.Credential
 // tenant context exists, and when credstore.RevokePurpose looks for recovery
 // keys it does not hold in memory (#3245).
 func (p *Persister) LoadActive() ([]credstore.PersistedCredential, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), loadTimeout)
+	return p.LoadActiveContext(context.Background())
+}
+
+var _ credstore.ContextLoader = (*Persister)(nil)
+
+// LoadActiveContext is LoadActive under ctx, still no longer than loadTimeout.
+func (p *Persister) LoadActiveContext(ctx context.Context) ([]credstore.PersistedCredential, error) {
+	ctx, cancel := context.WithTimeout(ctx, loadTimeout)
 	defer cancel()
 	rows, err := dbx.New(p.authPool).ListAllActiveAPIKeys(ctx)
 	if err != nil {

@@ -150,6 +150,8 @@ func (s stubResolver) ResolveIdp(_ context.Context, _ uuid.UUID, _ string) (oidc
 
 type harness struct {
 	app, admin *pgxpool.Pool
+	// hookOIDC, when set, is applied to the callback's handler.
+	hookOIDC func(*authapi.Handler)
 }
 
 func newHarness(t *testing.T) harness {
@@ -182,6 +184,7 @@ func newHarness(t *testing.T) harness {
 func (h harness) reset(t *testing.T) {
 	t.Helper()
 	for _, s := range []string{
+		`UPDATE platform_status SET first_signin_at = NULL, bootstrap_token_consumed_at = NULL`,
 		`DELETE FROM sessions`,
 		`DELETE FROM me_audit_log WHERE action = 'bootstrap_first_install'`,
 		`DELETE FROM super_admins`,
@@ -258,6 +261,9 @@ func (h harness) callbackVia(t *testing.T, idp *fakeIdP, urlTenant uuid.UUID) *h
 		false,
 		nil,
 	)
+	if h.hookOIDC != nil {
+		h.hookOIDC(handler)
+	}
 	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf(
 		"/auth/oidc/callback?tenant_id=%s&code=test-code&state=%s",
 		urlTenant, url.QueryEscape(state)), nil)

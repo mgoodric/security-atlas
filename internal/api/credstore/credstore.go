@@ -14,6 +14,7 @@
 package credstore
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -678,6 +679,11 @@ func (s *Store) MarkRevokedInMemory(id string) {
 // RotationGrace is how long Rotate keeps a predecessor valid.
 func (s *Store) RotationGrace() time.Duration { return s.rotationGrace }
 
+// ContextLoader is a Persister whose LoadActive can be bounded by a context.
+type ContextLoader interface {
+	LoadActiveContext(context.Context) ([]PersistedCredential, error)
+}
+
 // RevokePurpose revokes every live credential, in any tenant, marked with
 // purpose, except the one whose id is except (empty spares none). It
 // matches on the marker and the id only, never on a bearer. Returns the
@@ -690,6 +696,12 @@ func (s *Store) RotationGrace() time.Duration { return s.rotationGrace }
 // and again until a scan finds nothing new, so a rotation that commits while
 // it runs is caught. A failed scan is returned with the ids already revoked.
 func (s *Store) RevokePurpose(purpose, except string) ([]string, error) {
+	return s.RevokePurposeContext(context.Background(), purpose, except)
+}
+
+// RevokePurposeContext is RevokePurpose with ctx bounding the scan of the
+// Persister's keys, when the Persister can take one.
+func (s *Store) RevokePurposeContext(ctx context.Context, purpose, except string) ([]string, error) {
 	if purpose == "" {
 		return nil, errors.New("credstore: RevokePurpose needs a purpose")
 	}
@@ -698,9 +710,13 @@ func (s *Store) RevokePurpose(purpose, except string) ([]string, error) {
 		return revoked, err
 	}
 	// Without the lock, so a slow database never stalls authentication.
+	load := p.LoadActive
+	if c, ok := p.(ContextLoader); ok {
+		load = func() ([]PersistedCredential, error) { return c.LoadActiveContext(ctx) }
+	}
 	done := map[string]bool{}
 	for {
-		rows, err := p.LoadActive()
+		rows, err := load()
 		if err != nil {
 			return revoked, fmt.Errorf("credstore: scan for %s keys: %w", purpose, err)
 		}

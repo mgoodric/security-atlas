@@ -6569,7 +6569,7 @@ export interface components {
         };
         /**
          * @description A fresh admin credential for the caller's tenant, marked
-         *     bootstrap-recovery. The first sign-in by a different credential
+         *     bootstrap-recovery. An admin's sign-in with a different credential
          *     revokes it. The key itself cannot sign in over HTTP.
          */
         ResetBootstrapResponse: {
@@ -6577,7 +6577,7 @@ export interface components {
             file_written: boolean;
             /** @description platform_status first-sign-in and bootstrap-consumed markers were cleared. */
             status_reset: boolean;
-            /** @description Id of the minted recovery admin key. Revoke it with `atlas-cli credentials revoke` once you have signed in another way. */
+            /** @description Id of the minted recovery admin key. Revoke it with `atlas-cli credentials revoke` when you no longer need it. An admin's password or SSO sign-in also revokes it. */
             credential_id: string;
             /**
              * Format: uuid

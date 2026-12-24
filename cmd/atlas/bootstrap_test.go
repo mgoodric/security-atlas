@@ -18,6 +18,10 @@ func signedIn(v bool, err error) func(context.Context) (bool, error) {
 	return func(context.Context) (bool, error) { return v, err }
 }
 
+func firstInstall(v bool) func(context.Context) (bool, error) {
+	return func(context.Context) (bool, error) { return v, nil }
+}
+
 func tokenFile(dir string) string { return filepath.Join(dir, "bootstrap-token") }
 
 // The last four characters identify the key; nothing longer may show.
@@ -78,7 +82,7 @@ func TestSyncBootstrapTokenFile_WritesBeforeAnyoneSignsIn(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	var log bytes.Buffer
-	syncBootstrapTokenFile(context.Background(), signedIn(false, nil), operatorToken, dir, &log)
+	syncBootstrapTokenFile(context.Background(), firstInstall(true), signedIn(false, nil), operatorToken, dir, &log)
 	got, err := os.ReadFile(tokenFile(dir))
 	if err != nil || string(got) != operatorToken {
 		t.Errorf("token file = %q, %v; want the token", got, err)
@@ -94,7 +98,7 @@ func TestSyncBootstrapTokenFile_AfterSignInRemovesTheFile(t *testing.T) {
 	}
 	var log bytes.Buffer
 	for range 2 { // the second start finds no file
-		syncBootstrapTokenFile(context.Background(), signedIn(true, nil), operatorToken, dir, &log)
+		syncBootstrapTokenFile(context.Background(), firstInstall(true), signedIn(true, nil), operatorToken, dir, &log)
 		if _, err := os.Stat(tokenFile(dir)); !os.IsNotExist(err) {
 			t.Fatalf("token file still there: %v", err)
 		}
@@ -102,15 +106,64 @@ func TestSyncBootstrapTokenFile_AfterSignInRemovesTheFile(t *testing.T) {
 	assertNoToken(t, log.String(), operatorToken)
 }
 
-// reset-bootstrap writes a recovery key to the same path.
-func TestSyncBootstrapTokenFile_AfterSignInKeepsAnotherValue(t *testing.T) {
+// Once first install has ended no file is good, whatever it holds: a replica's
+// recovery key, or a token that has since been turned off.
+func TestSyncBootstrapTokenFile_EndedRemovesAnyValue(t *testing.T) {
+	t.Parallel()
+	for name, token := range map[string]string{"token configured": operatorToken, "token off": ""} {
+		for _, held := range []string{"a-recovery-key", operatorToken} {
+			t.Run(name+"/"+held, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				if err := os.WriteFile(tokenFile(dir), []byte(held), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				var log bytes.Buffer
+				syncBootstrapTokenFile(context.Background(), firstInstall(false), signedIn(true, nil), token, dir, &log)
+				if _, err := os.Stat(tokenFile(dir)); !os.IsNotExist(err) {
+					t.Fatalf("token file still there: %v", err)
+				}
+				assertNoToken(t, log.String(), held)
+			})
+		}
+	}
+}
+
+func TestSyncBootstrapTokenFile_UnreadableMarkerChangesNothing(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(tokenFile(dir), []byte("a-recovery-key"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var log bytes.Buffer
-	syncBootstrapTokenFile(context.Background(), signedIn(true, nil), operatorToken, dir, &log)
+	broken := func(context.Context) (bool, error) { return false, errors.New("db down") }
+	syncBootstrapTokenFile(context.Background(), broken, signedIn(false, nil), operatorToken, dir, &log)
+	got, err := os.ReadFile(tokenFile(dir))
+	if err != nil || string(got) != "a-recovery-key" {
+		t.Errorf("token file = %q, %v; want it untouched", got, err)
+	}
+}
+
+func TestSyncBootstrapTokenFile_TokenOffWritesNothing(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	var log bytes.Buffer
+	syncBootstrapTokenFile(context.Background(), firstInstall(true), signedIn(false, nil), "", dir, &log)
+	if _, err := os.Stat(tokenFile(dir)); !os.IsNotExist(err) {
+		t.Errorf("token file written: %v", err)
+	}
+}
+
+// reset-bootstrap writes a recovery key to the same path, and unsets the
+// marker.
+func TestSyncBootstrapTokenFile_AfterResetKeepsAnotherValue(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(tokenFile(dir), []byte("a-recovery-key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	syncBootstrapTokenFile(context.Background(), firstInstall(true), signedIn(true, nil), operatorToken, dir, &log)
 	got, err := os.ReadFile(tokenFile(dir))
 	if err != nil || string(got) != "a-recovery-key" {
 		t.Errorf("token file = %q, %v; want it untouched", got, err)
@@ -121,7 +174,7 @@ func TestSyncBootstrapTokenFile_UnknownSignInStateWritesNothing(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	var log bytes.Buffer
-	syncBootstrapTokenFile(context.Background(), signedIn(false, errors.New("db down")), operatorToken, dir, &log)
+	syncBootstrapTokenFile(context.Background(), firstInstall(true), signedIn(false, errors.New("db down")), operatorToken, dir, &log)
 	if _, err := os.Stat(tokenFile(dir)); !os.IsNotExist(err) {
 		t.Errorf("token file written: %v", err)
 	}

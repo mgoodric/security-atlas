@@ -51,32 +51,50 @@ func registerBootstrapAdmin(
 	return true, nil
 }
 
-// syncBootstrapTokenFile keeps the bootstrap-token file (mode 0600, slice 073)
-// for a first sign-in only. Until someone has signed in it writes the file;
-// after that it removes a file holding this token and leaves any other value
-// (a reset-bootstrap recovery key) alone. The file is a convenience, since the
-// operator already holds the value, so nothing is written when the answer is
-// unknown.
+// syncBootstrapTokenFile brings the bootstrap-token file (mode 0600, slice 073)
+// in line at start. Once first install has ended (the marker is set) it
+// removes the file whatever it holds, so a replica that did not see that
+// sign-in drops its copy. Until then, token (empty when none is registered) is
+// written while nobody has signed in; afterwards a file holding it is removed
+// and any other value (a reset-bootstrap recovery key) is left alone. The file
+// is a convenience, since the operator already holds the value, so nothing is
+// changed when the answer is unknown.
 func syncBootstrapTokenFile(
 	ctx context.Context,
-	anyoneSignedIn func(context.Context) (bool, error),
+	isFirstInstall, anyoneSignedIn func(context.Context) (bool, error),
 	token, dataDir string, log io.Writer,
 ) {
 	path := platform.BootstrapTokenPath(dataDir)
+	remove := func() {
+		_, statErr := os.Stat(path)
+		if err := platform.DeleteBootstrapToken(path, nil); err != nil {
+			_, _ = fmt.Fprintf(log, "atlas: bootstrap-token file not removed: %v\n", err)
+			return
+		}
+		if statErr == nil {
+			_, _ = fmt.Fprintf(log, "atlas: removed the bootstrap-token file at %s: someone has signed in\n", path)
+		}
+	}
+	first, err := isFirstInstall(ctx)
+	if err != nil {
+		_, _ = fmt.Fprintf(log, "atlas: bootstrap-token file left as it is: cannot read the install state: %v\n", err)
+		return
+	}
+	if !first {
+		remove()
+		return
+	}
+	if token == "" {
+		return
+	}
 	signedIn, err := anyoneSignedIn(ctx)
 	switch {
 	case err != nil:
 		_, _ = fmt.Fprintf(log, "atlas: bootstrap-token file not written: cannot tell whether anyone has signed in: %v\n", err)
 	case signedIn:
-		held, err := os.ReadFile(path)
-		if err != nil || string(held) != token {
-			return
+		if held, err := os.ReadFile(path); err == nil && string(held) == token {
+			remove()
 		}
-		if err := platform.DeleteBootstrapToken(path, nil); err != nil {
-			_, _ = fmt.Fprintf(log, "atlas: bootstrap-token file not removed: %v\n", err)
-			return
-		}
-		_, _ = fmt.Fprintf(log, "atlas: removed the bootstrap-token file at %s: someone has signed in\n", path)
 	default:
 		if err := platform.WriteBootstrapToken(path, token); err != nil {
 			_, _ = fmt.Fprintf(log, "atlas: bootstrap-token file write skipped: %v\n", err)

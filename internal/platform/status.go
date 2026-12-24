@@ -186,9 +186,45 @@ func (s *Status) BootstrapTenantID(ctx context.Context) (uuid.UUID, error) {
 	return uuid.Nil, fmt.Errorf("platform: bootstrap tenant fallback lookup: %w", err)
 }
 
+// SignInEndsFirstInstall reports whether a sign-in by userID to tenantID
+// ends the first-install state: the user is an admin of the bootstrap tenant,
+// or a super admin. A super admin is matched as the token resolver matches
+// one: on this user row, or on a row of the same IdP principal in another
+// tenant. It reads across tenants, so it needs the migrate pool.
+func (s *Status) SignInEndsFirstInstall(ctx context.Context, userID, tenantID uuid.UUID) (bool, error) {
+	if s.writePool == nil {
+		return false, ErrWriteNotConfigured
+	}
+	bootstrap, err := s.BootstrapTenantID(ctx)
+	if err != nil {
+		return false, err
+	}
+	var ends bool
+	err = s.writePool.QueryRow(ctx,
+		`SELECT EXISTS (
+             SELECT 1 FROM user_roles
+              WHERE tenant_id = $2 AND $2::uuid = $3::uuid
+                AND user_id = ($1::uuid)::text AND role = 'admin')
+         OR EXISTS (
+             SELECT 1 FROM users me
+               JOIN users u
+                 ON u.id = me.id
+                 OR (me.idp_issuer <> '' AND me.idp_subject <> '' AND u.status = 'active'
+                     AND u.idp_issuer = me.idp_issuer AND u.idp_subject = me.idp_subject)
+               JOIN super_admins sa ON sa.user_id = u.id
+              WHERE me.id = $1 AND me.tenant_id = $2)`,
+		userID, tenantID, bootstrap).Scan(&ends)
+	if err != nil {
+		return false, fmt.Errorf("platform: read sign-in role: %w", err)
+	}
+	return ends, nil
+}
+
 // AnyoneSignedIn reports whether any person has signed in: the first-sign-in
-// marker is set, or a session exists. Only the pasted-token sign-in sets the
-// marker; password and SSO sign-ins leave a session. It reads across tenants,
+// marker is set, or a session exists. The marker is set by the pasted-token
+// sign-in and by an admin's password, invite or SSO sign-in. A session also
+// covers other users and installs that signed in before those set it. It
+// reads across tenants,
 // so it needs the migrate pool and returns ErrWriteNotConfigured without it.
 func (s *Status) AnyoneSignedIn(ctx context.Context) (bool, error) {
 	if s.writePool == nil {

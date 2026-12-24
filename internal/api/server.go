@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc"
@@ -122,6 +123,8 @@ type Server struct {
 	platformStatus     PlatformStatus
 	platformResetter   PlatformResetter
 	bootstrapTokenPath string
+	// signInCleanup counts the recovery-key revokes sign-ins left running.
+	signInCleanup sync.WaitGroup
 	// Slice 073: structured logger for non-request-bound events
 	// (bootstrap-token deletion is the first). Falls back to
 	// slog.Default() when nil.
@@ -497,9 +500,11 @@ func (s *Server) AttachInvites(store *invites.Store) {
 // AttachAuthHandler wires the slice-034 user-facing auth routes. The
 // /auth/* routes (OIDC login/callback, local login, logout) only mount
 // when this is set. cmd/atlas wires it once at startup with the OIDC
-// authenticator, users store, and sessions store.
+// authenticator, users store, and sessions store. It also hands h the
+// sign-in hook that ends the first-install state.
 func (s *Server) AttachAuthHandler(h *authapi.Handler) {
 	s.authHandler = h
+	h.AttachSignInHook(s.endFirstInstallOnSignIn)
 }
 
 // ShutdownTimeout bounds how long the gRPC and HTTP servers drain in-flight

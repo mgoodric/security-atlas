@@ -12,7 +12,7 @@ times.
 
 #1886 made `reset-bootstrap` mint an admin key. #1893 then gave that key a
 TTL (24h by default) and the `api_keys.purpose = 'bootstrap-recovery'`
-marker, so the next reset or the first sign-in revokes it (ADR 0003,
+marker, so the next reset or an admin's password or SSO sign-in revokes it (ADR 0003,
 "Recovery key bounds"). A key minted between the two has neither. It never
 expires, and nothing revokes it automatically.
 
@@ -51,7 +51,7 @@ mints at boot for `ATLAS_BOOTSTRAP_TENANT`: both are admin, have no
 - **Recovery key.** Its `issued_at` matches the reset call. If the
   bootstrap-token file the reset wrote is still on disk, its bearer's last
   four characters match the row's `last4`. The file may be gone, though:
-  first sign-in deletes it, and a later reset overwrites it. Without the
+  an admin's sign-in or a later server start deletes it, and a later reset overwrites it. Without the
   file, timing is the only signal.
 
 ## Revoke
@@ -62,8 +62,7 @@ For each row you have confirmed is a recovery key and no longer need:
 atlas-cli credentials revoke --id <id>
 ```
 
-If you are signed in with that key, sign in another way first. Revoking it
-ends that session.
+If a command or script uses that key, give it another credential first.
 
 ## No automatic change
 

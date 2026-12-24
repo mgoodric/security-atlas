@@ -6,8 +6,9 @@
 //
 // The file's reason to exist is exactly "make the FIRST sign-in
 // discoverable" and no longer. The mark-first-signin handler deletes it
-// atomically (rename to a tmp path, then unlink), and a start after anyone
-// has signed in removes it rather than writing it again (cmd/atlas).
+// atomically (rename to a tmp path, then unlink), an admin's web sign-in does
+// the same, and a later start removes it rather than writing it again
+// (cmd/atlas).
 // This is the load-bearing P0-A1 safety property: long-lived bootstrap
 // tokens on disk are a credential leak shape this slice does not
 // introduce.
@@ -102,31 +103,47 @@ func WriteBootstrapToken(path, token string) error {
 // never echo the token plaintext, not even hashed). The log line just
 // records the event.
 func DeleteBootstrapToken(path string, logger *slog.Logger) error {
+	return deleteTokenFile(path, logger, os.Rename, os.Remove)
+}
+
+// deleteTokenFile takes the two writing calls so that a test can have them
+// fail as a read-only file system does.
+func deleteTokenFile(path string, logger *slog.Logger,
+	rename func(string, string) error, remove func(string) error,
+) error {
 	tmpPath := path + ".consuming"
-	err := os.Rename(path, tmpPath)
+	// Look first: a read-only file system can refuse to rename or remove even
+	// a file that is not there.
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return removeTokenCopy(tmpPath, remove)
+	}
+	err := rename(path, tmpPath)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			// File never existed (bare-binary deployment without
-			// pre-created dir, or operator deleted it manually). No-op.
-			return nil
+			// Already gone. An earlier call may have renamed it and then
+			// failed to unlink, so clear that copy too.
+			return removeTokenCopy(tmpPath, remove)
 		}
 		return fmt.Errorf("platform: rename bootstrap-token: %w", err)
 	}
-	if err := os.Remove(tmpPath); err != nil {
-		// The rename succeeded so the file at path is gone — we are
-		// already in the "deleted" state from any reader's perspective.
-		// Failing to unlink the tmp leaves debris but does not violate
-		// the safety property. Log and move on.
-		if logger != nil {
-			logger.Warn("platform: unlink bootstrap-token tmp failed",
-				slog.String("path", tmpPath), slog.String("error", err.Error()))
-		}
-		// Return nil — the load-bearing safety property (the original
-		// path no longer exists) is satisfied.
+	// A failed unlink leaves the token on disk under tmpPath: report it, and
+	// the next call retries.
+	if err := removeTokenCopy(tmpPath, remove); err != nil {
+		return err
 	}
 	if logger != nil {
 		logger.Info("bootstrap-token file consumed and deleted",
 			slog.String("path", redactPath(path)))
+	}
+	return nil
+}
+
+func removeTokenCopy(tmpPath string, remove func(string) error) error {
+	if _, err := os.Lstat(tmpPath); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err := remove(tmpPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("platform: unlink bootstrap-token copy: %w", err)
 	}
 	return nil
 }

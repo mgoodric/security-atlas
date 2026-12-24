@@ -324,21 +324,25 @@ revoked), and nothing recorded who minted it.
 - **Each reset revokes the recovery keys earlier resets minted.** This runs
   after the new bearer is in the file, so the file only ever names a live
   key.
-- **First sign-in by a different credential revokes it.** When
+- **An admin's sign-in with a different credential revokes it.** When
   `mark-first-signin` flips the marker, it revokes every recovery key except
-  the caller's own. When the caller _is_ the recovery key (the bearer-paste
+  the caller's own. A password, invite or SSO sign-in by an admin of the
+  bootstrap tenant or a super admin does the same, and repeats it each time so
+  that a failed revoke or file delete is retried; no other sign-in does.
+  When the caller _is_ the recovery key (the bearer-paste
   sign-in uses the pasted key as the session), it is kept live until it
   expires, because revoking it would sign the operator straight back out.
   The response says which happened (`revoked_credential_ids`,
-  `recovery_key_kept`). The documented step is to sign in another way and
-  revoke it: `atlas-cli credentials revoke --id <credential_id>`.
+  `recovery_key_kept`). An admin's next password or SSO sign-in revokes
+  it, or revoke it by hand: `atlas-cli credentials revoke --id <credential_id>`.
   `mark-first-signin` requires an admin credential (#1906), so a
   low-privilege key cannot call it first and revoke the recovery key out
-  from under the operator. The recovery key is itself an admin key.
+  from under the operator. The recovery key is itself an admin key. Since
+  #3375 the HTTP API refuses API keys, so a recovery key opens no web session.
 - **Rotation keeps the bound and the marker.** `Rotate` gives a recovery
   key's successor the same TTL, counted from the successor's own issue
   time, so it gets a fresh window. The successor keeps the
-  `bootstrap-recovery` marker, so the next reset or first sign-in still
+  `bootstrap-recovery` marker, so the next reset or admin sign-in still
   revokes it.
 - **Revocation is install-wide.** Both revocations above match every live
   recovery key on the install, across tenants, not only the caller's

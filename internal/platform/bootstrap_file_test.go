@@ -128,3 +128,29 @@ func TestDeleteBootstrapToken_AbsentIsNoOp(t *testing.T) {
 		t.Fatalf("DeleteBootstrapToken on absent file: %v; want nil (no-op)", err)
 	}
 }
+
+// A delete whose unlink failed leaves the token under the temporary name; the
+// next call removes it, and reports a failure to.
+func TestDeleteBootstrapToken_RemovesLeftover(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), platform.BootstrapTokenFile)
+	leftover := path + ".consuming"
+	if err := os.MkdirAll(filepath.Join(leftover, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := platform.DeleteBootstrapToken(path, nil); err == nil {
+		t.Fatal("want an error while the leftover cannot be removed")
+	}
+	if err := os.RemoveAll(leftover); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(leftover, []byte("sample-token-value"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := platform.DeleteBootstrapToken(path, nil); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, err := os.Stat(leftover); !os.IsNotExist(err) {
+		t.Fatalf("leftover still there: %v", err)
+	}
+}
