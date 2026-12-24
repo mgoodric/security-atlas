@@ -1,7 +1,11 @@
 # 3420: OSCAL signing and verification without the deprecated cosign flags
 
-detection_tier_actual: none
-detection_tier_target: none
+detection_tier_actual: manual_review
+detection_tier_target: integration
+
+Reading cosign's source showed that the old keyless path stored the certificate
+base64-encoded twice. Only a run against a private Sigstore would have caught it
+in a test.
 
 ## What cosign can and cannot wrap
 
@@ -45,6 +49,9 @@ source, the old path only warned without one; this one fails. Not run.
 ## Not proven
 
 - Any real KMS: AWS, GCP, Azure, Vault.
+- cosign v3.0.6 with an `azurekms://` reference. From the source (cosign v3.0.6,
+  sigstore v1.10.5), the bundle route passes the Azure verifier no hash, so it
+  takes the key's own, as the old route did. Run only with public key files.
 - Keyless signing and verifying end to end. Only the argv is tried: cosign
   accepts it and goes to the operator's addresses.
 - The older-cosign route against a real Azure RSA key.

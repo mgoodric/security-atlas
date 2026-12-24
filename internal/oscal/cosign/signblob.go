@@ -170,7 +170,8 @@ func (c *Client) VerifyBlob(ctx context.Context, keyRef string, blob, signature 
 
 // verifyBundle verifies the bundle against key. A cosign older than v3.1.7,
 // which the runbook still allows, has no --rekor-threshold and is run again
-// with the flag it has; legacy reports that. Such a cosign tries SHA-256 only.
+// with the flag it has; legacy reports that. Such a cosign tries SHA-256 only
+// for a public key file; for a KMS reference the provider picks the hash.
 func (c *Client) verifyBundle(ctx context.Context, key string, files verifyFiles) (legacy bool, err error) {
 	verify := func(tlog string) ([]byte, error) {
 		_, stderr, runErr := c.runOnce(ctx, nil, "verify-blob", "--key", key,

@@ -2,7 +2,7 @@ package cosign
 
 // The direct signature check (#3420). `cosign verify-blob --bundle` tries one
 // hash per key: SHA-256, -384 or -512 by ECDSA curve, SHA-256 for RSA (before
-// v3.1.7, SHA-256 for every key). A
+// v3.1.7, SHA-256 for every public key file). A
 // detached signature made with another hash (older cosign let the key service
 // choose) is checked here against the public key instead.
 
@@ -63,7 +63,7 @@ func (c *Client) verifyAgainstPublicKey(ctx context.Context, keyRef string, file
 
 // directCheck verifies a base64 detached signature over message with a PEM
 // public key, using only the hashes cosign does not try for that key (legacy:
-// a cosign that tries SHA-256 whatever the key): ECDSA on
+// a cosign that tries SHA-256 for any public key file): ECDSA on
 // P-256, P-384 or P-521 (ASN.1), and RSA of 2048 bits or more (PKCS #1 v1.5,
 // the padding cosign uses for keys). It reports the hash that verified.
 func directCheck(publicKeyPEM, message, signature []byte, legacy bool) (string, bool) {

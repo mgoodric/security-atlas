@@ -148,8 +148,8 @@ verified=
 refused=false
 unanswered=false
 
-# cosign before v3.1.7 has no --rekor-threshold, and tries SHA-256 only,
-# whatever the key.
+# cosign before v3.1.7 has no --rekor-threshold, and from a public key file it
+# tries SHA-256 only, whatever the key.
 tlog=--rekor-threshold=0
 legacy=false
 if ! cosign verify-blob --rekor-threshold=0 --help >/dev/null 2>&1; then
