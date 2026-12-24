@@ -305,3 +305,18 @@ func TestRenderMarkdown_LeadsWithOwnControlID(t *testing.T) {
 		}
 	}
 }
+
+// #3427: an own ID with a line break stays on the item's line, and a blank one
+// leaves no lead.
+func TestRenderMarkdown_OwnControlIDStaysOnOneLine(t *testing.T) {
+	t.Parallel()
+	md, _ := renderMarkdown("gen-1", []checklist.Section{{
+		Role: checklist.RoleInfra, AIAssisted: true, HumanApproved: true,
+		Items: []checklist.Item{{Task: "task-one", OrgControlID: "ACME\r\n  21\n"}, {Task: "task-two", OrgControlID: " \n "}},
+	}})
+	for _, want := range []string{"- [ ] ACME 21 — task-one\n", "- [ ] task-two\n"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("markdown missing %q:\n%s", want, md)
+		}
+	}
+}
