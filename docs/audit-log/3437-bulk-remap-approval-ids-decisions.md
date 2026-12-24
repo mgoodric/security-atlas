@@ -52,8 +52,10 @@ proposal's class or successors (it only marks an open control proposal
 `20260916000000_scf_anchor_immutability.sql` rejects a change to their code,
 family, title, description or subtopics. And a title change makes a new control
 version, which the approval already skips. In-place control updates change the
-description, references, fit note and query descriptions, none of which the
-card shows, and the approval carries the control's current manifest forward.
+description, references, fit note and query descriptions. The card's heading
+does show one of the references, the organisation's own control ID, so that can
+change while the page is open. It is still the same control on the same anchors,
+and the approval carries the control's current manifest forward.
 
 An id of another organisation's proposal, or of a private requirement's edge
 proposal, reads as `proposal not found`, the same as an id that does not exist.
