@@ -221,7 +221,8 @@ The steps here are for Docker Compose; see
    set to the `atlas_migrate` connection. The `SIGN-IN` column shows how each
    account is used (`sso`, `scim`, `password`, `super_admin`).
 
-2. For each address, keep the account the person signs in with. Give every
+2. For each address, keep the account the person signs in with. If the only
+   administrator signs in with SSO, keep that account. Give every
    other account of that address a different one. The command below adds the
    account's own id, so two changed accounts cannot collide, and prints the
    new address:
@@ -237,16 +238,16 @@ The steps here are for Docker Compose; see
    **If you changed the seeded Default Administrator**, the account whose id is
    `c0000000-0000-4000-8000-000000000001`, set `ATLAS_DEFAULT_USER_EMAIL` in
    `deploy/docker/.env` now, to the new address the command just printed for
-   that account. Without this the next bootstrap fails in `seed.sql`. **Never
-   set it to the address of the other account:** every bootstrap gives the
-   account at that address the `admin` role and super admin.
+   that account. Without this the next bootstrap fails. **Never set it to the
+   address of the other account.**
 
 3. Run the list again until it prints `no duplicate email addresses`, then
    upgrade, or run `$COMPOSE up -d` again if the migration had already stopped.
 
 4. Once the server is up, give the account you kept the roles it needs, under
    **Admin, Users** (**Add user**, or **Assign user to tenant**), and super
-   admin under **Admin, Super admins** if the other account had it. If the only
+   admin under **Admin, Super admins** (`/admin/super-admins`; the link is hidden
+   when there is one tenant) if the other account had it. If the only
    administrator is an account you changed, sign in with it under its new
    address to do this.
 
@@ -287,7 +288,7 @@ spec:
               name: security-atlas-secrets
               key: DATABASE_URL_MIGRATE
 EOF
-kubectl -n security-atlas wait --for=condition=Ready pod/atlas-dbtool
+kubectl -n security-atlas wait --for=condition=Ready --timeout=5m pod/atlas-dbtool
 kubectl -n security-atlas exec atlas-dbtool -- atlas-cli users duplicate-emails
 ```
 
