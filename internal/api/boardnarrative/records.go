@@ -51,11 +51,13 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 }
 
 type rejectRequest struct {
-	RecordID string `json:"record_id"`
+	RecordID    string `json:"record_id"`
+	ContentHash string `json:"content_hash"`
 }
 
-// Reject deletes an unapproved draft. An approved section answers 409:
-// withdrawing an approval is not offered.
+// Reject deletes an unapproved draft. An approved section answers 409
+// (withdrawing an approval is not offered), and so does one whose content no
+// longer matches the content_hash the caller read.
 func (h *Handler) Reject(w http.ResponseWriter, r *http.Request) {
 	ctx, cred, ok := h.tenantCred(r)
 	if !ok {
@@ -80,11 +82,17 @@ func (h *Handler) Reject(w http.ResponseWriter, r *http.Request) {
 		httpresp.WriteError(w, http.StatusBadRequest, "record_id must be a uuid")
 		return
 	}
-	switch err := h.records.Reject(ctx, recordID, credstore.PrincipalOf(cred)); {
+	if req.ContentHash == "" {
+		httpresp.WriteError(w, http.StatusBadRequest, "content_hash is required")
+		return
+	}
+	switch err := h.records.Reject(ctx, recordID, req.ContentHash, credstore.PrincipalOf(cred)); {
 	case errors.Is(err, boardnarrative.ErrRecordNotFound):
 		httpresp.WriteError(w, http.StatusNotFound, "board-narrative section not found")
 	case errors.Is(err, boardnarrative.ErrSectionApproved):
 		httpresp.WriteError(w, http.StatusConflict, "an approved section cannot be rejected")
+	case errors.Is(err, boardnarrative.ErrSectionChanged):
+		httpresp.WriteError(w, http.StatusConflict, "this section has changed since you loaded it; reload the page and try again")
 	case errors.Is(err, boardnarrative.ErrNoGeneration):
 		httpresp.WriteError(w, http.StatusConflict, "this draft has no generation record, so it is kept")
 	case err != nil:

@@ -7,6 +7,8 @@ package boardnarrative
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +30,19 @@ var (
 	ErrNoGeneration = errors.New("boardnarrative: no generation record holds this draft")
 )
 
+// ErrSectionChanged refuses a reject of a section whose content is no longer
+// what the caller read.
+var ErrSectionChanged = errors.New("boardnarrative: section changed since it was read")
+
+// ContentHash identifies what a reader saw of a stored section: SHA-256 over
+// the draft, the final text and the stored citations JSON.
+func ContentHash(draft, finalText string, citations []byte) string {
+	// Marshalling strings cannot fail; the array keeps the parts apart.
+	b, _ := json.Marshal([]string{draft, finalText, string(citations)})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
 // SectionRecord is one stored section as the page reads it.
 type SectionRecord struct {
 	RecordID      string     `json:"record_id"`
@@ -43,6 +58,7 @@ type SectionRecord struct {
 	ModelProvider string     `json:"model_provider"`
 	CloudRouted   bool       `json:"cloud_routed"`
 	UpdatedAt     time.Time  `json:"updated_at"`
+	ContentHash   string     `json:"content_hash"`
 }
 
 // Sections returns the period's stored sections in canonical order. With
@@ -75,6 +91,7 @@ func (s *Store) Sections(ctx context.Context, periodEnd string, approvedOnly boo
 				return fmt.Errorf("boardnarrative: decode citations: %w", err)
 			}
 			r.Section = SectionKey(key)
+			r.ContentHash = ContentHash(r.Draft, r.FinalText, citations)
 			r.CloudRouted = isCloudProvider(r.ModelProvider)
 			if approvedOnly {
 				r.Draft = ""
@@ -93,17 +110,19 @@ func (s *Store) Sections(ctx context.Context, periodEnd string, approvedOnly boo
 }
 
 // Reject deletes an unapproved draft and records who did it, in one
-// transaction. The audit row names the section, the period and the generation
-// the draft came from.
-func (s *Store) Reject(ctx context.Context, recordID uuid.UUID, actor string) error {
+// transaction. The row is locked before its state is checked. contentHash is
+// what the caller read; a section that has changed since is kept. The audit row
+// names the section, the period and the generation the draft came from.
+func (s *Store) Reject(ctx context.Context, recordID uuid.UUID, contentHash, actor string) error {
 	return s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, _ *dbx.Queries, tenantID uuid.UUID) error {
-		var section, periodEnd, draft string
+		var section, periodEnd, draft, finalText string
+		var citations []byte
 		var approved bool
 		err := tx.QueryRow(ctx, `
-			SELECT section_key, period_end, raw_draft, human_approved
+			SELECT section_key, period_end, raw_draft, final_text, citations, human_approved
 			FROM board_narrative_sections
 			WHERE tenant_id = $1 AND id = $2
-			FOR UPDATE`, pgUUID(tenantID), pgUUID(recordID)).Scan(&section, &periodEnd, &draft, &approved)
+			FOR UPDATE`, pgUUID(tenantID), pgUUID(recordID)).Scan(&section, &periodEnd, &draft, &finalText, &citations, &approved)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrRecordNotFound
 		}
@@ -112,6 +131,9 @@ func (s *Store) Reject(ctx context.Context, recordID uuid.UUID, actor string) er
 		}
 		if approved {
 			return ErrSectionApproved
+		}
+		if ContentHash(draft, finalText, citations) != contentHash {
+			return ErrSectionChanged
 		}
 
 		var generationID string

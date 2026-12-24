@@ -76,7 +76,8 @@ function Section({
     onSuccess: onChanged,
   });
   const reject = useMutation({
-    mutationFn: () => rejectSection(stored?.record_id ?? ""),
+    mutationFn: () =>
+      rejectSection(stored?.record_id ?? "", stored?.content_hash ?? ""),
     onSuccess: onChanged,
   });
 

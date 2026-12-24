@@ -109,11 +109,13 @@ reports see the approved sections only.
 - Regenerating an approved section removes its approval; the page asks first.
 - Rejecting deletes an unapproved draft. The deletion is written to the audit
   log, and the generated text stays in the AI generation record. An approved
-  section cannot be rejected.
+  section cannot be rejected, and neither can one that has changed since the
+  page loaded it; reload and look again.
 - Approved narrative text is not yet included in the board pack.
 
 The API equivalents are `GET /v1/board/narrative?period_end=YYYY-MM-DD` and
-`POST /v1/board/narrative/reject` with `{"record_id": "..."}`.
+`POST /v1/board/narrative/reject` with `{"record_id": "...", "content_hash": "..."}`,
+both taken from the read.
 
 ## How the AI-drafted narrative is bounded
 

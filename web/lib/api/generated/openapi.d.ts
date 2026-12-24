@@ -2057,7 +2057,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/board/narrative/reject — tenant admin: delete an unapproved section draft and record it in the audit log; 409 for an approved section; the draft text stays in the AI generation record */
+        /** POST /v1/board/narrative/reject — tenant admin: delete an unapproved section draft and record it in the audit log; takes record_id and the content_hash from the read; 409 for an approved section or one changed since that read; the draft text stays in the AI generation record */
         post: operations["post-v1-board-narrative-reject"];
         delete?: never;
         options?: never;

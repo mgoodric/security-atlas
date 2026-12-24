@@ -32,6 +32,8 @@ export type StoredSection = {
   model_provider: string;
   cloud_routed: boolean;
   updated_at: string;
+  // Identifies what was read; reject sends it back.
+  content_hash: string;
 };
 
 // The text an editor starts from.
@@ -118,9 +120,13 @@ export async function approveSection(
   if (!res.ok) throw await upstreamAPIError(res);
 }
 
-export async function rejectSection(recordId: string): Promise<void> {
+export async function rejectSection(
+  recordId: string,
+  contentHash: string,
+): Promise<void> {
   const res = await post("/api/board/narrative/reject", {
     record_id: recordId,
+    content_hash: contentHash,
   });
   if (!res.ok) throw await upstreamAPIError(res);
 }

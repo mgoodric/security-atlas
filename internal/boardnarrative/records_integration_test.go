@@ -81,10 +81,20 @@ func (f recordsFixture) list(t *testing.T, tenant string, admin bool) []boardnar
 	return out.Sections
 }
 
-func (f recordsFixture) reject(t *testing.T, tenant string, admin bool) int {
+// loadedHash is the content_hash the page holds for the fixture's section.
+func (f recordsFixture) loadedHash(t *testing.T) string {
+	t.Helper()
+	got := f.list(t, f.tenant, true)
+	if len(got) != 1 || len(got[0].ContentHash) != 64 {
+		t.Fatalf("list: %+v", got)
+	}
+	return got[0].ContentHash
+}
+
+func (f recordsFixture) reject(t *testing.T, tenant string, admin bool, hash string) int {
 	t.Helper()
 	return f.call(t, f.h.Reject, tenant, admin, http.MethodPost, "/v1/board/narrative/reject",
-		`{"record_id":"`+f.recordID+`"}`).Code
+		`{"record_id":"`+f.recordID+`","content_hash":"`+hash+`"}`).Code
 }
 
 func (f recordsFixture) count(t *testing.T, query string, args ...any) int {
@@ -121,10 +131,11 @@ func TestIntegration_ListHidesUnapprovedFromNonAdmins(t *testing.T) {
 func TestIntegration_RejectDeletesDraftAndKeepsTheGeneration(t *testing.T) {
 	f := newRecordsFixture(t)
 
-	if code := f.reject(t, f.tenant, false); code != http.StatusForbidden {
+	hash := f.loadedHash(t)
+	if code := f.reject(t, f.tenant, false, hash); code != http.StatusForbidden {
 		t.Fatalf("non-admin reject: %d", code)
 	}
-	if code := f.reject(t, f.tenant, true); code != http.StatusNoContent {
+	if code := f.reject(t, f.tenant, true, hash); code != http.StatusNoContent {
 		t.Fatalf("reject: %d", code)
 	}
 	if got := f.list(t, f.tenant, true); len(got) != 0 {
@@ -150,7 +161,7 @@ func TestIntegration_RejectDeletesDraftAndKeepsTheGeneration(t *testing.T) {
 	if actor != "key_3440" || reason != want {
 		t.Fatalf("audit row: actor %q reason %q", actor, reason)
 	}
-	if code := f.reject(t, f.tenant, true); code != http.StatusNotFound {
+	if code := f.reject(t, f.tenant, true, hash); code != http.StatusNotFound {
 		t.Fatalf("second reject: %d", code)
 	}
 }
@@ -162,7 +173,8 @@ func TestIntegration_RejectRefusesApprovedAndOtherTenants(t *testing.T) {
 	if got := f.list(t, other, true); len(got) != 0 {
 		t.Fatalf("other tenant sees sections: %+v", got)
 	}
-	if code := f.reject(t, other, true); code != http.StatusNotFound {
+	hash := f.loadedHash(t)
+	if code := f.reject(t, other, true, hash); code != http.StatusNotFound {
 		t.Fatalf("cross-tenant reject: %d", code)
 	}
 	if _, err := f.svc.Approve(tenantCtx(t, f.tenant), boardnarrative.ApproveParams{
@@ -170,7 +182,7 @@ func TestIntegration_RejectRefusesApprovedAndOtherTenants(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Approve: %v", err)
 	}
-	if code := f.reject(t, f.tenant, true); code != http.StatusConflict {
+	if code := f.reject(t, f.tenant, true, f.loadedHash(t)); code != http.StatusConflict {
 		t.Fatalf("reject of approved: %d", code)
 	}
 	if n := f.count(t, `SELECT count(*) FROM board_narrative_sections WHERE tenant_id = $1`, f.tenant); n != 1 {
@@ -178,5 +190,26 @@ func TestIntegration_RejectRefusesApprovedAndOtherTenants(t *testing.T) {
 	}
 	if n := f.count(t, `SELECT count(*) FROM decision_audit_log WHERE tenant_id = $1 AND action = 'board_narrative.reject'`, f.tenant); n != 0 {
 		t.Fatalf("refused reject left an audit row: %d", n)
+	}
+}
+
+func TestIntegration_RejectRefusesAChangedSection(t *testing.T) {
+	f := newRecordsFixture(t)
+	loaded := f.loadedHash(t)
+
+	// A regeneration after the page loaded keeps the record id.
+	if _, err := f.admin.Exec(context.Background(),
+		`UPDATE board_narrative_sections SET raw_draft = raw_draft || ' again' WHERE tenant_id = $1`,
+		f.tenant); err != nil {
+		t.Fatalf("change draft: %v", err)
+	}
+	if code := f.reject(t, f.tenant, true, loaded); code != http.StatusConflict {
+		t.Fatalf("stale reject: %d", code)
+	}
+	if code := f.reject(t, f.tenant, true, ""); code != http.StatusBadRequest {
+		t.Fatalf("reject without a hash: %d", code)
+	}
+	if n := f.count(t, `SELECT count(*) FROM board_narrative_sections WHERE tenant_id = $1`, f.tenant); n != 1 {
+		t.Fatalf("changed section gone: %d", n)
 	}
 }

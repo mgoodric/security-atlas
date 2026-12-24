@@ -1,5 +1,6 @@
 // #3440 — BFF proxy for `POST /v1/board/narrative/reject`: delete an
-// unapproved section draft. Body forwarded verbatim: { record_id }.
+// unapproved section draft. Body forwarded verbatim:
+// { record_id, content_hash }.
 
 import { type NextRequest, NextResponse } from "next/server";
 

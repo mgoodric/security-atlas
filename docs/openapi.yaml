@@ -2527,7 +2527,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/board/narrative/reject:
     post:
-      summary: "POST /v1/board/narrative/reject — tenant admin: delete an unapproved section draft and record it in the audit log; 409 for an approved section; the draft text stays in the AI generation record"
+      summary: "POST /v1/board/narrative/reject — tenant admin: delete an unapproved section draft and record it in the audit log; takes record_id and the content_hash from the read; 409 for an approved section or one changed since that read; the draft text stays in the AI generation record"
       tags: [board]
       operationId: post-v1-board-narrative-reject
       security:

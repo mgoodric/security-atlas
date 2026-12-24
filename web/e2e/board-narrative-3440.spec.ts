@@ -28,6 +28,7 @@ function record(section: string, over: Record<string, unknown> = {}) {
     model_provider: "ollama-local",
     cloud_routed: false,
     updated_at: "2026-07-01T00:00:00Z",
+    content_hash: `hash-${section}`,
     ...over,
   };
 }
@@ -204,7 +205,10 @@ test("reject and regenerate-over-approval both ask first", async ({
   await expect(coverage.getByTestId("narrative-state")).toHaveText("No text");
   expect(sent[1]).toEqual({
     path: "reject",
-    body: { record_id: "rec-control_coverage_summary" },
+    body: {
+      record_id: "rec-control_coverage_summary",
+      content_hash: "hash-control_coverage_summary",
+    },
   });
 });
 
