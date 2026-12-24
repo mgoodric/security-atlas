@@ -32,12 +32,13 @@ import { APIError } from "@/lib/api/base";
 import { fetchEvidenceDetail, type EvidenceDetail } from "@/lib/api/evidence";
 
 import { enumLabel } from "@/lib/labels/enum-labels";
-import { prettyJSON, scopeLabel } from "../format";
+import { scopeLabel } from "../format";
 import { SourceAttribution } from "../source-attribution";
 import {
   attestationBasis,
   attestationFields,
   isManualAttestation,
+  payloadText,
   resultBadgeVariant,
   safeHttpUrl,
 } from "./view";
@@ -138,7 +139,7 @@ export default function EvidenceDetailPage({
             className="max-h-[480px] overflow-auto rounded-md bg-muted p-3 font-mono text-xs"
             data-testid="evidence-detail-payload"
           >
-            {prettyJSON(ev.payload)}
+            {payloadText(ev)}
           </pre>
         </CardContent>
       </Card>
@@ -156,38 +157,50 @@ function AttestationCard({ evidence }: { evidence: EvidenceDetail }) {
         <CardTitle>Attestation</CardTitle>
       </CardHeader>
       <CardContent>
-        <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-[10rem_1fr]">
-          <Field label="Attestor" testId="evidence-detail-attestor">
-            <Person id={a.attestor} freeText />
-          </Field>
-          {basis ? (
-            <Field label="Allowed because" testId="evidence-detail-allowed-by">
-              {basis.allowedBy}
+        {evidence.payload_withheld ? (
+          <p
+            className="text-sm text-muted-foreground"
+            data-testid="evidence-detail-attestation-withheld"
+          >
+            {evidence.payload_withheld}
+          </p>
+        ) : (
+          <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-[10rem_1fr]">
+            <Field label="Attestor" testId="evidence-detail-attestor">
+              <Person id={a.attestor} freeText />
             </Field>
-          ) : null}
-          {basis?.selfAssigned ? (
-            <Field label="Assignment" testId="evidence-detail-self-assigned">
-              The attestor assigned themselves as this control&apos;s owner.
-            </Field>
-          ) : null}
-          <Field label="Statement" testId="evidence-detail-statement">
-            {a.statement ? <Markdown source={a.statement} /> : "—"}
-          </Field>
-          <Field label="Supporting link" testId="evidence-detail-supporting">
-            {href ? (
-              <a
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="break-all underline hover:text-foreground"
+            {basis ? (
+              <Field
+                label="Allowed because"
+                testId="evidence-detail-allowed-by"
               >
-                {a.supportingUri}
-              </a>
-            ) : (
-              <span className="break-all">{a.supportingUri ?? "—"}</span>
-            )}
-          </Field>
-        </dl>
+                {basis.allowedBy}
+              </Field>
+            ) : null}
+            {basis?.selfAssigned ? (
+              <Field label="Assignment" testId="evidence-detail-self-assigned">
+                The attestor assigned themselves as this control&apos;s owner.
+              </Field>
+            ) : null}
+            <Field label="Statement" testId="evidence-detail-statement">
+              {a.statement ? <Markdown source={a.statement} /> : "—"}
+            </Field>
+            <Field label="Supporting link" testId="evidence-detail-supporting">
+              {href ? (
+                <a
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="break-all underline hover:text-foreground"
+                >
+                  {a.supportingUri}
+                </a>
+              ) : (
+                <span className="break-all">{a.supportingUri ?? "—"}</span>
+              )}
+            </Field>
+          </dl>
+        )}
       </CardContent>
     </Card>
   );

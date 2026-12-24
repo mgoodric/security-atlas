@@ -127,6 +127,16 @@ VALUES (
 )
 ON CONFLICT DO NOTHING;
 
+-- The detail page reads the kind's schema, so both kinds are registered.
+INSERT INTO evidence_kind_schemas (
+    id, tenant_id, kind, semver, major, minor, patch,
+    schema_json, owner, default_scf_anchors, created_by
+)
+SELECT gen_random_uuid(), '00000000-0000-0000-0000-2755c0000001', v.kind,
+       '1.0.0', 1, 0, 0, '{"type":"object"}'::jsonb, 'e2e', '{}', 'e2e'
+FROM (VALUES ('e2e.config_check.v1'), ('e2e.access_review.v1')) AS v (kind)
+ON CONFLICT DO NOTHING;
+
 INSERT INTO evidence_records (
     id, tenant_id, control_id, control_ref, observed_at, provenance, result,
     payload, hash, ingestion_path, source_attribution, evidence_kind,

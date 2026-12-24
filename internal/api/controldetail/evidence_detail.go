@@ -11,16 +11,19 @@
 // redacted under the rules in force when the record arrived. The handler
 // re-applies the kind's CURRENT x-redaction-rules before serialising, so a
 // rule added after ingest still hides the field on read. The stored row is
-// never rewritten (invariant #2).
+// never rewritten (invariant #2). When the rules cannot be read or applied,
+// the record is served without its payload, with a note in payload_withheld.
 //
 // The payload can carry personal data. Nothing here logs it.
 package controldetail
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -81,15 +84,21 @@ func (s *Store) EvidenceByID(ctx context.Context, id uuid.UUID) (dbx.EvidenceRec
 	return rec, err
 }
 
+// payloadWithheldNote tells a reader the payload exists but is not shown.
+const payloadWithheldNote = "payload withheld: its schema isn't available"
+
 // evidenceDetailWire is the GET /v1/evidence/{id} record shape.
 type evidenceDetailWire struct {
-	EvidenceID        string          `json:"evidence_id"`
-	EvidenceKind      *string         `json:"evidence_kind"`
-	SchemaVersion     *string         `json:"schema_version"`
-	ObservedAt        string          `json:"observed_at"`
-	IngestedAt        string          `json:"ingested_at"`
-	Result            string          `json:"result"`
-	Payload           json.RawMessage `json:"payload"`
+	EvidenceID    string          `json:"evidence_id"`
+	EvidenceKind  *string         `json:"evidence_kind"`
+	SchemaVersion *string         `json:"schema_version"`
+	ObservedAt    string          `json:"observed_at"`
+	IngestedAt    string          `json:"ingested_at"`
+	Result        string          `json:"result"`
+	Payload       json.RawMessage `json:"payload"`
+	// PayloadWithheld says why Payload is null when the stored payload is
+	// not shown; absent otherwise.
+	PayloadWithheld   string          `json:"payload_withheld,omitempty"`
 	PayloadURI        *string         `json:"payload_uri"`
 	Source            json.RawMessage `json:"source"`
 	SourceAttribution json.RawMessage `json:"source_attribution"`
@@ -133,10 +142,13 @@ func (h *Handler) EvidenceDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var withheld string
 	payload, err := h.redactPayload(r.Context(), tenantID, rec)
 	if err != nil {
-		httperr.WriteInternal(w, r, "controldetail", err)
-		return
+		slog.WarnContext(r.Context(), "controldetail: evidence payload withheld",
+			"evidence_id", uuidString(rec.ID), "evidence_kind", deref(rec.EvidenceKind),
+			"schema_version", deref(rec.SchemaVersion), "error", err)
+		payload, withheld = json.RawMessage("null"), payloadWithheldNote
 	}
 
 	demo, err := h.detail.DemoEvidence(r.Context(), []uuid.UUID{id})
@@ -162,6 +174,7 @@ func (h *Handler) EvidenceDetail(w http.ResponseWriter, r *http.Request) {
 		IngestedAt:        tsString(rec.IngestedAt),
 		Result:            string(rec.Result),
 		Payload:           payload,
+		PayloadWithheld:   withheld,
 		PayloadURI:        rec.PayloadUri,
 		Source:            jsonOrNull(rec.Provenance),
 		SourceAttribution: jsonOrNull(rec.SourceAttribution),
@@ -178,12 +191,16 @@ func (h *Handler) EvidenceDetail(w http.ResponseWriter, r *http.Request) {
 }
 
 // redactPayload re-applies the kind's current redaction rules to the stored
-// payload. A record with no kind, no lookup, no rules, or a non-object
-// payload is served as stored.
+// payload. An empty payload, or one read with no lookup or no rules, or that
+// is not an object, is served as stored. An error means the payload must not
+// be served.
 func (h *Handler) redactPayload(ctx context.Context, tenantID string, rec dbx.EvidenceRecord) (json.RawMessage, error) {
 	stored := jsonOrNull(rec.Payload)
-	if h.redaction == nil || rec.EvidenceKind == nil || rec.SchemaVersion == nil {
+	if h.redaction == nil || string(stored) == "null" {
 		return stored, nil
+	}
+	if rec.EvidenceKind == nil || rec.SchemaVersion == nil {
+		return nil, errors.New("record names no schema")
 	}
 	rules, err := h.redaction.RedactionRulesFor(ctx, tenantID, *rec.EvidenceKind, *rec.SchemaVersion)
 	if err != nil {
@@ -193,7 +210,11 @@ func (h *Handler) redactPayload(ctx context.Context, tenantID string, rec dbx.Ev
 		return stored, nil
 	}
 	var obj structpb.Struct
-	if protojson.Unmarshal(stored, &obj) != nil {
+	if err := protojson.Unmarshal(stored, &obj); err != nil {
+		if bytes.HasPrefix(bytes.TrimSpace(stored), []byte("{")) {
+			// The parser's message can quote the payload; keep it out.
+			return nil, errors.New("redaction decode: stored object cannot be parsed")
+		}
 		// Not a JSON object, so no rule's field path can match.
 		return stored, nil
 	}
@@ -206,6 +227,13 @@ func (h *Handler) redactPayload(ctx context.Context, tenantID string, rec dbx.Ev
 		return nil, fmt.Errorf("redaction marshal: %w", err)
 	}
 	return b, nil
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 func writeEvidenceNotFound(w http.ResponseWriter) {

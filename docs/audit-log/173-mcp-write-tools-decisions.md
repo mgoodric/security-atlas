@@ -110,7 +110,9 @@ check_violation. The CHECK is the backstop, not the primary validator.
 > refusal has to survive the confirm rolling back. The proposal keeps
 > D4's guarantee by other means: the idempotency key is
 > `mcp-proposal:<proposal id>`, and a retried confirm returns the record
-> already ingested for that proposal. Refusals reach the operator as 4xx
+> already ingested for that proposal when it holds what the proposal
+> writes, and is refused (409 `idempotency_mismatch`) otherwise. The
+> prefix is reserved: a pushed record may not use it. Refusals reach the operator as 4xx
 > with the REST push surface's codes (e.g. 400 `observed_at_skew`).
 > Approvers whose credential carries a `ScopePredicate` are refused with
 > 403 `scope_violation`, since the record's only scope dimension is the

@@ -183,6 +183,8 @@ export type EvidenceDetail = {
   ingested_at: string;
   result: EvidenceResultEnum;
   payload: unknown;
+  // Set, with payload null, when the platform does not show the payload.
+  payload_withheld?: string;
   payload_uri: string | null;
   source: Record<string, unknown> | null;
   source_attribution: Record<string, unknown> | null;

@@ -50,9 +50,9 @@ func TestWroteRecord(t *testing.T) {
 		want   bool
 	}{
 		"as the applier writes it": {func(*evidencev1.EvidenceRecord) {}, true},
-		"redacted value":           {payload(redact.Marker, "attestor"), true},
-		"redacted nested value":    {payload(redact.Marker, "nested", "list", 2, "token"), true},
-		"redacted list":            {payload(redact.Marker, "nested", "list"), true},
+		"stored marker":            {payload(redact.Marker, "attestor"), false},
+		"stored nested marker":     {payload(redact.Marker, "nested", "list", 2, "token"), false},
+		"marker for a list":        {payload(redact.Marker, "nested", "list"), false},
 		"other payload value":      {payload("b", "attestor"), false},
 		"extra payload field":      {payload("y", "x"), false},
 		"other integer":            {payload(4, "count"), false},

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -32,6 +33,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/testjwt"
 	"github.com/mgoodric/security-atlas/internal/dbtest"
 	"github.com/mgoodric/security-atlas/internal/evidence/ingest"
+	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
 type filing struct {
@@ -481,7 +483,13 @@ func (f filing) written(id, tool, kind, fields string) string {
 	if err := payload.UnmarshalJSON([]byte(fields)); err != nil {
 		f.t.Fatalf("payload: %v", err)
 	}
-	receipt, _, err := ingest.New(dbtest.NewAppPool(f.t), f.reg).Process(context.Background(), &evidencev1.EvidenceRecord{
+	tenantCtx, err := tenancy.WithTenant(context.Background(), f.tenant)
+	if err != nil {
+		f.t.Fatalf("tenant ctx: %v", err)
+	}
+	tenantCtx, _ = ingest.WithAuditOutbox(tenantCtx)
+	app := dbtest.NewAppPool(f.t)
+	rec := &evidencev1.EvidenceRecord{
 		IdempotencyKey: "mcp-proposal:" + id,
 		EvidenceKind:   kind,
 		SchemaVersion:  "1.0.0",
@@ -493,8 +501,17 @@ func (f filing) written(id, tool, kind, fields string) string {
 		SourceAttribution: &evidencev1.SourceAttribution{
 			ActorType: "system", ActorId: "mcp." + tool, SessionId: id,
 		},
-	}, credstore.Credential{ID: "key_earlier", TenantID: f.tenant})
-	if err != nil {
+	}
+	var receipt ingest.Receipt
+	if err := pgx.BeginTxFunc(tenantCtx, app, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if err := tenancy.ApplyTenant(tenantCtx, tx); err != nil {
+			return err
+		}
+		var perr error
+		receipt, _, perr = ingest.New(app, f.reg).ProcessInTx(tenantCtx, tx, rec,
+			credstore.Credential{ID: "key_earlier", TenantID: f.tenant}, ingest.LedgerOptions{ProposalKey: true})
+		return perr
+	}); err != nil {
 		f.t.Fatalf("write the earlier record: %v", err)
 	}
 	return receipt.RecordID
@@ -640,5 +657,32 @@ func TestFiling3287_InputNoRecordCanBeBuiltFromIsLogged(t *testing.T) {
 	if !strings.Contains(line, "proposal_id="+id) || !strings.Contains(line, "record_id="+record) ||
 		strings.Contains(line, "secret-statement") {
 		t.Fatalf("log %q; want both ids and no payload", line)
+	}
+}
+
+// A record under a proposal's key that differs from it: the proposal page
+// still loads, confirm answers 409, and reject works.
+func TestFiling_DifferingRecordUnderKeyCanBeRejected(t *testing.T) {
+	f := newFiling(t)
+	id := f.filedID(f.userJWT, "push_evidence", fmt.Sprintf(
+		`{"control_id":%q,"kind":"manual.attestation.v1","result":"pass","payload":{"attestor":"a","statement":"s"}}`, f.controlID))
+	f.written(id, "push_evidence", "manual.attestation.v1", `{"attestor":"a","statement":"other"}`)
+
+	resp, raw := doJSON(t, http.MethodGet, f.url+"/"+id, f.adminJWT, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get: %d %s", resp.StatusCode, raw)
+	}
+	var page struct {
+		Review struct{ Blocked, Version string } `json:"review"`
+	}
+	if err := json.Unmarshal(raw, &page); err != nil || page.Review.Blocked == "" {
+		t.Fatalf("review = %s (%v), want a blocked reason", raw, err)
+	}
+	status, body := f.post(f.adminJWT, id, "confirm", fmt.Sprintf(`{"review_version":%q}`, page.Review.Version))
+	if status != http.StatusConflict || !strings.Contains(body, "idempotency_mismatch") {
+		t.Fatalf("confirm: %d %s, want 409 idempotency_mismatch", status, body)
+	}
+	if status, body = f.post(f.adminJWT, id, "reject", `{"reason":"sample"}`); status != http.StatusOK {
+		t.Fatalf("reject: %d %s", status, body)
 	}
 }

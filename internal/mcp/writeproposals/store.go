@@ -268,6 +268,8 @@ type Store struct {
 	// what it would store (#3229). Unlike the applier, a trial has no
 	// effect outside that transaction.
 	trials map[string]Applier
+	// recorded redacts a proposed record to compare it with a stored one.
+	recorded EvidenceProcessor
 	// warm loads what a trial or a confirm would otherwise look up on a second
 	// connection while it holds its own.
 	warm       map[string]func(context.Context, Proposal)
@@ -713,7 +715,7 @@ func (s *Store) RejectAs(ctx context.Context, id uuid.UUID, reason string, by Ow
 		if current.State != StateAIProposed {
 			return wrongState(current.State)
 		}
-		if err := refuseRecorded(ctx, tx, current); err != nil {
+		if err := refuseRecorded(ctx, s.recorded, tx, current); err != nil {
 			return err
 		}
 		now := time.Now().UTC()
@@ -768,7 +770,7 @@ func (s *Store) Withdraw(ctx context.Context, id uuid.UUID, by Owner) (Proposal,
 		if current.State != StateAIProposed {
 			return wrongState(current.State)
 		}
-		if err := refuseRecorded(ctx, tx, current); err != nil {
+		if err := refuseRecorded(ctx, s.recorded, tx, current); err != nil {
 			return err
 		}
 		row = tx.QueryRow(ctx, `

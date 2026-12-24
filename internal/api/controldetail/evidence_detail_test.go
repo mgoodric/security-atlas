@@ -5,8 +5,11 @@ package controldetail
 // evidence_detail_integration_test.go.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +20,7 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
+	"github.com/mgoodric/security-atlas/internal/api/schemaregistry"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/demoprov"
 	"github.com/mgoodric/security-atlas/internal/evidence/redact"
@@ -40,10 +44,13 @@ func (s stubDetailReader) DemoEvidence(_ context.Context, _ []uuid.UUID) (demopr
 	return demoprov.Set{}, nil
 }
 
-type stubRedaction struct{ rules []string }
+type stubRedaction struct {
+	rules []string
+	err   error
+}
 
 func (s stubRedaction) RedactionRulesFor(_ context.Context, _, _, _ string) ([]string, error) {
-	return s.rules, nil
+	return s.rules, s.err
 }
 
 func attestationRecord() dbx.EvidenceRecord {
@@ -170,5 +177,71 @@ func TestEvidenceDetail_NotFoundCases(t *testing.T) {
 				t.Fatalf("payload leaked on denial: %s", rec.Body.String())
 			}
 		})
+	}
+}
+
+// Not parallel: captures the default logger.
+func TestEvidenceDetail_WithholdsPayloadWhenRulesUnavailable(t *testing.T) {
+	unreadableNumber := attestationRecord()
+	unreadableNumber.Payload = []byte(`{"attestor":"alice@example.test","count":1e400}`)
+	noKind := attestationRecord()
+	noKind.EvidenceKind = nil
+	noVersion := attestationRecord()
+	noVersion.SchemaVersion = nil
+	cases := []struct {
+		name  string
+		rec   dbx.EvidenceRecord
+		rules RedactionLookup
+		cause string
+	}{
+		{"failed lookup", attestationRecord(), stubRedaction{err: errors.New("database is down")}, "database is down"},
+		{"record without a kind", noKind, stubRedaction{}, "names no schema"},
+		{"record without a schema version", noVersion, stubRedaction{}, "names no schema"},
+		{"unregistered kind", attestationRecord(), schemaregistry.NewService(nil), schemaregistry.ErrUnknownKind.Error()},
+		{"object the rules cannot be applied to", unreadableNumber, stubRedaction{rules: []string{"$.attestor"}}, "redaction decode"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
+			h := (&Handler{detail: stubDetailReader{rec: tc.rec}}).WithRedaction(tc.rules)
+			rec := serveDetail(t, h, contractEvidenceID, reader())
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d; body=%s", rec.Code, rec.Body.String())
+			}
+			got := decodeDetail(t, rec)
+			if got.PayloadWithheld != "payload withheld: its schema isn't available" {
+				t.Fatalf("payload_withheld = %q", got.PayloadWithheld)
+			}
+			if string(got.Payload) != "null" {
+				t.Fatalf("payload = %s, want null", got.Payload)
+			}
+			if got.EvidenceID != contractEvidenceID || got.ContentHash != "sha256:abc" {
+				t.Fatalf("record = %+v", got)
+			}
+			if !strings.Contains(logs.String(), tc.cause) || !strings.Contains(logs.String(), contractEvidenceID) {
+				t.Fatalf("log lacks cause %q: %s", tc.cause, logs.String())
+			}
+			for _, out := range []string{rec.Body.String(), logs.String()} {
+				if strings.Contains(out, "alice@example.test") {
+					t.Fatalf("payload value leaked: %s", out)
+				}
+			}
+		})
+	}
+}
+
+func TestEvidenceDetail_EmptyPayloadCarriesNoNote(t *testing.T) {
+	t.Parallel()
+	row := attestationRecord()
+	row.Payload = nil
+	h := (&Handler{detail: stubDetailReader{rec: row}}).
+		WithRedaction(stubRedaction{err: errors.New("database is down")})
+	rec := serveDetail(t, h, contractEvidenceID, reader())
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "payload_withheld") {
+		t.Fatalf("status %d; body=%s", rec.Code, rec.Body.String())
 	}
 }

@@ -566,3 +566,19 @@ func TestImport_OpenPeriodJoins(t *testing.T) {
 		t.Fatalf("frozen control state = %d, want 1", len(obs))
 	}
 }
+
+// An import refuses the reserved idempotency_key prefix and writes nothing.
+func TestImport_ReservedKeyRefused(t *testing.T) {
+	f := setup(t)
+	rec := f.attestation(t, time.Now().Add(-48*time.Hour))
+	rec.IdempotencyKey = "mcp-proposal:" + uuid.NewString()
+	_, err := f.importer.Import(f.ctx, f.adminCred(), historicalimport.Request{
+		Source: "sample export", Records: []*evidencev1.EvidenceRecord{rec},
+	})
+	if !errors.Is(err, ingest.ErrValidation) {
+		t.Fatalf("Import err = %v, want ErrValidation", err)
+	}
+	if n := f.evidenceCount(t); n != 0 {
+		t.Fatalf("evidence rows = %d, want 0", n)
+	}
+}

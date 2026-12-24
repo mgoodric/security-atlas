@@ -12,12 +12,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"google.golang.org/protobuf/proto"
 
 	evidencev1 "github.com/mgoodric/security-atlas/gen/proto/evidence/v1"
 	"github.com/mgoodric/security-atlas/internal/canonjson"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/evidence/ingest"
-	"github.com/mgoodric/security-atlas/internal/evidence/redact"
 )
 
 // refuseRecorded refuses with ErrEvidenceRecorded to end p as if nothing
@@ -28,7 +28,7 @@ import (
 // An earlier build also took input no record can be built from today. Such a
 // p cannot be confirmed, so it is not held, though it may have written
 // evidence: that is logged for an operator.
-func refuseRecorded(ctx context.Context, tx pgx.Tx, p Proposal) error {
+func refuseRecorded(ctx context.Context, ing EvidenceProcessor, tx pgx.Tx, p Proposal) error {
 	var build func(Proposal) (*evidencev1.EvidenceRecord, error)
 	switch p.ToolName {
 	case ToolPushEvidence:
@@ -55,13 +55,9 @@ func refuseRecorded(ctx context.Context, tx pgx.Tx, p Proposal) error {
 			"proposal_id", p.ID, "record_id", ingest.RowID(row))
 		return nil
 	}
-	got, err := ingest.RecordFromLedgerRow(row)
+	wrote, err := recordedAs(ctx, ing, p, want, row)
 	if err != nil {
-		return fmt.Errorf("read recorded evidence: %w", err)
-	}
-	wrote, err := wroteRecord(p, want, got)
-	if err != nil {
-		return fmt.Errorf("compare recorded evidence: %w", err)
+		return err
 	}
 	if wrote {
 		return ErrEvidenceRecorded
@@ -69,9 +65,36 @@ func refuseRecorded(ctx context.Context, tx pgx.Tx, p Proposal) error {
 	return nil
 }
 
-// wroteRecord reports whether got holds what p's applier writes, want.
-// observed_at counts only when p names it, since it otherwise defaults to the
-// time of the run; a payload value ingest redacted matches any value.
+// recordRedactor applies a kind's redaction rules as ingest does.
+// *ingest.Service satisfies it.
+type recordRedactor interface {
+	Redact(ctx context.Context, tenantID string, rec *evidencev1.EvidenceRecord) error
+}
+
+// recordedAs reports whether row, the record already under p's key, holds
+// want, what p writes, as ing stores it. want is not changed.
+func recordedAs(ctx context.Context, ing EvidenceProcessor, p Proposal, want *evidencev1.EvidenceRecord,
+	row dbx.EvidenceRecord) (bool, error) {
+	got, err := ingest.RecordFromLedgerRow(row)
+	if err != nil {
+		return false, fmt.Errorf("read recorded evidence: %w", err)
+	}
+	if r, ok := ing.(recordRedactor); ok {
+		want = proto.Clone(want).(*evidencev1.EvidenceRecord)
+		if err := r.Redact(ctx, p.TenantID.String(), want); err != nil {
+			return false, fmt.Errorf("redact proposed evidence: %w", err)
+		}
+	}
+	wrote, err := wroteRecord(p, want, got)
+	if err != nil {
+		return false, fmt.Errorf("compare recorded evidence: %w", err)
+	}
+	return wrote, nil
+}
+
+// wroteRecord reports whether got holds what p's applier writes, want,
+// already redacted. observed_at counts only when p names it, since it
+// otherwise defaults to the time of the run.
 func wroteRecord(p Proposal, want, got *evidencev1.EvidenceRecord) (bool, error) {
 	var named struct {
 		ObservedAt string `json:"observed_at"`
@@ -95,42 +118,11 @@ func wroteRecord(p Proposal, want, got *evidencev1.EvidenceRecord) (bool, error)
 	return got.GetEvidenceKind() == want.GetEvidenceKind() &&
 		got.GetSchemaVersion() == want.GetSchemaVersion() &&
 		got.GetControlId() == want.GetControlId() &&
+		got.GetPayloadUri() == want.GetPayloadUri() &&
 		got.GetResult() == want.GetResult() &&
 		bytes.Equal(gotScope, wantScope) &&
 		was.GetActorType() == by.GetActorType() &&
 		was.GetActorId() == by.GetActorId() &&
 		was.GetSessionId() == by.GetSessionId() &&
-		samePayload(want.GetPayload().AsMap(), got.GetPayload().AsMap()), nil
-}
-
-// samePayload reports whether got is want as the ledger stores it.
-func samePayload(want, got any) bool {
-	if got == redact.Marker {
-		return true
-	}
-	switch g := got.(type) {
-	case map[string]any:
-		w, ok := want.(map[string]any)
-		if !ok || len(w) != len(g) {
-			return false
-		}
-		for k, v := range g {
-			if inner, has := w[k]; !has || !samePayload(inner, v) {
-				return false
-			}
-		}
-		return true
-	case []any:
-		w, ok := want.([]any)
-		if !ok || len(w) != len(g) {
-			return false
-		}
-		for i := range g {
-			if !samePayload(w[i], g[i]) {
-				return false
-			}
-		}
-		return true
-	}
-	return reflect.DeepEqual(want, got)
+		reflect.DeepEqual(want.GetPayload().AsMap(), got.GetPayload().AsMap()), nil
 }

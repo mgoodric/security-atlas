@@ -4,6 +4,7 @@ import {
   attestationBasis,
   attestationFields,
   isManualAttestation,
+  payloadText,
   resultBadgeVariant,
   safeHttpUrl,
 } from "./view";
@@ -95,5 +96,17 @@ describe("resultBadgeVariant", () => {
     expect(resultBadgeVariant("inconclusive")).toBe("warning");
     expect(resultBadgeVariant("na")).toBe("secondary");
     expect(resultBadgeVariant("unknown")).toBe("secondary");
+  });
+});
+
+describe("payloadText", () => {
+  test("shows the note in place of a withheld payload", () => {
+    const note = "payload withheld: its schema isn't available";
+    expect(payloadText({ payload: null, payload_withheld: note })).toBe(note);
+  });
+
+  test("pretty-prints a payload, an empty one included", () => {
+    expect(payloadText({ payload: {} })).toBe("{}");
+    expect(payloadText({ payload: null })).toBe("null");
   });
 });
