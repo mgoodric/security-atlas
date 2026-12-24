@@ -55,7 +55,7 @@ func (c *Client) SignBlob(ctx context.Context, kmsRef string, blob []byte) ([]by
 	} {
 		_, stderr, runErr := c.run.run(ctx, c.bin, c.buildEnv(os.Getenv), step.stdin, step.args...)
 		if wrapped := classifyRunErr(ctx, ErrSignFailed, runErr, stderr); wrapped != nil {
-			return nil, wrapped
+			return nil, c.keyHint(ctx, kmsRef, wrapped)
 		}
 	}
 	signed, err := readSignedBundle(bundlePath)

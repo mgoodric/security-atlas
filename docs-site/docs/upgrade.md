@@ -520,20 +520,20 @@ for verifying old bundles only. An older security-atlas cannot sign with cosign
 v3.1.7 (`must specify --bundle`), so follow this order. `cosign-keyless` was not
 tried against a live Sigstore.
 
-1. **Before you upgrade, replace a key that cannot sign with cosign v3.1.7.**
-   From cosign's source code (not tried live):
+Keys that cannot sign with cosign v3.1.7, from cosign's source code (not tried
+live):
 
-   | Your signing key           | Switch to                              |
-   | -------------------------- | -------------------------------------- |
-   | Azure RSA-3072 or RSA-4096 | Azure EC P-256                         |
-   | Azure RSA-2048             | Azure EC P-256 (see below)             |
-   | GCP RSA-4096 SHA-512       | GCP EC P-256 or RSA-2048 (PKCS#1 v1.5) |
+| Your signing key       | Switch to                              |
+| ---------------------- | -------------------------------------- |
+| Azure RSA-3072 or 4096 | Azure EC P-256                         |
+| GCP RSA-4096 SHA-512   | GCP EC P-256 or RSA-2048 (PKCS#1 v1.5) |
 
-   An Azure RSA-2048 key can sign with cosign v3.1.7, but what cosign v3.0.6
-   signs with any Azure RSA key does not verify with v3.1.7. Switch to EC P-256
-   now, or stop exporting with it until after step 2. Keep every old key so that
-   earlier bundles can still be checked.
+An Azure RSA-2048 key can sign with cosign v3.1.7, but what cosign v3.0.6 signs
+with any Azure RSA key does not verify with v3.1.7. Switch it to EC P-256 too,
+or stop exporting with it until after step 2. Keep every old key so that earlier
+bundles can still be checked.
 
+1. **Before you upgrade, replace a key** named above.
 2. **Upgrade security-atlas and cosign together.** Do not sign exports between
    the two. With `cosign-keyless` and a private Sigstore, check that your
    trusted root holds the Rekor public key: when cosign can load a trusted root,
@@ -548,8 +548,9 @@ tried against a live Sigstore.
    bundles from before and after the upgrade, except an RSA key under 2048 bits
    used with SHA-384 or SHA-512. For some signatures the script also needs
    `openssl`.
-5. **Keyless exports from earlier releases:** sign them again. They recorded no
-   identity or issuer, and `atlas oscal verify` refuses them.
+5. **Keyless exports from earlier releases:** sign them again. From the source
+   (not run), they recorded no identity or issuer, and `atlas oscal verify`
+   refuses them.
 6. **Azure RSA keys only:** bundles signed with cosign v3.1.3 or older do not
    verify with v3.1.7. Either export those periods again with cosign v3.1.7 and
    an RSA-2048 or EC P-256 key, or check them with cosign v3.0.6 and the Azure

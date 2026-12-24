@@ -181,7 +181,7 @@ hands the key service a SHA-256 digest that these keys do not accept.
 
 | Key that cannot sign   | Use instead                            |
 | ---------------------- | -------------------------------------- |
-| Azure RSA-3072 or 4096 | Azure EC P-256 or RSA-2048             |
+| Azure RSA-3072 or 4096 | Azure EC P-256                         |
 | GCP RSA-4096 SHA-512   | GCP EC P-256 or RSA-2048 (PKCS#1 v1.5) |
 
 Keep the old key so that earlier bundles can still be checked. Then run

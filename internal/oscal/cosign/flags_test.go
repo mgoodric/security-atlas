@@ -120,7 +120,7 @@ func TestCosignFlagInventory(t *testing.T) {
 
 	// The wrapper's argv literals. Their subcommand is not on the same line.
 	quoted := regexp.MustCompile(`"(--[a-z][a-z0-9-]*)[="]`)
-	for _, path := range []string{"internal/oscal/cosign/signblob.go", "internal/oscal/cosign/signblob_keyless.go", "internal/oscal/cosign/directverify.go", "internal/oscal/cosign/version.go"} {
+	for _, path := range []string{"internal/oscal/cosign/signblob.go", "internal/oscal/cosign/signblob_keyless.go", "internal/oscal/cosign/directverify.go", "internal/oscal/cosign/version.go", "internal/oscal/cosign/keyhint.go"} {
 		matches := quoted.FindAllStringSubmatch(repoFile(t, path), -1)
 		if len(matches) == 0 {
 			t.Errorf("%s: found no flags, so nothing was checked", path)
