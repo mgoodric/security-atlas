@@ -329,6 +329,7 @@ func (h *Handler) PatchRoles(w http.ResponseWriter, r *http.Request) {
 	}
 
 	actorID := actorFromContext(r.Context())
+	var rolesNow []string // held after the save
 	changed := false
 
 	// Apply the replacement in one transaction so the user is never
@@ -339,14 +340,33 @@ func (h *Handler) PatchRoles(w http.ResponseWriter, r *http.Request) {
 		// #2503: the target must be a member of the caller's tenant. An id
 		// from another tenant is a 404, and no orphan user_roles row is
 		// written for it.
-		if _, mErr := q.GetAdminUser(ctx, dbx.GetAdminUserParams{
+		held, mErr := q.GetAdminUser(ctx, dbx.GetAdminUserParams{
 			TenantID: pgtype.UUID{Bytes: tenantID, Valid: true},
 			ID:       pgtype.UUID{Bytes: targetID, Valid: true},
-		}); mErr != nil {
+		})
+		if mErr != nil {
 			if errors.Is(mErr, pgx.ErrNoRows) {
 				return errTargetNotMember
 			}
 			return fmt.Errorf("lookup target: %w", mErr)
+		}
+		// The requested roles a group gave the user when the save began.
+		// Read before the roster lock: a group removal can commit while
+		// this waits for it.
+		fromGroup := make(map[string]bool)
+		for _, role := range held.Roles {
+			if _, kept := seen[role]; !kept {
+				continue
+			}
+			manual, hErr := q.HasManualRole(ctx, dbx.HasManualRoleParams{
+				TenantID: pgtype.UUID{Bytes: tenantID, Valid: true},
+				UserID:   targetID.String(),
+				Role:     role,
+			})
+			if hErr != nil {
+				return fmt.Errorf("check role origin: %w", hErr)
+			}
+			fromGroup[role] = !manual
 		}
 		// A replacement that drops admin can strand the tenant; lock the
 		// roster first and recount after (#2261).
@@ -357,27 +377,40 @@ func (h *Handler) PatchRoles(w http.ResponseWriter, r *http.Request) {
 		if h.beforeRolesReplace != nil {
 			h.beforeRolesReplace()
 		}
-		// before is what the DELETE removed, so a role granted without the
-		// roster lock since this transaction began is not missed (#3311).
-		before, dErr := q.DeleteUserRoles(ctx, dbx.DeleteUserRolesParams{
+		// Only the difference is written. A role the request keeps stays
+		// as it is: a group-derived one is still revoked when the user
+		// leaves the group.
+		keep := slices.AppendSeq(make([]string, 0, len(seen)), maps.Keys(seen))
+		removed, dErr := q.DeleteUserRoles(ctx, dbx.DeleteUserRolesParams{
 			TenantID: pgtype.UUID{Bytes: tenantID, Valid: true},
 			UserID:   targetID.String(),
+			Keep:     keep,
 		})
 		if dErr != nil {
 			return fmt.Errorf("delete: %w", dErr)
 		}
+		var added []string
 		for role := range seen {
+			// Kept rows are left alone. One a group removal has since
+			// deleted stays deleted rather than returning as manual.
+			if fromGroup[role] {
+				continue
+			}
 			grantedBy := cred.UserID
 			if grantedBy == "" {
 				grantedBy = cred.ID
 			}
-			if iErr := q.InsertUserRole(ctx, dbx.InsertUserRoleParams{
+			n, iErr := q.InsertUserRole(ctx, dbx.InsertUserRoleParams{
 				TenantID:  pgtype.UUID{Bytes: tenantID, Valid: true},
 				UserID:    targetID.String(),
 				Role:      role,
 				GrantedBy: grantedBy,
-			}); iErr != nil {
+			})
+			if iErr != nil {
 				return fmt.Errorf("insert role %s: %w", role, iErr)
+			}
+			if n > 0 {
+				added = append(added, role)
 			}
 		}
 		if cErr := guard.Check(ctx, q); cErr != nil {
@@ -391,11 +424,19 @@ func (h *Handler) PatchRoles(w http.ResponseWriter, r *http.Request) {
 			return fmt.Errorf("read roles after: %w", aErr)
 		}
 		after := row.Roles
-		slices.Sort(before)
 		slices.Sort(after)
-		if slices.Equal(before, after) {
+		rolesNow = after
+		if len(removed) == 0 && len(added) == 0 {
 			return nil
 		}
+		// before is what is held now, less what this call added, plus what
+		// it removed, so a role granted without the roster lock since this
+		// transaction began is not reported as this change (#3311).
+		before := slices.DeleteFunc(slices.Clone(after), func(role string) bool {
+			return slices.Contains(added, role)
+		})
+		before = append(before, removed...)
+		slices.Sort(before)
 		changed = true
 		return writeRolesReplacedAudit(ctx, q, cred, actorID, tenantID, targetID, before, after)
 	})
@@ -417,7 +458,7 @@ func (h *Handler) PatchRoles(w http.ResponseWriter, r *http.Request) {
 			actorID:       actorID,
 			sessionTenant: tenantID,
 			destTenant:    tenantID,
-			roles:         slices.Sorted(maps.Keys(seen)),
+			roles:         rolesNow,
 		}, targetID, "")
 	}
 

@@ -334,9 +334,16 @@ func (s *Store) Replace(ctx context.Context, actorCredentialID uuid.UUID, tenant
 			email, addressKept = prev.Email, true
 		}
 		wasUsable := users.SignInAllowed(prev.Status, prev.Active)
-		usable, active := in.Active, in.Active
+		// An admin's removal holds status, so SCIM cannot make the account usable.
+		usable, active := in.Active && !prev.MembershipRemovedAt.Valid, in.Active
 		if in.KeepActive {
 			usable, active = wasUsable, prev.Active
+		}
+		// An account that could sign in and no longer can is deactivated,
+		// whatever `active` says.
+		losesAccess := wasUsable && !usable
+		if losesAccess {
+			watch.active = true
 		}
 		grant, gErr := guardGrant(ctx, tx, counter, actorCredentialID, uuid.UUID(tIDU.Bytes), id,
 			wasUsable, usable)
@@ -384,7 +391,7 @@ func (s *Store) Replace(ctx context.Context, actorCredentialID uuid.UUID, tenant
 		}
 		out = domainUserFromRow(row)
 		action := ActionReplace
-		if prev.Active && !active {
+		if (prev.Active && !active) || losesAccess {
 			if rErr := s.revokeAccess(ctx, q, tIDU, id); rErr != nil {
 				return rErr
 			}
@@ -394,6 +401,8 @@ func (s *Store) Replace(ctx context.Context, actorCredentialID uuid.UUID, tenant
 			action = ActionReprovision
 		}
 		detail := map[string]any{"active": active}
+		noteRemoval(detail, row)
+		noteLostSignIn(detail, row, losesAccess)
 		if addressKept {
 			detail["address_kept"] = true
 		}
@@ -461,9 +470,17 @@ func (s *Store) Patch(ctx context.Context, actorCredentialID uuid.UUID, tenantID
 			}
 		}
 		var grant string
+		// As in Replace: a removed membership stays unusable, and an account
+		// that loses the ability to sign in here is deactivated.
+		losesAccess := false
 		if intent.setActive {
+			wasUsable := users.SignInAllowed(prev.Status, prev.Active)
+			usable := intent.active && !prev.MembershipRemovedAt.Valid
+			if losesAccess = wasUsable && !usable; losesAccess {
+				watch.active = true
+			}
 			grant, gErr = guardGrant(ctx, tx, counter, actorCredentialID, uuid.UUID(tIDU.Bytes), id,
-				users.SignInAllowed(prev.Status, prev.Active), intent.active)
+				wasUsable, usable)
 			if gErr != nil {
 				return gErr
 			}
@@ -485,7 +502,7 @@ func (s *Store) Patch(ctx context.Context, actorCredentialID uuid.UUID, tenantID
 			if gErr != nil {
 				return fmt.Errorf("scim: patch active: %w", gErr)
 			}
-			if prev.Active && !intent.active {
+			if (prev.Active && !intent.active) || losesAccess {
 				if rErr := s.revokeAccess(ctx, q, tIDU, id); rErr != nil {
 					return rErr
 				}
@@ -501,6 +518,8 @@ func (s *Store) Patch(ctx context.Context, actorCredentialID uuid.UUID, tenantID
 			"active":           intent.active,
 			"set_display_name": intent.setDisplayName,
 		}
+		noteRemoval(detail, row)
+		noteLostSignIn(detail, row, losesAccess)
 		if addressKept {
 			detail["address_kept"] = true
 		}
@@ -545,17 +564,18 @@ func (s *Store) Delete(ctx context.Context, actorCredentialID uuid.UUID, tenantI
 			users.SignInAllowed(prev.Status, prev.Active), false); gErr != nil {
 			return gErr
 		}
-		if _, sErr := q.SetSCIMUserActive(ctx, dbx.SetSCIMUserActiveParams{
+		row, sErr := q.SetSCIMUserActive(ctx, dbx.SetSCIMUserActiveParams{
 			TenantID: tIDU, ID: pgtype.UUID{Bytes: id, Valid: true}, Active: false,
-		}); sErr != nil {
+		})
+		if sErr != nil {
 			return fmt.Errorf("scim: delete (disable): %w", sErr)
 		}
 		if rErr := s.revokeAccess(ctx, q, tIDU, id); rErr != nil {
 			return rErr
 		}
-		if aErr := s.writeAudit(ctx, q, tIDU, actorCredentialID, id, ActionDelete, map[string]any{
-			"soft_disabled": true,
-		}); aErr != nil {
+		detail := map[string]any{"soft_disabled": true}
+		noteRemoval(detail, row)
+		if aErr := s.writeAudit(ctx, q, tIDU, actorCredentialID, id, ActionDelete, detail); aErr != nil {
 			return aErr
 		}
 		return s.alertIfLastAdmin(ctx, tx, watch, tIDU, actorCredentialID, id)
@@ -701,6 +721,22 @@ func planPatch(ops []PatchOperation) (patchIntent, error) {
 		}
 	}
 	return intent, nil
+}
+
+// noteRemoval marks the audit detail of a change to a membership an admin
+// removed, which SCIM cannot re-enable.
+func noteRemoval(detail map[string]any, row dbx.User) {
+	if row.MembershipRemovedAt.Valid {
+		detail["membership_removed"] = true
+	}
+}
+
+// noteLostSignIn marks a removed account that this change stopped from signing
+// in, which `active` in the payload does not show.
+func noteLostSignIn(detail map[string]any, row dbx.User, lost bool) {
+	if lost && row.MembershipRemovedAt.Valid {
+		detail["lost_sign_in"] = true
+	}
 }
 
 // revokeAccess revokes the user's sessions and API keys inside the

@@ -437,3 +437,31 @@ func TestReactivate_ReadsTheAccountUnderTheLock(t *testing.T) {
 		})
 	}
 }
+
+// Activating a membership an admin removed leaves it unable to sign in, so it
+// does not end the grant.
+func TestReactivate_RemovedMembershipKeepsItsGrant(t *testing.T) {
+	tenant, id := soleGrants(t)
+	otherTenantSuper(t)
+	mustExec(t, `UPDATE users SET status = 'disabled', active = false, membership_removed_at = now() WHERE id = $1`, id)
+	ctx := tenantCtx(t, tenant)
+	if _, err := superStore().Patch(ctx, uuid.New(), tenant.String(), id,
+		[]scim.PatchOperation{{Op: "replace", Path: "active", Value: []byte(`true`)}}); err != nil {
+		t.Fatalf("patch: %v", err)
+	}
+	if !holdsGrantRow(t, id) {
+		t.Error("patch ended the grant")
+	}
+	mustExec(t, `UPDATE users SET active = false WHERE id = $1`, id)
+	var email string
+	if err := adminPool.QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, id).Scan(&email); err != nil {
+		t.Fatalf("read email: %v", err)
+	}
+	if _, err := superStore().Replace(ctx, uuid.New(), tenant.String(), id,
+		scim.ReplaceInput{UserName: email, DisplayName: "U", Active: true}); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	if !holdsGrantRow(t, id) {
+		t.Error("replace ended the grant")
+	}
+}

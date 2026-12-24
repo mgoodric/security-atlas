@@ -223,6 +223,7 @@ sql:
       - "migrations/sql/20261391000000_session_sign_ins.sql"
       - "migrations/sql/20261353000000_audit_finding_events.sql"
       - "migrations/sql/20261354000000_tenant_framework_rename_remove.sql"
+      - "migrations/sql/20261394000000_users_membership_removed.sql"
     queries: "internal/db/queries"
     gen:
       go:

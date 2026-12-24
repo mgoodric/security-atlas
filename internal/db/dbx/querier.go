@@ -710,10 +710,11 @@ type Querier interface {
 	// Tenant-private themes only — the policy forbids deleting defaults
 	// regardless of what this query asks for.
 	DeleteTenantTheme(ctx context.Context, arg DeleteTenantThemeParams) error
-	// Clears every role assignment for a (tenant, user). Paired with one or
-	// more InsertUserRole calls in the same transaction to implement
-	// "replace the role set" semantics for PATCH .../roles. Returns the roles
-	// removed, which the audit row records as "before" (#3311).
+	// Removes the (tenant, user) roles that are not in keep. Paired with
+	// InsertUserRole calls in the same transaction to implement "replace the role
+	// set" for PATCH .../roles. A kept role's row is not rewritten, so its origin
+	// and its group sources survive. keep must be an empty array, never NULL, to
+	// remove everything. Returns the roles removed (#3311).
 	DeleteUserRoles(ctx context.Context, arg DeleteUserRolesParams) ([]string, error)
 	DeleteVendor(ctx context.Context, arg DeleteVendorParams) error
 	// #2043 demo provenance: returns the subset of ids that the in-place demo
@@ -1765,7 +1766,7 @@ type Querier interface {
 	// Adds a single (tenant, user, role) assignment. Idempotent under the
 	// composite PK; conflicts are silently no-op so concurrent admins
 	// granting the same role don't fail.
-	InsertUserRole(ctx context.Context, arg InsertUserRoleParams) error
+	InsertUserRole(ctx context.Context, arg InsertUserRoleParams) (int64, error)
 	// #2450: one append-only row per vendor owner change, in the write's tx.
 	InsertVendorAuditLog(ctx context.Context, arg InsertVendorAuditLogParams) error
 	// #2118: whether user_id is an active user of this tenant holding the
@@ -2078,7 +2079,7 @@ type Querier interface {
 	// Three queries:
 	//   - ListAdminUsers      : paginated list with roles aggregated via array_agg
 	//   - GetAdminUser        : single-user detail with roles
-	//   - DeleteUserRoles     : clears all role assignments for a user
+	//   - DeleteUserRoles     : removes the roles not being kept
 	//   - InsertUserRole      : adds a single role assignment
 	//
 	// Role replacement is a (DELETE + INSERTs) pair under the application's
@@ -4180,6 +4181,8 @@ type Querier interface {
 	// Overwrites the group's display name (Patch/Replace of displayName). Bumps
 	// updated_at.
 	ReplaceSCIMGroupDisplayName(ctx context.Context, arg ReplaceSCIMGroupDisplayNameParams) (ScimGroup, error)
+	// A membership an admin removed stays disabled: `active` records what the
+	// identity provider says, and only an admin's assign clears the removal.
 	// SCIM Replace (PUT) — overwrites the mutable SCIM-mapped attributes:
 	// display_name, active (and the mirrored status), email. external_id and
 	// roles are NOT touched here (P0-508-3: SCIM never assigns roles). With
@@ -4358,7 +4361,8 @@ type Querier interface {
 	// Soft-disables / re-enables a group (Delete = active=false). Bumps updated_at.
 	SetSCIMGroupActive(ctx context.Context, arg SetSCIMGroupActiveParams) (ScimGroup, error)
 	// SCIM Patch `active` flip (AC-4) — the deprovision/reprovision signal. Keeps
-	// status in lockstep with the boolean. Never touches roles.
+	// status in lockstep with the boolean, except on a membership an admin removed,
+	// which stays disabled. Never touches roles.
 	SetSCIMUserActive(ctx context.Context, arg SetSCIMUserActiveParams) (User, error)
 	// #2851 — the page's body changed without a version bump. Records the
 	// body hash the source holds now; sync_drift_detected_at keeps the time

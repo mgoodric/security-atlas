@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/api"
 	"github.com/mgoodric/security-atlas/internal/auth/bearer"
@@ -21,6 +22,51 @@ import (
 )
 
 func TestSCIM_LastSuperAdminDeactivationRefusedByTheServer(t *testing.T) {
+	s := newSoleSuperAdmin(t)
+	s.wantConflict(t, http.MethodPatch, `{"Operations":[{"op":"replace","path":"active","value":false}]}`)
+	s.wantConflict(t, http.MethodPut, `{"userName":"`+s.email+`","active":false}`)
+	s.wantConflict(t, http.MethodDelete, "")
+}
+
+// An account restored by SQL that still carries the removal mark can sign in,
+// and an update with `active: true` would end that.
+func TestSCIM_LastSuperAdminLosingSignInRefusedByTheServer(t *testing.T) {
+	s := newSoleSuperAdmin(t)
+	if _, err := s.admin.Exec(context.Background(),
+		`UPDATE users SET membership_removed_at = now() WHERE id = $1`, s.id); err != nil {
+		t.Fatalf("mark removed: %v", err)
+	}
+	s.wantConflict(t, http.MethodPatch, `{"Operations":[{"op":"replace","path":"active","value":true}]}`)
+	s.wantConflict(t, http.MethodPut, `{"userName":"`+s.email+`","active":true}`)
+}
+
+// soleSuperAdmin is a server whose only super_admin is one user.
+type soleSuperAdmin struct {
+	admin           *pgxpool.Pool
+	id              uuid.UUID
+	email, url, tok string
+}
+
+func (s soleSuperAdmin) wantConflict(t *testing.T, method, body string) {
+	t.Helper()
+	req, err := http.NewRequest(method, s.url+"/scim/v2/Users/"+s.id.String(), strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+s.tok)
+	req.Header.Set("Content-Type", scim.ContentType)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s: %v", method, err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Errorf("%s = %d, want 409", method, resp.StatusCode)
+	}
+}
+
+func newSoleSuperAdmin(t *testing.T) soleSuperAdmin {
+	t.Helper()
 	admin := dbtest.NewMigratePool(t)
 	app := dbtest.NewAppPool(t)
 	tenant := dbtest.SeedTenant(t, admin, "scim_audit_log", "scim_credentials", "notifications", "users")
@@ -62,25 +108,5 @@ func TestSCIM_LastSuperAdminDeactivationRefusedByTheServer(t *testing.T) {
 	ts := httptest.NewServer(srv.HTTPHandlerForTests())
 	t.Cleanup(ts.Close)
 
-	const off = `{"Operations":[{"op":"replace","path":"active","value":false}]}`
-	for _, call := range []struct{ method, body string }{
-		{http.MethodPatch, off},
-		{http.MethodPut, `{"userName":"` + id.String() + `@example.test","active":false}`},
-		{http.MethodDelete, ""},
-	} {
-		req, err := http.NewRequest(call.method, ts.URL+"/scim/v2/Users/"+id.String(), strings.NewReader(call.body))
-		if err != nil {
-			t.Fatalf("new request: %v", err)
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("Content-Type", scim.ContentType)
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatalf("%s: %v", call.method, err)
-		}
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusConflict {
-			t.Errorf("%s = %d, want 409", call.method, resp.StatusCode)
-		}
-	}
+	return soleSuperAdmin{admin: admin, id: id, email: id.String() + "@example.test", url: ts.URL, tok: token}
 }

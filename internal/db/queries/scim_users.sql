@@ -45,6 +45,8 @@ WHERE tenant_id = $1 AND lower(email) = lower(sqlc.arg('email')::text)
 ORDER BY created_at ASC, id ASC;
 
 -- name: ReplaceSCIMUser :one
+-- A membership an admin removed stays disabled: `active` records what the
+-- identity provider says, and only an admin's assign clears the removal.
 -- SCIM Replace (PUT) — overwrites the mutable SCIM-mapped attributes:
 -- display_name, active (and the mirrored status), email. external_id and
 -- roles are NOT touched here (P0-508-3: SCIM never assigns roles). With
@@ -54,17 +56,18 @@ SET display_name = $3,
     email        = $4,
     active       = CASE WHEN sqlc.arg('keep_state')::boolean THEN active ELSE $5 END,
     status       = CASE WHEN sqlc.arg('keep_state')::boolean THEN status
-                        WHEN $5 THEN 'active' ELSE 'disabled' END,
+                        WHEN $5 AND membership_removed_at IS NULL THEN 'active' ELSE 'disabled' END,
     updated_at   = now()
 WHERE tenant_id = $1 AND id = $2
 RETURNING *;
 
 -- name: SetSCIMUserActive :one
 -- SCIM Patch `active` flip (AC-4) — the deprovision/reprovision signal. Keeps
--- status in lockstep with the boolean. Never touches roles.
+-- status in lockstep with the boolean, except on a membership an admin removed,
+-- which stays disabled. Never touches roles.
 UPDATE users
 SET active     = $3,
-    status     = CASE WHEN $3 THEN 'active' ELSE 'disabled' END,
+    status     = CASE WHEN $3 AND membership_removed_at IS NULL THEN 'active' ELSE 'disabled' END,
     updated_at = now()
 WHERE tenant_id = $1 AND id = $2
 RETURNING *;

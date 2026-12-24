@@ -198,7 +198,7 @@ func (r *Resolver) Derive(ctx context.Context, in DeriveInput) (DeriveResult, er
 		}); err != nil {
 			return DeriveResult{}, fmt.Errorf("grouprole: record source of %s: %w", role, err)
 		}
-		if err := r.audit(ctx, q, tID, in, role, "grant", triggeringGroup[role]); err != nil {
+		if err := r.audit(ctx, q, tID, in, role, "grant", map[string]any{"resolved_via_group": triggeringGroup[role]}); err != nil {
 			return DeriveResult{}, err
 		}
 	}
@@ -206,10 +206,13 @@ func (r *Resolver) Derive(ctx context.Context, in DeriveInput) (DeriveResult, er
 	// 6. Apply revokes: this source's derivation, then the user_roles row
 	//    only when no other source still derives the role (#2760).
 	for _, role := range plan.revokes {
-		if _, err := revokeSource(ctx, q, tID, in.UserID, role, idpCfg); err != nil {
+		removed, err := revokeSource(ctx, q, tID, in.UserID, role, idpCfg)
+		if err != nil {
 			return DeriveResult{}, err
 		}
-		if err := r.audit(ctx, q, tID, in, role, "revoke", ""); err != nil {
+		// role_removed is false when the role stays, held manually or
+		// derived by another source.
+		if err := r.audit(ctx, q, tID, in, role, "revoke", map[string]any{"role_removed": removed}); err != nil {
 			return DeriveResult{}, err
 		}
 	}
@@ -256,10 +259,12 @@ func revokeSource(ctx context.Context, q *dbx.Queries, tID pgtype.UUID, userID, 
 }
 
 // audit appends one group_role_audit_log row for a grant/revoke (AC-7).
-func (r *Resolver) audit(ctx context.Context, q *dbx.Queries, tID pgtype.UUID, in DeriveInput, role, change, group string) error {
-	detail, _ := json.Marshal(map[string]any{
-		"resolved_via_group": group,
-	})
+func (r *Resolver) audit(ctx context.Context, q *dbx.Queries, tID pgtype.UUID, in DeriveInput, role, change string, extra map[string]any) error {
+	group, _ := extra["resolved_via_group"].(string)
+	if _, ok := extra["resolved_via_group"]; !ok {
+		extra["resolved_via_group"] = ""
+	}
+	detail, _ := json.Marshal(extra)
 	if err := q.InsertGroupRoleAudit(ctx, dbx.InsertGroupRoleAuditParams{
 		TenantID:        tID,
 		UserID:          in.UserID,

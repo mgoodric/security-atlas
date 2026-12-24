@@ -217,6 +217,25 @@ const SCIM_PHRASES: Record<string, string> = {
     "refused a request to change the address of the account of",
 };
 
+// SCIM cannot re-enable a membership an admin removed, so these changes must
+// not read as if the account were live. The flag is in the payload, which only
+// a tenant admin receives.
+const REMOVED_PHRASE =
+  "updated, but left disabled as an admin had removed the membership, the account of";
+const HELD_ACTIONS = ["user.replace", "user.patch", "user.reprovision"];
+
+function scimPhrase(row: SentenceRow): string {
+  const payload = row.payload_json as {
+    detail?: { membership_removed?: unknown } | null;
+  } | null;
+  if (
+    HELD_ACTIONS.includes(row.action) &&
+    payload?.detail?.membership_removed === true
+  )
+    return REMOVED_PHRASE;
+  return SCIM_PHRASES[row.action] ?? "recorded an event for";
+}
+
 // A group_role row records one mapping source starting or stopping to
 // grant a role. The person may hold the role from another source either
 // way, so neither phrase claims they gained or lost it.
@@ -340,12 +359,7 @@ export const KIND_TEMPLATES: Record<AuditLogKind, Template | typeof GENERIC> = {
       row.action === "no_fit" ? "confirmed no SCF fit for" : "mapped",
       "control",
     ),
-  scim: (row) =>
-    userChange(
-      row,
-      SCIM_PHRASES[row.action] ?? "recorded an event for",
-      "via the identity provider",
-    ),
+  scim: (row) => userChange(row, scimPhrase(row), "via the identity provider"),
   group_role: groupRole,
 };
 

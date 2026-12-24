@@ -125,6 +125,57 @@ the JWT cookie. There's no `/tenant-acme/dashboard` path —
 that's a v3 design decision that may revisit per-tenant URL
 routing.
 
+## Removed memberships and SCIM
+
+**Revoke roles** with **Also remove their membership** disables the membership
+until an admin assigns the user again. A SCIM `active: true` from the identity
+provider does not re-enable it. The SCIM resource still reports the `active`
+value the provider last sent, and the SCIM audit row for the change carries
+`membership_removed`.
+
+Assigning does not change that `active` value. If the identity provider has
+deactivated the member, **Admin → Users** shows them as active after the assign,
+but they cannot sign in until the provider sends `active: true`.
+
+The role given on an assign is manual. If groups should govern the user's roles,
+follow the steps below and leave that role out. Removing the membership also
+removed the roles groups had granted, so step 3 applies to those too.
+
+## Put a role back under its group
+
+A manual role stays when the user leaves a group, and a group grant does not
+turn it back into a group role. The app has no control that removes one role:
+**Revoke roles** removes all of them. Do this instead, in this order.
+
+**Step 1.** Get a token by signing in as an admin of that tenant, with
+[a password](getting-started.md#3-sign-in-and-get-credentials)
+(`POST /auth/local/login`) or [`security-atlas-cli login`](cli.md#login), which
+saves it as `access_token` in `~/.config/atlas/credentials.json`. Put it in
+`TOKEN`. A token exchanged from an API key is refused.
+
+**Step 2.** Send the roles the user should keep. The list replaces what they
+hold, so leave out only the role you are putting back under its group. `[]`
+removes every role.
+
+```sh
+curl -fsS -X PATCH "$ATLAS/v1/admin/users/<user-id>/roles" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"roles":["viewer"]}'
+```
+
+Removing the tenant's last admin is refused. Removing your own `admin` role also
+needs `"confirm_self_demotion": true`.
+
+**Step 3.** Let the group grant the role again. The user is without it until
+then.
+
+- **SSO groups:** the user signs in through SSO again.
+- **SCIM groups:** a sync of an unchanged group generally does not grant it. In
+  the identity provider, remove the person from the group, let that sync, then
+  add them again.
+
+If the person is no longer in the group, step 2 is all you need.
+
 ## Eventual eviction
 
 When an admin removes an operator from a tenant (by deleting
