@@ -152,7 +152,8 @@ This matters for bundles you hand to an auditor:
 same public key. (`atlas-cli oscal-export` ignores this variable and signs
 with a one-off key.) Give that key to
 your auditor separately from the bundle (read it from any export with
-`jq -r .signature.public_key <file>`), and have them compare the two.
+`jq -r .signature.public_key <file>`), and have them pass it to
+`atlas oscal verify --key`.
 Setting a key later does not re-sign earlier bundles; export them again.
 
 To check a saved file, run from the repo root, with the file in the
@@ -161,8 +162,12 @@ current directory:
 ```sh
 docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
   run --rm --no-deps -v "$PWD:/bundle:ro" \
-  --entrypoint atlas-cli atlas-bootstrap oscal verify /bundle/<file>.json
+  --entrypoint atlas-cli atlas-bootstrap oscal verify --key <public key> /bundle/<file>.json
 ```
+
+Without `--key` the command exits non-zero and says the signer was not
+checked; `--skip-signer-check` accepts that, when you only want to know the
+file is intact.
 
 The container runs as a non-root user, so the file must be world-readable
 (`chmod 644 <file>.json`). See [Verify a signed export](audit/verify-export.md).

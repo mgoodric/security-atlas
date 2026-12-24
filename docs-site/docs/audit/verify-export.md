@@ -192,7 +192,8 @@ drawn from.
 These envelope fields are **not signed**, so they can be edited without
 verification failing: `schema_version`, `audit_period_id`, `frozen_at`,
 `oscal_version`, `generated_at`, `requested_by`, `amended_by_import`,
-`amend_reason`, and each member's `model_type`, `size_bytes` and `sha256`.
+`amend_reason`, each member's `model_type`, `size_bytes` and `sha256`, and a
+keyless signature's `rekor_log_index`.
 Treat them as labels and confirm any you rely on with the operator.
 (`atlas oscal verify` recomputes each `sha256` and ignores the recorded one;
 the script also refuses one that does not match its file.) Files in the
@@ -245,7 +246,7 @@ covered at all.
 
         ```bash
         VAULT_KEY_PREFIX=vault:v2: bash verify-export.sh ./bundle-directory hashivault://<transit-key>
-        VAULT_KEY_PREFIX=vault:v2: atlas oscal verify ./bundle-directory
+        VAULT_KEY_PREFIX=vault:v2: atlas oscal verify ./bundle-directory --key hashivault://<transit-key>
         ```
 
     An older `atlas` does not pass `VAULT_KEY_PREFIX` to `cosign`. If it still
@@ -256,8 +257,9 @@ covered at all.
     STOP on every run. Ask the operator which version signed the bundle and
     name it: `azurekms://<vault-host>/<key>/<version>`. A `.pub` file must also
     be for the version that signed. Use the script:
-    [`atlas oscal verify`](#3-verify-with-atlas-oscal-verify-any-mode) takes the
-    reference from the manifest, so you cannot name a version there.
+    [`atlas oscal verify`](#3-verify-with-atlas-oscal-verify-any-mode) uses the
+    reference in the manifest, and `--key` must equal that recorded reference
+    exactly, so you cannot name a version there.
 
 <!-- older-cosign:start -->
 
@@ -290,53 +292,79 @@ bundle of **any** mode — it reads `signature.mode`, recomputes the
 digest, and validates the signature for you:
 
 ```bash
-atlas oscal verify <bundle-dir>
+atlas oscal verify <bundle-dir> --key <the operator's key>
 ```
+
+(For a `cosign-keyless` bundle, pass `--identity`, `--issuer` and `--rekor-url`
+instead.)
 
 It also takes the single `.json` file that the web app's **Export OSCAL bundle**
 button saves, which holds the manifest fields and every member:
 
 ```bash
-atlas oscal verify oscal-bundle-<period-id>-<date>.json
+atlas oscal verify oscal-bundle-<period-id>-<date>.json --key <the operator's key>
 ```
 
 Do not reformat that file first: the signature covers each member's exact
 bytes.
 
+Pass what the operator gave you. Verification fails unless the bundle matches
+it, and **without `--key`, or both `--identity` and `--issuer`, the command exits
+non-zero** and reports the signer as not checked.
+
+| Flag                     | What it does                                                                              |
+| ------------------------ | ----------------------------------------------------------------------------------------- |
+| `--key`                  | the KMS key reference (`cosign-kms`) or the hex public key (`embedded-ed25519`)           |
+| `--identity`, `--issuer` | the certificate identity and OIDC issuer (`cosign-keyless`); give both                    |
+| `--rekor-url`            | the operator's Rekor address (`cosign-keyless`), compared exactly, trailing slash and all |
+| `--allow-bundle-address` | lets `cosign` contact the Rekor address that only the bundle names                        |
+| `--skip-signer-check`    | exit 0 with no expected signer, for checking your own export                              |
+
+`ATLAS_COSIGN_KEYLESS_IDENTITY`, `ATLAS_COSIGN_KEYLESS_OIDC_ISSUER` and
+`ATLAS_COSIGN_REKOR_URL` stand in for `--identity`, `--issuer` and
+`--rekor-url`. One that is set and empty is refused. An expected key, identity
+or issuer also fails a bundle signed in a mode that has no such thing.
+
+| Exit status | Meaning                                                                                                                                         |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`         | verified as the expected signer, or the signer check was skipped                                                                                |
+| `1`         | refused or failed, or could not be checked (wrong arguments, missing `cosign`, unreachable KMS): read the message before distrusting the bundle |
+| `3`         | it matches its signature, but nothing said who should have signed it                                                                            |
+
 A successful run prints, for example:
 
 ```
 OK: <bundle-dir> verifies (mode=embedded-ed25519)
-  public_key: <64 hex characters>
-  Compare it with the key the operator published.
+  public_key: <64 hex characters> (matches the expected value)
 ```
 
-For `embedded-ed25519`, `OK` means the bundle matches the key it carries.
-It does not say whose key that is; see [Trusting the key](#trusting-the-key).
+With `--skip-signer-check` the first line ends `SIGNER NOT CHECKED`: the bundle
+matches the key it carries, which says nothing about whose key that is; see
+[Trusting the key](#trusting-the-key).
 
 For an `embedded-ed25519` bundle this is fully in-process: the manifest
 carries the ed25519 public key and the signature over the digest, and
 verification needs no external tool. For a `cosign-kms` bundle, `atlas
-oscal verify` shells out to `cosign` and resolves the key from the
-manifest's `key_ref`, so it requires `cosign` on `PATH` and permission to use
-that KMS key (for Azure Key Vault, `get` and `verify`) — if you lack KMS access, use the stock public-key path in §2
-instead. Its `OK` line does not print that reference, so compare
-`signature.key_ref` with the one the operator gave you:
-`jq -r .signature.key_ref manifest.json`.
+oscal verify` shells out to `cosign`, so it requires `cosign` on `PATH` and
+permission to use that KMS key (for Azure Key Vault, `get` and `verify`). It
+needs `--key` with the operator's KMS reference, exactly as they give it, and
+refuses the bundle otherwise: the reference in the bundle was chosen by its
+maker, and nothing is asked of a KMS on its word. If you lack KMS access, use
+the stock public-key path in §2 instead.
 
 A `cosign-keyless` bundle also needs `cosign` on `PATH`. `atlas oscal verify`
 checks the signature against the certificate in the bundle and asks `cosign` to
-check that certificate and the operator's Rekor log, at the address recorded in
-the bundle. `cosign` must already trust the operator's private Sigstore root;
-ask the operator how to set that up. `atlas` passes `cosign` only a short list
-of environment variables, so `SIGSTORE_*` variables do not reach it. A
-successful run prints:
+check that certificate and the operator's Rekor log. Give the log's address with
+`--rekor-url`: the one recorded in the bundle is refused unless it is the same.
+`cosign` must already trust the operator's private Sigstore root; ask the
+operator how to set that up. `atlas` passes `cosign` only a short list of
+environment variables, so `SIGSTORE_*` variables do not reach it. A successful
+run with `--identity`, `--issuer` and `--rekor-url` prints:
 
 ```
 OK: <bundle-dir> verifies (mode=cosign-keyless)
-  certificate_identity: <who the certificate was issued to>
-  certificate_oidc_issuer: <who vouched for that identity>
-  Compare both with the values the operator published.
+  certificate_identity: <who the certificate was issued to> (matches the expected value)
+  certificate_oidc_issuer: <who vouched for that identity> (matches the expected value)
 ```
 
 A download saved by an older release, one with no `freeze_revision`, does
@@ -355,7 +383,7 @@ differently-capitalised key, and a bundle that does not hold exactly
 | ---------------------------------------------- | ----------------------------------------------- |
 | No member file altered since signing           | Yes — the digest is over every member's hash    |
 | Envelope labels (period id, dates, requester)  | No — see [What is signed](#what-is-signed)      |
-| Signed by the holder of the operator's key     | Yes — the signature validates against that key  |
+| Signed by the holder of the operator's key     | Yes, when you pass it (`--key`, or §2)          |
 | Keyless: signed as the operator's identity     | Only if identity and issuer match theirs        |
 | The key is genuinely the operator's            | Only if you obtained it out-of-band (see below) |
 | An independent timestamp / non-repudiation log | No — keyless logs to the operator's own Rekor   |
@@ -375,17 +403,17 @@ half of it.
 The same applies to `embedded-ed25519`, the mode the self-host bundle uses.
 Ask the operator for their public key, the 64 hex characters in
 `signature.public_key`, through a channel independent of the bundle, and
-compare it with the `public_key` that `atlas oscal verify` prints (or
+pass it to `atlas oscal verify --key` (or compare it with
 `jq -r .signature.public_key <file>`). If they differ, or the operator has
 no lasting key to give you, the bundle is not shown to be theirs. An
 operator gets a lasting key by
 [setting the export signing key](../install.md#set-the-export-signing-key).
 
 For `cosign-keyless` there is no long-lived key. The identity and issuer that
-`atlas oscal verify` prints are taken from the bundle, so `OK` alone does not
-say they are the operator's. Get both values from the operator through a channel
-independent of the bundle and compare them. If either differs, the bundle is not
-shown to be theirs.
+`atlas oscal verify` prints are taken from the bundle, so they do not by
+themselves say the operator signed it. Get both values from the operator through a channel
+independent of the bundle and pass them as `--identity` and `--issuer`. If
+verification then fails, the bundle is not shown to be theirs.
 
 ## Where to read more
 

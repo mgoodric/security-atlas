@@ -30,8 +30,9 @@ const (
 	// EnvKeylessIdentity is the expected cosign-keyless certificate identity
 	// (the atlas `client:oscal-signer` subject) a VERIFIER asserts. The
 	// SIGNER derives the identity from the issued cert; this is recorded for
-	// config-check / verification-side use. Optional — when empty the
-	// identity recorded in the bundle manifest is used at verify time.
+	// config-check / verification-side use. Optional. When set, verify
+	// refuses a bundle signed as anyone else. Set and empty is refused. Unset,
+	// with no --identity, verify reports the signer as not checked.
 	EnvKeylessIdentity = "ATLAS_COSIGN_KEYLESS_IDENTITY"
 	// EnvKeylessOIDCIssuer is the expected cosign-keyless certificate OIDC
 	// issuer (this deployment's atlas AS issuer). Same optionality as
@@ -66,9 +67,8 @@ type SigningConfig struct {
 	FulcioURL string
 	RekorURL  string
 	// KeylessIdentity / KeylessOIDCIssuer are the optional expected cert
-	// identity + issuer for cosign-keyless (verifier-side hints). Empty when
-	// not configured — verification then trusts the identity recorded in the
-	// bundle manifest.
+	// identity + issuer for cosign-keyless. Verify reads them from the
+	// environment itself and enforces them (see Trust).
 	KeylessIdentity   string
 	KeylessOIDCIssuer string
 }

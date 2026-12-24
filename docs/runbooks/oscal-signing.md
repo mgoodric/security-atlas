@@ -87,15 +87,17 @@ whether your deployment can reach a KMS, stay on `embedded-ed25519`.
 `atlas oscal sign` and `config-check` select the mode from environment
 variables (the server reads only `OSCAL_SIGNING_KEY`):
 
-| Variable                      | Purpose                                                                  |
-| ----------------------------- | ------------------------------------------------------------------------ |
-| `ATLAS_OSCAL_SIGNING_MODE`    | Explicit mode: `embedded-ed25519`, `cosign-kms` or `cosign-keyless`.     |
-| `ATLAS_COSIGN_KMS_REF`        | The cosign KMS key reference. A set value **infers** `cosign-kms`.       |
-| `ATLAS_COSIGN_FULCIO_URL`     | `cosign-keyless`: your Fulcio. Required.                                 |
-| `ATLAS_COSIGN_REKOR_URL`      | `cosign-keyless`: your Rekor. Required.                                  |
-| `ATLAS_COSIGN_IDENTITY_TOKEN` | `cosign-keyless`: the OIDC token `atlas oscal sign` signs with.          |
-| `ATLAS_COSIGN_BINARY`         | Override the cosign binary path (default: resolve `cosign` on PATH).     |
-| `OSCAL_SIGNING_KEY`           | Hex ed25519 seed or private key for `embedded-ed25519` (else ephemeral). |
+| Variable                           | Purpose                                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------ |
+| `ATLAS_OSCAL_SIGNING_MODE`         | Explicit mode: `embedded-ed25519`, `cosign-kms` or `cosign-keyless`.     |
+| `ATLAS_COSIGN_KMS_REF`             | The cosign KMS key reference. A set value **infers** `cosign-kms`.       |
+| `ATLAS_COSIGN_FULCIO_URL`          | `cosign-keyless`: your Fulcio. Required.                                 |
+| `ATLAS_COSIGN_REKOR_URL`           | `cosign-keyless`: your Rekor. Required.                                  |
+| `ATLAS_COSIGN_KEYLESS_IDENTITY`    | `verify`: the expected certificate identity (as `--identity`).           |
+| `ATLAS_COSIGN_KEYLESS_OIDC_ISSUER` | `verify`: the expected OIDC issuer (as `--issuer`).                      |
+| `ATLAS_COSIGN_IDENTITY_TOKEN`      | `cosign-keyless`: the OIDC token `atlas oscal sign` signs with.          |
+| `ATLAS_COSIGN_BINARY`              | Override the cosign binary path (default: resolve `cosign` on PATH).     |
+| `OSCAL_SIGNING_KEY`                | Hex ed25519 seed or private key for `embedded-ed25519` (else ephemeral). |
 
 **Resolution rules:**
 
@@ -218,8 +220,8 @@ atlas oscal config-check --probe    # cosign-kms: live test-sign the KMS key
 # Sign an on-disk bundle directory with the configured mode.
 atlas oscal sign <bundle-dir>
 
-# Verify a bundle, dispatching on its recorded manifest mode.
-atlas oscal verify <bundle-dir>
+# Verify a bundle you signed; --key is your KMS reference or hex public key.
+atlas oscal verify <bundle-dir> --key <key>
 ```
 
 `oscal-export` (the full frozen-period export command) is unchanged.
@@ -233,8 +235,11 @@ atlas oscal verify <bundle-dir>
 An auditor verifies these with **stock
 cosign**, no atlas-specific tooling. Point them at
 `docs-site/docs/audit/verify-export.md`, which carries the script
-(`verify-export.sh`), or use `atlas oscal verify`. Give them your public key
+(`verify-export.sh`), or use `atlas oscal verify --key <kms-ref>`. Give them your public key
 (`cosign public-key --key <kms-ref>`) separately from the bundle.
+
+`atlas oscal verify` needs `--key` for these bundles, with the exact KMS
+reference and not a public key file, so publish the reference too.
 
 The operator can also publish the KMS public key (`cosign public-key
 --key <kms-ref> > atlas-oscal.pub`) so verifiers use a plain key file.
@@ -242,21 +247,23 @@ The operator can also publish the KMS public key (`cosign public-key
 ### `cosign-keyless` bundles
 
 ```bash
-atlas oscal verify <bundle-dir>
+atlas oscal verify <bundle-dir> \
+  --identity <identity> --issuer <issuer> --rekor-url <your Rekor>
 ```
 
-It prints the certificate identity and issuer, which come from the bundle.
-Publish both values to your auditor separately so they can compare them. See
+The identity and issuer in a bundle were written by whoever made it, so publish
+both, and your Rekor address, to your auditor separately. See
 `docs-site/docs/audit/verify-export.md`.
 
 ### `embedded-ed25519` bundles
 
 ```bash
-atlas oscal verify <bundle-dir>
+atlas oscal verify <bundle-dir> --key <public key>
 ```
 
 The manifest carries the ed25519 public key and the signature over the
-digest; verification is fully in-process.
+digest; verification is fully in-process. Publish the public key separately;
+the auditor passes it as `--key`.
 
 ---
 

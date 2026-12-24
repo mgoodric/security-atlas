@@ -528,7 +528,7 @@ differ only in letter case. It changes nothing and needs the same
 ```sh
 security-atlas-cli oscal config-check          # report the resolved signing mode
 security-atlas-cli oscal sign ./bundle-dir
-security-atlas-cli oscal verify ./bundle-dir
+security-atlas-cli oscal verify ./bundle-dir --key <the operator's key>   # or --identity and --issuer
 ```
 
 `oscal-export` is a separate top-level command; it refuses to run against a

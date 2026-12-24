@@ -263,6 +263,14 @@ SELECT tenant_id, key_id, label, last4, owner_roles, issued_by, last_used_at
     `auditor_only` note there, whatever other roles they hold; anyone else
     gets 403 and posts `shared`. Notes already stored are not changed.
 
+!!! warning "`oscal verify` needs the signer you expect"
+
+    From 3.0.0, `atlas oscal verify` exits non-zero unless you pass `--key`, or
+    both `--identity` and `--issuer`. Scripts that only check that a file is
+    intact add `--skip-signer-check`. A `cosign-kms` bundle always needs `--key`,
+    and a `cosign-keyless` bundle needs `--rekor-url`. See
+    [Verify a signed export](audit/verify-export.md).
+
 ---
 
 ## 1. Pin a version
@@ -642,8 +650,12 @@ $COMPOSE exec -T postgres psql -U atlas_migrate -d security_atlas \
 # export survived the migration intact (see Backup and restore, drill).
 # In the web app, click "Export OSCAL bundle" on a frozen period, then, from
 # the repo root with the saved file in it (chmod 644):
+# A cosign-kms bundle also needs --key, exactly the key reference recorded
+# in the bundle; the output is then "OK: ... verifies", not "SIGNER NOT
+# CHECKED". A cosign-keyless bundle that records a Rekor address also needs
+# --rekor-url with your Rekor address.
 $COMPOSE run --rm --no-deps -T -v "$PWD:/bundle:ro" \
-  --entrypoint atlas-cli atlas-bootstrap oscal verify /bundle/<file>.json   # expect: OK
+  --entrypoint atlas-cli atlas-bootstrap oscal verify --skip-signer-check /bundle/<file>.json </dev/null   # expect: OK, SIGNER NOT CHECKED
 
 # Controls left on a previous SCF release's anchors (see below).
 $COMPOSE logs atlas-bootstrap | grep -e 'controls rebound=' -e 'control needs re-anchoring'

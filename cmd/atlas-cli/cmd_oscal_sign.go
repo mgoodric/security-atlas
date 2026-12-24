@@ -18,9 +18,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -256,15 +258,45 @@ func embeddedSignerFromEnv() (*oscal.Signer, error) {
 }
 
 func newOscalVerifyCmd() *cobra.Command {
+	var flags oscal.Trust
+	var skipSigner bool
 	cmd := &cobra.Command{
 		Use:   "verify <bundle-dir | downloaded-bundle.json>",
 		Short: "verify an OSCAL bundle, dispatching on its recorded signing mode",
-		Args:  cobra.ExactArgs(1),
+		Long: `Checks that a bundle matches its signature and was signed by who you expect.
+
+The key and the signer's name travel inside the bundle, so pass what the
+operator published: --key, or both --identity and --issuer (also read from
+ATLAS_COSIGN_KEYLESS_IDENTITY and ATLAS_COSIGN_KEYLESS_OIDC_ISSUER). Without
+them verify exits non-zero and reports the signer as not checked;
+--skip-signer-check accepts that, for checking your own export.
+
+A cosign-kms bundle always needs --key: nothing is asked of a KMS from the
+reference in the bundle. A Rekor address that only the bundle names is not
+contacted unless you pass --allow-bundle-address.
+
+Exit status: 0 verified (or skipped signer check), 1 the bundle was refused or
+failed, or could not be checked (wrong arguments, no cosign, unreachable KMS), 3 it matches its signature but the signer was not checked.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dir := args[0]
 			b, err := oscal.ReadBundle(dir)
 			if err != nil {
 				return escapedError{err} // it can quote a member name
+			}
+			// An empty value would silently expect nothing, as with --key "$UNSET".
+			for _, name := range []string{"key", "identity", "issuer", "rekor-url"} {
+				if f := cmd.Flags().Lookup(name); f.Changed && strings.TrimSpace(f.Value.String()) == "" {
+					return fmt.Errorf("--%s was given an empty value", name)
+				}
+			}
+			if k := flags.Key; k != "" && !strings.Contains(k, "://") && !hexPublicKey.MatchString(k) {
+				return fmt.Errorf("--key takes a KMS reference or a hex public key, not %q; "+
+					"to check against a public key file, use verify-export.sh", escapeText(k))
+			}
+			trust, err := verifyTrust(flags, os.LookupEnv)
+			if err != nil {
+				return err
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), verifyTimeout)
 			defer cancel()
@@ -273,35 +305,60 @@ func newOscalVerifyCmd() *cobra.Command {
 			// cosign-kms + cosign-keyless via the cosign binary. The combined
 			// verifier satisfies both the kms and keyless surfaces so it works
 			// whatever mode the manifest records. Keyless verify does NOT require
-			// keyless to be the locally-configured mode — an auditor verifies a
-			// keyless bundle from the cert/issuer/rekor recorded in its manifest.
+			// keyless to be the locally-configured mode. What the manifest
+			// records is only used once trust accepts it.
 			cfg, _ := oscal.ResolveSigningConfig(os.LookupEnv)
 			var directHash string
 			verifier := newCombinedVerifier(cfg, cosign.WithDirectCheckNotice(func(hash string) { directHash = hash }))
-			if err := oscal.VerifyBundleWithCosign(ctx, b, verifier); err != nil {
+			if err := oscal.VerifyBundleTrusted(ctx, b, verifier, trust); err != nil {
+				if errors.Is(err, oscal.ErrBundleAddress) {
+					err = fmt.Errorf("%w. If the operator confirms it, pass --rekor-url with their value, or --allow-bundle-address", err)
+				}
 				return fmt.Errorf("verification FAILED: %w", escapedError{err})
 			}
 			mode := oscal.ResolveMode(b.Signature.Mode)
 			lw := &lineWriter{w: cmd.OutOrStdout()}
-			lw.printf("OK: %s verifies (mode=%s)\n", dir, mode)
+			checked := trust.NamesSigner()
+			switch {
+			case checked:
+				lw.printf("OK: %s verifies (mode=%s)\n", dir, mode)
+			case skipSigner:
+				lw.printf("OK: %s matches its signature (mode=%s), SIGNER NOT CHECKED\n", dir, mode)
+			default:
+				lw.printf("SIGNER NOT CHECKED: %s matches the signature it carries (mode=%s)\n", dir, mode)
+			}
 			if directHash != "" {
 				lw.printf("  checked_by: direct signature check (%s), a hash cosign does not try for this key\n", directHash)
 			}
-			// The key travels in the bundle, so OK alone does not say who
-			// signed it: the reader compares this with the operator's.
-			if mode == oscal.ModeEmbeddedEd25519 {
-				lw.printf("  public_key: %s\n  Compare it with the key the operator published.\n", escapeText(b.Signature.PublicKey))
-			}
-			// Keyless verification checks the certificate against these two, but
-			// takes them from the bundle. Non-nil: verification required it.
-			if mode == oscal.ModeCosignKeyless {
+			// The signer's names travel in the bundle. Say which of them were
+			// checked against what the person expects, and ask for the rest to
+			// be compared.
+			switch mode {
+			case oscal.ModeEmbeddedEd25519:
+				printSigner(lw, "public_key", b.Signature.PublicKey, trust.Key != "")
+			case oscal.ModeCosignKMS:
+				printSigner(lw, "key_ref", b.Signature.KeyRef, trust.Key != "")
+			case oscal.ModeCosignKeyless:
+				// Non-nil: verification required it.
 				att := b.Signature.Keyless
-				lw.printf("  certificate_identity: %s\n  certificate_oidc_issuer: %s\n  Compare both with the values the operator published.\n",
-					escapeText(att.CertificateIdentity), escapeText(att.CertificateOIDCIssuer))
+				printSigner(lw, "certificate_identity", att.CertificateIdentity, trust.Identity != "")
+				printSigner(lw, "certificate_oidc_issuer", att.CertificateOIDCIssuer, trust.Issuer != "")
+			}
+			if !checked && !skipSigner {
+				return statusError{exitSignerNotChecked, errors.New("signer not checked: anyone can make a bundle that matches the key it carries. " +
+					"Pass --key, or --identity and --issuer, with the operator's values " +
+					"(--skip-signer-check accepts an unchecked signer)")}
 			}
 			return lw.err
 		},
 	}
+	f := cmd.Flags()
+	f.StringVar(&flags.Key, "key", "", "expected signing key: a cosign KMS reference, or an embedded-ed25519 public key in hex")
+	f.StringVar(&flags.Identity, "identity", "", "expected certificate identity (cosign-keyless)")
+	f.StringVar(&flags.Issuer, "issuer", "", "expected certificate OIDC issuer (cosign-keyless)")
+	f.StringVar(&flags.RekorURL, "rekor-url", "", "the operator's Rekor address (cosign-keyless)")
+	f.BoolVar(&flags.AllowBundleAddress, "allow-bundle-address", false, "contact the Rekor address that only the bundle names (cosign-keyless)")
+	f.BoolVar(&skipSigner, "skip-signer-check", false, "exit 0 without an expected signer; the output says it was not checked")
 	return cmd
 }
 
@@ -313,6 +370,63 @@ func signingCosignVersion(ctx context.Context, client *cosign.Client) (string, e
 		version = "not reported"
 	}
 	return escapeText(version), err
+}
+
+// verifyTrust fills what the flags leave unset from the local environment. A
+// variable that is set and empty is refused: it would expect nothing.
+func verifyTrust(t oscal.Trust, lookup func(string) (string, bool)) (oscal.Trust, error) {
+	for _, v := range []struct {
+		dst *string
+		env string
+	}{
+		{&t.Identity, oscal.EnvKeylessIdentity},
+		{&t.Issuer, oscal.EnvKeylessOIDCIssuer},
+		{&t.RekorURL, oscal.EnvRekorURL},
+	} {
+		value, set := lookup(v.env)
+		if *v.dst != "" || !set {
+			continue
+		}
+		if *v.dst = strings.TrimSpace(value); *v.dst == "" {
+			return t, fmt.Errorf("%s is set and empty; unset it or give it a value", v.env)
+		}
+	}
+	return t, nil
+}
+
+var hexPublicKey = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+
+// exitSignerNotChecked is the exit status of a bundle that matches its
+// signature when nothing said who should have signed it. 2 is left to mean
+// "could not check", as in verify-export.sh.
+const exitSignerNotChecked = 3
+
+// statusError is an error with its own exit status.
+type statusError struct {
+	status int
+	error
+}
+
+func (e statusError) Unwrap() error { return e.error }
+
+// exitStatus is what the process exits with for err.
+func exitStatus(err error) int {
+	var s statusError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &s):
+		return s.status
+	}
+	return 1
+}
+
+func printSigner(lw *lineWriter, name, value string, expected bool) {
+	note := "compare it with the value the operator published"
+	if expected {
+		note = "matches the expected value"
+	}
+	lw.printf("  %s: %s (%s)\n", name, escapeText(value), note)
 }
 
 func newOscalConfigCheckCmd() *cobra.Command {

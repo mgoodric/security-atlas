@@ -1033,9 +1033,13 @@ if [ "${MODE}" = "bundled" ]; then
     }
     # oscal_verify <file> runs the shipped verifier on a saved download.
     oscal_verify() {
-        chmod 644 "${OSCAL_DIR}/$1"
+        local file="$1"
+        shift
+        # With no expected key given, check integrity only.
+        [ "$#" -gt 0 ] || set -- --skip-signer-check
+        chmod 644 "${OSCAL_DIR}/${file}"
         "${COMPOSE[@]}" run --rm -T --no-deps -v "${OSCAL_DIR}:/bundle:ro" \
-            --entrypoint atlas-cli atlas-bootstrap oscal verify "/bundle/$1"
+            --entrypoint atlas-cli atlas-bootstrap oscal verify "$@" "/bundle/${file}"
     }
     public_key() {
         python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["signature"]["public_key"])' "${OSCAL_DIR}/$1"
@@ -1090,6 +1094,8 @@ if [ "${MODE}" = "bundled" ]; then
         || fail "OSCAL_SIGNING_KEY set, but the signing key changed across a restart"
     [ "$(public_key keyed1.json)" != "$(public_key stock.json)" ] \
         || fail "OSCAL_SIGNING_KEY did not change the signing key"
+    oscal_verify keyed2.json --key "$(public_key keyed1.json)" \
+        || fail "the export does not verify against the configured signing key"
     rm -rf "${OSCAL_DIR}"
     log "oscal export: the configured key signs across restarts"
 fi

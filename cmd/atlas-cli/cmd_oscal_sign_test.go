@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/mgoodric/security-atlas/internal/oscal"
 )
 
 // runOscalSignCmd runs the `oscal` parent command with args and returns
@@ -68,14 +70,17 @@ func TestOscalCLI_SignVerifyEmbeddedRoundTrip(t *testing.T) {
 		t.Errorf("sign output should report embedded mode, got:\n%s", signOut)
 	}
 
-	verifyOut, err := runOscalSignCmd(t, "verify", dir)
+	verifyOut, err := runOscalSignCmd(t, "verify", dir, "--skip-signer-check")
 	if err != nil {
 		t.Fatalf("verify: %v\n%s", err, verifyOut)
 	}
-	if !strings.Contains(verifyOut, "verifies") {
-		t.Errorf("verify output should confirm, got:\n%s", verifyOut)
+	if !strings.Contains(verifyOut, "SIGNER NOT CHECKED") {
+		t.Errorf("output should say the signer was not checked, got:\n%s", verifyOut)
 	}
-	if !regexp.MustCompile(`public_key: [0-9a-f]{64}\n`).MatchString(verifyOut) {
+	if !strings.Contains(verifyOut, "matches its signature") {
+		t.Errorf("verify output should confirm integrity, got:\n%s", verifyOut)
+	}
+	if !regexp.MustCompile(`public_key: [0-9a-f]{64} \(compare it with`).MatchString(verifyOut) {
 		t.Errorf("verify output should print the key to compare, got:\n%s", verifyOut)
 	}
 }
@@ -112,19 +117,139 @@ func TestOscalCLI_VerifyKeylessPrintsIdentityAndIssuer(t *testing.T) {
 	t.Setenv("ATLAS_OSCAL_SIGNING_MODE", "")
 	t.Setenv("ATLAS_COSIGN_BINARY", stub)
 
-	out, err := runOscalSignCmd(t, "verify", dir)
+	out, err := runOscalSignCmd(t, "verify", dir, "--rekor-url", "https://rekor.example",
+		"--identity", "https://atlas.example/oscal-signer", "--issuer", "https://atlas.example")
 	if err != nil {
 		t.Fatalf("verify: %v\n%s", err, out)
 	}
 	for _, want := range []string{
 		"mode=cosign-keyless",
-		"certificate_identity: https://atlas.example/oscal-signer\n",
-		"certificate_oidc_issuer: https://atlas.example\n",
-		"Compare both",
+		"certificate_identity: https://atlas.example/oscal-signer (matches the expected value)\n",
+		"certificate_oidc_issuer: https://atlas.example (matches the expected value)\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("verify output lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+// A hostile bundle chooses its key reference and Rekor address. Nothing is
+// run against them until the person has named the signer or allowed it.
+func TestOscalCLI_VerifyRefusesBeforeRunningCosign(t *testing.T) {
+	for _, env := range []string{"ATLAS_COSIGN_KMS_REF", "ATLAS_COSIGN_REKOR_URL", "ATLAS_COSIGN_KEYLESS_IDENTITY", "ATLAS_COSIGN_KEYLESS_OIDC_ISSUER"} {
+		unsetenv(t, env)
+	}
+	t.Setenv("ATLAS_OSCAL_SIGNING_MODE", "embedded-ed25519")
+	t.Setenv("OSCAL_SIGNING_KEY", "")
+	embedded := writeUnsignedBundle(t)
+	kms := writeUnsignedBundle(t)
+	for _, dir := range []string{embedded, kms} {
+		if out, err := runOscalSignCmd(t, "sign", dir); err != nil {
+			t.Fatalf("sign: %v\n%s", err, out)
+		}
+	}
+	const ref = "awskms://kms.example.invalid/alias/x"
+	manifest := filepath.Join(kms, "manifest.json")
+	raw, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	edited := strings.NewReplacer(
+		`"mode": "embedded-ed25519"`, `"mode": "cosign-kms"`,
+		`"algorithm": "ed25519"`, `"algorithm": "cosign-kms", "key_ref": "`+ref+`"`,
+	).Replace(string(raw))
+	if err := os.WriteFile(manifest, []byte(edited), 0o600); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+	ran := filepath.Join(t.TempDir(), "ran")
+	stub := filepath.Join(t.TempDir(), "cosign")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\n: > '"+ran+"'\n"), 0o700); err != nil { //nolint:gosec // test stub
+		t.Fatalf("write stub: %v", err)
+	}
+	t.Setenv("ATLAS_OSCAL_SIGNING_MODE", "")
+	t.Setenv("ATLAS_COSIGN_BINARY", stub)
+
+	for what, tc := range map[string]struct {
+		want string
+		args []string
+	}{
+		"kms bundle without --key":     {"needs --key", []string{kms}},
+		"kms bundle, skip and allow":   {"needs --key", []string{kms, "--skip-signer-check", "--allow-bundle-address"}},
+		"another key":                  {"not signed by the expected signer", []string{kms, "--key", "awskms:///alias/mine"}},
+		"identity of a keyless signer": {"has neither", []string{embedded, "--identity", "client:oscal-signer"}},
+		"a file as the key":            {"verify-export.sh", []string{embedded, "--key", "atlas.pub"}},
+		"empty expected key":           {"empty value", []string{embedded, "--key", ""}},
+		"empty expected identity":      {"empty value", []string{embedded, "--identity", " "}},
+		"no expected signer":           {"signer not checked", []string{embedded}},
+	} {
+		out, err := runOscalSignCmd(t, append([]string{"verify"}, tc.args...)...)
+		if status := exitStatus(err); (tc.want == "signer not checked") != (status == exitSignerNotChecked) {
+			t.Errorf("%s: exit status = %d", what, status)
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want one saying %q\n%s", what, err, tc.want, out)
+		}
+		if strings.Contains(out, "OK:") {
+			t.Errorf("%s: printed OK:\n%s", what, out)
+		}
+	}
+	for env, value := range map[string]string{
+		"ATLAS_COSIGN_KEYLESS_OIDC_ISSUER": "https://atlas.example",
+		"ATLAS_COSIGN_KEYLESS_IDENTITY":    "",
+		"ATLAS_COSIGN_REKOR_URL":           " ",
+	} {
+		t.Setenv(env, value)
+		if out, err := runOscalSignCmd(t, "verify", embedded, "--skip-signer-check"); err == nil {
+			t.Errorf("%s=%q: verify passed:\n%s", env, value, out)
+		}
+		unsetenv(t, env)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Fatal("cosign ran for a refused bundle")
+	}
+
+	out, err := runOscalSignCmd(t, "verify", kms, "--key", ref)
+	if err != nil || !strings.Contains(out, "key_ref: "+ref+" (matches the expected value)") {
+		t.Errorf("verify with the expected key = %v:\n%s", err, out)
+	}
+}
+
+// unsetenv removes a variable for the rest of the test; t.Setenv restores it.
+func unsetenv(t *testing.T, name string) {
+	t.Helper()
+	t.Setenv(name, "")
+	if err := os.Unsetenv(name); err != nil {
+		t.Fatalf("unset %s: %v", name, err)
+	}
+}
+
+// Two bundles, each signed with its own real key: only the expected one passes.
+func TestOscalCLI_VerifyExpectsOneRealKey(t *testing.T) {
+	for _, env := range []string{"ATLAS_COSIGN_REKOR_URL", "ATLAS_COSIGN_KEYLESS_IDENTITY", "ATLAS_COSIGN_KEYLESS_OIDC_ISSUER"} {
+		unsetenv(t, env)
+	}
+	t.Setenv("ATLAS_OSCAL_SIGNING_MODE", "embedded-ed25519")
+	t.Setenv("OSCAL_SIGNING_KEY", "")
+	var dirs, keys []string
+	for range 2 {
+		dir := writeUnsignedBundle(t)
+		if out, err := runOscalSignCmd(t, "sign", dir); err != nil {
+			t.Fatalf("sign: %v\n%s", err, out)
+		}
+		b, err := oscal.ReadBundle(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dirs, keys = append(dirs, dir), append(keys, b.Signature.PublicKey)
+	}
+
+	out, err := runOscalSignCmd(t, "verify", dirs[0], "--key", keys[0])
+	if err != nil || !strings.HasPrefix(out, "OK: ") || strings.Contains(out, "NOT CHECKED") {
+		t.Errorf("verify with its key = %v:\n%s", err, out)
+	}
+	out, err = runOscalSignCmd(t, "verify", dirs[1], "--key", keys[0])
+	if err == nil || !strings.Contains(err.Error(), keys[0]) || !strings.Contains(err.Error(), keys[1]) {
+		t.Errorf("verify of the other bundle = %v, want both keys named\n%s", err, out)
 	}
 }
 
@@ -179,13 +304,13 @@ func TestOscalCLI_VerifyEscapesBundleText(t *testing.T) {
 			t.Fatalf("write stub: %v", err)
 		}
 		t.Setenv("ATLAS_COSIGN_BINARY", stub)
-		out, err := runOscalSignCmd(t, "verify", dir)
+		out, err := runOscalSignCmd(t, "verify", dir, "--allow-bundle-address", "--skip-signer-check")
 		if err != nil {
 			t.Fatalf("verify: %v\n%s", err, out)
 		}
 		noRawBytes(t, out)
-		if !strings.Contains(out, "certificate_identity: "+escaped+"\n") ||
-			!strings.Contains(out, "certificate_oidc_issuer: "+escaped+"\n") {
+		if !strings.Contains(out, "certificate_identity: "+escaped+" (") ||
+			!strings.Contains(out, "certificate_oidc_issuer: "+escaped+" (") {
 			t.Errorf("identity and issuer not escaped:\n%s", out)
 		}
 	})
@@ -219,7 +344,7 @@ func TestOscalCLI_VerifyEscapesBundleText(t *testing.T) {
 			t.Fatalf("write stub: %v", err)
 		}
 		t.Setenv("ATLAS_COSIGN_BINARY", stub)
-		_, err := runOscalSignCmd(t, "verify", dir)
+		_, err := runOscalSignCmd(t, "verify", dir, "--key", "awskms:///alias/x")
 		if err == nil {
 			t.Fatal("verify accepted a signature cosign refused")
 		}
@@ -238,8 +363,12 @@ func TestOscalCLI_VerifyDetectsTamper(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "ssp.json"), []byte(`{"evil":true}`), 0o600); err != nil {
 		t.Fatalf("tamper: %v", err)
 	}
-	if _, err := runOscalSignCmd(t, "verify", dir); err == nil {
-		t.Fatal("verify must fail on a tampered member")
+	_, err := runOscalSignCmd(t, "verify", dir, "--skip-signer-check")
+	if err == nil || !strings.Contains(err.Error(), "digest mismatch") {
+		t.Fatalf("verify of a tampered member = %v, want a digest mismatch", err)
+	}
+	if got := exitStatus(err); got != 1 {
+		t.Errorf("exit status of a failed bundle = %d, want 1", got)
 	}
 }
 
@@ -330,5 +459,53 @@ func TestOscalCLI_SignMissingBundle(t *testing.T) {
 	t.Setenv("ATLAS_OSCAL_SIGNING_MODE", "embedded-ed25519")
 	if _, err := runOscalSignCmd(t, "sign", t.TempDir()); err == nil {
 		t.Fatal("sign must fail when manifest.json is absent")
+	}
+}
+
+// Each half of a certificate name alone is not enough, and the Rekor address
+// and both names can come from the environment.
+func TestOscalCLI_VerifyKeylessSignerFromFlagsAndEnv(t *testing.T) {
+	for _, env := range []string{"ATLAS_COSIGN_REKOR_URL", "ATLAS_COSIGN_KEYLESS_IDENTITY", "ATLAS_COSIGN_KEYLESS_OIDC_ISSUER"} {
+		unsetenv(t, env)
+	}
+	t.Setenv("ATLAS_OSCAL_SIGNING_MODE", "embedded-ed25519")
+	t.Setenv("OSCAL_SIGNING_KEY", "")
+	dir := writeUnsignedBundle(t)
+	if out, err := runOscalSignCmd(t, "sign", dir); err != nil {
+		t.Fatalf("sign: %v\n%s", err, out)
+	}
+	manifest := filepath.Join(dir, "manifest.json")
+	raw, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	edited := strings.NewReplacer(
+		`"mode": "embedded-ed25519"`, `"mode": "cosign-keyless"`,
+		`"algorithm": "ed25519"`, `"algorithm": "cosign-keyless", "keyless": {
+      "certificate": "cert", "certificate_identity": "id", "certificate_oidc_issuer": "iss",
+      "rekor_log_index": 1, "rekor_url": "https://rekor.example"}`,
+	).Replace(string(raw))
+	if err := os.WriteFile(manifest, []byte(edited), 0o600); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+	stub := filepath.Join(t.TempDir(), "cosign")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { //nolint:gosec // test stub
+		t.Fatalf("write stub: %v", err)
+	}
+	t.Setenv("ATLAS_OSCAL_SIGNING_MODE", "")
+	t.Setenv("ATLAS_COSIGN_BINARY", stub)
+
+	t.Setenv("ATLAS_COSIGN_REKOR_URL", "https://rekor.example")
+	for _, half := range [][]string{{"--identity", "id"}, {"--issuer", "iss"}} {
+		out, err := runOscalSignCmd(t, append([]string{"verify", dir}, half...)...)
+		if err == nil || !strings.Contains(err.Error(), "signer not checked") {
+			t.Errorf("%v alone: err = %v\n%s", half, err, out)
+		}
+	}
+	t.Setenv("ATLAS_COSIGN_KEYLESS_IDENTITY", "id")
+	t.Setenv("ATLAS_COSIGN_KEYLESS_OIDC_ISSUER", "iss")
+	out, err := runOscalSignCmd(t, "verify", dir)
+	if err != nil || !strings.HasPrefix(out, "OK: ") {
+		t.Errorf("signer from the environment: err = %v\n%s", err, out)
 	}
 }
