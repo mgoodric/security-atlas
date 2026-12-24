@@ -37,7 +37,9 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-cp "$FIXTURES/${url##*/}" "$out" 2>/dev/null || { echo "curl: (22) 404 ${url}" >&2; exit 22; }
+name=${url##*/}
+[ "$url" = "https://github.com/mgoodric/security-atlas/releases/download/v9.9.9/$name" ] &&
+    cp "$FIXTURES/$name" "$out" 2>/dev/null || { echo "curl: (22) 404 ${url}" >&2; exit 22; }
 `
 
 const cosignShim = `#!/bin/sh
