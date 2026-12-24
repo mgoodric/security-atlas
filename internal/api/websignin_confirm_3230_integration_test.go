@@ -15,6 +15,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +31,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/testjwt"
 	"github.com/mgoodric/security-atlas/internal/auth/apikeystore"
 	"github.com/mgoodric/security-atlas/internal/auth/bearer"
+	"github.com/mgoodric/security-atlas/internal/auth/jwt"
 	"github.com/mgoodric/security-atlas/internal/auth/keystore/fsstore"
 	"github.com/mgoodric/security-atlas/internal/auth/oauthclient"
 	"github.com/mgoodric/security-atlas/internal/auth/oauthcode"
@@ -296,32 +299,23 @@ func (e *env3230) keyToken(t *testing.T, role string) string {
 	return e.token(t, key)
 }
 
-func TestConfirmNeedsWebSignIn3230_WebTokensConfirm(t *testing.T) {
-	e := newEnv3230(t)
-	// The person's own assistant files; they confirm in the web app.
-	assistant := e.keyToken(t, "grc_engineer")
-
+// webTokens are the admin's web sign-ins, one per way in.
+func (e *env3230) webTokens(t *testing.T) map[string]string {
+	t.Helper()
 	codeToken := e.authCode(t, "")
-	for name, token := range map[string]string{
+	return map[string]string{
 		"local password":                  e.web,
 		"local password, tenant switched": e.switchTenant(t, e.web),
 		"browser session code":            codeToken,
 		"browser session code, switched":  e.switchTenant(t, codeToken),
 		"SSO session code":                e.authCode(t, "https://idp.example"),
-	} {
-		id := e.file(t, assistant)
-		status, out := e.confirm(t, token, id, e.version(t, id))
-		if status != http.StatusOK || e.state(t, id) != "applied" {
-			t.Errorf("%s: confirm = %d %v; want 200 and applied", name, status, out)
-		}
 	}
 }
 
-func TestConfirmNeedsWebSignIn3230_OtherTokensAreRefused(t *testing.T) {
-	e := newEnv3230(t)
-	id := e.file(t, e.web)
-	version := e.version(t, id)
-
+// refusedTokens are every token that is not a web sign-in, most of them with
+// the admin role. It also returns the claims behind "origin unknown".
+func (e *env3230) refusedTokens(t *testing.T) (map[string]string, jwt.AtlasClaims) {
+	t.Helper()
 	machine := e.grant(t, url.Values{
 		"grant_type": {"client_credentials"}, "client_id": {e.clientID}, "client_secret": {e.clientSecret},
 	})
@@ -337,7 +331,7 @@ func TestConfirmNeedsWebSignIn3230_OtherTokensAreRefused(t *testing.T) {
 	unmarked.Subject = "user:" + subject
 	old := e.srv.IssueTestJWT(t, unmarked)
 
-	refused := map[string]string{
+	return map[string]string{
 		"API key exchange, admin":   e.keyToken(t, "admin"),
 		"API key exchange, viewer":  e.keyToken(t, "viewer"),
 		"machine client":            machine,
@@ -346,7 +340,29 @@ func TestConfirmNeedsWebSignIn3230_OtherTokensAreRefused(t *testing.T) {
 		"command-line, switched":    e.switchTenant(t, device),
 		"origin unknown":            old,
 		"origin unknown, exchanged": e.switchTenant(t, old),
+	}, unmarked
+}
+
+func TestConfirmNeedsWebSignIn3230_WebTokensConfirm(t *testing.T) {
+	e := newEnv3230(t)
+	// The person's own assistant files; they confirm in the web app.
+	assistant := e.keyToken(t, "grc_engineer")
+
+	for name, token := range e.webTokens(t) {
+		id := e.file(t, assistant)
+		status, out := e.confirm(t, token, id, e.version(t, id))
+		if status != http.StatusOK || e.state(t, id) != "applied" {
+			t.Errorf("%s: confirm = %d %v; want 200 and applied", name, status, out)
+		}
 	}
+}
+
+func TestConfirmNeedsWebSignIn3230_OtherTokensAreRefused(t *testing.T) {
+	e := newEnv3230(t)
+	id := e.file(t, e.web)
+	version := e.version(t, id)
+
+	refused, unmarked := e.refusedTokens(t)
 	for name, token := range refused {
 		status, out := e.confirm(t, token, id, version)
 		msg, _ := out["error"].(string)
@@ -439,4 +455,47 @@ func TestConfirmNeedsWebSignIn3230_CodeOnlyForBrowserSignIn(t *testing.T) {
 func challenge3230(verifier string) string {
 	sum := sha256.Sum256([]byte(verifier))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// #3329: every route the golden file marks "web" refuses every token that is
+// not a web sign-in, and lets a web sign-in past the gate. The gate answers
+// before the handler, so the path parameters need no records behind them;
+// each package's own integration tests approve for real.
+func TestApprovalsNeedWebSignIn3329(t *testing.T) {
+	e := newEnv3230(t)
+	raw, err := os.ReadFile("testdata/keytoken_writes.golden")
+	if err != nil {
+		t.Fatalf("read golden: %v", err)
+	}
+	param := regexp.MustCompile(`\{[^}]*\}`)
+	var paths []string
+	for line := range strings.Lines(string(raw)) {
+		if f := strings.Fields(line); len(f) == 3 && f[0] == "web" {
+			paths = append(paths, param.ReplaceAllString(f[2], uuid.NewString()))
+		}
+	}
+	if len(paths) == 0 {
+		t.Fatal("no web routes in the golden file")
+	}
+	refused, _ := e.refusedTokens(t)
+	_, key := e.issue(t, e.web, `{"ttl_seconds":3600,"roles":["admin"]}`)
+	web := e.webTokens(t)
+	for _, path := range paths {
+		for name, token := range refused {
+			status, out := e.call(t, http.MethodPost, path, token, "application/json", "{}")
+			msg, _ := out["error"].(string)
+			if status != http.StatusForbidden || out["code"] != "web_sign_in_required" || !strings.Contains(msg, "web app") {
+				t.Errorf("%s: %s = %d %v; want 403 web_sign_in_required", path, name, status, out)
+			}
+		}
+		if status, out := e.call(t, http.MethodPost, path, key, "application/json", "{}"); status != http.StatusUnauthorized {
+			t.Errorf("%s: raw API key = %d %v; want 401", path, status, out)
+		}
+		for name, token := range web {
+			status, out := e.call(t, http.MethodPost, path, token, "application/json", "{}")
+			if status == http.StatusUnauthorized || out["code"] == "web_sign_in_required" {
+				t.Errorf("%s: %s = %d %v; want past the gate", path, name, status, out)
+			}
+		}
+	}
 }

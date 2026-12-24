@@ -98,18 +98,30 @@ func TestKeyTokenDeclarationsMatchOpenAPI(t *testing.T) {
 	}
 }
 
+// approvalsOpenToKeys are the approvals a key may still make, on purpose
+// (#3329 decisions log, "Deliberate limit").
+var approvalsOpenToKeys = map[string]bool{
+	"PATCH /v1/exceptions/{id}/approve":        true,
+	"PATCH /v1/framework-scopes/{id}/approve":  true,
+	"PATCH /v1/policies/{id}/approve":          true,
+	"PATCH /v1/risks/{id}/acceptance/approve":  true,
+	"POST /oauth/device_authorization/approve": true, // refused to keys above
+}
+
 // Every write route says whether a key-derived token may make it, in
 // testdata/keytoken_writes.golden. A new route fails here until it is added:
 // "refuse" if it hands out a secret or changes who can sign in, what they may
-// do or tenant policy (and then keytoken_gate.go must match it), else "allow".
+// do or tenant policy (and then keytoken_gate.go must match it); "web" if it
+// approves something or changes a control mapping, which takes a web sign-in
+// (and then websignin_gate.go must match it); else "allow".
 func TestKeyTokenGateDeclaresEveryWrite(t *testing.T) {
-	declared := map[string]bool{}
+	declared := map[string]string{}
 	for _, line := range readGolden(t, "keytoken_writes.golden") {
 		verdict, route, _ := strings.Cut(line, " ")
-		if verdict != "allow" && verdict != "refuse" {
-			t.Fatalf("%q: want allow or refuse", line)
+		if verdict != "allow" && verdict != "refuse" && verdict != "web" {
+			t.Fatalf("%q: want allow, refuse or web", line)
 		}
-		declared[strings.TrimSpace(route)] = verdict == "refuse"
+		declared[strings.TrimSpace(route)] = verdict
 	}
 	t.Setenv("ATLAS_TEST_MODE", "1")
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
@@ -121,7 +133,7 @@ func TestKeyTokenGateDeclaresEveryWrite(t *testing.T) {
 			continue
 		}
 		seen[route] = true
-		refused, ok2 := declared[route]
+		verdict, ok2 := declared[route]
 		if !ok2 {
 			t.Errorf("%s: declare it in testdata/keytoken_writes.golden", route)
 			continue
@@ -130,13 +142,44 @@ func TestKeyTokenGateDeclaresEveryWrite(t *testing.T) {
 		req = req.WithContext(jwtmw.WithClaimsForTest(req.Context(), key))
 		w := httptest.NewRecorder()
 		refuseKeyTokenMinting(ok).ServeHTTP(w, req)
-		if got := w.Code == http.StatusForbidden; got != refused {
-			t.Errorf("%s: gate refuses = %v; declared %v", route, got, refused)
+		if got := w.Code == http.StatusForbidden; got != (verdict == "refuse") {
+			t.Errorf("%s: key gate refuses = %v; declared %s", route, got, verdict)
+		}
+		w = httptest.NewRecorder()
+		requireWebSignIn(ok).ServeHTTP(w, req)
+		if got := w.Code == http.StatusForbidden; got != (verdict == "web") {
+			t.Errorf("%s: web sign-in gate refuses = %v; declared %s", route, got, verdict)
+		}
+		if (strings.Contains(route, "approve") || strings.Contains(route, "confirm")) &&
+			verdict != "web" && !approvalsOpenToKeys[route] {
+			t.Errorf("%s: an approval takes a web sign-in; declare it web, or add it to approvalsOpenToKeys and say why in the decisions log", route)
 		}
 	}
 	for route := range declared {
 		if !seen[route] {
 			t.Errorf("%s: declared but no such route", route)
+		}
+	}
+}
+
+// The gate matches the path chi routes on, so an encoded slash in a parameter
+// does not step around it, and a path the router would not serve is left to
+// the router.
+func TestWebSignInRoutesMatchAsTheRouterDoes(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]bool{
+		"/v1/board-packs/a/sections/b/approve":               true,
+		"/v1/board-packs/a%2Fb/sections/c/approve":           true,
+		"/v1/controls/checklist/sections/a:approve":          true,
+		"/v1/mapping-overlays":                               true,
+		"/v1/mapping-overlays/a%2Fretire/retire":             true,
+		"/v1/mcp/write-proposals/a/withdraw":                 false,
+		"/v1/controls/imports/a/rows/b/reject":               false,
+		"/v1/mapping-overlays/remap-proposals/a/keep-legacy": false,
+		"/v1/controls/remap-proposals/a/b/approve":           false,
+	} {
+		if got := webSignInOnly(httptest.NewRequest(http.MethodPost, path, nil)); got != want {
+			t.Errorf("%s: %v; want %v", path, got, want)
 		}
 	}
 }
