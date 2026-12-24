@@ -7,6 +7,7 @@ const left = (owners: number, risks: number, exceptions: number) => ({
   risks,
   exceptions,
   carry_forward_path: "/v1/controls/old/carry-forward",
+  versions: [],
 });
 
 describe("leftBehindSummary (#3254)", () => {

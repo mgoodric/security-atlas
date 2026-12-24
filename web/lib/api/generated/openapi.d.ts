@@ -2906,7 +2906,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/controls/{id}/versions — every revision of the control's bundle with its anchor, fit, note, who uploaded it and when, newest first (#3215) */
+        /** GET /v1/controls/{id}/versions — every revision of the control's bundle with its anchor, fit, note, who uploaded it and when, newest first, and links_left_behind; ?note_authors=false leaves note_by and note_at null (#3215, #3373) */
         get: operations["get-v1-controls-id-versions"];
         put?: never;
         post?: never;
@@ -6650,6 +6650,7 @@ export interface components {
             control_id: string;
             versions: components["schemas"]["ControlVersion"][];
             count: number;
+            links_left_behind: components["schemas"]["LinksLeftBehind"];
         };
         EdgeRemapProposal: {
             id: string;
@@ -6678,6 +6679,13 @@ export interface components {
         EdgeRemapProposalsResponse: {
             proposals: components["schemas"]["EdgeRemapProposal"][];
         };
+        LinksLeftBehind: {
+            owners: number;
+            risks: number;
+            exceptions: number;
+            carry_forward_path?: string;
+            versions: components["schemas"]["SupersededVersionLinks"][];
+        };
         RemapBulkResult: {
             approved_count: number;
             approved: components["schemas"]["RemapDecision"][];
@@ -6705,6 +6713,7 @@ export interface components {
             reason?: string;
             decided_by: string;
             decided_at: string;
+            links_left_behind?: null | components["schemas"]["LinksLeftBehind"];
         };
         RemapProposal: {
             id: string;
@@ -6740,6 +6749,16 @@ export interface components {
             anchor_fit: string;
             scf_id?: string;
             scf_release?: string;
+            links_left_behind: components["schemas"]["LinksLeftBehind"];
+        };
+        SupersededVersionLinks: {
+            /** Format: uuid */
+            control_id: string;
+            version: number;
+            owners: number;
+            risks: number;
+            exceptions: number;
+            carry_forward_path: string;
         };
         TenantResponse: {
             tenant: components["schemas"]["TenantSettings"];

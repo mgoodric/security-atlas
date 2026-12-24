@@ -54,14 +54,6 @@ const KeptReviewedAnchorWarning = "kept the reviewed SCF re-anchor of this stock
 // caller can retry against the new active version.
 var ErrControlChangedConcurrently = errors.New("control bundle: the active version changed during upload; retry")
 
-// SupersededLinks counts the owner, risk and exception links a superseding
-// upload leaves on the old control id, until CarryForward moves them.
-type SupersededLinks struct {
-	Owners     int64
-	Risks      int64
-	Exceptions int64
-}
-
 // UploadResult is the persistence-side outcome of a bundle upload.
 type UploadResult struct {
 	ControlID uuid.UUID
@@ -72,9 +64,9 @@ type UploadResult struct {
 	// when the upload was a byte-identical-content no-op (nothing changed,
 	// so nothing was superseded).
 	SupersededID uuid.UUID
-	// LeftOnSuperseded counts the links still on SupersededID (#3254). Zero
-	// when nothing was superseded.
-	LeftOnSuperseded SupersededLinks
+	// LinksLeftBehind is set with SupersededID (#3254, #3373): what is still
+	// on the bundle's superseded versions.
+	LinksLeftBehind *LinksLeftBehind
 	// IsNewBundle is true only for an initial upload (no prior active
 	// version existed). It is false both for a content-change version bump
 	// (supersession) and for a byte-identical-content no-op re-upload.
@@ -594,14 +586,11 @@ func upload(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID, b *Bundle, 
 				return fmt.Errorf("mark superseded: %w", err)
 			}
 			result.SupersededID = priorID
-			left, err := q.CountSupersededControlLinks(ctx, dbx.CountSupersededControlLinksParams{
-				TenantID:  pgUUID(tenantID),
-				ControlID: pgUUID(priorID),
-			})
+			left, err := ReadLinksLeftBehind(ctx, q, tenantID, priorID)
 			if err != nil {
-				return fmt.Errorf("count superseded control links: %w", err)
+				return err
 			}
-			result.LeftOnSuperseded = SupersededLinks{Owners: left.Owners, Risks: left.Risks, Exceptions: left.Exceptions}
+			result.LinksLeftBehind = &left
 		}
 
 		// 6. Insert the new active row (superseded_by NULL). After step 5

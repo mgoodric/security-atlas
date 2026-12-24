@@ -22,6 +22,7 @@ import {
   lookupAnchors,
   type EdgeRemapProposal,
   type RemapAction,
+  type RemapDecision,
   type RemapProposal,
   type SCFAnchor,
 } from "@/lib/api/remap";
@@ -76,8 +77,12 @@ export function ProposalCard({
   proposal: p,
   edges,
   canDecide,
+  onApproved,
 }: {
   canDecide: boolean;
+  // #3373: the card leaves the list once decided, so the page shows what
+  // the approval left behind.
+  onApproved: (d: RemapDecision) => void;
   proposal: RemapProposal;
   // null: the caller is not a super-admin, so edges are not shown at all.
   edges: EdgeRemapProposal[] | null;
@@ -113,7 +118,10 @@ export function ProposalCard({
         action,
         action === "approve" && explicit ? { scf_id: chosen } : {},
       ),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["remap-proposals"] }),
+    onSuccess: (d, action) => {
+      if (action === "approve") onApproved(d);
+      return qc.invalidateQueries({ queryKey: ["remap-proposals"] });
+    },
   });
 
   const legacy = legacyQ.data?.anchors[p.legacy_scf_id];

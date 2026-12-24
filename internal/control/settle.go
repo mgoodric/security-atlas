@@ -44,6 +44,8 @@ type SettleResult struct {
 	AnchorFit    string    `json:"anchor_fit"`
 	SCFID        string    `json:"scf_id,omitempty"`
 	SCFRelease   string    `json:"scf_release,omitempty"`
+	// LinksLeftBehind is what is still on the replaced versions (#3373).
+	LinksLeftBehind LinksLeftBehind `json:"links_left_behind"`
 }
 
 // MapToAnchor anchors an unanchored control on the SCF code scfID of the
@@ -152,6 +154,7 @@ func (s *Store) settle(ctx context.Context, id uuid.UUID, decidedBy string,
 			ControlID: res.ControlID, SupersededID: res.SupersededID, Version: res.Version,
 			AnchorFit: bundle.Manifest.AnchorFitOrDefault(),
 			SCFID:     bundle.Manifest.SCFAnchorID, SCFRelease: res.SCFRelease,
+			LinksLeftBehind: *res.LinksLeftBehind,
 		}
 		return insertAnchorChoiceAudit(ctx, tx, tenantID, decidedBy, bundle.Manifest.AnchorFitNote, out)
 	})

@@ -577,3 +577,72 @@ func TestRemapDecideAPI_DecisionsNeedAPerson(t *testing.T) {
 		t.Errorf("list ?status=approved: %d %s", rr.Code, rr.Body.String())
 	}
 }
+
+// #3373: an approval, single and bulk, says what stayed on the replaced
+// version, per control; a second tenant with the same bundles sees none of it.
+func TestRemapDecide_ApprovalsReportLinksLeftBehind(t *testing.T) {
+	fx := setupDecide(t, 2)
+	f, other := fx[0], fx[1]
+	store := control.NewStore(f.app)
+	ctx := withTenant(t, f.tenant)
+	approver := uuid.NewString()
+	t.Cleanup(func() {
+		for _, table := range []string{"control_owner_assignments", "exceptions"} {
+			_, _ = f.admin.Exec(context.Background(), `DELETE FROM `+table+` WHERE tenant_id = $1`, f.tenant)
+		}
+	})
+	owner := func(code string) {
+		t.Helper()
+		if _, err := f.admin.Exec(context.Background(), `
+			INSERT INTO control_owner_assignments (tenant_id, control_id, owner_user_id, assigned_by)
+			VALUES ($1, $2, $3, $3)`, f.tenant, f.controls[code], uuid.New()); err != nil {
+			t.Fatalf("seed owner: %v", err)
+		}
+	}
+	exception := func(code string) {
+		t.Helper()
+		if _, err := f.admin.Exec(context.Background(), `
+			INSERT INTO exceptions (id, tenant_id, control_id, scope_cell_predicate, justification, requested_by, expires_at)
+			VALUES (gen_random_uuid(), $1, $2, '{"op":"true"}'::jsonb, 'left behind', 'tester', now() + interval '30 days')`,
+			f.tenant, f.controls[code]); err != nil {
+			t.Fatalf("seed exception: %v", err)
+		}
+	}
+	check := func(name string, d control.RemapDecision, owners, exceptions int64) {
+		t.Helper()
+		l := d.LinksLeftBehind
+		if l == nil || l.Owners != owners || l.Risks != 0 || l.Exceptions != exceptions {
+			t.Errorf("%s: links left behind = %+v, want %d owners and %d exceptions", name, l, owners, exceptions)
+		}
+	}
+	owner("DEC-02")
+	owner("DEC-01")
+	exception("DEC-05")
+	exception("DEC-05")
+
+	single, err := store.ApproveRemap(ctx, control.RemapApproveInput{ProposalID: f.proposals["DEC-02"], DecidedBy: approver})
+	if err != nil {
+		t.Fatalf("approve DEC-02: %v", err)
+	}
+	check("single", single, 1, 0)
+
+	res, err := store.BulkApproveUnchangedRemaps(ctx, approver)
+	if err != nil || res.ApprovedCount != 2 {
+		t.Fatalf("bulk = %+v, %v; want DEC-01 and DEC-05", res, err)
+	}
+	for _, d := range res.Approved {
+		if d.ProposalID == f.proposals["DEC-01"] {
+			check("bulk DEC-01", d, 1, 0)
+		} else {
+			check("bulk DEC-05", d, 0, 2)
+		}
+	}
+
+	theirs, err := store.BulkApproveUnchangedRemaps(withTenant(t, other.tenant), approver)
+	if err != nil || theirs.ApprovedCount != 2 {
+		t.Fatalf("second tenant bulk = %+v, %v", theirs, err)
+	}
+	for _, d := range theirs.Approved {
+		check("second tenant", d, 0, 0)
+	}
+}

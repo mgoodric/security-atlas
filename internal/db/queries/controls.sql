@@ -27,18 +27,35 @@ LEFT JOIN controls a
  AND a.superseded_by IS NULL
 WHERE c.tenant_id = $1 AND c.id = $2 AND c.superseded_by IS NOT NULL;
 
--- name: CountSupersededControlLinks :one
--- Issue #3254: the owner, risk and exception rows still keyed on a
--- superseded control, which the upload response reports. They are three of
--- the tables CarryForward moves; exceptions count in every status, as it
--- moves them.
-SELECT
+-- name: ListSupersededControlLinks :many
+-- Issues #3254, #3373: what CarryForward would still move off each superseded
+-- version of control_id's bundle, newest first. An owner or a risk link that a
+-- newer version already holds cannot move, so it is not counted: each owner or
+-- risk counts once, on the newest version holding it, and a count clears once
+-- it is carried forward. Exceptions never collide and count in every status.
+-- control_id may be any version of the bundle.
+SELECT c.id, c.version,
     (SELECT count(*) FROM control_owner_assignments o
-      WHERE o.tenant_id = @tenant_id AND o.control_id = @control_id)::bigint AS owners,
+      WHERE o.tenant_id = c.tenant_id AND o.control_id = c.id
+        AND NOT EXISTS (
+            SELECT 1 FROM control_owner_assignments n
+            JOIN controls h ON h.tenant_id = n.tenant_id AND h.id = n.control_id
+            WHERE n.tenant_id = c.tenant_id AND h.bundle_id = c.bundle_id AND h.version > c.version))::bigint AS owners,
     (SELECT count(*) FROM risk_control_links r
-      WHERE r.tenant_id = @tenant_id AND r.control_id = @control_id)::bigint AS risks,
+      WHERE r.tenant_id = c.tenant_id AND r.control_id = c.id
+        AND NOT EXISTS (
+            SELECT 1 FROM risk_control_links n
+            JOIN controls h ON h.tenant_id = n.tenant_id AND h.id = n.control_id
+            WHERE n.tenant_id = c.tenant_id AND n.risk_id = r.risk_id
+              AND h.bundle_id = c.bundle_id AND h.version > c.version))::bigint AS risks,
     (SELECT count(*) FROM exceptions e
-      WHERE e.tenant_id = @tenant_id AND e.control_id = @control_id)::bigint AS exceptions;
+      WHERE e.tenant_id = c.tenant_id AND e.control_id = c.id)::bigint AS exceptions
+FROM controls c
+WHERE c.tenant_id = @tenant_id
+  AND c.bundle_id = (SELECT m.bundle_id FROM controls m
+                      WHERE m.tenant_id = @tenant_id AND m.id = @control_id)
+  AND c.superseded_by IS NOT NULL
+ORDER BY c.version DESC;
 
 -- name: LockActiveControlByBundleID :one
 -- Issue #1958: GetActiveControlByBundleID plus a row lock, for the upload

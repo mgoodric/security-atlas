@@ -85,6 +85,25 @@ async function mock(page: Page, approver: boolean) {
       version: 2,
       anchor_fit: verb === "anchor" ? "exact" : "none",
       ...(verb === "anchor" ? { scf_id: "IAC-06", scf_release: "2026.1" } : {}),
+      // #3373: the mapped control left its owner behind; the other nothing.
+      links_left_behind: {
+        owners: verb === "anchor" ? 1 : 0,
+        risks: 0,
+        exceptions: 0,
+        versions:
+          verb === "anchor"
+            ? [
+                {
+                  control_id: id,
+                  version: 1,
+                  owners: 1,
+                  risks: 0,
+                  exceptions: 0,
+                  carry_forward_path: `/v1/controls/${id}/carry-forward`,
+                },
+              ]
+            : [],
+      },
     });
   });
   await page.route("**/api/controls/*/coverage", (route) =>
@@ -144,6 +163,10 @@ test("pick an anchor, then confirm nothing fits", async ({
   await expect(page.getByTestId("unmapped-count")).toHaveText("1 control left");
   await expect(page.getByTestId("unmapped-coverage")).toHaveText(
     "Now maps to SOC 2 CC6.1, SOC 2 CC6.2 (excluded by SoA).",
+  );
+  const settled = page.getByTestId("unmapped-settled");
+  await expect(settled.getByTestId("control-left-behind")).toContainText(
+    `carry-forward ${A}`,
   );
 
   await rows.first().getByTestId("unmapped-open").click();
