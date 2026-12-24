@@ -45,7 +45,22 @@ case "$args" in
     fi
     ;;
   *"/releases?per_page=100"*) jq -r "$jqf" "$db" ;;
-  *"/releases/latest"*) cat "$FIX_DIR/latest" ;;
+  *"/releases/latest"*)
+    # Each line of FIX_DIR/stale is answered once before the real value.
+    if [[ -s "$FIX_DIR/stale" ]]; then
+      head -n1 "$FIX_DIR/stale"
+      sed 1d "$FIX_DIR/stale" >"$FIX_DIR/stale.new"
+      mv "$FIX_DIR/stale.new" "$FIX_DIR/stale"
+    else
+      cat "$FIX_DIR/latest"
+    fi
+    ;;
+  "release upload "*)
+    name="$(basename "$4")"
+    [[ -s "$4" ]] || { echo "stub gh: empty asset" >&2; exit 1; }
+    jq --arg t "$3" --arg n "$name" 'map(if .tag_name == $t then .assets += [{name: $n}] else . end)' "$db" >"$db.new"
+    mv "$db.new" "$db"
+    ;;
   "workflow run container-publish.yml --repo o/r --ref v1.3.0")
     echo start >>"$FIX_DIR/started"
     ;;
@@ -174,6 +189,49 @@ step 0 "an older version finishing late" promote
 pre_is v1.3.0 false "an older version finishing late"
 latest_is v1.4.0 "an older version finishing late"
 
+# --- latest is read more than once ---
+given v1.3.0 "$new" "$old"
+printf 'v1.3.0\nv1.3.0\nv1.3.0\n' >"$TMP/fix/stale"
+step 0 "hold: GitHub answers with the old value for a moment" hold
+done_is false "hold with stale reads"
+
+given v1.3.0 "$new" "$old"
+printf 'v1.3.0\n%.0s' 1 2 3 4 5 6 7 >"$TMP/fix/stale"
+step 1 "hold: the held release stays latest" hold
+says "gh run rerun 42 --repo o/r --failed"
+
+given v1.2.0 "$(rel v1.3.0 true signed)" "$old"
+printf 'v1.2.0\nv1.2.0\n' >"$TMP/fix/stale"
+step 0 "promote: GitHub answers with the old value for a moment" promote
+
+given v1.2.0 "$(rel v1.3.0 true signed)" "$old"
+printf 'v1.2.0\n%.0s' 1 2 3 4 5 6 >"$TMP/fix/stale"
+step 1 "promote: latest never reads as the new release" promote
+says "gh run rerun 42 --repo o/r --failed"
+
+# --- which release can have latest ---
+draft=$(rel v1.2.9 false signed | jq -c '.draft = true')
+given v1.3.0 "$new" "$draft" "$(rel v1.2.8 true signed)" "$(rel v1.2.7-rc1 false signed)" "$(rel v1.2.6 false)" "$old"
+FIX_LATEST_STICKS=1 step 0 "drafts, prereleases, suffixes and empty releases are skipped" hold
+latest_is v1.2.0 "drafts, prereleases, suffixes and empty releases are skipped"
+
+given v1.2.0 "$(rel v1.3.1 false)" "$(rel v1.3.0 true signed)" "$old"
+step 0 "a newer release with no files yet" promote
+latest_is v1.3.0 "a newer release with no files yet"
+
+# --- a version with a suffix ---
+given v1.2.0 "$(rel v1.3.0-rc1 false)" "$old"
+step 0 "suffixed: hold" hold v1.3.0-rc1
+given v1.2.0 "$(rel v1.3.0-rc1 true signed)" "$old"
+step 0 "suffixed: half published is not finished" hold v1.3.0-rc1
+done_is false "suffixed: half published is not finished"
+step 0 "suffixed: finish" promote v1.3.0-rc1
+step 0 "suffixed: finish again" promote v1.3.0-rc1
+pre_is v1.3.0-rc1 true "suffixed: finish"
+step 0 "suffixed: re-run all jobs" hold v1.3.0-rc1
+done_is true "suffixed: re-run all jobs"
+no_edit "suffixed: re-run all jobs"
+
 # --- images ---
 runs() { # <answer number> "<id> <conclusion|running> [branch]" ...
   local n="$1" json="" r id c b st concl
@@ -246,13 +304,19 @@ has() { # <job> <fixed line>
 }
 has full-run "needs: hold"
 has full-run "if: needs.hold.outputs.done != 'true'"
+has full-run 'WAIT: "1"'
+has full-run 'START: "1"'
 has container-images "needs: full-run"
+has goreleaser "timeout-minutes: 30"
 has goreleaser "needs: full-run"
 has publish-latest "needs: [goreleaser, container-images]"
 has publish-latest "bash scripts/release-latest.sh promote"
 ! grep -q '^    if:' <<<"$(job publish-latest)" || bad "publish-latest must not override success()"
 grep -qx '  prerelease: "true"' "$ROOT/.goreleaser.yaml" ||
   bad ".goreleaser.yaml: GoReleaser would clear the prerelease mark"
+publish="$ROOT/.github/workflows/container-publish.yml"
+grep -qF 'WAIT: "1"' "$publish" || bad "container-publish.yml does not wait for the full run"
+! grep -qF 'START:' "$publish" || bad "container-publish.yml must not start a full run"
 
 if ((fails)); then
   echo "release-latest_test: $fails failure(s)" >&2

@@ -9,6 +9,9 @@
 #   images   start container-publish.yml on the tag and wait for it
 #   promote  after binaries and images are published: normal release, latest
 #
+# A version with a suffix stays a prerelease, so `promote` marks it finished
+# with an asset, and `hold` can tell it from a half-published one.
+#
 # Every step is safe to run again. GoReleaser keeps the prerelease mark
 # (`release.prerelease` in .goreleaser.yaml), so only `promote` removes it.
 #
@@ -24,6 +27,10 @@ set -euo pipefail
 WAIT_SECONDS="${WAIT_SECONDS:-9000}"
 POLL_SECONDS="${POLL_SECONDS:-30}"
 MAX_ERRORS=10
+# How often `latest` is read: GitHub can answer with the old value for a moment.
+LATEST_TRIES=5
+# Attached by `promote` to a finished version with a suffix.
+COMPLETE=release-complete.txt
 
 fail() {
   echo "::error::$1"
@@ -33,15 +40,18 @@ fail() {
   exit 1
 }
 
-# One "<tag> <draft> <prerelease> <signed checksums attached>" line per release.
+# One "<tag> <draft> <prerelease> <signed checksums attached> <marked finished>"
+# line per release.
 releases() {
   gh api --paginate "repos/$REPO/releases?per_page=100" \
-    --jq '.[] | "\(.tag_name) \(.draft) \(.prerelease) \([.assets[].name] | any(endswith("_checksums.txt.sigstore.json")))"'
+    --jq ".[] | \"\(.tag_name) \(.draft) \(.prerelease) \([.assets[].name] | any(endswith(\"_checksums.txt.sigstore.json\"))) \([.assets[].name] | any(. == \"$COMPLETE\"))\""
 }
 
-# The highest vX.Y.Z full release other than $TAG, from a releases() listing.
+# The highest vX.Y.Z full release other than $TAG that has its signed
+# checksums, from a releases() listing. One without files yet (just created,
+# not held) never gets or keeps latest.
 highest_other() {
-  awk -v tag="$TAG" '$1 != tag && $2 == "false" && $3 == "false" && $1 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ { print $1 }' <<<"$1" |
+  awk -v tag="$TAG" '$1 != tag && $2 == "false" && $3 == "false" && $4 == "true" && $1 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ { print $1 }' <<<"$1" |
     sort -V | tail -n1
 }
 
@@ -50,10 +60,28 @@ latest_tag() {
   gh api "repos/$REPO/releases/latest" --jq .tag_name
 }
 
+# Reads latest into $now until it can be read and is $TAG (`is`), is not (`not`),
+# or is anything (`any`). Returns 1 when that does not happen.
+await_latest() {
+  local i
+  for ((i = 1; i <= LATEST_TRIES; i++)); do
+    if now="$(latest_tag)"; then
+      case "$1" in
+      any) return 0 ;;
+      is) [[ "$now" != "$TAG" ]] || return 0 ;;
+      not) [[ "$now" == "$TAG" ]] || return 0 ;;
+      esac
+    fi
+    ((i == LATEST_TRIES)) || sleep "$POLL_SECONDS"
+  done
+  return 1
+}
+
 hold() {
-  local list draft="" pre="" signed="" prev now
+  local list draft="" pre="" signed="" complete="" prev now=""
+  local rerun="gh run rerun ${GITHUB_RUN_ID:-<run id>} --repo $REPO --failed"
   list="$(releases)" || fail "Cannot list the releases. $TAG may be marked latest with no binaries: gh release edit <previous tag> --latest --repo $REPO"
-  read -r _ draft pre signed <<<"$(awk -v tag="$TAG" '$1 == tag' <<<"$list")"
+  read -r _ draft pre signed complete <<<"$(awk -v tag="$TAG" '$1 == tag' <<<"$list")"
 
   if [[ -z "$draft" ]]; then
     # A tag pushed by hand. GoReleaser creates the release as a prerelease.
@@ -61,8 +89,9 @@ hold() {
     echo "done=false" >>"${GITHUB_OUTPUT:-/dev/null}"
     return
   fi
-  if [[ "$draft" == "false" && "$pre" == "false" && "$signed" == "true" ]]; then
-    # "Re-run all jobs" on a finished release must not take it out of latest.
+  if [[ "$draft" == "false" && "$signed" == "true" && ("$pre" == "false" || "$complete" == "true") ]]; then
+    # "Re-run all jobs" on a finished release must not take it out of latest or
+    # replace its files.
     echo "::notice::$TAG is already published in full; the other jobs are skipped"
     echo "done=true" >>"${GITHUB_OUTPUT:-/dev/null}"
     return
@@ -71,14 +100,15 @@ hold() {
   gh release edit "$TAG" --repo "$REPO" --prerelease ||
     fail "Cannot mark $TAG a prerelease. It may be marked latest with no binaries: gh release edit <previous tag> --latest --repo $REPO"
 
-  local unread="Cannot read which release is latest; nothing was published. gh run rerun ${GITHUB_RUN_ID:-<run id>} --repo $REPO --failed"
-  now="$(latest_tag)" || fail "$unread"
+  local unread="Cannot read which release is latest; nothing was published. $rerun"
+  await_latest any || fail "$unread"
   if [[ "$now" == "$TAG" ]]; then
     prev="$(highest_other "$list")"
     [[ -n "$prev" ]] || fail "$TAG is still latest and there is no earlier release to point latest at."
-    gh release edit "$prev" --repo "$REPO" --latest || fail "Cannot point latest back at $prev."
-    now="$(latest_tag)" || fail "$unread"
-    [[ "$now" != "$TAG" ]] || fail "$TAG is still latest after pointing latest at $prev."
+    gh release edit "$prev" --repo "$REPO" --latest ||
+      fail "Cannot point latest back at $prev. gh release edit $prev --latest --repo $REPO, then $rerun"
+    await_latest not ||
+      fail "$TAG still reads as latest after pointing latest at $prev; nothing was published. Check: gh release list --repo $REPO, then $rerun"
   fi
   echo "$TAG is a prerelease; latest is $now"
   echo "done=false" >>"${GITHUB_OUTPUT:-/dev/null}"
@@ -134,9 +164,13 @@ images() {
 }
 
 promote() {
-  local list other now
+  local list other now="" marker
   local again="gh run rerun ${GITHUB_RUN_ID:-<run id>} --repo $REPO --failed"
   if [[ "$TAG" == *-* ]]; then
+    marker="$(mktemp -d)/$COMPLETE"
+    echo "release.yml published $TAG in full." >"$marker"
+    gh release upload "$TAG" "$marker" --repo "$REPO" --clobber ||
+      fail "Cannot mark $TAG finished. $again"
     echo "$TAG has a version suffix; it stays a prerelease"
     return
   fi
@@ -151,8 +185,8 @@ promote() {
   fi
   gh release edit "$TAG" --repo "$REPO" --prerelease=false --latest ||
     fail "Cannot make $TAG latest. $again"
-  now="$(latest_tag || true)"
-  [[ "$now" == "$TAG" ]] || fail "$TAG was marked latest but latest reads '${now}'. Check: gh release list --repo $REPO"
+  await_latest is ||
+    fail "$TAG was marked latest but latest reads '${now}'. Check: gh release list --repo $REPO, then $again"
   echo "$TAG is published and latest"
 }
 

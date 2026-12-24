@@ -59,13 +59,20 @@ Nothing has to be started by hand (#3397). `release.yml`:
    (`v1.2.3-rc1`) stays a prerelease, and an older version never takes `latest`
    from a newer one.
 
-When a step fails, the release stays a prerelease. Fix the cause, then:
+Do not rehearse this with a suffixed or scratch tag: `container-publish.yml`
+moves the images' `latest` tag on every `v*` tag, suffixed ones included.
+
+### When a step fails
+
+A step after the first job fails: the release stays a prerelease and `latest`
+stays on the previous one. Fix the cause, then:
 
 ```bash
 gh run rerun <release run id> --failed
 ```
 
-"Re-run all jobs" on a release that is already complete does nothing.
+"Re-run all jobs" on a finished release does nothing. A finished suffixed
+version carries a `release-complete.txt` asset for that.
 
 If the full run is red:
 
@@ -73,6 +80,91 @@ If the full run is red:
   run's failed jobs. It waits for the full run.
 - **A real failure:** do not move or re-create the tag. Fix it on `main` and cut
   the next patch release. The failed release stays a prerelease.
+
+### When `latest` is on a release with no files
+
+The first job ("Hold the release out of latest") failed or never started.
+`scripts/install.sh` fails until this is done:
+
+```bash
+gh release list --limit 5
+gh release edit <previous tag> --latest
+gh run rerun <release run id> --failed   # once the cause is fixed
+```
+
+If there is no release run for the tag at all, do the first two commands and
+find out why the tag did not start one.
+
+### When a release run hangs
+
+Job limits: hold 10 minutes, full run 120, images 165, GoReleaser 30, mark
+latest 10. A job that hits its limit leaves the same state as a failed one. To
+stop one sooner:
+
+```bash
+gh run cancel <release run id>
+gh run list --workflow ci.yml --commit <tagged commit>      # a full run it started
+gh run list --workflow container-publish.yml --branch <tag> # an image run it started
+gh run cancel <that id>                                     # only if it hangs too
+gh release list --limit 5                                   # where is latest?
+gh run rerun <release run id> --failed
+```
+
+If the cancelled job is not picked up by `--failed`, `gh run rerun <release run
+id>` runs all jobs: an unfinished release is held and published again, a finished
+one is skipped.
+
+### Marking a release latest by hand
+
+Only when the release run cannot finish because a step in it is itself wrong, so
+a re-run cannot help, and **every** check below passes on the published files.
+If a check fails or cannot be run, or a file, attestation or image is missing,
+do not: cut the next patch release.
+
+In a checkout of this repo:
+
+```bash
+REPO=mgoodric/security-atlas
+TAG=vX.Y.Z
+
+# 1. The full run on the tagged commit is green.
+REPO=$REPO TAG=$TAG GITHUB_SHA=$(gh api "repos/$REPO/commits/refs/tags/$TAG" --jq .sha) \
+  bash scripts/require-full-run.sh
+
+# 2. Every file: signature, checksums, provenance, SBOM.
+dir=$(mktemp -d)
+gh release download "$TAG" --repo "$REPO" --dir "$dir"
+(
+  set -e
+  cd "$dir"
+  sums="security-atlas_${TAG#v}_checksums.txt"
+  cosign verify-blob \
+    --certificate-identity-regexp "https://github.com/$REPO/\.github/workflows/release\.yml@.*" \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --bundle "$sums.sigstore.json" "$sums"
+  shasum -a 256 -c "$sums"
+  for f in *.tar.gz *.zip "$sums" *.spdx.sbom.json; do
+    gh attestation verify "$f" --repo "$REPO" \
+      --cert-identity-regex "https://github.com/$REPO/\.github/workflows/release\.yml@.*" \
+      --cert-oidc-issuer https://token.actions.githubusercontent.com
+  done
+  for f in *.spdx.sbom.json; do jq -e '.packages | length > 0' "$f" >/dev/null; done
+  echo "ALL FILE CHECKS PASSED"
+)
+
+# 3. The image run is green, and each image verifies
+#    (../RELEASE_READINESS.md 12.1, for every image).
+gh run list --repo "$REPO" --workflow container-publish.yml --branch "$TAG"
+```
+
+Also compare the file list with
+[`RELEASE_READINESS.md`](../RELEASE_READINESS.md) 11.1. Then, and only if this is
+the highest version:
+
+```bash
+gh release edit "$TAG" --repo "$REPO" --prerelease=false --latest
+gh release list --repo "$REPO" --limit 5
+```
 
 **Limit:** between release-please creating the release and the first job
 starting, the new release is latest with no files.

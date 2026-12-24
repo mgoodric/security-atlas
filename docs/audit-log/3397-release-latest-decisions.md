@@ -16,7 +16,10 @@ run winning over a newer unfinished one) came out of the review of #3395.
   half-finished upload does not fail on the files already there.
 - **A finished release is left alone.** "Re-run all jobs" would otherwise take
   it out of latest. Finished means: not a prerelease and the signed checksums
-  bundle is attached.
+  bundle is attached, or, for a suffixed version, the completion asset.
+- **A suffixed version is marked finished by an asset** (`release-complete.txt`).
+  It stays a prerelease, and its signed checksums are uploaded before the
+  provenance checks and the images, so neither says it finished.
 - **`hold` points latest at the previous release itself** if GitHub still reports
   the held one, instead of trusting GitHub to move it.
 - **An older version finishing late does not take latest.** The ticket says "to
