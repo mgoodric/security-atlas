@@ -47,9 +47,10 @@ concurrency:
   # re-formed — so we never need `cancel-in-progress` to reclaim them.
   # #3380: a `schedule` run's ref is refs/heads/main, the same as a push, so
   # full runs key on the run id instead and are never cancelled.
-  # #3380: adding any other label also starts a run. It does nothing (see
-  # `changes`), and keys on its run id so it cancels nothing.
-  group: ci-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event.action == 'labeled' && github.event.label.name != 'full-ci')) && github.run_id || github.ref }}
+  # #3380: every label event is a real run in the same group. GitHub counts only
+  # the newest run of this workflow on a head, so a run that skipped its jobs
+  # would hide a finished full run.
+  group: ci-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 # Slice 061 — path-based filtering for docs-only PRs.
@@ -85,8 +86,6 @@ concurrency:
 jobs:
   changes:
     name: Detect changed paths
-    # #3380: skipping this job skips every job that needs it.
-    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -467,7 +466,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           ACTION: ${{ github.event.action }}
-          LABEL: ${{ github.event.label.name }}
+          HAS_FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
@@ -3970,8 +3969,7 @@ jobs:
   # label, changes only docs, or comes from Dependabot or release-please.
   #
   # Labels are read from the API at run time, not from the event
-  # payload, so adding the label and re-running this job is enough; the
-  # workflow does not trigger on `labeled`, which would re-run all of CI.
+  # payload, so re-running this job sees a label added since the run started.
   #
   # Local repro: `bash scripts/changelog.sh check`
   #   self-test: `bash scripts/changelog_test.sh`
@@ -4451,9 +4449,8 @@ jobs:
   # ====================================================================
   merge-gate:
     # #3380: only a full run posts the required name, so a review run leaves
-    # the required check pending, not red. A run started by another label has
-    # its own name, so it cannot be read as either.
-    name: ${{ needs.changes.outputs.mode == 'full' && 'CI · merge-gate' || (needs.changes.result == 'skipped' && 'Label run (no-op)') || 'Review Gate' }}
+    # the required check pending, not red.
+    name: ${{ needs.changes.outputs.mode == 'full' && 'CI · merge-gate' || 'Review Gate' }}
     # SINGLE SOURCE OF TRUTH for what this gate asserts. The step below
     # derives its assertion set from `toJSON(needs)` — do NOT add a second
     # list anywhere. Adding a job here is sufficient to have it asserted.
@@ -4535,8 +4532,6 @@ jobs:
           TIER_HEAVY_CODE: ${{ needs.changes.outputs.heavy_code }}
           TIER_HEAVY_GO: ${{ needs.changes.outputs.heavy_go }}
           TIER_HEAVY_WEB: ${{ needs.changes.outputs.heavy_web }}
-          # #3380: true for a run started by some other label, which does nothing.
-          OTHER_LABEL: ${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' }}
           # THE assertion source (slice 701a). One expression, every leg.
           # For the matrix `tests-integration-shard`, `.result` is the
           # AGGREGATE across legs A/B1/B2/B3/B4 (failure if any leg failed,
@@ -4551,10 +4546,6 @@ jobs:
           # the `needs:` block above. See the header comment for why.
           # ----------------------------------------------------------------
 
-          if [ "${OTHER_LABEL:-}" = "true" ]; then
-            echo "A label other than full-ci was added; this run does nothing (#3380)."
-            exit 0
-          fi
 
           # Fail closed if the derivation itself produced nothing sane —
           # an empty/garbled `needs` context must never read as "all green".
