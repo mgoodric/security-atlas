@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
+	"github.com/mgoodric/security-atlas/internal/frameworkimport"
 )
 
 var (
@@ -51,6 +52,13 @@ type CarriedRequirement struct {
 	Mappings []Edge
 }
 
+// CarrySource is another version of the framework that has active mappings.
+type CarrySource struct {
+	ID       uuid.UUID
+	Version  string
+	Mappings int
+}
+
 // CarryPlan is what carrying From's mappings onto To would do.
 type CarryPlan struct {
 	Framework   string
@@ -67,6 +75,9 @@ type CarryPlan struct {
 	// Present are mappings whose requirement code and anchor the new version
 	// already maps.
 	Present []Edge
+	// Sources are the versions that could be From, newest first. Not part of
+	// Digest.
+	Sources []CarrySource
 	// Digest identifies this answer; CarryOver restates it.
 	Digest string
 }
@@ -174,79 +185,44 @@ func (s *Store) CarryOver(ctx context.Context, fromID, toID uuid.UUID, edgeIDs [
 	return out, nil
 }
 
-type carryVersion struct {
-	id      uuid.UUID
-	version string
-	current bool
-}
-
 // planCarry reads the plan. lock holds the framework, its versions and the
-// source mappings until the transaction ends, in the order a rename or
-// removal locks them (#3327), so neither runs beside the copy.
+// source mappings until the transaction ends, so no rename or removal
+// (#3327) runs beside the copy.
 func planCarry(ctx context.Context, tx pgx.Tx, tenantID, toID, fromID uuid.UUID, lock bool) (*CarryPlan, error) {
-	forUpdate := ""
-	if lock {
-		forUpdate = " FOR UPDATE"
-	}
-	var frameworkID uuid.UUID
-	var slug string
-	err := tx.QueryRow(ctx, `
-		SELECT id, slug FROM frameworks
-		 WHERE tenant_id = $1
-		   AND id = (SELECT framework_id FROM framework_versions WHERE tenant_id = $1 AND id = $2)`+forUpdate,
-		tenantID, toID).Scan(&frameworkID, &slug)
-	if errors.Is(err, pgx.ErrNoRows) {
+	own, err := frameworkimport.OwnOfVersion(ctx, tx, tenantID, toID, lock)
+	if errors.Is(err, frameworkimport.ErrNotFound) {
 		return nil, ErrCarryVersions
 	}
 	if err != nil {
 		return nil, fmt.Errorf("mapping overlay: read framework: %w", err)
 	}
-	rows, err := tx.Query(ctx, `
-		SELECT id, version, status = 'current' FROM framework_versions
-		 WHERE tenant_id = $1 AND framework_id = $2
-		 ORDER BY id`+forUpdate, tenantID, frameworkID)
-	if err != nil {
-		return nil, fmt.Errorf("mapping overlay: read versions: %w", err)
-	}
-	versions, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (carryVersion, error) {
-		var v carryVersion
-		return v, r.Scan(&v.id, &v.version, &v.current)
-	})
-	if err != nil {
-		return nil, fmt.Errorf("mapping overlay: read versions: %w", err)
-	}
-	find := func(id uuid.UUID) (carryVersion, bool) {
-		i := slices.IndexFunc(versions, func(v carryVersion) bool { return v.id == id })
+	slug := own.Slug
+	find := func(id uuid.UUID) (frameworkimport.OwnVersion, bool) {
+		i := slices.IndexFunc(own.Versions, func(v frameworkimport.OwnVersion) bool { return v.ID == id })
 		if i < 0 {
-			return carryVersion{}, false
+			return frameworkimport.OwnVersion{}, false
 		}
-		return versions[i], true
+		return own.Versions[i], true
 	}
 	to, ok := find(toID)
 	if !ok {
 		return nil, ErrCarryVersions
 	}
-	if !to.current {
+	if !to.Current {
 		return nil, ErrCarryNotCurrent
 	}
+	sources, err := carrySources(ctx, tx, tenantID, own.Versions, to.ID)
+	if err != nil {
+		return nil, err
+	}
 	if fromID == uuid.Nil {
-		err := tx.QueryRow(ctx, `
-			SELECT v.id FROM framework_versions v
-			 WHERE v.tenant_id = $1 AND v.framework_id = $2 AND v.id <> $3
-			   AND EXISTS (SELECT 1 FROM framework_requirements r
-			                 JOIN fw_to_scf_overlay_edges e ON e.framework_requirement_id = r.id
-			                WHERE r.framework_version_id = v.id AND e.tenant_id = $1 AND e.status = 'active')
-			 ORDER BY v.created_at DESC, v.id
-			 LIMIT 1`, tenantID, frameworkID, toID).Scan(&fromID)
-		if errors.Is(err, pgx.ErrNoRows) {
+		if len(sources) == 0 {
 			return nil, nil
 		}
-		if err != nil {
-			return nil, fmt.Errorf("mapping overlay: find the earlier version: %w", err)
-		}
+		fromID = sources[0].ID
 	}
 	from, ok := find(fromID)
-	if !ok || from.id == to.id {
+	if !ok || from.ID == to.ID {
 		return nil, ErrCarryVersions
 	}
 	if lock {
@@ -256,16 +232,16 @@ func planCarry(ctx context.Context, tx pgx.Tx, tenantID, toID, fromID uuid.UUID,
 			  JOIN framework_requirements r ON r.id = e.framework_requirement_id
 			 WHERE e.tenant_id = $1 AND e.status = 'active' AND r.framework_version_id = $2
 			 ORDER BY e.id
-			   FOR SHARE OF e`, tenantID, from.id); err != nil {
+			   FOR SHARE OF e`, tenantID, from.ID); err != nil {
 			return nil, fmt.Errorf("mapping overlay: lock the mappings: %w", err)
 		}
 	}
 
-	oldReqs, err := requirementsOf(ctx, tx, tenantID, from.id)
+	oldReqs, err := requirementsOf(ctx, tx, tenantID, from.ID)
 	if err != nil {
 		return nil, err
 	}
-	newReqs, err := requirementsOf(ctx, tx, tenantID, to.id)
+	newReqs, err := requirementsOf(ctx, tx, tenantID, to.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -284,15 +260,16 @@ func planCarry(ctx context.Context, tx pgx.Tx, tenantID, toID, fromID uuid.UUID,
 	for _, row := range edges {
 		e := edgeFromView(dbx.GetOverlayEdgeViewRow(row))
 		switch e.FrameworkVersion {
-		case from.version:
+		case from.Version:
 			mapped[e.RequirementCode] = append(mapped[e.RequirementCode], e)
-		case to.version:
+		case to.Version:
 			present[[2]string{e.RequirementCode, e.SCFAnchorID.String()}] = true
 		}
 	}
 
 	p := &CarryPlan{
-		Framework: slug, FromID: from.id, FromVersion: from.version, ToID: to.id, ToVersion: to.version,
+		Framework: slug, FromID: from.ID, FromVersion: from.Version, ToID: to.ID, ToVersion: to.Version,
+		Sources:   sources,
 		Unchanged: []Edge{}, Changed: []CarriedRequirement{}, Gone: []CarriedRequirement{}, Present: []Edge{},
 	}
 	for _, old := range oldReqs {
@@ -322,6 +299,42 @@ func planCarry(ctx context.Context, tx pgx.Tx, tenantID, toID, fromID uuid.UUID,
 	}
 	p.Digest = p.digest()
 	return p, nil
+}
+
+// carrySources lists the versions other than toID that have active mappings,
+// in the order given (newest first).
+func carrySources(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, versions []frameworkimport.OwnVersion, toID uuid.UUID) ([]CarrySource, error) {
+	ids := []uuid.UUID{}
+	for _, v := range versions {
+		if v.ID != toID {
+			ids = append(ids, v.ID)
+		}
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT r.framework_version_id, count(*)::int
+		  FROM fw_to_scf_overlay_edges e
+		  JOIN framework_requirements r ON r.id = e.framework_requirement_id
+		 WHERE e.tenant_id = $1 AND e.status = 'active' AND r.framework_version_id = ANY($2)
+		 GROUP BY 1`, tenantID, ids)
+	if err != nil {
+		return nil, fmt.Errorf("mapping overlay: count mappings by version: %w", err)
+	}
+	counts := map[uuid.UUID]int{}
+	var id uuid.UUID
+	var n int
+	if _, err := pgx.ForEachRow(rows, []any{&id, &n}, func() error {
+		counts[id] = n
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("mapping overlay: count mappings by version: %w", err)
+	}
+	out := []CarrySource{}
+	for _, v := range versions {
+		if counts[v.ID] > 0 {
+			out = append(out, CarrySource{ID: v.ID, Version: v.Version, Mappings: counts[v.ID]})
+		}
+	}
+	return out, nil
 }
 
 func requirementsOf(ctx context.Context, tx pgx.Tx, tenantID, versionID uuid.UUID) ([]CarriedRequirement, error) {

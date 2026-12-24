@@ -4008,7 +4008,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/mapping-overlays/import — import overlay edges from a CSV or YAML body (?format=csv|yaml or Content-Type); every row names its scf_release (a CSV needs the column, #1774); all or nothing unless ?partial=true; bad rows reported by row and reason */
+        /** POST /v1/mapping-overlays/import — import overlay edges from a CSV or YAML body (?format=csv|yaml or Content-Type); every row names its scf_release (a CSV needs the column, #1774); all or nothing unless ?partial=true; bad rows reported by row and reason; at most 5000 rows and 4 MiB; a CSV export loads as it is, its retired and already-held rows listed in skipped, and 200 when nothing is new */
         post: operations["post-v1-mapping-overlays-import"];
         delete?: never;
         options?: never;

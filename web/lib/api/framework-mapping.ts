@@ -45,13 +45,17 @@ export interface CarryPlan {
   changed: CarriedRequirement[];
   gone: CarriedRequirement[];
   already_mapped: OverlayEdge[];
+  // The other versions that have active mappings, newest first.
+  sources: { id: string; version: string; mappings: number }[];
   digest: string;
 }
 
 export function fetchCarryOver(
   versionId: string,
+  from?: string,
 ): Promise<{ carry_over: CarryPlan | null }> {
   const qs = new URLSearchParams({ to: versionId });
+  if (from) qs.set("from", from);
   return bffControlFetch(`/api/mapping-overlays/carry-over?${qs.toString()}`);
 }
 

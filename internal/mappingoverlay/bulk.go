@@ -111,6 +111,8 @@ type ImportRow struct {
 	// says is retired.
 	FromExport bool
 	Retired    bool
+	// The cells as written, before the export's quote was taken off.
+	rawRationale, rawSourceRef string
 }
 
 // ImportedEdge is a row that was written.
@@ -273,9 +275,10 @@ func unquoteExported(v string) string {
 
 func rowFromFields(n, line int, f map[string]string) ImportRow {
 	_, hasID := f["id"]
-	_, hasStatus := f["status"]
 	_, hasCreator := f["created_by_id"]
-	fromExport := hasID && hasStatus && hasCreator
+	// The id columns are enough: a file with its status column deleted still
+	// came from the export.
+	fromExport := hasID && hasCreator
 	get := func(k string) string {
 		v := f[k]
 		if fromExport {
@@ -283,18 +286,24 @@ func rowFromFields(n, line int, f map[string]string) ImportRow {
 		}
 		return strings.TrimSpace(v)
 	}
-	row := ImportRow{Row: n, Line: line, FromExport: fromExport, Edge: NewEdge{
-		Framework:        get("framework"),
-		FrameworkVersion: get("framework_version"),
-		RequirementCode:  get("requirement_code"),
-		SCFRelease:       get("scf_release"),
-		AnchorCode:       get("anchor_code"),
-		RelationshipType: get("relationship_type"),
-		Rationale:        get("rationale"),
-		SourceRef:        get("source_ref"),
-	}}
+	row := ImportRow{Row: n, Line: line, FromExport: fromExport,
+		rawRationale: f["rationale"], rawSourceRef: f["source_ref"], Edge: NewEdge{
+			Framework:        get("framework"),
+			FrameworkVersion: get("framework_version"),
+			RequirementCode:  get("requirement_code"),
+			SCFRelease:       get("scf_release"),
+			AnchorCode:       get("anchor_code"),
+			RelationshipType: get("relationship_type"),
+			Rationale:        get("rationale"),
+			SourceRef:        get("source_ref"),
+		}}
 	// A status column never brings a retired mapping back.
-	switch strings.ToLower(get("status")) {
+	status := strings.ToLower(get("status"))
+	// With no status, a filled retirement column says the same thing.
+	if status == "" && get("retired_at")+get("retired_by")+get("retired_by_id")+get("retirement_reason") != "" {
+		status = StatusRetired
+	}
+	switch status {
 	case "", StatusActive:
 	case StatusRetired:
 		row.Retired = true
@@ -349,8 +358,11 @@ func (s *Store) Import(ctx context.Context, rows []ImportRow, partial bool, acto
 			if err != nil {
 				return err
 			}
-			if rowErr != nil && rowErr.Code == "overlay_edge_exists" && row.FromExport {
-				same, err := alreadyHeld(ctx, tx, tenantID, row.Edge)
+			// create checks the catalog first, so a held edge on a pair the
+			// catalog also joins is refused under the catalog's code.
+			if rowErr != nil && row.FromExport &&
+				(rowErr.Code == "overlay_edge_exists" || rowErr.Code == "catalog_edge_exists") {
+				same, err := alreadyHeld(ctx, tx, tenantID, row)
 				if err != nil {
 					return err
 				}
@@ -385,7 +397,8 @@ func (s *Store) Import(ctx context.Context, rows []ImportRow, partial bool, acto
 
 // alreadyHeld reports whether the organisation's active edge on the row's
 // requirement and anchor says exactly what the row says.
-func alreadyHeld(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in NewEdge) (bool, error) {
+func alreadyHeld(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, row ImportRow) (bool, error) {
+	in := row.Edge
 	rows, err := dbx.New(tx).ListOverlayEdges(ctx, dbx.ListOverlayEdgesParams{
 		TenantID: pgUUID(tenantID), FrameworkSlug: optional(in.Framework), RequirementCode: optional(in.RequirementCode),
 		AnchorCode: optional(in.AnchorCode), Status: optional(StatusActive),
@@ -398,7 +411,11 @@ func alreadyHeld(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in NewEdge)
 		e := edgeFromView(dbx.GetOverlayEdgeViewRow(r))
 		if (in.FrameworkVersion == "" || e.FrameworkVersion == in.FrameworkVersion) &&
 			e.SCFRelease == in.SCFRelease && e.RelationshipType == in.RelationshipType &&
-			e.Strength == in.Strength && text(e.Rationale) == text(in.Rationale) && text(e.SourceRef) == text(in.SourceRef) {
+			e.Strength == in.Strength &&
+			// A stored text that itself begins with a quote was exported as it
+			// is, so the cell as written may be the match.
+			(text(e.Rationale) == text(in.Rationale) || text(e.Rationale) == text(row.rawRationale)) &&
+			(text(e.SourceRef) == text(in.SourceRef) || text(e.SourceRef) == text(row.rawSourceRef)) {
 			return true, nil
 		}
 	}
@@ -457,6 +474,8 @@ func Classify(err error) (code, reason string, ok bool) {
 		return "already_retired", "the overlay edge is already retired", true
 	case errors.Is(err, ErrNotFound):
 		return "not_found", "overlay edge not found", true
+	case errors.Is(err, ErrBusy):
+		return "mappings_busy", "the mappings were being changed at the same time; try again", true
 	case errors.Is(err, ErrCarryVersions):
 		return "carry_versions_not_found", "no such pair of versions of your own framework", true
 	case errors.Is(err, ErrCarryNotCurrent):

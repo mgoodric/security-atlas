@@ -233,10 +233,96 @@ test("carries a mapping over to a corrected version", async ({
   );
   await expect(page.getByText("0 of 1 requirements mapped")).toBeVisible();
   await carry.getByRole("button", { name: "Carry over 1 mappings" }).click();
-  await expect(page.getByTestId("carry-over-done")).toContainText(
+  await expect(page.getByTestId("carry-over-status")).toContainText(
     "1 mappings carried over.",
   );
   await expect(page.getByText("1 of 1 requirements mapped")).toBeVisible();
+});
+
+// #3349 — the list changes under the person between looking and confirming.
+// The platform's answers are shaped: the refusal needs a second writer.
+test("a stale carry-over says so and keeps the person's ticks", async ({
+  authedPage: page,
+}) => {
+  await signInToTenant(page, {
+    tenantId: TENANT,
+    userId: ADMIN,
+    roles: ["admin"],
+  });
+  const mapping = (id: string) => ({
+    id,
+    requirement_code: id,
+    scf_release: "r",
+    anchor_code: "ZZ-3220",
+    relationship_type: "equal",
+    strength: 1,
+    rationale: "why",
+    source_ref: "e2e",
+  });
+  const plan = (codes: string[]) => ({
+    carry_over: {
+      from: "v1",
+      from_version: "1",
+      to: "v2",
+      to_version: "2",
+      unchanged: codes.map(mapping),
+      changed: [],
+      gone: [],
+      already_mapped: [],
+      sources: [{ id: "v1", version: "1", mappings: codes.length }],
+      digest: codes.join(),
+    },
+  });
+  let refused = false;
+  await page.route("**/api/mapping-overlays/carry-over**", async (route) => {
+    if (route.request().method() === "POST") {
+      refused = true;
+      await route.fulfill({
+        status: 409,
+        json: { error: "the mappings changed since you looked" },
+      });
+      return;
+    }
+    await route.fulfill({
+      json: plan(refused ? ["A.1", "A.2", "A.3"] : ["A.1", "A.2"]),
+    });
+  });
+  await page.route("**/api/frameworks/versions/*/requirements", (route) =>
+    route.fulfill({
+      json: {
+        framework: {
+          name: "Shaped",
+          slug: "org-shaped",
+          organisation_owned: true,
+        },
+        version: { id: "v2", version: "2", status: "current" },
+        requirements: [],
+        scf_release: null,
+      },
+    }),
+  );
+  await page.goto("/catalog/frameworks/00000000-0000-4000-8000-000000003349");
+
+  const rows = page.getByTestId("carry-over-mapping");
+  await rows.filter({ hasText: "A.2" }).getByRole("checkbox").click();
+  await page.getByRole("button", { name: "Carry over 1 mappings" }).click();
+
+  await expect(page.getByTestId("framework-version-page")).toContainText(
+    "the mappings changed since you looked",
+  );
+  await expect(rows).toHaveCount(3);
+  await expect(rows.filter({ hasText: "A.3" })).toContainText(
+    "New since you looked",
+  );
+  for (const [code, ticked] of [
+    ["A.1", true],
+    ["A.2", false],
+    ["A.3", false],
+  ] as const) {
+    await expect(
+      rows.filter({ hasText: code }).getByRole("checkbox"),
+    ).toBeChecked({ checked: ticked });
+  }
 });
 
 // The notice and the loading messages depend on states that are slow or

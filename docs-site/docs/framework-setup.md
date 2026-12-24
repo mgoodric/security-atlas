@@ -332,13 +332,16 @@ this list.
 A CSV export of your mappings (`GET /v1/mapping-overlays/export`, or
 `atlas-cli mappings export`) loads again as it is. The columns the export
 adds are accepted and not written. Retired rows, and rows that match a
-mapping you already have exactly, are skipped and counted.
+mapping you already have exactly, are skipped and counted. An import takes
+at most 5,000 rows and 4 MiB, retired rows included, while an export can be
+larger: export with `?status=active` to leave the retired rows out.
 
 ### Carry mappings to a corrected version
 
 After you add a corrected version, open it. An admin or GRC engineer sees
-the active mappings of the newest earlier version that has any, sorted by
-what happened to the requirement's code:
+the active mappings of the newest earlier version that has any, and can
+choose another version that has some. They are sorted by what happened to
+the requirement's code:
 
 | Group                   | What it means                               | Ticked |
 | ----------------------- | ------------------------------------------- | ------ |
@@ -346,6 +349,9 @@ what happened to the requirement's code:
 | Text changed            | Same code; the old and new text are shown.  | No     |
 | Not in this version     | The code is gone. Nothing can be carried.   | -      |
 | Already on this version | The same requirement and anchor are mapped. | -      |
+
+A mapping made on an older SCF release is marked and not ticked: its copy
+would not count until remapped.
 
 Nothing is added until you select **Carry over**. Each copy keeps its
 anchor, SCF release, relationship, strength, rationale and source, and gets

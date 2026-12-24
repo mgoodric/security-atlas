@@ -266,6 +266,7 @@ var refusalStatus = map[string]int{
 	"already_retired":           http.StatusConflict,
 	"not_found":                 http.StatusNotFound,
 	// #3349: carry-over to a new version of your own framework.
+	"mappings_busy":            http.StatusConflict,
 	"carry_versions_not_found": http.StatusNotFound,
 	"carry_target_not_current": http.StatusConflict,
 	"carry_over_changed":       http.StatusConflict,

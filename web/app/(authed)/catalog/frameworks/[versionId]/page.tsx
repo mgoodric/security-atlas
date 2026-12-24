@@ -95,7 +95,7 @@ export default function FrameworkVersionPage() {
             </Alert>
           ) : null}
           {own && q.data.version.status === "current" ? (
-            <CarryOver versionId={versionId} />
+            <CarryOver versionId={versionId} release={q.data.scf_release} />
           ) : null}
           <div className="flex flex-wrap items-center gap-4">
             <Input

@@ -11,11 +11,14 @@ import { pickBody, readJSONObject } from "@/lib/api/control-imports-bff";
 const FIELDS = ["from", "to", "digest", "mapping_ids"] as const;
 
 export async function GET(req: Request) {
-  const to = new URL(req.url).searchParams.get("to") ?? "";
+  const params = new URL(req.url).searchParams;
+  const to = params.get("to") ?? "";
   if (!to) {
     return NextResponse.json({ error: "to is required" }, { status: 400 });
   }
   const qs = new URLSearchParams({ to });
+  const from = params.get("from");
+  if (from) qs.set("from", from);
   return noStore(
     await forwardJSON(`/v1/mapping-overlays/carry-over?${qs.toString()}`),
   );

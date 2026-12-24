@@ -58,12 +58,12 @@ describe("mapping overlay BFF routes", () => {
     expect((await addEdge(jsonReq("{}"))).status).toBe(401);
   });
 
-  test("the carry-over plan forwards only the target version", async () => {
+  test("the carry-over plan forwards only the two versions", async () => {
     const spy = upstream(200, '{"carry_over":null}');
-    const res = await carryPlan(new Request("http://t/?to=v2&from=x&evil=1"));
+    const res = await carryPlan(new Request("http://t/?to=v2&from=v1&evil=1"));
     expect(res.status).toBe(200);
     expect(call(spy).url).toBe(
-      "http://atlas:8080/v1/mapping-overlays/carry-over?to=v2",
+      "http://atlas:8080/v1/mapping-overlays/carry-over?to=v2&from=v1",
     );
     expect((await carryPlan(new Request("http://t/"))).status).toBe(400);
   });

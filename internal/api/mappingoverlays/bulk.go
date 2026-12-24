@@ -103,7 +103,7 @@ func (h *Handler) Import(w http.ResponseWriter, r *http.Request) {
 		httpresp.WriteJSON(w, http.StatusBadRequest, map[string]any{"error": fileErr.Error(), "code": "invalid_import_file"})
 		return
 	}
-	httperr.WriteInternal(w, r, "import overlay edges", err)
+	writeErr(w, r, "import overlay edges", err)
 }
 
 func writeImportResult(w http.ResponseWriter, res mappingoverlay.ImportResult, partial bool, dir *people.Directory) {

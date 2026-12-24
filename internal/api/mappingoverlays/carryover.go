@@ -28,6 +28,12 @@ type carriedRequirementWire struct {
 	Mappings []edgeWire `json:"mappings"`
 }
 
+type carrySourceWire struct {
+	ID       string `json:"id"`
+	Version  string `json:"version"`
+	Mappings int    `json:"mappings"`
+}
+
 type carryPlanWire struct {
 	FromID      string                   `json:"from"`
 	FromVersion string                   `json:"from_version"`
@@ -37,6 +43,7 @@ type carryPlanWire struct {
 	Changed     []carriedRequirementWire `json:"changed"`
 	Gone        []carriedRequirementWire `json:"gone"`
 	Present     []edgeWire               `json:"already_mapped"`
+	Sources     []carrySourceWire        `json:"sources"`
 	Digest      string                   `json:"digest"`
 }
 
@@ -91,8 +98,13 @@ func (h *Handler) CarryOverPlan(w http.ResponseWriter, r *http.Request) {
 		httperr.WriteInternal(w, r, "name overlay authors", err)
 		return
 	}
+	sources := make([]carrySourceWire, len(plan.Sources))
+	for i, s := range plan.Sources {
+		sources[i] = carrySourceWire{ID: s.ID.String(), Version: s.Version, Mappings: s.Mappings}
+	}
 	httpresp.WriteJSON(w, http.StatusOK, map[string]any{"carry_over": carryPlanWire{
-		FromID: plan.FromID.String(), FromVersion: plan.FromVersion,
+		Sources: sources,
+		FromID:  plan.FromID.String(), FromVersion: plan.FromVersion,
 		ToID: plan.ToID.String(), ToVersion: plan.ToVersion,
 		Unchanged: edgesWire(plan.Unchanged, dir), Changed: carriedWire(plan.Changed, dir),
 		Gone: carriedWire(plan.Gone, dir), Present: edgesWire(plan.Present, dir), Digest: plan.Digest,

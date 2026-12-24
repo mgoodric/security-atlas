@@ -211,9 +211,10 @@ func TestCarryOver_OnlyWhatWasShownAndChosen(t *testing.T) {
 	}
 	for _, id := range ids(r.body["created"]) {
 		var from, actor string
+		// The same record a catalog version's carry writes (#1803 D4).
 		if err := e.migrate.QueryRow(context.Background(), `
-			SELECT after->>'carried_from', actor FROM fw_to_scf_overlay_edge_audit_log
-			 WHERE tenant_id = $1 AND overlay_edge_id = $2 AND action = 'create'`, a.id, id).Scan(&from, &actor); err != nil {
+			SELECT after->>'carried_from_edge_id', actor FROM fw_to_scf_overlay_edge_audit_log
+			 WHERE tenant_id = $1 AND overlay_edge_id = $2 AND action = 'carry_over'`, a.id, id).Scan(&from, &actor); err != nil {
 			t.Fatalf("audit row of %s: %v", id, err)
 		}
 		if !slices.Contains(chosen, from) || actor == "" {
@@ -234,10 +235,16 @@ func TestCarryOver_OnlyWhatWasShownAndChosen(t *testing.T) {
 	if rm.status != http.StatusOK || !strings.Contains(rm.raw, `"custom_mappings"`) {
 		t.Fatalf("removal: %d %s", rm.status, rm.raw)
 	}
-	// A further version takes the newest one that has mappings.
+	// A further version takes the newest one that has mappings, names the
+	// others that have some, and lets the caller take from one of those.
 	v3 := e.addSheet(t, a, "Carry Rules", "4", "A.1,Same\n")
-	if p = e.plan(t, v3, a.grc); p["from"] != v2 {
+	p = e.plan(t, v3, a.grc)
+	if p["from"] != v2 || !slices.Equal(ids(p["sources"]), []string{v2, v1}) {
 		t.Fatalf("source of v3: %v", p)
+	}
+	r = e.get(t, carryPath+"?to="+v3+"&from="+v1, a.grc)
+	if r.status != http.StatusOK || r.body["carry_over"].(map[string]any)["from"] != v1 {
+		t.Fatalf("chosen source: %d %s", r.status, r.raw)
 	}
 }
 
@@ -284,6 +291,31 @@ func TestMappingExport_LoadsAgainAsItIs(t *testing.T) {
 	}
 	if got := e.activeOn(t, a.id, versionID); !slices.Equal(got, want) {
 		t.Fatalf("after reload:\n got %v\nwant %v", got, want)
+	}
+	// A text that itself begins with a quote still matches what is held.
+	quoted := mapping(slug, "A.1", scfreleasetest.ReleaseB, "CRY-03")
+	quoted["rationale"] = "'=quoted by the author"
+	if r := e.json(t, overlayPath, a.grc, quoted); r.status != http.StatusCreated {
+		t.Fatalf("map quoted: %d %s", r.status, r.raw)
+	}
+	file = e.export(t, a.grc)
+	if r = e.load(t, a.grc, file); r.status != http.StatusOK {
+		t.Fatalf("reload with a quoted text: %d %s", r.status, r.raw)
+	}
+	// A held pair the catalog also joins is still already held.
+	if _, err := e.migrate.Exec(context.Background(), `
+		INSERT INTO fw_to_scf_edges (id, framework_requirement_id, scf_anchor_id, relationship_type, strength, source_attribution)
+		SELECT gen_random_uuid(), o.framework_requirement_id, o.scf_anchor_id, 'equal', 1.0, 'scf_official'
+		  FROM fw_to_scf_overlay_edges o WHERE o.tenant_id = $1 AND o.status = 'active' AND o.rationale = $2`,
+		a.id, "'=quoted by the author"); err != nil {
+		t.Fatalf("seed catalog edge: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = e.migrate.Exec(context.Background(), `DELETE FROM fw_to_scf_edges WHERE framework_requirement_id IN
+			(SELECT id FROM framework_requirements WHERE tenant_id = $1)`, a.id)
+	})
+	if r = e.load(t, a.grc, file); r.status != http.StatusOK {
+		t.Fatalf("reload beside a catalog edge: %d %s", r.status, r.raw)
 	}
 	// A row that differs from what is held is still refused.
 	changed := strings.ReplaceAll(file, "same intent", "another intent")
