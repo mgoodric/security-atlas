@@ -440,7 +440,8 @@ func TestEdgeRemapDecide_BulkApprovesUnchangedOnly(t *testing.T) {
 		edgeProposals(t, admin)["R-02"].id); err != nil {
 		t.Fatalf("reclass R-02: %v", err)
 	}
-	res, err := store.BulkApproveUnchanged(ctx, uuid.NewString())
+	shown := []string{edgeProposals(t, admin)["R-02"].id}
+	res, err := store.BulkApproveUnchanged(ctx, shown, uuid.NewString())
 	if err != nil {
 		t.Fatalf("bulk: %v", err)
 	}
@@ -461,9 +462,82 @@ func TestEdgeRemapDecide_BulkApprovesUnchangedOnly(t *testing.T) {
 		requirementID(t, admin, "R-02"), anchorID(t, admin, edgeReleaseB, "TRM-20")); !ok {
 		t.Fatalf("bulk approval created no edge on TRM-20 in B")
 	}
-	again, err := store.BulkApproveUnchanged(ctx, uuid.NewString())
+	again, err := store.BulkApproveUnchanged(ctx, shown, uuid.NewString())
 	if err != nil || again.ApprovedCount != 0 {
 		t.Fatalf("re-run: %+v, %v; want nothing to do", again, err)
+	}
+}
+
+// #3437: bulk approval takes the ids the reviewer was shown, and checks each
+// again when it runs.
+func TestEdgeRemapDecide_BulkApprovesOnlyTheShownProposals(t *testing.T) {
+	admin, app := setupEdgeRemap(t, nil)
+	ctx := context.Background()
+	store := crosswalkremap.NewStore(app)
+	who := uuid.NewString()
+	props := edgeProposals(t, admin)
+	reclass := func(code string) {
+		t.Helper()
+		if _, err := admin.Exec(ctx, `UPDATE scf_edge_remap_proposals SET class = 'unchanged' WHERE id = $1`, props[code].id); err != nil {
+			t.Fatalf("reclass %s: %v", code, err)
+		}
+	}
+	approve := func(ids ...string) (crosswalkremap.BulkResult, map[string]string) {
+		t.Helper()
+		res, err := store.BulkApproveUnchanged(ctx, ids, who)
+		if err != nil {
+			t.Fatalf("bulk: %v", err)
+		}
+		why := map[string]string{}
+		for _, s := range res.Skipped {
+			why[s.ProposalID] = s.Reason
+		}
+		return res, why
+	}
+	status := func(code, want string) {
+		t.Helper()
+		if got := edgeProposals(t, admin)[code].status; got != want {
+			t.Errorf("%s: status %s; want %s", code, got, want)
+		}
+	}
+	reclass("R-02")
+	shown := []string{props["R-02"].id}
+	// R-04 becomes approvable after the page was read.
+	reclass("R-04")
+
+	// The legacy edge is retired after R-02 was shown.
+	edge := legacyEdge(t, admin, "R-02")
+	if _, err := admin.Exec(ctx, `UPDATE fw_to_scf_edges SET retired_at = now() WHERE id = $1`, edge.ID); err != nil {
+		t.Fatalf("retire R-02: %v", err)
+	}
+	res, why := approve(shown...)
+	if res.ApprovedCount != 0 || len(res.Skipped) != 1 || !strings.HasPrefix(why[props["R-02"].id], "the legacy edge changed") {
+		t.Errorf("changed edge: %+v", res)
+	}
+	status("R-02", "open")
+	status("R-04", "open")
+
+	// Rejected after it was shown, a class that was never unchanged, and an
+	// unknown id.
+	if _, err := store.Decide(ctx, crosswalkremap.DecideInput{ProposalID: props["R-02"].id, Decision: crosswalkremap.StatusRejected, DecidedBy: who}); err != nil {
+		t.Fatalf("reject R-02: %v", err)
+	}
+	unknown := uuid.NewString()
+	res, why = approve(props["R-02"].id, props["R-05"].id, unknown)
+	if res.ApprovedCount != 0 || why[props["R-02"].id] != "proposal already decided (status rejected)" ||
+		why[props["R-05"].id] != "proposal is not unchanged (class no_successor)" || why[unknown] != "proposal not found" {
+		t.Errorf("skips: %+v", res)
+	}
+	status("R-02", "rejected")
+	status("R-04", "open")
+	status("R-05", "open")
+
+	for name, ids := range map[string][]string{
+		"none": nil, "not an id": {"x"}, "too many": make([]string, crosswalkremap.MaxBulkProposals+1),
+	} {
+		if _, err := store.BulkApproveUnchanged(ctx, ids, who); !errors.Is(err, crosswalkremap.ErrBulkIDs) {
+			t.Errorf("%s: err = %v; want ErrBulkIDs", name, err)
+		}
 	}
 }
 
@@ -586,7 +660,7 @@ func TestEdgeRemapAPI_TenantAdminForbiddenSuperAdminSucceeds(t *testing.T) {
 	props := edgeProposals(t, admin)
 	base := "/v1/admin/crosswalk-edge-remap-proposals"
 	writes := []struct{ path, body string }{
-		{base + "/approve-unchanged", ""},
+		{base + "/approve-unchanged", `{"proposal_ids":["` + props["R-02"].id + `"]}`},
 		{base + "/" + props["R-02"].id + "/approve", `{}`},
 		{base + "/" + props["R-03"].id + "/approve", `{"scf_id":"TRM-30"}`},
 		{base + "/" + props["R-04"].id + "/reject", `{"reason":"no"}`},

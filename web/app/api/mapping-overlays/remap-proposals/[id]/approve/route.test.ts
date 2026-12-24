@@ -72,13 +72,17 @@ describe("remap approval BFF routes", () => {
     expect(spy).not.toHaveBeenCalled();
   });
 
-  test("bulk edge approval is one POST, and a 403 passes through", async () => {
+  test("bulk edge approval is one POST of the shown ids, and a 403 passes through", async () => {
     const spy = upstream(403);
-    const res = await approveEdges();
+    const res = await approveEdges(
+      request({ proposal_ids: [ID], decided_by: "x" }),
+    );
     expect(res.status).toBe(403);
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(sent(spy).url).toBe(
-      "http://atlas:8080/v1/admin/crosswalk-edge-remap-proposals/approve-unchanged",
-    );
+    expect(sent(spy)).toEqual({
+      url: "http://atlas:8080/v1/admin/crosswalk-edge-remap-proposals/approve-unchanged",
+      auth: "Bearer reviewer-bearer",
+      body: JSON.stringify({ proposal_ids: [ID] }),
+    });
   });
 });

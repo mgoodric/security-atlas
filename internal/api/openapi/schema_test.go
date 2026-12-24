@@ -568,12 +568,13 @@ func TestRemapOperationsDocumentReflectedSchemas(t *testing.T) {
 	}
 	spec := buf.String()
 	for path, schema := range map[string]string{
-		"/v1/controls/remap-proposals:\n    get:":                    "RemapProposalsResponse",
-		"/v1/controls/remap-proposals/{id}/approve:\n    post:":      "RemapDecision",
-		"/v1/admin/crosswalk-edge-remap-proposals:\n    get:":        "EdgeRemapProposalsResponse",
-		"/v1/controls/remap-proposals/approve-unchanged:\n    post:": "RemapBulkResult",
-		"/v1/controls/remap-proposals/{id}/keep-legacy:\n    post:":  "RemapDecision",
-		"/v1/controls/remap-proposals/{id}/reject:\n    post:":       "RemapDecision",
+		"/v1/controls/remap-proposals:\n    get:":                                "RemapProposalsResponse",
+		"/v1/controls/remap-proposals/{id}/approve:\n    post:":                  "RemapDecision",
+		"/v1/admin/crosswalk-edge-remap-proposals:\n    get:":                    "EdgeRemapProposalsResponse",
+		"/v1/controls/remap-proposals/approve-unchanged:\n    post:":             "RemapBulkResult",
+		"/v1/admin/crosswalk-edge-remap-proposals/approve-unchanged:\n    post:": "EdgeRemapBulkResult",
+		"/v1/controls/remap-proposals/{id}/keep-legacy:\n    post:":              "RemapDecision",
+		"/v1/controls/remap-proposals/{id}/reject:\n    post:":                   "RemapDecision",
 	} {
 		i := strings.Index(spec, "  "+path)
 		if i < 0 {

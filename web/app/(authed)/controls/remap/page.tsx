@@ -5,8 +5,9 @@
 // After a new SCF release becomes current, every control left on an older
 // release's anchor carries a remap proposal (#1775). This page lists the
 // ones a reviewer can still decide (open, or rejected and revisitable) in
-// one tab per class, with a count on each. Unchanged proposals can be
-// approved in one call to the platform's bulk endpoint. Every decision goes
+// one tab per class, with a count on each. The open unchanged proposals shown
+// can be approved in one call to the platform's bulk endpoint, which takes
+// their ids and approves no others (#3437). Every decision goes
 // through #1776's endpoints, which admit admin and grc_engineer people only.
 //
 // Crosswalk-edge proposals (#1777) are global catalog data, and the
@@ -26,6 +27,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { APIError } from "@/lib/api/base";
 import {
+  BULK_APPROVE_LIMIT,
   REMAP_CLASSES,
   bulkApproveUnchanged,
   fetchEdgeRemapProposals,
@@ -79,7 +81,10 @@ export default function RemapReviewPage() {
   );
 
   const bulk = useMutation({
-    mutationFn: bulkApproveUnchanged,
+    // `names` holds what each sent id was called on screen: a skipped
+    // proposal is often gone from the list by the time the answer is shown.
+    mutationFn: (sent: { ids: string[]; names: Map<string, string> }) =>
+      bulkApproveUnchanged(sent.ids),
     onSuccess: (r) => {
       setApproved((prev) => [...prev, ...r.approved]);
       return qc.invalidateQueries({ queryKey: ["remap-proposals"] });
@@ -90,6 +95,9 @@ export default function RemapReviewPage() {
     ? pendingByClass(proposalsQ.data.proposals)
     : null;
   const active = groups?.[tab] ?? [];
+  // Bulk approval takes open proposals only; one rejected earlier stays.
+  const open = active.filter((p) => p.status === "open");
+  const sending = open.slice(0, BULK_APPROVE_LIMIT);
 
   return (
     <PageShell
@@ -173,20 +181,36 @@ export default function RemapReviewPage() {
           ))}
 
           <div role="tabpanel" className="space-y-4">
-            {canDecide && tab === "unchanged" && active.length > 0 ? (
+            {canDecide && tab === "unchanged" && sending.length > 0 ? (
               <div className="flex items-center gap-3">
                 <Button
                   data-testid="remap-bulk-approve"
                   disabled={bulk.isPending}
-                  onClick={() => bulk.mutate()}
+                  onClick={() =>
+                    bulk.mutate({
+                      ids: sending.map((p) => p.id),
+                      names: new Map(
+                        sending.map((p) => [
+                          p.id,
+                          ownLabel(p.control_id) ?? p.bundle_id,
+                        ]),
+                      ),
+                    })
+                  }
                 >
-                  Approve all unchanged ({active.length})
+                  {sending.length < open.length
+                    ? `Approve first ${sending.length} of ${open.length} unchanged`
+                    : `Approve all unchanged (${sending.length})`}
                 </Button>
                 <span className="text-xs text-muted-foreground">
                   Same code, same title in the new release.
                 </span>
               </div>
             ) : null}
+            {/* Present before its text, so screen readers announce it. */}
+            <p role="status" data-testid="remap-bulk-result">
+              {bulk.data ? `${bulk.data.approved_count} approved.` : null}
+            </p>
             {bulk.isError ? (
               <Alert variant="destructive" data-testid="remap-bulk-error">
                 <AlertDescription>
@@ -197,14 +221,15 @@ export default function RemapReviewPage() {
             {bulk.data && bulk.data.skipped.length > 0 ? (
               <Alert data-testid="remap-bulk-skipped">
                 <AlertDescription>
-                  {bulk.data.skipped.length} left open:{" "}
+                  {bulk.data.skipped.length} skipped:{" "}
                   {bulk.data.skipped
-                    .map((s) => {
-                      const id = proposalsQ.data?.proposals.find(
-                        (p) => p.id === s.proposal_id,
-                      )?.control_id;
-                      return `${ownLabel(id) ?? s.bundle_id} (${s.reason})`;
-                    })
+                    .map(
+                      (s) =>
+                        `${
+                          bulk.variables?.names.get(s.proposal_id) ??
+                          s.proposal_id
+                        } (${s.reason})`,
+                    )
                     .join("; ")}
                 </AlertDescription>
               </Alert>

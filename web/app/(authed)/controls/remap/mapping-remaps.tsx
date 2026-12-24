@@ -27,6 +27,7 @@ import {
 import { APIError } from "@/lib/api/base";
 import { getMe } from "@/lib/api/me";
 import {
+  BULK_APPROVE_LIMIT,
   approveEdgeRemap,
   approveOverlayRemap,
   bulkApproveUnchangedEdges,
@@ -75,16 +76,17 @@ export function MappingRemaps() {
   // The platform admits admin and grc_engineer to these approvals.
   const meQ = useQuery({ queryKey: ["me"], queryFn: getMe });
   const canApprove = Boolean(meQ.data?.is_approver);
-  // The number the reviewer confirms; null while no dialog is open.
-  const [confirming, setConfirming] = useState<number | null>(null);
-  const bulk = useMutation<
-    Awaited<ReturnType<typeof bulkApproveUnchangedEdges>>,
-    Error,
-    number
-  >({
-    // The platform takes no ids (#3437), so it approves what is open and
-    // unchanged when the call arrives; `shown` is only to report against.
-    mutationFn: () => bulkApproveUnchangedEdges(),
+  // What the reviewer confirms, taken when the dialog opens so a refetch
+  // cannot change it; null while no dialog is open. The names are for the
+  // answer: a skipped edge is often gone from the list by then.
+  const [confirming, setConfirming] = useState<{
+    ids: string[];
+    names: Map<string, string>;
+    of: number;
+  } | null>(null);
+  const bulk = useMutation({
+    mutationFn: (sent: { ids: string[]; names: Map<string, string> }) =>
+      bulkApproveUnchangedEdges(sent.ids),
     onSettled: () => qc.invalidateQueries({ queryKey: ["remap-proposals"] }),
   });
 
@@ -94,7 +96,8 @@ export function MappingRemaps() {
     .map((e) => ({ ...e, framework: e.framework_slug }));
   const unchanged = edges.filter(
     (e) => e.class === "unchanged" && e.status === "open",
-  ).length;
+  );
+  const sending = unchanged.slice(0, BULK_APPROVE_LIMIT);
   const overlaysFailed =
     overlaysQ.isError &&
     !(overlaysQ.error instanceof APIError && overlaysQ.error.status === 403);
@@ -128,13 +131,26 @@ export function MappingRemaps() {
           <h2 className="text-base font-semibold">
             Crosswalk edges ({edges.length})
           </h2>
-          {unchanged > 0 ? (
+          {sending.length > 0 ? (
             <Button
               data-testid="edge-remap-bulk-approve"
               disabled={bulk.isPending}
-              onClick={() => setConfirming(unchanged)}
+              onClick={() =>
+                setConfirming({
+                  ids: sending.map((e) => e.id),
+                  names: new Map(
+                    sending.map((e) => [
+                      e.id,
+                      `${e.framework} ${e.requirement_code}`,
+                    ]),
+                  ),
+                  of: unchanged.length,
+                })
+              }
             >
-              Approve all unchanged edges ({unchanged})
+              {sending.length < unchanged.length
+                ? `Approve first ${sending.length} of ${unchanged.length} unchanged edges`
+                : `Approve all unchanged edges (${sending.length})`}
             </Button>
           ) : null}
           {bulk.error ? (
@@ -144,25 +160,20 @@ export function MappingRemaps() {
           ) : null}
           {/* Present before its text, so screen readers announce it. */}
           <p role="status" data-testid="edge-remap-bulk-result">
-            {bulk.data
-              ? `${bulk.data.approved_count} approved.${
-                  bulk.data.approved_count !== bulk.variables
-                    ? ` That differs from the ${bulk.variables} shown when you confirmed.`
-                    : ""
-                }`
-              : null}
+            {bulk.data ? `${bulk.data.approved_count} approved.` : null}
           </p>
           {bulk.data && bulk.data.skipped.length > 0 ? (
             <Alert data-testid="edge-remap-bulk-skipped">
               <AlertDescription>
-                {bulk.data.skipped.length} left open:{" "}
+                {bulk.data.skipped.length} skipped:{" "}
                 {bulk.data.skipped
-                  .map((s) => {
-                    const e = edges.find((x) => x.id === s.proposal_id);
-                    return e
-                      ? `${e.framework} ${e.requirement_code} (${s.reason})`
-                      : s.reason;
-                  })
+                  .map(
+                    (s) =>
+                      `${
+                        bulk.variables?.names.get(s.proposal_id) ??
+                        s.proposal_id
+                      } (${s.reason})`,
+                  )
                   .join("; ")}
               </AlertDescription>
             </Alert>
@@ -175,13 +186,17 @@ export function MappingRemaps() {
               <DialogContent>
                 <DialogHeader>
                   <DialogTitle>
-                    Approve {confirming} unchanged crosswalk{" "}
-                    {confirming === 1 ? "edge" : "edges"}?
+                    Approve {confirming?.ids.length} unchanged crosswalk{" "}
+                    {confirming?.ids.length === 1 ? "edge" : "edges"}?
                   </DialogTitle>
                   <DialogDescription>
-                    This is final and applies to every organisation. Every
-                    unchanged edge open at that moment is approved, which can
-                    differ from this number.
+                    This is final and applies to every organisation. Only these
+                    edges are approved; one that has changed since is skipped.
+                    {confirming && confirming.ids.length < confirming.of
+                      ? ` One approval takes ${BULK_APPROVE_LIMIT}, so ${
+                          confirming.of - confirming.ids.length
+                        } stay open for another.`
+                      : null}
                   </DialogDescription>
                 </DialogHeader>
                 <DialogFooter>
@@ -191,7 +206,7 @@ export function MappingRemaps() {
                   <Button
                     data-testid="edge-remap-bulk-confirm"
                     onClick={() => {
-                      bulk.mutate(confirming ?? 0);
+                      if (confirming) bulk.mutate(confirming);
                       setConfirming(null);
                     }}
                   >

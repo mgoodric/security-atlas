@@ -30,6 +30,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,6 +54,10 @@ var Statuses = []string{StatusOpen, StatusApproved, StatusRejected, StatusKeptLe
 // maxReason bounds a decision's reason, matching the column CHECK.
 const maxReason = 2000
 
+// MaxBulkProposals bounds the proposal ids one bulk approval takes. A call
+// with more is refused whole; the caller sends the rest in another.
+const MaxBulkProposals = 500
+
 var (
 	// ErrNotFound: no proposal with that id.
 	ErrNotFound = errors.New("edge remap: proposal not found")
@@ -68,6 +73,9 @@ var (
 	ErrEdgeExists = errors.New("edge remap: the requirement already maps to the chosen anchor")
 	// ErrBulkRunning: another bulk approval holds the proposals' locks.
 	ErrBulkRunning = errors.New("edge remap: a bulk approval is already running")
+	// ErrBulkIDs: the list of proposal ids is missing, too long or holds
+	// something that is not an id.
+	ErrBulkIDs = fmt.Errorf("edge remap: send proposal_ids, the 1 to %d ids of the unchanged proposals to approve", MaxBulkProposals)
 	// ErrDeciderRequired: no deciding person was named.
 	ErrDeciderRequired = errors.New("edge remap: a deciding person is required")
 	// ErrReasonTooLong: the reason exceeds maxReason characters.
@@ -151,13 +159,13 @@ type DecideInput struct {
 	DecidedBy  string
 }
 
-// BulkSkip is an unchanged proposal bulk approval left open, with why.
+// BulkSkip is a named proposal bulk approval did not approve, with why.
 type BulkSkip struct {
 	ProposalID string `json:"proposal_id"`
 	Reason     string `json:"reason"`
 }
 
-// BulkResult reports a bulk approval of unchanged proposals.
+// BulkResult reports a bulk approval of named proposals.
 type BulkResult struct {
 	ApprovedCount int        `json:"approved_count"`
 	Approved      []Decision `json:"approved"`
@@ -237,12 +245,17 @@ func (s *Store) Decide(ctx context.Context, in DecideInput) (Decision, error) {
 	return decide(ctx, s.pool, pid, in.Decision, in.SCFID, in.Reason, in.DecidedBy, false)
 }
 
-// BulkApproveUnchanged approves every open unchanged proposal with its
-// single successor. Rejected and kept-legacy proposals are never touched. A
-// concurrent bulk run gets ErrBulkRunning instead of queueing; a re-run
-// after success finds nothing to do.
-func (s *Store) BulkApproveUnchanged(ctx context.Context, decidedBy string) (BulkResult, error) {
+// BulkApproveUnchanged approves the named proposals that are still open and
+// unchanged, each with its single successor, and approves no others. Every
+// other named id is reported as skipped: not in the queue, already decided,
+// no longer unchanged, or its edge changed. A concurrent bulk run gets
+// ErrBulkRunning instead of queueing.
+func (s *Store) BulkApproveUnchanged(ctx context.Context, proposalIDs []string, decidedBy string) (BulkResult, error) {
 	if err := checkInput(decidedBy, ""); err != nil {
+		return BulkResult{}, err
+	}
+	wanted, err := parseBulkIDs(proposalIDs)
+	if err != nil {
 		return BulkResult{}, err
 	}
 	out := BulkResult{Approved: []Decision{}, Skipped: []BulkSkip{}}
@@ -252,13 +265,32 @@ func (s *Store) BulkApproveUnchanged(ctx context.Context, decidedBy string) (Bul
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// The function locks every open unchanged proposal. Only the named ones
+	// among them are decided: scf_edge_remap_decide also takes a rejected
+	// proposal and any class with a single successor.
 	rows, err := tx.Query(ctx, `SELECT * FROM scf_edge_remap_lock_open_unchanged()`)
 	if err != nil {
 		return BulkResult{}, lockErr(err)
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	locked, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 	if err != nil {
 		return BulkResult{}, lockErr(err)
+	}
+	ids := make([]uuid.UUID, 0, len(wanted))
+	for _, id := range locked {
+		if slices.Contains(wanted, id) {
+			ids = append(ids, id)
+		}
+	}
+	for _, id := range wanted {
+		if slices.Contains(ids, id) {
+			continue
+		}
+		why, err := skipReason(ctx, tx, id)
+		if err != nil {
+			return BulkResult{}, err
+		}
+		out.Skipped = append(out.Skipped, BulkSkip{ProposalID: id.String(), Reason: why})
 	}
 	for _, id := range ids {
 		// A savepoint per proposal: one that cannot be applied is skipped
@@ -292,6 +324,46 @@ func (s *Store) BulkApproveUnchanged(ctx context.Context, decidedBy string) (Bul
 	}
 	out.ApprovedCount = len(out.Approved)
 	return out, nil
+}
+
+// parseBulkIDs checks a bulk approval's id list and drops repeats.
+func parseBulkIDs(raw []string) ([]uuid.UUID, error) {
+	if len(raw) == 0 || len(raw) > MaxBulkProposals {
+		return nil, fmt.Errorf("%w (got %d)", ErrBulkIDs, len(raw))
+	}
+	ids := make([]uuid.UUID, 0, len(raw))
+	seen := map[uuid.UUID]bool{}
+	for _, r := range raw {
+		id, err := uuid.Parse(strings.TrimSpace(r))
+		if err != nil {
+			return nil, fmt.Errorf("%w (%q is not an id)", ErrBulkIDs, r)
+		}
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+// skipReason says why a named proposal is not among the open unchanged ones.
+// RLS hides a private requirement's proposal, so it reads as not found.
+func skipReason(ctx context.Context, q querier, id uuid.UUID) (string, error) {
+	var status, class string
+	err := q.QueryRow(ctx,
+		`SELECT status, class FROM scf_edge_remap_proposals WHERE id = $1`, id).Scan(&status, &class)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return "proposal not found", nil
+	case err != nil:
+		return "", fmt.Errorf("edge remap: read proposal: %w", err)
+	case status != StatusOpen:
+		return fmt.Sprintf("proposal already decided (status %s)", status), nil
+	case class != "unchanged":
+		return fmt.Sprintf("proposal is not unchanged (class %s)", class), nil
+	}
+	// Queued after the lock was taken.
+	return "proposal was not open and unchanged when the approval ran", nil
 }
 
 type querier interface {

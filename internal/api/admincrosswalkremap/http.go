@@ -5,7 +5,7 @@
 //	POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve      {"scf_id"?, "reason"?}
 //	POST /v1/admin/crosswalk-edge-remap-proposals/{id}/reject       {"reason"?}
 //	POST /v1/admin/crosswalk-edge-remap-proposals/{id}/keep-legacy  {"reason"?}
-//	POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged (no body)
+//	POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged {"proposal_ids": [...]}
 //
 // Every route requires a SUPER_ADMIN caller (the verified JWT's
 // `atlas:super_admin` claim), the read included. fw_to_scf_edges rows are
@@ -43,12 +43,16 @@ import (
 
 const maxBody = 16 * 1024
 
+// maxBulkBody holds crosswalkremap.MaxBulkProposals ids with room to spare,
+// so a list over the limit is refused by count, not cut short.
+const maxBulkBody = 64 * 1024
+
 // Store is the seam the handler reads and writes through; the
 // crosswalkremap.Store satisfies it.
 type Store interface {
 	List(ctx context.Context, class, status string) ([]crosswalkremap.Proposal, error)
 	Decide(ctx context.Context, in crosswalkremap.DecideInput) (crosswalkremap.Decision, error)
-	BulkApproveUnchanged(ctx context.Context, decidedBy string) (crosswalkremap.BulkResult, error)
+	BulkApproveUnchanged(ctx context.Context, proposalIDs []string, decidedBy string) (crosswalkremap.BulkResult, error)
 }
 
 // Handler owns the edge remap routes.
@@ -100,6 +104,10 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 type approveBody struct {
 	SCFID  string `json:"scf_id"`
 	Reason string `json:"reason"`
+}
+
+type bulkBody struct {
+	ProposalIDs []string `json:"proposal_ids"`
 }
 
 type closeBody struct {
@@ -161,7 +169,11 @@ func (h *Handler) ApproveUnchanged(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	res, err := h.store.BulkApproveUnchanged(r.Context(), decider)
+	var body bulkBody
+	if !decodeBodyLimit(w, r, &body, maxBulkBody) {
+		return
+	}
+	res, err := h.store.BulkApproveUnchanged(r.Context(), body.ProposalIDs, decider)
 	if err != nil {
 		writeRemapError(w, r, err)
 		return
@@ -186,7 +198,11 @@ func requireSuperAdmin(w http.ResponseWriter, r *http.Request) (string, bool) {
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
-	dec := json.NewDecoder(io.LimitReader(r.Body, maxBody))
+	return decodeBodyLimit(w, r, dst, maxBody)
+}
+
+func decodeBodyLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
+	dec := json.NewDecoder(io.LimitReader(r.Body, limit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil && !errors.Is(err, io.EOF) {
 		httpresp.WriteError(w, http.StatusBadRequest, "body must be a JSON object: "+err.Error())
@@ -211,7 +227,8 @@ func writeRemapError(w http.ResponseWriter, r *http.Request, err error) {
 		httpresp.WriteError(w, http.StatusConflict, msg)
 	case errors.Is(err, crosswalkremap.ErrAnchorRequired),
 		errors.Is(err, crosswalkremap.ErrAnchorNotInRelease),
-		errors.Is(err, crosswalkremap.ErrReasonTooLong):
+		errors.Is(err, crosswalkremap.ErrReasonTooLong),
+		errors.Is(err, crosswalkremap.ErrBulkIDs):
 		httpresp.WriteError(w, http.StatusBadRequest, msg)
 	case errors.Is(err, crosswalkremap.ErrDeciderRequired):
 		httpresp.WriteError(w, http.StatusForbidden, msg)

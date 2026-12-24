@@ -31,6 +31,7 @@ var ResponseSchemas = []ResponseSchema{
 	{Method: "POST", Path: "/v1/controls/remap-proposals/{id}/reject", Type: reflect.TypeOf(control.RemapDecision{})},
 	{Method: "POST", Path: "/v1/controls/remap-proposals/{id}/keep-legacy", Type: reflect.TypeOf(control.RemapDecision{})},
 	{Method: "GET", Path: "/v1/admin/crosswalk-edge-remap-proposals", Type: reflect.TypeOf(admincrosswalkremap.ListResponse{})},
+	{Method: "POST", Path: "/v1/admin/crosswalk-edge-remap-proposals/approve-unchanged", Type: reflect.TypeOf(crosswalkremap.BulkResult{})},
 	{Method: "GET", Path: "/v1/controls/unmapped", Type: reflect.TypeOf(controlimports.UnmappedResponse{})},
 	{Method: "GET", Path: "/v1/controls/{id}/anchor-suggestions", Type: reflect.TypeOf(controlimport.ControlSuggestions{})},
 	{Method: "POST", Path: "/v1/controls/{id}/anchor", Type: reflect.TypeOf(control.SettleResult{})},
@@ -46,6 +47,9 @@ var ResponseSchemas = []ResponseSchema{
 var schemaNames = map[reflect.Type]string{
 	reflect.TypeOf(admincrosswalkremap.ListResponse{}): "EdgeRemapProposalsResponse",
 	reflect.TypeOf(crosswalkremap.Proposal{}):          "EdgeRemapProposal",
+	reflect.TypeOf(crosswalkremap.BulkResult{}):        "EdgeRemapBulkResult",
+	reflect.TypeOf(crosswalkremap.BulkSkip{}):          "EdgeRemapBulkSkip",
+	reflect.TypeOf(crosswalkremap.Decision{}):          "EdgeRemapDecision",
 }
 
 func remapClassValues() []string {

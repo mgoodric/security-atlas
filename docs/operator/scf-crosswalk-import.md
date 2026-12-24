@@ -355,8 +355,13 @@ login or a token exchanged from an API key is refused with 403
   choice before approving.
 - **Reject:** `POST …/{id}/reject`. The proposal can be revisited later.
 - **Keep legacy:** `POST …/{id}/keep-legacy`. This is final.
-- **Bulk-approve:** `POST …/approve-unchanged` approves every open `unchanged`
-  proposal.
+- **Bulk-approve:** `POST …/approve-unchanged` with
+  `{"proposal_ids": [...]}` approves the named proposals that are still open and
+  `unchanged`, and no others (#3437). The rest come back in `skipped`, each with
+  why: not found, already decided, not `unchanged`, or the legacy edge changed.
+  A call with no ids, or with more than 500, is refused with 400 and approves
+  nothing. The remap page sends the ids it showed you, the first 500 when there
+  are more.
 
 Approval leaves the legacy edge untouched. Default coverage reads the current
 release, so it counts the new edge. `?scf_release=<old>` still reads the old

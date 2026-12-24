@@ -5,8 +5,8 @@
 // the next read returns:
 //
 //   * the tabs count the proposals a reviewer can still decide, per class;
-//     bulk-approve sends ONE call to the bulk endpoint and empties the
-//     unchanged tab;
+//     bulk-approve sends ONE call to the bulk endpoint, naming the open
+//     unchanged proposals shown (#3437), and empties the unchanged tab;
 //   * resolving a split (pick a successor) and a reused_id (both meanings
 //     shown, never approved by default, anchor picked by search) sends the
 //     chosen anchor and takes the proposal off the page;
@@ -24,6 +24,7 @@ import type { Page, Request } from "@playwright/test";
 // (#2394); every mocked body below `satisfies` one, so a contract change
 // fails typecheck here instead of leaving this spec green on a stale shape.
 import type {
+  EdgeRemapBulkResult,
   EdgeRemapProposal,
   EdgeRemapProposalsResponse,
   OverlayRemapProposal,
@@ -178,6 +179,7 @@ const decided = (p: RemapProposal, decision: string): RemapDecision => ({
 type Fixture = {
   proposals: RemapProposal[];
   bulkCalls: number;
+  bulkBodies: unknown[];
   approvals: { id: string; body: Record<string, unknown> }[];
 };
 
@@ -188,6 +190,7 @@ async function mockRemap(
   const fx: Fixture = {
     proposals: seedProposals(),
     bulkCalls: 0,
+    bulkBodies: [],
     approvals: [],
   };
 
@@ -231,8 +234,12 @@ async function mockRemap(
 
     if (path.endsWith("/remap-proposals/approve-unchanged")) {
       fx.bulkCalls++;
+      fx.bulkBodies.push(req.postDataJSON());
+      const ids = (req.postDataJSON() as { proposal_ids: string[] })
+        .proposal_ids;
       const approved = fx.proposals.filter(
-        (p) => p.class === "unchanged" && p.status === "open",
+        (p) =>
+          ids.includes(p.id) && p.class === "unchanged" && p.status === "open",
       );
       for (const p of approved) p.status = "approved";
       return route.fulfill({
@@ -335,6 +342,18 @@ test.describe("SCF remap review", () => {
     await expect(page.getByTestId("remap-tab-empty")).toBeVisible();
     await expect(page.getByTestId("remap-proposal")).toHaveCount(0);
     expect(fx.bulkCalls).toBe(1);
+    // The two open unchanged proposals shown, and nothing else.
+    expect(fx.bulkBodies).toEqual([
+      {
+        proposal_ids: [
+          "00000000-0000-4000-8000-000000001701",
+          "00000000-0000-4000-8000-000000001702",
+        ],
+      },
+    ]);
+    await expect(page.getByTestId("remap-bulk-result")).toHaveText(
+      "2 approved.",
+    );
     expect(fx.approvals).toHaveLength(0);
     // Each approved control says what stayed behind.
     await expect(page.getByTestId("remap-left-behind")).toHaveCount(2);
@@ -577,24 +596,29 @@ test.describe("mapping remap approvals", () => {
       }),
     );
 
-  test("approve all unchanged edges asks first and reports the count", async ({
+  test("approve all unchanged edges sends the edges shown when it asked", async ({
     authedPage: page,
   }) => {
     await mockRemap(page, { superAdmin: false });
     let calls = 0;
-    await edgeList(page, () => (calls === 0 ? [unchangedEdge] : []));
+    const bodies: unknown[] = [];
+    let list: EdgeRemapProposal[] = [unchangedEdge];
+    await edgeList(page, () => (calls === 0 ? list : []));
     await page.route(
       "**/api/admin/crosswalk-edge-remap-proposals/approve-unchanged",
       (route) => {
         calls++;
+        bodies.push(route.request().postDataJSON());
         return route.fulfill({
           json: {
-            approved_count: 3,
+            approved_count: 0,
+            approved: [],
             skipped: [{ proposal_id: "edge-1", reason: "the edge changed" }],
-          },
+          } satisfies EdgeRemapBulkResult,
         });
       },
     );
+    await page.clock.install();
     await page.goto("/controls/remap");
     await page.getByTestId("edge-remap-bulk-approve").click();
     const dialog = page.getByRole("dialog");
@@ -604,14 +628,34 @@ test.describe("mapping remap approvals", () => {
     expect(calls).toBe(0);
 
     await page.getByTestId("edge-remap-bulk-approve").click();
-    await page.getByTestId("edge-remap-bulk-confirm").click();
-    await expect(page.getByTestId("edge-remap-bulk-result")).toContainText(
-      "3 approved. That differs from the 1 shown",
+    // Another edge appears while the dialog is open.
+    list = [
+      unchangedEdge,
+      { ...unchangedEdge, id: "edge-2", requirement_code: "CC6.2" },
+    ];
+    const refetched = page.waitForResponse((r) =>
+      r.url().endsWith("/api/admin/crosswalk-edge-remap-proposals"),
     );
+    // Past the query's stale time, so coming back to the tab reads again.
+    await page.clock.fastForward("02:00");
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await refetched;
+    await expect(
+      page.getByTestId("edge-remaps").getByTestId("mapping-remap"),
+    ).toHaveCount(2);
+    await expect(dialog).toContainText("Approve 1 unchanged crosswalk edge?");
+    await page.getByTestId("edge-remap-bulk-confirm").click();
+    await expect(page.getByTestId("edge-remap-bulk-result")).toHaveText(
+      "0 approved.",
+    );
+    // Named from what was on screen, though it has left the list.
     await expect(page.getByTestId("edge-remap-bulk-skipped")).toContainText(
-      "1 left open: the edge changed",
+      "1 skipped: soc2 CC6.1 (the edge changed)",
     );
     expect(calls).toBe(1);
+    expect(bodies).toEqual([{ proposal_ids: ["edge-1"] }]);
   });
 
   test("a refused bulk approval and a failed own-mapping read say so", async ({

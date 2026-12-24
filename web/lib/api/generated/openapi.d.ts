@@ -631,7 +631,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged — approve every open unchanged edge remap (super_admin; #1777) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
+        /** POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged — approve the named edge remaps that are still open and unchanged, skipping and reporting the rest (super_admin; #1777, #3437) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-admin-crosswalk-edge-remap-proposals-approve-unchanged"];
         delete?: never;
         options?: never;
@@ -2466,7 +2466,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/controls/remap-proposals/approve-unchanged — approve every open unchanged SCF remap proposal with its single successor, re-anchoring each control as a new revision; a person must approve (#1776) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
+        /** POST /v1/controls/remap-proposals/approve-unchanged — approve the named SCF remap proposals that are still open and unchanged, each with its single successor, re-anchoring the control as a new revision, skipping and reporting the rest; a person must approve (#1776, #3437) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-controls-remap-proposals-approve-unchanged"];
         delete?: never;
         options?: never;
@@ -6652,6 +6652,32 @@ export interface components {
             count: number;
             links_left_behind: components["schemas"]["LinksLeftBehind"];
         };
+        EdgeRemapBulkResult: {
+            approved_count: number;
+            approved: components["schemas"]["EdgeRemapDecision"][];
+            skipped: components["schemas"]["EdgeRemapBulkSkip"][];
+        };
+        EdgeRemapBulkSkip: {
+            proposal_id: string;
+            reason: string;
+        };
+        EdgeRemapDecision: {
+            id: string;
+            proposal_id: string;
+            decision: string;
+            bulk: boolean;
+            legacy_edge_id: string;
+            legacy_anchor_id: string;
+            legacy_scf_id: string;
+            legacy_release: string;
+            new_edge_id?: string;
+            new_anchor_id?: string;
+            new_scf_id?: string;
+            new_release?: string;
+            reason?: string;
+            decided_by: string;
+            decided_at: string;
+        };
         EdgeRemapProposal: {
             id: string;
             edge_id: string;
@@ -7721,15 +7747,31 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The proposals the person was shown. No others are approved; one that is not found, already decided, not unchanged, or whose control or edge changed is reported in skipped. More than 500 is refused whole, so send the rest in another request. */
+                    proposal_ids: string[];
+                };
+            };
+        };
         responses: {
-            /** @description Default response envelope. */
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EdgeRemapBulkResult"];
+                };
+            };
+            /** @description Error. */
             default: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Ack"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
@@ -10451,7 +10493,14 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The proposals the person was shown. No others are approved; one that is not found, already decided, not unchanged, or whose control or edge changed is reported in skipped. More than 500 is refused whole, so send the rest in another request. */
+                    proposal_ids: string[];
+                };
+            };
+        };
         responses: {
             /** @description OK. */
             200: {

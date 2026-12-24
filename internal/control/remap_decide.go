@@ -54,6 +54,10 @@ const remapClassUnchanged = "unchanged"
 // maxRemapReason bounds a decision's reason, matching the column CHECK.
 const maxRemapReason = 2000
 
+// MaxBulkRemapProposals bounds the proposal ids one bulk approval takes. A
+// call with more is refused whole; the caller sends the rest in another.
+const MaxBulkRemapProposals = 500
+
 var (
 	// ErrRemapProposalNotFound: no proposal with that id in the caller's
 	// tenant.
@@ -73,6 +77,9 @@ var (
 	// ErrRemapBulkRunning: another bulk-approve, or a decision on one of
 	// its proposals, holds the proposals' row locks.
 	ErrRemapBulkRunning = errors.New("control remap: a bulk approval is already running")
+	// ErrRemapBulkIDs: the list of proposal ids is missing, too long or holds
+	// something that is not an id.
+	ErrRemapBulkIDs = fmt.Errorf("control remap: send proposal_ids, the 1 to %d ids of the unchanged proposals to approve", MaxBulkRemapProposals)
 	// ErrRemapDeciderRequired: no deciding person was named.
 	ErrRemapDeciderRequired = errors.New("control remap: a deciding person is required")
 	// ErrRemapReasonTooLong: the reason exceeds maxRemapReason characters.
@@ -119,7 +126,8 @@ type RemapCloseInput struct {
 	DecidedBy  string
 }
 
-// RemapBulkSkip is an unchanged proposal bulk-approve left open, with why.
+// RemapBulkSkip is a named proposal bulk-approve did not approve, with why.
+// BundleID is empty when the id names no proposal of the tenant.
 type RemapBulkSkip struct {
 	ProposalID string `json:"proposal_id"`
 	BundleID   string `json:"bundle_id"`
@@ -214,38 +222,65 @@ func (s *Store) closeRemap(ctx context.Context, in RemapCloseInput, status strin
 	return out, err
 }
 
-// BulkApproveUnchangedRemaps approves every open unchanged proposal of the
-// tenant with its single successor. Rejected and kept-legacy proposals are
-// never touched: a person already decided them. The proposals are locked
-// with NOWAIT, so a concurrent bulk-approve gets ErrRemapBulkRunning
-// instead of queueing; a re-run after success finds nothing to do.
-func (s *Store) BulkApproveUnchangedRemaps(ctx context.Context, decidedBy string) (RemapBulkResult, error) {
+// BulkApproveUnchangedRemaps approves the named proposals that are still
+// open and unchanged, each with its single successor, and approves no others.
+// Every other named id is reported as skipped: not one of the tenant's,
+// already decided, no longer unchanged, or its control changed. The proposals
+// are locked with NOWAIT and checked under that lock, so a concurrent
+// bulk-approve gets ErrRemapBulkRunning instead of queueing.
+func (s *Store) BulkApproveUnchangedRemaps(ctx context.Context, proposalIDs []string, decidedBy string) (RemapBulkResult, error) {
 	if err := checkDecider(decidedBy, ""); err != nil {
 		return RemapBulkResult{}, err
 	}
+	ids, err := parseBulkIDs(proposalIDs)
+	if err != nil {
+		return RemapBulkResult{}, err
+	}
 	out := RemapBulkResult{Approved: []RemapDecision{}, Skipped: []RemapBulkSkip{}}
-	err := s.inPgxTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) error {
+	err = s.inPgxTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) error {
 		rows, err := tx.Query(ctx, `
 			SELECT `+remapProposalColumns+`
 			FROM scf_remap_proposals
-			WHERE tenant_id = $1 AND class = $2 AND status = $3
+			WHERE tenant_id = $1 AND id = ANY($2)
 			ORDER BY bundle_id, id
-			FOR UPDATE NOWAIT`, tenantID, remapClassUnchanged, RemapStatusOpen)
+			FOR UPDATE NOWAIT`, tenantID, ids)
 		if err != nil {
 			return lockErr(err)
 		}
 		var props []remapProposalRow
+		found := map[uuid.UUID]bool{}
 		for rows.Next() {
 			p, err := scanRemapProposal(rows)
 			if err != nil {
 				rows.Close()
 				return lockErr(err)
 			}
-			props = append(props, p)
+			found[p.ID] = true
+			// approveLocked also takes a rejected proposal and any class
+			// with a single successor, so bulk checks both itself.
+			switch {
+			case p.Status != RemapStatusOpen:
+				out.Skipped = append(out.Skipped, RemapBulkSkip{
+					ProposalID: p.ID.String(), BundleID: p.BundleID,
+					Reason: fmt.Sprintf("proposal already decided (status %s)", p.Status),
+				})
+			case p.Class != remapClassUnchanged:
+				out.Skipped = append(out.Skipped, RemapBulkSkip{
+					ProposalID: p.ID.String(), BundleID: p.BundleID,
+					Reason: fmt.Sprintf("proposal is not unchanged (class %s)", p.Class),
+				})
+			default:
+				props = append(props, p)
+			}
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
 			return lockErr(err)
+		}
+		for _, id := range ids {
+			if !found[id] {
+				out.Skipped = append(out.Skipped, RemapBulkSkip{ProposalID: id.String(), Reason: "proposal not found"})
+			}
 		}
 		for _, p := range props {
 			// A savepoint per proposal: one that cannot be applied is
@@ -282,6 +317,26 @@ func (s *Store) BulkApproveUnchangedRemaps(ctx context.Context, decidedBy string
 		return RemapBulkResult{}, err
 	}
 	return out, nil
+}
+
+// parseBulkIDs checks a bulk approval's id list and drops repeats.
+func parseBulkIDs(raw []string) ([]uuid.UUID, error) {
+	if len(raw) == 0 || len(raw) > MaxBulkRemapProposals {
+		return nil, fmt.Errorf("%w (got %d)", ErrRemapBulkIDs, len(raw))
+	}
+	ids := make([]uuid.UUID, 0, len(raw))
+	seen := map[uuid.UUID]bool{}
+	for _, r := range raw {
+		id, err := uuid.Parse(strings.TrimSpace(r))
+		if err != nil {
+			return nil, fmt.Errorf("%w (%q is not an id)", ErrRemapBulkIDs, r)
+		}
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
 
 // approveLocked re-anchors the control of a proposal locked by the caller.

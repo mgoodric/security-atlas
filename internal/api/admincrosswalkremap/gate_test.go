@@ -37,6 +37,7 @@ const (
 type fakeStore struct {
 	calls   int
 	decided crosswalkremap.DecideInput
+	bulkIDs []string
 	err     error
 }
 
@@ -51,8 +52,9 @@ func (f *fakeStore) Decide(_ context.Context, in crosswalkremap.DecideInput) (cr
 	return crosswalkremap.Decision{ProposalID: in.ProposalID, Decision: in.Decision, DecidedBy: in.DecidedBy}, f.err
 }
 
-func (f *fakeStore) BulkApproveUnchanged(_ context.Context, decidedBy string) (crosswalkremap.BulkResult, error) {
+func (f *fakeStore) BulkApproveUnchanged(_ context.Context, ids []string, decidedBy string) (crosswalkremap.BulkResult, error) {
 	f.calls++
+	f.bulkIDs = ids
 	f.decided = crosswalkremap.DecideInput{DecidedBy: decidedBy}
 	return crosswalkremap.BulkResult{}, f.err
 }
