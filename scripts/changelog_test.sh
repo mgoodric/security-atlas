@@ -84,9 +84,13 @@ printf '%s\n' '- x' '' '## [1.0.0]' >"$bad/12.fixed.md"
 run "$bad" check
 assert_eq "$rc" "1" "check fails on a line starting '## '"
 assert_contains "$out" "12.fixed.md" "check names the file with the '## ' line"
-printf '%s\n' '- x, see ## this' '  ## indented' '### sub' >"$bad/12.fixed.md"
+printf '%s\n' '- x' '' '### Sub' >"$bad/12.fixed.md"
 run "$bad" check
-assert_eq "$rc" "0" "check allows '## ' that does not start a line, and '### '"
+assert_eq "$rc" "1" "check fails on a line starting '### '"
+assert_contains "$out" "12.fixed.md" "check names the file with the '### ' line"
+printf '%s\n' '- x, see ## this' '  ## indented' '  ### indented' '#### sub' >"$bad/12.fixed.md"
+run "$bad" check
+assert_eq "$rc" "0" "check allows '## ' and '### ' that do not start a line, and '#### '"
 
 # --- render ----------------------------------------------------------------
 
@@ -306,6 +310,11 @@ for at in 1 2 5; do
   assert_eq "$(same "$tmp/before.md" "$tmp/CHANGELOG.md")" "same" "failing find $at leaves CHANGELOG.md untouched"
   assert_eq "$(listing "$dir")" "$before" "failing find $at deletes nothing"
 done
+
+# `check` on its own has no later scan to catch a partial list (#3468).
+: >"$FIND_COUNT"
+FIND_FAILS_AT=1 PATH="$shim/find:$PATH" run "$good" check
+assert_eq "$rc" "1" "check fails when its find fails: $out"
 
 # The version heading only mid-line: nothing to insert under, nothing deleted.
 mid="$tmp/mid"
