@@ -63,6 +63,7 @@ func newControlsImportCmd() *cobra.Command {
 				return nil
 			}
 			renderImportSummary(out, batch)
+			_, _ = fmt.Fprintf(out, "approve it in the web app, at /controls/imports/%s\n", printable(batch.ID))
 			return nil
 		},
 	}

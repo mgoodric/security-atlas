@@ -21,7 +21,7 @@
 //      returned pack id, which threads the rest of the chain (it is the
 //      id the detail route renders and the PDF route streams).
 //   2. Render. Navigate to `/board-packs/{id}`; the detail page issues
-//      GET `/api/board-packs/{id}` (`getBoardPack`) + GET `/api/admin/me`
+//      GET `/api/board-packs/{id}` (`getBoardPack`) + GET `/api/me`
 //      (the approver probe, decision D3 of slice 043). The page composes
 //      the ExportBar, which carries the `export-pdf-link` anchor pointing
 //      at the slice-043 BFF passthrough (`boardPackPdfURL(id)` →
@@ -161,9 +161,9 @@ test.describe("board-pack export end-to-end (slice 388 — closes slice 351 #12)
       await route.fallback();
     });
 
-    // === Stage 2 — Render (GET /api/board-packs/{id} + /api/admin/me). ===
+    // === Stage 2 — Render (GET /api/board-packs/{id} + /api/me). ===
     // The detail page calls getBoardPack(id) and the approver probe
-    // (getSessionMe → GET /api/admin/me; decision D3 of slice 043). The
+    // (getMe → GET /api/me; decision D3 of slice 043). The
     // generated DRAFT pack renders immediately; the ExportBar exposes the
     // PDF link. canApprove is irrelevant to the export path, so the probe
     // returns a non-admin shape (the PDF/markdown links render regardless).
@@ -178,7 +178,7 @@ test.describe("board-pack export end-to-end (slice 388 — closes slice 351 #12)
         body: JSON.stringify(draftPack()),
       });
     });
-    await context.route("**/api/admin/me", async (route, req) => {
+    await context.route("**/api/me", async (route, req) => {
       if (req.method() !== "GET") {
         await route.fallback();
         return;
@@ -186,7 +186,7 @@ test.describe("board-pack export end-to-end (slice 388 — closes slice 351 #12)
       await route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ is_admin: false }),
+        body: JSON.stringify({ is_tenant_admin: false, roles: [] }),
       });
     });
 

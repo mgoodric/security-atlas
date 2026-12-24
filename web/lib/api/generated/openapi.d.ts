@@ -631,7 +631,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged — approve every open unchanged edge remap (super_admin; #1777) */
+        /** POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged — approve every open unchanged edge remap (super_admin; #1777) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-admin-crosswalk-edge-remap-proposals-approve-unchanged"];
         delete?: never;
         options?: never;
@@ -648,7 +648,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve — copy the edge onto its successor anchor (super_admin; #1777) */
+        /** POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve — copy the edge onto its successor anchor (super_admin; #1777) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-admin-crosswalk-edge-remap-proposals-id-approve"];
         delete?: never;
         options?: never;
@@ -1972,7 +1972,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/board-packs/{id}/sections/{key}/approve */
+        /** POST /v1/board-packs/{id}/sections/{key}/approve (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-board-packs-id-sections-key-approve"];
         delete?: never;
         options?: never;
@@ -2006,7 +2006,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/board/narrative/approve */
+        /** POST /v1/board/narrative/approve (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-board-narrative-approve"];
         delete?: never;
         options?: never;
@@ -2142,7 +2142,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/controls/checklist/sections/{id}:approve */
+        /** POST /v1/controls/checklist/sections/{id}:approve (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-controls-checklist-sections-id_approve"];
         delete?: never;
         options?: never;
@@ -2330,7 +2330,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/controls/imports/{id}/approve-clear — approve the answered rows among those whose top candidate is crosswalk-derived and reaches all of its tested criteria, each with the fit the person states for that candidate; a person must approve (#1783, #3319) */
+        /** POST /v1/controls/imports/{id}/approve-clear — approve the answered rows among those whose top candidate is crosswalk-derived and reaches all of its tested criteria, each with the fit the person states for that candidate; a person must approve (#1783, #3319) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-controls-imports-id-approve-clear"];
         delete?: never;
         options?: never;
@@ -2381,7 +2381,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/controls/imports/{id}/rows/{row}/approve — approve a staged row with a candidate (candidate_rank), any anchor of the batch's SCF release (scf_id) or as not mapped yet with no anchor (not_mapped), exactly one of the three, creating a control; an anchor needs its fit (anchor_fit exact, or partial with anchor_fit_note); a person must approve (#1782, #3214, #3319) */
+        /** POST /v1/controls/imports/{id}/rows/{row}/approve — approve a staged row with a candidate (candidate_rank), any anchor of the batch's SCF release (scf_id) or as not mapped yet with no anchor (not_mapped), exactly one of the three, creating a control; an anchor needs its fit (anchor_fit exact, or partial with anchor_fit_note); a person must approve (#1782, #3214, #3319) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-controls-imports-id-rows-row-approve"];
         delete?: never;
         options?: never;
@@ -2466,7 +2466,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/controls/remap-proposals/approve-unchanged — approve every open unchanged SCF remap proposal with its single successor, re-anchoring each control as a new revision; a person must approve (#1776) */
+        /** POST /v1/controls/remap-proposals/approve-unchanged — approve every open unchanged SCF remap proposal with its single successor, re-anchoring each control as a new revision; a person must approve (#1776) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-controls-remap-proposals-approve-unchanged"];
         delete?: never;
         options?: never;
@@ -2483,7 +2483,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/controls/remap-proposals/{id}/approve — re-anchor the control on a successor (scf_id required for split and no_successor) as a superseding revision and record the anchor history; a person must approve (#1776) */
+        /** POST /v1/controls/remap-proposals/{id}/approve — re-anchor the control on a successor (scf_id required for split and no_successor) as a superseding revision and record the anchor history; a person must approve (#1776) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-controls-remap-proposals-id-approve"];
         delete?: never;
         options?: never;
@@ -3956,7 +3956,7 @@ export interface paths {
         /** GET /v1/mapping-overlays — the organisation's overlay edges (requirement -> SCF anchor); ?framework, ?requirement, ?anchor, ?status=active|retired */
         get: operations["get-v1-mapping-overlays"];
         put?: never;
-        /** POST /v1/mapping-overlays — add an overlay edge; body {framework, framework_version?, requirement_code, scf_release, anchor_code, relationship_type, strength, rationale, source_ref}; 400 without scf_release (#1774) */
+        /** POST /v1/mapping-overlays — add an overlay edge; body {framework, framework_version?, requirement_code, scf_release, anchor_code, relationship_type, strength, rationale, source_ref}; 400 without scf_release (#1774) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-mapping-overlays"];
         delete?: never;
         options?: never;
@@ -3988,7 +3988,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/mapping-overlays/audited-under/export — the audited-under report as CSV, streamed; X-Atlas-Truncated and X-Atlas-Unresolved-References headers; ?framework, ?limit */
+        /** GET /v1/mapping-overlays/audited-under/export — the audited-under report as CSV, streamed: its gap rows, then one row per unresolved tested-under reference, told apart by the last column, row_type (gap or unresolved); X-Atlas-Truncated and X-Atlas-Unresolved-References headers; ?framework, ?limit */
         get: operations["get-v1-mapping-overlays-audited-under-export"];
         put?: never;
         post?: never;
@@ -4008,7 +4008,7 @@ export interface paths {
         /** GET /v1/mapping-overlays/carry-over?to={version id} — what carrying mappings to that version of your own framework would add: unchanged, changed, gone and already mapped; writes nothing; admin or GRC engineer (#3349) */
         get: operations["get-v1-mapping-overlays-carry-over"];
         put?: never;
-        /** POST /v1/mapping-overlays/carry-over — copy the chosen mappings (from, to, digest, mapping_ids) onto the current version of your own framework, all or none; admin or GRC engineer (#3349) */
+        /** POST /v1/mapping-overlays/carry-over — copy the chosen mappings (from, to, digest, mapping_ids) onto the current version of your own framework, all or none; admin or GRC engineer (#3349) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-mapping-overlays-carry-over"];
         delete?: never;
         options?: never;
@@ -4042,7 +4042,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/mapping-overlays/import — import overlay edges from a CSV or YAML body (?format=csv|yaml or Content-Type); every row names its scf_release (a CSV needs the column, #1774); all or nothing unless ?partial=true; bad rows reported by row and reason; at most 5000 rows and 4 MiB; a CSV export loads as it is, its retired and already-held rows listed in skipped, and 200 when nothing is new */
+        /** POST /v1/mapping-overlays/import — import overlay edges from a CSV or YAML body (?format=csv|yaml or Content-Type); every row names its scf_release (a CSV needs the column, #1774); all or nothing unless ?partial=true; bad rows reported by row and reason; at most 5000 rows and 4 MiB; a CSV export loads as it is, its retired and already-held rows listed in skipped, and 200 when nothing is new (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-mapping-overlays-import"];
         delete?: never;
         options?: never;
@@ -4076,7 +4076,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/mapping-overlays/remap-proposals/{id}/approve — create the overlay edge on the successor anchor and retire the legacy one as remapped; body {scf_id?, reason?} (#1804) */
+        /** POST /v1/mapping-overlays/remap-proposals/{id}/approve — create the overlay edge on the successor anchor and retire the legacy one as remapped; body {scf_id?, reason?} (#1804) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-mapping-overlays-remap-proposals-id-approve"];
         delete?: never;
         options?: never;
@@ -4127,7 +4127,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/mapping-overlays/{id}/retire — retire an overlay edge; body {reason}; the edge keeps its history */
+        /** POST /v1/mapping-overlays/{id}/retire — retire an overlay edge; body {reason}; the edge keeps its history (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-mapping-overlays-id-retire"];
         delete?: never;
         options?: never;
@@ -4179,7 +4179,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/mcp/write-proposals/{id}/confirm */
+        /** POST /v1/mcp/write-proposals/{id}/confirm (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-mcp-write-proposals-id-confirm"];
         delete?: never;
         options?: never;
@@ -4704,7 +4704,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** PATCH /v1/oscal/component-claims/{id}/scf-anchor — operator maps an unmapped vendor claim to a canonical SCF anchor; body {scf_anchor_id, scf_release}; 422 without scf_release (#1774) */
+        /** PATCH /v1/oscal/component-claims/{id}/scf-anchor — operator maps an unmapped vendor claim to a canonical SCF anchor; body {scf_anchor_id, scf_release}; 422 without scf_release (#1774) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         patch: operations["patch-v1-oscal-component-claims-id-scf-anchor"];
         trace?: never;
     };
@@ -4717,7 +4717,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/oscal/component-claims/{id}:accept — operator credits a vendor claim */
+        /** POST /v1/oscal/component-claims/{id}:accept — operator credits a vendor claim (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-oscal-component-claims-id_accept"];
         delete?: never;
         options?: never;
@@ -5215,7 +5215,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/questionnaires/{id}/answers/{qid}/ai-approve */
+        /** POST /v1/questionnaires/{id}/answers/{qid}/ai-approve (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-questionnaires-id-answers-qid-ai-approve"];
         delete?: never;
         options?: never;
@@ -5317,7 +5317,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/questionnaires/{id}/questions/{qid}/scf-mapping/{proposalID}/approve */
+        /** POST /v1/questionnaires/{id}/questions/{qid}/scf-mapping/{proposalID}/approve (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-questionnaires-id-questions-qid-scf-mapping-proposalID-approve"];
         delete?: never;
         options?: never;
@@ -5610,7 +5610,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/risks/imports/{id}/approve — approve every pending row, creating each as a risk through the risk store; a row whose organisation risk ID is already on a risk of the tenant is marked duplicate and nothing is created; a row takes the category and themes its values map to, and a row with an unmapped category or theme value is rejected with those values as the reason (#2844); a person who is a tenant admin or holds the approver flag must approve, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); each decision is audit-logged (#2839) */
+        /** POST /v1/risks/imports/{id}/approve — approve every pending row, creating each as a risk through the risk store; a row whose organisation risk ID is already on a risk of the tenant is marked duplicate and nothing is created; a row takes the category and themes its values map to, and a row with an unmapped category or theme value is rejected with those values as the reason (#2844); a person who is a tenant admin or holds the approver flag must approve, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); each decision is audit-logged (#2839) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-risks-imports-id-approve"];
         delete?: never;
         options?: never;
@@ -5644,7 +5644,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/risks/imports/{id}/rows/{row}/approve — approve one staged row, creating it as a risk through the risk store or marking it duplicate; no body; a person who is a tenant admin or holds the approver flag must approve, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); 409 when already decided, 422 when the risk store refuses the row's values; audit-logged (#2847) */
+        /** POST /v1/risks/imports/{id}/rows/{row}/approve — approve one staged row, creating it as a risk through the risk store or marking it duplicate; no body; a person who is a tenant admin or holds the approver flag must approve, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); 409 when already decided, 422 when the risk store refuses the row's values; audit-logged (#2847) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-risks-imports-id-rows-row-approve"];
         delete?: never;
         options?: never;

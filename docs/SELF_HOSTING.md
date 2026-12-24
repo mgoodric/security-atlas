@@ -978,7 +978,7 @@ The server log names it `staleness scheduler: freshness refresh`; a refresh
 that keeps failing means no staleness notifications, so watch for that line.
 
 The bootstrap refreshes freshness once when it finishes, and so does approving
-clear rows of a control import (`controls import approve-clear`). After any
+clear rows of a control import (**Approve clear rows** on the review page). After any
 other upload or import, until the next refresh (the next evidence push,
 staleness run or daily sweep, so at most about 6 hours while refreshes succeed)
 the dashboard counts the new version as stale even when its evidence is already

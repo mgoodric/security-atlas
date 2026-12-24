@@ -6,7 +6,7 @@
 // Low/Medium/High band; a 5x5 row keeps its number and band.
 //
 // Hermetic mock pattern (as board-pack-vendor-burndown.spec.ts): the pack
-// and the /api/admin/me approver probe are route-mocked, so the assertions
+// and the /api/me approver probe are route-mocked, so the assertions
 // do not depend on the demo seed. `authedPage` supplies the session cookie.
 
 import { expect, test } from "./fixtures";
@@ -63,11 +63,11 @@ test.describe("board-pack top risks with a FAIR risk (#2185)", () => {
   test("a FAIR residual shows as dollars with no band; a 5x5 residual keeps its band", async ({
     authedPage: page,
   }) => {
-    await page.route("**/api/admin/me", (route) =>
+    await page.route("**/api/me", (route) =>
       route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ is_admin: true }),
+        body: JSON.stringify({ is_tenant_admin: true, roles: [] }),
       }),
     );
     await page.route(`**/api/board-packs/${PACK_ID}`, (route) =>

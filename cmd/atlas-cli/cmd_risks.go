@@ -172,6 +172,6 @@ func renderRiskImportSummary(out io.Writer, b riskimport.Batch) {
 		}
 	}
 	if b.StagedCount > 0 {
-		_, _ = fmt.Fprintf(out, "nothing is a risk yet: a person with approver rights approves with POST /v1/risks/imports/%s/approve\n", printable(b.ID))
+		_, _ = fmt.Fprintf(out, "nothing is a risk yet: a person with approver rights approves it in the web app, at /risks/imports/%s\n", printable(b.ID))
 	}
 }

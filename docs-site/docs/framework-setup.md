@@ -140,8 +140,7 @@ note.
 The control keeps your control ID and tested-under criteria, takes
 evidence, is evaluated and can be linked to risks. It earns no framework
 credit until it is mapped. In a control import, choose **Approve as not
-mapped yet** on the row, or run
-`atlas-cli controls import approve <batch> <row> --not-mapped`. A named
+mapped yet** on the row. A named
 person has to approve it, and **Approve clear rows** never chooses it.
 Approving a row with an anchor instead asks for its fit, as below.
 
@@ -212,11 +211,10 @@ Recommended handling:
 3. Expect framework credit only through the anchor. An anchored control
    satisfies whatever requirements map to its anchor; an unanchored
    control satisfies none. For an anchored control, a tenant overlay
-   edge (`atlas-cli mappings overlay add`) maps a requirement its anchor
-   misses to that anchor for your organisation, and coverage counts it.
-   Many edges at once load from a CSV or YAML file with
-   `atlas-cli mappings overlay import <file>` (nothing is written if
-   any row is bad unless you pass `--partial`), and
+   edge maps a requirement its anchor misses to that anchor for your
+   organisation, and coverage counts it. Add one with **Add overlay edge**
+   on the audited-under page, or load many from a CSV or YAML file on the
+   framework's version page. Both take a web sign-in (#3329).
    `atlas-cli mappings overlay export` writes them back out as CSV.
 
 ```yaml
@@ -325,7 +323,7 @@ same rules as for a bundled framework. A requirement with no mapping reads
 **Not mapped**; one that is mapped but has no coverage shows a strength of 0.
 
 To load many mappings, use **Load mappings from a file** on the framework
-page. The file and its rules are those of `atlas-cli mappings import`; the
+page. The file is a CSV or YAML list of overlay edges; the
 page shows the `framework`, `framework_version` and `scf_release` values for
 this list.
 
@@ -358,6 +356,10 @@ anchor, SCF release, relationship, strength, rationale and source, and gets
 its own entry in the audit log, naming you and the mapping it was copied
 from. The earlier version's mappings stay as they are.
 
+Carrying over writes your mappings, so it takes a sign-in to the web app
+([#3329](https://github.com/mgoodric/security-atlas/issues/3329)): a
+command-line or API-key token is refused with 403 `web_sign_in_required`.
+
 When a new SCF release is imported, a mapping whose anchor kept its code and
 title is carried over. Any other stays on the old release, stops counting,
 and the requirement reads **Needs remapping**: map it again and retire the
@@ -371,6 +373,12 @@ from a file on the framework page, and **Retire** them on the requirement
 page. Add a single one on the audited-under page, which offers it for a
 criterion it lists as a gap; for any other, load a one-row file. These
 actions are for admins and GRC engineers; everyone else reads the lists.
+
+The audited-under report and its CSV export look up each tested-under
+reference in the framework's current version, yours included. If your
+framework and a bundled one share a slug, yours wins. In the CSV the last
+column, `row_type`, says `gap`, or `unresolved` for a reference that names no
+requirement.
 
 ## Where SOC 2 v2017 came from
 
