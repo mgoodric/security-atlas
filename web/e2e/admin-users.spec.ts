@@ -400,6 +400,51 @@ test.describe("admin users management page", () => {
     });
   }
 
+  // #3458: the dialog can open before the session tenant has resolved. The
+  // pinned tenant it then shows must be the one it posts.
+  test("assign dialog opened before the session tenant resolves posts the pinned tenant (#3458)", async ({
+    authedPage,
+  }) => {
+    let resolveMe!: () => void;
+    const meHeld = new Promise<void>((resolve) => (resolveMe = resolve));
+    await authedPage.route("**/api/me", async (route) => {
+      await meHeld;
+      await route.fulfill({ json: { tenant_id: TENANT_A } });
+    });
+    await authedPage.route("**/api/admin/users", async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({
+          json: { items: [WITHIN_ROW], cross_tenant: false },
+        });
+        return;
+      }
+      await route.fulfill({
+        json: { user_id: USER_1, tenant_id: TENANT_A, roles: ["viewer"] },
+      });
+    });
+
+    await authedPage.goto("/admin/users");
+    await authedPage.getByTestId("open-assign-user").click();
+    await expect(
+      authedPage.getByTestId("assign-tenant-unresolved"),
+    ).toBeVisible();
+    resolveMe();
+    await expect(authedPage.getByTestId("assign-tenant-pinned")).toHaveValue(
+      TENANT_A,
+    );
+
+    await authedPage.getByTestId("assign-user-select").selectOption(USER_1);
+    await authedPage.getByTestId("assign-role-viewer").click();
+    const posted = authedPage.waitForRequest(
+      (req) =>
+        req.method() === "POST" && req.url().endsWith("/api/admin/users"),
+    );
+    await authedPage.getByTestId("assign-user-submit").click();
+    expect((await posted).postDataJSON()).toMatchObject({
+      tenant_id: TENANT_A,
+    });
+  });
+
   // #1953: the revoke dialog lists the user's still-live minted keys. It
   // never revokes them on its own: a key goes only on a confirmed click.
   test("revoke dialog lists the user's live minted keys and never auto-revokes", async ({

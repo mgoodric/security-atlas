@@ -200,10 +200,15 @@ export default function UsersPage() {
     singleTenant,
     tenantIds: tenantOpts.map((o) => o.value),
   });
-  // The tenant the assignment posts: the sole tenant when there is one,
-  // otherwise the dialog's (chosen or pinned) field.
+  // The tenant the assignment posts. Only the chooser has state; a sole or
+  // pinned tenant is read from the mode at render time, because the session
+  // tenant can resolve after the dialog opens (#3458).
   const assignTenant =
-    tenantMode.kind === "sole" ? tenantMode.tenantId : assignTenantID.trim();
+    tenantMode.kind === "chooser"
+      ? assignTenantID.trim()
+      : tenantMode.kind === "unresolved"
+        ? ""
+        : tenantMode.tenantId;
 
   // resolveRevokeTenant picks the row's tenant_id (cross-tenant shape) or
   // falls back to the session tenant (within-tenant shape).
@@ -290,10 +295,7 @@ export default function UsersPage() {
   function openAssign(opts: { self?: boolean; userID?: string }) {
     setSelfAssign(opts.self === true);
     setAssignUserID(opts.userID ?? "");
-    // AC-3: a tenant-admin's tenant is pinned to their session tenant — seed
-    // the field so the (read-only) value posts on submit. A super_admin
-    // starts with an empty chooser.
-    setAssignTenantID(tenantMode.kind === "pinned" ? tenantMode.tenantId : "");
+    setAssignTenantID("");
     setAssignRoles([]);
     setAssignError(null);
     setAssignOpen(true);

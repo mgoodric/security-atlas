@@ -53,6 +53,17 @@ const ROUTES = [
 ] as const;
 
 test.describe("Risks help (#2151)", () => {
+  // #3459: the server HTML holds both a Suspense fallback and its content
+  // until React swaps them, so the header must be outside the boundary.
+  test("/risks/hierarchy sends one help button in its HTML (#3459)", async ({
+    authedPage: page,
+  }) => {
+    const res = await page.request.get("/risks/hierarchy");
+    expect(res.ok()).toBe(true);
+    const html = await res.text();
+    expect(html.match(/data-testid="help-button"/g)).toHaveLength(1);
+  });
+
   for (const r of ROUTES) {
     test(`${r.route} opens the ${r.id} help`, async ({ authedPage: page }) => {
       await page.goto(r.route);
