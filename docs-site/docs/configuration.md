@@ -160,7 +160,7 @@ JetStream is the durable event substrate. Their host ports are in the
 | Variable                       | Default            | Required? | Scope  | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | ------------------------------ | ------------------ | --------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ARTIFACTS_BUCKET`             | `atlas-artifacts`  | no        | server | S3 bucket for evidence artifacts > 1 MB (slice 036). Setting it turns file uploads on; unset, the `/v1/artifacts` routes are not mounted. `atlas` exits at boot if the bucket is unreachable. The bundle points the server at its MinIO with `ARTIFACTS_S3_ENDPOINT=http://minio:9000` in `docker-compose.yml`; `ARTIFACTS_S3_FORCE_PATH_STYLE` (`true`/`false`, on by default when an endpoint is set) selects path-style addressing. Credentials come from the AWS SDK default chain (the bundle passes the MinIO root credentials as `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`). |
-| `ARTIFACTS_S3_PUBLIC_ENDPOINT` | (empty)            | no        | server | Endpoint baked into presigned download URLs; must be reachable from browsers. Empty falls back to `ARTIFACTS_S3_ENDPOINT`.                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `ARTIFACTS_S3_PUBLIC_ENDPOINT` | (empty)            | no        | server | Endpoint baked into presigned download URLs; must be reachable from browsers (bundled MinIO: set `MINIO_BIND`). Empty falls back to `ARTIFACTS_S3_ENDPOINT`.                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `AWS_REGION`                   | `us-east-1`        | no        | server | Region label sent to the S3 client. MinIO ignores it; any value works. Relevant only when pointing at real AWS S3.                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `NATS_URL`                     | `nats://nats:4222` | no        | server | NATS JetStream evidence-ingest substrate (slice 015). Shipped commented; the bundled `nats` service address is the default. Override **only** to point at an external NATS cluster. When it resolves empty the server falls back to in-process dev mode with no durable buffer — the bundle never does this.                                                                                                                                                                                                                                                                            |
 
@@ -361,22 +361,27 @@ The full rules and refusal messages are in
 
 ## Ports
 
-Host-side port mappings. Change these only on a port conflict — the
+Host-side port mappings. Postgres, NATS and MinIO are published on 127.0.0.1
+unless you set their `_BIND` variable. A `_PORT` variable takes a port number only; an address goes in `_BIND`. Change the ports only on a port conflict — the
 service-to-service addresses inside the compose network are fixed. When
 exposing any of these on a public interface, gate admin/internal ports
 (`NATS_MONITOR_PORT`, `MINIO_CONSOLE_PORT`, `ATLAS_GRPC_PORT`) behind a
 firewall or reverse proxy rather than binding them to `0.0.0.0`.
 
-| Variable             | Default | Required? | Scope  | Description                                                                                            |
-| -------------------- | ------- | --------- | ------ | ------------------------------------------------------------------------------------------------------ |
-| `POSTGRES_PORT`      | `5432`  | no        | server | Host port mapped to the Postgres container.                                                            |
-| `NATS_PORT`          | `4222`  | no        | server | Host port mapped to the NATS client port.                                                              |
-| `NATS_MONITOR_PORT`  | `8222`  | no        | server | Host port for the NATS monitoring endpoint. Internal — do not expose publicly.                         |
-| `MINIO_PORT`         | `9000`  | no        | server | Host port mapped to the MinIO S3 API.                                                                  |
-| `MINIO_CONSOLE_PORT` | `9001`  | no        | server | Host port for the MinIO web console. Admin surface — do not expose publicly.                           |
-| `ATLAS_HTTP_PORT`    | `8080`  | no        | server | Host port mapped to the atlas HTTP API.                                                                |
-| `ATLAS_GRPC_PORT`    | `50051` | no        | server | Host port mapped to the atlas gRPC API (Evidence SDK push). Internal — gate behind a proxy if exposed. |
-| `WEB_PORT`           | `3000`  | no        | web    | Host port mapped to the Next.js frontend.                                                              |
+| Variable             | Default     | Required? | Scope  | Description                                                                                            |
+| -------------------- | ----------- | --------- | ------ | ------------------------------------------------------------------------------------------------------ |
+| `POSTGRES_PORT`      | `5432`      | no        | server | Host port mapped to the Postgres container.                                                            |
+| `NATS_PORT`          | `4222`      | no        | server | Host port mapped to the NATS client port.                                                              |
+| `NATS_MONITOR_PORT`  | `8222`      | no        | server | Host port for the NATS monitoring endpoint. Internal — do not expose publicly.                         |
+| `MINIO_PORT`         | `9000`      | no        | server | Host port mapped to the MinIO S3 API.                                                                  |
+| `MINIO_CONSOLE_PORT` | `9001`      | no        | server | Host port for the MinIO web console. Admin surface — do not expose publicly.                           |
+| `POSTGRES_BIND`      | `127.0.0.1` | no        | server | Address the Postgres port is published on. Bundled Postgres needs no password: widen with care.        |
+| `NATS_BIND`          | `127.0.0.1` | no        | server | Address both NATS ports are published on. NATS has no authentication.                                  |
+| `MINIO_BIND`         | `127.0.0.1` | no        | server | Address the MinIO S3 API is published on. Widen it if browsers download from bundled MinIO.            |
+| `MINIO_CONSOLE_BIND` | `127.0.0.1` | no        | server | Address the MinIO console is published on.                                                             |
+| `ATLAS_HTTP_PORT`    | `8080`      | no        | server | Host port mapped to the atlas HTTP API.                                                                |
+| `ATLAS_GRPC_PORT`    | `50051`     | no        | server | Host port mapped to the atlas gRPC API (Evidence SDK push). Internal — gate behind a proxy if exposed. |
+| `WEB_PORT`           | `3000`      | no        | web    | Host port mapped to the Next.js frontend.                                                              |
 
 ## Tenancy and bootstrap
 

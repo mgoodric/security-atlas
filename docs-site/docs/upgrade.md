@@ -122,6 +122,12 @@ SELECT c.bound_tenant_id AS tenant_id, c.client_id, c.name,
 | **Backup checkpoint**   | Always — Postgres dump + artifact-store mirror, encrypted, offsite                                                                                                                                                                 |
 | **Breaking changes**    | Read the release's `CHANGELOG.md` entry; breaking changes carry a documented upgrade path. Coming from v1.x: [Upgrading from v1.x to v2](upgrade-v1-to-v2.md)                                                                      |
 
+!!! warning "Check store addresses in `.env`"
+
+    The compose bundles now publish Postgres, NATS and MinIO on 127.0.0.1
+    only. If a `_PORT` variable holds an address, fix it right after you update
+    the checkout. Follow [Store addresses](#store-addresses).
+
 !!! warning "Change `ATLAS_BOOTSTRAP_TOKEN`"
 
     Releases up to 2.1.0 wrote bootstrap credentials to the log. Set a new
@@ -1340,6 +1346,34 @@ Native:
 - With `none`, `--reset-bootstrap` has no bootstrap token to use until you set
   a real one; another admin API key or a super admin JWT also works.
 
+### Store addresses
+
+The compose bundles now publish Postgres, NATS and MinIO on 127.0.0.1 only.
+The change is in the compose file; a new image alone does not make it.
+
+If a `_PORT` variable in `.env` holds an address
+(`POSTGRES_PORT=127.0.0.1:5432`), the new compose file is refused with
+`invalid IP address: 127.0.0.1:127.0.0.1`, by `config`, `up`, `pull`, `build`,
+`stop` and `down` among others. Fix it right after you update the checkout,
+before any other compose command:
+
+1. Update the checkout.
+2. Move the address to the `_BIND` variable and leave the number in `_PORT`
+   (`POSTGRES_BIND=127.0.0.1`, `POSTGRES_PORT=5432`). `NATS_PORT` and
+   `NATS_MONITOR_PORT` share `NATS_BIND`; `MINIO_PORT` uses `MINIO_BIND` and
+   `MINIO_CONSOLE_PORT` uses `MINIO_CONSOLE_BIND`. In the edge stack the names
+   start with `EDGE_`.
+3. Continue with the upgrade. Do not run `up` with the old compose file after
+   step 2: it does not read `_BIND`, so it would publish that store on every
+   interface.
+
+If `WEB_PORT` holds an address, also set `ATLAS_PUBLIC_BASE_URL`: atlas builds
+its default public URL from `WEB_PORT`.
+
+If another machine must reach a store, including browser downloads from the
+bundled MinIO, set its `_BIND` variable. Use a private address, not `0.0.0.0`,
+for Postgres and NATS: neither asks for a password.
+
 ---
 
 ## 5. Roll back
@@ -1372,13 +1406,16 @@ NATS stores are **not** rolled back, and that was not tested either.
 2. Put another random value in `ATLAS_BOOTSTRAP_TOKEN`: the old release logs
    whatever is set, and releases up to 2.1.0 take `none` as an admin key.
 3. Restore the database ([below](#restore-the-database)).
-4. Make the server unreachable for users, at your proxy or firewall, and keep
-   it so until step 5 is done. Start the old release, and check that you can
-   sign in and see your data.
-5. Make the access removals again (see What you give up,
+4. If you go back to the old compose file, move store addresses back to
+   `_PORT` ([below](#before-you-start-the-old-release)).
+5. Make the server unreachable for users, at your proxy or firewall, and keep
+   it so until the access removals in step 6 are made. A host firewall such as
+   `ufw` may not block Docker's published ports. Start the old release, and
+   check that you can sign in and see your data.
+6. Make the access removals again (see What you give up,
    above) and set a fresh token when you
    next upgrade.
-6. Much later, drop the upgraded database.
+7. Much later, drop the upgraded database.
 
 ### Restore the database
 
@@ -1440,6 +1477,14 @@ $COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
 ```
 
 ### Before you start the old release
+
+If you go back to the old compose file, it ignores `_BIND` and publishes the
+stores on every interface. Keep them private by putting the address in `_PORT`
+(`POSTGRES_PORT=127.0.0.1:5432`, and the same for `NATS_PORT`,
+`NATS_MONITOR_PORT`, `MINIO_PORT` and `MINIO_CONSOLE_PORT`; `EDGE_` names in the
+edge stack). Make that change now, after
+the restore and before the next block: the new compose file refuses an address
+in `_PORT`.
 
 ```sh
 COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"

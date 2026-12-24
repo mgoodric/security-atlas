@@ -77,18 +77,22 @@ defeats the isolation guarantee.
 
 Extra env vars the edge compose adds beyond the stable `.env`:
 
-| Variable                    | Purpose                           | Required?       |
-| --------------------------- | --------------------------------- | --------------- |
-| `DATABASE_URL_APP_EDGE`     | atlas_app DSN against the edge DB | required        |
-| `DATABASE_URL_MIGRATE_EDGE` | atlas_migrate DSN against edge DB | required        |
-| `EDGE_POSTGRES_PORT`        | host port for edge Postgres       | default `5532`  |
-| `EDGE_NATS_PORT`            | host port for edge NATS           | default `4322`  |
-| `EDGE_NATS_MONITOR_PORT`    | host port for edge NATS monitor   | default `8322`  |
-| `EDGE_MINIO_PORT`           | host port for edge MinIO API      | default `9100`  |
-| `EDGE_MINIO_CONSOLE_PORT`   | host port for edge MinIO console  | default `9101`  |
-| `EDGE_ATLAS_HTTP_PORT`      | host port for edge atlas HTTP     | default `8180`  |
-| `EDGE_ATLAS_GRPC_PORT`      | host port for edge atlas gRPC     | default `50151` |
-| `EDGE_WEB_PORT`             | host port for edge web frontend   | default `3100`  |
+| Variable                    | Purpose                                        | Required?           |
+| --------------------------- | ---------------------------------------------- | ------------------- |
+| `DATABASE_URL_APP_EDGE`     | atlas_app DSN against the edge DB              | required            |
+| `DATABASE_URL_MIGRATE_EDGE` | atlas_migrate DSN against edge DB              | required            |
+| `EDGE_POSTGRES_PORT`        | host port for edge Postgres                    | default `5532`      |
+| `EDGE_NATS_PORT`            | host port for edge NATS                        | default `4322`      |
+| `EDGE_NATS_MONITOR_PORT`    | host port for edge NATS monitor                | default `8322`      |
+| `EDGE_MINIO_PORT`           | host port for edge MinIO API                   | default `9100`      |
+| `EDGE_MINIO_CONSOLE_PORT`   | host port for edge MinIO console               | default `9101`      |
+| `EDGE_POSTGRES_BIND`        | address edge Postgres is published on          | default `127.0.0.1` |
+| `EDGE_NATS_BIND`            | address edge NATS is published on              | default `127.0.0.1` |
+| `EDGE_MINIO_BIND`           | address the edge MinIO API is published on     | default `127.0.0.1` |
+| `EDGE_MINIO_CONSOLE_BIND`   | address the edge MinIO console is published on | default `127.0.0.1` |
+| `EDGE_ATLAS_HTTP_PORT`      | host port for edge atlas HTTP                  | default `8180`      |
+| `EDGE_ATLAS_GRPC_PORT`      | host port for edge atlas gRPC                  | default `50151`     |
+| `EDGE_WEB_PORT`             | host port for edge web frontend                | default `3100`      |
 
 The DSNs point at the edge Postgres container's INTERNAL hostname
 (`postgres-edge`), not the stable one:

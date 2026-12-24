@@ -105,7 +105,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-security_atlas}
       POSTGRES_HOST_AUTH_METHOD: ${POSTGRES_HOST_AUTH_METHOD-trust}
     ports:
-      - "${EDGE_POSTGRES_PORT:-5532}:5432"
+      # Loopback only: see EDGE_POSTGRES_BIND in .env.example before widening.
+      - "${EDGE_POSTGRES_BIND:-127.0.0.1}:${EDGE_POSTGRES_PORT:-5532}:5432"
     volumes:
       - pg-data-edge:/var/lib/postgresql/data
       # Same self-bootstrapping role-init script as the bundled stack —
@@ -134,8 +135,9 @@ services:
       - "--http_port"
       - "8222"
     ports:
-      - "${EDGE_NATS_PORT:-4322}:4222"
-      - "${EDGE_NATS_MONITOR_PORT:-8322}:8222"
+      # Loopback only: see EDGE_NATS_BIND in .env.example before widening.
+      - "${EDGE_NATS_BIND:-127.0.0.1}:${EDGE_NATS_PORT:-4322}:4222"
+      - "${EDGE_NATS_BIND:-127.0.0.1}:${EDGE_NATS_MONITOR_PORT:-8322}:8222"
     volumes:
       - nats-data-edge:/data
     healthcheck:
@@ -155,8 +157,9 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?}
     ports:
-      - "${EDGE_MINIO_PORT:-9100}:9000"
-      - "${EDGE_MINIO_CONSOLE_PORT:-9101}:9001"
+      # Loopback only: see EDGE_MINIO_BIND in .env.example before widening.
+      - "${EDGE_MINIO_BIND:-127.0.0.1}:${EDGE_MINIO_PORT:-9100}:9000"
+      - "${EDGE_MINIO_CONSOLE_BIND:-127.0.0.1}:${EDGE_MINIO_CONSOLE_PORT:-9101}:9001"
     volumes:
       - minio-data-edge:/data
     healthcheck:
