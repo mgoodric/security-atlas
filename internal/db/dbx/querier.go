@@ -654,6 +654,9 @@ type Querier interface {
 	// so a deleted YAML edge is reflected in the DB. Safe because cascade
 	// edges are derived content (catalogs/metrics/*.yaml is the source).
 	DeleteAllMetricCascadeEdges(ctx context.Context) error
+	// DeleteBoardNarrativeSection removes a rejected draft. Its text stays in
+	// ai_generations (#3440).
+	DeleteBoardNarrativeSection(ctx context.Context, arg DeleteBoardNarrativeSectionParams) error
 	// Clear a Subcategory selection (the operator removed the target outcome).
 	// Returns the deleted row so the caller can audit what was cleared.
 	DeleteCsfProfileSelection(ctx context.Context, arg DeleteCsfProfileSelectionParams) (CsfProfileSelection, error)
@@ -766,6 +769,9 @@ type Querier interface {
 	// (tenant_id, content_hash) WHERE content_hash IS NOT NULL keeps the
 	// result single-row.
 	FindArtifactByHash(ctx context.Context, arg FindArtifactByHashParams) (Artifact, error)
+	// FindBoardNarrativeGeneration names the newest generation record that holds a
+	// draft's text (#3440).
+	FindBoardNarrativeGeneration(ctx context.Context, arg FindBoardNarrativeGenerationParams) (pgtype.UUID, error)
 	// Transition a run to failed with a short reason. Never carries credentials.
 	FinishBackupRunFailed(ctx context.Context, arg FinishBackupRunFailedParams) (BackupRun, error)
 	// Transition a run to succeeded with the produced/verified artifact details.
@@ -1437,6 +1443,9 @@ type Querier interface {
 	// `_031`): there is no UPDATE/DELETE path. A re-generation for the same
 	// period_end is a NEW row with a NEW id — never an edit (AC anti-criterion).
 	InsertBoardBrief(ctx context.Context, arg InsertBoardBriefParams) (BoardBrief, error)
+	// InsertBoardNarrativeRejectAudit records a rejected draft in the decision
+	// audit log, on the reject's own transaction (#3440).
+	InsertBoardNarrativeRejectAudit(ctx context.Context, arg InsertBoardNarrativeRejectAuditParams) error
 	// Slice 032: quarterly board pack queries.
 	//
 	// The quarterly board pack (canvas §7.5) has a DRAFT -> PUBLISHED lifecycle
@@ -2275,6 +2284,9 @@ type Querier interface {
 	ListAuditorsForPeriod(ctx context.Context, arg ListAuditorsForPeriodParams) ([]ListAuditorsForPeriodRow, error)
 	// Enumerate every brief for the tenant, newest report-date first.
 	ListBoardBriefs(ctx context.Context, tenantID pgtype.UUID) ([]BoardBrief, error)
+	// ListBoardNarrativeSections returns a period's stored sections for the
+	// narrative page (#3440). With approved_only the unapproved ones are left out.
+	ListBoardNarrativeSections(ctx context.Context, arg ListBoardNarrativeSectionsParams) ([]BoardNarrativeSection, error)
 	// Enumerate every pack for the tenant, newest report-date first.
 	ListBoardPacks(ctx context.Context, tenantID pgtype.UUID) ([]BoardPack, error)
 	// Slice 094 — compliance calendar backend read query.
@@ -3933,6 +3945,9 @@ type Querier interface {
 	// serialise: the import decides "open or frozen" on a row no freeze can
 	// change until the import commits.
 	LockAuditPeriodsOverlapping(ctx context.Context, arg LockAuditPeriodsOverlappingParams) ([]AuditPeriod, error)
+	// LockBoardNarrativeSection reads one section and holds its row until the
+	// transaction ends, so a reject decides on the state it deletes (#3440).
+	LockBoardNarrativeSection(ctx context.Context, arg LockBoardNarrativeSectionParams) (BoardNarrativeSection, error)
 	// #2618: serialises two requests carrying the same Idempotency-Key, so the
 	// second waits for the first to commit and then replays it. Released at
 	// the end of the transaction. Namespace 12 is

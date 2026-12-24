@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -115,5 +116,27 @@ func TestRunResetBootstrapGRPC_RefusalSuggestsForce(t *testing.T) {
 	err := runResetBootstrap("", false, "", 0)
 	if err == nil || !strings.Contains(err.Error(), "--force") {
 		t.Fatalf("err = %v, want the --force hint", err)
+	}
+}
+
+// #3375: the output and the flag help say what the recovery key is for and
+// what it isn't, and name the way back into the web app.
+func TestResetBootstrap_SaysWhatTheKeyIsFor(t *testing.T) {
+	startFakeResetServer(t, &fakeResetServer{}, "bootstrap-api-key")
+	var out bytes.Buffer
+	cmdCredentialsStdout = func() io.Writer { return &out }
+	if err := runResetBootstrap("", true, "", 0); err != nil {
+		t.Fatalf("runResetBootstrap: %v", err)
+	}
+	for _, want := range []string{"API key administration over gRPC", "does not sign in to the web app", "users reset-password", "3.0.0"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	help := newCredentialsIssueCmd().Flags().Lookup("reset-bootstrap").Usage
+	for _, want := range []string{"API key administration over gRPC", "does not sign in to the web app", "users reset-password"} {
+		if !strings.Contains(help, want) {
+			t.Errorf("--reset-bootstrap help lacks %q: %s", want, help)
+		}
 	}
 }
