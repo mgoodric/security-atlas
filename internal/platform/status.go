@@ -188,9 +188,9 @@ func (s *Status) BootstrapTenantID(ctx context.Context) (uuid.UUID, error) {
 
 // SignInEndsFirstInstall reports whether a sign-in by userID to tenantID
 // ends the first-install state: the user is an admin of the bootstrap tenant,
-// or a super admin. A super admin is matched as the token resolver matches
-// one: on this user row, or on a row of the same IdP principal in another
-// tenant. It reads across tenants, so it needs the migrate pool.
+// or a super admin. A super admin is matched on this user row, or on a row of
+// the same IdP principal in another tenant whose `status` is active. It reads
+// across tenants, so it needs the migrate pool.
 func (s *Status) SignInEndsFirstInstall(ctx context.Context, userID, tenantID uuid.UUID) (bool, error) {
 	if s.writePool == nil {
 		return false, ErrWriteNotConfigured

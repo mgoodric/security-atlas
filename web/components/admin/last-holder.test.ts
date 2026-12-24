@@ -61,17 +61,31 @@ describe("lastAdminReason", () => {
 });
 
 describe("lastSuperAdminReason", () => {
-  const sa = (id: string): SuperAdminRow => ({
+  const sa = (id: string, can_sign_in?: boolean): SuperAdminRow => ({
     user_id: id,
     granted_at: "2026-01-01T00:00:00Z",
     granted_via: "manual_grant",
+    can_sign_in,
   });
 
   it("withholds demote when one super admin remains", () => {
-    expect(lastSuperAdminReason([sa("a")])).toBe(LAST_SUPER_ADMIN_REASON);
+    const only = sa("a", true);
+    expect(lastSuperAdminReason(only, [only])).toBe(LAST_SUPER_ADMIN_REASON);
   });
 
-  it("offers demote when there are two", () => {
-    expect(lastSuperAdminReason([sa("a"), sa("b")])).toBeUndefined();
+  it("offers demote when another can sign in", () => {
+    const rows = [sa("a", true), sa("b", true)];
+    expect(lastSuperAdminReason(rows[0], rows)).toBeUndefined();
+  });
+
+  it("goes by the other rows, not the row itself", () => {
+    const rows = [sa("a", true), sa("b", false)];
+    expect(lastSuperAdminReason(rows[0], rows)).toBe(LAST_SUPER_ADMIN_REASON);
+    expect(lastSuperAdminReason(rows[1], rows)).toBeUndefined();
+  });
+
+  it("offers demote and leaves it to the server when the list cannot say", () => {
+    const rows = [sa("a"), sa("b")];
+    expect(lastSuperAdminReason(rows[0], rows)).toBeUndefined();
   });
 });

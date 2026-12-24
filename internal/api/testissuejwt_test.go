@@ -492,7 +492,7 @@ func TestIssueTestJWT_SuperAdminNonUUIDSubject_500(t *testing.T) {
 func TestGrantTestSuperAdmin_RefusesOutsideTestMode(t *testing.T) {
 	t.Setenv("ATLAS_TEST_MODE", "")
 	srv := New(Config{})
-	if err := srv.grantTestSuperAdmin(context.Background(), uuid.NewString()); err == nil {
+	if err := srv.grantTestSuperAdmin(context.Background(), uuid.New(), uuid.NewString()); err == nil {
 		t.Fatal("grantTestSuperAdmin succeeded with ATLAS_TEST_MODE unset")
 	}
 }

@@ -116,6 +116,20 @@ func seedSuperAdmin(t *testing.T, userID uuid.UUID, grantedVia string) {
 	})
 }
 
+// seedAccount inserts a usable users row for id in tenantID.
+func seedAccount(t *testing.T, tenantID, id uuid.UUID) {
+	t.Helper()
+	if _, err := adminPool.Exec(context.Background(),
+		`INSERT INTO users (id, tenant_id, email, display_name, status)
+		 VALUES ($1, $2, $3, 'Account', 'active')`,
+		id, tenantID, "sa-"+id.String()+"@example.com"); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = adminPool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, id)
+	})
+}
+
 // resetSuperAdmins drops all super_admins rows so each test starts
 // from a clean baseline. Also clears the audit log + any me_audit_log
 // rows tagged with super_admin actions to keep cross-test assertions
@@ -141,7 +155,7 @@ func resetSuperAdmins(t *testing.T) {
 // `atlas:super_admin=true`.
 func newRouter(t *testing.T, tenantID uuid.UUID, userID uuid.UUID, superAdmin bool) http.Handler {
 	t.Helper()
-	return newRouterWith(t, adminsuperadmins.New(appPool), tenantID, userID, superAdmin)
+	return newRouterWith(t, adminsuperadmins.New(appPool).SetAuthPool(adminPool), tenantID, userID, superAdmin)
 }
 
 func newRouterWith(t *testing.T, h *adminsuperadmins.Handler, tenantID uuid.UUID, userID uuid.UUID, superAdmin bool) http.Handler {
@@ -209,8 +223,10 @@ func TestGrant_HappyPath(t *testing.T) {
 	resetSuperAdmins(t)
 	tenantID := seedTenant(t, "Tenant for grant happy")
 	actorID := uuid.New()
+	seedAccount(t, tenantID, actorID)
 	seedSuperAdmin(t, actorID, "bootstrap_first_install") // actor exists so demote-not-the-last works
 	targetID := uuid.New()
+	seedAccount(t, tenantID, targetID)
 	t.Cleanup(func() {
 		_, _ = adminPool.Exec(context.Background(),
 			`DELETE FROM super_admin_audit_log WHERE target_user_id = $1`, targetID)
@@ -264,8 +280,10 @@ func TestGrant_Idempotent(t *testing.T) {
 	resetSuperAdmins(t)
 	tenantID := seedTenant(t, "Tenant for grant idempotent")
 	actorID := uuid.New()
+	seedAccount(t, tenantID, actorID)
 	seedSuperAdmin(t, actorID, "bootstrap_first_install")
 	targetID := uuid.New()
+	seedAccount(t, tenantID, targetID)
 	seedSuperAdmin(t, targetID, "manual_grant")
 
 	h := newRouter(t, tenantID, actorID, true)
@@ -330,8 +348,10 @@ func TestDemote_HappyPath(t *testing.T) {
 	resetSuperAdmins(t)
 	tenantID := seedTenant(t, "Tenant for demote happy")
 	actorID := uuid.New()
+	seedAccount(t, tenantID, actorID)
 	seedSuperAdmin(t, actorID, "bootstrap_first_install")
 	targetID := uuid.New()
+	seedAccount(t, tenantID, targetID)
 	seedSuperAdmin(t, targetID, "manual_grant")
 
 	h := newRouter(t, tenantID, actorID, true)
@@ -412,7 +432,9 @@ func TestDemote_ConcurrentLastSuperAdmin(t *testing.T) {
 	resetSuperAdmins(t)
 	tenantID := seedTenant(t, "Tenant concurrent demote")
 	actorID := uuid.New()
+	seedAccount(t, tenantID, actorID)
 	siblingID := uuid.New()
+	seedAccount(t, tenantID, siblingID)
 	seedSuperAdmin(t, actorID, "bootstrap_first_install")
 	seedSuperAdmin(t, siblingID, "manual_grant")
 
@@ -540,7 +562,7 @@ func TestList_NamesSuperAdminFromAnotherTenant(t *testing.T) {
 	}
 
 	// Session tenant only: the row is unnamed.
-	res, body := doRequest(t, newRouter(t, sessionTenant, callerID, true),
+	res, body := doRequest(t, newRouterWith(t, adminsuperadmins.New(appPool), sessionTenant, callerID, true),
 		http.MethodGet, "/v1/admin/super-admins", nil)
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("list: %d %v", res.StatusCode, body)

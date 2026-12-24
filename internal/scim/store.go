@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
 	"github.com/mgoodric/security-atlas/internal/auth/users"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
@@ -35,15 +37,35 @@ const (
 	// tenant with no active admin (#2273). It is written in addition to the
 	// deprovision's own row.
 	ActionLastAdminDeprovisioned = "tenant_last_admin_deprovisioned"
+	// ActionDeprovisionRefused records a deactivation refused because it
+	// would have left no usable super_admin.
+	ActionDeprovisionRefused = "user.deprovision_refused"
+	// ActionAddressChangeRefused records a request refused because it would
+	// have changed an address the account keeps.
+	ActionAddressChangeRefused = "user.address_change_refused"
 )
 
 // ErrUserNotFound is returned when no user matches under the tenant.
 var ErrUserNotFound = errors.New("scim: user not found")
 
 // ErrConflict is returned when a Create collides with an existing user
-// (duplicate externalId or email in the tenant). RFC 7644 §3.3 maps this to
+// (duplicate externalId or email in the tenant), or a Replace renames to an
+// address another account has. RFC 7644 §3.3 maps this to
 // 409 with scimType=uniqueness.
 var ErrConflict = errors.New("scim: user already exists")
+
+// ErrLastSuperAdmin is returned when a deactivation would leave the install
+// with no account that can act as super_admin.
+var ErrLastSuperAdmin = errors.New("scim: cannot deactivate the last active super_admin; grant super_admin to another active user first")
+
+// ErrAddressKept is returned when a change would give a different address to
+// an account that keeps its address against SCIM: one SCIM did not create, or
+// one holding the admin or super_admin role. A request that deactivates the
+// account is not refused for this; the address stays.
+var ErrAddressKept = errors.New("scim: cannot change the address of this account")
+
+// ErrInvalidPatch is a PatchOp value of the wrong type: the caller's error.
+var ErrInvalidPatch = errors.New("scim: invalid PatchOp")
 
 // DomainUser is the platform-side projection of a provisioned user. The
 // handler renders this into the SCIM wire User.
@@ -64,6 +86,9 @@ type DomainUser struct {
 type Store struct {
 	pool  *pgxpool.Pool
 	creds CredentialRevoker
+	// authPool is the BYPASSRLS pool; super_admin grants sit on accounts in
+	// any tenant.
+	authPool *pgxpool.Pool
 	// notify replaces the super-admin notifier when set; nil calls the SQL
 	// function. Only tests set it, to inject a notify failure (#2504).
 	notify func(context.Context, dbx.DBTX, dbx.NotifySuperAdminsLastAdminDeprovisionedParams) (int32, error)
@@ -82,6 +107,13 @@ func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 // WithCredentialRevoker wires the after-commit in-memory key revocation.
 func (s *Store) WithCredentialRevoker(c CredentialRevoker) *Store {
 	s.creds = c
+	return s
+}
+
+// WithAuthPool wires the BYPASSRLS pool that counts super_admins across
+// tenants.
+func (s *Store) WithAuthPool(p *pgxpool.Pool) *Store {
+	s.authPool = p
 	return s
 }
 
@@ -244,9 +276,15 @@ func (s *Store) FindByUserName(ctx context.Context, tenantID, userName string) (
 
 // ReplaceInput is the SCIM Replace (PUT) attribute allow-list. No roles.
 type ReplaceInput struct {
-	UserName    string // email
+	UserName    string // email; empty only on a deactivation, which keeps it
 	DisplayName string
+	// NameOmitted says the request gave no name and DisplayName is a fallback.
+	// The stored name stays when the stored address does.
+	NameOmitted bool
 	Active      bool
+	// KeepActive leaves the account's state as it is and ignores Active: the
+	// request did not name it.
+	KeepActive bool
 }
 
 // Replace overwrites the mutable SCIM attributes (AC-1 Replace). When the
@@ -258,34 +296,84 @@ func (s *Store) Replace(ctx context.Context, actorCredentialID uuid.UUID, tenant
 	if err != nil {
 		return DomainUser{}, err
 	}
+	counter, release, err := s.grantCounter(ctx)
+	if err != nil {
+		return DomainUser{}, err
+	}
+	defer release()
 	var out DomainUser
 	deprovisioned := false
 	err = s.inTxWith(ctx, func(ctx context.Context, tx pgx.Tx, q *dbx.Queries) error {
-		prev, gErr := q.GetUserByID(ctx, dbx.GetUserByIDParams{
-			TenantID: tIDU, ID: pgtype.UUID{Bytes: id, Valid: true},
-		})
-		if gErr != nil {
-			if errors.Is(gErr, pgx.ErrNoRows) {
-				return ErrUserNotFound
-			}
-			return gErr
+		deactivates := !in.KeepActive && !in.Active
+		// The roster lock and the super_admin lock are taken for every PUT: it
+		// names an address, and the roles that keep one are read under them.
+		prev, watch, rErr := s.lockAndRead(ctx, tx, q, tIDU, id, true, deactivates)
+		if rErr != nil {
+			return rErr
 		}
-		watch, wErr := s.watchAdmins(ctx, q, tIDU, prev.Active && !in.Active)
-		if wErr != nil {
-			return wErr
+		// Before guardGrant, which can end a grant this request is judged by.
+		kept, rErr := keepsAddress(ctx, tx, counter, prev)
+		if rErr != nil {
+			return rErr
+		}
+		email, addressKept := in.UserName, false
+		switch {
+		case kept:
+			if !sameAddress(prev, in.UserName) {
+				if !deactivates {
+					return ErrAddressKept
+				}
+				addressKept = true
+			}
+			// The stored spelling stays, whatever case the request used.
+			email = prev.Email
+		case in.UserName == "":
+			if !deactivates {
+				return errors.New("scim: replace without an address")
+			}
+			email, addressKept = prev.Email, true
+		}
+		wasUsable := users.SignInAllowed(prev.Status, prev.Active)
+		usable, active := in.Active, in.Active
+		if in.KeepActive {
+			usable, active = wasUsable, prev.Active
+		}
+		grant, gErr := guardGrant(ctx, tx, counter, actorCredentialID, uuid.UUID(tIDU.Bytes), id,
+			wasUsable, usable)
+		if gErr != nil {
+			return gErr
 		}
 		// The address lock before the row lock, the order an SSO sign-in's
 		// upsert takes them in; the users triggers would take them the other
 		// way round and the two could deadlock (#3262).
-		if _, lErr := tx.Exec(ctx, `SELECT lock_user_email($1, $2)`, tIDU, in.UserName); lErr != nil {
+		if _, lErr := tx.Exec(ctx, `SELECT lock_user_email($1, $2)`, tIDU, email); lErr != nil {
 			return fmt.Errorf("scim: lock address: %w", lErr)
+		}
+		// A taken address must not fail a deactivation. Read under the address
+		// lock, so nothing takes it afterwards.
+		if deactivates && email != prev.Email {
+			taken, tErr := addressTaken(ctx, tx, tIDU, id, email)
+			if tErr != nil {
+				return tErr
+			}
+			if taken {
+				email, addressKept = prev.Email, true
+				if _, lErr := tx.Exec(ctx, `SELECT lock_user_email($1, $2)`, tIDU, email); lErr != nil {
+					return fmt.Errorf("scim: lock address: %w", lErr)
+				}
+			}
+		}
+		displayName := in.DisplayName
+		if addressKept && in.NameOmitted {
+			displayName = prev.DisplayName
 		}
 		row, rErr := q.ReplaceSCIMUser(ctx, dbx.ReplaceSCIMUserParams{
 			TenantID:    tIDU,
 			ID:          pgtype.UUID{Bytes: id, Valid: true},
-			DisplayName: in.DisplayName,
-			Email:       in.UserName,
-			Active:      in.Active,
+			DisplayName: displayName,
+			Email:       email,
+			Active:      active,
+			KeepState:   in.KeepActive,
 		})
 		if rErr != nil {
 			// Another user holds the new address, in any letter case (#3312).
@@ -296,23 +384,29 @@ func (s *Store) Replace(ctx context.Context, actorCredentialID uuid.UUID, tenant
 		}
 		out = domainUserFromRow(row)
 		action := ActionReplace
-		if prev.Active && !in.Active {
+		if prev.Active && !active {
 			if rErr := s.revokeAccess(ctx, q, tIDU, id); rErr != nil {
 				return rErr
 			}
 			deprovisioned = true
 			action = ActionDeprovision
-		} else if !prev.Active && in.Active {
+		} else if !prev.Active && active {
 			action = ActionReprovision
 		}
-		if aErr := s.writeAudit(ctx, q, tIDU, actorCredentialID, id, action, map[string]any{
-			"active": in.Active,
-		}); aErr != nil {
+		detail := map[string]any{"active": active}
+		if addressKept {
+			detail["address_kept"] = true
+		}
+		if grant != "" {
+			detail["super_admin_grant"] = grant
+		}
+		if aErr := s.writeAudit(ctx, q, tIDU, actorCredentialID, id, action, detail); aErr != nil {
 			return aErr
 		}
 		return s.alertIfLastAdmin(ctx, tx, watch, tIDU, actorCredentialID, id)
 	})
 	if err != nil {
+		s.reportIfRefused(ctx, err, actorCredentialID, tIDU, id)
 		return DomainUser{}, err
 	}
 	if deprovisioned {
@@ -335,21 +429,44 @@ func (s *Store) Patch(ctx context.Context, actorCredentialID uuid.UUID, tenantID
 	if perr != nil {
 		return DomainUser{}, perr
 	}
+	namesAddress := len(intent.userNames) > 0
+	var counter superadmin.Querier
+	if intent.setActive || namesAddress {
+		c, release, err := s.grantCounter(ctx)
+		if err != nil {
+			return DomainUser{}, err
+		}
+		defer release()
+		counter = c
+	}
 	var out DomainUser
 	deprovisioned := false
 	err = s.inTxWith(ctx, func(ctx context.Context, tx pgx.Tx, q *dbx.Queries) error {
-		prev, gErr := q.GetUserByID(ctx, dbx.GetUserByIDParams{
-			TenantID: tIDU, ID: pgtype.UUID{Bytes: id, Valid: true},
-		})
+		prev, watch, gErr := s.lockAndRead(ctx, tx, q, tIDU, id,
+			intent.setActive || namesAddress, intent.setActive && !intent.active)
 		if gErr != nil {
-			if errors.Is(gErr, pgx.ErrNoRows) {
-				return ErrUserNotFound
-			}
 			return gErr
 		}
-		watch, wErr := s.watchAdmins(ctx, q, tIDU, prev.Active && intent.setActive && !intent.active)
-		if wErr != nil {
-			return wErr
+		addressKept := false
+		if namesAddress {
+			kept, kErr := keepsAddress(ctx, tx, counter, prev)
+			if kErr != nil {
+				return kErr
+			}
+			if kept && !sameAddress(prev, intent.userNames...) {
+				if !intent.setActive || intent.active {
+					return ErrAddressKept
+				}
+				addressKept = true
+			}
+		}
+		var grant string
+		if intent.setActive {
+			grant, gErr = guardGrant(ctx, tx, counter, actorCredentialID, uuid.UUID(tIDU.Bytes), id,
+				users.SignInAllowed(prev.Status, prev.Active), intent.active)
+			if gErr != nil {
+				return gErr
+			}
 		}
 		row := prev
 		if intent.setDisplayName {
@@ -379,16 +496,24 @@ func (s *Store) Patch(ctx context.Context, actorCredentialID uuid.UUID, tenantID
 			}
 		}
 		out = domainUserFromRow(row)
-		if aErr := s.writeAudit(ctx, q, tIDU, actorCredentialID, id, action, map[string]any{
+		detail := map[string]any{
 			"set_active":       intent.setActive,
 			"active":           intent.active,
 			"set_display_name": intent.setDisplayName,
-		}); aErr != nil {
+		}
+		if addressKept {
+			detail["address_kept"] = true
+		}
+		if grant != "" {
+			detail["super_admin_grant"] = grant
+		}
+		if aErr := s.writeAudit(ctx, q, tIDU, actorCredentialID, id, action, detail); aErr != nil {
 			return aErr
 		}
 		return s.alertIfLastAdmin(ctx, tx, watch, tIDU, actorCredentialID, id)
 	})
 	if err != nil {
+		s.reportIfRefused(ctx, err, actorCredentialID, tIDU, id)
 		return DomainUser{}, err
 	}
 	if deprovisioned {
@@ -406,19 +531,19 @@ func (s *Store) Delete(ctx context.Context, actorCredentialID uuid.UUID, tenantI
 	if err != nil {
 		return err
 	}
+	counter, release, err := s.grantCounter(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	err = s.inTxWith(ctx, func(ctx context.Context, tx pgx.Tx, q *dbx.Queries) error {
-		prev, gErr := q.GetUserByID(ctx, dbx.GetUserByIDParams{
-			TenantID: tIDU, ID: pgtype.UUID{Bytes: id, Valid: true},
-		})
-		if gErr != nil {
-			if errors.Is(gErr, pgx.ErrNoRows) {
-				return ErrUserNotFound
-			}
-			return gErr
+		prev, watch, rErr := s.lockAndRead(ctx, tx, q, tIDU, id, true, true)
+		if rErr != nil {
+			return rErr
 		}
-		watch, wErr := s.watchAdmins(ctx, q, tIDU, prev.Active)
-		if wErr != nil {
-			return wErr
+		if _, gErr := guardGrant(ctx, tx, counter, actorCredentialID, uuid.UUID(tIDU.Bytes), id,
+			users.SignInAllowed(prev.Status, prev.Active), false); gErr != nil {
+			return gErr
 		}
 		if _, sErr := q.SetSCIMUserActive(ctx, dbx.SetSCIMUserActiveParams{
 			TenantID: tIDU, ID: pgtype.UUID{Bytes: id, Valid: true}, Active: false,
@@ -436,6 +561,7 @@ func (s *Store) Delete(ctx context.Context, actorCredentialID uuid.UUID, tenantI
 		return s.alertIfLastAdmin(ctx, tx, watch, tIDU, actorCredentialID, id)
 	})
 	if err != nil {
+		s.reportIfRefused(ctx, err, actorCredentialID, tIDU, id)
 		return err
 	}
 	s.forgetCredentials(tenantID, id)
@@ -451,6 +577,60 @@ type patchIntent struct {
 	active         bool
 	setDisplayName bool
 	displayName    string
+	// userNames are the addresses the request names. They are never written;
+	// an account that keeps its address refuses a different one.
+	userNames []string
+}
+
+// keepsAddress reports whether SCIM may not change the account's address: SCIM
+// did not create it, or it holds admin in this tenant or a super_admin grant,
+// however it got either. The caller holds the roster and super_admin locks.
+// counter sees super_admin identities in every tenant; without one, only those
+// the tenant can see count.
+func keepsAddress(ctx context.Context, tx pgx.Tx, counter superadmin.Querier, user dbx.User) (bool, error) {
+	if !user.ScimManaged {
+		return true, nil
+	}
+	id := uuid.UUID(user.ID.Bytes)
+	var admin bool
+	if err := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM user_roles
+		  WHERE tenant_id = $1 AND user_id = $2 AND role = 'admin')`,
+		user.TenantID, id.String(),
+	).Scan(&admin); err != nil {
+		return false, fmt.Errorf("scim: read admin role: %w", err)
+	}
+	if admin {
+		return true, nil
+	}
+	if counter == nil {
+		counter = tx
+	}
+	return superadmin.HasGrant(ctx, counter, id)
+}
+
+// sameAddress reports whether every address is the account's, ignoring letter
+// case and blanks around it. A stored address may have them.
+func sameAddress(user dbx.User, addresses ...string) bool {
+	for _, a := range addresses {
+		if !strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(user.Email)) {
+			return false
+		}
+	}
+	return true
+}
+
+// addressTaken reports whether another account of the tenant has the address,
+// ignoring letter case.
+func addressTaken(ctx context.Context, tx pgx.Tx, tenantID pgtype.UUID, id uuid.UUID, address string) (bool, error) {
+	var taken bool
+	if err := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM users WHERE tenant_id = $1 AND lower(email) = lower($2) AND id <> $3)`,
+		tenantID, address, id,
+	).Scan(&taken); err != nil {
+		return false, fmt.Errorf("scim: read address: %w", err)
+	}
+	return taken, nil
 }
 
 // planPatch walks the operations and extracts ONLY the allow-listed
@@ -472,20 +652,24 @@ func planPatch(ops []PatchOperation) (patchIntent, error) {
 		case "active":
 			b, ok := decodeBool(op.Value)
 			if !ok {
-				return patchIntent{}, fmt.Errorf("scim: PatchOp `active` value must be boolean")
+				return patchIntent{}, fmt.Errorf("%w: `active` value must be boolean", ErrInvalidPatch)
 			}
 			intent.setActive = true
 			intent.active = b
 		case "displayname":
 			str, ok := decodeString(op.Value)
 			if !ok {
-				return patchIntent{}, fmt.Errorf("scim: PatchOp `displayName` value must be string")
+				return patchIntent{}, fmt.Errorf("%w: `displayName` value must be string", ErrInvalidPatch)
 			}
 			intent.setDisplayName = true
 			intent.displayName = str
+		case "username":
+			if str, ok := decodeString(op.Value); ok {
+				intent.userNames = append(intent.userNames, strings.TrimSpace(str))
+			}
 		case "":
 			// No-path replace: value is an object of attributes (RFC 7644
-			// §3.5.2.3). Read ONLY active + displayName; ignore everything
+			// §3.5.2.3). Read ONLY active, displayName + userName; ignore everything
 			// else (notably `roles` — P0-508-3).
 			var obj map[string]json.RawMessage
 			if err := json.Unmarshal(op.Value, &obj); err != nil {
@@ -503,6 +687,10 @@ func planPatch(ops []PatchOperation) (patchIntent, error) {
 					if str, ok := decodeString(raw); ok {
 						intent.setDisplayName = true
 						intent.displayName = str
+					}
+				case "username":
+					if str, ok := decodeString(raw); ok {
+						intent.userNames = append(intent.userNames, strings.TrimSpace(str))
 					}
 					// any other key (roles, groups, ...) is ignored.
 				}
@@ -532,20 +720,18 @@ type adminWatch struct {
 }
 
 // watchAdmins takes the tenant's admin-roster lock and counts its active
-// admins when deprovisioning is true. It runs before the deprovision's
-// writes, so the count is the tenant's state before them, and holding the
-// same lock as the admin API means two concurrent deprovisions of the last
-// two admins cannot both see the other still active. The deprovision is
-// never refused (#2261 decisions D5); alertIfLastAdmin only reports.
+// admins, before the caller reads roles or writes. Holding the same lock as the
+// admin API means two concurrent deprovisions of the last two admins cannot
+// both see the other still active. Losing a tenant's last admin never refuses a
+// deprovision (#2261 decisions D5); alertIfLastAdmin only reports it, and only
+// for a deprovision. The one refusal is the last usable super_admin
+// (guardGrant).
 func (s *Store) watchAdmins(ctx context.Context, q *dbx.Queries, tenantID pgtype.UUID, deprovisioning bool) (adminWatch, error) {
-	if !deprovisioning {
-		return adminWatch{}, nil
-	}
 	g, err := users.LockAdmins(ctx, q, uuid.UUID(tenantID.Bytes))
 	if err != nil {
 		return adminWatch{}, fmt.Errorf("scim: %w", err)
 	}
-	return adminWatch{guard: g, active: true}, nil
+	return adminWatch{guard: g, active: deprovisioning}, nil
 }
 
 // alertIfLastAdmin recounts the tenant's active admins after a deprovision.

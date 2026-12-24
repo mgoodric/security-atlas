@@ -152,7 +152,6 @@ export default function SuperAdminsPage() {
   // error; the dialog has no input to point aria-describedby at, so
   // the id exists for the live-region linkage only.
   const grantErrorId = grantError ? "grant-super-admin-error" : undefined;
-  const demoteReason = lastSuperAdminReason(data ?? []);
 
   return (
     <PageShell
@@ -171,10 +170,10 @@ export default function SuperAdminsPage() {
       <Alert>
         <AlertTitle>Last super admin safeguard</AlertTitle>
         <AlertDescription>
-          Demoting the last remaining super admin would leave the platform with
-          no path to grant new super admins. The backend rejects that operation
-          with a 409 Conflict. To rotate the last super admin, first grant a
-          successor, then demote the previous holder.
+          Demoting the last super admin who can sign in would leave the platform
+          with no path to grant new super admins. The backend rejects that
+          operation with a 409 Conflict. To rotate the last super admin, first
+          grant a successor, then demote the previous holder.
         </AlertDescription>
       </Alert>
 
@@ -319,7 +318,7 @@ export default function SuperAdminsPage() {
                           {
                             id: "demote",
                             label: "Demote",
-                            disabledReason: demoteReason,
+                            disabledReason: lastSuperAdminReason(s, data ?? []),
                             onSelect: () => {
                               setDemoteError(null);
                               setDemoteTarget(s);

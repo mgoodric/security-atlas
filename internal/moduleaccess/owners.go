@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
 	"github.com/mgoodric/security-atlas/internal/authz"
 	"github.com/mgoodric/security-atlas/internal/featureflag"
 	"github.com/mgoodric/security-atlas/internal/identity"
@@ -176,7 +177,7 @@ func (s *Store) superAdmin(ctx context.Context, tenantID uuid.UUID, userID strin
 		SELECT EXISTS (
 		    SELECT 1 FROM super_admins s
 		      JOIN users u ON u.id = s.user_id
-		     WHERE s.user_id = $1 AND u.tenant_id = $2 AND u.status = 'active')`,
+		     WHERE s.user_id = $1 AND u.tenant_id = $2 AND `+superadmin.UsableAccount("u")+`)`,
 		id, tenantID).Scan(&super); err != nil {
 		return false, fmt.Errorf("moduleaccess: query super_admins: %w", err)
 	}
@@ -197,7 +198,7 @@ func (s *Store) tenantUsers(ctx context.Context, tenantID uuid.UUID) (map[string
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT u.id::text,
-		       u.status = 'active' AND EXISTS (SELECT 1 FROM super_admins s WHERE s.user_id = u.id)
+		       `+superadmin.UsableAccount("u")+` AND EXISTS (SELECT 1 FROM super_admins s WHERE s.user_id = u.id)
 		  FROM users u
 		 WHERE u.tenant_id = $1`, tenantID)
 	if err != nil {

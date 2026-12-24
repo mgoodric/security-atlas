@@ -81,7 +81,7 @@ func (s *Server) registerAdmin(root *chi.Mux, featureFlagStore *featureflag.Stor
 		root.Get("/v1/admin/scim-credentials", adminScimH.List)
 		root.Delete("/v1/admin/scim-credentials/{id}", adminScimH.Revoke)
 
-		scimUserH := scimapi.NewHandler(scim.NewStore(s.dbPool).WithCredentialRevoker(s.credStore))
+		scimUserH := scimapi.NewHandler(scim.NewStore(s.dbPool).WithAuthPool(s.authPool).WithCredentialRevoker(s.credStore))
 		// Slice 733: the SCIM /Groups resource. Membership changes drive a
 		// re-derivation through the slice-509 grouprole resolver — the SOLE path
 		// to a role (P0-733-1 / P0-733-3). The resolver is REUSED via the

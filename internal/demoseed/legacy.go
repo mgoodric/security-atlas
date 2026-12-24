@@ -47,6 +47,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
 )
 
 // ErrLegacyTeardownRefused wraps every refusal of TeardownLegacyButtonTenant,
@@ -136,8 +138,7 @@ func resolveSuperAdmin(ctx context.Context, tx pgx.Tx, email string) (uuid.UUID,
 		SELECT u.id, u.tenant_id
 		FROM users u
 		JOIN super_admins sa ON sa.user_id = u.id
-		WHERE lower(u.email) = lower($1) AND u.status = 'active'
-	`, email)
+		WHERE lower(u.email) = lower($1) AND `+superadmin.UsableAccount("u"), email)
 	if err != nil {
 		return uuid.Nil, uuid.Nil, fmt.Errorf("demoseed: resolve super admin: %w", err)
 	}

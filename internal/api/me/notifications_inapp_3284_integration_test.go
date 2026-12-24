@@ -48,6 +48,7 @@ var (
 		"personnel_security.offboarding_overdue",
 		"backup.failure",
 		"tenant.last_admin_deprovisioned",
+		"super_admin.deprovision_refused",
 	}
 )
 

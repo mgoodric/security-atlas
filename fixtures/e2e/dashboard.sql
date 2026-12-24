@@ -216,7 +216,13 @@ VALUES (
     '',
     ''
 )
-ON CONFLICT DO NOTHING;
+-- Replaces the account the test token issuer creates for a super admin.
+ON CONFLICT (id) DO UPDATE SET
+    email = EXCLUDED.email,
+    display_name = EXCLUDED.display_name,
+    idp_issuer = EXCLUDED.idp_issuer,
+    idp_subject = EXCLUDED.idp_subject
+WHERE users.email LIKE '%@test-issuer.invalid';
 
 -- #2501: the live roles the e2e token claims (settings.sql seeds the
 -- same rows). A user with no live role lacks every optional module, so

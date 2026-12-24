@@ -22,13 +22,15 @@ The first administrator of a new install becomes its first super admin.
   changes nothing.
 - **Demote** a super admin from their row, and confirm.
 
-The last remaining super admin can't be demoted, so an install is never
-left with nobody able to administer it. Grant a second super admin
-before the first one steps down.
+A grant counts only while its account can sign in, and can only be given
+to such an account. The last super admin who can sign in can't be demoted,
+removed or deactivated by SCIM, so an install is never left with nobody able
+to administer it. Grant a second super admin before the first one steps down.
 
 Removing a super admin's membership on the Users page also ends their
 grant, when the grant is on that account. A tenant admin can do this.
-Grant it again from this page if it is still needed.
+Grant it again from this page if it is still needed. The same applies after
+SCIM reactivates an account while another super admin can sign in.
 
 Ending the grant makes this an ordinary account,
 so a tenant admin can then issue a reset link for it, as for any local member,

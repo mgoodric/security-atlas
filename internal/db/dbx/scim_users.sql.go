@@ -282,8 +282,9 @@ const replaceSCIMUser = `-- name: ReplaceSCIMUser :one
 UPDATE users
 SET display_name = $3,
     email        = $4,
-    active       = $5,
-    status       = CASE WHEN $5 THEN 'active' ELSE 'disabled' END,
+    active       = CASE WHEN $6::boolean THEN active ELSE $5 END,
+    status       = CASE WHEN $6::boolean THEN status
+                        WHEN $5 THEN 'active' ELSE 'disabled' END,
     updated_at   = now()
 WHERE tenant_id = $1 AND id = $2
 RETURNING id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme
@@ -295,11 +296,13 @@ type ReplaceSCIMUserParams struct {
 	DisplayName string      `json:"display_name"`
 	Email       string      `json:"email"`
 	Active      bool        `json:"active"`
+	KeepState   bool        `json:"keep_state"`
 }
 
 // SCIM Replace (PUT) — overwrites the mutable SCIM-mapped attributes:
 // display_name, active (and the mirrored status), email. external_id and
-// roles are NOT touched here (P0-508-3: SCIM never assigns roles).
+// roles are NOT touched here (P0-508-3: SCIM never assigns roles). With
+// keep_state, a PUT that did not name `active`, both state columns stay.
 func (q *Queries) ReplaceSCIMUser(ctx context.Context, arg ReplaceSCIMUserParams) (User, error) {
 	row := q.db.QueryRow(ctx, replaceSCIMUser,
 		arg.TenantID,
@@ -307,6 +310,7 @@ func (q *Queries) ReplaceSCIMUser(ctx context.Context, arg ReplaceSCIMUserParams
 		arg.DisplayName,
 		arg.Email,
 		arg.Active,
+		arg.KeepState,
 	)
 	var i User
 	err := row.Scan(

@@ -15,8 +15,8 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/audit/sink"
 	"github.com/mgoodric/security-atlas/internal/audit/unifiedlog"
+	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
 	"github.com/mgoodric/security-atlas/internal/auth/users"
-	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
 )
 
 const (
@@ -40,12 +40,20 @@ var (
 	errLastSuperAdmin         = errors.New("last active super_admin")
 	errRestoreNeedsSuperAdmin = errors.New("restore needs super_admin")
 	errGrantNeedsUser         = errors.New("ending a grant needs a user actor")
+	errGrantKept              = errors.New("grant kept on an account that cannot sign in")
 	errNoAuthPool             = errors.New("no auth pool to count super_admins")
 )
 
 // queryRowFunc is the QueryRow of a tx or connection that sees users rows in
 // every tenant.
 type queryRowFunc func(ctx context.Context, sql string, args ...any) pgx.Row
+
+// queryRow adapts a queryRowFunc to superadmin.Querier.
+type queryRow queryRowFunc
+
+func (f queryRow) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	return f(ctx, sql, args...)
+}
 
 // accountCanSignIn reads the two columns users.SignInAllowed checks.
 func accountCanSignIn(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (bool, error) {
@@ -75,11 +83,17 @@ func holdsGrant(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID) (boo
 }
 
 // endGrant deletes the grant on the account being removed, and reports
-// whether there was one. It returns errLastSuperAdmin, deleting nothing, when
-// no other grant sits on an active account, errGrantNeedsUser for a caller
+// whether there was one. When no other grant sits on an account that can sign
+// in, it deletes nothing and returns errLastSuperAdmin if this account can
+// sign in, errGrantKept if it cannot. It returns errGrantNeedsUser for a caller
 // with no user id, which the platform audit log cannot record, and
 // errNoAuthPool when countAll is nil.
 func endGrant(ctx context.Context, tx pgx.Tx, countAll queryRowFunc, actorID, tenantID, userID uuid.UUID) (bool, error) {
+	// Before the read: a grant made meanwhile would otherwise survive the
+	// removal.
+	if err := superadmin.Lock(ctx, tx); err != nil {
+		return false, err
+	}
 	held, err := holdsGrant(ctx, tx, tenantID, userID)
 	if err != nil || !held {
 		return false, err
@@ -90,28 +104,26 @@ func endGrant(ctx context.Context, tx pgx.Tx, countAll queryRowFunc, actorID, te
 	if countAll == nil {
 		return false, errNoAuthPool
 	}
-	// The demote lock: two removals, or a removal and a demote, cannot each
-	// count the other's grant.
-	if err := advisorylock.Lock(ctx, tx, advisorylock.SuperAdminDemote, 0); err != nil {
-		return false, fmt.Errorf("acquire super_admin lock: %w", err)
-	}
-	var another bool
-	if err := countAll(ctx,
-		`SELECT EXISTS (
-		     SELECT 1 FROM super_admins sa JOIN users u ON u.id = sa.user_id
-		      WHERE u.status = 'active' AND u.active AND sa.user_id <> $1)`,
-		userID,
-	).Scan(&another); err != nil {
-		return false, fmt.Errorf("count super_admins: %w", err)
+	another, err := superadmin.OtherUsable(ctx, queryRow(countAll), userID)
+	if err != nil {
+		return false, err
 	}
 	if !another {
+		usable, uerr := accountCanSignIn(ctx, tx, userID)
+		if uerr != nil {
+			return false, uerr
+		}
+		if !usable {
+			// Removing it takes no working super_admin away. Keep the
+			// grant: ending it would leave nothing to restore.
+			return false, errGrantKept
+		}
 		return false, errLastSuperAdmin
 	}
 	tag, err := tx.Exec(ctx, `DELETE FROM super_admins WHERE user_id = $1`, userID)
 	if err != nil {
 		return false, fmt.Errorf("delete super_admin: %w", err)
 	}
-	// Zero rows: a demote took it before the lock was ours.
 	return tag.RowsAffected() > 0, nil
 }
 

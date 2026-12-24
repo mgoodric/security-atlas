@@ -47,6 +47,7 @@ func TestIntegrationIssueTestJWT_SuperAdminBackedByTable(t *testing.T) {
 	subject := testSubjectFor(tenant)
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM super_admins WHERE user_id = $1`, subject)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, subject)
 	})
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/test/issue-jwt",

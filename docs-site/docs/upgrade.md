@@ -128,6 +128,18 @@ SELECT c.bound_tenant_id AS tenant_id, c.client_id, c.name,
     value as part of this upgrade, never while the old release runs. Follow
     [Bootstrap token](#bootstrap-token).
 
+!!! warning "Check your super admin accounts first"
+
+    A grant on a deactivated account stops counting. Before you apply the
+    release, run the check in
+    [Super admin grants on accounts that cannot sign in](#super-admin-grants-on-accounts-that-cannot-sign-in).
+
+!!! warning "Addresses and installer grants"
+
+    SCIM no longer changes some addresses, a `PUT` without `active` no longer
+    reactivates, and the upgrade does not repair grants. See
+    [Addresses and installer grants](#addresses-and-installer-grants).
+
 !!! warning "Finish the rollout before resetting passwords"
 
     Upgrading to the release that ends sessions by version (#3285): finish
@@ -396,10 +408,14 @@ below.
    ```
 
    **If you changed the seeded Default Administrator**, the account whose id is
-   `c0000000-0000-4000-8000-000000000001`, set `ATLAS_DEFAULT_USER_EMAIL` in
-   `deploy/docker/.env` now, to the new address the command just printed for
-   that account. Without this the next bootstrap fails. **Never set it to the
-   address of the other account.**
+   `c0000000-0000-4000-8000-000000000001`, sign in with the new address the
+   command printed. The new release's bootstrap writes that account only when
+   it first creates it, so `ATLAS_DEFAULT_USER_EMAIL` does not need to change
+   for the upgrade. If you run the old release's bootstrap again, also after a
+   rollback, set it to the new address first. Never set it to the address of
+   the other account. Otherwise changing it is optional and keeps the sign-in
+   hints right; this applies to the chart value `bootstrap.defaultUserEmail`
+   too.
 
 3. Run the list again until it prints `no duplicate email addresses`. Until
    `atlas` stops, a sign-in or SCIM update can put an old address back, so
@@ -421,8 +437,9 @@ below.
    owns moves to the kept account.
 
 If your identity provider still sends the old address for an account you
-changed, its next sign-in or SCIM update for that account is refused. Remove
-that identity at the provider, or keep that account instead.
+changed, its next sign-in for that account is refused, and so is a SCIM `PUT`
+with the old address unless it deactivates the account. Remove that identity at
+the provider, or keep that account instead.
 
 ### Upgrade order with Helm
 
@@ -470,11 +487,6 @@ UPDATE users SET email = email || '.duplicate-' || id, updated_at = now()
  WHERE id = :'id' RETURNING email;
 SQL
 ```
-
-For the Default Administrator, set the chart value `bootstrap.defaultUserEmail`
-to its new address, on this `helm upgrade` and every later one. The warning in
-step 2 of
-[Duplicate email addresses](#duplicate-email-addresses) applies: never the other account's address.
 
 **2. Scale atlas to 0** and wait until the second command lists no pod. Remove
 any autoscaler of your own on that Deployment first.
@@ -662,6 +674,159 @@ module without it and upload the new bundle version.
 Drift snapshots no longer count a control as passing once its evidence has
 expired. The first snapshot after the upgrade can therefore show such controls
 as flipped out. Earlier snapshots are not changed.
+
+---
+
+### Super admin grants on accounts that cannot sign in
+
+A super admin grant now counts only while the account holding it can sign in:
+`status` is `active` and `active` is true. This also applies when the person
+signs in through their account in another tenant. If the only grant sits on a
+deactivated account, the install has no working super admin after this
+upgrade, even where one worked before.
+
+**Before upgrading**, list every grant and the state of its account. With the
+bundled database:
+
+```bash
+COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
+$COMPOSE exec postgres psql -U atlas_migrate -d security_atlas
+```
+
+With an external database, connect `psql` to it as `atlas_migrate`.
+
+```sql
+SELECT sa.user_id AS id, u.tenant_id, u.email, u.status, u.active
+  FROM super_admins sa LEFT JOIN users u ON u.id = sa.user_id;
+```
+
+A grant counts only on a row with `status` of `active` and `active` true. If no
+row has both, nobody will be able to act as super admin. atlas also logs a
+warning at startup when that is so.
+
+Either restore an account that already holds a grant, using its `id` from the
+list:
+
+```sql
+BEGIN;
+WITH changed AS (
+  UPDATE users SET status = 'active', active = true, updated_at = now()
+   WHERE id = '<id>' AND id IN (SELECT user_id FROM super_admins)
+  RETURNING id, tenant_id
+)
+INSERT INTO super_admin_audit_log
+  (action, target_user_id, actor_user_id, actor_tenant_id, payload_json)
+SELECT 'super_admin_grant', id, id, tenant_id,
+       '{"cause": "operator_sql", "change": "account_restored", "actor_is_target": true}'
+  FROM changed;
+COMMIT;
+```
+
+or grant super admin to an account that already works. Find its `id`:
+
+```sql
+SELECT id, tenant_id, email FROM users
+ WHERE lower(email) = lower('you@example.com') AND status = 'active' AND active;
+```
+
+```sql
+BEGIN;
+WITH changed AS (
+  INSERT INTO super_admins (user_id, granted_via)
+  SELECT id, 'manual_grant' FROM users
+   WHERE id = '<id>' AND status = 'active' AND active
+  ON CONFLICT (user_id) DO NOTHING
+  RETURNING user_id
+)
+INSERT INTO super_admin_audit_log
+  (action, target_user_id, actor_user_id, actor_tenant_id, payload_json)
+SELECT 'super_admin_grant', u.id, u.id, u.tenant_id,
+       '{"cause": "operator_sql", "change": "granted", "actor_is_target": true}'
+  FROM changed JOIN users u ON u.id = changed.user_id;
+COMMIT;
+```
+
+No user runs these statements, so the audit row names the account itself as the
+actor and says so in its payload.
+
+The person must still be able to sign in: restoring the row does not restore
+an account that was removed at your identity provider. In that case grant super
+admin to an account that can sign in.
+
+Then sign in again. The same statements recover an install that was already in
+this state.
+
+Also changed:
+
+- Granting super admin to a missing account answers 404, and to an account that
+  cannot sign in 409.
+- Demoting the last super admin who can sign in answers 409, even when other
+  grants exist on deactivated accounts.
+- SCIM refuses (409) to deactivate the last super admin who can sign in. The
+  person stays active. Grant super admin to someone else, then deactivate them
+  again or retry the failed task in your identity provider. Each refusal is
+  recorded in the SCIM audit log and logged as a warning. The in-app
+  notification goes to super admins who can sign in, which at a refusal is only
+  the account being deactivated, so do not wait for it: watch the log.
+- SCIM reactivating an account ends a grant it still holds, unless no other
+  super admin can sign in. Grant it again if it is needed.
+
+### Addresses and installer grants
+
+SCIM can no longer change the address of an account it did not create, or of
+one that holds the `admin` or `super_admin` role, however the role was granted
+(403, and nothing else in that request is applied). The exception is a request
+that sets `active` to `false`: it is applied whatever address it names, answers
+200 with the stored `userName`, and the address stays; a request that gives no
+name then keeps the stored name too. No screen or API changes an address in
+this release. For an account SCIM created, you can remove the role, let the IdP
+rename it and grant the role again.
+
+Two other changes to what your IdP sends:
+
+- a `PUT` without `userName`, or with an empty one, now answers 400, unless it
+  sets `active` to `false`: then it is applied and the address stays;
+- a `PUT` without `active` no longer reactivates a deactivated account. An IdP
+  that relied on that must send `"active": true`.
+
+A SCIM group mapped to `admin` still grants and removes that role; see
+[Linking users that SCIM provisioned](oidc-setup.md#linking-users-that-scim-provisioned).
+
+The upgrade does not repair missing or misplaced installer grants. Check for
+them with this read-only query, connected as `atlas_migrate`. A role that
+row-level security applies to can return no rows when there are findings.
+
+```sql
+WITH seed(id) AS (VALUES ('c0000000-0000-4000-8000-000000000001'::uuid)),
+findings AS (
+    SELECT r.user_id, 'admin from the installer on another account' AS finding
+      FROM user_roles r, seed
+     WHERE r.granted_by = 'system:bootstrap_seed' AND r.user_id <> seed.id::text
+    UNION ALL
+    SELECT s.user_id::text, 'first-install super_admin on another account'
+      FROM super_admins s, seed
+     WHERE s.granted_via = 'bootstrap_first_install' AND s.user_id <> seed.id
+       AND NOT EXISTS (SELECT 1 FROM user_roles r
+                        WHERE r.user_id = s.user_id::text
+                          AND r.granted_by = 'system:bootstrap_first_install')
+    UNION ALL
+    SELECT u.id::text, 'default account without admin'
+      FROM users u JOIN seed ON seed.id = u.id
+     WHERE NOT EXISTS (SELECT 1 FROM user_roles r
+                        WHERE r.tenant_id = u.tenant_id AND r.user_id = u.id::text
+                          AND r.role = 'admin')
+    UNION ALL
+    SELECT u.id::text, 'default account without super_admin'
+      FROM users u JOIN seed ON seed.id = u.id
+     WHERE NOT EXISTS (SELECT 1 FROM super_admins s WHERE s.user_id = u.id)
+)
+SELECT u.tenant_id, f.user_id, u.email, f.finding
+  FROM findings f LEFT JOIN users u ON u.id::text = f.user_id
+ ORDER BY f.finding, f.user_id;
+```
+
+A row is something to check, not necessarily a fault: you may have removed a
+grant from the default account yourself.
 
 ### Bootstrap token
 

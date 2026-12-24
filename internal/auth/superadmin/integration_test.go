@@ -78,7 +78,7 @@ func isSuperAdmin(t *testing.T, c *superadmin.DBChecker, id uuid.UUID) bool {
 func TestIntegrationDBChecker_DemoteTakesEffect(t *testing.T) {
 	pool := openAdminPool(t)
 	c := superadmin.NewDBChecker(pool)
-	userID := uuid.New() // super_admins has no FK; a bare id is the direct-match arm
+	userID := seedUser(t, pool, "", "")
 
 	if isSuperAdmin(t, c, userID) {
 		t.Fatal("ungranted user reads as super_admin")

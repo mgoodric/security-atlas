@@ -20,8 +20,10 @@
 --   6. a super_admins grant        — slice 211. platform-global, mirrors
 --                                    the slice-198 OIDC first-install path.
 --
--- Idempotent: every INSERT uses ON CONFLICT DO NOTHING so re-running the
--- bootstrap (e.g. `docker compose up` after a restart) is a safe no-op.
+-- Idempotent: re-running the bootstrap (`docker compose up -d`, `helm
+-- upgrade`) is a safe no-op. The default user, its password and its grants
+-- (4 to 6) are written only by the run that creates the user row, so a later
+-- run never restores a grant or a password that was removed.
 --
 -- This script connects as atlas_migrate (BYPASSRLS) so it can write rows
 -- across the RLS boundary during bootstrap. No application code path ever
@@ -103,15 +105,31 @@ ON CONFLICT (tenant_id, dimensions_hash) DO NOTHING;
 -- :default_user_password_hash. The two rows (users + local_credentials)
 -- are inserted in the same transaction so they live or die together —
 -- the same invariant users.Store.CreateLocal enforces in Go.
-INSERT INTO users (id, tenant_id, email, display_name, status)
-VALUES (
-    'c0000000-0000-4000-8000-000000000001',
-    :'default_tenant_id',
-    :'default_user_email',
-    'Default Administrator',
-    'active'
+--
+-- The row is skipped when the seed id exists, or when the default tenant
+-- already has the address in any letter case. seed_user_created records
+-- whether this run created it.
+WITH created AS (
+    INSERT INTO users (id, tenant_id, email, display_name, status)
+    SELECT
+        'c0000000-0000-4000-8000-000000000001'::uuid,
+        :'default_tenant_id'::uuid,
+        :'default_user_email',
+        'Default Administrator',
+        'active'
+    WHERE NOT EXISTS (
+        SELECT 1 FROM users u
+        WHERE u.id = 'c0000000-0000-4000-8000-000000000001'
+           OR (u.tenant_id = :'default_tenant_id'
+               AND lower(u.email) = lower(:'default_user_email'))
+    )
+    ON CONFLICT DO NOTHING
+    RETURNING id
 )
-ON CONFLICT (tenant_id, email) DO NOTHING;
+SELECT count(*) = 1 AS seed_user_created FROM created
+\gset
+
+\if :seed_user_created
 
 INSERT INTO local_credentials (user_id, tenant_id, password_hash, algo, params)
 VALUES (
@@ -138,18 +156,15 @@ ON CONFLICT (user_id) DO NOTHING;
 -- from the OIDC path's `'system:bootstrap_first_install'` so the
 -- audit trail tags which bootstrap shape the operator used.
 --
--- Sub-SELECT instead of hardcoded UUID: if a future slice changes the
--- seed user's id, the grant follows. user_roles.user_id is TEXT (not
--- UUID) per the slice 018 schema; the cast is required.
+-- Only the seed id is granted, never whichever row holds the address.
+-- user_roles.user_id is TEXT (not UUID) per the slice 018 schema.
 INSERT INTO user_roles (tenant_id, user_id, role, granted_by)
-SELECT
+VALUES (
     :'default_tenant_id',
-    u.id::text,
+    'c0000000-0000-4000-8000-000000000001',
     'admin',
     'system:bootstrap_seed'
-FROM users u
-WHERE u.tenant_id = :'default_tenant_id'
-  AND u.email = :'default_user_email'
+)
 ON CONFLICT (tenant_id, user_id, role) DO NOTHING;
 
 -- ===== 6. Default user super_admin grant (slice 211) =====
@@ -164,12 +179,12 @@ ON CONFLICT (tenant_id, user_id, role) DO NOTHING;
 -- super_admins has no tenant_id column (P0-198-5: super_admin is
 -- platform-global, not tenant-scoped). user_id is UUID (no cast).
 INSERT INTO super_admins (user_id, granted_via)
-SELECT
-    u.id,
+VALUES (
+    'c0000000-0000-4000-8000-000000000001',
     'bootstrap_first_install'
-FROM users u
-WHERE u.tenant_id = :'default_tenant_id'
-  AND u.email = :'default_user_email'
+)
 ON CONFLICT (user_id) DO NOTHING;
+
+\endif
 
 COMMIT;

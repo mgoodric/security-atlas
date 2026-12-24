@@ -4182,7 +4182,8 @@ type Querier interface {
 	ReplaceSCIMGroupDisplayName(ctx context.Context, arg ReplaceSCIMGroupDisplayNameParams) (ScimGroup, error)
 	// SCIM Replace (PUT) — overwrites the mutable SCIM-mapped attributes:
 	// display_name, active (and the mirrored status), email. external_id and
-	// roles are NOT touched here (P0-508-3: SCIM never assigns roles).
+	// roles are NOT touched here (P0-508-3: SCIM never assigns roles). With
+	// keep_state, a PUT that did not name `active`, both state columns stay.
 	ReplaceSCIMUser(ctx context.Context, arg ReplaceSCIMUserParams) (User, error)
 	// Citation-resolution gate (AC-5, P0-471-2): does this id name a tenant-owned
 	// ACTIVE control? A cross-tenant id is RLS-invisible, so this returns no row

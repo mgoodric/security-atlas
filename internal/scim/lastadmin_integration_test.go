@@ -108,8 +108,13 @@ var deprovisioners = map[string]func(context.Context, *scim.Store, uuid.UUID, uu
 		return err
 	},
 	"replace": func(ctx context.Context, s *scim.Store, tenant, id uuid.UUID) error {
-		_, err := s.Replace(ctx, uuid.New(), tenant.String(), id, scim.ReplaceInput{
-			UserName: "replaced-" + id.String()[:8] + "@example.com", DisplayName: "Gone", Active: false,
+		// An admin keeps its address, so the PUT repeats the stored one.
+		u, err := s.GetByID(ctx, tenant.String(), id)
+		if err != nil {
+			return err
+		}
+		_, err = s.Replace(ctx, uuid.New(), tenant.String(), id, scim.ReplaceInput{
+			UserName: u.Email, DisplayName: "Gone", Active: false,
 		})
 		return err
 	},

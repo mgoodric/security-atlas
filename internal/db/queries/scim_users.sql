@@ -47,12 +47,14 @@ ORDER BY created_at ASC, id ASC;
 -- name: ReplaceSCIMUser :one
 -- SCIM Replace (PUT) — overwrites the mutable SCIM-mapped attributes:
 -- display_name, active (and the mirrored status), email. external_id and
--- roles are NOT touched here (P0-508-3: SCIM never assigns roles).
+-- roles are NOT touched here (P0-508-3: SCIM never assigns roles). With
+-- keep_state, a PUT that did not name `active`, both state columns stay.
 UPDATE users
 SET display_name = $3,
     email        = $4,
-    active       = $5,
-    status       = CASE WHEN $5 THEN 'active' ELSE 'disabled' END,
+    active       = CASE WHEN sqlc.arg('keep_state')::boolean THEN active ELSE $5 END,
+    status       = CASE WHEN sqlc.arg('keep_state')::boolean THEN status
+                        WHEN $5 THEN 'active' ELSE 'disabled' END,
     updated_at   = now()
 WHERE tenant_id = $1 AND id = $2
 RETURNING *;

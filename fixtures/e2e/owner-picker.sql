@@ -25,7 +25,14 @@ VALUES (
     'demo-operator-subject',
     'America/New_York'
 )
-ON CONFLICT DO NOTHING;
+-- Replaces the account the test token issuer creates for a super admin.
+ON CONFLICT (id) DO UPDATE SET
+    email = EXCLUDED.email,
+    display_name = EXCLUDED.display_name,
+    idp_issuer = EXCLUDED.idp_issuer,
+    idp_subject = EXCLUDED.idp_subject,
+    time_zone = EXCLUDED.time_zone
+WHERE users.email LIKE '%@test-issuer.invalid';
 
 -- The live roles the e2e token claims (settings.sql seeds the same rows).
 INSERT INTO user_roles (tenant_id, user_id, role, granted_by)

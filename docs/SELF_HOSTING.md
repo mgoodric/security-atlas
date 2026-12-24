@@ -679,7 +679,7 @@ api /v1/admin/super-admins "{\"user_id\":\"$KEPT\"}"
 ```
 
 Then step 5, which disables the changed account and revokes its sessions and
-API keys (expect `[204]`):
+API keys (expect `[204]`, or `[200]` if it was a super admin):
 
 ```sh
 api /v1/admin/users/revoke \

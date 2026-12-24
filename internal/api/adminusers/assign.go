@@ -720,6 +720,21 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 		pool = h.authPool
 	}
 
+	// endGrant counts super_admins across tenants. A same-tenant removal takes
+	// that connection before BeginTx: auth pool then app pool, the order SCIM,
+	// grant and demote use. A cross-tenant tx is already on the BYPASSRLS
+	// pool. countAll stays nil when there is no auth pool.
+	var countAll queryRowFunc
+	if req.RemoveMembership && !useAuthPool && h.authPool != nil {
+		conn, aerr := h.authPool.Acquire(r.Context())
+		if aerr != nil {
+			httperr.WriteInternal(w, r, "acquire auth connection", aerr)
+			return
+		}
+		defer conn.Release()
+		countAll = conn.QueryRow
+	}
+
 	tx, err := pool.BeginTx(r.Context(), pgx.TxOptions{})
 	if err != nil {
 		httperr.WriteInternal(w, r, "begin tx", err)
@@ -750,23 +765,8 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// endGrant counts super_admins across tenants, on a connection taken
-	// before any lock: a lock holder must not wait for one that the lock's
-	// waiters may hold. A cross-tenant tx is already on the BYPASSRLS pool.
-	// countAll stays nil when there is no auth pool.
-	var countAll queryRowFunc
-	switch {
-	case !req.RemoveMembership:
-	case useAuthPool:
+	if req.RemoveMembership && useAuthPool {
 		countAll = tx.QueryRow
-	case h.authPool != nil:
-		conn, aerr := h.authPool.Acquire(r.Context())
-		if aerr != nil {
-			httperr.WriteInternal(w, r, "acquire auth connection", aerr)
-			return
-		}
-		defer conn.Release()
-		countAll = conn.QueryRow
 	}
 
 	// Lock the tenant's admin roster before touching roles, so two revokes
@@ -788,6 +788,9 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 	grantOutcome := ""
 	if req.RemoveMembership {
 		ended, gerr := endGrant(r.Context(), tx, countAll, actorID, destTenant, targetUserID)
+		if errors.Is(gerr, errGrantKept) {
+			grantOutcome, gerr = grantHeldNoSignIn, nil
+		}
 		if gerr != nil {
 			if errors.Is(gerr, errLastSuperAdmin) {
 				httpresp.WriteError(w, http.StatusConflict, lastSuperAdminReason)
@@ -873,6 +876,8 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 
 	if grantOutcome == grantEnded {
 		emitGrantEndedSink(r.Context(), actorID, sessionTenant, targetUserID)
+	}
+	if grantOutcome != "" {
 		httpresp.WriteJSON(w, http.StatusOK, RevokeResponse{SuperAdminGrant: grantOutcome})
 		return
 	}
