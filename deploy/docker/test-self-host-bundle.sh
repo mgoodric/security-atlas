@@ -527,6 +527,22 @@ done
 [ -n "${HEALTH_OK}" ] || fail "atlas /health never returned 200"
 log "atlas /health is 200"
 
+# Every service, the exited one-shot containers included, after a real boot.
+log "checking the container logs carry no bootstrap credential"
+ALL_LOGS="$("${COMPOSE[@]}" logs --no-color 2>&1)" || fail "docker compose logs failed"
+# Positive control: the capture must hold the server's own line about the token.
+grep -qF "fixed-token admin credential registered" <<<"${ALL_LOGS}" \
+    || fail "container logs lack the bootstrap registration line"
+BOOT_TOKEN="$(sed -n 's/^ATLAS_BOOTSTRAP_TOKEN=//p' "${ENV_FILE}")"
+[ -n "${BOOT_TOKEN}" ] || fail "no ATLAS_BOOTSTRAP_TOKEN in ${ENV_FILE}"
+if grep -qF -- "${BOOT_TOKEN}" <<<"${ALL_LOGS}"; then
+    fail "a container log holds ATLAS_BOOTSTRAP_TOKEN"
+fi
+if grep -qF "bearer=" <<<"${ALL_LOGS}"; then
+    fail "a container log holds a bearer= value"
+fi
+log "container logs carry no bootstrap credential"
+
 # ---------------------------------------------------------------------
 # DB assertions. Run psql inside the postgres container as the superuser
 # so the count queries are not RLS-filtered.

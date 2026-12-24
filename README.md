@@ -161,9 +161,9 @@ Detailed local dev setup, prerequisites, and the full `just` recipe surface live
 
 ### Your first sign-in (self-host)
 
-Sign in at `/login` with `ATLAS_DEFAULT_USER_EMAIL` and `ATLAS_DEFAULT_USER_PASSWORD` (docker-compose: your `.env`; Helm: the password is in the chart's Secret, the email is `bootstrap.defaultUserEmail`). The bootstrap admin token is an API key for gRPC and CLI use; it does not sign in to the web app. If you are locked out, run `atlas-cli users reset-password` on the server (from release 3.0.0); see the [first-time login troubleshooting page](./docs-site/docs/troubleshooting/first-login.md).
+Sign in at `/login` with `ATLAS_DEFAULT_USER_EMAIL` and `ATLAS_DEFAULT_USER_PASSWORD` (docker-compose: your `.env`; Helm: the password is in the chart's Secret, the email is `bootstrap.defaultUserEmail`), then change the password. If you are locked out, run `atlas-cli users reset-password` on the server (from release 3.0.0); see the [first-time login troubleshooting page](./docs-site/docs/troubleshooting/first-login.md).
 
-The bootstrap-token file is **deleted atomically on first successful sign-in**.
+`ATLAS_BOOTSTRAP_TOKEN` is separate: an admin API key for the CLI and SDKs on the gRPC port. It does not sign in to the web app, and the server never logs it. Until someone has signed in, it also writes it to `${ATLAS_DATA_DIR:-/var/lib/atlas}/bootstrap-token` (mode 0600). [Replace or turn it off](./docs/SELF_HOSTING.md#bootstrap-credential--rotate-it) once you have your own keys.
 
 ---
 
@@ -181,11 +181,13 @@ export BEARER_HASH_KEY="$(openssl rand -hex 32)"
 export ATLAS_DATA_DIR="$HOME/.local/share/security-atlas"
 mkdir -p "$ATLAS_DATA_DIR"
 CGO_ENABLED=0 go build -o ./bin/ ./cmd/atlas ./cmd/atlas-cli
+export ATLAS_BOOTSTRAP_TENANT=00000000-0000-4000-8000-000000000001
+export ATLAS_BOOTSTRAP_TOKEN="$(openssl rand -hex 32)"   # admin token for step 2
 ./bin/atlas &
 
 # 2. push a hello-world evidence record (the CLI speaks gRPC on :50051)
 export SECURITY_ATLAS_ENDPOINT=localhost:50051
-export SECURITY_ATLAS_TOKEN="<a credential from \`atlas-cli credentials issue\`>"
+export SECURITY_ATLAS_TOKEN="<a credential from \`atlas-cli credentials issue\`, run with the admin token>"
 ./bin/atlas-cli evidence push --insecure \
   --kind hello.world.v1 \
   --control CTL-001 \

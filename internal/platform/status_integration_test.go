@@ -19,6 +19,7 @@ package platform_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -393,5 +394,57 @@ func TestStatus_TenantCount(t *testing.T) {
 
 	if _, err := platform.NewStatus(app, nil).TenantCount(context.Background()); err == nil {
 		t.Fatalf("TenantCount with nil writePool succeeded; want ErrWriteNotConfigured")
+	}
+}
+
+func TestAnyoneSignedIn(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	ctx := context.Background()
+	resetPlatformStatus(t, admin)
+	t.Cleanup(func() { resetPlatformStatus(t, admin) })
+	if _, err := admin.Exec(ctx, `DELETE FROM sessions`); err != nil {
+		t.Fatalf("clear sessions: %v", err)
+	}
+	s := platform.NewStatus(app, admin)
+	want := func(expect bool, when string) {
+		t.Helper()
+		got, err := s.AnyoneSignedIn(ctx)
+		if err != nil || got != expect {
+			t.Fatalf("%s: AnyoneSignedIn = %v, %v; want %v", when, got, err, expect)
+		}
+	}
+	want(false, "fresh install")
+
+	// A password or SSO sign-in leaves a session and no marker.
+	tenant, user, sess := uuid.New(), uuid.New(), "sess-"+uuid.NewString()
+	t.Cleanup(func() {
+		_, _ = admin.Exec(ctx, `DELETE FROM users WHERE id = $1`, user) // cascades to sessions
+	})
+	if _, err := admin.Exec(ctx, `INSERT INTO users (id, tenant_id, email, display_name)
+		VALUES ($1, $2, $3, 'x')`, user, tenant, user.String()+"@example.com"); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	if _, err := admin.Exec(ctx, `INSERT INTO sessions (id, tenant_id, user_id, expires_at, revoked_at)
+		VALUES ($1, $2, $3, now() - interval '1 day', now())`, sess, tenant, user); err != nil {
+		t.Fatalf("insert session: %v", err)
+	}
+	want(true, "a signed-out session")
+
+	if _, err := admin.Exec(ctx, `DELETE FROM sessions WHERE id = $1`, sess); err != nil {
+		t.Fatalf("delete session: %v", err)
+	}
+	if _, err := s.MarkFirstSignin(ctx, time.Now()); err != nil {
+		t.Fatalf("mark: %v", err)
+	}
+	want(true, "marker set")
+
+	if _, err := platform.NewStatus(app, nil).AnyoneSignedIn(ctx); err == nil {
+		t.Fatal("without the migrate pool the answer must be unknown, not false")
+	}
+	// cmd/atlas passes a nil *pgxpool.Pool when DATABASE_URL is unset.
+	var unset *pgxpool.Pool
+	if _, err := platform.NewStatus(app, unset).AnyoneSignedIn(ctx); !errors.Is(err, platform.ErrWriteNotConfigured) {
+		t.Fatalf("nil migrate pool: err = %v; want ErrWriteNotConfigured", err)
 	}
 }

@@ -434,7 +434,8 @@ services:
       OSCAL_SIGNING_KEY: ${OSCAL_SIGNING_KEY:-}
       # Slice 034: HMAC key for api_keys.token_hash. Refuse-to-boot if unset.
       BEARER_HASH_KEY: ${BEARER_HASH_KEY:?}
-      # Slice 037: fixed-token admin credential for the bootstrap uploader.
+      # Slice 037: fixed-token admin API key, registered at every start; the
+      # CLI and SDKs present it on the gRPC port. `none` turns it off.
       ATLAS_BOOTSTRAP_TENANT: ${ATLAS_BOOTSTRAP_TENANT:-00000000-0000-4000-8000-000000000001}
       ATLAS_BOOTSTRAP_TOKEN: ${ATLAS_BOOTSTRAP_TOKEN:?}
       # Slice 201: opt-in test-mode env-gate. When ATLAS_TEST_MODE=1,

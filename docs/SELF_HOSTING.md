@@ -165,11 +165,29 @@ when you browse from another machine or through a TLS proxy. See the
 
 ### Bootstrap credential — rotate it
 
-`ATLAS_BOOTSTRAP_TOKEN` is a pre-shared admin token the one-shot
-bootstrap container uses to upload the control bundles. It is a
-convenience credential for first boot. Once you have signed in and
-issued a real operator API key, **revoke or rotate the bootstrap
-token** — it should not remain a long-lived admin credential.
+`ATLAS_BOOTSTRAP_TOKEN` is a pre-shared admin API key with no expiry. The
+atlas server registers it from its environment at every start, and the CLI
+and SDKs present it on the gRPC port. It is a convenience credential for
+first boot: once you have issued your own API keys, replace it or turn it
+off. `credentials revoke` and `credentials rotate` are not enough, because
+the next start registers the configured value again.
+
+Set a new value (`openssl rand -hex 32`), or `none` to turn it off, then
+restart every replica. Releases up to 2.1.0 take "none" as a real token, so
+upgrade before you set it, and set a random value before any rollback.
+
+- **docker-compose:** edit `deploy/docker/.env`, then
+  `docker compose -f deploy/docker/docker-compose.yml up -d`.
+  `docker compose restart` does not re-read `.env`.
+- **Helm, inline Secret:** `helm upgrade` with `secrets.bootstrapToken` set.
+  Leaving it unset keeps the current value.
+- **Helm, your own Secret:** edit the Secret, then
+  `kubectl rollout restart deployment/security-atlas-atlas`.
+- **Native:** change the variable and restart the server.
+
+Then, under Admin > API keys, revoke any key you do not recognise: keys
+issued with the old token outlive it. With the token off,
+`--reset-bootstrap` needs another admin API key or a super_admin JWT.
 
 ### Bring your own SCF release
 

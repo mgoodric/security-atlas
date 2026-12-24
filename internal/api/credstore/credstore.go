@@ -470,9 +470,7 @@ func (s *Store) IssueRecoveryAdmin(tenantID string, ttl time.Duration, mintedBy 
 // bearer token is the caller-supplied `token` rather than a freshly
 // generated random one. Slice 037 uses this so the offline
 // atlas-bootstrap container can authenticate control-bundle uploads with
-// a deterministic pre-shared token (ATLAS_BOOTSTRAP_TOKEN) — the existing
-// random-token issuance prints the token to stderr only, which an
-// unattended one-shot container cannot consume.
+// a deterministic pre-shared token (ATLAS_BOOTSTRAP_TOKEN).
 //
 // This is a self-host bootstrap convenience, not a production auth path:
 // the token is operator-supplied and the .env.example flags it as a

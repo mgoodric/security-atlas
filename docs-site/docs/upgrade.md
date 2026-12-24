@@ -31,6 +31,12 @@ path.
 | **Backup checkpoint**   | Always — Postgres dump + artifact-store mirror, encrypted, offsite                                                                                                                                                                 |
 | **Breaking changes**    | Read the release's `CHANGELOG.md` entry; breaking changes carry a documented upgrade path. Coming from v1.x: [Upgrading from v1.x to v2](upgrade-v1-to-v2.md)                                                                      |
 
+!!! warning "Change `ATLAS_BOOTSTRAP_TOKEN`"
+
+    Releases up to 2.1.0 wrote bootstrap credentials to the log. Set a new
+    value as part of this upgrade, never while the old release runs. Follow
+    [Bootstrap token](#bootstrap-token).
+
 !!! warning "Finish the rollout before resetting passwords"
 
     Upgrading to the release that ends sessions by version (#3285): finish
@@ -74,22 +80,35 @@ control alongside the rest of your deployment config.
 
 ## 2. Take a pre-upgrade backup checkpoint
 
+Run the shell blocks on this page in bash: zsh does not split `$COMPOSE` into
+words.
+
 This is the rollback insurance. Follow [Backup and restore](backup-restore.md)
 in full; the minimum checkpoint is:
 
 ```sh
 COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
-STAMP="$(date -u +%Y-%m-%dT%H%M%SZ)"
+STAMP="$(date -u +%Y-%m-%dT%H%M%SZ)"   # note it: a rollback needs it
+DUMP="pre-upgrade-${STAMP}.sql.gz"
+set -o pipefail
 
-# Postgres dump (the rollback substrate).
+# Postgres dump (the rollback substrate), proven complete before it counts.
 $COMPOSE exec -T postgres \
-  pg_dump -U postgres -d security_atlas --no-owner \
-  | gzip -c > "pre-upgrade-${STAMP}.sql.gz"
-shasum -a 256 "pre-upgrade-${STAMP}.sql.gz" > "pre-upgrade-${STAMP}.sql.gz.sha256"
+  pg_dump -U postgres -d security_atlas --no-owner </dev/null \
+  | gzip -c > "$DUMP" &&
+gunzip -c "$DUMP" | tail -n 10 | grep 'PostgreSQL database dump complete' &&
+gunzip -c "$DUMP" | grep -c '^COPY public.schema_migrations ' &&
+shasum -a 256 "$DUMP" > "$DUMP.sha256" &&
+echo "CHECKPOINT OK: $DUMP"
 
 # Encrypt + push offsite (see Backup and restore for the age/rclone step).
 # Mirror the artifact store too if you run MinIO.
 ```
+
+**Continue only if it printed `CHECKPOINT OK`.** These commands are for the
+compose bundle with its own Postgres. With your own Postgres
+(`DATABASE_URL_MIGRATE` points at another host), take the backup on that
+server: the bundled `postgres` is not your database.
 
 Confirm the checkpoint verifies (`shasum -a 256 -c ...`) **before** you
 touch the running deployment. A checkpoint you have not verified is not
@@ -337,18 +356,18 @@ COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/do
 # Health is green on the new version.
 curl -fsS http://localhost:8080/health        # {"status":"ok","db":"ok"}
 
-# The running binary is the version you pinned.
-$COMPOSE exec -T atlas /usr/local/bin/atlas --version
+# The checkout is the version you pinned (the bundle's binaries report "dev").
+git describe --tags
 
 # RLS policies are intact after the migration.
 $COMPOSE exec -T postgres psql -U atlas_migrate -d security_atlas \
-  -c "select count(*) from pg_policies where schemaname = 'public';"
+  -c "select count(*) from pg_policies where schemaname = 'public';" </dev/null
 
 # A signed OSCAL export still verifies — proves the data behind an
 # export survived the migration intact (see Backup and restore, drill).
 # In the web app, click "Export OSCAL bundle" on a frozen period, then, from
 # the repo root with the saved file in it (chmod 644):
-$COMPOSE run --rm --no-deps -v "$PWD:/bundle:ro" \
+$COMPOSE run --rm --no-deps -T -v "$PWD:/bundle:ro" \
   --entrypoint atlas-cli atlas-bootstrap oscal verify /bundle/<file>.json   # expect: OK
 
 # Controls left on a previous SCF release's anchors (see below).
@@ -479,47 +498,210 @@ Drift snapshots no longer count a control as passing once its evidence has
 expired. The first snapshot after the upgrade can therefore show such controls
 as flipped out. Earlier snapshots are not changed.
 
+### Bootstrap token
+
+Releases v1.0.0 to v2.1.0 wrote bootstrap credentials to the log, from v1.6.0
+the `ATLAS_BOOTSTRAP_TOKEN` value among them. It is an admin API key with no
+expiry, and `credentials revoke` and `credentials rotate` are not enough: the
+next start registers the configured value again.
+
+The new value is a random one (`openssl rand -hex 32`), or `none` to turn the
+token off. **Set it only for the new release.** An older release logs a new
+value too, and releases up to 2.1.0 take `none` as a real token.
+
+**First**, restrict or clear the logs that hold the old value: the atlas server
+log, the `atlas-bootstrap` container log or the bootstrap and migrate Job logs,
+and whatever collects them. Stop `deploy/atlas-startup-watcher` if you run it,
+which posts the token to its Discord channel.
+
+**Then** set the value for your install type.
+
+Compose:
+
+1. Update the checkout and stop the old release
+   ([step 3](#3-apply-the-new-release)).
+2. Edit `ATLAS_BOOTSTRAP_TOKEN` in `deploy/docker/.env`.
+3. Start the new release as step 3 shows, with `--build`. Without it, compose
+   recreates the old release with the new value. After `$COMPOSE build`,
+   `$COMPOSE up -d` does the same. For a later change, `$COMPOSE up -d` is
+   enough (`restart` does not re-read `.env`).
+
+The edge stack (`docker-compose.edge.yml`) runs published images: use `pull`
+where these steps say `--build`, with that stack's compose file, env file and
+project name. `up -d` without `pull` recreates the old release.
+
+Helm with `secrets.bootstrapToken`:
+
+1. Follow [Upgrade order with Helm](#upgrade-order-with-helm).
+2. Set `secrets.bootstrapToken` on its `helm upgrade`.
+
+Helm with your own Secret:
+
+1. Follow [Upgrade order with Helm](#upgrade-order-with-helm) up to the point
+   where atlas is scaled to 0.
+2. Edit `ATLAS_BOOTSTRAP_TOKEN` in your Secret.
+3. Run the `helm upgrade`. For a later change, edit the Secret and run
+   `kubectl -n security-atlas rollout restart deployment/<fullname>-atlas`.
+
+Native:
+
+1. Stop the old server.
+2. Set `ATLAS_BOOTSTRAP_TOKEN`, and `ATLAS_BOOTSTRAP_TENANT` if you set a
+   token, in `atlas.env`, then source the file again.
+3. Migrate and start the new release, as in
+   [Native upgrades](install-native.md#upgrades).
+
+**Afterwards:**
+
+- Update scripts that used the old token; they stop working.
+- Under Admin > API keys, revoke any key you do not recognise, in every tenant
+  if the install ran a 1.x release.
+- Change the default user's password if the watcher posted it.
+- Read the audit log for evidence you did not push.
+- With `none`, `--reset-bootstrap` has no bootstrap token to use until you set
+  a real one; another admin API key or a super admin JWT also works.
+
 ---
 
 ## 5. Roll back
 
-A failed upgrade rolls back by restoring the checkpoint from step 2.
-Forward migrations are not reversible in place — the `.down.sql` files
-exist for development, but the **safe production rollback is
-restore-from-checkpoint**, which returns both schema and data to the
-known-good pre-upgrade state.
+A failed upgrade rolls back by restoring the checkpoint from step 2 into a
+second database and swapping the two by name. Forward migrations are not
+reversible in place.
+
+**These commands are for the compose bundle with its own Postgres.** With your
+own Postgres, restore on that server. The edge stack has other service, file
+and project names: on a host that runs both, the commands below act on the
+**bundle**.
+
+**Not rehearsed:** Helm, your own Postgres and the edge stack. The MinIO and
+NATS stores are **not** rolled back, and that was not tested either.
+
+**What you give up:**
+
+- Anything written since the checkpoint, evidence included, is then only in
+  `security_atlas_upgraded`.
+- Access removed since the checkpoint comes back: revoked API keys, removed or
+  deactivated users and withdrawn roles are valid again. So are old passwords that
+  were changed since then, sessions that were live at the checkpoint and ended
+  since, and super admin grants removed since then.
+
+**In order:**
+
+1. If `up -d` does not return after a stopped migration, press Ctrl-C
+   (`$COMPOSE logs atlas-migrate` shows `FATAL` if it stopped).
+2. Put another random value in `ATLAS_BOOTSTRAP_TOKEN`: the old release logs
+   whatever is set, and releases up to 2.1.0 take `none` as an admin key.
+3. Restore the database ([below](#restore-the-database)).
+4. Make the server unreachable for users, at your proxy or firewall, and keep
+   it so until step 5 is done. Start the old release, and check that you can
+   sign in and see your data.
+5. Make the access removals again (see What you give up,
+   above) and set a fresh token when you
+   next upgrade.
+6. Much later, drop the upgraded database.
+
+### Restore the database
+
+Run the blocks in bash. You need disk space for both databases. Set `DUMP` to
+your checkpoint; if you encrypted it and removed the local file, fetch and
+decrypt it first.
+
+```sh
+COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
+DUMP="pre-upgrade-STAMP.sql.gz"
+set -o pipefail
+
+$COMPOSE stop atlas web atlas-migrate atlas-bootstrap &&
+shasum -a 256 -c "$DUMP.sha256" &&
+gunzip -c "$DUMP" | tail -n 10 | grep 'PostgreSQL database dump complete' &&
+gunzip -c "$DUMP" | grep -c '^COPY public.schema_migrations ' &&
+$COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  -c 'DROP DATABASE IF EXISTS atlas_restore;' -c 'CREATE DATABASE atlas_restore;' </dev/null &&
+$COMPOSE exec -T postgres psql -U postgres -d atlas_restore -v ON_ERROR_STOP=1 \
+  < migrations/bootstrap/01-roles.sql &&
+gunzip -c "$DUMP" \
+  | $COMPOSE exec -T postgres psql -U atlas_migrate -d atlas_restore -v ON_ERROR_STOP=1 >/dev/null &&
+$COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  -c 'ALTER DATABASE security_atlas RENAME TO security_atlas_upgraded; ALTER DATABASE atlas_restore RENAME TO security_atlas;' </dev/null &&
+echo "RESTORE COMPLETE"
+```
+
+**Continue only if it printed `RESTORE COMPLETE`.**
+
+| What you see                                                    | What to do                                                                                                                       |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `RESTORE COMPLETE`, once                                        | Do not run the block again. Go on to the next step.                                                                              |
+| An error before `RESTORE COMPLETE` ever appeared                | `security_atlas` is still the upgraded database. Fix what the error names and run the block again. Do not start the old release. |
+| It stops after the checksum's `OK` with no error, or prints `0` | The dump is empty, incomplete or from another database. Use another checkpoint.                                                  |
+| `is being accessed by other users`                              | Stop that client and run the block again.                                                                                        |
+| `security_atlas_upgraded` `already exists`                      | A swap has already happened, in this rollback or an earlier one. **Drop nothing yet.** Compare with your checkpoint, below.      |
+
+To tell which rollback the swap belongs to, compare the newest migration in
+`security_atlas` with the one in your checkpoint:
+
+```sh
+COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
+DUMP="pre-upgrade-STAMP.sql.gz"
+$COMPOSE exec -T postgres psql -U postgres -d security_atlas -tA \
+  -c 'select max(filename) from schema_migrations;' </dev/null
+gunzip -c "$DUMP" | sed -n '/^COPY public\.schema_migrations /,/^\\\.$/p' \
+  | cut -f1 | grep '\.sql$' | sort | tail -n 1
+```
+
+If they match, `security_atlas` is already restored: go on (if the upgrade added
+no migration, or stopped at its first one, this cannot tell: find out before you
+change anything). If `security_atlas` is newer, rename the old database and run
+the restore block again. In any other case, change nothing and find out first.
+
+```sh
+COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
+$COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  -c 'ALTER DATABASE security_atlas_upgraded RENAME TO security_atlas_upgraded_old;' </dev/null
+```
+
+### Before you start the old release
 
 ```sh
 COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
 
-# 1. Stop the application.
-$COMPOSE stop atlas web
+# Go back to the release you came from. The bundle builds atlas and web from the
+# checkout, so this is what brings the old release back. (If you run published
+# images instead, re-pin the previous tag.) --remove-orphans also removes
+# services the old release does not have, and containers from your own extra
+# compose file unless $COMPOSE names it.
+git checkout vPREVIOUS &&
+$COMPOSE pull &&
+$COMPOSE up -d --build --remove-orphans
 
-# 2. Verify the checkpoint, then restore it as atlas_migrate (role-correct).
-shasum -a 256 -c "pre-upgrade-STAMP.sql.gz.sha256"   # expect: OK
-gunzip -c "pre-upgrade-STAMP.sql.gz" \
-  | $COMPOSE exec -T postgres psql -U atlas_migrate -d security_atlas
-
-# 3. Re-pin the PREVIOUS image tag in .env / your compose override.
-
-# 4. Pull the previous image and bring the old version back up.
-$COMPOSE pull
-$COMPOSE up -d atlas web
-
-# 5. Verify the rollback (same checks as step 4).
+# Verify (same checks as step 4). If atlas is still starting, repeat in a minute.
 curl -fsS http://localhost:8080/health
 ```
 
+### Drop the upgraded database, later
+
+Drop it only after you have signed in, seen your data, and copied out anything
+you need from after the checkpoint. **This cannot be undone.**
+
+```sh
+COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
+$COMPOSE exec -T postgres psql -U postgres -d postgres \
+  -c 'DROP DATABASE security_atlas_upgraded;' </dev/null
+```
+
+**Helm** (not rehearsed). Do not use `helm rollback`. Scale atlas to 0 and
+restore the checkpoint into a new, empty database: restoring over the upgraded
+one does not work. Apply `migrations/bootstrap/01-roles.sql` to it first (on
+managed Postgres, see the ownership statement in
+[Native install](install-native.md#step-1-create-the-database-and-roles)). Then
+`helm upgrade` to the previous chart version and image tag. With
+`secrets.bootstrapToken`, do not reuse the previous values' token, which was
+logged: set a new random one. With your own Secret, edit it first.
+
 <!-- prettier-ignore-start -->
-!!! danger "Restore into a clean database"
-    If the failed migration left the schema in a half-applied state,
-    drop and recreate the database (or wipe the volume on a scratch
-    target) before restoring, so the checkpoint restores into a clean
-    schema rather than layering on top of a partial migration. See the
-    [restore section](backup-restore.md#postgres-restore) of the backup
-    runbook. The roles (`atlas_migrate`, `atlas_app`,
-    `atlas_service_account`) are recreated by
-    `migrations/bootstrap/01-roles.sql` at cluster init.
+!!! danger "Never restore over the upgraded database"
+    `psql` reports errors, exits 0 and keeps the new schema and data. Restore
+    into a second database and swap the names, as above.
 <!-- prettier-ignore-end -->
 
 Record the failed upgrade and the rollback in your operational log per
@@ -581,13 +763,19 @@ bundles can still be checked.
 A **minor** Postgres patch (e.g. `16.4` → `16.5`) is an image bump
 handled by re-pulling. A **major** Postgres upgrade (e.g. `16` → `17`)
 is **not** an in-place image swap — the on-disk data format differs
-between major versions. The path is:
+between major versions. The path below was **not rehearsed**:
 
-1. Take a full `pg_dump` checkpoint (step 2).
-2. Bring the stack down; remove the old Postgres data volume.
-3. Change the Postgres image to the new major version.
-4. Bring Postgres up fresh; restore the dump as `atlas_migrate`.
-5. Bring `atlas` + `web` up; verify (step 4).
+1. Stop `atlas` and `web` (`$COMPOSE stop atlas web`), then take the checkpoint
+   (step 2) and wait for `CHECKPOINT OK`.
+2. Bring the stack down with `$COMPOSE down`, **without `-v`**: `-v` also deletes
+   the MinIO files and the signing keys. Keep the old Postgres volume, and give
+   the new version a new, empty one (rename `pg-data` in the compose file, both
+   at the `postgres` service and under `volumes:`).
+3. Change the Postgres image to the new major version, then restore as in
+   [Postgres restore](backup-restore.md#postgres-restore), with `DUMP` set to
+   your checkpoint.
+4. Run `$COMPOSE up -d` and verify (step 4).
+5. Remove the old volume only after you have signed in and seen your data.
 
 This is the dump-and-restore the self-host guide refers to when it says
 Postgres is deliberately not auto-updated. Plan it as a maintenance
