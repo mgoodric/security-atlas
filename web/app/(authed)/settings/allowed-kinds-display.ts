@@ -59,10 +59,27 @@ export function calendarRotateReason(
     : undefined;
 }
 
+/** When a rotated-out key stops working: at the end of its grace period
+ *  (`retiresAt`) or at its own expiry, whichever comes first. `stopped` says
+ *  whether that time has passed. The list row and the message after a rotation
+ *  both use it (#3391, #3410).
+ */
+export function rotatedKeyStop(
+  retiresAt: string,
+  expiresAt: string | null | undefined,
+  now: Date = new Date(),
+): { when: string; stopped: boolean } {
+  let at = new Date(retiresAt);
+  if (expiresAt && new Date(expiresAt) < at) at = new Date(expiresAt);
+  return {
+    when: `${at.toISOString().slice(0, 16).replace("T", " ")} UTC`,
+    stopped: at <= now,
+  };
+}
+
 /** #3391: why Rotate is unavailable for a rotated-out key, or undefined when
  *  `retiresAt` is unset. The platform refuses to rotate such a key, both
- *  during its grace period and after it. The key stops at the end of that
- *  period or at its own expiry, whichever comes first.
+ *  during its grace period and after it.
  */
 export function rotatedRotateReason(
   retiresAt: string | null | undefined,
@@ -70,10 +87,8 @@ export function rotatedRotateReason(
   now: Date = new Date(),
 ): string | undefined {
   if (!retiresAt) return undefined;
-  let at = new Date(retiresAt);
-  if (expiresAt && new Date(expiresAt) < at) at = new Date(expiresAt);
-  const when = `${at.toISOString().slice(0, 16).replace("T", " ")} UTC`;
-  return at > now
-    ? `This key was already rotated. It works until ${when}.`
-    : `This key was already rotated. It stopped working at ${when}.`;
+  const { when, stopped } = rotatedKeyStop(retiresAt, expiresAt, now);
+  return stopped
+    ? `This key was already rotated. It stopped working at ${when}.`
+    : `This key was already rotated. It works until ${when}.`;
 }

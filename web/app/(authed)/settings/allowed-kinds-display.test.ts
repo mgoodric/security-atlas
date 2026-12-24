@@ -21,6 +21,7 @@ import {
   calendarRotateReason,
   isAnyKind,
   kindsLabel,
+  rotatedKeyStop,
   rotatedRotateReason,
 } from "./allowed-kinds-display";
 
@@ -149,5 +150,40 @@ describe("rotatedRotateReason (#3391)", () => {
     expect(
       rotatedRotateReason("2026-12-24T00:00:00Z", "2027-03-01T00:00:00Z", now),
     ).toBe(works("2026-12-24 00:00"));
+  });
+});
+
+describe("rotatedKeyStop (#3410)", () => {
+  const now = new Date("2026-12-23T12:00:00Z");
+  const grace = "2026-12-30T00:00:00Z";
+
+  test("the key's own expiry, when it comes before the grace period ends", () => {
+    expect(rotatedKeyStop(grace, "2026-12-25T06:00:00Z", now)).toEqual({
+      when: "2026-12-25 06:00 UTC",
+      stopped: false,
+    });
+  });
+
+  test("the end of the grace period, when it comes before the expiry", () => {
+    expect(rotatedKeyStop(grace, "2027-03-01T00:00:00Z", now)).toEqual({
+      when: "2026-12-30 00:00 UTC",
+      stopped: false,
+    });
+  });
+
+  test("the end of the grace period for a key without an expiry", () => {
+    for (const expiresAt of [null, undefined]) {
+      expect(rotatedKeyStop(grace, expiresAt, now)).toEqual({
+        when: "2026-12-30 00:00 UTC",
+        stopped: false,
+      });
+    }
+  });
+
+  test("a key already past its expiry has stopped", () => {
+    expect(rotatedKeyStop(grace, "2026-12-22T09:30:00Z", now)).toEqual({
+      when: "2026-12-22 09:30 UTC",
+      stopped: true,
+    });
   });
 });

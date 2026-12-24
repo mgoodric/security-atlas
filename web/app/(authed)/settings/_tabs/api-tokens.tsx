@@ -43,6 +43,7 @@ import {
   calendarRotateReason,
   isAnyKind,
   kindsLabel,
+  rotatedKeyStop,
   rotatedRotateReason,
 } from "../allowed-kinds-display";
 
@@ -125,8 +126,11 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
   // without re-querying the list. The bearer plaintext flows through
   // state ONCE and is GC'd on DISMISS (P0-163-1).
   const rotateMut = useMutation({
-    mutationFn: (args: { id: string; predecessor_last4: string }) =>
-      rotateKey(args.id),
+    mutationFn: (args: {
+      id: string;
+      predecessor_last4: string;
+      predecessor_own_expiry?: string | null;
+    }) => rotateKey(args.id),
     networkMode: "always",
     // After a failure too: the action may have happened.
     onError: () => {
@@ -139,6 +143,7 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
         last4: out.last4,
         predecessor_last4: args.predecessor_last4,
         predecessor_expires_at: out.predecessor_expires_at,
+        predecessor_own_expiry: args.predecessor_own_expiry,
       });
       setRotateConfirm(null);
       qc.invalidateQueries({ queryKey: ["settings-creds"] });
@@ -229,7 +234,10 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
             bearer={freshSecret.bearer}
             last4={freshSecret.last4}
             predecessorLast4={freshSecret.predecessor_last4}
-            predecessorExpiresAt={freshSecret.predecessor_expires_at}
+            predecessorStop={rotatedKeyStop(
+              freshSecret.predecessor_expires_at,
+              freshSecret.predecessor_own_expiry,
+            )}
             onDismiss={() => dispatch({ kind: "DISMISS" })}
           />
         ) : null}
@@ -405,6 +413,7 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
             rotateMut.mutate({
               id: rotateConfirm.id,
               predecessor_last4: rotateConfirm.last4,
+              predecessor_own_expiry: rotateConfirm.expires_at,
             })
           }
         />
@@ -435,7 +444,7 @@ type FreshTokenCalloutProps =
       bearer: string;
       last4: string;
       predecessorLast4: string;
-      predecessorExpiresAt: string;
+      predecessorStop: ReturnType<typeof rotatedKeyStop>;
       onDismiss: () => void;
     };
 
@@ -447,7 +456,9 @@ function FreshTokenCallout(props: FreshTokenCalloutProps) {
   const helperParagraph =
     props.variant === "issued"
       ? "This is the only time you'll see this token. The platform does not store it in plaintext; if you lose it, issue a new one."
-      : `This is the only time you'll see this token. The predecessor ending in ${props.predecessorLast4} keeps working until the timestamp below; rotate again or revoke it once your clients have switched over.`;
+      : props.predecessorStop.stopped
+        ? `This is the only time you'll see this token. The predecessor ending in ${props.predecessorLast4} has stopped working; switch your clients to this token now.`
+        : `This is the only time you'll see this token. The predecessor ending in ${props.predecessorLast4} keeps working until the time below; rotate again or revoke it once your clients have switched over.`;
   return (
     <Alert variant="info" data-testid="settings-fresh-token-callout">
       <AlertTitle data-testid="settings-fresh-token-title">{title}</AlertTitle>
@@ -493,8 +504,11 @@ function FreshTokenCallout(props: FreshTokenCalloutProps) {
             data-testid="settings-fresh-token-rotated-meta"
           >
             Successor last 4: <code>{props.last4}</code> &middot; Rotated from{" "}
-            <code>…{props.predecessorLast4}</code> &middot; Predecessor retires
-            at <code>{props.predecessorExpiresAt}</code>
+            <code>…{props.predecessorLast4}</code> &middot; Predecessor{" "}
+            {props.predecessorStop.stopped
+              ? "stopped working at"
+              : "works until"}{" "}
+            <code>{props.predecessorStop.when}</code>
           </p>
         )}
       </AlertDescription>
