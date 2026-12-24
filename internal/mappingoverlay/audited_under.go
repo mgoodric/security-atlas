@@ -213,8 +213,10 @@ var AuditedUnderColumns = []string{
 	"control_id", "control_bundle_id", "control_title",
 	"anchor_code", "anchor_scf_release", "anchor_fit", "anchor_fit_note",
 	"tested_under_note", "candidate_anchors", "candidate_scf_release",
-	// #3344: appended so every earlier column keeps its position.
+	// #3344, #3374: appended so every earlier column keeps its position.
 	"org_control_id",
+	// "gap", or "unresolved" for a reference the report could not place.
+	"row_type",
 }
 
 // AuditedUnderRow renders a gap as the export's CSV cells, in
@@ -231,5 +233,21 @@ func AuditedUnderRow(g Gap, scfRelease string) []string {
 		g.AnchorCode, g.AnchorSCFRelease, g.AnchorFit, g.AnchorFitNote,
 		g.TestedUnderNote, strings.Join(cands, "; "), scfRelease,
 		g.OrgControlID,
+		"gap",
+	}
+}
+
+// AuditedUnderUnresolvedRow renders an unresolved reference as a full-width
+// CSV record, so the file still parses as one table (#3374). framework and
+// requirement_code hold the reference as written; the cells that need a
+// resolved requirement are empty.
+func AuditedUnderUnresolvedRow(u UnresolvedRef) []string {
+	return []string{
+		u.System, "", u.Code, "",
+		u.ControlID.String(), u.ControlBundleID, u.ControlTitle,
+		"", "", "", "",
+		u.TestedUnderNote, "", "",
+		u.OrgControlID,
+		"unresolved",
 	}
 }

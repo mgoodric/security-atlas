@@ -171,15 +171,16 @@ func (h *Handler) AuditedUnder(w http.ResponseWriter, r *http.Request) {
 }
 
 // AuditedUnderExport handles GET /v1/mapping-overlays/audited-under/export:
-// the report's rows as CSV. Control titles and tested-under notes are
-// organisation-entered text, so cells go through the shared encoder's
-// formula neutralisation.
+// the report's rows as CSV, then its unresolved references, told apart by
+// the row_type column (#3374). Framework and requirement text, control
+// titles and tested-under references are organisation-entered, so cells go
+// through the shared encoder's formula neutralisation.
 //
 // #2324: the rows take the same ?limit= cap as the JSON report and are
 // encoded straight onto the response, not buffered. X-Atlas-Truncated is
 // "true" when rows past the cap were left out, and
 // X-Atlas-Unresolved-References counts the references the report could not
-// resolve (the JSON report lists them).
+// resolve, including any past the cap.
 func (h *Handler) AuditedUnderExport(w http.ResponseWriter, r *http.Request) {
 	rep, _, ok := h.auditedUnderReport(w, r, "audited-under export")
 	if !ok {
@@ -189,6 +190,11 @@ func (h *Handler) AuditedUnderExport(w http.ResponseWriter, r *http.Request) {
 	rows := func(yield func([]string) bool) {
 		for _, g := range rep.Gaps {
 			if !yield(mappingoverlay.AuditedUnderRow(g, rep.SCFRelease)) {
+				return
+			}
+		}
+		for _, u := range rep.Unresolved {
+			if !yield(mappingoverlay.AuditedUnderUnresolvedRow(u)) {
 				return
 			}
 		}

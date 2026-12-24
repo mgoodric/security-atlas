@@ -154,6 +154,13 @@ test("map an uploaded requirement to SCF and retire the mapping", async ({
   await mapping.getByLabel("Reason for retiring").fill("Wrong anchor");
   await mapping.getByRole("button", { name: "Retire mapping" }).click();
   await expect(page.getByTestId("requirement-not-mapped")).toBeVisible();
+  // The row is gone; focus stays on the card (#3374).
+  await expect(mapping).toHaveCount(0);
+  await expect(
+    page.getByTestId("requirement-mapping").getByText("Map to SCF", {
+      exact: true,
+    }),
+  ).toBeFocused();
 });
 
 // A corrected version of an uploaded framework: the preview says mappings
@@ -526,7 +533,9 @@ test("a bundled framework takes a mapping file, and its mappings retire", async 
   await mine.getByRole("button", { name: "Retire" }).click();
   await mine.getByLabel("Reason for retiring").fill("Wrong anchor");
   await mine.getByRole("button", { name: "Retire mapping" }).click();
-  await expect(mine).toHaveCount(0);
+  // Retiring the last one keeps the card, so focus has a place (#3374).
+  await expect(mine.getByTestId("requirement-mapping-row")).toHaveCount(0);
+  await expect(mine.getByText("Your mappings", { exact: true })).toBeFocused();
 });
 
 // #3329 — load and retire are for admins and GRC engineers; the list stays

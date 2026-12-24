@@ -54,6 +54,14 @@ export function RequirementMapping({
   const meQ = useQuery({ queryKey: ["me"], queryFn: getMe });
   const canEdit = Boolean(meQ.data?.is_approver);
   const listOnly = retireOnly || !canEdit;
+  // "Retire mapping" removes its own row, and on a bundled framework the last
+  // one would take the card with it: keep the card and focus its title (#3374).
+  // A new object for each retire, so every one moves focus.
+  const titleRef = useRef<HTMLDivElement>(null);
+  const [retired, setRetired] = useState<object | null>(null);
+  useEffect(() => {
+    if (retired) titleRef.current?.focus();
+  }, [retired]);
   const refresh = () =>
     Promise.all([
       qc.invalidateQueries({ queryKey: key }),
@@ -70,12 +78,15 @@ export function RequirementMapping({
 
   // Nothing of yours to retire, or a role that may not read the mappings.
   const refused = q.error instanceof APIError && q.error.status === 403;
-  if (retireOnly && mine.length === 0 && (!q.error || refused)) return null;
+  if (retireOnly && !retired && mine.length === 0 && (!q.error || refused))
+    return null;
 
   return (
     <Card data-testid="requirement-mapping">
       <CardHeader>
-        <CardTitle>{listOnly ? "Your mappings" : "Map to SCF"}</CardTitle>
+        <CardTitle ref={titleRef} tabIndex={-1}>
+          {listOnly ? "Your mappings" : "Map to SCF"}
+        </CardTitle>
         <CardDescription>
           Your mappings from this requirement to SCF anchors. Your controls on
           an anchor then count toward this requirement.
@@ -118,7 +129,8 @@ export function RequirementMapping({
               edge={e}
               stale={stale.includes(e)}
               also={twins(e).filter((t) => t.id !== e.id)}
-              onRetired={refresh}
+              onSettled={refresh}
+              onRetired={() => setRetired({})}
               canRetire={canEdit}
             />
           ))}
@@ -139,6 +151,7 @@ function MappingRow({
   edge,
   stale,
   also,
+  onSettled,
   onRetired,
   canRetire,
 }: {
@@ -146,7 +159,8 @@ function MappingRow({
   edge: OverlayEdge;
   stale: boolean;
   also: OverlayEdge[];
-  onRetired: () => Promise<unknown>;
+  onSettled: () => Promise<unknown>;
+  onRetired: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
@@ -171,7 +185,9 @@ function MappingRow({
         await retireMapping(e.id, reason.trim());
       }
     },
-    onSettled: onRetired,
+    // Before the refresh removes the row; a failed retire keeps its row.
+    onSuccess: onRetired,
+    onSettled,
   });
   return (
     <li className="text-sm" data-testid="requirement-mapping-row">
