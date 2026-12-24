@@ -4665,11 +4665,110 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Ack"
+  /v1/frameworks/versions/{id}:
+    delete:
+      summary: DELETE /v1/frameworks/versions/{id} — remove one version of your own framework while nothing uses it; ?confirm= and ?digest= (#3327)
+      tags: [frameworks]
+      operationId: delete-v1-frameworks-versions-id
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+  /v1/frameworks/versions/{id}/removal:
+    post:
+      summary: POST /v1/frameworks/versions/{id}/removal — what removing one version would remove and what uses it; writes nothing (#3327)
+      tags: [frameworks]
+      operationId: post-v1-frameworks-versions-id-removal
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
   /v1/frameworks/versions/{id}/requirements:
     get:
       summary: "GET /v1/frameworks/versions/{id}/requirements — one framework version's requirements, each marked mapped or not on the current SCF release and needs_remap, with scf_release (#3219, #3220)"
       tags: [frameworks]
       operationId: get-v1-frameworks-versions-id-requirements
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+  /v1/frameworks/{id}:
+    delete:
+      summary: DELETE /v1/frameworks/{id} — remove your organisation's own framework while nothing uses it; ?confirm= restates its name and ?digest= what the preview listed (#3327)
+      tags: [frameworks]
+      operationId: delete-v1-frameworks-id
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+    patch:
+      summary: PATCH /v1/frameworks/{id} — rename your organisation's own framework while nothing uses it; admin or GRC engineer (#3327)
+      tags: [frameworks]
+      operationId: patch-v1-frameworks-id
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+  /v1/frameworks/{id}/removal:
+    post:
+      summary: POST /v1/frameworks/{id}/removal — what removing your framework would remove and what uses it; writes nothing (#3327)
+      tags: [frameworks]
+      operationId: post-v1-frameworks-id-removal
       security:
         - bearer: []
       parameters:

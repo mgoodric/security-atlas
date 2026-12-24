@@ -3757,6 +3757,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/frameworks/versions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** DELETE /v1/frameworks/versions/{id} — remove one version of your own framework while nothing uses it; ?confirm= and ?digest= (#3327) */
+        delete: operations["delete-v1-frameworks-versions-id"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/frameworks/versions/{id}/removal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /v1/frameworks/versions/{id}/removal — what removing one version would remove and what uses it; writes nothing (#3327) */
+        post: operations["post-v1-frameworks-versions-id-removal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/frameworks/versions/{id}/requirements": {
         parameters: {
             query?: never;
@@ -3768,6 +3802,41 @@ export interface paths {
         get: operations["get-v1-frameworks-versions-id-requirements"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/frameworks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** DELETE /v1/frameworks/{id} — remove your organisation's own framework while nothing uses it; ?confirm= restates its name and ?digest= what the preview listed (#3327) */
+        delete: operations["delete-v1-frameworks-id"];
+        options?: never;
+        head?: never;
+        /** PATCH /v1/frameworks/{id} — rename your organisation's own framework while nothing uses it; admin or GRC engineer (#3327) */
+        patch: operations["patch-v1-frameworks-id"];
+        trace?: never;
+    };
+    "/v1/frameworks/{id}/removal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /v1/frameworks/{id}/removal — what removing your framework would remove and what uses it; writes nothing (#3327) */
+        post: operations["post-v1-frameworks-id-removal"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12268,7 +12337,117 @@ export interface operations {
             };
         };
     };
+    "delete-v1-frameworks-versions-id": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "post-v1-frameworks-versions-id-removal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
     "get-v1-frameworks-versions-id-requirements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "delete-v1-frameworks-id": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "patch-v1-frameworks-id": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "post-v1-frameworks-id-removal": {
         parameters: {
             query?: never;
             header?: never;

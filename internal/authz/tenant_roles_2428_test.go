@@ -78,6 +78,12 @@ var routes2428 = []route2428{
 	// #3219: add the organisation's own framework from a file.
 	{http.MethodPost, "/v1/frameworks/imports", tenantApproverGate},
 	{http.MethodPost, "/v1/frameworks/imports/preview", tenantApproverGate},
+	// #3327: rename or remove it, and preview removing it.
+	{http.MethodPost, "/v1/frameworks/" + id2428 + "/removal", tenantApproverGate},
+	{http.MethodPost, "/v1/frameworks/versions/" + id2428 + "/removal", tenantApproverGate},
+	{http.MethodPatch, "/v1/frameworks/" + id2428, tenantApproverGate},
+	{http.MethodDelete, "/v1/frameworks/" + id2428, tenantApproverGate},
+	{http.MethodDelete, "/v1/frameworks/versions/" + id2428, tenantApproverGate},
 	{http.MethodPatch, "/v1/framework-scopes/" + id2428, tenantApproverGate},
 	{http.MethodPatch, "/v1/framework-scopes/" + id2428 + "/submit", tenantApproverGate},
 	{http.MethodPatch, "/v1/framework-scopes/" + id2428 + "/activate", tenantApproverGate},
