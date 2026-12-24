@@ -37,6 +37,8 @@ type Verifier struct {
 	limit time.Duration
 	// stuckAfter is as on Backuper. Zero derives it from limit.
 	stuckAfter time.Duration
+	// waitClock times the wait for the lock. Nil is time.Now.
+	waitClock func() time.Time
 }
 
 // NewVerifier constructs a Verifier.
@@ -100,7 +102,7 @@ func (v *Verifier) VerifyIfDue(ctx context.Context, interval time.Duration) (Ver
 }
 
 func (v *Verifier) verify(ctx context.Context, interval time.Duration) (res VerifyResult, err error) {
-	waiter := lockWaiter{after: v.stuckAfter, every: reportEvery(interval), report: v.reportStuck}
+	waiter := lockWaiter{after: v.stuckAfter, every: reportEvery(interval), report: v.reportStuck, now: v.waitClock}
 	if waiter.after <= 0 {
 		waiter.after = stuckAfter(v.limit)
 	}

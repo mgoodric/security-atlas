@@ -37,11 +37,14 @@ const lockStuckGrace = 5 * time.Minute
 func stuckAfter(limit time.Duration) time.Duration { return limit + lockStuckGrace }
 
 // lockWaiter says when and how a wait for the lock is reported: first after
-// after, then again every every for as long as the same holder keeps it.
+// after, then again every every for as long as the same holder keeps it. The
+// interval runs from when a report falls due, not from when its alert is
+// delivered, so a slow delivery does not push back the next one.
 type lockWaiter struct {
 	after  time.Duration
 	every  time.Duration
 	report func(ctx context.Context, summary string)
+	now    func() time.Time // nil is time.Now
 }
 
 // reportEvery is the interval a stuck lock is reported at.
@@ -98,6 +101,10 @@ func withBackupLock(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger
 	// which would hold back vacuum for as long as the other replica's run.
 	// Timed per holder, so a queue of replicas each taking its turn is not
 	// mistaken for one that is stuck.
+	clock := waiter.now
+	if clock == nil {
+		clock = time.Now
+	}
 	var holder int32
 	var since, reported time.Time
 	for waited := false; ; waited = true {
@@ -115,12 +122,13 @@ func withBackupLock(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger
 		if err != nil {
 			return err
 		}
+		now := clock()
 		switch {
 		case pid != holder:
-			holder, since, reported = pid, time.Now(), time.Time{}
-		case pid != 0 && time.Since(since) >= waiter.after &&
-			(reported.IsZero() || time.Since(reported) >= waiter.every):
-			reported = time.Now()
+			holder, since, reported = pid, now, time.Time{}
+		case pid != 0 && now.Sub(since) >= waiter.after &&
+			(reported.IsZero() || now.Sub(reported) >= waiter.every):
+			reported = now
 			summary := fmt.Sprintf("the backup lock has been held for more than %s; the replica holding it may be stuck", waiter.after)
 			logger.Error("backup lock", "err", summary, "holder_pid", pid)
 			waiter.report(ctx, summary)
