@@ -28,6 +28,7 @@ import (
 	walkthroughsapi "github.com/mgoodric/security-atlas/internal/api/walkthroughs"
 	"github.com/mgoodric/security-atlas/internal/artifact"
 	atlasaudit "github.com/mgoodric/security-atlas/internal/audit"
+	"github.com/mgoodric/security-atlas/internal/audit/notes"
 	auditperiod "github.com/mgoodric/security-atlas/internal/audit/period"
 	"github.com/mgoodric/security-atlas/internal/auth/apikeystore"
 	"github.com/mgoodric/security-atlas/internal/auth/grouprole"
@@ -276,7 +277,7 @@ func (s *Server) buildRouter() *chi.Mux {
 		var resourceAttrs authzmw.ResourceAttrsFunc
 		if s.dbPool != nil {
 			resourceAttrs = authzmw.ChainResourceAttrs(
-				auditnotesapi.PeriodResourceAttrs(auditperiod.NewStore(s.dbPool)),
+				auditnotesapi.PeriodResourceAttrs(auditperiod.NewStore(s.dbPool), notes.NewStore(s.dbPool)),
 				auditapi.ResourceAttrs(atlasaudit.NewStore(s.dbPool)),
 			)
 		}

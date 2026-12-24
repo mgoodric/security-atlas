@@ -26,7 +26,7 @@ const METRIC = {
   source_slices: ["076"],
 };
 
-const REASON = "No critical findings recorded in the last 90 days";
+const REASON = "No findings are open or were closed in the last 90 days";
 
 const OBSERVATIONS = {
   observations: [
@@ -39,7 +39,6 @@ const OBSERVATIONS = {
         sample: "empty",
         no_data_reason: REASON,
         window_days: "90",
-        v1_degraded: "no_severity_band_column",
       },
       source: "computed:critical_findings_sla",
       created_at: new Date().toISOString(),
