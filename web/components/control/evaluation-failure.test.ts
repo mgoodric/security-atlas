@@ -38,6 +38,20 @@ describe("evaluation failure", () => {
     expect(html).not.toContain("The state shown");
   });
 
+  it("says after a timeout only that new evidence is waiting", () => {
+    const waiting =
+      "New evidence may not be evaluated until the next scheduled run or Evaluate now.";
+    const note = (reason: string) =>
+      renderToStaticMarkup(
+        h(ControlEvaluationFailureNote, {
+          failure: { ...failure, reason },
+          hasStates: true,
+        }),
+      );
+    expect(note("timeout")).toContain(waiting);
+    expect(note("query_failed")).not.toContain("New evidence");
+  });
+
   it("marks a row of the controls list", () => {
     const html = renderToStaticMarkup(h(RowEvaluationFailureNote, { failure }));
     expect(html).toContain("Evaluation failed");

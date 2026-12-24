@@ -448,3 +448,29 @@ func TestAuditedUnder_CapsAndFlagsTruncation(t *testing.T) {
 		}
 	}
 }
+
+// #3344: the report and its CSV carry the control's own ID.
+func TestAuditedUnder_CarriesOwnControlID(t *testing.T) {
+	f := newAuditedUnderFixture(t)
+	read := func() (string, string) {
+		t.Helper()
+		_, rows := reportRows(t, f.tenantA, f.tenantA.admin, "")
+		recs := reportCSV(t, f.tenantA, "")
+		if len(rows) == 0 || len(recs) < 2 {
+			t.Fatalf("no report rows")
+		}
+		own, _ := rows[0]["org_control_id"].(string)
+		return own, recs[1][columnIndex(t, recs[0])["org_control_id"]]
+	}
+	if a, b := read(); a != "" || b != "" {
+		t.Errorf("no own ID: JSON %q, CSV %q", a, b)
+	}
+	if _, err := f.admin.Exec(context.Background(),
+		`UPDATE controls SET external_refs = external_refs || $2::jsonb WHERE id = $1`,
+		f.controlA, `[{"system":"organisation","kind":"reference","id":"ACME-21"}]`); err != nil {
+		t.Fatalf("set own ID: %v", err)
+	}
+	if a, b := read(); a != "ACME-21" || b != "ACME-21" {
+		t.Errorf("own ID: JSON %q, CSV %q", a, b)
+	}
+}

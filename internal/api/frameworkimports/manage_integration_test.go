@@ -81,6 +81,19 @@ func (e env) testedUnder(t *testing.T, tenant, title, slug string) {
 	})
 }
 
+// A control in the in-use list is named by the organisation's own ID (#3344).
+func TestFrameworkManage_InUseNamesTheControlsOwnID(t *testing.T) {
+	e := newEnv(t)
+	a := e.tenant(t)
+	id, _ := e.own(t, a.grc, "Own Ids", "1")
+	e.testedUnder(t, a.id, "Door locks", "org-own-ids")
+	e.exec(t, `UPDATE controls SET external_refs = external_refs ||
+		'[{"system":"organisation","kind":"reference","id":"ACME-7"}]'::jsonb WHERE tenant_id = $1`, a.id)
+	if p := e.preview(t, a.grc, "/v1/frameworks/"+id); !strings.Contains(p.raw, `"ACME-7 — Door locks"`) {
+		t.Fatalf("preview: %d %s", p.status, p.raw)
+	}
+}
+
 func TestFrameworkManage_RenameThenRemove(t *testing.T) {
 	e := newEnv(t)
 	a := e.tenant(t)

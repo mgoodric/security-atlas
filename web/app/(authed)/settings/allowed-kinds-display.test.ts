@@ -19,8 +19,12 @@ import {
   ALLOWED_KINDS_ANY,
   CALENDAR_ROTATE_REASON,
   calendarRotateReason,
+  hasExpired,
   isAnyKind,
   kindsLabel,
+  rotatedKeyStop,
+  UNKNOWN_STOP_TIME,
+  rotatedRotateReason,
 } from "./allowed-kinds-display";
 
 describe("kindsLabel", () => {
@@ -103,5 +107,112 @@ describe("calendarRotateReason (#3384)", () => {
     expect(calendarRotateReason(undefined)).toBeUndefined();
     expect(calendarRotateReason([])).toBeUndefined();
     expect(calendarRotateReason(["sast.scan.v1"])).toBeUndefined();
+  });
+});
+
+describe("rotatedRotateReason (#3391)", () => {
+  const now = new Date("2026-12-23T12:00:00Z");
+  const works = (at: string) =>
+    `This key was already rotated. It works until ${at} UTC.`;
+  const stopped = (at: string) =>
+    `This key was already rotated. It stopped working at ${at} UTC.`;
+
+  test("a key that was not rotated may be rotated", () => {
+    expect(rotatedRotateReason(undefined, undefined, now)).toBeUndefined();
+    expect(
+      rotatedRotateReason(null, "2026-12-24T00:00:00Z", now),
+    ).toBeUndefined();
+  });
+
+  test("in its grace period, it says until when it works", () => {
+    expect(
+      rotatedRotateReason("2026-12-24T09:30:00+01:00", undefined, now),
+    ).toBe(works("2026-12-24 08:30"));
+  });
+
+  test("past its grace period, it says it stopped", () => {
+    expect(rotatedRotateReason("2026-12-22T09:30:00Z", null, now)).toBe(
+      stopped("2026-12-22 09:30"),
+    );
+  });
+
+  test("an expiry before the grace period ends wins, ahead of now", () => {
+    expect(
+      rotatedRotateReason("2026-12-30T00:00:00Z", "2026-12-25T06:00:00Z", now),
+    ).toBe(works("2026-12-25 06:00"));
+  });
+
+  test("an expiry before the grace period ends wins, behind now", () => {
+    expect(
+      rotatedRotateReason("2026-12-30T00:00:00Z", "2026-12-23T06:00:00Z", now),
+    ).toBe(stopped("2026-12-23 06:00"));
+  });
+
+  test("an expiry after the grace period ends changes nothing", () => {
+    expect(
+      rotatedRotateReason("2026-12-24T00:00:00Z", "2027-03-01T00:00:00Z", now),
+    ).toBe(works("2026-12-24 00:00"));
+  });
+});
+
+describe("rotatedKeyStop (#3410)", () => {
+  const now = new Date("2026-12-23T12:00:00Z");
+  const grace = "2026-12-30T00:00:00Z";
+
+  test("the key's own expiry, when it comes before the grace period ends", () => {
+    expect(rotatedKeyStop(grace, "2026-12-25T06:00:00Z", now)).toEqual({
+      when: "2026-12-25 06:00 UTC",
+      stopped: false,
+    });
+  });
+
+  test("the end of the grace period, when it comes before the expiry", () => {
+    expect(rotatedKeyStop(grace, "2027-03-01T00:00:00Z", now)).toEqual({
+      when: "2026-12-30 00:00 UTC",
+      stopped: false,
+    });
+  });
+
+  test("the end of the grace period for a key without an expiry", () => {
+    for (const expiresAt of [null, undefined]) {
+      expect(rotatedKeyStop(grace, expiresAt, now)).toEqual({
+        when: "2026-12-30 00:00 UTC",
+        stopped: false,
+      });
+    }
+  });
+
+  test("a key already past its expiry has stopped", () => {
+    expect(rotatedKeyStop(grace, "2026-12-22T09:30:00Z", now)).toEqual({
+      when: "2026-12-22 09:30 UTC",
+      stopped: true,
+    });
+  });
+
+  test("a date that cannot be read gives the fallback, not a throw", () => {
+    const fallback = { when: UNKNOWN_STOP_TIME, stopped: false };
+    for (const retiresAt of ["", "not a date", undefined, null]) {
+      expect(rotatedKeyStop(retiresAt as unknown as string, null, now)).toEqual(
+        fallback,
+      );
+    }
+    expect(rotatedKeyStop(grace, "not a date", now)).toEqual(fallback);
+  });
+});
+
+describe("hasExpired (#3410)", () => {
+  const now = new Date("2026-12-23T12:00:00Z");
+
+  test("only a readable expiry in the past has passed", () => {
+    expect(hasExpired("2026-12-22T00:00:00Z", now)).toBe(true);
+    for (const expiresAt of [
+      "2026-12-24T00:00:00Z",
+      "not a date",
+      "",
+      null,
+      undefined,
+    ]) {
+      expect(hasExpired(expiresAt, now)).toBe(false);
+    }
   });
 });

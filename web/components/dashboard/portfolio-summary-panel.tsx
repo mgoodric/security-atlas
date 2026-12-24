@@ -54,6 +54,7 @@ import {
   fetchPortfolioEvidenceSummary,
   type PortfolioFilter,
 } from "@/lib/api/portfolio-summary";
+import { useOwnControlNames } from "@/lib/use-own-control-names";
 
 export function PortfolioSummaryPanel({
   filter,
@@ -137,6 +138,8 @@ function PortfolioSummaryBody({
 }: {
   data: Parameters<typeof buildPortfolioSummaryView>[0];
 }) {
+  // #3344: a control with its own ID is named by it.
+  const { ownId } = useOwnControlNames();
   const view = buildPortfolioSummaryView(data);
   return (
     <div className="space-y-3" data-testid="portfolio-summary-body">
@@ -180,7 +183,7 @@ function PortfolioSummaryBody({
                   variant="outline"
                   className="font-mono text-xs"
                 >
-                  {c.kind}:{c.id.slice(0, 8)}
+                  {c.kind}:{ownId(c.id) ?? c.id.slice(0, 8)}
                 </Badge>
               ))}
             </div>

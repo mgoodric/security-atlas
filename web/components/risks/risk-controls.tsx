@@ -44,6 +44,7 @@ import { useToast } from "@/components/ui/toast";
 import { fetchControlState } from "@/lib/api/control-detail";
 import { CARRY_FORWARD_DOCS_URL } from "@/lib/carry-forward";
 import { fetchTenantControlsList } from "@/lib/api/controls-list";
+import { useOwnControlNames } from "@/lib/use-own-control-names";
 import { linkRiskControl, unlinkRiskControl, type Risk } from "@/lib/api/risks";
 import type { EntityKind } from "@/lib/entity-picker";
 import { enumLabel } from "@/lib/labels/enum-labels";
@@ -93,6 +94,9 @@ export function RiskControls({ risk, canEdit }: Props) {
   const titles = new Map(
     (controls.data ?? []).map((c) => [c.id, ownControlLabel(c) ?? c.title]),
   );
+
+  // #3344: an own ID leads, a superseded version's included.
+  const { ownLabel } = useOwnControlNames();
 
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: ["risk", risk.id] });
@@ -190,7 +194,8 @@ export function RiskControls({ risk, canEdit }: Props) {
                     href={`/controls/${encodeURIComponent(cid)}`}
                     className="text-primary hover:underline"
                   >
-                    {superseded.get(cid)?.title ??
+                    {ownLabel(cid) ??
+                      superseded.get(cid)?.title ??
                       titles.get(cid) ??
                       (controls.isLoading ? "Loading…" : "Unknown control")}
                   </Link>

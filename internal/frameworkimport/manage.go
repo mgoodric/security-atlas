@@ -84,7 +84,8 @@ type useKind struct {
 
 var useKinds = []useKind{
 	{kind: "controls", undo: "have an admin upload each listed control's bundle again without the reference", bySlug: true, query: `
-		SELECT c.title FROM controls c
+		SELECT COALESCE(NULLIF(control_own_id(c.external_refs), '') || ' — ', '') || c.title
+		  FROM controls c
 		 WHERE c.tenant_id = $1 AND c.superseded_by IS NULL
 		   AND EXISTS (SELECT 1 FROM jsonb_array_elements(c.external_refs) ref
 		                WHERE ref->>'kind' = 'tested_under' AND ref->>'system' = $2)

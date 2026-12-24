@@ -60,7 +60,8 @@ var sqlSites = map[string]Namespace{
 	"internal/db/queries/framework_scopes.sql":   FrameworkScopeFreeze,
 	"internal/db/queries/admin_sso.sql":          TenantSSOConfig,
 
-	"migrations/sql/20261342000000_local_invite_ended.sql": UserEmail,
+	"migrations/sql/20261342000000_local_invite_ended.sql":   UserEmail,
+	"migrations/sql/20261353000000_audit_finding_events.sql": AuditFinding,
 }
 
 // TestNoUnregisteredAdvisoryLocks scans the tree for advisory lock calls.

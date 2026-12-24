@@ -714,3 +714,42 @@ func TestGet_TamperLogFailureStillReturnsWalkthrough(t *testing.T) {
 		}
 	}
 }
+
+// #3344: the export and PDF name the control by its own ID, which is not
+// hashed, so a walkthrough recorded before the control had one still
+// verifies.
+func TestGet_OwnControlIDInExport_NotHashed(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, admin)
+	ctrlID := seedControl(t, admin, tenant)
+	store := walkthrough.NewStore(walkthrough.Config{Pool: app})
+	ctx := dbtest.WithTenantCtx(t, tenant)
+
+	w, err := store.Create(ctx, walkthrough.CreateInput{ControlID: ctrlID, Narrative: "n", CreatedBy: "key_3344"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	get := func() walkthrough.Walkthrough {
+		t.Helper()
+		got, err := store.Get(ctx, w.ID)
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		return got
+	}
+	if got := walkthrough.ToExportJSON(get()).OrgControlID; got != "" {
+		t.Errorf("no own ID: org_control_id = %q", got)
+	}
+	if _, err := admin.Exec(context.Background(), `UPDATE controls SET external_refs = $2::jsonb WHERE id = $1`,
+		ctrlID, `[{"system":"organisation","kind":"reference","id":"ACME-21"}]`); err != nil {
+		t.Fatalf("set own ID: %v", err)
+	}
+	got := get()
+	if ex := walkthrough.ToExportJSON(got); ex.OrgControlID != "ACME-21" || ex.ControlID != ctrlID.String() {
+		t.Errorf("export = %q / %q", ex.OrgControlID, ex.ControlID)
+	}
+	if got.TamperDetected {
+		t.Error("an own ID must not change the walkthrough's hash")
+	}
+}

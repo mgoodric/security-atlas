@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -49,6 +50,26 @@ import (
 // flips to `stale` within an hour of its window closing, cheap enough for a
 // solo-deployment VM. The platform binary can override.
 const DefaultRecomputeInterval = time.Hour
+
+// RecomputeIntervalFromEnv is ATLAS_EVAL_RECOMPUTE_INTERVAL, the interval the
+// scheduled recompute runs on, or DefaultRecomputeInterval when unset. A value
+// that is not a positive duration gives the default and an error. The
+// scheduler and the ingest skip (EvaluateOnIngest) both read it here, so they
+// agree also where no scheduler starts.
+func RecomputeIntervalFromEnv() (time.Duration, error) {
+	raw := os.Getenv("ATLAS_EVAL_RECOMPUTE_INTERVAL")
+	if raw == "" {
+		return DefaultRecomputeInterval, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return DefaultRecomputeInterval, err
+	}
+	if d <= 0 {
+		return DefaultRecomputeInterval, fmt.Errorf("%s is not a positive duration", d)
+	}
+	return d, nil
+}
 
 // EvalConsumerDurable is the JetStream durable name for the evaluation
 // reaction consumer. Distinct from slice 015's `evidence_ingest_worker` so
@@ -297,7 +318,8 @@ func (s *IngestSubscriber) handle(ctx context.Context, msg jetstream.Msg) {
 		if errors.Is(err, ErrTimeout) {
 			// A redelivery would spend the whole time limit again, and this
 			// consumer handles one message at a time (#3263). The scheduled
-			// sweep retries the control.
+			// sweep retries the control; without one, a later record does
+			// (#3393, EvaluateOnIngest).
 			s.logger.Warn("eval subscriber: evaluation timed out; terming",
 				"tenant", tenantID, "control", controlID, "err", err.Error())
 			_ = msg.Term()

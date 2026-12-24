@@ -271,7 +271,7 @@ func effect(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, p Proposal, appl
 	subject, err := apply(ctx, tx, p)
 	if err != nil {
 		// A value the database refused is named, not quoted.
-		err = refusedValue(err)
+		err = refusedValue(ctx, p.ToolInput, err)
 		if fault(err) {
 			return outcome{}, err
 		}
@@ -473,7 +473,10 @@ func (d *describer) riskName(id string) string {
 }
 
 func (d *describer) controlName(id string) string {
-	title, ok := d.lookup(`SELECT title FROM controls WHERE tenant_id = $1 AND id = $2`, id)
+	// #3344: the control's own ID leads its title.
+	title, ok := d.lookup(`SELECT CASE WHEN control_own_id(external_refs) <> ''
+		THEN control_own_id(external_refs) || ' ' || title ELSE title END
+		FROM controls WHERE tenant_id = $1 AND id = $2`, id)
 	return named(title, ok, id)
 }
 

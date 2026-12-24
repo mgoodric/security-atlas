@@ -27,6 +27,7 @@ import {
   type SCFAnchor,
 } from "@/lib/api/remap";
 import { REMAP_CLASS_LABELS, needsExplicitAnchor } from "@/lib/remap-review";
+import { useOwnControlNames } from "@/lib/use-own-control-names";
 
 // A lookup entry is undefined while loading and null when the release has
 // no anchor with that code; the two must not read the same.
@@ -80,6 +81,8 @@ export function ProposalCard({
   // null: the caller is not a super-admin, so edges are not shown at all.
   edges: EdgeRemapProposal[] | null;
 }) {
+  // #3344: a control with its own ID is named by it.
+  const { ownLabel } = useOwnControlNames();
   const qc = useQueryClient();
   const explicit = needsExplicitAnchor(p.class);
   const [chosen, setChosen] = useState<string>("");
@@ -133,7 +136,7 @@ export function ProposalCard({
             className="underline underline-offset-3"
             data-testid="remap-proposal-control"
           >
-            {p.title}
+            {ownLabel(p.control_id) ?? p.title}
           </Link>
           <span className="font-mono text-xs text-muted-foreground">
             {p.bundle_id}

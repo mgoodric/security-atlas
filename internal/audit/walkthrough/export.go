@@ -48,6 +48,7 @@ type ExportJSON struct {
 	TenantID       string         `json:"tenant_id"`
 	AuditPeriodID  string         `json:"audit_period_id,omitempty"`
 	ControlID      string         `json:"control_id"`
+	OrgControlID   string         `json:"org_control_id"`
 	Narrative      string         `json:"narrative"`
 	Transcript     string         `json:"transcript,omitempty"`
 	Status         string         `json:"status"`
@@ -79,6 +80,7 @@ func ToExportJSON(w Walkthrough) ExportJSON {
 		ID:             w.ID.String(),
 		TenantID:       w.TenantID.String(),
 		ControlID:      w.ControlID.String(),
+		OrgControlID:   w.OrgControlID,
 		Narrative:      w.Narrative,
 		Transcript:     w.Transcript,
 		Status:         string(w.Status),
@@ -176,7 +178,13 @@ h2 { font-size: 14pt; margin-top: 28px; }
 	}
 	b.WriteString(`<table class="metadata"><tbody>`)
 	fmt.Fprintf(&b, `<tr><th>Walkthrough ID</th><td>%s</td></tr>`, html.EscapeString(w.ID.String()))
-	fmt.Fprintf(&b, `<tr><th>Control ID</th><td>%s</td></tr>`, html.EscapeString(w.ControlID.String()))
+	// #3344: the control's own ID leads; the record's UUID stays beside it.
+	if w.OrgControlID != "" {
+		fmt.Fprintf(&b, `<tr><th>Control ID</th><td>%s</td></tr>`, html.EscapeString(w.OrgControlID))
+		fmt.Fprintf(&b, `<tr><th>Control record</th><td>%s</td></tr>`, html.EscapeString(w.ControlID.String()))
+	} else {
+		fmt.Fprintf(&b, `<tr><th>Control ID</th><td>%s</td></tr>`, html.EscapeString(w.ControlID.String()))
+	}
 	if w.AuditPeriodID != nil {
 		fmt.Fprintf(&b, `<tr><th>Audit period</th><td>%s</td></tr>`, html.EscapeString(w.AuditPeriodID.String()))
 	} else {

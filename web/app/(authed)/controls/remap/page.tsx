@@ -36,8 +36,11 @@ import {
 } from "@/lib/remap-review";
 
 import { ProposalCard } from "./proposal-card";
+import { useOwnControlNames } from "@/lib/use-own-control-names";
 
 export default function RemapReviewPage() {
+  // #3344: a control with its own ID is named by it.
+  const { ownLabel } = useOwnControlNames();
   const qc = useQueryClient();
   const [tab, setTab] = useState<RemapClass>("unchanged");
 
@@ -157,7 +160,12 @@ export default function RemapReviewPage() {
                 <AlertDescription>
                   {bulk.data.skipped.length} left open:{" "}
                   {bulk.data.skipped
-                    .map((s) => `${s.bundle_id} (${s.reason})`)
+                    .map((s) => {
+                      const id = proposalsQ.data?.proposals.find(
+                        (p) => p.id === s.proposal_id,
+                      )?.control_id;
+                      return `${ownLabel(id) ?? s.bundle_id} (${s.reason})`;
+                    })
                     .join("; ")}
                 </AlertDescription>
               </Alert>

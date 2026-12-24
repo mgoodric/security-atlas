@@ -79,9 +79,13 @@ the mark. **Evaluate now** answers a timeout with `evaluation timed out`
 After a timeout, newly ingested evidence does not run the control again: each
 run would spend the whole time limit and delay the records queued behind it.
 The scheduled recompute (hourly by default) and **Evaluate now** still run it,
-and once it succeeds, ingest evaluates it again. Risk residual scores are
-computed from its last good state, and the stored scores of the linked risks
-are recalculated when it succeeds.
+and once it succeeds, ingest evaluates it again. If no scheduled run has tried
+it for two recompute intervals (and at least ten minutes), because the control is
+superseded or the scheduler is not running, the next new evidence runs it again. Risk residual
+scores are computed from its last good state, and the stored scores of the
+linked risks are recalculated when it succeeds. If that recalculation fails, it
+is logged (`risk: residual after control recovery`) and the score stays until
+the next evidence or link change.
 
 ### The SQL evidence-query sandbox
 

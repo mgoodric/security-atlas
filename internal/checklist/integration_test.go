@@ -26,6 +26,7 @@ package checklist_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -417,5 +418,41 @@ func TestDBGuard_RejectsAIAssistedWithoutProvenance(t *testing.T) {
 		VALUES ($1, $2, 'unassigned', FALSE, '', '', '', '')
 	`, tenant, uuid.New()); err != nil {
 		t.Fatalf("unassigned bucket with empty provenance must be accepted: %v", err)
+	}
+}
+
+// #3344: a loaded item carries the control's own ID as it is now, and the
+// stored task text is what was generated.
+func TestLoadGeneration_CarriesOwnControlID(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := dbtest.SeedTenant(t, admin, "checklist_items", "checklist_sections", "controls")
+	ctrl := seedControl(t, admin, tenant, "Harden hosts", "infra-team", false)
+
+	store := checklist.NewStore(app)
+	ctx := tenantCtx(t, tenant)
+	client := &llm.StubClient{Result: llm.GenerateResult{
+		Text:      "- " + ctrl.String() + " Harden the hosts. [control:" + ctrl.String() + "]",
+		ModelName: "stub", ModelVersion: "1", ModelProvider: "ollama-local",
+	}}
+	out, err := checklist.NewService(store, client, store, store, nil).Generate(ctx)
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	// The own ID is set after generation, so it cannot be in the stored text.
+	if _, err := admin.Exec(context.Background(), `UPDATE controls SET external_refs = $2::jsonb WHERE id = $1`,
+		ctrl, `[{"system":"organisation","kind":"reference","id":"ACME-21"}]`); err != nil {
+		t.Fatalf("own id: %v", err)
+	}
+	sections, err := store.LoadGeneration(ctx, uuid.MustParse(out.GenerationID))
+	if err != nil {
+		t.Fatalf("LoadGeneration: %v", err)
+	}
+	if len(sections) != 1 || len(sections[0].Items) != 1 {
+		t.Fatalf("sections = %+v", sections)
+	}
+	it := sections[0].Items[0]
+	if it.OrgControlID != "ACME-21" || strings.Contains(it.Task, "ACME-21") {
+		t.Errorf("item = %+v", it)
 	}
 }

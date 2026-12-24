@@ -43,6 +43,8 @@ var coreKinds = map[unifiedlog.Kind]string{
 	// #3179: carry-forward moves a control's links; controls are core.
 	unifiedlog.KindControlCarryForward: "controls",
 	unifiedlog.KindControlAnchorChoice: "controls",
+	unifiedlog.KindSCIM:                "settings_admin",
+	unifiedlog.KindGroupRole:           "settings_admin",
 }
 
 // #2804: every canonical kind is classified exactly once, as an optional

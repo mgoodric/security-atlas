@@ -7,6 +7,7 @@
 
 import { apiBaseURL, APIError } from "./base";
 import { apiFetch, upstreamErrorMessage } from "./_shared";
+import { keyActionRefused } from "./key-actions";
 
 // ===== Slice 060 — Admin settings (API keys + features) =====
 //
@@ -42,6 +43,9 @@ export type AdminCredential = {
   // Why the key exists when it is not an ordinary key (#2849):
   // "policy-sync" (may only sync policies) or "bootstrap-recovery".
   purpose?: string | null;
+  // Set on a rotated-out key (#3391): the end of its grace period. The key
+  // stops working then, or at expires_at if that comes first.
+  retires_at?: string | null;
 };
 
 export type AdminCredentialListResponse = { items: AdminCredential[] };
@@ -121,7 +125,10 @@ export async function rotateAdminCredential(
   );
   if (!res.ok) {
     // A refused rotate says what to do instead, so the text reaches the page.
-    throw new APIError(res.status, await upstreamErrorMessage(res));
+    throw new APIError(
+      res.status,
+      await upstreamErrorMessage(res, keyActionRefused("rotate")),
+    );
   }
   return (await res.json()) as AdminCredentialRotateResponse;
 }
@@ -138,7 +145,10 @@ export async function revokeAdminCredential(
     },
   );
   if (!res.ok) {
-    throw new APIError(res.status, `${res.status} ${res.statusText}`);
+    throw new APIError(
+      res.status,
+      await upstreamErrorMessage(res, keyActionRefused("revoke")),
+    );
   }
 }
 

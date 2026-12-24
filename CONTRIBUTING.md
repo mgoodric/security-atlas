@@ -14,7 +14,7 @@ Thanks for your interest in contributing. This document covers the local dev set
 - [`just`](https://just.systems) — `brew install just`
 - [`pre-commit`](https://pre-commit.com) — `pip install pre-commit`
 - [`golangci-lint`](https://golangci-lint.run) — `brew install golangci-lint`
-- [`uv`](https://docs.astral.sh/uv/) (optional, for the Python workspace) — `brew install uv`
+- [`uv`](https://docs.astral.sh/uv/) (optional, for the Python workspace) — `brew install uv`. The version must be in the range of `[tool.uv] required-version` in [`pyproject.toml`](pyproject.toml); Homebrew can be ahead of that range, and uv then refuses to run.
 
 ---
 
@@ -617,7 +617,7 @@ The gate:
   a new GET list endpoint to the platform is a constitutional
   commitment to add a row to that test's `cases` slice.
 
-`go test -tags=integration -p 1 ./internal/api/emptyset/...` is what
+`go test -count=1 -tags=integration -p 1 ./internal/api/emptyset/...` is what
 the audit runs locally. The same path runs in CI as part of the `Go ·
 integration (Postgres RLS)` check, so a regression that re-introduces
 a 500-on-empty fails the merge before the PR can land.

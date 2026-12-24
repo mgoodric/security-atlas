@@ -20,6 +20,8 @@ export type ItemView = {
   control_id: string;
   control_title?: string;
   task: string;
+  /** #3344: the control's own ID, read when the item is rendered. */
+  org_control_id?: string;
   no_evidence: boolean;
   citations: CitationView[];
 };
@@ -163,4 +165,15 @@ export function disclosureText(resp: ChecklistResponse): string {
   return resp.disclosure && resp.disclosure.length > 0
     ? resp.disclosure
     : draftDisclosure;
+}
+
+/**
+ * A task as shown (#3344): led by the control's own ID when it has one. The
+ * stored text is unchanged. The unassigned bucket's text already names the
+ * control, so it is shown as stored.
+ */
+export function itemText(role: string, item: ItemView): string {
+  return item.org_control_id && role !== "unassigned"
+    ? `${item.org_control_id} — ${item.task}`
+    : item.task;
 }

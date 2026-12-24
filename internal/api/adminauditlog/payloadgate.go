@@ -53,6 +53,10 @@ var kindSourceResource = map[unifiedlog.Kind]string{
 	unifiedlog.KindControlAnchorChoice: "controls",
 	// Framework imports (#3219) are read with the framework.
 	unifiedlog.KindFrameworkImport: "frameworks",
+	// SCIM and group-mapping rows (#3412) come from the identity provider
+	// and change users and their roles: tenant administration.
+	unifiedlog.KindSCIM:      "admin",
+	unifiedlog.KindGroupRole: "admin",
 }
 
 // kindSourceAdminSegment names, for a kind whose source resource is
@@ -64,6 +68,8 @@ var kindSourceAdminSegment = map[unifiedlog.Kind]string{
 	unifiedlog.KindDecision:     "audit-log",
 	unifiedlog.KindFeatureFlag:  "features",
 	unifiedlog.KindModuleAccess: "users",
+	unifiedlog.KindSCIM:         "users",
+	unifiedlog.KindGroupRole:    "users",
 }
 
 // sourceKey is the cache key and decision target for kind: its resource

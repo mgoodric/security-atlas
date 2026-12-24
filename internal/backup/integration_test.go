@@ -108,9 +108,8 @@ func TestBackupRestoreVerifyCycle_Local(t *testing.T) {
 	ctx := context.Background()
 
 	// Seed a row with BOTH an array (text[]) and a jsonb column so the
-	// dump→replay cycle exercises both — pgx decodes a text[] and a jsonb to
-	// []any, so this guards the array-vs-jsonb literal disambiguation that a
-	// live boot once tripped on.
+	// dump→replay cycle exercises both: the text[] arrives decoded as []any
+	// and the jsonb as text, and each must replay into its own column type.
 	seedKind := "backup.testkind." + uuid.NewString()[:8]
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM evidence_kind_schemas WHERE kind = $1`, seedKind)

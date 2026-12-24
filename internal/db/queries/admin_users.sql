@@ -75,12 +75,14 @@ FROM users u
 WHERE u.tenant_id = $1
   AND u.id        = $2;
 
--- name: DeleteUserRoles :exec
+-- name: DeleteUserRoles :many
 -- Clears every role assignment for a (tenant, user). Paired with one or
 -- more InsertUserRole calls in the same transaction to implement
--- "replace the role set" semantics for PATCH .../roles.
+-- "replace the role set" semantics for PATCH .../roles. Returns the roles
+-- removed, which the audit row records as "before" (#3311).
 DELETE FROM user_roles
-WHERE tenant_id = $1 AND user_id = $2;
+WHERE tenant_id = $1 AND user_id = $2
+RETURNING role;
 
 -- name: InsertUserRole :exec
 -- Adds a single (tenant, user, role) assignment. Idempotent under the

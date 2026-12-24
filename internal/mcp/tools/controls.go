@@ -149,6 +149,8 @@ type controlRow struct {
 	SCFID          string `json:"scf_id"`
 	LifecycleState string `json:"lifecycle_state"`
 	BundleID       string `json:"bundle_id"`
+	// OrgControlID is the organisation's own ID, "" when it has none.
+	OrgControlID string `json:"org_control_id"`
 	// State is null for a control never evaluated.
 	State *controlState `json:"state"`
 	// EvaluationFailure is present while the latest evaluation failed or

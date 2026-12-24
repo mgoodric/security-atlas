@@ -105,6 +105,7 @@ GET /v1/controls/imports/settings 11
 GET /v1/controls/imports/{id} 11
 GET /v1/controls/imports/{id}/export 11
 GET /v1/controls/imports/{id}/rows 11
+GET /v1/controls/names 11
 GET /v1/controls/needs-reanchoring 11
 GET /v1/controls/remap-proposals 11
 GET /v1/controls/unmapped 11
@@ -325,6 +326,7 @@ POST /v1/aggregation-rules 11
 POST /v1/aggregation-rules/evaluate 11
 POST /v1/artifacts:upload 11
 POST /v1/audit-notes 11
+POST /v1/audit-notes/{id}/finding-events 11
 POST /v1/audit-periods 11
 POST /v1/audit-periods/{id}/auditors 11
 POST /v1/audit-periods/{id}/freeze 11

@@ -34,8 +34,11 @@ import {
   statusBadgeClass,
   statusBadgeLabel,
 } from "../status";
+import { useOwnControlNames } from "@/lib/use-own-control-names";
 
 export default function PersonnelChecklistDetailPage() {
+  // #3344: a control with its own ID is named by it.
+  const { ownLabel } = useOwnControlNames();
   const params = useParams<{ id: string }>();
   const id = params.id;
 
@@ -122,7 +125,7 @@ export default function PersonnelChecklistDetailPage() {
         <Field label="Source" value={checklist.source} />
         <Field
           label="Linked control"
-          value={checklist.control_id ?? "—"}
+          value={ownLabel(checklist.control_id) ?? checklist.control_id ?? "—"}
           mono={Boolean(checklist.control_id)}
         />
       </dl>

@@ -290,3 +290,18 @@ func TestLoadGeneration_RendersSections(t *testing.T) {
 		t.Fatalf("unexpected sections: %+v", out.Sections)
 	}
 }
+
+// #3344: the export leads a task with the control's own ID when it has one;
+// the task text itself is unchanged.
+func TestRenderMarkdown_LeadsWithOwnControlID(t *testing.T) {
+	t.Parallel()
+	md, _ := renderMarkdown("gen-1", []checklist.Section{{
+		Role: checklist.RoleInfra, AIAssisted: true, HumanApproved: true,
+		Items: []checklist.Item{{Task: "task-one", OrgControlID: "ACME-21"}, {Task: "task-two"}},
+	}})
+	for _, want := range []string{"- [ ] ACME-21 — task-one\n", "- [ ] task-two\n"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("markdown missing %q:\n%s", want, md)
+		}
+	}
+}

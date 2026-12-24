@@ -4,6 +4,9 @@
 
 import { describe, expect, it } from "vitest";
 
+import type { AnchorWithState } from "@/lib/api/anchors";
+import type { TenantControl } from "@/lib/api/controls-list";
+import { mappedFields, type BatchRow } from "@/lib/api/risk-imports";
 import { buildControlOptions } from "../evidence/filters";
 import { DEFAULT_FILTERS } from "./filters";
 import { myControlsQuery } from "./server-query";
@@ -18,9 +21,6 @@ const control = {
   state: null,
   frameworks: [],
 };
-import type { AnchorWithState } from "@/lib/api/anchors";
-import type { TenantControl } from "@/lib/api/controls-list";
-import { mappedFields, type BatchRow } from "@/lib/api/risk-imports";
 
 describe("own control ID on the list", () => {
   it("carries the own ID on the row only when there is one", () => {

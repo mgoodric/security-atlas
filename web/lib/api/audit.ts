@@ -296,6 +296,25 @@ export type AuditNote = {
   depth?: number;
   created_at: string;
   updated_at: string;
+  /** Set on a finding note the caller may see the rating of (#3385). */
+  finding?: FindingState;
+};
+
+export type FindingSeverity = "P0" | "P1" | "P2" | "P3";
+
+export type FindingEvent = {
+  kind: "severity" | "closed";
+  severity?: FindingSeverity;
+  reason?: string;
+  actor: string;
+  created_at: string;
+};
+
+export type FindingState = {
+  severity?: FindingSeverity;
+  closed_at?: string;
+  can_record: boolean;
+  history: FindingEvent[];
 };
 
 export type CreateNoteRequest = {
@@ -332,6 +351,25 @@ export async function createNote(body: CreateNoteRequest): Promise<AuditNote> {
     body: JSON.stringify(body),
   })) as { audit_note: AuditNote };
   return res.audit_note;
+}
+
+export async function recordFindingEvent(
+  noteId: string,
+  body: {
+    kind: "severity" | "closed";
+    severity?: FindingSeverity;
+    reason?: string;
+  },
+): Promise<FindingState> {
+  const res = (await bffFetch(
+    `/api/audit/audit-notes/${encodeURIComponent(noteId)}/finding-events`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  )) as { finding: FindingState };
+  return res.finding;
 }
 
 export type Notification = {

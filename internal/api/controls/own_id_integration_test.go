@@ -18,6 +18,8 @@ import (
 
 	"github.com/google/uuid"
 
+	controlsapi "github.com/mgoodric/security-atlas/internal/api/controls"
+	"github.com/mgoodric/security-atlas/internal/control"
 	"github.com/mgoodric/security-atlas/internal/dbtest"
 )
 
@@ -163,5 +165,54 @@ func TestControlOwnID_ListSortSearchAndExports(t *testing.T) {
 	slices.Sort(both)
 	if !slices.Equal(got, both) {
 		t.Errorf("ref=ACME-01 with two holders: %v; want %v", got, both)
+	}
+}
+
+// #3344: the names read covers superseded versions, which the list leaves
+// out, omits controls with no own ID, and stays inside the tenant.
+func TestControlNames_IncludesSupersededVersions(t *testing.T) {
+	t.Parallel()
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	ctx := context.Background()
+	tenant := dbtest.SeedTenant(t, admin, "controls")
+	other := dbtest.SeedTenant(t, admin, "controls")
+	anchor := insertAnchor(t, admin, "IAC-38", "Identity & Access Mgmt")
+	current := insertControl(t, admin, tenant, anchor, "current", "IAC", "names-current")
+	old := insertControl(t, admin, tenant, anchor, "old", "IAC", "names-old")
+	foreign := insertControl(t, admin, other, anchor, "foreign", "IAC", "names-foreign")
+	if _, err := admin.Exec(ctx, `UPDATE controls SET superseded_by = $2, external_refs = $3::jsonb WHERE id = $1`,
+		old, current, `[{"system":"organisation","kind":"reference","id":"ACME-OLD"}]`); err != nil {
+		t.Fatalf("supersede: %v", err)
+	}
+	if _, err := admin.Exec(ctx, `UPDATE controls SET external_refs = $2::jsonb WHERE id = $1`,
+		foreign, `[{"system":"organisation","kind":"reference","id":"ACME-FOREIGN"}]`); err != nil {
+		t.Fatalf("foreign own id: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/v1/controls/names", nil)
+	controlsapi.NewNamesHandler(control.NewStore(app)).List(rec, req.WithContext(dbtest.WithTenantCtx(t, tenant)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d body=%s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Controls []struct {
+			ID           string `json:"id"`
+			OrgControlID string `json:"org_control_id"`
+		} `json:"controls"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	got := map[string]string{}
+	for _, c := range body.Controls {
+		got[c.ID] = c.OrgControlID
+	}
+	if _, listed := got[current.String()]; listed || len(got) != 1 || got[old.String()] != "ACME-OLD" {
+		t.Errorf("names = %v", got)
+	}
+	if _, leaked := got[foreign.String()]; leaked {
+		t.Error("another tenant's control is named")
 	}
 }
