@@ -160,7 +160,8 @@ func noteWireFrom(n notes.Note) noteWire {
 //
 // Slice 029: accepts parent_note_id + visibility. Default visibility is
 // 'shared' (Audit Hub semantics). Auditors writing private notes must
-// pass 'auditor_only' explicitly. Successful creates dispatch in-app
+// pass 'auditor_only' explicitly, and only an auditor assigned to the
+// period may. Successful creates dispatch in-app
 // notifications to the distinct prior-thread authors when visibility is
 // 'shared'.
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
@@ -190,6 +191,21 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// auditor_only is the private workspace of the period's auditors;
+	// everyone else who may write here posts shared notes.
+	if req.Visibility == notes.VisibilityAuditorOnly {
+		assigned, err := h.isPeriodAuditor(ctx, cred, periodID)
+		if err != nil {
+			httperr.WriteInternal(w, r, "check auditor assignment", err)
+			return
+		}
+		if !assigned {
+			httpresp.WriteError(w, http.StatusForbidden,
+				"only an auditor assigned to this audit period may post auditor_only notes")
+			return
+		}
+	}
+
 	in := notes.CreateInput{
 		AuditPeriodID: periodID,
 		AuthorUserID:  authorID,
@@ -214,10 +230,8 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 			httpresp.WriteError(w, http.StatusBadRequest, "scope_type must be one of control|finding|sample|period|walkthrough")
 		case errors.Is(err, notes.ErrInvalidVisibility):
 			httpresp.WriteError(w, http.StatusBadRequest, "visibility must be one of auditor_only|shared")
-		case errors.Is(err, notes.ErrParentMismatch):
-			httpresp.WriteError(w, http.StatusBadRequest, "parent_note_id is in a different scope or audit_period")
-		case errors.Is(err, notes.ErrNotFound):
-			httpresp.WriteError(w, http.StatusBadRequest, "parent_note_id not found or not visible to caller")
+		case errors.Is(err, notes.ErrParentMismatch), errors.Is(err, notes.ErrNotFound):
+			httpresp.WriteError(w, http.StatusBadRequest, "parent_note_id not found in this audit_period and scope")
 		default:
 			httperr.WriteInternal(w, r, "create audit note", err)
 		}
@@ -298,8 +312,9 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 //	scope_id        (optional; empty means "no scope_id" / period-level)
 //
 // Returns the visible thread for the (scope_type, scope_id, period)
-// anchor. Visibility filter: shared notes are visible to any tenant
-// member; auditor_only notes are visible only to their author.
+// anchor. An auditor reads only in assigned periods (auditor.rego).
+// Visibility filter: shared notes are visible to any caller the route
+// admits; auditor_only notes are visible only to their author.
 func (h *Handler) Thread(w http.ResponseWriter, r *http.Request) {
 	ctx, cred, ok := h.authnContext(r)
 	if !ok {
@@ -365,6 +380,13 @@ func (h *Handler) authnContext(r *http.Request) (context.Context, credstore.Cred
 		return nil, credstore.Credential{}, false
 	}
 	return r.Context(), cred, true
+}
+
+// isPeriodAuditor reports whether cred holds the auditor role and is
+// assigned to periodID. Holding another role does not change the answer.
+func (h *Handler) isPeriodAuditor(ctx context.Context, cred credstore.Credential, periodID uuid.UUID) (bool, error) {
+	periods, err := h.assignedPeriods(ctx, cred)
+	return periods[periodID], err
 }
 
 // userRecipients turns the prior-thread authors into notification

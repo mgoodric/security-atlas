@@ -54,14 +54,17 @@ allow if {
     input.resource.type == "me"
 }
 
-# audit-notes read: the handler enforces author_user_id = caller, so
-# cross-author reads return empty. This rego rule only governs whether
-# the auditor role can touch the /v1/audit-notes endpoint AT ALL --
-# the row-level visibility is enforced at the query layer.
+# audit-notes read: only in an assigned period. Both read routes (the
+# author-scoped list and the thread) name the period in the
+# audit_period_id query parameter, which the authz middleware's hydrator
+# (auditnotes.PeriodResourceAttrs) surfaces; absent = deny. A thread
+# returns other people's shared notes, so the query layer's author and
+# visibility filters are not enough on their own.
 allow if {
     has_role("auditor")
     is_read
     input.resource.type == "audit-notes"
+    auditor_period_matches
 }
 
 # audit-notes write: gated by the period assignment match. The

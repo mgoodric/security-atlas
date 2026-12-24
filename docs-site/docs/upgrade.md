@@ -251,6 +251,18 @@ SELECT tenant_id, key_id, label, last4, owner_roles, issued_by, last_used_at
  ORDER BY tenant_id, key_id;
 ```
 
+!!! warning "3.0.0, breaking: audit-note reads and private notes"
+
+    From 3.0.0 an auditor reads audit notes (`GET /v1/audit-notes` and
+    `/v1/audit-notes/thread`) only in audit periods they are assigned to.
+    This includes their own notes. Assign any auditor who should keep reading
+    a period's notes. A machine token is not bound to a user and has no
+    assignments, so with only the auditor role it can no longer read notes;
+    use an API key bound to an assigned auditor, exchanged at
+    `/oauth/token`. Only an auditor assigned to the period can post an
+    `auditor_only` note there, whatever other roles they hold; anyone else
+    gets 403 and posts `shared`. Notes already stored are not changed.
+
 ---
 
 ## 1. Pin a version

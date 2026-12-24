@@ -37,7 +37,7 @@ type assignmentLister interface {
 }
 
 // WithAssignments wires the auditor-assignment lookup. Without it no auditor
-// counts as assigned.
+// counts as assigned, so no caller may post auditor_only notes.
 func (h *Handler) WithAssignments(a assignmentLister) *Handler {
 	h.assignments = a
 	return h
