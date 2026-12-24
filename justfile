@@ -3,6 +3,13 @@
 
 set shell := ["bash", "-cu"]
 
+# -trimpath for every Go command a recipe, or a script it calls, runs (#3389).
+# Without it Go puts the checkout path into compiled packages, so each worktree
+# fills the build cache with its own copy. Set here rather than on each command
+# so a new recipe cannot forget it. The GOFLAGS environment variable is kept; a
+# value set with `go env -w GOFLAGS=...` is overridden.
+export GOFLAGS := trim(env_var_or_default("GOFLAGS", "") + " -trimpath")
+
 default: list
 
 # List all recipes
@@ -29,9 +36,11 @@ test: test-go test-frontend
 test-go:
     go test ./...
 
-# Run integration tests (require Postgres reachable via DATABASE_URL_APP)
+# Run integration tests (require Postgres reachable via DATABASE_URL_APP).
+# -count=1: with -trimpath worktrees build identical test binaries, so a cached
+# pass could come from a worktree with other migrations (#3389).
 test-integration:
-    go test -tags=integration -race ./internal/db/...
+    go test -count=1 -tags=integration -race ./internal/db/...
 
 # Run frontend tests
 test-frontend:

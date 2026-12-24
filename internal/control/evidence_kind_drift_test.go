@@ -3,13 +3,13 @@ package control_test
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
 
 	"github.com/mgoodric/security-atlas/internal/api/schemaregistry"
 	"github.com/mgoodric/security-atlas/internal/control"
+	"github.com/mgoodric/security-atlas/internal/reporoot"
 )
 
 // Slice 068 drift-guard.
@@ -30,25 +30,12 @@ import (
 // `.v1` form, so a fresh-deploy bundle upload 400'd. Nothing asserted the
 // invariant, so it was silent for ~14 slices.
 
-// repoRoot walks up from this test file to the directory containing go.mod.
+// repoRoot returns the directory containing go.mod.
 // Needed only to locate controls/soc2/ — the schema set is read via the
 // embedded FS (schemaregistry.PlatformSchemasFS), no disk path required.
 func repoRoot(t *testing.T) string {
 	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	for dir := filepath.Dir(thisFile); ; {
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			return dir
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			t.Fatal("could not locate repo root (go.mod) walking up from test file")
-		}
-		dir = parent
-	}
+	return reporoot.Dir(t)
 }
 
 // defaultSeedKinds returns the set of kind identifiers DefaultSeed registers.

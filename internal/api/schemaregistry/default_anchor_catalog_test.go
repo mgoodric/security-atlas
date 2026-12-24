@@ -1,13 +1,12 @@
 package schemaregistry
 
 import (
-	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"testing"
 
 	"github.com/mgoodric/security-atlas/internal/api/scfimport"
+	"github.com/mgoodric/security-atlas/internal/reporoot"
 )
 
 // Slice 654 — x-default-scf-anchors catalog-existence guard.
@@ -76,26 +75,12 @@ func danglingAnchors(anchors []string, catalog map[string]bool) []string {
 	return out
 }
 
-// repoRootForAnchorGuard walks up from this test file to the directory
-// containing go.mod, mirroring internal/control/evidence_kind_drift_test.go's
+// repoRootForAnchorGuard returns the directory containing go.mod, mirroring internal/control/evidence_kind_drift_test.go's
 // repoRoot helper. Needed only to locate the migrations/fixtures fixture; the
 // schema set is read via the embedded FS (PlatformSchemasFS), no disk path.
 func repoRootForAnchorGuard(t *testing.T) string {
 	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	for dir := filepath.Dir(thisFile); ; {
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			return dir
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			t.Fatal("could not locate repo root (go.mod) walking up from test file")
-		}
-		dir = parent
-	}
+	return reporoot.Dir(t)
 }
 
 // TestDefaultSCFAnchors_ResolveInBundledCatalog is the AC-1 guard: every
