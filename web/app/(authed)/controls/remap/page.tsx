@@ -11,7 +11,9 @@
 //
 // Crosswalk-edge proposals (#1777) are global catalog data, and the
 // platform answers them for super-admins only. A 403 from that read hides
-// the edge section; the platform, not this page, is the gate.
+// the edge section; the platform, not this page, is the gate. Edges and the
+// organisation's own mappings are listed and approved below the controls
+// (#3329).
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -35,6 +37,7 @@ import {
   pendingByClass,
 } from "@/lib/remap-review";
 
+import { MappingRemaps } from "./mapping-remaps";
 import { ProposalCard } from "./proposal-card";
 import { useOwnControlNames } from "@/lib/use-own-control-names";
 
@@ -190,6 +193,7 @@ export default function RemapReviewPage() {
           </div>
         </>
       ) : null}
+      <MappingRemaps />
     </PageShell>
   );
 }

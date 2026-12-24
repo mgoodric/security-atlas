@@ -282,3 +282,85 @@ test("the mapping card says when it is loading and searching", async ({
   await expect(card.getByText("Loading your mappings…")).toHaveCount(0);
   await expect(card.getByText("Searching…")).toHaveCount(0);
 });
+
+// #3329 — the organisation's mappings on a bundled framework are loaded on
+// the framework page and retired on the requirement page. Both reads are
+// shaped here; no bundled catalog is needed.
+test("a bundled framework takes a mapping file, and its mappings retire", async ({
+  authedPage: page,
+}) => {
+  const versionId = "00000000-0000-0000-0000-000000003330";
+  const requirementId = "00000000-0000-0000-0000-000000003331";
+  const framework = {
+    id: "00000000-0000-0000-0000-000000003332",
+    slug: "soc2",
+    name: "SOC 2",
+    organisation_owned: false,
+  };
+  let retired: unknown;
+  await signInToTenant(page, {
+    tenantId: TENANT,
+    userId: ADMIN,
+    roles: ["admin"],
+  });
+  await page.route("**/api/frameworks/versions/*/requirements", (route) =>
+    route.fulfill({
+      json: {
+        framework: { ...framework, issuer: "" },
+        version: { id: versionId, version: "2017", status: "current" },
+        scf_release: "2026.1",
+        requirements: [],
+      },
+    }),
+  );
+  await page.route("**/api/requirements/*/coverage*", (route) =>
+    route.fulfill({
+      json: {
+        requirement: { id: requirementId, code: "CC1.1", title: "Integrity" },
+        framework: { ...framework, version: "2017", version_id: versionId },
+        scf_release: "2026.1",
+        anchors: [],
+        controls: [],
+        coverage_strength: 0,
+        confidence_band: "uncovered",
+        count: 0,
+      },
+    }),
+  );
+  await page.route("**/api/mapping-overlays?*", (route) =>
+    route.fulfill({
+      json: {
+        overlay_edges: retired
+          ? []
+          : [
+              {
+                id: "00000000-0000-0000-0000-000000003333",
+                framework_requirement_id: requirementId,
+                scf_release: "2026.1",
+                anchor_code: "GOV-01",
+                relationship_type: "equal",
+                strength: 1,
+                rationale: "Same ask",
+                source_ref: "Auditor letter",
+              },
+            ],
+      },
+    }),
+  );
+  await page.route("**/api/mapping-overlays/*/retire", (route) => {
+    retired = route.request().postDataJSON();
+    return route.fulfill({ json: {} });
+  });
+
+  await page.goto(`/catalog/frameworks/${versionId}`);
+  await expect(page.getByTestId("mapping-import")).toBeVisible();
+
+  await page.goto(`/requirements/${requirementId}`);
+  const card = page.getByTestId("requirement-mapping");
+  await expect(card.getByTestId("add-mapping-form")).toHaveCount(0);
+  await card.getByRole("button", { name: "Retire" }).click();
+  await card.getByLabel("Reason for retiring").fill("Wrong anchor");
+  await card.getByRole("button", { name: "Retire mapping" }).click();
+  await expect(card).toHaveCount(0);
+  expect(retired).toEqual({ reason: "Wrong anchor" });
+});

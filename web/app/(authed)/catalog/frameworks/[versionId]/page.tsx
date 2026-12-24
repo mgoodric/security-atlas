@@ -3,7 +3,8 @@
 // #3219 — one framework version's requirements. A requirement no mapping
 // ties to an SCF control reads "Not mapped". #3220: the list can show only
 // the unmapped ones, flags org mappings an SCF release change left behind,
-// and takes a file of mappings for the organisation's own frameworks.
+// and takes a file of the organisation's mappings (bundled frameworks too,
+// #3329).
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
@@ -146,14 +147,12 @@ export default function FrameworkVersionPage() {
               ))}
             </TableBody>
           </Table>
-          {q.data.framework.organisation_owned ? (
-            <MappingImport
-              framework={q.data.framework.slug}
-              version={q.data.version.version}
-              versionId={versionId}
-              release={q.data.scf_release}
-            />
-          ) : null}
+          <MappingImport
+            framework={q.data.framework.slug}
+            version={q.data.version.version}
+            versionId={versionId}
+            release={q.data.scf_release}
+          />
         </div>
       ) : null}
     </PageShell>
