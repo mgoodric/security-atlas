@@ -28,8 +28,10 @@ Each tagged release publishes archives for exactly these targets:
 - `linux_arm64` (Linux arm64 — Raspberry Pi 4+, Graviton, etc.)
 - `windows_amd64` (Windows x86_64; zipped)
 
-Each archive contains both `security-atlas` (server) and `security-atlas-cli`.
-A second `security-atlas-cli_*` archive bundles the CLI alone.
+Each `security-atlas_*` archive contains both `security-atlas` (server) and
+`security-atlas-cli`. A second `security-atlas-cli_*` archive bundles the CLI
+alone. A third, `atlas-mcp_*`, holds `atlas-mcp` alone and is published for the
+`darwin_*` and `linux_*` targets only, not `windows_amd64`.
 
 ## Signing (AC-2)
 
