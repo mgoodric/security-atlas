@@ -8,12 +8,24 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
+import { AnchorSearch } from "@/components/mappings/anchor-search";
+
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPortal,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { APIError } from "@/lib/api/base";
+import { getMe } from "@/lib/api/me";
 import {
   approveEdgeRemap,
   approveOverlayRemap,
@@ -28,7 +40,6 @@ import {
   isPending,
   needsExplicitAnchor,
 } from "@/lib/remap-review";
-import { useDebounced } from "@/lib/use-debounced";
 
 type Proposal = Pick<
   OverlayRemapProposal,
@@ -61,8 +72,15 @@ export function MappingRemaps() {
     queryFn: fetchEdgeRemapProposals,
     retry: false,
   });
+  // The platform admits admin and grc_engineer to these approvals.
+  const meQ = useQuery({ queryKey: ["me"], queryFn: getMe });
+  const canApprove = Boolean(meQ.data?.is_approver);
+  // The number the reviewer confirms; null while no dialog is open.
+  const [confirming, setConfirming] = useState<number | null>(null);
   const bulk = useMutation({
-    mutationFn: bulkApproveUnchangedEdges,
+    // The platform takes no ids (#3437), so it approves what is open and
+    // unchanged when the call arrives; `shown` is only to report against.
+    mutationFn: (_shown: number) => bulkApproveUnchangedEdges(),
     onSettled: () => qc.invalidateQueries({ queryKey: ["remap-proposals"] }),
   });
 
@@ -93,7 +111,11 @@ export function MappingRemaps() {
             Your organisation&apos;s mappings ({overlays.length})
           </h2>
           {overlays.map((p) => (
-            <RemapRow key={p.id} proposal={p} approve={approveOverlayRemap} />
+            <RemapRow
+              key={p.id}
+              proposal={p}
+              approve={canApprove ? approveOverlayRemap : null}
+            />
           ))}
         </section>
       ) : null}
@@ -106,7 +128,7 @@ export function MappingRemaps() {
             <Button
               data-testid="edge-remap-bulk-approve"
               disabled={bulk.isPending}
-              onClick={() => bulk.mutate()}
+              onClick={() => setConfirming(unchanged)}
             >
               Approve all unchanged edges ({unchanged})
             </Button>
@@ -114,6 +136,14 @@ export function MappingRemaps() {
           {bulk.error ? (
             <p role="alert" className="text-sm text-destructive">
               {bulk.error.message}
+            </p>
+          ) : null}
+          {bulk.data ? (
+            <p role="status" data-testid="edge-remap-bulk-result">
+              {bulk.data.approved_count} approved.
+              {bulk.data.approved_count !== bulk.variables
+                ? ` That differs from the ${bulk.variables} shown when you confirmed.`
+                : null}
             </p>
           ) : null}
           {bulk.data && bulk.data.skipped.length > 0 ? (
@@ -131,6 +161,39 @@ export function MappingRemaps() {
               </AlertDescription>
             </Alert>
           ) : null}
+          <Dialog
+            open={confirming !== null}
+            onOpenChange={(open) => (open ? null : setConfirming(null))}
+          >
+            <DialogPortal>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>
+                    Approve {confirming} unchanged crosswalk edges?
+                  </DialogTitle>
+                  <DialogDescription>
+                    This is final and applies to every organisation. Every
+                    unchanged edge open at that moment is approved, which can
+                    differ from this number.
+                  </DialogDescription>
+                </DialogHeader>
+                <DialogFooter>
+                  <DialogClose render={<Button variant="outline" />}>
+                    Cancel
+                  </DialogClose>
+                  <Button
+                    data-testid="edge-remap-bulk-confirm"
+                    onClick={() => {
+                      bulk.mutate(confirming ?? 0);
+                      setConfirming(null);
+                    }}
+                  >
+                    Approve
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </DialogPortal>
+          </Dialog>
           {edges.map((p) => (
             <RemapRow key={p.id} proposal={p} approve={approveEdgeRemap} />
           ))}
@@ -145,10 +208,11 @@ function RemapRow({
   approve,
 }: {
   proposal: Proposal;
-  approve: (id: string, body: { scf_id?: string }) => Promise<unknown>;
+  /** null: the reader may see the proposal but not decide it. */
+  approve: ((id: string, body: { scf_id?: string }) => Promise<unknown>) | null;
 }) {
   const qc = useQueryClient();
-  const listId = useId();
+  const radioName = useId();
   const [chosen, setChosen] = useState("");
   // As for controls: split, reused and successor-less are never defaulted.
   const explicit =
@@ -156,8 +220,6 @@ function RemapRow({
   // Unchanged is the same code and title, so it needs no lookup: a release
   // can leave hundreds of them.
   const same = p.class === "unchanged";
-  const typed = useDebounced(chosen.trim(), 300);
-
   const legacyQ = useQuery({
     queryKey: ["scf-anchors", p.legacy_release, [p.legacy_scf_id]],
     queryFn: () => lookupAnchors(p.legacy_release, [p.legacy_scf_id]),
@@ -178,21 +240,15 @@ function RemapRow({
     enabled: !same && lookups.length > 0,
     staleTime: Infinity,
   });
-  const typedQ = useQuery({
-    queryKey: ["scf-anchors", p.target_release, [typed]],
-    queryFn: () => lookupAnchors(p.target_release, [typed]),
-    enabled: explicit && typed !== "",
-    staleTime: Infinity,
-    retry: false,
-  });
-  // A typed code is approved only once its title is on screen.
-  const picked =
-    typed === chosen.trim() ? typedQ.data?.anchors[typed] : undefined;
-  const code = explicit ? picked?.scf_id : p.successor_scf_ids[0];
+  // A new successor's title must have loaded before it can be approved.
+  const titled = same || lookups.length === 0 || targetQ.isSuccess;
+  const code = explicit ? chosen : p.successor_scf_ids[0];
   const decide = useMutation({
-    mutationFn: () => approve(p.id, explicit ? { scf_id: code } : {}),
+    mutationFn: () => approve!(p.id, explicit ? { scf_id: code } : {}),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["remap-proposals"] }),
   });
+
+  const lookupError = legacyQ.error ?? targetQ.error;
 
   const named = (release: string, c: string, name?: string) =>
     `${c}@${release}${name ? ` ${name}` : ""}`;
@@ -222,16 +278,47 @@ function RemapRow({
               legacyQ.data?.anchors[p.legacy_scf_id]?.name,
           )}
         </p>
-        <p>
-          Proposed:{" "}
-          {targets.length === 0
-            ? "no successor"
-            : targets
-                .map((c) =>
-                  named(p.target_release, c, targetQ.data?.anchors[c]?.name),
-                )
-                .join("; ")}
-        </p>
+        {targets.length === 0 ? (
+          <p>Proposed: no successor</p>
+        ) : (
+          <ul aria-label="Proposed successors">
+            {targets.map((c) => {
+              const text = named(
+                p.target_release,
+                c,
+                targetQ.data?.anchors[c]?.name,
+              );
+              return (
+                <li key={c}>
+                  {explicit && approve ? (
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        name={radioName}
+                        checked={chosen === c}
+                        onChange={() => setChosen(c)}
+                      />
+                      {text}
+                    </label>
+                  ) : (
+                    `Proposed: ${text}`
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {p.successor_scf_ids.length > targets.length ? (
+          <p className="text-muted-foreground">
+            And {p.successor_scf_ids.length - targets.length} more, which the
+            search finds.
+          </p>
+        ) : null}
+        {lookupError ? (
+          <p role="alert" className="text-destructive">
+            Could not load anchor titles: {lookupError.message}
+          </p>
+        ) : null}
         {p.class === "reused_id" ? (
           <p data-testid="mapping-remap-reused">
             {p.legacy_scf_id} is a reused ID. In {p.target_release} it means{" "}
@@ -241,44 +328,29 @@ function RemapRow({
             .
           </p>
         ) : null}
-        {explicit ? (
-          <>
-            <Input
-              list={listId}
-              className="max-w-xs"
-              aria-label={`Anchor code in ${p.target_release} for ${what}`}
-              placeholder={`Anchor code in ${p.target_release}`}
-              value={chosen}
-              onChange={(e) => setChosen(e.target.value)}
-            />
-            <datalist id={listId}>
-              {targets.map((c) => (
-                <option key={c} value={c} />
-              ))}
-            </datalist>
-            {chosen.trim() && typed === chosen.trim() && !typedQ.isFetching ? (
-              <p role="status" data-testid="mapping-remap-chosen">
-                {picked
-                  ? named(p.target_release, picked.scf_id, picked.name)
-                  : `No ${typed} in ${p.target_release}.`}
-              </p>
-            ) : null}
-          </>
+        {explicit && approve ? (
+          <AnchorSearch
+            release={p.target_release}
+            chosen={chosen}
+            onChoose={setChosen}
+          />
         ) : null}
         {decide.error ? (
           <p role="alert" className="text-destructive">
             {decide.error.message}
           </p>
         ) : null}
-        <Button
-          size="sm"
-          data-testid="mapping-remap-approve"
-          aria-label={`Approve ${what}`}
-          disabled={!code || decide.isPending}
-          onClick={() => decide.mutate()}
-        >
-          Approve
-        </Button>
+        {approve ? (
+          <Button
+            size="sm"
+            data-testid="mapping-remap-approve"
+            aria-label={`Approve ${what}`}
+            disabled={!code || !titled || decide.isPending}
+            onClick={() => decide.mutate()}
+          >
+            Approve
+          </Button>
+        ) : null}
       </CardContent>
     </Card>
   );

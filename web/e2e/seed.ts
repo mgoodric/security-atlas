@@ -98,6 +98,9 @@ export const HINTS_USER_ID = "44444444-4444-4444-4444-444444442145";
 // twin.
 export type FixtureName =
   | "dashboard"
+  // #3329 — a bundled framework with one unmapped requirement, for the
+  // mapping load and retire test.
+  | "bundled-mapping"
   | "control-detail"
   | "audit-workspace"
   | "risk-hierarchy"

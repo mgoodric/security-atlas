@@ -11,16 +11,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 
+import { AnchorSearch } from "@/components/mappings/anchor-search";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Timestamp } from "@/components/ui/timestamp";
 import {
   decideRemap,
   lookupAnchors,
-  searchAnchors,
   type EdgeRemapProposal,
   type RemapAction,
   type RemapProposal,
@@ -86,8 +85,6 @@ export function ProposalCard({
   const qc = useQueryClient();
   const explicit = needsExplicitAnchor(p.class);
   const [chosen, setChosen] = useState<string>("");
-  const [q, setQ] = useState("");
-  const [submittedQ, setSubmittedQ] = useState("");
 
   const legacyQ = useQuery({
     queryKey: ["scf-anchors", p.legacy_release, [p.legacy_scf_id]],
@@ -107,12 +104,6 @@ export function ProposalCard({
     enabled: targetCodes.length > 0,
     staleTime: Infinity,
   });
-  const searchQ = useQuery({
-    queryKey: ["scf-anchor-search", p.target_release, submittedQ],
-    queryFn: () => searchAnchors(p.target_release, submittedQ),
-    enabled: explicit && submittedQ.length >= 2,
-  });
-
   const decide = useMutation({
     mutationFn: (action: RemapAction) =>
       decideRemap(
@@ -232,64 +223,11 @@ export function ProposalCard({
         ) : null}
 
         {explicit ? (
-          <div className="space-y-2">
-            <form
-              className="flex gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                setSubmittedQ(q.trim());
-              }}
-            >
-              <Input
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                placeholder={`Search ${p.target_release} by code or title`}
-                aria-label="Search anchors"
-                data-testid="remap-anchor-search"
-              />
-              <Button type="submit" variant="outline" size="sm">
-                Search
-              </Button>
-            </form>
-            {searchQ.isError ? (
-              <p className="text-xs text-destructive">
-                {(searchQ.error as Error).message}
-              </p>
-            ) : null}
-            {searchQ.data ? (
-              <ul className="space-y-1" data-testid="remap-anchor-results">
-                {searchQ.data.anchors.length === 0 ? (
-                  <li className="text-xs text-muted-foreground">No matches.</li>
-                ) : (
-                  searchQ.data.anchors.map((a) => (
-                    <li key={a.scf_id}>
-                      <button
-                        type="button"
-                        className="text-left text-sm hover:underline"
-                        data-testid="remap-anchor-result"
-                        onClick={() => setChosen(a.scf_id)}
-                      >
-                        <span className="font-mono text-xs font-semibold">
-                          {a.scf_id}
-                        </span>{" "}
-                        {a.name}
-                      </button>
-                    </li>
-                  ))
-                )}
-              </ul>
-            ) : null}
-            <p className="text-sm" data-testid="remap-chosen">
-              {chosen ? (
-                <>
-                  Re-anchor on{" "}
-                  <span className="font-mono font-semibold">{chosen}</span>
-                </>
-              ) : (
-                <span className="text-muted-foreground">No anchor chosen.</span>
-              )}
-            </p>
-          </div>
+          <AnchorSearch
+            release={p.target_release}
+            chosen={chosen}
+            onChoose={setChosen}
+          />
         ) : null}
 
         {edges !== null ? (

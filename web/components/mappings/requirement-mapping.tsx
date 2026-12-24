@@ -28,6 +28,7 @@ import {
   splitMappings,
   type OverlayEdge,
 } from "@/lib/api/framework-mapping";
+import { getMe } from "@/lib/api/me";
 import { searchAnchors, type SCFAnchor } from "@/lib/api/remap";
 import type { RequirementCoverage } from "@/lib/api/requirement-coverage";
 
@@ -49,6 +50,10 @@ export function RequirementMapping({
     queryKey: key,
     queryFn: () => fetchRequirementMappings(framework.slug, requirement.code),
   });
+  // The platform admits admin and grc_engineer to these writes.
+  const meQ = useQuery({ queryKey: ["me"], queryFn: getMe });
+  const canEdit = Boolean(meQ.data?.is_approver);
+  const listOnly = retireOnly || !canEdit;
   const refresh = () =>
     Promise.all([
       qc.invalidateQueries({ queryKey: key }),
@@ -70,7 +75,7 @@ export function RequirementMapping({
   return (
     <Card data-testid="requirement-mapping">
       <CardHeader>
-        <CardTitle>{retireOnly ? "Your mappings" : "Map to SCF"}</CardTitle>
+        <CardTitle>{listOnly ? "Your mappings" : "Map to SCF"}</CardTitle>
         <CardDescription>
           Your mappings from this requirement to SCF anchors. Your controls on
           an anchor then count toward this requirement.
@@ -92,7 +97,7 @@ export function RequirementMapping({
             <AlertDescription>
               These mappings were not carried over to SCF {release}, so they no
               longer count.{" "}
-              {retireOnly ? (
+              {!canEdit ? null : retireOnly ? (
                 <>
                   Approve their successors on the{" "}
                   <Link href="/controls/remap" className="underline">
@@ -114,10 +119,11 @@ export function RequirementMapping({
               stale={stale.includes(e)}
               also={twins(e).filter((t) => t.id !== e.id)}
               onRetired={refresh}
+              canRetire={canEdit}
             />
           ))}
         </ul>
-        {retireOnly ? null : release ? (
+        {listOnly ? null : release ? (
           <AddMapping detail={detail} release={release} onAdded={refresh} />
         ) : (
           <p className="text-sm text-muted-foreground">
@@ -134,7 +140,9 @@ function MappingRow({
   stale,
   also,
   onRetired,
+  canRetire,
 }: {
+  canRetire: boolean;
   edge: OverlayEdge;
   stale: boolean;
   also: OverlayEdge[];
@@ -176,7 +184,7 @@ function MappingRow({
           {strmStyle(edge.relationship_type).label}, {edge.strength}
         </span>
         <span className="text-muted-foreground">{edge.rationale}</span>
-        {!open ? (
+        {!open && canRetire ? (
           <Button
             ref={retireRef}
             type="button"
