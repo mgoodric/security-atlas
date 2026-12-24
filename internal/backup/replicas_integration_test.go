@@ -194,17 +194,16 @@ func newWorkers(t *testing.T, releases ...func()) *workers {
 		for _, release := range releases {
 			release()
 		}
-		stopped := make(chan struct{})
-		go func() {
-			w.running.Wait()
-			close(stopped)
-		}()
-		select {
-		case <-stopped:
-		case <-time.After(60 * time.Second):
-			// Carrying on would put the timings back under a running goroutine.
-			panic(t.Name() + ": goroutines still running 60s after the test ended")
-		}
+		// Not a panic here: testing runs the remaining cleanups as one
+		// unwinds, which puts the timings back and closes the pools under the
+		// goroutine still running. A panic on another goroutine ends the
+		// process first.
+		name := t.Name()
+		stuck := time.AfterFunc(60*time.Second, func() {
+			panic(name + ": goroutines still running 60s after the test ended")
+		})
+		defer stuck.Stop()
+		w.running.Wait()
 	})
 	return w
 }
