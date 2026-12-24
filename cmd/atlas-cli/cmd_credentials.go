@@ -110,7 +110,8 @@ func newCredentialsIssueCmd() *cobra.Command {
 	// Slice 073 — recovery flags. --reset-bootstrap is the discoverable
 	// flag; --force is the foot-gun gate. See docs/issues/073-*.md AC-8.
 	cmd.Flags().BoolVar(&f.resetBootstrap, "reset-bootstrap", false,
-		"re-issue the bootstrap admin token AND re-arm the platform_status marker (recovery)")
+		"re-arm first-install state and mint an expiring admin key for API key administration over gRPC; "+
+			"it does not sign in to the web app (a locked-out local account uses `users reset-password`)")
 	cmd.Flags().BoolVar(&f.force, "force", false,
 		"with --reset-bootstrap: allow the reset after first sign-in has occurred")
 	cmd.Flags().StringVar(&f.httpEndpoint, "http-endpoint", "",
@@ -197,7 +198,9 @@ func runResetBootstrapGRPC(tenant string, force bool, ttl time.Duration) error {
 
 func printResetBootstrapGuidance() {
 	_, _ = fmt.Fprintln(cmdCredentialsStdout(), "reset-bootstrap: platform_status cleared and bootstrap-token file rewritten with a new admin credential")
-	_, _ = fmt.Fprintln(cmdCredentialsStdout(), "reset-bootstrap: the key expires at expires_at; after you sign in another way, revoke it with `atlas-cli credentials revoke --id <credential_id>`")
+	_, _ = fmt.Fprintln(cmdCredentialsStdout(), "reset-bootstrap: the key is for API key administration over gRPC (`atlas-cli credentials`); it does not sign in to the web app, and the HTTP API refuses it")
+	_, _ = fmt.Fprintln(cmdCredentialsStdout(), "reset-bootstrap: locked out of the web app? Run `atlas-cli users reset-password --email <address>` on the server (from release 3.0.0)")
+	_, _ = fmt.Fprintln(cmdCredentialsStdout(), "reset-bootstrap: the key expires at expires_at; when you no longer need it, revoke it with `atlas-cli credentials revoke --id <credential_id>`")
 }
 
 // runResetBootstrapHTTP implements the slice-073 --reset-bootstrap flow: one

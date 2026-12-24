@@ -435,20 +435,29 @@ test("needs remapping shows on your own and bundled frameworks", async ({
     }),
   );
   const url = "/catalog/frameworks/00000000-0000-0000-0000-000000003220";
+  // #3349: only your own framework asks what could be carried over.
+  let carryAsked = 0;
+  await page.route("**/api/mapping-overlays/carry-over**", (route) => {
+    carryAsked += 1;
+    return route.fulfill({ json: { carry_over: null } });
+  });
 
   await page.goto(url);
+  await expect.poll(() => carryAsked).toBeGreaterThan(0);
   await expect(page.getByTestId("framework-needs-remap")).toBeVisible();
   await expect(
     page.getByText("Needs remapping", { exact: true }),
   ).toBeVisible();
 
   own = false;
+  carryAsked = 0;
   await page.goto(url);
   await expect(page.getByTestId("framework-requirement")).toHaveCount(1);
   await expect(page.getByTestId("framework-needs-remap")).toBeVisible();
   await expect(
     page.getByText("Needs remapping", { exact: true }),
   ).toBeVisible();
+  expect(carryAsked).toBe(0);
 });
 
 test("the mapping card says when it is loading and searching", async ({

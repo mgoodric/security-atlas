@@ -130,6 +130,7 @@ web    POST /v1/board-packs/{id}/sections/{key}/approve
 web    POST /v1/board/narrative/approve
 allow  POST /v1/board/narrative/generate
 allow  POST /v1/board/narrative/generate-all
+allow  POST /v1/board/narrative/reject
 refuse POST /v1/calendar/subscription
 web    POST /v1/controls/checklist/sections/{id}:approve
 allow  POST /v1/controls/checklist:generate
