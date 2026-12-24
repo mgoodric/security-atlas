@@ -119,7 +119,8 @@ export async function dispositionClaim(
     },
   );
   if (!res.ok) {
-    throw new APIError(res.status, `${res.status} ${res.statusText}`);
+    const msg = await upstreamErrorMessage(res);
+    throw new APIError(res.status, msg);
   }
   return (await res.json()) as DispositionResult;
 }

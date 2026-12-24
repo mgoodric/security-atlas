@@ -468,31 +468,32 @@ func TestApprovalsNeedWebSignIn3329(t *testing.T) {
 		t.Fatalf("read golden: %v", err)
 	}
 	param := regexp.MustCompile(`\{[^}]*\}`)
-	var paths []string
+	var routes [][2]string // method, path
 	for line := range strings.Lines(string(raw)) {
 		if f := strings.Fields(line); len(f) == 3 && f[0] == "web" {
-			paths = append(paths, param.ReplaceAllString(f[2], uuid.NewString()))
+			routes = append(routes, [2]string{f[1], param.ReplaceAllString(f[2], uuid.NewString())})
 		}
 	}
-	if len(paths) == 0 {
+	if len(routes) == 0 {
 		t.Fatal("no web routes in the golden file")
 	}
 	refused, _ := e.refusedTokens(t)
 	_, key := e.issue(t, e.web, `{"ttl_seconds":3600,"roles":["admin"]}`)
 	web := e.webTokens(t)
-	for _, path := range paths {
+	for _, route := range routes {
+		method, path := route[0], route[1]
 		for name, token := range refused {
-			status, out := e.call(t, http.MethodPost, path, token, "application/json", "{}")
+			status, out := e.call(t, method, path, token, "application/json", "{}")
 			msg, _ := out["error"].(string)
 			if status != http.StatusForbidden || out["code"] != "web_sign_in_required" || !strings.Contains(msg, "web app") {
 				t.Errorf("%s: %s = %d %v; want 403 web_sign_in_required", path, name, status, out)
 			}
 		}
-		if status, out := e.call(t, http.MethodPost, path, key, "application/json", "{}"); status != http.StatusUnauthorized {
+		if status, out := e.call(t, method, path, key, "application/json", "{}"); status != http.StatusUnauthorized {
 			t.Errorf("%s: raw API key = %d %v; want 401", path, status, out)
 		}
 		for name, token := range web {
-			status, out := e.call(t, http.MethodPost, path, token, "application/json", "{}")
+			status, out := e.call(t, method, path, token, "application/json", "{}")
 			if status == http.StatusUnauthorized || out["code"] == "web_sign_in_required" {
 				t.Errorf("%s: %s = %d %v; want past the gate", path, name, status, out)
 			}

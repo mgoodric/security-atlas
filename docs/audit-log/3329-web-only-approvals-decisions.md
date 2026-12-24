@@ -41,7 +41,7 @@ Not approvals, so not gated. What an assistant holding a tenant admin's API key 
 | Direct control anchor (`POST /v1/controls/{id}/anchor`)                                                                                | Set a control's SCF anchor and fit directly, which is the effect an approval would have.                                         |
 | Control bundle upload (`POST /v1/controls:upload-bundle`)                                                                              | Set a control's mapping from the bundle.                                                                                         |
 | No fit (`POST /v1/controls/{id}/no-fit`)                                                                                               | Record that no SCF anchor fits a control, which sets its mapping.                                                                |
-| Framework removal (`POST /v1/frameworks/{id}/removal` and the version route)                                                           | Remove an uploaded framework, which retires your own mappings on it.                                                             |
+| Framework removal (`DELETE /v1/frameworks/{id}` and `DELETE /v1/frameworks/versions/{id}`)                                             | Remove an uploaded framework, which retires your own mappings on it.                                                             |
 
 ## D4: CLI commands stay as messages
 

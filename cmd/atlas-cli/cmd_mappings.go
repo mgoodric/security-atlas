@@ -36,7 +36,7 @@ func newMappingsCmd() *cobra.Command {
 func newMappingsOverlayCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "overlay",
-		Short: "add, list, retire, import or export the organisation's overlay edges (requirement -> SCF anchor)",
+		Short: "list or export the organisation's overlay edges (requirement -> SCF anchor); change them in the web app",
 		Long: "An overlay edge is the organisation's own link from a framework requirement to an SCF anchor, " +
 			"such as a criterion its auditor tested a control under. Overlay edges belong to the token's " +
 			"tenant only. Adding, retiring and importing are done in the web app by an admin or grc_engineer, and are audit-logged.",

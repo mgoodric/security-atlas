@@ -31,7 +31,7 @@ import { fetchEvidenceDetail, fetchEvidenceList } from "./evidence";
 import { fetchExceptionsList } from "./exceptions";
 import { patchMe, patchMyPreferences, setEmailChannelOptIn } from "./me";
 import { fetchMetric } from "./metrics";
-import { mapClaimScfAnchor } from "./oscal-components";
+import { dispositionClaim, mapClaimScfAnchor } from "./oscal-components";
 import { fetchPersonnelChecklists } from "./personnel-security";
 import { fetchPoliciesList, fetchPolicyDetail } from "./policies";
 import { setPostureTarget } from "./posture-targets";
@@ -91,6 +91,10 @@ const SITES: [string, () => Promise<unknown>][] = [
   ["evidence detail", () => fetchEvidenceDetail("e1")],
   ["exceptions", () => fetchExceptionsList()],
   ["metrics", () => fetchMetric("m1")],
+  [
+    "oscal-components disposition",
+    () => dispositionClaim("b", "c1", "accept", ""),
+  ],
   [
     "oscal-components",
     () => mapClaimScfAnchor("b", "c1", "IAC-06", "test-2026.3"),
