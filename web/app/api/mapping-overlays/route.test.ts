@@ -19,6 +19,7 @@ vi.mock("next/headers", () => ({
 import { GET as exportReport } from "./audited-under/export/route";
 import { GET as getReport } from "./audited-under/route";
 import { POST as retireEdge } from "./[id]/retire/route";
+import { GET as carryPlan, POST as carry } from "./carry-over/route";
 import { POST as importFile } from "./import/route";
 import { POST as addEdge, GET as listEdges } from "./route";
 
@@ -55,6 +56,37 @@ describe("mapping overlay BFF routes", () => {
     expect((await getReport(req)).status).toBe(401);
     expect((await exportReport(req)).status).toBe(401);
     expect((await addEdge(jsonReq("{}"))).status).toBe(401);
+  });
+
+  test("the carry-over plan forwards only the two versions", async () => {
+    const spy = upstream(200, '{"carry_over":null}');
+    const res = await carryPlan(new Request("http://t/?to=v2&from=v1&evil=1"));
+    expect(res.status).toBe(200);
+    expect(call(spy).url).toBe(
+      "http://atlas:8080/v1/mapping-overlays/carry-over?to=v2&from=v1",
+    );
+    expect((await carryPlan(new Request("http://t/"))).status).toBe(400);
+  });
+
+  test("carry-over forwards the chosen ids and passes a refusal through", async () => {
+    const spy = upstream(
+      409,
+      '{"error":"changed","code":"carry_over_changed"}',
+    );
+    const res = await carry(
+      jsonReq(
+        '{"from":"a","to":"b","digest":"d","mapping_ids":["m"],"tenant_id":"x"}',
+      ),
+    );
+    expect(res.status).toBe(409);
+    const { url, init } = call(spy);
+    expect(url).toBe("http://atlas:8080/v1/mapping-overlays/carry-over");
+    expect(JSON.parse(String(init.body))).toEqual({
+      from: "a",
+      to: "b",
+      digest: "d",
+      mapping_ids: ["m"],
+    });
   });
 
   test("the report forwards only the framework filter, uncached", async () => {

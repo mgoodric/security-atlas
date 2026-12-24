@@ -51,7 +51,8 @@ export function MappingImport({
               and scf_release is <code>{release}</code>
             </>
           ) : null}
-          . Nothing is loaded if any row is refused.
+          . Nothing is loaded if any row is refused. A CSV export of your
+          mappings loads as it is; its retired rows are skipped.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -85,6 +86,12 @@ export function MappingImport({
         <div role="status">
           {load.data ? (
             <div data-testid="mapping-import-result" className="text-sm">
+              {load.data.skipped?.length ? (
+                <p>
+                  {load.data.skipped.length} rows skipped: already held or
+                  retired.
+                </p>
+              ) : null}
               <p>
                 {load.data.written
                   ? `${load.data.created.length} mappings loaded.`

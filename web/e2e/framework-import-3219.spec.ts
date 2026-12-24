@@ -156,9 +156,9 @@ test("map an uploaded requirement to SCF and retire the mapping", async ({
   await expect(page.getByTestId("requirement-not-mapped")).toBeVisible();
 });
 
-// A corrected version of an uploaded framework: the preview says it starts
-// with no mappings.
-test("the preview of a new version says mappings are not carried over", async ({
+// A corrected version of an uploaded framework: the preview says mappings
+// can be carried over once it is added.
+test("the preview of a new version offers to carry mappings over", async ({
   authedPage: page,
 }) => {
   const name = `Versioned rules ${Date.now()}`;
@@ -184,8 +184,214 @@ test("the preview of a new version says mappings are not carried over", async ({
 
   await preview("2");
   await expect(page.getByTestId("framework-import-summary")).toContainText(
-    "It starts with no mappings: those on 1 are not carried over.",
+    "After adding it, you can review the mappings on earlier versions and carry them over.",
   );
+});
+
+// #3349 — the corrected version offers the earlier version's mapping and
+// adds it only on confirm.
+test("carries a mapping over to a corrected version", async ({
+  authedPage: page,
+}) => {
+  const name = `Carried rules ${Date.now()}`;
+  await signInToTenant(page, {
+    tenantId: TENANT,
+    userId: ADMIN,
+    roles: ["admin"],
+  });
+  const add = async (version: string) => {
+    await page.goto("/catalog/frameworks/import");
+    await page.getByLabel("Framework name").fill(name);
+    await page.getByLabel("Version").fill(version);
+    await page.getByLabel("Requirements file").setInputFiles({
+      name: "rules.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from("Code,Title\nA.1,Use two factors"),
+    });
+    await page.getByRole("button", { name: "Preview" }).click();
+    await page.getByRole("button", { name: "Add 1 requirements" }).click();
+    await expect(page).toHaveURL(/\/catalog\/frameworks\/[0-9a-f-]{36}$/);
+  };
+
+  await add("1");
+  await page.getByRole("link", { name: "A.1" }).click();
+  const form = page.getByTestId("add-mapping-form");
+  await form.getByLabel("SCF anchor").fill("ZZ-3220");
+  await form.getByRole("button", { name: /^ZZ-3220 / }).click();
+  await form.getByLabel("Relationship").selectOption("equal");
+  await form.getByLabel("Strength (0 to 1)").fill("0.75");
+  await form.getByLabel("Rationale").fill("Same intent");
+  await form.getByRole("button", { name: "Add mapping" }).click();
+  await expect(page.getByTestId("requirement-mapping-row")).toContainText(
+    "ZZ-3220",
+  );
+
+  await add("2");
+  const carry = page.getByTestId("carry-over");
+  await expect(carry.getByTestId("carry-over-mapping")).toContainText(
+    "ZZ-3220",
+  );
+  await expect(page.getByText("0 of 1 requirements mapped")).toBeVisible();
+  await carry.getByRole("button", { name: "Carry over 1 mappings" }).click();
+  await expect(page.getByTestId("carry-over-status")).toContainText(
+    "1 mappings carried over.",
+  );
+  await expect(page.getByText("1 of 1 requirements mapped")).toBeVisible();
+});
+
+// #3349 — the list changes under the person between looking and confirming.
+// The platform's answers are shaped: the refusal needs a second writer.
+test("a stale carry-over says so and keeps the person's ticks", async ({
+  authedPage: page,
+}) => {
+  await signInToTenant(page, {
+    tenantId: TENANT,
+    userId: ADMIN,
+    roles: ["admin"],
+  });
+  const mapping = (id: string) => ({
+    id,
+    requirement_code: id,
+    scf_release: "r",
+    anchor_code: "ZZ-3220",
+    relationship_type: "equal",
+    strength: 1,
+    rationale: "why",
+    source_ref: "e2e",
+  });
+  const plan = (codes: string[]) => ({
+    carry_over: {
+      from: "v1",
+      from_version: "1",
+      to: "v2",
+      to_version: "2",
+      unchanged: codes.map(mapping),
+      changed: [],
+      gone: [],
+      already_mapped: [],
+      sources: [{ id: "v1", version: "1", mappings: codes.length }],
+      digest: codes.join(),
+    },
+  });
+  let refused = false;
+  await page.route("**/api/mapping-overlays/carry-over**", async (route) => {
+    if (route.request().method() === "POST") {
+      refused = true;
+      await route.fulfill({
+        status: 409,
+        json: { error: "the mappings changed since you looked" },
+      });
+      return;
+    }
+    await route.fulfill({
+      json: plan(refused ? ["A.1", "A.2", "A.3"] : ["A.1", "A.2"]),
+    });
+  });
+  await page.route("**/api/frameworks/versions/*/requirements", (route) =>
+    route.fulfill({
+      json: {
+        framework: {
+          name: "Shaped",
+          slug: "org-shaped",
+          organisation_owned: true,
+        },
+        version: { id: "v2", version: "2", status: "current" },
+        requirements: [],
+        scf_release: null,
+      },
+    }),
+  );
+  await page.goto("/catalog/frameworks/00000000-0000-4000-8000-000000003349");
+
+  const rows = page.getByTestId("carry-over-mapping");
+  await rows.filter({ hasText: "A.2" }).getByRole("checkbox").click();
+  await page.getByRole("button", { name: "Carry over 1 mappings" }).click();
+
+  await expect(page.getByTestId("framework-version-page")).toContainText(
+    "the mappings changed since you looked",
+  );
+  await expect(rows).toHaveCount(3);
+  await expect(rows.filter({ hasText: "A.3" })).toContainText(
+    "New since you looked",
+  );
+  for (const [code, ticked] of [
+    ["A.1", true],
+    ["A.2", false],
+    ["A.3", false],
+  ] as const) {
+    await expect(
+      rows.filter({ hasText: code }).getByRole("checkbox"),
+    ).toBeChecked({ checked: ticked });
+  }
+});
+
+// #3349 — the picker must not strand the person on a source that can't be
+// read, or that has no mappings left.
+test("the carry-over source can always be chosen again", async ({
+  authedPage: page,
+}) => {
+  await signInToTenant(page, {
+    tenantId: TENANT,
+    userId: ADMIN,
+    roles: ["admin"],
+  });
+  const v1 = { id: "v1", version: "1", mappings: 1 };
+  const v0 = { id: "v0", version: "0", mappings: 1 };
+  const plan = (from: string, sources: (typeof v1)[]) => ({
+    carry_over: {
+      from,
+      from_version: from === "v1" ? "1" : "0",
+      to: "v2",
+      to_version: "2",
+      unchanged: [],
+      changed: [],
+      gone: [],
+      already_mapped: [],
+      sources,
+      digest: from,
+    },
+  });
+  let v0Reads = false;
+  await page.route("**/api/mapping-overlays/carry-over**", async (route) => {
+    const from = new URL(route.request().url()).searchParams.get("from");
+    if (from !== "v0") {
+      await route.fulfill({ json: plan("v1", [v1, v0]) });
+    } else if (v0Reads) {
+      // Its last mapping was retired meanwhile.
+      await route.fulfill({ json: plan("v0", [v1]) });
+    } else {
+      v0Reads = true;
+      await route.fulfill({ status: 404, json: { error: "no such version" } });
+    }
+  });
+  await page.route("**/api/frameworks/versions/*/requirements", (route) =>
+    route.fulfill({
+      json: {
+        framework: {
+          name: "Shaped",
+          slug: "org-shaped",
+          organisation_owned: true,
+        },
+        version: { id: "v2", version: "2", status: "current" },
+        requirements: [],
+        scf_release: null,
+      },
+    }),
+  );
+  await page.goto("/catalog/frameworks/00000000-0000-4000-8000-000000003349");
+
+  const picker = page.getByLabel("Carry mappings from");
+  await picker.selectOption("v0");
+  await expect(page.getByTestId("framework-version-page")).toContainText(
+    "no such version",
+  );
+  await expect(picker).toHaveValue("v0");
+  await picker.selectOption("v1");
+  await picker.selectOption("v0");
+  await expect(picker).toContainText("0 (0 mappings)");
+  await expect(picker).toHaveValue("v0");
+  await picker.selectOption("v1");
+  await expect(picker).toHaveValue("v1");
 });
 
 // The notice and the loading messages depend on states that are slow or

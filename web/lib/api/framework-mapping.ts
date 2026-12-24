@@ -3,10 +3,11 @@
 // calls the framework and requirement pages make.
 
 import { APIError } from "./base";
-import { bffControlFetch, upstreamErrorMessage } from "./_shared";
+import { bffControlFetch, bffPostJSON, upstreamErrorMessage } from "./_shared";
 
 export interface OverlayEdge {
   id: string;
+  requirement_code: string;
   framework_requirement_id: string;
   scf_release: string;
   anchor_code: string;
@@ -20,6 +21,51 @@ export interface ImportOutcome {
   written: boolean;
   created: { row: number }[];
   rejected: { row: number; line: number; reason: string }[];
+  // Rows of an export with nothing to add (#3349).
+  skipped?: { row: number; reason: "retired" | "already_present" }[];
+}
+
+// #3349 — carry mappings to a corrected version of your own framework.
+
+export interface CarriedRequirement {
+  code: string;
+  title: string;
+  description: string;
+  new_title?: string;
+  new_description?: string;
+  mappings: OverlayEdge[];
+}
+
+export interface CarryPlan {
+  from: string;
+  from_version: string;
+  to: string;
+  to_version: string;
+  unchanged: OverlayEdge[];
+  changed: CarriedRequirement[];
+  gone: CarriedRequirement[];
+  already_mapped: OverlayEdge[];
+  // The other versions that have active mappings, newest first.
+  sources: { id: string; version: string; mappings: number }[];
+  digest: string;
+}
+
+export function fetchCarryOver(
+  versionId: string,
+  from?: string,
+): Promise<{ carry_over: CarryPlan | null }> {
+  const qs = new URLSearchParams({ to: versionId });
+  if (from) qs.set("from", from);
+  return bffControlFetch(`/api/mapping-overlays/carry-over?${qs.toString()}`);
+}
+
+export function carryMappings(choice: {
+  from: string;
+  to: string;
+  digest: string;
+  mapping_ids: string[];
+}): Promise<{ created: OverlayEdge[] }> {
+  return bffPostJSON("/api/mapping-overlays/carry-over", choice);
 }
 
 /** Plain-language help for each relationship, read requirement first. */

@@ -34,6 +34,7 @@ var webSignInRoutes = routeSet(
 	"/v1/mapping-overlays/remap-proposals/{id}/approve",
 	"/v1/mapping-overlays",
 	"/v1/mapping-overlays/import",
+	"/v1/mapping-overlays/carry-over",
 	"/v1/mapping-overlays/{id}/retire",
 	// Imports.
 	"/v1/controls/imports/{id}/approve-clear",

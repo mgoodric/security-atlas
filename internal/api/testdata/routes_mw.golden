@@ -159,6 +159,7 @@ GET /v1/install-state 11
 GET /v1/mapping-overlays 11
 GET /v1/mapping-overlays/audited-under 11
 GET /v1/mapping-overlays/audited-under/export 11
+GET /v1/mapping-overlays/carry-over 11
 GET /v1/mapping-overlays/export 11
 GET /v1/mapping-overlays/remap-proposals 11
 GET /v1/mcp/write-proposals 11
@@ -378,6 +379,7 @@ POST /v1/incidents 11
 POST /v1/incidents/{id}/close 11
 POST /v1/install/mark-first-signin 11
 POST /v1/mapping-overlays 11
+POST /v1/mapping-overlays/carry-over 11
 POST /v1/mapping-overlays/import 11
 POST /v1/mapping-overlays/remap-proposals/{id}/approve 11
 POST /v1/mapping-overlays/remap-proposals/{id}/keep-legacy 11
