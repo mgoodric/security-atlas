@@ -79,6 +79,15 @@ printf '%s\n' '- x' >"$bad/Upper.fixed.md"
 run "$bad" check
 assert_eq "$rc" "1" "check fails on an uppercase name"
 
+rm "$bad/Upper.fixed.md"
+printf '%s\n' '- x' '' '## [1.0.0]' >"$bad/12.fixed.md"
+run "$bad" check
+assert_eq "$rc" "1" "check fails on a line starting '## '"
+assert_contains "$out" "12.fixed.md" "check names the file with the '## ' line"
+printf '%s\n' '- x, see ## this' '  ## indented' '### sub' >"$bad/12.fixed.md"
+run "$bad" check
+assert_eq "$rc" "0" "check allows '## ' that does not start a line, and '### '"
+
 # --- render ----------------------------------------------------------------
 
 run "$good" render
@@ -212,7 +221,7 @@ assert_eq "$(listing "$big")" "" "the large fragments are deleted"
 
 # Failing tools, put first on PATH.
 shim="$tmp/shim"
-mkdir -p "$shim/awk" "$shim/short" "$shim/mv" "$shim/sed" "$shim/rm"
+mkdir -p "$shim/awk" "$shim/short" "$shim/mv" "$shim/sed" "$shim/rm" "$shim/find"
 # A write that fails: awk emits part of the file, then exits non-zero.
 cat >"$shim/awk/awk" <<'EOF'
 #!/usr/bin/env bash
@@ -232,11 +241,25 @@ fi
 exec "$REAL_AWK" "$@"
 EOF
 printf '%s\n' '#!/usr/bin/env bash' 'exit 1' >"$shim/mv/mv"
-# A fragment that fails to render.
+# A fragment that fails to render. The first sed on it is the "already in the
+# section" check, so that one works and the second, the render, fails.
 cat >"$shim/sed/sed" <<'EOF'
 #!/usr/bin/env bash
-[[ "${*: -1}" != */5.added.md ]] || exit 4
+if [[ "${*: -1}" == */5.added.md ]]; then
+  echo x >>"$SED_COUNT"
+  [[ $(wc -l <"$SED_COUNT") -lt 2 ]] || exit 4
+fi
 exec "$REAL_SED" "$@"
+EOF
+# A scan that lists one file and fails, from call $FIND_FAILS_AT on.
+cat >"$shim/find/find" <<'EOF'
+#!/usr/bin/env bash
+echo x >>"$FIND_COUNT"
+if [[ $(wc -l <"$FIND_COUNT") -ge $FIND_FAILS_AT ]]; then
+  "$REAL_FIND" "$@" | head -n 1
+  exit 1
+fi
+exec "$REAL_FIND" "$@"
 EOF
 # Deleting stops after the second fragment.
 cat >"$shim/rm/rm" <<'EOF'
@@ -251,8 +274,9 @@ chmod +x "$shim"/*/*
 REAL_AWK="$(command -v awk)"
 REAL_SED="$(command -v sed)"
 REAL_RM="$(command -v rm)"
-export REAL_AWK REAL_SED REAL_RM
-export RM_COUNT="$tmp/rm-count"
+REAL_FIND="$(command -v find)"
+export REAL_AWK REAL_SED REAL_RM REAL_FIND
+export RM_COUNT="$tmp/rm-count" SED_COUNT="$tmp/sed-count" FIND_COUNT="$tmp/find-count"
 
 for tool in awk short mv sed; do
   dir="$tmp/fail-$tool"
@@ -265,6 +289,22 @@ for tool in awk short mv sed; do
   assert_eq "$(same "$tmp/before.md" "$tmp/CHANGELOG.md")" "same" "a failing $tool leaves CHANGELOG.md untouched"
   assert_eq "$(listing "$dir")" "$before" "a failing $tool deletes nothing"
   assert_eq "$(find "$tmp" -maxdepth 1 -name 'CHANGELOG.md.*')" "" "a failing $tool leaves no scratch file"
+done
+
+assert_eq "$(($(wc -l <"$SED_COUNT")))" "2" "the sed failure was in the render, not before it"
+
+# A failing find, at the check (call 1) and at a later scan.
+for at in 1 2 5; do
+  dir="$tmp/fail-find-$at"
+  cp -R "$good" "$dir"
+  heading_only "$tmp/CHANGELOG.md"
+  cp "$tmp/CHANGELOG.md" "$tmp/before.md"
+  before="$(listing "$dir")"
+  : >"$FIND_COUNT"
+  FIND_FAILS_AT=$at PATH="$shim/find:$PATH" run "$dir" assemble 1.2.0
+  assert_eq "$rc" "1" "assemble fails when find call $at fails: $out"
+  assert_eq "$(same "$tmp/before.md" "$tmp/CHANGELOG.md")" "same" "failing find $at leaves CHANGELOG.md untouched"
+  assert_eq "$(listing "$dir")" "$before" "failing find $at deletes nothing"
 done
 
 # The version heading only mid-line: nothing to insert under, nothing deleted.

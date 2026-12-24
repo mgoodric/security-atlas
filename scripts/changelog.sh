@@ -70,8 +70,12 @@ fragments() {
   find "$DIR" -maxdepth 1 -type f ! -name README.md | sort
 }
 
+# Callers take the list with $(fragments), never `< <(fragments)`, which
+# would lose a failing `find`.
+
 cmd_check() {
-  local bad=0 f base first
+  local bad=0 f base first list
+  list="$(fragments)" || return 1
   while IFS= read -r f; do
     [[ -n "$f" ]] || continue
     base="$(basename "$f")"
@@ -85,24 +89,28 @@ cmd_check() {
       echo "changelog: $f: must start with a Markdown bullet ('- ')" >&2
       bad=1
     fi
-  done < <(fragments)
+    # A `## ` line would end the release section early.
+    if grep -q '^## ' "$f"; then
+      echo "changelog: $f: no line may start with '## '" >&2
+      bad=1
+    fi
+  done <<<"$list"
   return "$bad"
 }
 
 # Fragments of one type, newest first: a leading number sorts
 # descending, names without one sort after, alphabetically.
 of_type() {
-  local type="$1" f base name num
+  local type="$1" f base name num list
+  list="$(fragments)" || return 1
   while IFS= read -r f; do
     [[ -n "$f" ]] || continue
-    # SKIP: newline-separated paths assemble already finds in the section.
-    [[ $'\n'"${SKIP:-}"$'\n' != *$'\n'"$f"$'\n'* ]] || continue
     base="$(basename "$f")"
     [[ "$base" == *".$type.md" ]] || continue
     name="${base%".$type.md"}"
     num="$(sed -n 's/^\([0-9][0-9]*\).*/\1/p' <<<"$name")"
     printf '%s\t%s\t%s\n' "${num:-0}" "$name" "$f"
-  done < <(fragments) | sort -t "$(printf '\t')" -k1,1nr -k2,2 | cut -f3
+  done <<<"$list" | sort -t "$(printf '\t')" -k1,1nr -k2,2 | cut -f3
 }
 
 # Every fragment render would print, in render order.
@@ -118,20 +126,34 @@ entry() {
   sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' "$1"
 }
 
-cmd_render() {
-  cmd_check || return 1
-  local type f files first=1
+# Print the sections for the fragment paths in $1, which are in render order,
+# leaving out the newline-terminated paths in SKIP. errexit is off in here
+# when the caller tests the status, so every write is checked: a fragment
+# that failed to render must not be deleted.
+render_files() {
+  local list="$1" type f first=1 titled
   for type in $TYPES; do
-    files="$(of_type "$type")" || return 1
-    [[ -n "$files" ]] || continue
-    [[ $first -eq 1 ]] || echo || return 1
-    first=0
-    printf '### %s\n' "$(heading "$type")" || return 1
+    titled=0
     while IFS= read -r f; do
+      [[ "$f" == *".$type.md" ]] || continue
+      [[ $'\n'"${SKIP:-}" != *$'\n'"$f"$'\n'* ]] || continue
+      if [[ $titled -eq 0 ]]; then
+        [[ $first -eq 1 ]] || echo || return 1
+        printf '### %s\n' "$(heading "$type")" || return 1
+        first=0
+        titled=1
+      fi
       echo || return 1
       entry "$f" || return 1
-    done <<<"$files"
+    done <<<"$list"
   done
+}
+
+cmd_render() {
+  cmd_check || return 1
+  local files
+  files="$(rendered_files)" || return 1
+  render_files "$files"
 }
 
 # The text under the first heading line that starts with $1, up to the next
@@ -205,7 +227,8 @@ cmd_assemble() {
     SKIP+="$f"$'\n'
   done <<<"$files"
 
-  body="$(cmd_render)" || return 1
+  # Rendered from the list that is deleted below, not from a second scan.
+  body="$(render_files "$files")" || return 1
   if [[ -n "$body" ]]; then
     # The body can be larger than one argument or environment string may be,
     # so awk reads it from a file.

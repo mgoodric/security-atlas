@@ -15,6 +15,8 @@ Name the file `<name>.<type>.md`:
   `removed`, `fixed`, `security`, `performance`, `documentation` or
   `quality`.
 
+No line may start with `## `, which would end the release section early.
+
 The body is one Markdown bullet, written the way entries have always been
 written here:
 
@@ -62,13 +64,23 @@ argument or environment limits: `awk` reads it from a file (#3463).
 
 ## Release-please hand-off
 
-release-please regenerates its release PR branch on every push to
-`main`, and that overwrites an `assemble` commit made on the branch. So:
+release-please regenerates its release PR branch on pushes to `main`,
+and that overwrites an `assemble` commit made on the branch. So:
 
 1. Wait until everything meant for the release is merged to `main`.
 2. Immediately before merging the release PR, check out its branch, run
    `bash scripts/changelog.sh assemble <version>` (the version in its
    `## [<version>]` heading), and push the commit to that PR.
+   First check that the branch has the same fragments as `main`, in
+   number and text: release-please ignores a push that touches only `.md`
+   files, so the branch can be behind. If the second command prints
+   anything, merge `main` into the branch.
+
+   ```bash
+   git fetch origin main
+   git diff --stat origin/main HEAD -- changelog.d/
+   ```
+
 3. If anything merges to `main` before the release PR does,
    release-please rewrites the branch and the assembled entries are gone
    from it, while the fragments are still on `main`. Run step 2 again.
