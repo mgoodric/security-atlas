@@ -164,19 +164,30 @@ print_env() {
     echo "export DATABASE_URL_APP='postgres://atlas_app@127.0.0.1:$port/$DB?sslmode=disable'"
 }
 
-# True when postmaster.pid names a PID that is not this cluster's server:
-# dead, or reused by another process (which `pg_ctl stop` would signal).
-# Anything unreadable or unknown is not stale, and is left to pg_ctl.
+recovery_hint() {
+    echo "To recover: list the running servers with \`ps ax | grep '[p]ostgres'\`. If one is
+this cluster's (it may show an old or linked path), stop it with \`kill -INT <PID>\`;
+if none is, remove $PGDATA_DIR/postmaster.pid. Then run down again."
+}
+
+# True when postmaster.pid names a PID that is dead, or alive but not a
+# postgres at all (`pg_ctl stop` would signal it). A postgres started with
+# another path may still be ours (renamed worktree, symlinked start), so
+# that dies here. Anything unreadable or unknown is left to pg_ctl.
 stale_pid_file() {
-    local pid="" cmdline
+    local pid="" comm cmdline
     [ -f "$PGDATA_DIR/postmaster.pid" ] || return 1
     read -r pid <"$PGDATA_DIR/postmaster.pid" || true
     case "$pid" in '' | *[!0-9]*) return 1 ;; esac
     kill -0 "$pid" 2>/dev/null || return 0
+    comm="$(ps -p "$pid" -o comm=)" || return 1
+    [ -n "$comm" ] || return 1
+    case "${comm##*/}" in postgres | postgres:* | postmaster) ;; *) return 0 ;; esac
     cmdline="$(ps -ww -p "$pid" -o command=)" || return 1
-    [ -n "$cmdline" ] || return 1
     # pg_ctl starts the server as `.../postgres -D <dir> <options>`.
     case "$cmdline " in *postgres" -D $PGDATA_DIR "*) return 1 ;; esac
+    die "PID $pid in postmaster.pid is a postgres not started with $PGDATA_DIR; nothing was signalled or deleted.
+$(recovery_hint)"
 }
 
 stop_server() {
@@ -193,8 +204,7 @@ stop_server() {
     out="$(pg_ctl -D "$PGDATA_DIR" status 2>&1)" || status=$?
     [ "$status" -eq 3 ] ||
         die "server at $PGDATA_DIR may still be running (pg_ctl status $status: $out); nothing was deleted.
-To recover: check with \`ps ax | grep -- '-D $PGDATA_DIR'\`. Stop that server if there is one;
-if there is none, remove $PGDATA_DIR/postmaster.pid. Then run down again."
+$(recovery_hint)"
 }
 
 case "$cmd" in

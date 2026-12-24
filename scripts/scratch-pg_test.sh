@@ -37,10 +37,17 @@ WORK="$(cd "$WORK" && pwd -P)"
 FOREIGN="$WORK/foreign"
 
 HARMLESS=""
+renpid=""
 cleanup() {
+    # A failing rename case can leave this server with no data directory.
+    if [ -n "$renpid" ] && ps -ww -p "$renpid" -o command= 2>/dev/null | grep -F "$WORK" >/dev/null; then
+        kill -INT "$renpid" 2>/dev/null || true
+    fi
     [ -z "$HARMLESS" ] || { kill "$HARMLESS" && wait "$HARMLESS"; } 2>/dev/null || true
     pg_ctl -D "$FOREIGN" -m immediate -w stop >/dev/null 2>&1 || true
     pg_ctl -D "$WORK/mine/pgdata" -m immediate -w stop >/dev/null 2>&1 || true
+    pg_ctl -D "$WORK/ren/pgdata" -m immediate -w stop >/dev/null 2>&1 || true
+    pg_ctl -D "$WORK/renamed/pgdata" -m immediate -w stop >/dev/null 2>&1 || true
     rm -rf "${WORK:?}"
 }
 trap cleanup EXIT
@@ -289,6 +296,28 @@ else
 fi
 grep 'To recover' "$WORK/corrupt.out" >/dev/null && [ -f "$WORK/corrupt/pgdata/PG_VERSION" ] &&
     ok "corrupt pid: says how to recover, deleted nothing" || bad "corrupt pid: no recovery hint"
+
+# --- our server, started under another path: signal and delete nothing ---
+if bash "$SCRIPT" up "$WORK/ren" >"$WORK/ren.out" 2>&1; then
+    ok "renamed: started a cluster"
+else
+    bad "renamed: up failed"
+    cat "$WORK/ren.out"
+fi
+read -r renpid <"$WORK/ren/pgdata/postmaster.pid"
+mv "$WORK/ren" "$WORK/renamed"
+if bash "$SCRIPT" down "$WORK/renamed" >"$WORK/renamed.out" 2>&1; then
+    bad "renamed: down exited 0"
+else
+    ok "renamed: down refused"
+fi
+grep 'To recover' "$WORK/renamed.out" >/dev/null &&
+    ok "renamed: says how to recover" || bad "renamed: no recovery hint"
+[ -f "$WORK/renamed/pgdata/PG_VERSION" ] && ok "renamed: data directory intact" || bad "renamed: data deleted"
+sleep 1
+kill -0 "$renpid" 2>/dev/null && ok "renamed: server still running" || bad "renamed: server was signalled"
+pg_ctl -D "$WORK/renamed/pgdata" -m fast -w stop >/dev/null 2>&1 &&
+    ok "renamed: stopped our server" || bad "renamed: could not stop our server"
 
 # --- down stops only our cluster ---
 bash "$SCRIPT" down "$WORK/mine" >/dev/null 2>&1
