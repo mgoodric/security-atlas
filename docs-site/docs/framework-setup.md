@@ -334,8 +334,15 @@ When a new SCF release is imported, a mapping whose anchor kept its code and
 title is carried over. Any other stays on the old release, stops counting,
 and the requirement reads **Needs remapping**: map it again and retire the
 old mapping. Where the mapping has an open remap proposal, you can instead
-approve it through the API (`/v1/mapping-overlays/remap-proposals`), which does
-both.
+approve it on the remap page (`/controls/remap`), under **Your
+organisation's mappings**, which does both. A super admin approves the
+crosswalk-edge remaps on the same page.
+
+Your own mappings on a bundled framework work the same way here: load them
+from a file on the framework page, and **Retire** them on the requirement
+page. Add a single one on the audited-under page, which offers it for a
+criterion it lists as a gap; for any other, load a one-row file. These
+actions are for admins and GRC engineers; everyone else reads the lists.
 
 ## Where SOC 2 v2017 came from
 

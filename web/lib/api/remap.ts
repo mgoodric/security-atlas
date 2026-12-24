@@ -8,6 +8,10 @@
 //   POST /api/controls/remap-proposals/{id}/{approve|reject|keep-legacy}
 //   GET  /api/controls/remap-proposals/anchors      -> GET /v1/anchors (global catalog, read-only)
 //   GET  /api/admin/crosswalk-edge-remap-proposals  -> super-admin only upstream
+//   POST /api/admin/crosswalk-edge-remap-proposals/{id}/approve      (#3329)
+//   POST /api/admin/crosswalk-edge-remap-proposals/approve-unchanged (#3329)
+//   GET  /api/mapping-overlays/remap-proposals                       (#3329)
+//   POST /api/mapping-overlays/remap-proposals/{id}/approve          (#3329)
 //
 // The platform is the gate on every one: control remap decisions are
 // admin / grc_engineer, edge proposals are super-admin (a tenant admin
@@ -141,5 +145,54 @@ export function decideRemap(
 export function bulkApproveUnchanged(): Promise<RemapBulkResult> {
   return bffPostJSON<RemapBulkResult>(
     "/api/controls/remap-proposals/approve-unchanged",
+  );
+}
+
+// #3329 — the crosswalk edges (super-admin) and the organisation's own
+// mappings that a new SCF release left behind.
+
+/** The fields of GET /v1/mapping-overlays/remap-proposals the page reads. */
+export interface OverlayRemapProposal {
+  id: string;
+  framework: string;
+  framework_version: string;
+  requirement_code: string;
+  relationship_type: string;
+  legacy_scf_id: string;
+  legacy_release: string;
+  target_release: string;
+  class: RemapClass;
+  status: RemapStatus;
+  successor_scf_ids: string[];
+}
+
+export function fetchOverlayRemapProposals(): Promise<{
+  proposals: OverlayRemapProposal[];
+}> {
+  return bffControlFetch("/api/mapping-overlays/remap-proposals");
+}
+
+export function approveEdgeRemap(id: string, body: { scf_id?: string }) {
+  return bffPostJSON(
+    `/api/admin/crosswalk-edge-remap-proposals/${encodeURIComponent(
+      id,
+    )}/approve`,
+    body,
+  );
+}
+
+export function bulkApproveUnchangedEdges(): Promise<{
+  approved_count: number;
+  skipped: { proposal_id: string; reason: string }[];
+}> {
+  return bffPostJSON(
+    "/api/admin/crosswalk-edge-remap-proposals/approve-unchanged",
+  );
+}
+
+export function approveOverlayRemap(id: string, body: { scf_id?: string }) {
+  return bffPostJSON(
+    `/api/mapping-overlays/remap-proposals/${encodeURIComponent(id)}/approve`,
+    body,
   );
 }

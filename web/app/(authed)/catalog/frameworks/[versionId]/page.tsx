@@ -3,7 +3,8 @@
 // #3219 — one framework version's requirements. A requirement no mapping
 // ties to an SCF control reads "Not mapped". #3220: the list can show only
 // the unmapped ones, flags org mappings an SCF release change left behind,
-// and takes a file of mappings for the organisation's own frameworks.
+// and takes a file of the organisation's mappings (bundled frameworks too,
+// #3329).
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
@@ -27,6 +28,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { getVersionRequirements } from "@/lib/api/framework-import";
+import { getMe } from "@/lib/api/me";
 
 const byCode = new Intl.Collator(undefined, { numeric: true });
 
@@ -46,9 +48,9 @@ export default function FrameworkVersionPage() {
     .filter((r) => `${r.code} ${r.title}`.toLowerCase().includes(needle))
     .sort((a, b) => byCode.compare(a.code, b.code));
   const mapped = all.filter((r) => r.mapped).length;
-  // Only your own framework's requirements have the card that remaps one.
-  const own = Boolean(q.data?.framework.organisation_owned);
-  const stale = own ? all.filter((r) => r.needs_remap).length : 0;
+  // Set by the organisation's own mappings only, on any framework (#3329).
+  const stale = all.filter((r) => r.needs_remap).length;
+  const meQ = useQuery({ queryKey: ["me"], queryFn: getMe });
 
   return (
     <PageShell
@@ -136,7 +138,7 @@ export default function FrameworkVersionPage() {
                     <Badge variant={r.mapped ? "secondary" : "outline"}>
                       {r.mapped ? "Mapped" : "Not mapped"}
                     </Badge>
-                    {own && r.needs_remap ? (
+                    {r.needs_remap ? (
                       <Badge variant="warning" className="ml-1">
                         Needs remapping
                       </Badge>
@@ -146,7 +148,7 @@ export default function FrameworkVersionPage() {
               ))}
             </TableBody>
           </Table>
-          {q.data.framework.organisation_owned ? (
+          {meQ.data?.is_approver ? (
             <MappingImport
               framework={q.data.framework.slug}
               version={q.data.version.version}
