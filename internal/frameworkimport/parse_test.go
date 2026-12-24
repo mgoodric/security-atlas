@@ -108,12 +108,20 @@ func TestParse_ColumnMatchedToNone(t *testing.T) {
 	if _, ok := p.Mapping[FieldDescription]; ok || p.Accepted != 1 || p.Rows[0].Description != "" {
 		t.Fatalf("%+v", p)
 	}
-	p, err = Parse("r.csv", raw, map[string]string{FieldCode: ""})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(p.Missing, ",") != FieldCode {
-		t.Fatalf("missing=%v", p.Missing)
+}
+
+// An empty match for code or title must not move the header row to the top.
+func TestParse_EmptyRequiredMatchKeepsTheHeaderRow(t *testing.T) {
+	t.Parallel()
+	raw := []byte("House rules,,\nCode,Title,Details\nA,One,x\n")
+	for _, field := range []string{FieldCode, FieldTitle} {
+		p, err := Parse("r.csv", raw, map[string]string{field: ""})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.HeaderRow != 2 || p.Accepted != 1 || len(p.Missing) != 0 {
+			t.Fatalf("%s: header row %d, accepted %d, missing %v", field, p.HeaderRow, p.Accepted, p.Missing)
+		}
 	}
 }
 

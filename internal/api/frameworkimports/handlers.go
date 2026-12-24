@@ -5,6 +5,8 @@
 //	POST /v1/frameworks/imports/preview  read the upload; save nothing
 //	POST /v1/frameworks/imports          save the accepted rows
 //
+// and renaming or removing one while nothing uses it (#3327, manage.go).
+//
 // Multipart fields:
 //
 //	file        CSV or XLSX list of requirements (required)
@@ -27,6 +29,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
@@ -46,6 +49,9 @@ const previewDescriptionRunes = 200
 type Store interface {
 	Target(ctx context.Context, name, version string) (frameworkimport.Target, error)
 	Add(ctx context.Context, name, version string, parsed *frameworkimport.Parsed, up frameworkimport.Upload) (frameworkimport.Added, error)
+	Removal(ctx context.Context, frameworkID, versionID uuid.UUID) (frameworkimport.Removal, error)
+	Rename(ctx context.Context, frameworkID uuid.UUID, name, actor string) error
+	Remove(ctx context.Context, frameworkID, versionID uuid.UUID, confirm, digest, actor string) error
 }
 
 // Handler serves the framework import routes.
@@ -58,6 +64,7 @@ func New(store Store) *Handler { return &Handler{store: store} }
 func (h *Handler) RegisterRoutes(r chi.Router) {
 	r.Post("/v1/frameworks/imports/preview", h.Preview)
 	r.Post("/v1/frameworks/imports", h.Create)
+	h.registerManageRoutes(r)
 }
 
 type upload struct {
@@ -117,12 +124,8 @@ func (h *Handler) read(w http.ResponseWriter, r *http.Request) (upload, bool) {
 		refuse(w, r, err)
 		return up, false
 	}
-	actor := cred.UserID
-	if actor == "" {
-		actor = cred.ID // a machine credential names no user
-	}
 	return upload{
-		actor:    actor,
+		actor:    actorOf(cred),
 		fileName: strings.ToValidUTF8(filepath.Base(header.Filename), "?"),
 		sha256:   frameworkimport.Digest(raw),
 		name:     r.FormValue("name"),
@@ -132,10 +135,11 @@ func (h *Handler) read(w http.ResponseWriter, r *http.Request) (upload, bool) {
 }
 
 // previewDigest identifies what a preview showed. Confirm refuses when the
-// file, name, version or matched columns no longer give the same value.
-func (up upload) previewDigest() string {
+// file, name, version, matched columns or the framework the upload would land
+// on no longer give the same value.
+func (up upload) previewDigest(basis string) string {
 	raw, _ := json.Marshal([]any{ // strings and a string map: cannot fail
-		up.sha256, strings.TrimSpace(up.name), strings.TrimSpace(up.version), up.parsed.Mapping,
+		up.sha256, strings.TrimSpace(up.name), strings.TrimSpace(up.version), up.parsed.Mapping, basis,
 	})
 	return frameworkimport.Digest(raw)
 }
@@ -157,7 +161,7 @@ func (h *Handler) Preview(w http.ResponseWriter, r *http.Request) {
 		refuse(w, r, err)
 		return
 	}
-	digest := up.previewDigest()
+	digest := up.previewDigest(target.Basis())
 	for i := range up.parsed.Rows {
 		if d := []rune(up.parsed.Rows[i].Description); len(d) > previewDescriptionRunes {
 			up.parsed.Rows[i].Description = string(d[:previewDescriptionRunes]) + "…"
@@ -172,7 +176,12 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if r.FormValue("preview_sha256") != up.previewDigest() {
+	target, err := h.store.Target(r.Context(), up.name, up.version)
+	if err != nil {
+		refuse(w, r, err)
+		return
+	}
+	if r.FormValue("preview_sha256") != up.previewDigest(target.Basis()) {
 		httpresp.WriteError(w, http.StatusConflict, "preview this file, name, version and columns before confirming")
 		return
 	}
@@ -181,7 +190,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	added, err := h.store.Add(r.Context(), up.name, up.version, up.parsed, frameworkimport.Upload{
-		Actor: up.actor, FileName: up.fileName, SHA256: up.sha256,
+		Actor: up.actor, FileName: up.fileName, SHA256: up.sha256, Basis: target.Basis(),
 	})
 	if err != nil {
 		refuse(w, r, err)
@@ -202,7 +211,13 @@ func refuse(w http.ResponseWriter, r *http.Request, err error) {
 		errors.Is(err, frameworkimport.ErrName), errors.Is(err, frameworkimport.ErrVersion),
 		errors.Is(err, frameworkimport.ErrNothingToAdd):
 		status = http.StatusBadRequest
-	case errors.Is(err, frameworkimport.ErrBundledName), errors.Is(err, frameworkimport.ErrVersionExists):
+	case errors.Is(err, frameworkimport.ErrNotFound):
+		status = http.StatusNotFound
+	case errors.Is(err, frameworkimport.ErrConfirm):
+		status = http.StatusBadRequest
+	case errors.Is(err, frameworkimport.ErrBundledName), errors.Is(err, frameworkimport.ErrVersionExists),
+		errors.Is(err, frameworkimport.ErrStalePreview), errors.Is(err, frameworkimport.ErrNameTaken),
+		errors.Is(err, frameworkimport.ErrBusy), errors.Is(err, frameworkimport.ErrChanged):
 		status = http.StatusConflict
 	default:
 		httperr.WriteInternal(w, r, "framework import", err)

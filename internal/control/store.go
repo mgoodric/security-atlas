@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -1148,4 +1149,16 @@ func (s *Store) BundleManifest(ctx context.Context, id uuid.UUID) (bundleID stri
 		return nil
 	})
 	return bundleID, manifestYAML, err
+}
+
+// FrameworkChanged reports the refusal the database makes when a control
+// names, in tested_under, a framework that was renamed or removed while the
+// control was being saved (#3327, migration 20261354000000). The message is
+// for the caller.
+func FrameworkChanged(err error) (string, bool) {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.ConstraintName == "controls_tested_under_framework" {
+		return pgErr.Message, true
+	}
+	return "", false
 }

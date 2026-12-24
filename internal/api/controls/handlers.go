@@ -256,6 +256,10 @@ func (h *Handler) UploadBundle(w http.ResponseWriter, r *http.Request) {
 			// description-only edit was updating in place.
 			httpresp.WriteError(w, http.StatusConflict, err.Error())
 		default:
+			if msg, ok := control.FrameworkChanged(err); ok {
+				httpresp.WriteError(w, http.StatusConflict, msg)
+				return
+			}
 			httperr.WriteInternal(w, r, "persist", err)
 		}
 		return
