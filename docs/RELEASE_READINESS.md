@@ -512,21 +512,31 @@ If step 1 is red, open the failed run and read the failing step. The load-bearin
 
 ### 11.2 Docs publish updated the GitHub Pages site
 
+Set `TAG` to the just-shipped tag.
+
 ```sh
 TAG=vX.Y.Z
 REPO=mgoodric/security-atlas
+```
 
-# 1. Workflow finished green.
+1. The workflow finished green. Expect one row with conclusion `success`.
+
+```sh
 gh run list --repo "$REPO" --workflow=docs-publish.yml --branch "$TAG" --limit 1
-# expect: a single row with conclusion=success
+```
 
-# 2. Pages site is live and serving the new version.
+2. The Pages site is live. Expect `HTTP/2 200`.
+
+```sh
 curl -sI https://mgoodric.github.io/security-atlas/ | head -1
-# expect: HTTP/2 200
+```
 
+3. The site serves the new version. Expect `security-atlas vX.Y.Z` if the theme
+   footer shows the version. If no version follows the name, the 200 in step 2 is
+   enough.
+
+```sh
 curl -fsSL https://mgoodric.github.io/security-atlas/ | grep -o 'security-atlas [v0-9.]*' | head -1
-# expect: "security-atlas vX.Y.Z" if the theme footer shows the version;
-# otherwise the 200 OK above is sufficient evidence the deploy landed.
 ```
 
 If step 1 is red, the most common failure modes (per the slice 080 post-mortem) are:
@@ -540,7 +550,7 @@ Slice 080's anti-criterion P0-A1 forbids retroactive re-tagging of a released-ta
 
 ## 12. Supply-chain verification — the diligence-facing guide
 
-> Added by slice 451. This section is written for an **external verifier** — a customer's security team, an auditor, or anyone diligencing a downloaded artifact — who has only the public release page and stock, open-source tooling (`cosign`, `gh`, `slsa-verifier`, `syft`). It requires **no atlas-internal context or tooling**. It is the one document that covers all three released supply-chain surfaces: containers, binaries/CLI/SDK, and OSCAL evidence bundles.
+> Added by slice 451. This section is written for an **external verifier** — a customer's security team, an auditor, or anyone diligencing a downloaded artifact — who has only the public release page and stock, open-source tooling (`cosign`, `gh`, `syft`). It requires **no atlas-internal context or tooling**. It is the one document that covers all three released supply-chain surfaces: containers, binaries/CLI/SDK, and OSCAL evidence bundles.
 
 Every security-atlas release artifact carries, at minimum:
 
@@ -568,8 +578,7 @@ each, changing `IMAGE`:
 - `ghcr.io/mgoodric/security-atlas-bootstrap`
 - `ghcr.io/mgoodric/security-atlas-oscal-bridge`
 
-v2.1.0 and earlier releases have no `-oscal-bridge` image. It joined the workflow
-after v2.1.0, so no release has published it yet.
+v2.1.0 and earlier releases have no `-oscal-bridge` image.
 
 ```sh
 REPO=mgoodric/security-atlas
@@ -601,8 +610,9 @@ cosign verify "${IMAGE}:${TAG}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-3. SBOM: SPDX, attached to the image by buildx (`sbom: true`). Expect a non-zero
-   package count for each platform.
+3. SBOM: SPDX, attached to the image by buildx (`sbom: true`). Expect both
+   `linux/amd64` and `linux/arm64`, each with a package count above zero. A
+   platform that is missing from the output fails this check.
 
 ```sh
 docker buildx imagetools inspect "${IMAGE}@${DIGEST}" \
@@ -612,48 +622,63 @@ jq 'map_values(.SPDX.packages | length)' image.spdx.json
 
 ### 12.2 Binaries / CLI / SDK archives
 
+Set `TAG` to the release, and `ASSET` to any released archive.
+
 ```sh
 REPO=mgoodric/security-atlas
 TAG=vX.Y.Z
 VERSION="${TAG#v}"
-ASSET="security-atlas_${VERSION}_linux_amd64.tar.gz"   # any released archive
+ASSET="security-atlas_${VERSION}_linux_amd64.tar.gz"
+```
 
+Download the archive, its SBOM, the checksums file and the cosign bundle:
+
+```sh
 TMP=$(mktemp -d) && cd "$TMP"
-
-# Download the archive, its SBOM, the checksums file + cosign bundle.
 base="https://github.com/${REPO}/releases/download/${TAG}"
 curl -fsSL -O "${base}/${ASSET}"
 curl -fsSL -O "${base}/${ASSET}.spdx.sbom.json"
 curl -fsSL -O "${base}/security-atlas_${VERSION}_checksums.txt"
 curl -fsSL -O "${base}/security-atlas_${VERSION}_checksums.txt.sigstore.json"
+```
 
-# 1. cosign-verify the checksums file (Sigstore keyless; requires cosign v3.x).
+1. The checksums file verifies with cosign (Sigstore keyless; needs cosign v3.x).
+
+```sh
 cosign verify-blob \
   --certificate-identity-regexp "https://github.com/${REPO}/\.github/workflows/release\.yml@.*" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --bundle "security-atlas_${VERSION}_checksums.txt.sigstore.json" \
   "security-atlas_${VERSION}_checksums.txt"
+```
 
-# 2. Confirm the archive matches the signed checksum.
+2. The archive matches the signed checksum.
+
+```sh
 sha256sum --ignore-missing -c "security-atlas_${VERSION}_checksums.txt"
+```
 
-# 3. SLSA provenance — binds THIS archive's digest to the release workflow
-#    (per-artifact, not just the aggregate checksums file).
+3. SLSA provenance binds this archive's digest to the release workflow, per
+   artifact and not only through the checksums file.
+
+```sh
 gh attestation verify "${ASSET}" \
   --repo "${REPO}" \
   --cert-identity-regex "https://github.com/${REPO}/\.github/workflows/release\.yml@.*" \
   --cert-oidc-issuer https://token.actions.githubusercontent.com
+```
 
-#    (Equivalent with the dedicated SLSA tool, if you prefer it over gh:)
-# slsa-verifier verify-artifact "${ASSET}" \
-#   --provenance-path attestation.intoto.jsonl \
-#   --source-uri "github.com/${REPO}"
+4. The SBOM is SPDX with a non-zero component count. The release pipeline refuses
+   to ship an empty one, and you can confirm it yourself.
 
-# 4. Inspect the SBOM (valid SPDX, non-zero components — the release pipeline
-#    refuses to ship an empty one, but a verifier can confirm independently).
+```sh
 jq '{spdxVersion, components: (.packages | length), tool: .creationInfo.creators}' \
   "${ASSET}.spdx.sbom.json"
+```
 
+Then remove the downloads:
+
+```sh
 cd - >/dev/null && rm -rf "$TMP"
 ```
 

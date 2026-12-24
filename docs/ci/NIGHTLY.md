@@ -112,17 +112,26 @@ gh run list --workflow ci.yml --commit <tagged commit>
 gh run list --workflow container-publish.yml --branch <tag>
 ```
 
-The last two commands list any full run and image run it started. Cancel one of
-those only if it hangs too:
+The last two commands list any full run and image run it started. The full run
+is the one whose event is `workflow_dispatch` or `schedule`: no other run on
+that commit counts. Cancel the full run or the image run only if it hangs too:
 
 ```bash
 gh run cancel <that id>
 ```
 
-If you cancelled the full run, re-run it once it shows as cancelled. A release
-run refuses a tagged commit whose newest full run is cancelled, and does not
-start another. A cancelled image run needs nothing: the release run starts a new
-one.
+Wait until every run you cancelled, the release run included, shows
+`"conclusion": "cancelled"` before you go on. A run cannot be re-run until it has
+stopped, and the release run reuses an image run that is still cancelling, then
+fails on it.
+
+```bash
+gh run view <cancelled run id> --json status,conclusion
+```
+
+If you cancelled the full run, re-run it. A release run refuses a tagged commit
+whose newest full run is cancelled, and does not start another. A cancelled
+image run needs no re-run: the release run starts a new one.
 
 ```bash
 gh run rerun <full run id> --failed
@@ -145,6 +154,8 @@ Only when the release run cannot finish because a step in it is itself wrong, so
 a re-run cannot help, and **every** check below passes on the published files.
 If a check fails or cannot be run, or a file, attestation or image is missing,
 do not: cut the next patch release.
+
+The file checks in step 2 have never passed end to end on a real release.
 
 In a checkout of this repo, set the tag:
 
@@ -194,7 +205,7 @@ gh run list --repo "$REPO" --workflow container-publish.yml --branch "$TAG"
 
 Also compare the file list with
 [`RELEASE_READINESS.md`](../RELEASE_READINESS.md) 11.1. Then, and only if this is
-the highest version:
+the highest version and has no suffix:
 
 ```bash
 gh release edit "$TAG" --repo "$REPO" --prerelease=false --latest
