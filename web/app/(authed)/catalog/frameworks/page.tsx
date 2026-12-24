@@ -7,6 +7,10 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 
+import {
+  RemoveFramework,
+  RenameFramework,
+} from "@/components/frameworks/manage-framework";
 import { PageShell } from "@/components/shell/page-shell";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -63,6 +67,11 @@ export default function FrameworksPage() {
               <TableHead>Framework</TableHead>
               <TableHead>Issuer</TableHead>
               <TableHead>Versions</TableHead>
+              {meQ.data?.is_approver ? (
+                <TableHead>
+                  <span className="sr-only">Manage</span>
+                </TableHead>
+              ) : null}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -93,10 +102,33 @@ export default function FrameworksPage() {
                             ({v.status})
                           </span>
                         ) : null}
+                        {meQ.data?.is_approver &&
+                        f.organisation_owned &&
+                        (f.versions?.length ?? 0) > 1 ? (
+                          <span className="ml-1">
+                            <RemoveFramework
+                              target={{ versionId: v.id }}
+                              label={`${f.name} version ${v.version}`}
+                            />
+                          </span>
+                        ) : null}
                       </li>
                     ))}
                   </ul>
                 </TableCell>
+                {meQ.data?.is_approver ? (
+                  <TableCell>
+                    {f.organisation_owned ? (
+                      <div className="flex gap-2">
+                        <RenameFramework frameworkId={f.id} name={f.name} />
+                        <RemoveFramework
+                          target={{ frameworkId: f.id }}
+                          label={f.name}
+                        />
+                      </div>
+                    ) : null}
+                  </TableCell>
+                ) : null}
               </TableRow>
             ))}
           </TableBody>
