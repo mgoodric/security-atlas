@@ -21,7 +21,7 @@
 //   * no serious or critical axe violation (#2097; the gate lives in
 //     `axe-gate.ts` and is self-tested by `axe-gate.spec.ts`). Each
 //     route also writes `axe-report/<route>.json` (uploaded by CI as the
-//     `route-sweep-axe-report` artifact) and attaches the same JSON to
+//     `route-sweep-axe-report-<shard>` artifact) and attaches the same JSON to
 //     the test, pass or fail.
 //
 // ENFORCED once, statically: every route has a help module, or an

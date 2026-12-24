@@ -12,7 +12,7 @@ declares its own.
 | Artifact                                                                                                                  | `retention-days`          |
 | ------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
 | Playwright reports and traces (`playwright-report-*`, `e2e-results-*`, `ui-honesty-report-*`, `route-sweep-axe-report-*`) | 3                         |
-| Everything else (coverage, reports, the prebuilt `atlas-binary`)                                                          | 7                         |
+| Everything else (coverage, reports)                                                                                       | 7                         |
 | Read only by a later job in the same run (`container-publish.yml` digests)                                                | 1 (may be shorter than 7) |
 
 A value **longer** than 7 is allowed only when something reads the
@@ -23,7 +23,7 @@ it needs the time.
 ## Who reads artifacts today
 
 Every `download-artifact` in `.github/workflows/` reads an artifact
-uploaded earlier in the **same run** (`atlas-binary` for the e2e jobs,
+uploaded earlier in the **same run** (`e2e-results-*` for the Playwright rollup,
 the coverage profiles for the merged-coverage job, the per-platform
 digests for the manifest merge). No workflow, script or the flake
 counter (`scripts/flake-counter.sh`, which reads run conclusions via the

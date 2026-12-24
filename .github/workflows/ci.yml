@@ -2094,8 +2094,8 @@ jobs:
           egress-policy: audit
           disable-sudo: true
 
-      # A failed, cancelled or skipped shard fails the check. `skipped` is what
-      # a failed `changes` job leaves behind.
+      # A failed, cancelled or skipped shard fails the check. A failed `changes`
+      # job skips this rollup too; `CI · merge-gate` is what blocks then.
       - name: Every shard succeeded
         env:
           RESULT: ${{ needs.frontend-playwright-shard.result }}
