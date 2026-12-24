@@ -65,7 +65,11 @@ func TestRunnerSwallowsSweepError(t *testing.T) {
 			t.Errorf("%d sweeps after an interval, want 2", calls)
 		}
 		cancel()
-		<-done
+		select {
+		case <-done:
+		case <-time.After(time.Minute):
+			t.Fatal("runner did not stop on ctx cancel")
+		}
 	})
 }
 
@@ -131,7 +135,8 @@ func TestAwaitFirstSweep(t *testing.T) {
 			bk.stuckAfter = stuck
 			return bk
 		}
-		ctx := context.Background()
+		ctx, stop := context.WithCancel(context.Background())
+		defer stop()
 		await := func(bk *Backuper, ctx context.Context) <-chan bool {
 			out := make(chan bool, 1)
 			go func() { out <- bk.AwaitFirstSweep(ctx) }()
@@ -147,6 +152,9 @@ func TestAwaitFirstSweep(t *testing.T) {
 			// Shorter than the hour-long stuckAfter below, so that only the
 			// signal it waits for can end that wait in time.
 			case <-time.After(time.Minute):
+				// synctest panics if a goroutine outlives the test.
+				stop()
+				<-out
 				t.Fatal("AwaitFirstSweep did not return")
 			}
 		}

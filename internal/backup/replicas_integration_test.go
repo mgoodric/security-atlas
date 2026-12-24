@@ -194,7 +194,17 @@ func newWorkers(t *testing.T, releases ...func()) *workers {
 		for _, release := range releases {
 			release()
 		}
-		w.running.Wait()
+		stopped := make(chan struct{})
+		go func() {
+			w.running.Wait()
+			close(stopped)
+		}()
+		select {
+		case <-stopped:
+		case <-time.After(60 * time.Second):
+			// Carrying on would put the timings back under a running goroutine.
+			panic(t.Name() + ": goroutines still running 60s after the test ended")
+		}
 	})
 	return w
 }
@@ -520,8 +530,14 @@ func TestStuckHolderIsReported(t *testing.T) {
 	await(t, inPut, "A's backup to start")
 
 	reported := make(chan string, 8)
-	b.bk.SetAlertHook(func(_ context.Context, summary string) { reported <- summary })
-	c.vf.SetAlertHook(func(_ context.Context, summary string) { reported <- summary })
+	report := func(ctx context.Context, summary string) {
+		select {
+		case reported <- summary:
+		case <-ctx.Done():
+		}
+	}
+	b.bk.SetAlertHook(report)
+	c.vf.SetAlertHook(report)
 	bDone := w.goBackup(b.bk.BackupOnce)
 	verified := w.goErr(func(ctx context.Context) error {
 		_, err := c.vf.VerifyOnce(ctx)
