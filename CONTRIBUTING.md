@@ -9,7 +9,7 @@ Thanks for your interest in contributing. This document covers the local dev set
 - Go 1.27 toolchain (CI, images and releases build on 1.27; `go.mod` keeps the `go 1.26.0` language floor; slice 089/090 hardened the govulncheck pin under Go 1.26)
 - Node.js 20+
 - Python 3.11+ (for `oscal-bridge` and ruff)
-- Postgres 16+ (for migrations + integration tests) — `brew install postgresql@16` or via Docker
+- Postgres 16+ (for migrations + integration tests) — `brew install postgresql@16` (keg-only; `just scratch-pg-up` finds it without a `PATH` change) or via Docker
 - [`sqlc v1.31.1`](https://github.com/sqlc-dev/sqlc/releases/tag/v1.31.1) — `brew install sqlc` (the pinned version lives in `justfile` as `SQLC_VERSION`; `just sqlc-version-check` asserts your local binary matches). Running `sqlc generate` with a different version produces drift across `internal/db/dbx/*.go` that no committer intended — see slice 109.
 - [`just`](https://just.systems) — `brew install just`
 - [`pre-commit`](https://pre-commit.com) — `pip install pre-commit`
@@ -43,7 +43,7 @@ After `just install-hooks`, commits with malformed Go (or unformatted YAML / JSO
 | `just scratch-pg-down`      | Stop and delete that worktree's scratch cluster                            |
 | `just migrate-up`           | Apply unapplied migrations via `migrate.sh` ledger (needs `$DATABASE_URL`) |
 | `just sqlc-generate`        | Run `sqlc generate` against the schema                                     |
-| `just test-integration`     | Run integration tests (requires `$DATABASE_URL_APP`)                       |
+| `just test-integration`     | Integration tests; fails without `$DATABASE_URL` and `$DATABASE_URL_APP`   |
 | `just build`                | Build all components (Go + frontend)                                       |
 | `just build-go`             | Build Go binaries only                                                     |
 | `just build-frontend`       | Build the `web/` workspace                                                 |
@@ -63,6 +63,13 @@ After `just install-hooks`, commits with malformed Go (or unformatted YAML / JSO
 | `just ci`                   | Run what CI runs (lint + test + build)                                     |
 | `just refresh-screenshots`  | Re-capture README screenshots — requires `ATLAS_DEMO_SEED=1` per slice 132 |
 | `just walkthroughs-refresh` | Apply walkthrough fixtures + sync docs-site walkthrough copies (slice 070) |
+
+`just test-integration` takes optional packages (`just test-integration
+./internal/api/...`) and defaults to `./internal/db/...`. A plain
+`go test -tags=integration` with neither URL set still skips and exits 0, so
+use the recipe when you mean to test against a database. If
+`eval "$(scripts/scratch-pg.sh env)"` fails, it sets both URLs to values that
+cannot connect, so the tests that follow fail instead of skipping.
 
 Before changing a CHECK list in a migration, read [`migrations/README.md`](migrations/README.md): CI refuses one that drops a value (`just check-migration-check-lists`).
 

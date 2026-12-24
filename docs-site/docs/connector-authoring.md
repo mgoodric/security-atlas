@@ -252,14 +252,12 @@ Each reference connector ships:
 - **Integration tests** (`integration_test.go`) running against a
   local stub-platform — the `web/scripts/stub-platform-server.ts`
   pattern is the reference stub.
-- **Build-tag isolation**: `//go:build integration` keeps the
-  integration suite from running in `go test ./...` unless explicitly
-  requested.
+- **No build tag**: the reference connectors' `integration_test.go` files
+  carry none, so a plain `go test ./...` runs them.
 
 ```sh
 just test-go                       # unit
-just test-integration              # integration (Postgres + NATS)
-go test ./connectors/<vendor>/...  # connector-only subset
+go test -count=1 ./connectors/<vendor>/...  # connector only, integration_test.go included
 ```
 
 ## Step 9 — publish

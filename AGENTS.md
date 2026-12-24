@@ -55,7 +55,7 @@ just test               # test-go (go test ./...) + test-frontend (vitest in web
 # integration (real Postgres w/ RLS — see harness below):
 just db-up              # local postgres:16-alpine in Docker (container: security-atlas-pg)
 just migrate-up         # bootstrap roles + apply migrations/sql/*.sql (needs $DATABASE_URL)
-just test-integration   # go test -count=1 -tags=integration -race ./internal/db/... (needs $DATABASE_URL_APP)
+just test-integration   # go test -tags=integration on ./internal/db/..., or on the packages given; fails without $DATABASE_URL and $DATABASE_URL_APP
 
 # lint / typecheck:
 just lint               # lint-go (golangci-lint, pinned) + errleak + duphelper + frontend + python
@@ -88,7 +88,9 @@ mock. Two connection roles matter:
   used by the tests. Tests skip (with a stderr note) when it is unset, so a
   green run without `$DATABASE_URL_APP` proves nothing.
 
-Local `just test-integration` covers `./internal/db/...`. CI runs the wider
+Local `just test-integration` covers `./internal/db/...` unless given packages
+(`just test-integration ./internal/api/...`), and fails when either URL is
+unset rather than skipping. CI runs the wider
 suite — `go test -count=1 -tags=integration -p 1 ./internal/...` with real Postgres +
 NATS + MinIO — sharded across runner legs per `scripts/integration-shards.txt`
 (slice 417; guard: `just check-integration-shard-coverage`). Green local
@@ -583,8 +585,9 @@ Before claiming completion:
 2. If the change touches Postgres-backed code (`internal/db/dbx` importers,
    RLS, migrations, handlers): run the integration harness —
    `just db-up`, export `$DATABASE_URL` + `$DATABASE_URL_APP`,
-   `just migrate-up`, then `just test-integration` — and confirm the tests
-   actually RAN (they skip silently-ish when `$DATABASE_URL_APP` is unset).
+   `just migrate-up`, then `just test-integration [packages...]`. The recipe
+   fails when either URL is unset; a plain `go test -tags=integration` still
+   skips and exits 0, so confirm those tests actually RAN.
    The full CI-shaped sweep is `go test -count=1 -tags=integration -p 1 ./internal/...`.
 3. If the change touches `web/`: `cd web && npm test`, and `npm run test:e2e`
    for user-flow changes.
@@ -613,7 +616,7 @@ Before claiming completion:
   mockups (`Plans/_archive/mockups/`) are historical; `web/` is canonical.
   This was a recurring false-drift source (slices 216/220/231/245/258/259).
 - **Local integration ≠ CI integration.** `just test-integration` covers
-  `./internal/db/...` only; CI runs `./internal/...` with NATS + MinIO too.
+  `./internal/db/...` by default (pass packages for others); CI runs `./internal/...` with NATS + MinIO too.
   A change outside `internal/db` can pass locally and fail the CI tier.
 - **Version pins are load-bearing.** sqlc is pinned (`SQLC_VERSION` in the
   justfile) — regenerating `internal/db/dbx` with any other version produces
