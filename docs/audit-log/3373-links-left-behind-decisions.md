@@ -26,3 +26,7 @@ Exceptions never collide and all count.
 `GET /v1/controls/{id}/versions` already had the route, authz, BFF route and
 generated type, and is about earlier versions. No new route. The control page
 now asks for it on every tab.
+
+So the counts are visible to anyone who can read controls, including a viewer
+who may not read exceptions. They are numbers only, and the page is where the
+ticket asks for them. No extra gate.

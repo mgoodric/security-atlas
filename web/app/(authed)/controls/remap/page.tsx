@@ -71,16 +71,20 @@ export default function RemapReviewPage() {
   const meQ = useQuery({ queryKey: ["me"], queryFn: getMe });
   const canDecide = Boolean(meQ.data?.is_approver);
 
-  const bulk = useMutation({
-    mutationFn: bulkApproveUnchanged,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["remap-proposals"] }),
-  });
-
-  // #3373: what each approval on this visit left on earlier versions.
+  // #3373: what each approval on this visit left on earlier versions. Kept
+  // here, so a second bulk run does not drop the first run's.
   const [approved, setApproved] = useState<RemapDecision[]>([]);
-  const leftBehind = [...approved, ...(bulk.data?.approved ?? [])].filter(
+  const leftBehind = approved.filter(
     (d) => d.links_left_behind && leftBehindSummary(d.links_left_behind) !== "",
   );
+
+  const bulk = useMutation({
+    mutationFn: bulkApproveUnchanged,
+    onSuccess: (r) => {
+      setApproved((prev) => [...prev, ...r.approved]);
+      return qc.invalidateQueries({ queryKey: ["remap-proposals"] });
+    },
+  });
 
   const groups = proposalsQ.data
     ? pendingByClass(proposalsQ.data.proposals)
