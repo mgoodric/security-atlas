@@ -268,7 +268,7 @@ type Store struct {
 	// what it would store (#3229). Unlike the applier, a trial has no
 	// effect outside that transaction.
 	trials map[string]Applier
-	// warm loads what a trial would otherwise look up on a second
+	// warm loads what a trial or a confirm would otherwise look up on a second
 	// connection while it holds its own.
 	warm       map[string]func(context.Context, Proposal)
 	checks     map[string]Check
@@ -591,20 +591,26 @@ func (s *Store) ConfirmAs(ctx context.Context, id uuid.UUID, approver string, by
 	if approver == "" {
 		return Proposal{}, fmt.Errorf("%w: approver is required", ErrInvalidInput)
 	}
+	p, err := s.Get(ctx, id)
+	if err != nil {
+		return Proposal{}, err
+	}
 	// A proposal into a switched-off module stays pending (#2175).
 	if s.switches != nil {
-		p, err := s.Get(ctx, id)
-		if err != nil {
-			return Proposal{}, err
-		}
 		if err := s.moduleOff(ctx, p); err != nil {
 			return Proposal{}, err
 		}
 	}
+	// As a review does: load the evidence kind before the transaction. When
+	// the load succeeds, looking it up needs no second connection while this
+	// holds one.
+	if warm, ok := s.warm[p.ToolName]; ok {
+		warm(ctx, p)
+	}
 	var out Proposal
 	// Evidence events wait here until the record is committed.
 	ctx, evidence := ingest.WithAuditOutbox(ctx)
-	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantUUID uuid.UUID) error {
+	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantUUID uuid.UUID) error {
 		// Lock the row for update so concurrent confirms don't both
 		// claim the apply slot. The state machine + Applier idempotency
 		// guarantee final consistency, but locking eliminates the

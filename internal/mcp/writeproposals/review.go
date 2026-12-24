@@ -677,7 +677,7 @@ func (d *describer) evidenceRow(t target, existing bool, row map[string]json.Raw
 		// apart. The state is that of the control the record is stored on.
 		d.add("Control's state now", nil, d.controlResults(linked))
 		d.add("Override recorded", nil, words(text(row["result"])))
-		d.add("State afterwards", nil, "The state is recalculated from all evidence and may not change.")
+		d.add("State afterwards", nil, "The state is recalculated from the evidence this control's evaluation reads and may not change.")
 		if rationale := text(payload["rationale"]); rationale != "" {
 			d.add("Rationale", nil, rationale)
 		}
