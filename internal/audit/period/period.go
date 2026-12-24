@@ -41,6 +41,10 @@ import (
 // ErrNotFound is returned when a tenant-scoped lookup yields zero rows.
 var ErrNotFound = errors.New("auditperiod: not found")
 
+// ErrVersionNotFound: the framework version does not exist or is another
+// tenant's.
+var ErrVersionNotFound = errors.New("auditperiod: framework version not found")
+
 // ErrAlreadyFrozen is returned when Freeze is called on a period whose
 // status is already 'frozen'. The HTTP handler surfaces this as 409
 // Conflict (AC-6).
@@ -142,6 +146,13 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Period, error) {
 
 	var out Period
 	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+		// The foreign key bypasses RLS; this read does not.
+		if _, err := q.GetFrameworkVersionByID(ctx, pgUUID(in.FrameworkVersionID)); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrVersionNotFound
+			}
+			return fmt.Errorf("get framework version: %w", err)
+		}
 		row, err := q.CreateAuditPeriod(ctx, dbx.CreateAuditPeriodParams{
 			ID:                 pgUUID(uuid.New()),
 			TenantID:           pgUUID(tenantID),

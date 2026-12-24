@@ -191,6 +191,14 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 			httpresp.WriteError(w, http.StatusConflict, msg)
 			return
 		}
+		if errors.Is(err, frameworkscope.ErrVersionNotFound) {
+			field := "framework_version_id"
+			if req.FromScopeID != "" {
+				field = "from_scope_id: the source scope's framework_version_id"
+			}
+			httpresp.WriteError(w, http.StatusNotFound, field+": framework version not found")
+			return
+		}
 		httperr.WriteInternal(w, r, "create framework_scope", err)
 		return
 	}

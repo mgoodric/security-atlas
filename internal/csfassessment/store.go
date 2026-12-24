@@ -357,6 +357,10 @@ type SetSelectionRequest struct {
 	Actor         string
 }
 
+// ErrRequirementNotFound: the id is not a requirement of the profile's
+// framework version that the tenant can see.
+var ErrRequirementNotFound = errors.New("csfassessment: requirement not found")
+
 // SetSelection upserts the target outcome for one Subcategory inside a profile
 // and appends a 'selection_set' audit row. The profile must belong to the
 // caller's tenant (RLS-enforced; a cross-tenant profile id resolves to
@@ -379,6 +383,16 @@ func (s *Store) SetSelection(ctx context.Context, req SetSelectionRequest) (Sele
 				return ErrNotFound
 			}
 			return fmt.Errorf("get csf_profile by id: %w", err)
+		}
+		// The foreign key bypasses RLS; this read does not.
+		if _, err := q.GetFrameworkRequirementInVersion(ctx, dbx.GetFrameworkRequirementInVersionParams{
+			ID:                 pgUUID(req.RequirementID),
+			FrameworkVersionID: prof.FrameworkVersionID,
+		}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrRequirementNotFound
+			}
+			return fmt.Errorf("get framework_requirement: %w", err)
 		}
 		row, err := q.UpsertCsfProfileSelection(ctx, dbx.UpsertCsfProfileSelectionParams{
 			ID:                     pgUUID(uuid.New()),

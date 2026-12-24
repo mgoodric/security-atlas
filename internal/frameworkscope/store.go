@@ -23,6 +23,10 @@ var (
 	// ErrNotFound is returned when an id doesn't resolve under the active
 	// tenant context (RLS-friendly: looks identical to "in another tenant").
 	ErrNotFound = errors.New("frameworkscope: scope not found")
+
+	// ErrVersionNotFound: the framework version does not exist or is another
+	// tenant's.
+	ErrVersionNotFound = errors.New("frameworkscope: framework version not found")
 	// ErrWrongState is returned when a workflow transition is requested
 	// from a state that doesn't permit it (e.g. Approve on a row in
 	// `draft`). HTTP 409.
@@ -171,6 +175,14 @@ func (s *Store) Create(ctx context.Context, req CreateRequest) (FrameworkScope, 
 		}
 		if err := Validate(canon); err != nil {
 			return err
+		}
+		// The foreign key bypasses RLS; this read does not. The check is here
+		// because a foreign key cannot express "shared or the tenant's own".
+		if _, err := q.GetFrameworkVersionByID(ctx, pgUUID(req.FrameworkVersionID)); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrVersionNotFound
+			}
+			return fmt.Errorf("get framework version: %w", err)
 		}
 		row, err := q.CreateFrameworkScope(ctx, dbx.CreateFrameworkScopeParams{
 			ID:                 pgUUID(uuid.New()),
