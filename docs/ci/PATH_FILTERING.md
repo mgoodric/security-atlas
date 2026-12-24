@@ -111,6 +111,8 @@ Only which twin fires changes.
   `controls/**`, `data/crosswalks/**`, and
   Python (`**/*.py`, `oscal-bridge/**`, `pyproject.toml`, `uv.lock`,
   nested ones too), because integration legs B3/B5 use uv.
+- **In neither:** `changelog.d/**` and `docs/audit-log/**`. No test reads them,
+  and nearly every pull request carries one (#3380).
 - **Web tier allowlist:** `web/**`, `package.json`, `package-lock.json`
   (root and nested), `pnpm-lock.yaml`.
 - **Shared set** (both tiers run): `migrations/**`, `sql/**`, `atlas.hcl`,

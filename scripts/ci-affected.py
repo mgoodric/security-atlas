@@ -18,9 +18,17 @@ import os
 import subprocess
 import sys
 
-# Files no integration test reads.
-UNREAD_PREFIXES = ("changelog.d/", "docs/audit-log/", "Plans/", "isa/")
-UNREAD_DOC_PREFIXES = ("docs/",)
+# Files no integration test reads. Embedded files and testdata are placed first,
+# and READ_BY before that.
+UNREAD_PREFIXES = (
+    "changelog.d/",
+    "docs/audit-log/",
+    "docs-site/",
+    "Plans/",
+    "isa/",
+    "docs/openapi.yaml",
+    "cmd/scripts/coverage-thresholds.json",
+)
 # Files outside any Go package that an integration test does read.
 READ_BY = {
     "docs/runbooks/user-roles-canonical-user-id.md": "internal/db",
@@ -64,6 +72,9 @@ def affected(changed, packages, root):
                 raise RunAll(f"no package at {READ_BY[name]}")
             tests_only.add(by_dir[READ_BY[name]])
         elif name in embeds:
+            # Tests read data/ and catalogs/ from disk without importing them.
+            if not name.startswith("internal/"):
+                raise RunAll(f"{name}: tests elsewhere can read it from disk")
             code |= embeds[name]
         elif name.endswith(".go"):
             if directory not in by_dir:
@@ -71,9 +82,7 @@ def affected(changed, packages, root):
             (tests_only if name.endswith("_test.go") else code).add(by_dir[directory])
         elif "/testdata/" in name:
             raise RunAll(f"{name}: testdata can be read from another package")
-        elif name.startswith(UNREAD_PREFIXES):
-            continue
-        elif name.endswith(".md") and ("/" not in name or name.startswith(UNREAD_DOC_PREFIXES)):
+        elif name.endswith(".md") or name.startswith(UNREAD_PREFIXES):
             continue
         elif name.startswith("web/") and not name.startswith("web/lib/contracts/"):
             continue

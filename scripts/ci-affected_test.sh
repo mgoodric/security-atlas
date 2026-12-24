@@ -27,6 +27,7 @@ pkg() {
   pkg internal/db
   pkg internal/db/sub
   pkg internal/emb '[]' '[]' '["data/x.yaml"]'
+  pkg data '[]' '[]' '["y.yaml"]'
 } >"$TMP/golist"
 cat >"$TMP/manifest" <<'EOF'
 # comment
@@ -61,13 +62,15 @@ check "a helper only tests import" B1 "./internal/usesleaf" '["internal/helper/h
 check "an unrelated package" B1 "./internal/other" '["internal/other/o.go"]'
 check "nothing affected in the leg" A "" '["internal/other/o.go"]'
 check "an embedded file" B1 "./internal/emb" '["internal/emb/data/x.yaml"]'
+check "an embedded file outside internal/" A "$all_a" '["data/y.yaml"]'
 check "a file a test reads" A "./internal/db" '["web/lib/contracts/check-enums.golden.json"]'
-check "notes nothing reads" B1 "" '["changelog.d/1.fixed.md","docs/audit-log/x.md","README.md","web/app/page.tsx"]'
+check "notes nothing reads" B1 "" '["changelog.d/1.fixed.md","docs/audit-log/x.md","README.md","docs-site/docs/x.md","docs/openapi.yaml","web/app/page.tsx"]'
 check "another contract golden" B1 "$all_b" '["web/lib/contracts/other.golden.json"]'
 check "testdata" B1 "$all_b" '["internal/leaf/testdata/x.json"]'
 check "a deleted package" A "$all_a" '["internal/gone/g.go"]'
 check "a file it cannot place" A "$all_a" '["internal/leaf/l.go","Makefile"]'
-check "a doc beside code" A "$all_a" '["internal/leaf/NOTES.md"]'
+check "a doc beside code" A "" '["internal/leaf/NOTES.md"]'
+check "another doc under docs" A "$all_a" '["docs/lifecycles/x.yaml"]'
 check "empty list" A "$all_a" '[]'
 check "not JSON" A "$all_a" ''
 
