@@ -340,7 +340,9 @@ crosswalk-edge remaps on the same page.
 
 Your own mappings on a bundled framework work the same way here: load them
 from a file on the framework page, and **Retire** them on the requirement
-page. Add a single one on the audited-under page.
+page. Add a single one on the audited-under page, which offers it for a
+criterion it lists as a gap; for any other, load a one-row file. These
+actions are for admins and GRC engineers; everyone else reads the lists.
 
 ## Where SOC 2 v2017 came from
 
