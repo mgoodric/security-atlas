@@ -8,9 +8,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// #3297: a review's time limit is on the context before anything is loaded,
-// so it covers the wait for a connection.
-func TestReview_LimitCoversTheWholeRun(t *testing.T) {
+// #3297: the context a review's early load gets already carries its time
+// limit.
+func TestReview_EarlyLoadRunsUnderTheDeadline(t *testing.T) {
 	t.Parallel()
 	s := NewStore(nil)
 	s.trials[ToolPushEvidence] = func(context.Context, pgx.Tx, Proposal) (string, error) { return "", nil }

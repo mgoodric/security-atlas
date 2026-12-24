@@ -631,7 +631,7 @@ func TestEffect3229_OverrideDoesNotPromiseAState(t *testing.T) {
 	for field, want := range map[string]string{
 		"Control's state now": "-|fail",
 		"Override recorded":   "-|pass",
-		"State afterwards":    "-|The state is recalculated from the evidence this control's queries read and may not change.",
+		"State afterwards":    "-|The state is recalculated from the evidence this control's evaluation reads and may not change.",
 		"State":               "",
 	} {
 		if got.line(field) != want {

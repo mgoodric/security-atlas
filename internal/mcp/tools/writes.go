@@ -202,7 +202,7 @@ func (t *UpdateControlStateTool) Definition() mcp.ToolDefinition {
 			"control_evaluations; this tool routes through evidence so the eval engine " +
 			"observes the override on the same pipeline as connector-pushed evidence. " +
 			"Approval records the override; it does not set the control's state, which " +
-			"is recalculated from the evidence this control's queries read and may not change. " +
+			"is recalculated from the evidence this control's evaluation reads and may not change. " +
 			"Proposal sits at state='ai_proposed' until a tenant admin confirms it in " +
 			"the web app; give the person the reply's approval_url.",
 		InputSchema: json.RawMessage(updateControlStateInputSchema),
