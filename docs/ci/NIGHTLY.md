@@ -89,7 +89,12 @@ The first job ("Hold the release out of latest") failed or never started.
 ```bash
 gh release list --limit 5
 gh release edit <previous tag> --latest
-gh run rerun <release run id> --failed   # once the cause is fixed
+```
+
+Once the cause is fixed:
+
+```bash
+gh run rerun <release run id> --failed
 ```
 
 If there is no release run for the tag at all, do the first two commands and
@@ -103,16 +108,36 @@ stop one sooner:
 
 ```bash
 gh run cancel <release run id>
-gh run list --workflow ci.yml --commit <tagged commit>      # a full run it started
-gh run list --workflow container-publish.yml --branch <tag> # an image run it started
-gh run cancel <that id>                                     # only if it hangs too
-gh release list --limit 5                                   # where is latest?
+gh run list --workflow ci.yml --commit <tagged commit>
+gh run list --workflow container-publish.yml --branch <tag>
+```
+
+The last two commands list any full run and image run it started. Cancel one of
+those only if it hangs too:
+
+```bash
+gh run cancel <that id>
+```
+
+If you cancelled the full run, re-run it once it shows as cancelled. A release
+run refuses a tagged commit whose newest full run is cancelled, and does not
+start another. A cancelled image run needs nothing: the release run starts a new
+one.
+
+```bash
+gh run rerun <full run id> --failed
+```
+
+See where `latest` is, then re-run the release run:
+
+```bash
+gh release list --limit 5
 gh run rerun <release run id> --failed
 ```
 
-If the cancelled job is not picked up by `--failed`, `gh run rerun <release run
-id>` runs all jobs: an unfinished release is held and published again, a finished
-one is skipped.
+If a cancelled job is not picked up by `--failed`, `gh run rerun <run id>` runs
+all jobs. For the release run, an unfinished release is held and published again,
+and a finished one is skipped.
 
 ### Marking a release latest by hand
 
@@ -121,17 +146,24 @@ a re-run cannot help, and **every** check below passes on the published files.
 If a check fails or cannot be run, or a file, attestation or image is missing,
 do not: cut the next patch release.
 
-In a checkout of this repo:
+In a checkout of this repo, set the tag:
 
 ```bash
 REPO=mgoodric/security-atlas
 TAG=vX.Y.Z
+```
 
-# 1. The full run on the tagged commit is green.
+1. The full run on the tagged commit is green.
+
+```bash
 REPO=$REPO TAG=$TAG GITHUB_SHA=$(gh api "repos/$REPO/commits/refs/tags/$TAG" --jq .sha) \
   bash scripts/require-full-run.sh
+```
 
-# 2. Every file: signature, checksums, provenance, SBOM.
+2. Every file passes: signature, checksums, provenance, SBOM. The last line
+   must be `ALL FILE CHECKS PASSED`.
+
+```bash
 dir=$(mktemp -d)
 gh release download "$TAG" --repo "$REPO" --dir "$dir"
 (
@@ -151,9 +183,12 @@ gh release download "$TAG" --repo "$REPO" --dir "$dir"
   for f in *.spdx.sbom.json; do jq -e '.packages | length > 0' "$f" >/dev/null; done
   echo "ALL FILE CHECKS PASSED"
 )
+```
 
-# 3. The image run is green, and each image verifies
-#    (../RELEASE_READINESS.md 12.1, for every image).
+3. The image run is green, and each image verifies
+   ([`RELEASE_READINESS.md`](../RELEASE_READINESS.md) 12.1, for every image).
+
+```bash
 gh run list --repo "$REPO" --workflow container-publish.yml --branch "$TAG"
 ```
 

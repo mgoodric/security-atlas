@@ -448,29 +448,52 @@ release verification commands below do not accept.
 
 ### 11.1 GoReleaser shipped binaries
 
+Set `TAG` to the just-shipped tag.
+
 ```sh
-TAG=vX.Y.Z   # set to the just-shipped tag
+TAG=vX.Y.Z
 REPO=mgoodric/security-atlas
+```
 
-# 1. Workflow finished green.
+1. The workflow finished green. Expect one row with conclusion `success`.
+
+```sh
 gh run list --repo "$REPO" --workflow=release.yml --branch "$TAG" --limit 1
-# expect: a single row with conclusion=success
+```
 
-# 2. GitHub Release exists with the expected assets.
-gh release view "$TAG" --repo "$REPO" --json assets \
-  --jq '.assets[].name' | sort
-# expect: 10 archives (5 OS/arch × {bundle, cli-only} minus 2 windows-arm64
-# ignored entries) + checksums.txt + checksums.txt.sigstore.json.
-#
-# Note: pre-slice-084 releases (v1.x through whatever shipped on the cosign
-# v2 stack) emitted `checksums.txt.pem` + `checksums.txt.sig` instead of the
-# single `.sigstore.json` bundle. Old releases stay verifiable with the
-# legacy two-file flow + a cosign v2 binary; new releases require cosign
-# v3.x. The cutover tag is recorded in the slice 084 decisions log.
+2. The GitHub Release has every expected file.
 
-# 3. The checksums file is cosign-verifiable end-to-end.
-#    Requires cosign v3.x (brew install cosign on macOS / release binaries
-#    elsewhere — see https://github.com/sigstore/cosign/releases).
+```sh
+gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' | sort
+```
+
+`.goreleaser.yaml` at the tag decides the list. Each entry under `archives:`
+makes one archive for each OS and architecture that the builds in its `ids`
+target (`goos` x `goarch`, minus `ignore`). Each archive has one
+`<archive>.spdx.sbom.json`, and the release adds
+`security-atlas_X.Y.Z_checksums.txt` and
+`security-atlas_X.Y.Z_checksums.txt.sigstore.json`. So expect two files per
+archive, plus two. On v2.1.0:
+
+| Archive family (`archives:` id) | File name starts with | Archives |
+| ------------------------------- | --------------------- | -------- |
+| `bundle`                        | `security-atlas_`     | 5        |
+| `cli-only`                      | `security-atlas-cli_` | 5        |
+| `mcp-only`                      | `atlas-mcp_`          | 4        |
+
+That is 14 archives, 14 SBOMs and 2 more: 30 files. A version with a suffix
+(`vX.Y.Z-rc1`) also has `release-complete.txt` once it is finished.
+
+Releases from before slice 084 (the cosign v2 stack) have `checksums.txt.pem`
+and `checksums.txt.sig` instead of the one `.sigstore.json` bundle. They verify
+with that two-file flow and a cosign v2 binary. Newer releases need cosign v3.x.
+The cutover tag is recorded in the slice 084 decisions log.
+
+3. The checksums file verifies with cosign. Expect `Verified OK`. This needs
+   cosign v3.x (`brew install cosign` on macOS, or the
+   [release binaries](https://github.com/sigstore/cosign/releases)).
+
+```sh
 VERSION="${TAG#v}"
 TMP=$(mktemp -d)
 cd "$TMP"
@@ -482,7 +505,6 @@ cosign verify-blob \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --bundle "security-atlas_${VERSION}_checksums.txt.sigstore.json" \
   "security-atlas_${VERSION}_checksums.txt"
-# expect: Verified OK
 cd - >/dev/null && rm -rf "$TMP"
 ```
 
@@ -537,29 +559,55 @@ Replace `vX.Y.Z` / `X.Y.Z` with the release you are verifying throughout.
 
 ### 12.1 Containers
 
+`container-publish.yml` publishes five images. Run the commands below once for
+each, changing `IMAGE`:
+
+- `ghcr.io/mgoodric/security-atlas`
+- `ghcr.io/mgoodric/security-atlas-cli`
+- `ghcr.io/mgoodric/security-atlas-web`
+- `ghcr.io/mgoodric/security-atlas-bootstrap`
+- `ghcr.io/mgoodric/security-atlas-oscal-bridge`
+
+v2.1.0 and earlier releases have no `-oscal-bridge` image. It joined the workflow
+after v2.1.0, so no release has published it yet.
+
 ```sh
 REPO=mgoodric/security-atlas
-IMAGE=ghcr.io/${REPO}            # or ghcr.io/${REPO}-cli / -web / -bootstrap
+IMAGE=ghcr.io/mgoodric/security-atlas
 TAG=vX.Y.Z
+```
 
-# Resolve the image to its immutable digest.
+Resolve the image to its immutable digest:
+
+```sh
 DIGEST=$(docker buildx imagetools inspect "${IMAGE}:${TAG}" \
   --format '{{json .Manifest.Digest}}' | tr -d '"')
+```
 
-# 1. Provenance — binds the image to THIS repo's container-publish workflow.
+1. Provenance: binds the image to this repo's `container-publish` workflow.
+
+```sh
 gh attestation verify "oci://${IMAGE}@${DIGEST}" \
   --repo "${REPO}" \
   --cert-identity-regex "https://github.com/${REPO}/\.github/workflows/container-publish\.yml@.*" \
   --cert-oidc-issuer https://token.actions.githubusercontent.com
+```
 
-# 2. cosign signature (stable tags only; :edge is deliberately unsigned).
+2. cosign signature. Stable tags only: `:edge` is deliberately unsigned.
+
+```sh
 cosign verify "${IMAGE}:${TAG}" \
   --certificate-identity-regexp "https://github.com/${REPO}/\.github/workflows/container-publish\.yml@.*" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
 
-# 3. SBOM (SPDX, attached to the image by buildx sbom: true).
-cosign download sbom "${IMAGE}@${DIGEST}" > image.spdx.json
-jq '.predicate.Data // .' image.spdx.json | head   # inspect components
+3. SBOM: SPDX, attached to the image by buildx (`sbom: true`). Expect a non-zero
+   package count for each platform.
+
+```sh
+docker buildx imagetools inspect "${IMAGE}@${DIGEST}" \
+  --format '{{json .SBOM}}' > image.spdx.json
+jq 'map_values(.SPDX.packages | length)' image.spdx.json
 ```
 
 ### 12.2 Binaries / CLI / SDK archives
