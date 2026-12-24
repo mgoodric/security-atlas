@@ -33,6 +33,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
 	"github.com/mgoodric/security-atlas/internal/authz"
+	"github.com/mgoodric/security-atlas/internal/frameworkimport"
 	"github.com/mgoodric/security-atlas/internal/frameworkscope"
 	"github.com/mgoodric/security-atlas/internal/scope"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
@@ -184,6 +185,10 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, frameworkscope.ErrNotFound) {
 			httpresp.WriteError(w, http.StatusNotFound, "from_scope_id: framework_scope not found")
+			return
+		}
+		if msg, ok := frameworkimport.VersionGone(err); ok {
+			httpresp.WriteError(w, http.StatusConflict, msg)
 			return
 		}
 		httperr.WriteInternal(w, r, "create framework_scope", err)

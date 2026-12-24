@@ -483,6 +483,41 @@ func TestFrameworkManage_RemovalRefusedWhenTheListChanged(t *testing.T) {
 	}
 }
 
+// A retired mapping or a posture target added after the preview goes with the
+// removal too, so it is refused until the caller has seen it (#3435).
+func TestFrameworkManage_RemovalRefusedWhenWhatGoesWithItChanged(t *testing.T) {
+	e := newEnv(t)
+	a := e.tenant(t)
+	_, _, bundledVer := e.bundled(t)
+	anchor := uuid.New()
+	e.exec(t, `INSERT INTO scf_anchors (id, framework_version_id, scf_id, family, title) VALUES ($1, $2, 'X-4', 'x', 'x')`, anchor, bundledVer)
+	id, ver := e.own(t, a.grc, "Grows", "1")
+	path := "/v1/frameworks/" + id
+
+	for _, change := range []struct {
+		name, sql string
+		args      []any
+	}{
+		{"a retired mapping", `INSERT INTO fw_to_scf_overlay_edges (id, tenant_id, framework_requirement_id, scf_anchor_id, relationship_type, strength, rationale, source_ref, created_by, status, retirement_reason, retired_by, retired_at)
+			SELECT $4, $1, id, $3, 'equal', 1, 'r', 's', 'test', 'retired', 'wrong', 'test', now()
+			  FROM framework_requirements WHERE framework_version_id = $2 AND code = 'A.1'`,
+			[]any{a.id, ver, anchor, uuid.New()}},
+		{"a posture target", `INSERT INTO framework_posture_targets (tenant_id, framework_version_id, target_value, warning_threshold, critical_threshold, direction, updated_by)
+			VALUES ($1, $2, 90, 80, 70, 'higher_is_better', 'test')`,
+			[]any{a.id, ver}},
+	} {
+		shown := e.preview(t, a.grc, path).body["digest"].(string)
+		e.exec(t, change.sql, change.args...)
+		r := e.removeShown(t, a.grc, path, "Grows", shown)
+		if r.status != http.StatusConflict || !strings.Contains(r.raw, "changed since you looked") {
+			t.Fatalf("remove after %s was added: %d %s", change.name, r.status, r.raw)
+		}
+	}
+	if r := e.remove(t, a.grc, path, "Grows"); r.status != http.StatusNoContent {
+		t.Fatalf("remove once shown: %d %s", r.status, r.raw)
+	}
+}
+
 // The preview is stale once the framework it would land on gains a version.
 func TestFrameworkImport_ConfirmRefusedAfterSomeoneElseAddedAVersion(t *testing.T) {
 	e := newEnv(t)
