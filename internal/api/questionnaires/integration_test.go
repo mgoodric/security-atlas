@@ -42,6 +42,7 @@ import (
 	"github.com/xuri/excelize/v2"
 
 	"github.com/mgoodric/security-atlas/internal/api"
+	"github.com/mgoodric/security-atlas/internal/api/scfseed"
 	"github.com/mgoodric/security-atlas/internal/api/testjwt"
 	"github.com/mgoodric/security-atlas/internal/dbtest"
 	"github.com/mgoodric/security-atlas/internal/pdfrender"
@@ -405,11 +406,14 @@ func TestCrossTenantSuggestionIsolation(t *testing.T) {
 	envA := testServer(t, app, tenantA)
 	envB := testServer(t, app, tenantB)
 
-	// Pick an SCF anchor known to exist post slice 006. If the seed
-	// hasn't run, the test best-effort tries to insert one.
+	// Seed the catalog here: a review run selects packages (#3380), so no
+	// earlier package is sure to have done it.
+	if err := scfseed.EnsureSCFCatalog(context.Background(), admin); err != nil {
+		t.Fatalf("seed SCF catalog: %v", err)
+	}
 	anchor := pickExistingAnchor(t, admin)
 	if anchor == "" {
-		t.Skip("no SCF anchor available; skipping cross-tenant suggestion test")
+		t.Fatal("no SCF anchor after seeding the catalog")
 	}
 
 	// Tenant A: create a questionnaire, import a question, answer with
