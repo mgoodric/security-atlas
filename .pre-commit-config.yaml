@@ -99,7 +99,7 @@ repos:
   # `git add .` BEFORE its `.gitignore` rule landed (slice 433). `.gitignore`
   # stops the forward accident only for untracked paths; this guard blocks
   # the NEXT cache-dir of that footgun at commit time. The same script runs
-  # in CI (the `cache-path-guard` job in ci.yml) for defense in depth — a
+  # in CI (the `cache-path-guard` step of ci.yml's `Repo checks` job) for defense in depth — a
   # contributor who skips local hooks is still caught.
   #
   # `pass_filenames: true` so the staged file list arrives as argv (the

@@ -2095,7 +2095,7 @@ jobs:
           disable-sudo: true
 
       # A failed, cancelled or skipped shard fails the check. `skipped` is what
-      # a failed build-atlas leaves behind.
+      # a failed `changes` job leaves behind.
       - name: Every shard succeeded
         env:
           RESULT: ${{ needs.frontend-playwright-shard.result }}
@@ -4449,7 +4449,6 @@ jobs:
             echo "code='${CODE:-}' (no Go-affecting changes) — path-filtered legs may legitimately"
             echo "be 'skipped' (their slice-061 stub-twins post the green named checks)."
             echo "Unconditional legs (precommit, actions-pin-check, openapi-drift-check, isa-probes,"
-            echo "migration-timestamps-check, coverage-excludes-check, cache-path-guard,"
             echo "repo-checks) still"
             echo "MUST be 'success'. 'skipped' is the ONLY forgiven non-success result, and only here."
           fi

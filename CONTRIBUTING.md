@@ -560,7 +560,7 @@ unnoticed. The cost is the 17-slice retroactive-enrolment trail
 315, 317, 318, 319, 320) — each one enrolled a package whose
 integration test had shipped earlier and been forgotten.
 
-The `integration-enrolment-check` CI job (slice 345) makes this
+The `integration-enrolment-check` steps of the `Repo checks` CI job (slice 345) make this
 structural: it runs `scripts/audit-integration-enrolment.sh`, which
 fails the build when a package carries the build tag but is neither in
 the `ci.yml` list nor on the script's documented `KNOWN_UNENROLLED`
