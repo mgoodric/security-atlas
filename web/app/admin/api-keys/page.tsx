@@ -56,15 +56,21 @@ import {
   calendarRotateReason,
   isAnyKind,
   kindsLabel,
+  rotatedRotateReason,
 } from "@/app/(authed)/settings/allowed-kinds-display";
 import {
   AdminCredential,
   AdminCredentialIssueRequest,
   AdminCredentialIssueResponse,
   AdminCredentialListResponse,
-  AdminCredentialRotateResponse,
 } from "@/lib/api/admin";
-import { upstreamErrorMessage } from "@/lib/api/_shared";
+import {
+  keyName,
+  revokeKey,
+  rotateKey,
+  shownKeyError,
+  successorsById,
+} from "@/lib/api/key-actions";
 import { PageShell } from "@/components/shell/page-shell";
 import { Term } from "@/components/help/term";
 
@@ -87,24 +93,7 @@ async function issueCred(
   return (await res.json()) as AdminCredentialIssueResponse;
 }
 
-async function rotateCred(id: string): Promise<AdminCredentialRotateResponse> {
-  const res = await fetch(
-    `/api/admin/credentials/${encodeURIComponent(id)}/rotate`,
-    { method: "POST" },
-  );
-  if (!res.ok) {
-    throw new Error(await upstreamErrorMessage(res, `rotate: ${res.status}`));
-  }
-  return (await res.json()) as AdminCredentialRotateResponse;
-}
-
-async function revokeCred(id: string): Promise<void> {
-  const res = await fetch(
-    `/api/admin/credentials/${encodeURIComponent(id)}/revoke`,
-    { method: "POST" },
-  );
-  if (!res.ok) throw new Error(`revoke: ${res.status}`);
-}
+type KeyRef = { id: string; last4: string; label?: string | null };
 
 type FreshSecret =
   | { kind: "none" }
@@ -160,8 +149,16 @@ export default function APIKeysPage() {
     },
   });
 
+  // #3391: the variables carry the last 4 so a failure can name its key.
+  // "always", so an offline browser fails with a message instead of holding
+  // the request and sending it on reconnect.
   const rotateMut = useMutation({
-    mutationFn: rotateCred,
+    mutationFn: (key: KeyRef) => rotateKey(key.id),
+    networkMode: "always",
+    // After a failure too: the action may have happened.
+    onError: () => {
+      qc.invalidateQueries({ queryKey: ["admin-creds"] });
+    },
     onSuccess: (out) => {
       setFreshSecret({
         kind: "rotated",
@@ -174,11 +171,24 @@ export default function APIKeysPage() {
   });
 
   const revokeMut = useMutation({
-    mutationFn: revokeCred,
-    onSuccess: () => {
+    mutationFn: (key: KeyRef) => revokeKey(key.id),
+    networkMode: "always",
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ["admin-creds"] });
     },
   });
+
+  // An earlier failure's alert goes when another action starts. Only a failed
+  // mutation is reset: resetting one in flight would drop its outcome.
+  function clearKeyAlerts() {
+    if (rotateMut.isError) rotateMut.reset();
+    if (revokeMut.isError) revokeMut.reset();
+  }
+
+  const successors = successorsById(list.data ?? []);
+  // #3391: whether the list was read again since an action started, so it
+  // shows what happened.
+  const readSince = (at: number) => !list.isError && list.dataUpdatedAt > at;
 
   return (
     <PageShell
@@ -198,7 +208,10 @@ export default function APIKeysPage() {
 
       <IssueForm
         allowAdmin={platform}
-        onSubmit={(body) => issueMut.mutate(body)}
+        onSubmit={(body) => {
+          clearKeyAlerts();
+          issueMut.mutate(body);
+        }}
         submitting={issueMut.isPending}
         error={issueMut.error ? (issueMut.error as Error).message : null}
       />
@@ -214,23 +227,35 @@ export default function APIKeysPage() {
         <CardContent className="space-y-3">
           {rotateMut.error ? (
             <Alert variant="destructive" aria-live="polite">
-              <AlertTitle>Rotate failed</AlertTitle>
+              <AlertTitle>
+                Rotate failed for the key ending {keyName(rotateMut.variables)}
+              </AlertTitle>
               <AlertDescription data-testid="cred-rotate-error">
-                {rotateMut.error.message}
+                {shownKeyError(
+                  "rotate",
+                  rotateMut.error.message,
+                  readSince(rotateMut.submittedAt),
+                )}
               </AlertDescription>
             </Alert>
           ) : null}
           {revokeMut.error ? (
             <Alert variant="destructive" aria-live="polite">
-              <AlertTitle>Revoke failed</AlertTitle>
+              <AlertTitle>
+                Revoke failed for the key ending {keyName(revokeMut.variables)}
+              </AlertTitle>
               <AlertDescription data-testid="cred-revoke-error">
-                {(revokeMut.error as Error).message}
+                {shownKeyError(
+                  "revoke",
+                  revokeMut.error.message,
+                  readSince(revokeMut.submittedAt),
+                )}
               </AlertDescription>
             </Alert>
           ) : null}
           {list.isLoading ? (
             <ListSkeleton />
-          ) : list.error ? (
+          ) : list.error && !list.data ? (
             <Alert variant="destructive">
               <AlertTitle>Could not load credentials</AlertTitle>
               <AlertDescription>
@@ -252,7 +277,7 @@ export default function APIKeysPage() {
               </TableHeader>
               <TableBody>
                 {list.data.map((c) => (
-                  <TableRow key={c.id}>
+                  <TableRow key={c.id} id={`cred-row-${c.id}`}>
                     <TableCell data-testid={`cred-label-${c.id}`}>
                       {c.label ? (
                         c.label
@@ -274,7 +299,21 @@ export default function APIKeysPage() {
                     <TableCell className="font-mono text-xs">
                       {c.id.slice(0, 12)}…
                     </TableCell>
-                    <TableCell className="font-mono">{c.last4}</TableCell>
+                    <TableCell className="font-mono">
+                      {c.last4}
+                      {successors.has(c.id) ? (
+                        <a
+                          href={`#cred-row-${successors.get(c.id)!.id}`}
+                          className="ml-2 inline-flex items-center rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground hover:bg-muted-foreground/10"
+                          data-testid={`cred-rotated-to-${c.id}`}
+                          title={`Rotated to successor ending in ${
+                            successors.get(c.id)!.last4
+                          }`}
+                        >
+                          rotated {"->"} …{successors.get(c.id)!.last4}
+                        </a>
+                      ) : null}
+                    </TableCell>
                     <TableCell className="text-xs">
                       {isAnyKind(c.allowed_kinds) ? (
                         <span className="text-muted-foreground">
@@ -307,13 +346,17 @@ export default function APIKeysPage() {
                             id: "rotate",
                             label: "Rotate",
                             disabledReason:
+                              rotatedRotateReason(c.retires_at, c.expires_at) ??
                               calendarRotateReason(c.allowed_kinds) ??
                               (!platform && (c.is_admin || c.is_approver)
                                 ? PLATFORM_KEY_REASON
                                 : rotateMut.isPending
                                   ? "A rotation is already running."
                                   : undefined),
-                            onSelect: () => rotateMut.mutate(c.id),
+                            onSelect: () => {
+                              clearKeyAlerts();
+                              rotateMut.mutate(c);
+                            },
                             "data-testid": `cred-rotate-${c.id}`,
                           },
                           {
@@ -323,14 +366,19 @@ export default function APIKeysPage() {
                             disabledReason:
                               !platform && (c.is_admin || c.is_approver)
                                 ? PLATFORM_KEY_REASON
-                                : undefined,
+                                : revokeMut.isPending
+                                  ? "A revocation is already running."
+                                  : undefined,
                             confirmPrompt: `Revoke the credential ending ${
                               c.last4
                             }? Revocation is immediate: any connector using this bearer fails on its next push. Last used: ${
                               c.last_used_at ?? "never"
                             }.`,
                             confirmLabel: "Revoke now",
-                            onSelect: () => revokeMut.mutate(c.id),
+                            onSelect: () => {
+                              clearKeyAlerts();
+                              revokeMut.mutate(c);
+                            },
                             "data-testid": `cred-revoke-${c.id}`,
                           },
                         ]}

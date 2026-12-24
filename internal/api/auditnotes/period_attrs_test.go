@@ -77,7 +77,7 @@ func TestPeriodResourceAttrs(t *testing.T) {
 			if tc.noTenant {
 				r = httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 			}
-			got, err := PeriodResourceAttrs(periods)(r)
+			got, err := PeriodResourceAttrs(periods, nil)(r)
 			if err != nil {
 				t.Fatalf("hydrate: %v", err)
 			}
@@ -104,7 +104,7 @@ func TestPeriodResourceAttrs_LookupFailureIsAnError(t *testing.T) {
 	known := uuid.New()
 	periods := &fakePeriods{err: errors.New("connection refused")}
 	r := tenantRequest(t, http.MethodPost, "/v1/audit-notes", `{"audit_period_id":"`+known.String()+`"}`)
-	if _, err := PeriodResourceAttrs(periods)(r); err == nil {
+	if _, err := PeriodResourceAttrs(periods, nil)(r); err == nil {
 		t.Fatal("hydrate with a failing lookup: err = nil; want an error")
 	}
 }
@@ -114,7 +114,7 @@ func TestPeriodResourceAttrs_BodyLongerThanPeekIsReplayedWhole(t *testing.T) {
 	known := uuid.New()
 	body := `{"audit_period_id":"` + known.String() + `","body":"` + strings.Repeat("a", maxPeriodPeekBytes) + `"}`
 	r := tenantRequest(t, http.MethodPost, "/v1/audit-notes", body)
-	got, err := PeriodResourceAttrs(&fakePeriods{known: map[uuid.UUID]bool{known: true}})(r)
+	got, err := PeriodResourceAttrs(&fakePeriods{known: map[uuid.UUID]bool{known: true}}, nil)(r)
 	if err != nil {
 		t.Fatalf("hydrate: %v", err)
 	}

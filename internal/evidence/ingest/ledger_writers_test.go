@@ -7,10 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/mgoodric/security-atlas/internal/reporoot"
 )
 
 // ledgerTable matches the evidence_records table name as SQL may spell
@@ -308,10 +309,5 @@ func stripSQLComments(s string) string {
 
 func repoRoot(t *testing.T) string {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	// internal/evidence/ingest/<file> -> repo root
-	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
+	return reporoot.Dir(t)
 }

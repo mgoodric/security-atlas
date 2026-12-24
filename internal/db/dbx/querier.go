@@ -324,6 +324,11 @@ type Querier interface {
 	// authoritative marker (payload->>'checklist_id' is set by the store), so a
 	// re-run of the sweep never double-notifies (decision-overdue P0 pattern).
 	CountPersonnelOverdueNotificationsForChecklist(ctx context.Context, arg CountPersonnelOverdueNotificationsForChecklistParams) (int64, error)
+	// #3385: ListPoliciesWithAckRate's two cells summed over the published
+	// versions, without loading any policy text, for the policy_attestation_rate
+	// metric. The two subqueries MUST stay in sync with the ones above, so the
+	// metric and the policies list agree.
+	CountPolicyAcknowledgments(ctx context.Context, arg CountPolicyAcknowledgmentsParams) (CountPolicyAcknowledgmentsRow, error)
 	// AC-1 + AC-5: count evidence records that match the population's filter.
 	// AC-5 forward-compat: `observed_at <= COALESCE(frozen_at, 'infinity')`
 	// is a no-op until slice 028 sets frozen_at. The COALESCE-to-infinity is
@@ -709,8 +714,9 @@ type Querier interface {
 	DeleteTenantTheme(ctx context.Context, arg DeleteTenantThemeParams) error
 	// Clears every role assignment for a (tenant, user). Paired with one or
 	// more InsertUserRole calls in the same transaction to implement
-	// "replace the role set" semantics for PATCH .../roles.
-	DeleteUserRoles(ctx context.Context, arg DeleteUserRolesParams) error
+	// "replace the role set" semantics for PATCH .../roles. Returns the roles
+	// removed, which the audit row records as "before" (#3311).
+	DeleteUserRoles(ctx context.Context, arg DeleteUserRolesParams) ([]string, error)
 	DeleteVendor(ctx context.Context, arg DeleteVendorParams) error
 	// #2043 demo provenance: returns the subset of ids that the in-place demo
 	// seed (#1765) added to table_name, for the caller's tenant. Read
@@ -1538,6 +1544,9 @@ type Querier interface {
 	// precision and truncates sub-us nanos), so the verify walk reconstructs the
 	// exact nanosecond timestamp the hash covered.
 	InsertEvidenceRecord(ctx context.Context, arg InsertEvidenceRecordParams) (EvidenceRecord, error)
+	// ===== audit_finding_events (#3385) =====
+	// created_at is left to its default: atlas_app holds no INSERT on it.
+	InsertFindingEvent(ctx context.Context, arg InsertFindingEventParams) error
 	InsertFrameworkPostureTargetAudit(ctx context.Context, arg InsertFrameworkPostureTargetAuditParams) error
 	// #2406: the audit row of a carried target. before is NULL: the version
 	// had no target.
@@ -2826,6 +2835,8 @@ type Querier interface {
 	// application merges this against the seed defaults so the response
 	// shape includes never-toggled flags too.
 	ListFeatureFlags(ctx context.Context, tenantID pgtype.UUID) ([]FeatureFlag, error)
+	// Oldest first, so the last severity row of a note is its current rating.
+	ListFindingEvents(ctx context.Context, arg ListFindingEventsParams) ([]ListFindingEventsRow, error)
 	// #2136: posture targets per framework version. Every query runs under
 	// tenancy.ApplyTenant as atlas_app; the explicit tenant_id predicate is the
 	// primary guarantee and RLS the second leg.

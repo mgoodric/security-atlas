@@ -12,6 +12,7 @@ SCRIPT="$(cd "$(dirname "$0")" && pwd)/nightly-report.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 export TMP
+export DEFAULT_JOBS='{"jobs":[{"name":"Go · lint","conclusion":"success"},{"name":"Helm","conclusion":"skipped"},{"name":"Go · build + test","conclusion":"failure"}]}'
 
 cat >"$TMP/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -29,8 +30,12 @@ case "$args" in
   "issue comment"*) echo "comment $num" >>"$TMP/writes"; printf '%s' "$body" >"$TMP/body"; exit 0 ;;
   "issue list"*) json="$FIX_ISSUES" ;;
   *"/workflows/ci.yml/runs"*) json="$FIX_RUNS" ;;
-  *"/jobs"*) json='{"jobs":[{"name":"Go · lint","conclusion":"success"},{"name":"Helm","conclusion":"skipped"},{"name":"Go · build + test","conclusion":"failure"}]}' ;;
-  *"/compare/"*) json="$FIX_COMPARE" ;;
+  *"/jobs"*) json="${FIX_JOBS:-$DEFAULT_JOBS}" ;;
+  *"/compare/"*)
+    slice='.[-250:]'
+    [[ "$args" != *per_page=250* ]] || slice='.[:250]'
+    json="$(jq -c "{total_commits: (.commits | length), commits: (.commits | $slice)}" <<<"$FIX_COMPARE")"
+    ;;
   *"/commits?"*) json='[{"sha":"ccccccccc111","commit":{"message":"feat: first"}}]' ;;
   *) echo "stub gh: unexpected: $args" >&2; exit 1 ;;
 esac
@@ -53,7 +58,7 @@ run() { # <conclusion>
 has() { grep -qF -- "$1" "$TMP/body" || fail "$2"; }
 
 export FIX_RUNS='{"workflow_runs":[{"head_sha":"1111111112222"}]}'
-export FIX_COMPARE='{"total_commits":2,"commits":[{"sha":"aaaaaaaaa999","commit":{"message":"fix: older `x`\n\nbody"}},{"sha":"bbbbbbbbb999","commit":{"message":"chore: @someone newer"}}]}'
+export FIX_COMPARE='{"commits":[{"sha":"aaaaaaaaa999","commit":{"message":"fix: older `x`\n\nbody"}},{"sha":"bbbbbbbbb999","commit":{"message":"chore: @someone newer"}}]}'
 export FIX_ISSUES='[]'
 
 run success
@@ -77,11 +82,24 @@ FIX_RUNS='{"workflow_runs":[]}' run timed_out
 has "No earlier green night on record" "first-night heading missing"
 has 'ccccccccc `feat: first`' "first-night commits missing"
 
-FIX_COMPARE='{"total_commits":0,"commits":[]}' run failure
+FIX_COMPARE='{"commits":[]}' run failure
 has "the same commit was green before" "same-commit note missing"
 
-FIX_COMPARE='{"total_commits":500,"commits":[{"sha":"aaaaaaaaa999","commit":{"message":"m"}}]}' run failure
-has "500, newest 100 shown" "truncation not stated"
+# 300 commits, oldest first: c1 .. c300.
+FIX_COMPARE="$(jq -nc '{commits: [range(1; 301) | {sha: "sha\(.)", commit: {message: "c\(.)"}}]}')" run failure
+has "300, newest 100 shown" "truncation not stated"
+has '`c300`' "the newest commit is missing"
+has '`c201`' "fewer than the newest 100 listed"
+grep -qF '`c200`' "$TMP/body" && fail "more than 100 commits listed"
+
+FIX_JOBS='{"jobs":[{"name":"Go · govulncheck","conclusion":"failure"},{"name":"Frontend · npm audit","conclusion":"failure"},{"name":"Container · Trivy scan","conclusion":"timed_out"},{"name":"Go · lint","conclusion":"failure"}]}' run failure
+has "a scheduled check failed: https://example.test/1" "scan jobs not reported neutrally"
+has "Go · lint: failure" "an ordinary job was dropped"
+grep -qiE 'govulncheck|npm audit|trivy|secur|vulnerab' "$TMP/body" && fail "a scan job was named"
+(($(grep -c "a scheduled check failed" "$TMP/body") == 1)) || fail "scan jobs not merged into one line"
+
+FIX_JOBS='{"jobs":[{"name":"Container · Trivy scan","conclusion":"failure"}]}' run failure
+has "a scheduled check failed" "a lone scan failure is missing"
 
 if ((fails)); then
   echo "nightly-report_test: $fails failure(s)" >&2

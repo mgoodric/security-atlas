@@ -271,7 +271,7 @@ func effect(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, p Proposal, appl
 	subject, err := apply(ctx, tx, p)
 	if err != nil {
 		// A value the database refused is named, not quoted.
-		err = refusedValue(err)
+		err = refusedValue(ctx, p.ToolInput, err)
 		if fault(err) {
 			return outcome{}, err
 		}

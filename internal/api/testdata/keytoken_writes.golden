@@ -113,6 +113,7 @@ allow  POST /v1/aggregation-rules
 allow  POST /v1/aggregation-rules/evaluate
 allow  POST /v1/artifacts:upload
 allow  POST /v1/audit-notes
+allow  POST /v1/audit-notes/{id}/finding-events
 allow  POST /v1/audit-periods
 refuse POST /v1/audit-periods/{id}/auditors
 allow  POST /v1/audit-periods/{id}/freeze

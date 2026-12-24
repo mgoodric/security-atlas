@@ -368,7 +368,9 @@ If `gh release view v0.0.0-slice080-test --repo mgoodric/security-atlas` returns
 
 ## 11. Verifying a release shipped (post-tag checklist)
 
-> Added by slice 080 after the diagnosis that v1.4.0 / v1.5.0 / v1.5.1 all tagged without releasing binaries or docs deploys. This subsection is a runbook for the maintainer to confirm — within ~5 minutes of a release-please PR merging — that the release-tag CI actually delivered the artifacts and docs-site update.
+> Added by slice 080 after the diagnosis that v1.4.0 / v1.5.0 / v1.5.1 all tagged without releasing binaries or docs deploys. This subsection is a runbook for the maintainer to confirm — after a release-please PR merges and the full run and re-run are done — that the release-tag CI actually delivered the artifacts and docs-site update.
+
+**First, the release is refused until the tagged commit has a green full CI run.** Start it and re-run the refused release as in [`ci/NIGHTLY.md`](ci/NIGHTLY.md#releases); the checks from 11.1 on apply after that. 11.0 comes before the merge.
 
 After release-please merges a `chore(main): release X.Y.Z` PR to main, the tag `vX.Y.Z` is created and two tag-triggered workflows run:
 
@@ -376,6 +378,73 @@ After release-please merges a `chore(main): release X.Y.Z` PR to main, the tag `
 - `Docs publish` → `Build (mkdocs --strict)` + `Deploy to GitHub Pages` → publishes the rendered docs site to `mgoodric.github.io/security-atlas/`.
 
 Neither is in `required_status_checks.contexts` (both are tag-triggered, not PR-triggered — slice 080 P0-A3 anti-criterion), so failures are silent unless the maintainer checks. Use this checklist after every release-please merge.
+
+### 11.0 Before merging the release-please PR: scratch run when the cosign pin changed
+
+This one step happens **before** the tag. Merging the release-please PR cuts the
+tag, and release and image signing then run on whatever cosign `main` pins.
+
+```sh
+REPO=mgoodric/security-atlas
+LAST=$(gh release view --repo "$REPO" --json tagName --jq .tagName)
+git fetch "https://github.com/${REPO}.git" "refs/tags/${LAST}:refs/tags/${LAST}"
+git fetch "https://github.com/${REPO}.git" main
+git diff "$LAST" FETCH_HEAD -- .github/workflows/release.yml .github/workflows/container-publish.yml |
+  grep -E '^[+-].*cosign-(release|installer)'
+```
+
+No output: the pin is unchanged, skip to 11.1 after merging. Any output: run the
+scratch workflow first. It signs a throwaway file and a throwaway image with the
+pinned cosign, and **writes permanent entries to the public Rekor log**, so the
+maintainer starts it. Signing in `release.yml` and `container-publish.yml` runs
+only after a green full CI run on the tagged commit, so this run adds to that one
+and does not replace it.
+
+Start it and take the run that is new: on the current `main` commit, created
+after you started it. An older green run, on an older pin, must not count.
+
+```sh
+SHA=$(gh api "repos/${REPO}/commits/main" --jq .sha)
+SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+gh workflow run cosign-scratch.yml --repo "$REPO" --ref main
+RUN=
+for _ in $(seq 24); do
+  sleep 5
+  RUN=$(gh run list --repo "$REPO" --workflow=cosign-scratch.yml --commit "$SHA" \
+    --json databaseId,createdAt \
+    --jq "map(select(.createdAt >= \"${SINCE}\")) | .[0].databaseId // empty")
+  [ -n "$RUN" ] && break
+done
+echo "scratch run: ${RUN:?no new run found, check the Actions page}"
+gh run watch "$RUN" --repo "$REPO" --exit-status
+gh run view "$RUN" --repo "$REPO" --log | grep -E 'Verified OK|SCRATCH OK|checks were performed'
+```
+
+Good result: both jobs (`sign-blob + verify-blob` and `sign + verify a throwaway
+image`) are green, and the log shows `Verified OK`, `SCRATCH OK: sign-blob and
+verify-blob`, `The following checks were performed on each of these signatures`
+and `SCRATCH OK: signed, verified and tagged ...`. Anything red: do not merge the
+release PR.
+
+Then remove the throwaway image. The package
+`ghcr.io/mgoodric/security-atlas-cosign-scratch` holds nothing but scratch runs,
+so delete the whole package (its signatures go with it). The token needs
+`read:packages` and `delete:packages`:
+
+```sh
+gh auth refresh -h github.com -s read:packages,delete:packages
+gh api --method DELETE /user/packages/container/security-atlas-cosign-scratch
+```
+
+Last, take the delete right away from your token again. It covers every package
+you own, release images included:
+
+```sh
+gh auth refresh -h github.com -r delete:packages
+```
+
+The Rekor entries stay. They name the `cosign-scratch.yml` identity, which the
+release verification commands below do not accept.
 
 ### 11.1 GoReleaser shipped binaries
 

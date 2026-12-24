@@ -224,8 +224,8 @@ release:
     ```
 
     Stable container images for this release are signed by the
-    `container-publish.yml` workflow after the multi-arch manifest is
-    published:
+    `container-publish.yml` workflow, by digest, before the version tags
+    and `latest` are moved to them:
 
     ```sh
     IMAGE=ghcr.io/mgoodric/security-atlas

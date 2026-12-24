@@ -323,6 +323,7 @@ POST /v1/aggregation-rules
 POST /v1/aggregation-rules/evaluate
 POST /v1/artifacts:upload
 POST /v1/audit-notes
+POST /v1/audit-notes/{id}/finding-events
 POST /v1/audit-periods
 POST /v1/audit-periods/{id}/auditors
 POST /v1/audit-periods/{id}/freeze
