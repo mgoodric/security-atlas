@@ -18,9 +18,9 @@
 #
 #   * P0-2 / AC-3 — the SHARED-SEED cluster (the SCF global catalog
 #     `scf_anchors` [no tenant_id] + the schema-registry catalog rows in
-#     `evidence_kind_schemas`) stays in LEG A (serial, -p 1). Leg A is the
-#     ONLY leg that seeds/imports the SCF catalog, so no two parallel
-#     Phase B shards can race on `scf_anchors` cross-binary. The slice-461
+#     `evidence_kind_schemas`) stays in LEG A (serial, -p 1). Every leg
+#     has its own database, so a package elsewhere may seed the catalog for
+#     itself; the P0-2 pinned seeders still stay on A. The
 #     migration round-trip runs on Leg A, where the catalog lives; the
 #     slice-461 order-independence guard reseeds it itself and runs on B3.
 #
@@ -29,8 +29,8 @@
 #     leg with its OWN Postgres/MinIO/NATS), never `-p N` within a runner.
 #
 # ASSIGNMENT RULE (AC-3; re-balanced by slice 747):
-#   * Leg A  = shared global-catalog seeders + the eval/control consumers
-#              tightly coupled to the freshly-seeded SCF catalog. (Slice 747
+#   * Leg A  = shared global-catalog seeders + the platform layer. (#3380
+#              moved eval, control and four more consumers to B5. Slice 747
 #              moved ./internal/api/controls/... — a ~228s self-seeding,
 #              NON-pinned consumer — OFF Leg A to its own leg B4; the global
 #              catalog SEEDERS that P0-2 pins all stay here.)

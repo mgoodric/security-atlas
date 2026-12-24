@@ -536,12 +536,12 @@ jobs:
   # old `-p 1` serialized — they have separate databases.
   #
   #   * Leg A  — serial, -p 1, the SHARED-SEED / platform-layer cluster
-  #              (SCF global catalog seeders + the eval/control consumers
-  #              coupled to the freshly-seeded catalog). P0-2 pins the
-  #              catalog seeders here. The migration round-trip (slice 297),
-  #              the slice-461 order-independence guard, the slice-417
-  #              shard-coverage guard, and the slice-393 watermark all run
-  #              on Leg A and ONLY on Leg A (AC-12 / AC-10 / AC-6).
+  #              (SCF global catalog seeders + the platform layer). P0-2 pins
+  #              the catalog seeders here. The migration round-trip (slice
+  #              297), the slice-417 shard-coverage guard, and the slice-393
+  #              watermark all run on Leg A and ONLY on Leg A (AC-12 / AC-10
+  #              / AC-6). The slice-461 order-independence guard runs on B3
+  #              (#3380).
   #   * Leg B1/B2/B3 — the tenant-scoped handler families, each on its own
   #              runner, each still `-p 1` internally (AC-4 / P0-4). Their
   #              isolation is the transaction-scoped `SET LOCAL
@@ -4648,13 +4648,12 @@ jobs:
         # Coverage never silently narrows on an unknown signal.
         #
         # Leg A is the representative leg (coverage, not speed — it is not the
-        # cheapest leg). It is the ONLY leg that seeds the shared global SCF
-        # catalog (the P0-2 pinned cluster) and it owns internal/db (migrations
+        # cheapest leg). It holds the shared global SCF catalog seeders (the
+        # P0-2 pinned cluster) and it owns internal/db (migrations
         # + RLS core), internal/dbtest, internal/backup (ephemeral-DB create/
         # drop + whole-DB dump), internal/evidence/ingest + streambuf (the
-        # append-only ledger over NATS JetStream), internal/eval + control +
-        # decision (the evaluation stage), the slice-461 order-independence
-        # guard and the migration round-trip. Every Phase B leg is one handler
+        # append-only ledger over NATS JetStream), internal/decision, and the
+        # migration round-trip. Every Phase B leg is one handler
         # FAMILY sitting on top of that foundation; Leg A is the foundation,
         # and it is the leg most exposed to the residual risk a docs-only
         # canary is actually guarding — environmental drift in the pinned
