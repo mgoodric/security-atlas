@@ -7,9 +7,10 @@
 
 \set ON_ERROR_STOP on
 
+-- No conflict target: a concurrent insert can trip the unique name first.
 INSERT INTO tenants (id, name, is_bootstrap_tenant)
 VALUES ('00000000-0000-0000-0000-00000000d3a0', 'Demo Tenant', FALSE)
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 BEGIN;
 

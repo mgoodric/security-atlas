@@ -22,9 +22,12 @@ SET LOCAL app.current_tenant = '00000000-0000-0000-0000-00000000d3a0';
 -- the organisation's Allow self-approval setting. Turned on for the demo
 -- tenant and left on (framework-scope-soa.sql does the same; the specs run
 -- in parallel). The tenants row is inserted as controls-top-bar.sql does.
+-- No conflict target: a concurrent insert can trip the unique name first.
 INSERT INTO tenants (id, name, is_bootstrap_tenant, allow_self_approval)
 VALUES ('00000000-0000-0000-0000-00000000d3a0', 'Demo Tenant', FALSE, TRUE)
-ON CONFLICT (id) DO UPDATE SET allow_self_approval = TRUE;
+ON CONFLICT DO NOTHING;
+UPDATE tenants SET allow_self_approval = TRUE
+WHERE id = '00000000-0000-0000-0000-00000000d3a0';
 
 INSERT INTO frameworks (id, tenant_id, slug, name, issuer, description)
 VALUES (
