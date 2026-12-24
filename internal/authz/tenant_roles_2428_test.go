@@ -142,6 +142,7 @@ var routes2428 = []route2428{
 	{http.MethodPost, "/v1/board/narrative/generate", tenantAdminGate},
 	{http.MethodPost, "/v1/board/narrative/generate-all", tenantAdminGate},
 	{http.MethodPost, "/v1/board/narrative/approve", tenantAdminGate},
+	{http.MethodPost, "/v1/board/narrative/reject", tenantAdminGate},
 	// #1742: the admin-only historical evidence import.
 	{http.MethodPost, "/v1/evidence:import", tenantAdminGate},
 	{http.MethodPost, "/v1/questionnaires/" + id2428 + "/answers/q1/ai-suggest", tenantAdminGate},

@@ -91,6 +91,7 @@ GET /v1/board-packs
 GET /v1/board-packs/{id}
 GET /v1/board-packs/{id}.md
 GET /v1/board-packs/{id}/pdf
+GET /v1/board/narrative
 GET /v1/calendar
 GET /v1/calendar.ics
 GET /v1/controls
@@ -337,6 +338,7 @@ POST /v1/board-packs/{id}/sections/{key}/approve
 POST /v1/board/narrative/approve
 POST /v1/board/narrative/generate
 POST /v1/board/narrative/generate-all
+POST /v1/board/narrative/reject
 POST /v1/calendar/subscription
 POST /v1/controls/checklist/sections/{id}:approve
 POST /v1/controls/checklist:generate

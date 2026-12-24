@@ -120,7 +120,11 @@ export default function BoardPacksPage() {
           <Term id="posture">posture</Term>, top risks, coverage trend, open
           findings, operational metrics, investment vs coverage, and asks of the
           board. Each pack is reviewed and approved section-by-section, then
-          published as a frozen artifact.
+          published as a frozen artifact.{" "}
+          <Link href="/board-packs/narrative" className="underline">
+            Review the AI board narrative
+          </Link>
+          .
         </>
       }
     >

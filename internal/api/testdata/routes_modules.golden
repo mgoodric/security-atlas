@@ -91,6 +91,7 @@ GET /v1/board-packs board_reporting
 GET /v1/board-packs/{id} board_reporting
 GET /v1/board-packs/{id}.md board_reporting
 GET /v1/board-packs/{id}/pdf board_reporting
+GET /v1/board/narrative board_reporting
 GET /v1/calendar dashboard
 GET /v1/calendar.ics dashboard
 GET /v1/controls controls
@@ -337,6 +338,7 @@ POST /v1/board-packs/{id}/sections/{key}/approve board_reporting
 POST /v1/board/narrative/approve board_reporting
 POST /v1/board/narrative/generate board_reporting
 POST /v1/board/narrative/generate-all board_reporting
+POST /v1/board/narrative/reject board_reporting
 POST /v1/calendar/subscription dashboard
 POST /v1/controls/checklist/sections/{id}:approve controls
 POST /v1/controls/checklist:generate controls

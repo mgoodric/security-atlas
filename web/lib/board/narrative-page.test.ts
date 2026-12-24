@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  approvalBlocker,
+  citationHref,
+  shownAsApproved,
+  storedText,
+  type StoredSection,
+} from "./narrative-page";
+
+const ID = "3f2c9a10-1b2d-4c3e-8f90-0123456789ab";
+const OTHER = "99999999-1b2d-4c3e-8f90-0123456789ab";
+const cites = [{ kind: "control" as const, id: ID }];
+const text = `1. A state-of-the-art note on 2026-05-31 (${ID}).`;
+
+describe("approvalBlocker", () => {
+  it("allows text that cites only resolved records", () => {
+    expect(approvalBlocker(text, cites)).toBe("");
+    expect(approvalBlocker(text.toUpperCase(), cites)).toBe("");
+  });
+  it("blocks empty text", () => {
+    expect(approvalBlocker("  \n", cites)).toMatch(/Write some text/);
+  });
+  it("blocks text whose citation was removed", () => {
+    expect(approvalBlocker("Coverage is 84%.", cites)).toMatch(/at least one/);
+  });
+  it("blocks an invented id beside a real one", () => {
+    expect(approvalBlocker(`${text} (${OTHER})`, cites)).toContain(OTHER);
+  });
+  it("blocks a mistyped id beside a real one", () => {
+    for (const bad of [ID.slice(0, -1), ID.replace("9a10", "9g10")]) {
+      expect(approvalBlocker(`${text} (${bad})`, cites)).toContain(bad);
+    }
+  });
+  it("blocks everything when the section has no citations", () => {
+    expect(approvalBlocker(text, [])).toContain(ID);
+  });
+});
+
+describe("approval state", () => {
+  const section = {
+    draft: "draft",
+    final_text: "final",
+    human_approved: true,
+  } as StoredSection;
+
+  it("shows approved only for the approved text", () => {
+    expect(storedText(section)).toBe("final");
+    expect(shownAsApproved(section, "final")).toBe(true);
+    expect(shownAsApproved(section, "final ")).toBe(false);
+  });
+  it("starts an unapproved section from its draft", () => {
+    const open = { ...section, human_approved: false };
+    expect(storedText(open)).toBe("draft");
+    expect(shownAsApproved(open, "final")).toBe(false);
+  });
+});
+
+it("links a citation to its record", () => {
+  expect(citationHref(cites[0])).toBe(`/controls/${ID}`);
+  expect(citationHref({ kind: "evidence", id: ID })).toBe(`/evidence/${ID}`);
+});

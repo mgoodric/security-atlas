@@ -2469,6 +2469,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Ack"
+  /v1/board/narrative:
+    get:
+      summary: GET /v1/board/narrative — the stored narrative sections of period_end (YYYY-MM-DD), without generating; a tenant admin sees every section, any other reader the approved ones without the model draft
+      tags: [board]
+      operationId: get-v1-board-narrative
+      security:
+        - bearer: []
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
   /v1/board/narrative/approve:
     post:
       summary: POST /v1/board/narrative/approve
@@ -2502,6 +2516,20 @@ paths:
       summary: POST /v1/board/narrative/generate-all — draft the full multi-section narrative
       tags: [board]
       operationId: post-v1-board-narrative-generate-all
+      security:
+        - bearer: []
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+  /v1/board/narrative/reject:
+    post:
+      summary: "POST /v1/board/narrative/reject — tenant admin: delete an unapproved section draft and record it in the audit log; 409 for an approved section; the draft text stays in the AI generation record"
+      tags: [board]
+      operationId: post-v1-board-narrative-reject
       security:
         - bearer: []
       responses:
