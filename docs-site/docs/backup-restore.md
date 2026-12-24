@@ -108,14 +108,20 @@ COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/do
 STAMP="$(date -u +%Y-%m-%dT%H%M%SZ)"
 DUMP="atlas-pg-${STAMP}.sql.gz"
 
-# Dump the whole database, gzip on the way out.
-$COMPOSE exec -T postgres \
-  pg_dump -U postgres -d security_atlas --format=plain --no-owner \
-  | gzip -c > "${DUMP}"
+set -o pipefail
 
-# Record an integrity checksum alongside the dump.
-shasum -a 256 "${DUMP}" > "${DUMP}.sha256"
+# Dump the whole database, gzip on the way out, and prove the dump complete
+# before recording its checksum.
+$COMPOSE exec -T postgres \
+  pg_dump -U postgres -d security_atlas --format=plain --no-owner </dev/null \
+  | gzip -c > "${DUMP}" &&
+gunzip -c "${DUMP}" | tail -n 10 | grep 'PostgreSQL database dump complete' &&
+gunzip -c "${DUMP}" | grep -c '^COPY public.schema_migrations ' &&
+shasum -a 256 "${DUMP}" > "${DUMP}.sha256" &&
+echo "BACKUP OK: ${DUMP}"
 ```
+
+**Continue only if it printed `BACKUP OK`.**
 
 Notes:
 
@@ -133,18 +139,18 @@ Notes:
 Encrypt the dump **before** it leaves the host. `age` is a small,
 auditable tool well suited to this; `gpg` works equally well.
 
+The block below encrypts to a recipient public key (the private key is held
+offline, NOT on the platform host; see Signing keys and secrets below), pushes
+the encrypted copy and its checksum to the offsite store (the rclone remote
+`offsite:`, configured against `OFFSITE_BUCKET`), and only then removes the local
+plaintext. The four commands are one chain, so a failed step keeps the dump. Run
+it in bash.
+
 ```sh
-# Encrypt to a recipient public key (the private key is held offline,
-# NOT on the platform host — see Signing keys and secrets below).
 age -r age1exampleplaceholderrecipientkeydonotusethisvalue00000 \
-  -o "${DUMP}.age" "${DUMP}"
-
-# Push the encrypted artifact + its checksum to the offsite store.
-# (rclone remote `offsite:` configured against OFFSITE_BUCKET.)
-rclone copy "${DUMP}.age"        "offsite:OFFSITE_BUCKET/postgres-dumps/"
-rclone copy "${DUMP}.sha256"     "offsite:OFFSITE_BUCKET/postgres-dumps/"
-
-# Shred the local plaintext once the encrypted copy is offsite.
+  -o "${DUMP}.age" "${DUMP}" &&
+rclone copy "${DUMP}.age" "offsite:OFFSITE_BUCKET/postgres-dumps/" &&
+rclone copy "${DUMP}.sha256" "offsite:OFFSITE_BUCKET/postgres-dumps/" &&
 rm -f "${DUMP}"
 ```
 
@@ -212,8 +218,8 @@ air-gapped default; `cosign-kms` keeps the key in a KMS).
   host does not orphan prior exports.
 - After **any** restore, rotate the bootstrap token: a restored
   deployment re-establishes its first-boot credential posture exactly as
-  on a fresh install. Issue a real operator credential, then revoke the
-  bootstrap token (see the [self-host bootstrap-credential note](https://github.com/mgoodric/security-atlas/blob/main/docs/SELF_HOSTING.md#bootstrap-credential--rotate-it)).
+  on a fresh install. Issue a real operator credential, then set a new
+  bootstrap token or `none` (see the [self-host bootstrap-credential note](https://github.com/mgoodric/security-atlas/blob/main/docs/SELF_HOSTING.md#bootstrap-credential--rotate-it)).
 
 ---
 
@@ -228,32 +234,76 @@ traffic bypass row-level security.
 
 ### Postgres — restore
 
+The restore goes into a second database, is checked, and is then swapped in by
+name. These commands are for the compose bundle with its own Postgres; with
+your own, do the same on that server.
+Neither your own Postgres nor the edge stack (other service, file and project
+names) was rehearsed. Run them in bash. **Never restore over an
+existing database:** `psql` reports errors, exits 0 and leaves a mix of both.
+
+Fetch and decrypt the dump:
+
+```sh
+DUMP="atlas-pg-STAMP.sql.gz"
+rclone copy "offsite:OFFSITE_BUCKET/postgres-dumps/$DUMP.age" ./ &&
+rclone copy "offsite:OFFSITE_BUCKET/postgres-dumps/$DUMP.sha256" ./ &&
+age -d -i /path/to/offline/age.key -o "$DUMP" "$DUMP.age"
+```
+
+Restore it:
+
 ```sh
 COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
+DUMP="atlas-pg-STAMP.sql.gz"
+set -o pipefail
 
-# 1. Stop the application so nothing writes mid-restore.
-$COMPOSE stop atlas web
+$COMPOSE up -d --wait postgres &&
+$COMPOSE stop atlas web atlas-migrate atlas-bootstrap &&
+shasum -a 256 -c "$DUMP.sha256" &&
+gunzip -c "$DUMP" | tail -n 10 | grep 'PostgreSQL database dump complete' &&
+gunzip -c "$DUMP" | grep -c '^COPY public.schema_migrations ' &&
+$COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  -c 'DROP DATABASE IF EXISTS atlas_restore;' -c 'CREATE DATABASE atlas_restore;' </dev/null &&
+$COMPOSE exec -T postgres psql -U postgres -d atlas_restore -v ON_ERROR_STOP=1 \
+  < migrations/bootstrap/01-roles.sql &&
+gunzip -c "$DUMP" \
+  | $COMPOSE exec -T postgres psql -U atlas_migrate -d atlas_restore -v ON_ERROR_STOP=1 >/dev/null &&
+$COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  -c 'ALTER DATABASE security_atlas RENAME TO security_atlas_before_restore; ALTER DATABASE atlas_restore RENAME TO security_atlas;' </dev/null &&
+echo "RESTORE COMPLETE"
+```
 
-# 2. Pull the encrypted dump + checksum from the offsite store.
-rclone copy offsite:OFFSITE_BUCKET/postgres-dumps/atlas-pg-STAMP.sql.gz.age ./
-rclone copy offsite:OFFSITE_BUCKET/postgres-dumps/atlas-pg-STAMP.sql.gz.sha256 ./
+**Continue only if it printed `RESTORE COMPLETE`**, and do not run the block
+again once it has. If it stopped earlier, fix what the error names and run the
+block again (see the empty-dump and connected-client rows under
+[Roll back](upgrade.md#restore-the-database); the migration comparison there
+does not apply here). If it says `security_atlas_before_restore`
+`already exists`, **drop nothing**: rename that database with the command below,
+choosing another name if `_old` is taken, and run the restore block again. This
+keeps every earlier copy, whichever restore it came from.
 
-# 3. Decrypt.
-age -d -i /path/to/offline/age.key -o atlas-pg-STAMP.sql.gz atlas-pg-STAMP.sql.gz.age
+```sh
+COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
+$COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  -c 'ALTER DATABASE security_atlas_before_restore RENAME TO security_atlas_before_restore_old;' </dev/null
+```
 
-# 4. Verify the checksum BEFORE trusting the dump.
-shasum -a 256 -c atlas-pg-STAMP.sql.gz.sha256   # expect: OK
+**Before you start the application:** restoring an older backup makes access
+removed since that backup valid again. Removed or deactivated users, revoked API
+keys and withdrawn roles are valid again, as are old passwords changed since
+that backup, sessions ended since, and super admin grants removed since. Keep the server unreachable for users
+until you have made those removals again.
 
-# 5. Restore the schema + data AS atlas_migrate (role-correct).
-#    The three roles (atlas_migrate, atlas_app, atlas_service_account)
-#    are created by migrations/bootstrap/01-roles.sql at cluster init;
-#    on a fresh volume they already exist.
-gunzip -c atlas-pg-STAMP.sql.gz \
-  | $COMPOSE exec -T postgres psql -U atlas_migrate -d security_atlas
-
-# 6. Bring the application back up. The app reconnects as atlas_app.
+```sh
+COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
+# The app reconnects as atlas_app.
 $COMPOSE up -d atlas web
 ```
+
+Then sign in, check your data, and verify a signed export (step 5 of the drill
+below lists the command). Drop `security_atlas_before_restore` only after that:
+it cannot be undone. Anything written since the backup is then only in that
+database.
 
 For a **point-in-time** recovery (replay to a moment between nightly
 dumps) you would need PostgreSQL WAL archival. The bundle does **not**
@@ -263,7 +313,7 @@ maintainer instance). This is a named hardening item in the BCP/DR plan
 
 ### Object store — restore
 
-`mc mirror` runs in the reverse direction to restore artifacts:
+`mc mirror` runs in the reverse direction to restore artifacts (not rehearsed):
 
 ```sh
 # Restore artifacts from the offsite store back into MinIO.
@@ -282,73 +332,69 @@ ledger-replay path is governance-plan territory.
 
 ## Tested restore drill
 
-A restore is only trustworthy if it has been exercised. Run this drill
-against a **scratch stack** (a throwaway bring-up, not your live
-deployment) on a cadence you are comfortable with — at minimum once
-before you depend on the backups, and again whenever the schema changes
-materially.
+A restore is only trustworthy if it has been exercised. The drill restores into
+a scratch database, `atlas_drill`, beside the live one. It never writes to
+`security_atlas`. Run it at least once before you depend on the backups, and
+again whenever the schema changes materially. You need disk space for a second
+copy.
 
-The drill maps onto the bundle's `just` recipes:
-`self-host-up` → dump → `self-host-wipe` → fresh `self-host-up` →
-restore → verify.
+The first block takes a backup (the Postgres dump; mirror MinIO too if you use
+it) and restores it into the scratch database. Run it in bash.
+
+```sh
+COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
+DUMP="drill.sql.gz"
+set -o pipefail
+
+$COMPOSE exec -T postgres pg_dump -U postgres -d security_atlas --no-owner </dev/null \
+  | gzip -c > "$DUMP" &&
+shasum -a 256 "$DUMP" > "$DUMP.sha256" &&
+shasum -a 256 -c "$DUMP.sha256" &&
+gunzip -c "$DUMP" | tail -n 10 | grep 'PostgreSQL database dump complete' &&
+gunzip -c "$DUMP" | grep -c '^COPY public.schema_migrations ' &&
+$COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  -c 'DROP DATABASE IF EXISTS atlas_drill;' -c 'CREATE DATABASE atlas_drill;' </dev/null &&
+$COMPOSE exec -T postgres psql -U postgres -d atlas_drill -v ON_ERROR_STOP=1 \
+  < migrations/bootstrap/01-roles.sql &&
+gunzip -c "$DUMP" \
+  | $COMPOSE exec -T postgres psql -U atlas_migrate -d atlas_drill -v ON_ERROR_STOP=1 >/dev/null &&
+echo "DRILL RESTORE COMPLETE"
+```
+
+Continue only if it printed `DRILL RESTORE COMPLETE`.
 
 ```sh
 COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
 
-# --- Arrange: a running, seeded stack with at least one evidence record.
-just self-host-up
-# wait for the bootstrap one-shot to exit 0:
-$COMPOSE ps atlas-bootstrap
-curl -fsS http://localhost:8080/health        # {"status":"ok","db":"ok"}
+# (1)-(3) Ledger, evidence and RLS policies, live beside restored. The counts
+#         match, unless something was written after the dump.
+for db in security_atlas atlas_drill; do
+  $COMPOSE exec -T postgres psql -U postgres -d "$db" -tA \
+    -c "select current_database(), (select count(*) from schema_migrations), (select count(*) from evidence_records), (select count(*) from pg_policies where schemaname = 'public');" </dev/null
+done
 
-# --- Act 1: take a backup (Postgres dump; mirror MinIO if used).
-$COMPOSE exec -T postgres pg_dump -U postgres -d security_atlas --no-owner \
-  | gzip -c > drill.sql.gz
-shasum -a 256 drill.sql.gz > drill.sql.gz.sha256
+# (4) INTEGRITY: re-walk the restored evidence ledger and verify each record's
+#     stored hash. Exits non-zero if any record was silently corrupted.
+$COMPOSE run --rm --no-deps -T --entrypoint atlas-cli atlas-bootstrap \
+  evidence verify --all-tenants \
+  --dsn 'postgres://atlas_app@postgres:5432/atlas_drill?sslmode=disable' </dev/null
+                                               # expect: mismatches=0, exit 0
 
-# --- Act 2: destroy everything (this is why it is a scratch stack).
-just self-host-wipe        # docker compose down -v — deletes all volumes
+# Done: remove the scratch database.
+$COMPOSE exec -T postgres psql -U postgres -d postgres -c 'DROP DATABASE atlas_drill;' </dev/null
 
-# --- Act 3: bring up a fresh stack and restore into it.
-just self-host-up
-$COMPOSE stop atlas web
-shasum -a 256 -c drill.sql.gz.sha256          # expect: OK
-gunzip -c drill.sql.gz \
-  | $COMPOSE exec -T postgres psql -U atlas_migrate -d security_atlas
-$COMPOSE up -d atlas web
-
-# --- Assert: prove the restore is faithful, not merely present.
-# (1) The platform is healthy on the restored data.
-curl -fsS http://localhost:8080/health        # expect {"status":"ok","db":"ok"}
-
-# (2) A known record is present (presence check — your own query/IDs).
-$COMPOSE exec -T postgres psql -U atlas_migrate -d security_atlas \
-  -c "select count(*) from evidence_records;"
-
-# (3) RLS is intact (no cross-tenant leakage post-restore).
-$COMPOSE exec -T postgres psql -U atlas_migrate -d security_atlas \
-  -c "select count(*) from pg_policies where schemaname = 'public';"
-
-# (4) INTEGRITY — re-walk the restored evidence ledger and verify each
-#     record's stored hash against a recomputed canonical hash. Exits
-#     non-zero if any record was silently corrupted by the backup/restore.
-#     Read-only; safe to run against live data.
-# Needs DATABASE_URL_APP (the atlas_app connection) or --dsn.
-atlas evidence verify --all-tenants            # expect: mismatches=0, exit 0
-
-# (5) INTEGRITY (cryptographic, end-to-end) — a signed OSCAL export still
-#     verifies on the restored data. Export a frozen audit period, then
-#     verify the bundle's signature. This exercises the cosign/ed25519
-#     verification path end-to-end and proves the evidence behind the
-#     export is intact.
+# (5) After a real restore (the drill restores a scratch copy only): a signed
+#     OSCAL export still verifies.
 #     In the web app, click "Export OSCAL bundle" on a frozen period, then,
 #     from the repo root with the saved file in it (chmod 644):
-docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
-  run --rm --no-deps -v "$PWD:/bundle:ro" \
-  --entrypoint atlas-cli atlas-bootstrap oscal verify /bundle/<file>.json   # expect: OK
+# docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
+#   run --rm --no-deps -T -v "$PWD:/bundle:ro" \
+#   --entrypoint atlas-cli atlas-bootstrap oscal verify /bundle/<file>.json </dev/null   # expect: OK
 ```
 
-Steps (4) and (5) are the load-bearing assertions: **integrity, not just
+Step (4) runs in every drill. Step (5) needs a real restore, because the web app
+reads the live database, not the scratch copy. Both
+are load-bearing assertions: **integrity, not just
 presence.** A silently-corrupt backup might restore "successfully" with
 damaged evidence; the ledger-wide `evidence verify` walk catches a mutated
 record by recomputing its canonical hash, and the signed-export verify
@@ -358,13 +404,14 @@ checked against the signature — both kinds of damage a row count would miss.
 <!-- prettier-ignore-start -->
 !!! note "Evidence-record integrity (verify surfaces)"
     Per-record sha256 integrity is computed and stored at ingest.
-    `atlas evidence verify` re-walks the ledger on demand and reports any
+    `atlas-cli evidence verify` re-walks the ledger on demand and reports any
     record whose stored hash no longer matches a recomputed canonical hash
     — a tenant-scoped walk (as `atlas_app` under RLS; `--tenant <uuid>` is
     needed only on a multi-tenant install) or
     a cross-tenant walk (`--all-tenants`, as `atlas_service_account`). The
     signed-OSCAL-export verify above is the complementary cryptographic,
-    end-to-end check. Run both in a restore drill.
+    end-to-end check. Run the walk in every drill, and the export check
+    after a real restore.
 <!-- prettier-ignore-end -->
 
 ### Record the drill

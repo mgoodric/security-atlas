@@ -128,21 +128,3 @@ func TestDeleteBootstrapToken_AbsentIsNoOp(t *testing.T) {
 		t.Fatalf("DeleteBootstrapToken on absent file: %v; want nil (no-op)", err)
 	}
 }
-
-func TestSanitizeTokenForLogStdout_GrepFriendly(t *testing.T) {
-	got := platform.SanitizeTokenForLogStdout("abc-123-token")
-	want := "ATLAS_BOOTSTRAP_TOKEN=abc-123-token"
-	if got != want {
-		t.Fatalf("got %q; want %q", got, want)
-	}
-}
-
-func TestSanitizeTokenForLogStdout_RefusesNewline(t *testing.T) {
-	got := platform.SanitizeTokenForLogStdout("ab\ncd")
-	if strings.Contains(got, "ab") {
-		t.Fatalf("got %q; expected refusal that hides the token plaintext", got)
-	}
-	if !strings.Contains(got, "refused") {
-		t.Fatalf("got %q; want a 'refused' marker", got)
-	}
-}

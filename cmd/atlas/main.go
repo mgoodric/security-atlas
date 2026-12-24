@@ -618,17 +618,12 @@ func main() {
 			"interval", rotationInterval.String())
 	}
 
-	// Slice 065 bug #1 / AC-3 note: the two bootstrap credential-issuance
-	// calls below (IssueBootstrapCredential here, and
-	// IssueBootstrapFixedAdminCredential further down) write into the
-	// IN-MEMORY credstore.Store — NOT the api_keys table. They do not
-	// touch the DB pool at all, so they never hit the
-	// pool.Exec-outside-a-transaction RLS-bypass that bug #1 fixed in the
-	// authz audit writer; there is no BeginTx/ApplyTenant treatment to
-	// apply here. No change is needed on this startup-time issuance path.
+	// Slice 065 bug #1 / AC-3 note: the bootstrap credential issued below is
+	// written into the IN-MEMORY credstore.Store, NOT the api_keys table, so
+	// it never touches the DB pool or the RLS-bound authz audit writer.
 	//
 	// (OE-435 note: this memory-only property is now specific to THESE
-	// bootstrap issuances, which deliberately run before the credstore
+	// bootstrap issuance, which deliberately runs before the credstore
 	// persistence attach in the pool block below — they are re-minted from
 	// the environment on every boot, so persistence would add nothing but
 	// api_keys clutter. Credentials issued after startup via the
@@ -646,54 +641,16 @@ func main() {
 	// the bug's RLS-blind write 500'd those requests. The self-host e2e
 	// harness's assertion 5 was corrected to check decision_audit_log
 	// accordingly.)
-	if bootstrapTenant := os.Getenv("ATLAS_BOOTSTRAP_TENANT"); bootstrapTenant != "" {
-		cred, bearer, err := srv.IssueBootstrapCredential(bootstrapTenant)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "atlas: bootstrap issue: %v\n", err)
-			os.Exit(1)
-		}
-		fmt.Fprintf(os.Stderr, "atlas: bootstrap credential issued: id=%s tenant=%s bearer=%s\n",
-			cred.ID, cred.TenantID, bearer)
-	}
-
-	// Slice 037: when ATLAS_BOOTSTRAP_TOKEN is set, mint a fixed-token
-	// admin credential for ATLAS_BOOTSTRAP_TENANT. The docker-compose
-	// self-host bundle's one-shot atlas-bootstrap container uses this
-	// deterministic token to authenticate control-bundle uploads — it
-	// cannot consume the random token the block above prints to stderr.
-	// This is a self-host bootstrap convenience; .env.example flags the
-	// token as a must-rotate value.
-	if bootstrapToken := os.Getenv("ATLAS_BOOTSTRAP_TOKEN"); bootstrapToken != "" {
-		bootstrapTenant := os.Getenv("ATLAS_BOOTSTRAP_TENANT")
-		if bootstrapTenant == "" {
-			fmt.Fprintln(os.Stderr, "atlas: ATLAS_BOOTSTRAP_TOKEN set but ATLAS_BOOTSTRAP_TENANT empty — skipping fixed-token credential")
-		} else {
-			cred, err := srv.IssueBootstrapFixedAdminCredential(bootstrapTenant, bootstrapToken)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "atlas: bootstrap fixed-token issue: %v\n", err)
-				os.Exit(1)
-			}
-			fmt.Fprintf(os.Stderr, "atlas: fixed-token admin credential issued: id=%s tenant=%s last4=%s\n",
-				cred.ID, cred.TenantID, cred.Last4)
-
-			// Slice 073 — emit the grep-friendly stdout line + write the
-			// bootstrap-token file (mode 0600) so a self-host operator
-			// has three orthogonal ways to find the token: stderr,
-			// `docker compose logs atlas | grep BOOTSTRAP_TOKEN`, and the
-			// file at ${ATLAS_DATA_DIR}/bootstrap-token. The file is
-			// atomically deleted on first successful sign-in by the
-			// /v1/install/mark-first-signin handler (load-bearing P0-A1).
-			fmt.Println(platform.SanitizeTokenForLogStdout(bootstrapToken))
-			tokenPath := platform.BootstrapTokenPath(os.Getenv("ATLAS_DATA_DIR"))
-			if writeErr := platform.WriteBootstrapToken(tokenPath, bootstrapToken); writeErr != nil {
-				// Non-fatal: the file is a convenience, not a hard dep.
-				// The operator can still find the token in stderr or via
-				// `docker compose logs`. Log and continue.
-				fmt.Fprintf(os.Stderr, "atlas: bootstrap-token file write skipped: %v\n", writeErr)
-			} else {
-				fmt.Fprintf(os.Stderr, "atlas: bootstrap-token file written at %s (mode 0600)\n", tokenPath)
-			}
-		}
+	// Slice 037: when ATLAS_BOOTSTRAP_TOKEN is set, register it as an admin
+	// credential for ATLAS_BOOTSTRAP_TENANT. It is the only credential minted
+	// at boot: the server never generates one of its own, because the only way
+	// to hand it to the operator would be through the log.
+	bootstrapToken := os.Getenv("ATLAS_BOOTSTRAP_TOKEN")
+	bootstrapRegistered, err := registerBootstrapAdmin(srv.IssueBootstrapFixedAdminCredential,
+		os.Getenv("ATLAS_BOOTSTRAP_TENANT"), bootstrapToken, os.Stderr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "atlas: bootstrap fixed-token issue: %v\n", err)
+		os.Exit(1)
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -783,6 +740,10 @@ func main() {
 		srv.AttachBootstrapTokenPath(platform.BootstrapTokenPath(os.Getenv("ATLAS_DATA_DIR")))
 		srv.AttachLogger(logger)
 		fmt.Fprintf(os.Stderr, "atlas: platform_status wired (install-state endpoint ready)\n")
+		if bootstrapRegistered {
+			syncBootstrapTokenFile(ctx, platformStatus.AnyoneSignedIn,
+				bootstrapToken, os.Getenv("ATLAS_DATA_DIR"), os.Stderr)
+		}
 
 		// Slice 037: wire the user-facing auth routes so /auth/local/login
 		// mounts. The docker-compose self-host bundle is a local-mode

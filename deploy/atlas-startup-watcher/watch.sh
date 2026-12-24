@@ -1,7 +1,7 @@
 #!/bin/sh
 # atlas-startup-watcher — react to security-atlas-atlas start events,
-# extract fresh bootstrap credential from logs + stable creds from .env,
-# post formatted message to DISCORD_INFRA_CHANNEL_ID.
+# read the configured credentials from atlas's .env and post a formatted
+# message to DISCORD_INFRA_CHANNEL_ID.
 set -eu
 
 # docker:cli ships with busybox + docker CLI. Add curl + jq for the Discord
@@ -30,17 +30,6 @@ post_discord() {
 
 push_credentials() {
     trigger="$1"
-    # Atlas writes startup logs over ~2-10s after container start. Wait 15s
-    # to be safe; this is the latency floor.
-    sleep 15
-
-    bootstrap_bearer="$(
-        docker logs --tail 200 "$ATLAS_CONTAINER" 2>&1 \
-        | grep -E 'bootstrap credential issued' \
-        | tail -1 \
-        | grep -oE 'bearer=[a-f0-9]+' \
-        | cut -d= -f2
-    )"
     fixed_token="$(grep '^ATLAS_BOOTSTRAP_TOKEN=' /atlas-env | cut -d= -f2-)"
     user_email="$(grep '^ATLAS_DEFAULT_USER_EMAIL=' /atlas-env | cut -d= -f2-)"
     user_pw="$(grep '^ATLAS_DEFAULT_USER_PASSWORD=' /atlas-env | cut -d= -f2-)"
@@ -53,11 +42,6 @@ push_credentials() {
 **Fixed-token bearer** (stable across restarts — recommended):
 \`\`\`
 $fixed_token
-\`\`\`
-
-**Bootstrap bearer** (this startup only — rotates on next restart):
-\`\`\`
-${bootstrap_bearer:-(not in logs yet — atlas may still be writing)}
 \`\`\`
 
 **Email/password sign-in** (if that path is enabled):

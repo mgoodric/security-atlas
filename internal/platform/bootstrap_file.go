@@ -2,13 +2,12 @@
 //
 // The platform writes the bootstrap admin bearer token to a file at
 // ${ATLAS_DATA_DIR}/bootstrap-token (mode 0600) so a self-host operator
-// has three orthogonal ways to find it: stderr of the atlas process,
-// `docker compose logs atlas | grep BOOTSTRAP_TOKEN`, or filesystem
-// inspection.
+// can read it from the data directory. It is never written to a log.
 //
 // The file's reason to exist is exactly "make the FIRST sign-in
-// discoverable" and no longer. On the first successful sign-in atlas
-// itself deletes the file atomically (rename to a tmp path, then unlink).
+// discoverable" and no longer. The mark-first-signin handler deletes it
+// atomically (rename to a tmp path, then unlink), and a start after anyone
+// has signed in removes it rather than writing it again (cmd/atlas).
 // This is the load-bearing P0-A1 safety property: long-lived bootstrap
 // tokens on disk are a credential leak shape this slice does not
 // introduce.
@@ -22,7 +21,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 // BootstrapTokenFile is the basename of the token file written under
@@ -55,8 +53,8 @@ func BootstrapTokenPath(dataDir string) string {
 // chart both create it; the bare-binary path requires the operator to
 // pre-create /var/lib/atlas). Returns an error if the write fails;
 // callers log it but do not abort startup — the file is a convenience,
-// not a hard dependency (the operator can still find the token in
-// stderr or via `docker compose logs`).
+// not a hard dependency (the operator already holds the value they
+// configured).
 //
 // Token is written without a trailing newline so `cat $FILE` returns
 // exactly the token bytes — that lets operators do
@@ -145,22 +143,4 @@ func redactPath(path string) string {
 		return base
 	}
 	return parent + string(os.PathSeparator) + base
-}
-
-// SanitizeTokenForLogStdout returns the token bytes prefixed by
-// "ATLAS_BOOTSTRAP_TOKEN=" — the canonical grep-friendly stdout line
-// shape AC-6 specifies. Centralised here so cmd/atlas and bootstrap.sh
-// agree on the wire shape.
-//
-// The line is NOT for the structured logger (P0-A2 — atlas's slog
-// output never contains the plaintext). It is emitted ONCE to os.Stderr
-// at boot, then the platform's structured logger takes over.
-func SanitizeTokenForLogStdout(token string) string {
-	// Defense in depth: refuse a multi-line token so the grep-friendly
-	// single line is guaranteed. Bootstrap tokens are opaque opaque
-	// random strings — a newline indicates corruption.
-	if strings.ContainsAny(token, "\r\n") {
-		return "ATLAS_BOOTSTRAP_TOKEN=<refused: token contains newline>"
-	}
-	return "ATLAS_BOOTSTRAP_TOKEN=" + token
 }

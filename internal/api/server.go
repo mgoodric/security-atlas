@@ -263,8 +263,8 @@ func (s *Server) AttachOscalExporter(exporter *oscal.Exporter) {
 }
 
 // IssueBootstrapCredential mints a credential for the supplied tenant and
-// returns the bearer token. cmd/atlas uses it once at startup; tests use it
-// to mint per-test bearers. Production deployments call AdminCredentials.Issue
+// returns the bearer token. Tests use it to mint per-test bearers; the server
+// itself issues no credential of its own. Production deployments call AdminCredentials.Issue
 // from a separate admin client instead.
 func (s *Server) IssueBootstrapCredential(tenantID string) (credstore.Credential, string, error) {
 	return s.credStore.Issue(tenantID, "", nil, 0)

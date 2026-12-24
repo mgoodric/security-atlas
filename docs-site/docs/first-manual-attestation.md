@@ -33,17 +33,15 @@ You issue the API key with `credentials issue`, and that call needs an
   go build -o ./bin/security-atlas-cli ./cmd/atlas-cli
   ```
 
-- The bootstrap token. It is either the `ATLAS_BOOTSTRAP_TOKEN` value from
-  your `.env`, or the one the server generated at first start. The server
-  prints the generated one in its log, and writes it to the bootstrap-token
-  file until the first sign-in deletes that file:
+- The bootstrap token: the `ATLAS_BOOTSTRAP_TOKEN` value from your `.env` or
+  Secret. The server does not generate one and never logs it. Until someone
+  has signed in, it also writes it to the bootstrap-token file:
 
   ```sh
-  docker compose -f deploy/docker/docker-compose.yml logs atlas 2>&1 | grep 'bootstrap credential issued'
   docker compose -f deploy/docker/docker-compose.yml exec atlas cat /var/lib/atlas/bootstrap-token
   ```
 
-  The first sign-in deletes the file but does not revoke the token. If
+  Removing the file does not revoke the token. If
   you no longer have it, [First-time login](troubleshooting/first-login.md)
   covers minting a recovery admin key.
 
@@ -258,8 +256,9 @@ bundle's `manual_evidence_schema` (in its `control.yaml`) yourself.
 
 ## Afterwards
 
-- Rotate or revoke the bootstrap token once you have real admin
-  credentials. Revoke the attestation key when its job ends:
+- [Replace or turn off the bootstrap token](https://github.com/mgoodric/security-atlas/blob/main/docs/SELF_HOSTING.md#bootstrap-credential--rotate-it)
+  once you have real admin credentials; revoking it does not last. Revoke the
+  attestation key when its job ends:
 
   ```sh
   ./bin/security-atlas-cli credentials list   --insecure --token "$ADMIN_TOKEN"

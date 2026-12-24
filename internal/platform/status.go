@@ -38,6 +38,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // DBExecutor is the narrow interface over pgxpool.Pool / pgx.Conn that
@@ -80,6 +81,10 @@ var ErrResetForbidden = errors.New("platform: refusing to reset bootstrap marker
 // NewStatus constructs a Status. readPool is required; writePool may be
 // nil for read-only servers.
 func NewStatus(readPool DBExecutor, writePool DBExecutor) *Status {
+	// A nil *pgxpool.Pool in an interface is not a nil interface.
+	if p, ok := writePool.(*pgxpool.Pool); ok && p == nil {
+		writePool = nil
+	}
 	return &Status{readPool: readPool, writePool: writePool}
 }
 
@@ -179,6 +184,24 @@ func (s *Status) BootstrapTenantID(ctx context.Context) (uuid.UUID, error) {
 		return uuid.Nil, nil
 	}
 	return uuid.Nil, fmt.Errorf("platform: bootstrap tenant fallback lookup: %w", err)
+}
+
+// AnyoneSignedIn reports whether any person has signed in: the first-sign-in
+// marker is set, or a session exists. Only the pasted-token sign-in sets the
+// marker; password and SSO sign-ins leave a session. It reads across tenants,
+// so it needs the migrate pool and returns ErrWriteNotConfigured without it.
+func (s *Status) AnyoneSignedIn(ctx context.Context) (bool, error) {
+	if s.writePool == nil {
+		return false, ErrWriteNotConfigured
+	}
+	var signedIn bool
+	err := s.writePool.QueryRow(ctx,
+		`SELECT first_signin_at IS NOT NULL OR EXISTS (SELECT 1 FROM sessions)
+           FROM platform_status`).Scan(&signedIn)
+	if err != nil {
+		return false, fmt.Errorf("platform: read sign-in state: %w", err)
+	}
+	return signedIn, nil
 }
 
 // MarkFirstSignin flips first_signin_at to `at` if it is currently NULL.

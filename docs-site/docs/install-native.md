@@ -144,6 +144,7 @@ export TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128    # the web app's login calls; 
 export REPO_ROOT="$PWD"                            # the scripts default to /repo
 export ATLAS_HTTP_URL=http://localhost:8080        # also read by the web app
 export ATLAS_BOOTSTRAP_TENANT=00000000-0000-4000-8000-000000000001
+export ATLAS_BOOTSTRAP_TOKEN="$(openssl rand -hex 32)"   # admin token; keep it
 export ATLAS_DEFAULT_USER_EMAIL=you@example.com
 export ATLAS_DEFAULT_USER_PASSWORD="<the password you will sign in with>"
 export PATH="$PWD/bin:$PATH"                       # bootstrap.sh calls atlas-cli
@@ -277,6 +278,10 @@ nvm use && npm ci                          # at the repo root, as in Step 7
 Run `migrate.sh` before the new server starts. A newer binary against an
 older schema fails at runtime, not at boot. See the
 [upgrade guide](upgrade.md) for release notes and rollback.
+
+**Bootstrap credential:** the server no longer generates a credential and
+prints it. If you used the printed one, set `ATLAS_BOOTSTRAP_TOKEN` (with
+`ATLAS_BOOTSTRAP_TENANT`) in `atlas.env` before you restart.
 
 **Breaking change:** `DATABASE_URL_APP` is now required. With `DATABASE_URL`
 set and `DATABASE_URL_APP` missing or empty, the server refuses to start. Set

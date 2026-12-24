@@ -126,21 +126,21 @@ External Secrets Operator, Sealed Secrets, or SOPS.
 
 The Secret must carry these keys:
 
-| Key                                           | Used by          | Notes                                                                             |
-| --------------------------------------------- | ---------------- | --------------------------------------------------------------------------------- |
-| `DATABASE_URL_APP`                            | atlas            | RLS-enforced app-role DSN.                                                        |
-| `DATABASE_URL_MIGRATE`                        | atlas, both Jobs | BYPASSRLS atlas_migrate DSN. atlas gets it as `DATABASE_URL`.                     |
-| `ATLAS_APP_PASSWORD`                          | migrate Job      | Sets the atlas_app role password.                                                 |
-| `BEARER_HASH_KEY`                             | atlas            | HMAC key for `api_keys.token_hash`. `openssl rand -hex 32`.                       |
-| `ATLAS_BOOTSTRAP_TOKEN`                       | atlas            | Pre-shared admin token the server accepts at first boot. Rotate after first boot. |
-| `ATLAS_DEFAULT_USER_PASSWORD`                 | bootstrap Job    | Seeded local user password.                                                       |
-| `ATLAS_OIDC_CLIENT_SECRET`                    | atlas            | Only when `oidc.issuer` is set.                                                   |
-| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | atlas            | S3 credentials. Omit if using IRSA / workload identity.                           |
+| Key                                           | Used by          | Notes                                                                                |
+| --------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------ |
+| `DATABASE_URL_APP`                            | atlas            | RLS-enforced app-role DSN.                                                           |
+| `DATABASE_URL_MIGRATE`                        | atlas, both Jobs | BYPASSRLS atlas_migrate DSN. atlas gets it as `DATABASE_URL`.                        |
+| `ATLAS_APP_PASSWORD`                          | migrate Job      | Sets the atlas_app role password.                                                    |
+| `BEARER_HASH_KEY`                             | atlas            | HMAC key for `api_keys.token_hash`. `openssl rand -hex 32`.                          |
+| `ATLAS_BOOTSTRAP_TOKEN`                       | atlas            | Pre-shared admin API key, accepted until you change it. Replace it after first boot. |
+| `ATLAS_DEFAULT_USER_PASSWORD`                 | bootstrap Job    | Seeded local user password.                                                          |
+| `ATLAS_OIDC_CLIENT_SECRET`                    | atlas            | Only when `oidc.issuer` is set.                                                      |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | atlas            | S3 credentials. Omit if using IRSA / workload identity.                              |
 
 `BEARER_HASH_KEY` must be at least 32 bytes or the server does not start.
 
 In your own Secret (`secrets.existingSecret`), leave `ATLAS_BOOTSTRAP_TOKEN`
-empty to turn that token off; the word `none` there would be the token. The
+empty, or set it to `none`, to turn that token off. The
 pods read the Secret at boot, so after changing it run `kubectl rollout restart`
 on `deployment/security-atlas-atlas`, and on `deployment/security-atlas-minio`
 too if the MinIO credentials changed. With the inline Secret, changing a

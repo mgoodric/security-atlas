@@ -377,8 +377,7 @@ through issuing the key, the payload, and the common rejections.
 
 Issuing the key takes an admin bearer, which on a new install is the
 bootstrap token: `ATLAS_BOOTSTRAP_TOKEN` in your `.env`, or on a native
-install the `bootstrap credential issued` line in the server log. Paste
-it at the prompt; the CLI reads it from `SECURITY_ATLAS_TOKEN`, so it
+install the value you set for the server. Paste it at the prompt; the CLI reads it from `SECURITY_ATLAS_TOKEN`, so it
 never appears in the command's arguments. In short:
 
 ```sh

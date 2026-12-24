@@ -2,23 +2,23 @@
 
 A first-time user installing the docker-compose self-host bundle (slice 037) or the Helm chart (slice 038) lands on `/login`. On a single-tenant install (the default) the page asks only for an email and password: sign in with `ATLAS_DEFAULT_USER_EMAIL` / `ATLAS_DEFAULT_USER_PASSWORD`, with no tenant ID. The email/password form stays available after the first sign-in. If you are locked out of that account, [set its password on the server](../install.md#change-reset-or-recover-a-password) with `atlas-cli users reset-password` (from release 3.0.0). This page walks through every common failure mode.
 
-The bootstrap admin token is an API key generated at platform startup. It administers API keys and other gRPC and CLI calls. **It does not sign in to the web app**: the HTTP API accepts only JWTs and answers 401 to it. You can find it via three orthogonal paths:
+The bootstrap admin token is the `ATLAS_BOOTSTRAP_TOKEN` you configured, an API key that administers API keys and other gRPC and CLI calls. **It does not sign in to the web app**: the HTTP API accepts only JWTs and answers 401 to it. The server registers it at startup and never writes it to its log. An empty value, or a placeholder such as `changeme`, registers none.
 
-| Path                            | Command                                                             |
-| ------------------------------- | ------------------------------------------------------------------- |
-| Container logs (docker-compose) | `docker compose logs atlas 2>&1 \| grep BOOTSTRAP_TOKEN`            |
-| Container logs (Helm / kubectl) | `kubectl logs deploy/atlas --tail=200 2>&1 \| grep BOOTSTRAP_TOKEN` |
-| Filesystem                      | `cat ${ATLAS_DATA_DIR:-/var/lib/atlas}/bootstrap-token`             |
+| Path                  | Command                                                                                              |
+| --------------------- | ---------------------------------------------------------------------------------------------------- |
+| docker-compose `.env` | `grep ^ATLAS_BOOTSTRAP_TOKEN= deploy/docker/.env`                                                    |
+| Helm Secret           | `kubectl get secret <the release's Secret> -o jsonpath='{.data.ATLAS_BOOTSTRAP_TOKEN}' \| base64 -d` |
+| Filesystem            | `cat ${ATLAS_DATA_DIR:-/var/lib/atlas}/bootstrap-token`                                              |
 
-The token is **single-use**: on the first successful sign-in the platform atomically deletes the file AND marks `platform_status.first_signin_at` so the login page swaps back to the existing copy. Long-lived bootstrap tokens on disk are a credential leak shape this platform does not introduce.
+The token is **not single-use**: it is an admin API key that stays valid until you [change the configured value](https://github.com/mgoodric/security-atlas/blob/main/docs/SELF_HOSTING.md#bootstrap-credential--rotate-it). Only the file is temporary.
 
 The **Developer sign-in** card on `/login` takes an atlas JWT only. That card is offered only while the install is in first-install state, which means no one has signed in yet, or a `--reset-bootstrap` (below) has put the install back into it. Set `ATLAS_WEB_DEV_TOKEN_SIGNIN=true` on the `web` service to keep it available afterwards. See the [configuration reference](../configuration.md#web). If the web server cannot read the install state, it hides the card and refuses token sign-in.
 
 ---
 
-## Token has scrolled out of the log buffer
+## Reading the token file
 
-The container's stdout has rolled, but the token is still on disk if no one has yet signed in.
+The server writes the file at each start until someone has signed in, and removes it at the first start after that. If you change the token or turn it off, delete an existing file yourself.
 
 **Verified on docker-compose:**
 

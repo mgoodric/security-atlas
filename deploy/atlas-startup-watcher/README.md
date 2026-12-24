@@ -1,17 +1,15 @@
 # atlas-startup-watcher
 
-Tiny sidecar container that watches for `security-atlas-atlas` container start events and posts the current bearer tokens + sign-in credentials to a Discord channel. Saves you from SSH'ing to Unraid + grepping logs every time atlas restarts (which happens on every Watchtower pull).
+Tiny sidecar container that watches for `security-atlas-atlas` container start events and posts the configured bootstrap token + sign-in credentials to a Discord channel. Saves you from SSH'ing to Unraid every time atlas restarts (which happens on every Watchtower pull).
 
 ## What it does
 
 Subscribes to `docker events --filter container=<atlas> --filter event=start`. On each detected start (including the watcher's own startup, so creds land in Discord even when atlas was already running):
 
-1. Sleeps 15s (lets atlas write its startup logs)
-2. Extracts the rotating **bootstrap bearer** from atlas's stderr (`bootstrap credential issued ... bearer=<hex>`)
-3. Reads the stable **fixed-token bearer**, **default user email**, and **default user password** from atlas's mounted `.env`
-4. Formats a Markdown message and POSTs to the configured Discord channel via the bot's REST API
+1. Reads the stable **fixed-token bearer**, **default user email**, and **default user password** from atlas's mounted `.env`
+2. Formats a Markdown message and POSTs to the configured Discord channel via the bot's REST API
 
-Latency: ~15-20s from atlas-restart to Discord message.
+Latency: a few seconds from atlas-restart to Discord message.
 
 ## What gets posted
 
@@ -22,9 +20,6 @@ Web UI: http://<ATLAS_HOST>:<ATLAS_WEB_PORT>/login
 
 Fixed-token bearer (stable across restarts — recommended):
 ```<the stable token>```
-
-Bootstrap bearer (this startup only — rotates on next restart):
-```<fresh per-startup token>```
 
 Email/password sign-in (if that path is enabled):
 <email> / <password>
@@ -37,7 +32,7 @@ Email/password sign-in (if that path is enabled):
 
 ## ⚠️ Security trade-off
 
-Both bearer tokens and the user password land in the Discord channel **in plaintext** and persist in the channel scrollback indefinitely. **Anyone with read access to the channel gets atlas.**
+The bootstrap token and the user password land in the Discord channel **in plaintext** and persist in the channel scrollback indefinitely. **Anyone with read access to the channel gets atlas.**
 
 This is acceptable for a closed personal homelab channel — the convenience-vs-risk math is fine when only you can see the channel. It is **not acceptable** if you ever:
 
@@ -45,7 +40,7 @@ This is acceptable for a closed personal homelab channel — the convenience-vs-
 - Change the channel's permission model (it should be private / restricted to you)
 - Set up the server to share the channel with a bot or webhook that mirrors elsewhere
 
-If any of those happen, rotate the atlas tokens AND consider switching the watcher to post truncated hints (e.g. `Bearer: 8922206f…11d5 — full value in 1Password`) rather than full values.
+If any of those happen, [rotate the bootstrap token](../../docs/SELF_HOSTING.md#bootstrap-credential--rotate-it) (stop the watcher first, or it posts the new one) and change the password, AND consider switching the watcher to post truncated hints (e.g. `Bearer: 8922206f…11d5 — full value in 1Password`) rather than full values.
 
 ## Install
 
@@ -75,7 +70,7 @@ SSH_AUTH_SOCK="" ssh -i /tmp/unraid_key2 -o IdentitiesOnly=yes -o "IdentityAgent
     root@192.168.1.246 \
     "cd /mnt/user/appdata/atlas-startup-watcher && docker compose up -d"
 
-# 5. Verify (Discord should receive the initial-startup message within 15-20s)
+# 5. Verify (Discord should receive the initial-startup message)
 SSH_AUTH_SOCK="" ssh -i /tmp/unraid_key2 -o IdentitiesOnly=yes -o "IdentityAgent none" \
     root@192.168.1.246 "docker logs --tail 10 atlas-startup-watcher"
 ```
@@ -94,14 +89,13 @@ Expected log shape on a clean install:
 ```
 ┌─────────────────────────────┐         ┌──────────────────┐
 │ security-atlas-atlas        │         │ Discord channel  │
-│   stderr: bootstrap creds   │         │   (UC-16: infra) │
+│                             │         │   (UC-16: infra) │
 └─────┬───────────────────────┘         └──────────────────┘
-      │ docker logs                                  ▲
+      │ start events                                 ▲
       │                                              │
       │      ┌─────────────────────────────┐         │ REST API
       │      │ atlas-startup-watcher       │         │ (Bot auth)
       └─────►│   docker events --filter    │─────────┘
-             │   docker logs <container>   │
              │   curl Discord API          │
              └──────┬──────────────────────┘
                     │
@@ -137,14 +131,13 @@ The restart fires a fresh initial push, so you'll see the new format immediately
 
 ### Common failure modes
 
-| Symptom                                        | Cause                                                                       | Fix                                                                                                                                                                              |
-| ---------------------------------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
-| `post FAILED HTTP 401`                         | Bot token revoked or rotated                                                | Update `DISCORD_BOT_TOKEN` in `.env`; `docker compose restart`                                                                                                                   |
-| `post FAILED HTTP 403`                         | Bot not in channel, or channel ACL changed                                  | Add the bot to the channel; verify `DISCORD_INFRA_CHANNEL_ID` is correct                                                                                                         |
-| `post FAILED HTTP 404`                         | `DISCORD_INFRA_CHANNEL_ID` wrong (e.g. has inline `# comment` not stripped) | Re-extract the ID; verify it's exactly 18-19 digits                                                                                                                              |
-| `[watcher] event: ... start` never fires       | Watching the wrong container name                                           | Verify `ATLAS_CONTAINER` matches the actual atlas container name (`docker ps`)                                                                                                   |
-| Discord message shows empty `bootstrap bearer` | Atlas didn't log it within the 15s sleep window                             | Either atlas hasn't fully started (slow disk?) or the log-line regex broke. Check `docker logs security-atlas-atlas                                                              | grep bootstrap` directly. |
-| Watcher container restart-loops                | `set -eu` killed the script on an undefined variable expansion              | Check `docker logs atlas-startup-watcher`; usually a Markdown `_$var_` collision (single-char trailing/leading `_` is a valid identifier char). Use `*var*` or `${var}` instead. |
+| Symptom                                  | Cause                                                                       | Fix                                                                                                                                                                              |
+| ---------------------------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `post FAILED HTTP 401`                   | Bot token revoked or rotated                                                | Update `DISCORD_BOT_TOKEN` in `.env`; `docker compose restart`                                                                                                                   |
+| `post FAILED HTTP 403`                   | Bot not in channel, or channel ACL changed                                  | Add the bot to the channel; verify `DISCORD_INFRA_CHANNEL_ID` is correct                                                                                                         |
+| `post FAILED HTTP 404`                   | `DISCORD_INFRA_CHANNEL_ID` wrong (e.g. has inline `# comment` not stripped) | Re-extract the ID; verify it's exactly 18-19 digits                                                                                                                              |
+| `[watcher] event: ... start` never fires | Watching the wrong container name                                           | Verify `ATLAS_CONTAINER` matches the actual atlas container name (`docker ps`)                                                                                                   |
+| Watcher container restart-loops          | `set -eu` killed the script on an undefined variable expansion              | Check `docker logs atlas-startup-watcher`; usually a Markdown `_$var_` collision (single-char trailing/leading `_` is a valid identifier char). Use `*var*` or `${var}` instead. |
 
 ### Cost
 
@@ -165,4 +158,4 @@ The atlas-side `.env` (the source of the credentials) is untouched.
 
 ## Provenance
 
-Initial deploy + this PR generated 2026-05-18. The watcher idea came from the realization that the bootstrap bearer rotates on every atlas restart (every Watchtower pull), so manually re-fetching it via SSH every time was a high-friction loop. Posting to the existing personal-ai Discord channel (UC-16 infra alerts) reuses the bot the operator already has running.
+Initial deploy + this PR generated 2026-05-18. The watcher idea came from the realization that a bootstrap bearer then changed on every atlas restart (every Watchtower pull), so manually re-fetching it via SSH every time was a high-friction loop. Posting to the existing personal-ai Discord channel (UC-16 infra alerts) reuses the bot the operator already has running.
