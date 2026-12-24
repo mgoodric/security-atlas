@@ -287,21 +287,44 @@ describe("identity provider and group mapping rows (#3412)", () => {
     expect(new Set(Object.values(want)).size).toBe(7);
   });
 
-  it("names the group-mapped role only when the payload is sent", () => {
-    const grant = row("group_role", "grant", "user", user);
-    expect(describeEvent(grant)).toMatchObject({
-      phrase: "granted a role to",
+  const groupPhrase = (action: string, payload_json?: unknown) =>
+    describeEvent({
+      ...row("group_role", action, "user", user),
+      payload_json,
+    }).phrase;
+
+  it("says a mapping started granting, which holds if the role was held", () => {
+    expect(
+      describeEvent(row("group_role", "grant", "user", user)),
+    ).toMatchObject({
+      phrase: "started granting a role to",
       suffix: mapping,
       person: true,
     });
+    expect(groupPhrase("grant", { role: "grc_engineer" })).toBe(
+      "started granting the grc engineer role to",
+    );
+  });
+
+  it("says a mapping stopped granting when the role may be kept", () => {
+    expect(groupPhrase("revoke")).toBe("stopped granting a role to");
+    expect(groupPhrase("revoke", { role: "auditor", detail: {} })).toBe(
+      "stopped granting the auditor role to",
+    );
     expect(
-      describeEvent({ ...grant, payload_json: { role: "grc_engineer" } })
-        .phrase,
-    ).toBe("granted the grc engineer role to");
-    const revoke = row("group_role", "revoke", "user", user);
-    expect(describeEvent(revoke).phrase).toBe("removed a role from");
+      groupPhrase("revoke", {
+        role: "auditor",
+        detail: { role_removed: false },
+      }),
+    ).toBe("stopped granting the auditor role to");
+  });
+
+  it("says removed only when the row says the role was lost", () => {
     expect(
-      describeEvent({ ...revoke, payload_json: { role: "auditor" } }).phrase,
+      groupPhrase("revoke", {
+        role: "auditor",
+        detail: { role_removed: true },
+      }),
     ).toBe("removed the auditor role from");
   });
 

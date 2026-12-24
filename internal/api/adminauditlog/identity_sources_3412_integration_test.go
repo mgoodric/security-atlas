@@ -165,10 +165,18 @@ func TestUnified3412_RolesAndPayload(t *testing.T) {
 				}
 			}
 			// The actor picker follows the same visibility rule.
-			actors := queryActors(t, tenant, privileged, false)
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/activity/actors?"+window3412(), nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("actors: status = %d; body = %s", rec.Code, rec.Body.String())
+			}
+			var listed adminauditlog.ActivityActorsResponse
+			if err := json.NewDecoder(rec.Body).Decode(&listed); err != nil {
+				t.Fatalf("decode actors: %v", err)
+			}
 			for _, a := range []string{"system:scim", "system:group-mapping"} {
-				if slices.Contains(actors, a) != privileged {
-					t.Errorf("actors = %q; listed %s = %v, want %v", actors, a, !privileged, privileged)
+				if slices.Contains(listed.Actors, a) != privileged {
+					t.Errorf("actors = %q; listed %s = %v, want %v", listed.Actors, a, !privileged, privileged)
 				}
 			}
 			if privileged {

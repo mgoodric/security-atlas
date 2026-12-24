@@ -206,9 +206,12 @@ const SCIM_PHRASES: Record<string, string> = {
   tenant_last_admin_deprovisioned: "left no active admin by deactivating",
 };
 
+// A group_role row records one mapping source starting or stopping to
+// grant a role. The person may hold the role from another source either
+// way, so neither phrase claims they gained or lost it.
 const GROUP_ROLE_PHRASES: Record<string, string> = {
-  grant: "granted a role to",
-  revoke: "removed a role from",
+  grant: "started granting a role to",
+  revoke: "stopped granting a role to",
 };
 
 // A change to the user named by target_id, which a SCIM row may lack.
@@ -221,12 +224,20 @@ function userChange(
   return { ...sentence(row, phrase, "", suffix), person: true };
 }
 
-// The role is in the payload, which only a tenant admin receives.
+// The role and detail.role_removed are in the payload, which only a tenant
+// admin receives. A revoke row reads "removed" only when it says the person
+// lost the role.
 function groupRole(row: SentenceRow): Sentence {
   const via = "via a group mapping";
-  const phrase = GROUP_ROLE_PHRASES[row.action];
+  let phrase = GROUP_ROLE_PHRASES[row.action];
   if (!phrase) return userChange(row, "recorded a role change for", via);
-  const role = (row.payload_json as { role?: unknown } | null)?.role;
+  const payload = row.payload_json as {
+    role?: unknown;
+    detail?: { role_removed?: unknown } | null;
+  } | null;
+  if (row.action === "revoke" && payload?.detail?.role_removed === true)
+    phrase = "removed a role from";
+  const role = payload?.role;
   return userChange(
     row,
     typeof role === "string"

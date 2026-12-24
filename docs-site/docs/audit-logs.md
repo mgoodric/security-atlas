@@ -10,7 +10,7 @@
     - How to query them, export them, and route them to an external SIEM
 <!-- prettier-ignore-end -->
 
-security-atlas writes nine per-domain audit-log tables. Three of them
+security-atlas writes per-domain audit-log tables. Three of them
 are the **operator-facing trio** — the ones you query when you need to
 answer "who did what, when, with what authority, and what was the
 outcome?" The other six cover per-primitive lifecycle events
@@ -135,7 +135,7 @@ The `before` / `after` JSONB pair makes diff reconstruction trivial.
 | `feature_flag_audit_log`     | 059          | Feature flag flipped (per-tenant or global).         |
 | `walkthrough_audit_log`      | 027          | Walkthrough captured / amended / linked.             |
 
-All nine ride the same append-only RLS pattern and all are tenant-
+All of them ride the same append-only RLS pattern and all are tenant-
 isolated.
 
 ## Identity provider changes
@@ -148,6 +148,9 @@ export:
 | `scim_audit_log`       | `scim`       | A user added, changed or deactivated over SCIM.    |
 | `group_role_audit_log` | `group_role` | A role granted or revoked by an IdP group mapping. |
 
+A `group_role` row says that a mapping started or stopped granting the
+role. The person may still hold the role from another source.
+
 Neither row names a person as its actor. The actor is `system:scim` or
 `system:group-mapping`; the SCIM credential id, or the role and group,
 are in the payload. Admins, auditors and GRC engineers see these rows;
@@ -156,7 +159,7 @@ viewers and control owners do not. Only an admin sees their payload.
 ## Querying the unified API
 
 The aggregator (slice 124) provides a single endpoint that UNIONs across
-all nine tables, time-windowed, with cross-table filters:
+the audit-log tables, time-windowed, with cross-table filters:
 
 ```sh
 curl -fsS -X GET "http://localhost:8080/v1/admin/audit-log/unified?since=2026-04-01T00:00:00Z&until=2026-06-30T23:59:59Z&user=alice%40example.com" \
