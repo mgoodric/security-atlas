@@ -659,7 +659,9 @@ sha256sum --ignore-missing -c "security-atlas_${VERSION}_checksums.txt"
 ```
 
 3. SLSA provenance binds this archive's digest to the release workflow, per
-   artifact and not only through the checksums file.
+   artifact and not only through the checksums file. File provenance can only be
+   checked from the first release whose `Release` run is green: up to v2.1.0 the
+   files have none.
 
 ```sh
 gh attestation verify "${ASSET}" \

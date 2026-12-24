@@ -121,7 +121,7 @@ gh run cancel <that id>
 ```
 
 Wait until every run you cancelled, the release run included, shows
-`"conclusion": "cancelled"` before you go on. A run cannot be re-run until it has
+`"status": "completed"` before you go on. A run cannot be re-run until it has
 stopped, and the release run reuses an image run that is still cancelling, then
 fails on it.
 
@@ -129,9 +129,10 @@ fails on it.
 gh run view <cancelled run id> --json status,conclusion
 ```
 
-If you cancelled the full run, re-run it. A release run refuses a tagged commit
-whose newest full run is cancelled, and does not start another. A cancelled
-image run needs no re-run: the release run starts a new one.
+If you cancelled the full run, re-run it, unless its `conclusion` is `success`:
+a full run that finished green needs no re-run. A release run refuses a tagged
+commit whose newest full run is cancelled, and does not start another. A
+cancelled image run needs no re-run: the release run starts a new one.
 
 ```bash
 gh run rerun <full run id> --failed
