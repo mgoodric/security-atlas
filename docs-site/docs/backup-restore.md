@@ -387,9 +387,13 @@ $COMPOSE exec -T postgres psql -U postgres -d postgres -c 'DROP DATABASE atlas_d
 #     OSCAL export still verifies.
 #     In the web app, click "Export OSCAL bundle" on a frozen period, then,
 #     from the repo root with the saved file in it (chmod 644):
+#     A cosign-kms bundle also needs --key, exactly the key reference recorded
+#     in the bundle; the output is then "OK: ... verifies", not "SIGNER NOT
+#     CHECKED". A cosign-keyless bundle that records a Rekor address also needs
+#     --rekor-url with your Rekor address.
 # docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
 #   run --rm --no-deps -T -v "$PWD:/bundle:ro" \
-#   --entrypoint atlas-cli atlas-bootstrap oscal verify /bundle/<file>.json </dev/null   # expect: OK
+#   --entrypoint atlas-cli atlas-bootstrap oscal verify --skip-signer-check /bundle/<file>.json </dev/null   # expect: OK, SIGNER NOT CHECKED
 ```
 
 Step (4) runs in every drill. Step (5) needs a real restore, because the web app
