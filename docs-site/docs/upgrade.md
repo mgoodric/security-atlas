@@ -307,9 +307,22 @@ SQL
 
 For the Default Administrator, set the chart value `bootstrap.defaultUserEmail`
 to its new address, on this `helm upgrade` and every later one. The warning in
-step 2 applies: never the other account's address. Then delete the pod
-(`kubectl -n security-atlas delete pod atlas-dbtool`), run `helm upgrade`, and
-follow steps 4 and 5.
+step 2 applies: never the other account's address.
+
+The old pods keep serving until the upgrade replaces them, so a sign-in or SCIM
+update can put an old address back. Right before you delete the pod, run the
+list again:
+
+```sh
+kubectl -n security-atlas exec atlas-dbtool -- atlas-cli users duplicate-emails
+```
+
+Continue when it prints `no duplicate email addresses`. If a duplicate slips
+through, migration `20261357000000` stops and changes no account,
+`helm upgrade` fails, and the old pods keep serving.
+
+Then delete the pod (`kubectl -n security-atlas delete pod atlas-dbtool`), run
+`helm upgrade`, and follow steps 4 and 5.
 
 ---
 
