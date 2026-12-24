@@ -200,7 +200,7 @@ func printResetBootstrapGuidance() {
 	_, _ = fmt.Fprintln(cmdCredentialsStdout(), "reset-bootstrap: platform_status cleared and bootstrap-token file rewritten with a new admin credential")
 	_, _ = fmt.Fprintln(cmdCredentialsStdout(), "reset-bootstrap: the key is for API key administration over gRPC (`atlas-cli credentials`); it does not sign in to the web app, and the HTTP API refuses it")
 	_, _ = fmt.Fprintln(cmdCredentialsStdout(), "reset-bootstrap: locked out of the web app? Run `atlas-cli users reset-password --email <address>` on the server (from release 3.0.0)")
-	_, _ = fmt.Fprintln(cmdCredentialsStdout(), "reset-bootstrap: the key expires at expires_at; when you no longer need it, revoke it with `atlas-cli credentials revoke --id <credential_id>`")
+	_, _ = fmt.Fprintln(cmdCredentialsStdout(), "reset-bootstrap: the key expires at expires_at; an admin's password or SSO sign-in revokes it, or run `atlas-cli credentials revoke --id <credential_id>`")
 }
 
 // runResetBootstrapHTTP implements the slice-073 --reset-bootstrap flow: one

@@ -14,7 +14,7 @@
 //
 // #1892 bounds that credential. It expires (default 24h, at most 7d), it
 // is marked bootstrap-recovery in api_keys.purpose, each new reset revokes
-// the recovery keys earlier resets minted, and the first sign-in by a
+// the recovery keys earlier resets minted, and an admin's sign-in with a
 // different credential revokes it (install_state.go). Every mint is logged
 // with the caller's identity, never the bearer, and a user caller is
 // recorded in api_keys.minted_by. The key's own identity (UserID) stays
@@ -230,7 +230,8 @@ func (s *Server) resetBootstrap(ctx context.Context, cred credstore.Credential, 
 	}
 
 	// Minted after the status reset, so a refused reset (409) leaves no
-	// live admin credential behind.
+	// live admin credential behind. An admin sign-in between the two sets the
+	// marker again and misses this key and file; the next one clears both.
 	issued, bearer, err := s.credStore.IssueRecoveryAdmin(cred.TenantID, ttl, credstore.MinterUserID(cred))
 	if err != nil {
 		s.installLogger().Warn("reset-bootstrap credential issue failed",

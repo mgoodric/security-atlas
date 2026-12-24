@@ -84,6 +84,9 @@ type Handler struct {
 	// omits tenant_id (#1727). nil keeps tenant_id required.
 	implicitTenant ImplicitTenantResolver
 
+	// onSignIn, when set, runs after a web sign-in has its session.
+	onSignIn SignInHook
+
 	// loginThrottle rate-limits /auth/local/login per IP and per account
 	// before the argon2id work (#1913).
 	loginThrottle *loginThrottle
@@ -126,6 +129,19 @@ func New(
 // claim (slice 733 AC-1). Optional: when nil (never attached), OIDC login keeps
 // its pre-733 behavior. Set once at startup from cmd/atlas.
 func (h *Handler) AttachGroupDeriver(d OIDCGroupDeriver) { h.groupDeriver = d }
+
+// SignInHook is told of each successful web sign-in: password, invite or
+// OIDC. It cannot fail the sign-in.
+type SignInHook func(ctx context.Context, userID, tenantID uuid.UUID)
+
+// AttachSignInHook wires f. api.Server.AttachAuthHandler calls it.
+func (h *Handler) AttachSignInHook(f SignInHook) { h.onSignIn = f }
+
+func (h *Handler) signedIn(ctx context.Context, usr users.User) {
+	if h.onSignIn != nil {
+		h.onSignIn(ctx, usr.ID, usr.TenantID)
+	}
+}
 
 // LocalLoginRequest is the JSON body for POST /auth/local/login. TenantID
 // may be empty on a single-tenant install; see LocalLogin.
@@ -297,6 +313,7 @@ func (h *Handler) startLocalSession(ctx context.Context, w http.ResponseWriter, 
 		resp["token"] = token
 	}
 
+	h.signedIn(ctx, usr)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
 }
@@ -543,6 +560,7 @@ func (h *Handler) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	sessions.SetCookie(w, sess.ID, sess.ExpiresAt, h.secureCookies)
 	oidc.ClearFlowCookies(w, h.secureCookies)
+	h.signedIn(ctx, usr)
 	// Redirect to platform root after successful sign-in.
 	http.Redirect(w, r, "/", http.StatusFound)
 }

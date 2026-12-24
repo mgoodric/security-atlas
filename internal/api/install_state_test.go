@@ -37,6 +37,14 @@ type fakePlatformStatus struct {
 	// #1756 — tenant count behind single_tenant.
 	tenantCount    int
 	tenantCountErr error
+
+	// Which sign-ins end the first-install state.
+	signInEnds    bool
+	signInEndsErr error
+}
+
+func (f *fakePlatformStatus) SignInEndsFirstInstall(context.Context, uuid.UUID, uuid.UUID) (bool, error) {
+	return f.signInEnds, f.signInEndsErr
 }
 
 func (f *fakePlatformStatus) IsFirstInstall(_ context.Context) (bool, error) {

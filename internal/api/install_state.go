@@ -32,6 +32,9 @@ type PlatformStatus interface {
 	// TenantCount returns how many real tenants exist (the all-zeros row
 	// excluded). install-state reports single_tenant from it (#1756).
 	TenantCount(ctx context.Context) (int, error)
+	// SignInEndsFirstInstall reports whether this user's sign-in to this
+	// tenant ends the first-install state.
+	SignInEndsFirstInstall(ctx context.Context, userID, tenantID uuid.UUID) (bool, error)
 }
 
 // AttachPlatformStatus wires the slice-073 Status reader/writer onto the
@@ -203,35 +206,86 @@ func (s *Server) handleMarkFirstSignin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := markFirstSigninResponse{Marked: marked, FileDelete: false, RevokedCredentialIDs: []string{}}
-	if marked && s.bootstrapTokenPath != "" {
-		// Only the FIRST flip should attempt file deletion; idempotent
-		// re-calls (marked=false) leave the (already-absent) file alone.
-		// Errors here are best-effort — the marker is already flipped
-		// in the DB, so the platform is no longer in fresh-install mode
-		// regardless of whether the file unlink succeeded.
+	// Only the first flip cleans up here; the DB filter `WHERE
+	// first_signin_at IS NULL` lets exactly one caller observe it.
+	if marked {
+		s.removeFirstInstallSecrets(r.Context(), &resp)
+	}
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// signInCleanupTimeout bounds the role check and marker write a sign-in waits
+// for, and separately the recovery-key scan it leaves running. Each revoke the
+// scan leads to is bounded by the credential persister.
+const signInCleanupTimeout = 5 * time.Second
+
+// endFirstInstallOnSignIn runs after a web sign-in (password, invite or
+// OIDC). Only an admin of the bootstrap tenant or a super admin ends the
+// first-install state. It is best-effort: a failure is logged and never
+// stops the sign-in. Every such sign-in repeats the whole sequence, so a
+// part that failed, the marker already set or not, is done by the next one.
+func (s *Server) endFirstInstallOnSignIn(ctx context.Context, userID, tenantID uuid.UUID) {
+	if s.platformStatus == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), signInCleanupTimeout)
+	defer cancel()
+	ends, err := s.platformStatus.SignInEndsFirstInstall(ctx, userID, tenantID)
+	if err != nil {
+		s.installLogger().Warn("sign-in: first-install check failed", slog.String("error", err.Error()))
+		return
+	}
+	if !ends {
+		return
+	}
+	// The secrets stay while the marker is unset: they are still the way in.
+	if _, err := s.platformStatus.MarkFirstSignin(ctx, time.Now().UTC()); err != nil {
+		s.installLogger().Warn("sign-in: mark-first-signin write failed", slog.String("error", err.Error()))
+		return
+	}
+	s.removeBootstrapTokenFile(&markFirstSigninResponse{})
+	// The key scan reads every active key, so the sign-in does not wait for it.
+	s.signInCleanup.Add(1)
+	go func(ctx context.Context) {
+		defer s.signInCleanup.Done()
+		// Nothing above this goroutine recovers, unlike a request.
+		defer func() {
+			if p := recover(); p != nil {
+				s.installLogger().Error("revoke of recovery keys on sign-in panicked",
+					slog.Any("panic", p))
+			}
+		}()
+		ctx, cancel := context.WithTimeout(ctx, signInCleanupTimeout)
+		defer cancel()
+		s.revokeRecoveryKeysOnSignin(ctx, &markFirstSigninResponse{})
+	}(context.WithoutCancel(ctx))
+}
+
+// removeFirstInstallSecrets deletes the bootstrap-token file and revokes the
+// recovery keys. Both are no-ops once done. Errors are logged, not returned:
+// the marker is already set.
+func (s *Server) removeFirstInstallSecrets(ctx context.Context, resp *markFirstSigninResponse) {
+	s.removeBootstrapTokenFile(resp)
+	s.revokeRecoveryKeysOnSignin(ctx, resp)
+}
+
+func (s *Server) removeBootstrapTokenFile(resp *markFirstSigninResponse) {
+	if s.bootstrapTokenPath != "" {
 		if err := platform.DeleteBootstrapToken(s.bootstrapTokenPath, s.installLogger()); err != nil {
-			s.installLogger().Warn("bootstrap-token delete failed",
-				slog.String("error", err.Error()))
+			s.installLogger().Warn("bootstrap-token delete failed", slog.String("error", err.Error()))
 		} else {
 			resp.FileDelete = true
 		}
-		// The DB filter `WHERE first_signin_at IS NULL` guarantees
-		// exactly one handler observes marked=true across all concurrent
-		// callers; no in-process dedup is needed.
 	}
-	if marked {
-		s.revokeRecoveryKeysOnSignin(r.Context(), &resp)
-	}
-	_ = json.NewEncoder(w).Encode(resp)
 }
 
 // revokeRecoveryKeysOnSignin revokes the bootstrap-recovery keys
 // reset-bootstrap minted, now that someone has signed in (#1892). It
 // matches on the api_keys.purpose marker and the credential id, never on
 // the bearer, so the env ATLAS_BOOTSTRAP_TOKEN key and every ordinary key
-// are out of reach. The caller's own key is spared and expires on its TTL
-// instead. The HTTP API refuses API keys, so it opens no web session
-// (#3375).
+// are out of reach. The caller's own key is spared: it stays live until the
+// next admin web sign-in (endFirstInstallOnSignIn) or until its TTL runs out.
+// The HTTP API refuses API keys, so it opens no web session (#3375).
 func (s *Server) revokeRecoveryKeysOnSignin(ctx context.Context, resp *markFirstSigninResponse) {
 	if s.credStore == nil {
 		return
@@ -243,7 +297,7 @@ func (s *Server) revokeRecoveryKeysOnSignin(ctx context.Context, resp *markFirst
 			slog.String("credential_id", cred.ID),
 			slog.String("expires_at", cred.ExpiresAt().Format(time.RFC3339)))
 	}
-	revoked, err := s.credStore.RevokePurpose(credstore.PurposeBootstrapRecovery, cred.ID)
+	revoked, err := s.credStore.RevokePurposeContext(ctx, credstore.PurposeBootstrapRecovery, cred.ID)
 	if err != nil {
 		s.installLogger().Warn("revoke of recovery keys on first sign-in failed",
 			slog.String("error", err.Error()))

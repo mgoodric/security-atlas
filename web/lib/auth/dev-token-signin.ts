@@ -5,14 +5,14 @@
 //   (a) the web server runs with ATLAS_WEB_DEV_TOKEN_SIGNIN=true, or
 //   (b) the platform reports first_install=true (first_signin_at IS NULL).
 //
-// (b) covers an install with no recorded first sign-in, including one that
-// `atlas-cli credentials issue --reset-bootstrap` put back there. Neither
-// the bootstrap token nor a recovery key signs in: the API accepts only
-// JWTs (#3375).
+// (b) covers an install where no admin sign-in is recorded, including one that
+// `atlas-cli credentials issue --reset-bootstrap` put back there. An admin's
+// password, invite or SSO sign-in ends (b). Neither the bootstrap token nor a
+// recovery key signs in: the API accepts only JWTs (#3375).
 //
 // The same decision gates the signIn server action on every call, not only
-// the page render, so a stale /login tab cannot post a token after the
-// first sign-in. An unreadable install-state counts as "not first install"
+// the page render, so a stale /login tab cannot post a token after
+// first install has ended. An unreadable install-state counts as "not first install"
 // (fail closed): the card is hidden and the action refused unless the flag
 // is on.
 

@@ -740,10 +740,12 @@ func main() {
 		srv.AttachBootstrapTokenPath(platform.BootstrapTokenPath(os.Getenv("ATLAS_DATA_DIR")))
 		srv.AttachLogger(logger)
 		fmt.Fprintf(os.Stderr, "atlas: platform_status wired (install-state endpoint ready)\n")
+		fileToken := ""
 		if bootstrapRegistered {
-			syncBootstrapTokenFile(ctx, platformStatus.AnyoneSignedIn,
-				bootstrapToken, os.Getenv("ATLAS_DATA_DIR"), os.Stderr)
+			fileToken = bootstrapToken
 		}
+		syncBootstrapTokenFile(ctx, platformStatus.IsFirstInstall, platformStatus.AnyoneSignedIn,
+			fileToken, os.Getenv("ATLAS_DATA_DIR"), os.Stderr)
 
 		// Slice 037: wire the user-facing auth routes so /auth/local/login
 		// mounts. The docker-compose self-host bundle is a local-mode

@@ -161,9 +161,9 @@ Detailed local dev setup, prerequisites, and the full `just` recipe surface live
 
 ### Your first sign-in (self-host)
 
-Sign in at `/login` with `ATLAS_DEFAULT_USER_EMAIL` and `ATLAS_DEFAULT_USER_PASSWORD` (docker-compose: your `.env`; Helm: the password is in the chart's Secret, the email is `bootstrap.defaultUserEmail`), then change the password. If you are locked out, run `atlas-cli users reset-password` on the server (from release 3.0.0); see the [first-time login troubleshooting page](./docs-site/docs/troubleshooting/first-login.md).
+Open the web app and sign in with `ATLAS_DEFAULT_USER_EMAIL` and `ATLAS_DEFAULT_USER_PASSWORD`, then change the password. If you are locked out, run `atlas-cli users reset-password` on the server (from release 3.0.0); see [Change, reset or recover a password](./docs-site/docs/install.md#change-reset-or-recover-a-password).
 
-`ATLAS_BOOTSTRAP_TOKEN` is separate: an admin API key for the CLI and SDKs on the gRPC port. It does not sign in to the web app, and the server never logs it. Until someone has signed in, it also writes it to `${ATLAS_DATA_DIR:-/var/lib/atlas}/bootstrap-token` (mode 0600). [Replace or turn it off](./docs/SELF_HOSTING.md#bootstrap-credential--rotate-it) once you have your own keys.
+`ATLAS_BOOTSTRAP_TOKEN` is separate: an admin API key for the CLI and SDKs on the gRPC port. It does not sign in to the web app. The server never logs it. Until someone has signed in, it also writes it to `${ATLAS_DATA_DIR:-/var/lib/atlas}/bootstrap-token` (mode 0600). [Replace or turn it off](./docs/SELF_HOSTING.md#bootstrap-credential--rotate-it) once you have your own keys.
 
 ---
 
