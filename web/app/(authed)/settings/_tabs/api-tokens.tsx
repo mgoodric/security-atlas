@@ -41,6 +41,7 @@ import {
 
 import {
   calendarRotateReason,
+  hasExpired,
   isAnyKind,
   kindsLabel,
   rotatedKeyStop,
@@ -424,7 +425,8 @@ export function ApiTokensSection({ isAdmin }: { isAdmin: boolean }) {
 
 // Slice 103 / Slice 163 -- one-shot plaintext callout used by both the
 // ISSUED and ROTATED reducer paths. The variant prop selects the copy
-// (title, "issued at" vs "rotated -- predecessor retires at") without
+// (title, "issued at" vs "predecessor works until" or "stopped working
+// at") without
 // duplicating the surrounding callout chrome. The bearer flows in as a
 // string and is rendered into a <code> element inside the callout's
 // JSX -- the moment the parent component dispatches DISMISS, the
@@ -633,10 +635,12 @@ function RotateConfirmModal({
         <CardContent className="space-y-3 text-sm">
           <p>
             Rotation mints a successor with the same scope and allowed kinds,
-            and returns a fresh bearer plaintext. The predecessor keeps working
-            for a short grace window so clients can switch over -- it stays
-            visible in this list with a muted &ldquo;rotated&rdquo; badge until
-            you revoke it.
+            and returns a fresh bearer plaintext.{" "}
+            {hasExpired(cred.expires_at)
+              ? "The predecessor has already expired, so switch your clients to the new token."
+              : "The predecessor keeps working for a short grace window so clients can switch over."}{" "}
+            It stays visible in this list with a muted &ldquo;rotated&rdquo;
+            badge until you revoke it.
           </p>
           <p>
             You&apos;ll see the new bearer EXACTLY ONCE. Have a place to paste

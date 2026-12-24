@@ -299,10 +299,13 @@ test.describe("rotation message (#3410)", () => {
         .getByTestId("settings-token-actions")
         .click();
       await page.getByTestId("settings-token-rotate-button").click();
-      await page
-        .getByTestId("settings-token-rotate-modal")
-        .getByRole("button", { name: "Rotate now" })
-        .click();
+      const modal = page.getByTestId("settings-token-rotate-modal");
+      await expect(modal).toContainText(
+        name === "expired"
+          ? "The predecessor has already expired"
+          : "The predecessor keeps working",
+      );
+      await modal.getByRole("button", { name: "Rotate now" }).click();
       await expect(
         page.getByTestId("settings-fresh-token-rotated-meta"),
       ).toContainText(`Predecessor ${text} UTC`);

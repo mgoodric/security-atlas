@@ -19,9 +19,11 @@ import {
   ALLOWED_KINDS_ANY,
   CALENDAR_ROTATE_REASON,
   calendarRotateReason,
+  hasExpired,
   isAnyKind,
   kindsLabel,
   rotatedKeyStop,
+  UNKNOWN_STOP_TIME,
   rotatedRotateReason,
 } from "./allowed-kinds-display";
 
@@ -185,5 +187,32 @@ describe("rotatedKeyStop (#3410)", () => {
       when: "2026-12-22 09:30 UTC",
       stopped: true,
     });
+  });
+
+  test("a date that cannot be read gives the fallback, not a throw", () => {
+    const fallback = { when: UNKNOWN_STOP_TIME, stopped: false };
+    for (const retiresAt of ["", "not a date", undefined, null]) {
+      expect(rotatedKeyStop(retiresAt as unknown as string, null, now)).toEqual(
+        fallback,
+      );
+    }
+    expect(rotatedKeyStop(grace, "not a date", now)).toEqual(fallback);
+  });
+});
+
+describe("hasExpired (#3410)", () => {
+  const now = new Date("2026-12-23T12:00:00Z");
+
+  test("only a readable expiry in the past has passed", () => {
+    expect(hasExpired("2026-12-22T00:00:00Z", now)).toBe(true);
+    for (const expiresAt of [
+      "2026-12-24T00:00:00Z",
+      "not a date",
+      "",
+      null,
+      undefined,
+    ]) {
+      expect(hasExpired(expiresAt, now)).toBe(false);
+    }
   });
 });

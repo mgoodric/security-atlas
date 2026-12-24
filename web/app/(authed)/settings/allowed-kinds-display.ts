@@ -59,18 +59,40 @@ export function calendarRotateReason(
     : undefined;
 }
 
+export const UNKNOWN_STOP_TIME = "an unknown time";
+
+/** Whether a key's own expiry has passed. No expiry, or one that cannot be
+ *  read, counts as not passed.
+ */
+export function hasExpired(
+  expiresAt: string | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  return Boolean(expiresAt) && new Date(expiresAt as string) <= now;
+}
+
 /** When a rotated-out key stops working: at the end of its grace period
  *  (`retiresAt`) or at its own expiry, whichever comes first. `stopped` says
  *  whether that time has passed. The list row and the message after a rotation
- *  both use it (#3391, #3410).
+ *  both use it (#3391, #3410). A date that cannot be read gives
+ *  `UNKNOWN_STOP_TIME`, never a throw: the message after a rotation holds
+ *  the only copy of the new key.
  */
 export function rotatedKeyStop(
   retiresAt: string,
   expiresAt: string | null | undefined,
   now: Date = new Date(),
 ): { when: string; stopped: boolean } {
-  let at = new Date(retiresAt);
-  if (expiresAt && new Date(expiresAt) < at) at = new Date(expiresAt);
+  // `|| ""`: new Date(null) is 1970, not an unreadable date.
+  let at = new Date(retiresAt || "");
+  if (expiresAt) {
+    const expiry = new Date(expiresAt);
+    // An unreadable expiry counts too: the key may stop before `retiresAt`.
+    if (Number.isNaN(expiry.getTime()) || expiry < at) at = expiry;
+  }
+  if (Number.isNaN(at.getTime())) {
+    return { when: UNKNOWN_STOP_TIME, stopped: false };
+  }
   return {
     when: `${at.toISOString().slice(0, 16).replace("T", " ")} UTC`,
     stopped: at <= now,
