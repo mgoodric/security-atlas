@@ -587,7 +587,8 @@ releases only. A new minor or major version is a deliberate step:
 
    If it lists accounts, resolve them as the guide says, typing
    `docker compose` where it has `$COMPOSE`. This example has no bootstrap
-   step, so skip the `ATLAS_DEFAULT_USER_EMAIL` paragraph.
+   step, so skip the `ATLAS_DEFAULT_USER_EMAIL` paragraph. To run the list
+   again, use the command above, not the guide's.
 
 3. Set `ATLAS_VERSION` in `.env` to the new version, then run step 5 of the
    quick start.
@@ -610,12 +611,13 @@ no role creation, no migrate step). If you made yours run:
   install 3.0.0 by itself, without its migrations. If you run 2.x, do this
   before 3.0.0 is published: set `ATLAS_VERSION=2.1` in `.env`. The new file
   requires it; if you keep your own file, change its `security-atlas` image tag
-  to `2.1`.
+  to `2.1`. Watchtower follows the tag of the running container, so the pin
+  takes effect only after `docker compose up -d`.
 - Take the new file, and put your existing `POSTGRES_PASSWORD` and
   `BEARER_HASH_KEY` in `.env`. A new `BEARER_HASH_KEY` invalidates every API
   key.
 - Run `docker compose up -d`. Watchtower does not re-read the file, so the
-  rename takes effect only when you do this.
+  rename and the pin take effect only when you do this.
 
 ---
 
