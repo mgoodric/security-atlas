@@ -258,8 +258,7 @@ Each reference connector ships:
 
 ```sh
 just test-go                       # unit
-go test -tags=integration ./connectors/<vendor>/...  # integration (stub platform)
-go test ./connectors/<vendor>/...  # connector-only subset
+go test -count=1 ./connectors/<vendor>/...  # connector only, integration_test.go included
 ```
 
 ## Step 9 — publish
