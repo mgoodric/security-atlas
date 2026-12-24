@@ -298,8 +298,9 @@ func renderMarkdown(generationID string, sections []checklist.Section) (string, 
 				marker = " _(no evidence yet)_"
 			}
 			task := it.Task
-			if it.OrgControlID != "" {
-				task = it.OrgControlID + " — " + task
+			// Collapsed so an own ID with a line break cannot split the item.
+			if own := strings.Join(strings.Fields(it.OrgControlID), " "); own != "" {
+				task = own + " — " + task
 			}
 			b.WriteString("- [ ] " + task + marker + "\n")
 		}
