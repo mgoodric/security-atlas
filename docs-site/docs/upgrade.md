@@ -65,6 +65,23 @@ path.
     (up to an hour). People who changed or reset a password before the upgrade
     sign in once more.
 
+!!! warning "Catalog reads need a role"
+
+    After the upgrade, `GET` under `/v1/anchors`, `/v1/frameworks`,
+    `/v1/requirements`, `/v1/schemas`, `/v1/scopes` and `/v1/themes` answers
+    403 to a signed-in user with no role in the tenant. Super admins and
+    `client_credentials` clients are unaffected. To count such users before
+    upgrading, run `scripts/dry-run-2401-roleless-users.sql` (read-only), and
+    give a role to those who should keep access.
+
+    A token exchanged from a personal API key holds its owner's roles, limited
+    to the key's roles if it has any. If the owner has no role, give them one.
+    If the owner's roles and the key's share none, create a new key with a role
+    the owner holds.
+
+    The 403 body says only `forbidden`; the reason is recorded in the
+    `decision_audit_log` table.
+
 ---
 
 ## 1. Pin a version

@@ -45,12 +45,58 @@ that are most likely to surface a real role-boundary mistake.
 6. **ABAC: auditor × audit_period** — auditor with assigned periods
    `{A}` denied access to a sample with `audit_period_id=B`. The
    matrix test exercises this; reviewer confirms canvas §9.5 intent.
-7. **Catalog public reads** — `defaults.rego` allows read for
+7. **Catalog reads** — `defaults.rego` allows read for
    `anchors / frameworks / schemas / scf / themes / requirements /
-ucf / scopes`. Confirm this list is correct for catalog surfaces.
+ucf / scopes` to a caller with a role in the current tenant. Confirm this
+   list, and the routes under it (see "Routes under the catalog rule").
 8. **No emergency-bypass role** — the CHECK constraint enumerates
    exactly 5 roles. No `bypass`, no `superadmin`, no `system`.
    Verified by `migrations/sql/20260511000018_rbac_authz.sql`.
+
+## Routes under the catalog rule
+
+This section and the wording of priority item 7 were added after the
+2026-05-13 sign-off below and are not covered by it.
+
+Every `GET` route the `catalog_resources` rule covers. The rule required no
+role until it was changed to require one; several routes return tenant data.
+`internal/api/roleless_routes_test.go` walks the router and pins what the
+policy allows a user with no role: `GET /v1/me` (own profile) and
+`GET /v1/me/tenants` (the tenants in the caller's own token), nothing else.
+
+Paths under the authz-exempt prefixes never reach the policy, so the walk skips
+them: `/auth/`, `/health`, `/ready`, `/metrics`, `/v1/version`,
+`/v1/install-state`, `/v1/calendar.ics`, `/.well-known/`, `/oauth/`,
+`/v1/test/issue-jwt` (test mode only) and `/scim/`. Two of them serve tenant
+records without a role check. `/scim/v2` takes the tenant's own SCIM token, not
+a user's credential. The calendar feed, `/v1/calendar.ics`, takes a feed token,
+and a user who has lost every role can still read it: while still active, their
+token works until it expires and the feed still carries the ungated event types
+of the core modules. ADR 0027 (decision 4) accepts this.
+
+| Route                                       | Returns                                            | Tenant data                                                        |
+| ------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------ |
+| `/v1/anchors`                               | SCF anchors and release label                      | No                                                                 |
+| `/v1/anchors?include=state`                 | anchors with control id and state, control totals  | Yes                                                                |
+| `/v1/anchors/export`                        | anchors and catalog requirement edges              | No                                                                 |
+| `/v1/anchors/{id}`                          | one anchor                                         | No                                                                 |
+| `/v1/anchors/{id}/requirements`             | requirements mapped to the anchor                  | Yes: own requirements and mappings                                 |
+| `/v1/frameworks`                            | catalog frameworks                                 | No                                                                 |
+| `/v1/frameworks?include=versions`           | catalog and own frameworks with versions           | Yes                                                                |
+| `/v1/frameworks/posture`                    | coverage per framework; handler also needs a role  | Yes                                                                |
+| `/v1/frameworks/scf/versions`               | SCF releases                                       | No                                                                 |
+| `/v1/frameworks/versions/{id}/requirements` | requirements, each with `mapped` and `needs_remap` | Yes: own frameworks; the flags reflect own mappings on any version |
+| `/v1/requirements/{id}/anchors`             | a requirement and its anchors                      | Yes: own requirements                                              |
+| `/v1/requirements/{id}/coverage`            | requirement, anchors, controls, exclusion          | Yes                                                                |
+| `/v1/schemas`                               | global and private evidence kinds                  | Yes                                                                |
+| `/v1/schemas/{kind}/{semver}`               | one schema                                         | Yes: private kinds                                                 |
+| `/v1/scopes/cells`                          | scope cells                                        | Yes                                                                |
+| `/v1/scopes/dimensions`                     | scope dimensions and allowed values                | Yes                                                                |
+| `/v1/themes`                                | themes with risk and rule counts                   | Yes                                                                |
+
+No route is mounted under `scf` or `ucf`. Two other rules admit a caller with
+no role, both for machine credentials only: `POST /v1/controls:upload-bundle`
+(`system.rego`, machine actor) and `POST /v1/policies:sync` (policy-sync key).
 
 ## Per-role review log
 

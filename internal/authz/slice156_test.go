@@ -55,11 +55,8 @@ import (
 // baseline) = 18 cases. The per-endpoint wantAllow vector encodes the
 // design: "activity" and "upcoming" are tenant-scoped reads enumerated
 // per-role (slice-148 pattern), so the no-roles case correctly denies.
-// "frameworks" is enumerated in defaults.rego.catalog_resources as a
-// tenant-agnostic catalog read (slice 035), so it admits for every
-// authenticated request, including the no-roles baseline — that match
-// is the existing contract slice 066 inherited and slice 156 does NOT
-// narrow it.
+// "frameworks" is enumerated in defaults.rego.catalog_resources, which
+// admits every role and, like the rest, denies the no-roles case.
 //
 // The "frameworks" cases ALSO double as regression coverage for
 // defaults.rego.catalog_resources — if a future maintainer removes
@@ -105,7 +102,7 @@ func TestSlice156_DashboardReadAdmitMatrix(t *testing.T) {
 		{
 			name:   "no-roles",
 			roles:  nil,
-			reason: "default-deny baseline when no role rule fires (except catalog_resources which admits any authenticated request)",
+			reason: "default-deny baseline when no role rule fires",
 		},
 	}
 
@@ -123,9 +120,7 @@ func TestSlice156_DashboardReadAdmitMatrix(t *testing.T) {
 			resourceType: "frameworks",
 			resourceID:   "posture",
 			path:         "/v1/frameworks/posture",
-			// no-roles admits because "frameworks" is in
-			// defaults.rego.catalog_resources (slice 035).
-			wantAllow: [6]bool{true, true, true, true, true, true},
+			wantAllow:    [6]bool{true, true, true, true, true, false},
 		},
 		{
 			name:         "activity",
