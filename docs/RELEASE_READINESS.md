@@ -445,10 +445,11 @@ you own, release images included:
 gh auth refresh -h github.com -r delete:packages
 ```
 
-The run also stores one attestation on the repository. To delete it, open
-[the repository's attestations](https://github.com/mgoodric/security-atlas/attestations),
-select the `attest-scratch.txt` entry and delete it. Deleting it does not remove
-its Rekor entry.
+The run also stores one attestation on the repository. To delete it, open the
+repository's Actions tab, pick **Attestations** under "Management", select the
+`attest-scratch.txt` entry and press **Delete**
+([GitHub's docs](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/manage-attestations)).
+Deleting it does not remove its Rekor entry.
 
 The Rekor entries stay. They name the `cosign-scratch.yml` identity, which the
 release verification commands below do not accept.
