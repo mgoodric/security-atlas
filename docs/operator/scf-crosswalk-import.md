@@ -342,8 +342,9 @@ release" above). That leaves the rest open.
 
 Edges are global, so only a super-admin reviews them. Approve on the remap
 page (`/controls/remap`), under **Crosswalk edges**; reject and keep legacy
-are API only. Both approve routes take a web sign-in: an API key or
-command-line login is refused with 403 `web_sign_in_required` (#3329). The API is `/v1/admin/crosswalk-edge-remap-proposals`:
+are API only. Both approve routes take a web sign-in (#3329): a command-line
+login or a token exchanged from an API key is refused with 403
+`web_sign_in_required`, and a raw API key with 401. The API is `/v1/admin/crosswalk-edge-remap-proposals`:
 
 - **List:** `GET /v1/admin/crosswalk-edge-remap-proposals?class=&status=`.
 - **Approve:** `POST …/{id}/approve` with `{"scf_id"?, "reason"?}`. A split or

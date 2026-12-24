@@ -108,6 +108,13 @@ var approvalsOpenToKeys = map[string]bool{
 	"POST /oauth/device_authorization/approve": true, // refused to keys above
 }
 
+// mappingWritesOpenToKeys are the writes under /v1/mapping-overlays a key may
+// still make: they refuse a proposal and change no mapping.
+var mappingWritesOpenToKeys = map[string]bool{
+	"POST /v1/mapping-overlays/remap-proposals/{id}/reject":      true,
+	"POST /v1/mapping-overlays/remap-proposals/{id}/keep-legacy": true,
+}
+
 // Every write route says whether a key-derived token may make it, in
 // testdata/keytoken_writes.golden. A new route fails here until it is added:
 // "refuse" if it hands out a secret or changes who can sign in, what they may
@@ -153,6 +160,9 @@ func TestKeyTokenGateDeclaresEveryWrite(t *testing.T) {
 		if (strings.Contains(route, "approve") || strings.Contains(route, "confirm")) &&
 			verdict != "web" && !approvalsOpenToKeys[route] {
 			t.Errorf("%s: an approval takes a web sign-in; declare it web, or add it to approvalsOpenToKeys and say why in the decisions log", route)
+		}
+		if strings.Contains(route, " /v1/mapping-overlays") && verdict != "web" && !mappingWritesOpenToKeys[route] {
+			t.Errorf("%s: a mapping write takes a web sign-in; declare it web, or add it to mappingWritesOpenToKeys and say why", route)
 		}
 	}
 	for route := range declared {

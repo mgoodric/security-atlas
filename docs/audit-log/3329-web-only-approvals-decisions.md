@@ -39,5 +39,5 @@ script that runs one is told where to go. They call nothing.
 
 ## D5: AI board narrative
 
-`/v1/board/narrative/approve` is gated and has no page, so it cannot be
-approved until the page in #3440 ships.
+`/v1/board/narrative/approve` is gated, so approving an AI board narrative
+needs the web page from #3440.
