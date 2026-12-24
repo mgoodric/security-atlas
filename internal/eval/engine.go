@@ -115,7 +115,7 @@ var ErrActorNotManual = errors.New("eval: an actor is recorded only on a manual 
 // so the ingest subscriber terms the message instead of redelivering it
 // (#3005). Connection errors, timeouts and query runtime errors are never
 // wrapped with it: they may pass on a retry. A timeout is ErrTimeout, which
-// ingest leaves to the scheduled sweep to retry (#3263).
+// ingest leaves to the scheduled sweep to retry (#3263, see EvaluateOnIngest).
 var ErrUnevaluable = errors.New("eval: control cannot be evaluated as stored")
 
 // unevaluableError marks err as ErrUnevaluable without changing its message.
@@ -132,17 +132,47 @@ func unevaluable(err error) error { return unevaluableError{err: err} }
 // whose last evaluation ran past its time limit is not run again for each new
 // record (#3263): the call returns ErrTimeout without evaluating and without
 // touching the recorded failure. The scheduled sweep and Evaluate now still
-// run it, and a success there lets ingest evaluate it again. Evaluations a
-// person is waiting on use EvaluateControl.
+// run it, and a success there lets ingest evaluate it again.
+//
+// The skip ends once the failure is older than two recompute intervals
+// (#3393): by then no scheduled run is coming, because the control is
+// superseded or the scheduler is not running. Another timeout moves failed_at,
+// so ingest pays for at most one run in that time. Evaluations a person is
+// waiting on use EvaluateControl.
 func (e *Engine) EvaluateOnIngest(ctx context.Context, controlID uuid.UUID) (int, error) {
-	f, err := e.EvaluationFailure(ctx, controlID)
+	skipped, err := e.timedOutRecently(ctx, controlID)
 	if err != nil {
 		return 0, fmt.Errorf("read evaluation failure: %w", err)
 	}
-	if f != nil && f.Reason == FailureTimeout {
-		return 0, fmt.Errorf("%w: control %s not run since %s", ErrTimeout, controlID, f.FailedAt.Format(time.RFC3339))
+	if skipped != nil {
+		return 0, fmt.Errorf("%w: control %s not run since %s", ErrTimeout, controlID, skipped.FailedAt.Format(time.RFC3339))
 	}
 	return e.EvaluateControl(ctx, controlID, TriggerIngest, FarFuture)
+}
+
+// timedOutRecently returns the control's timeout while ingest still leaves the
+// control to the scheduled run, or nil. Age is judged on the database clock,
+// which stamped failed_at.
+func (e *Engine) timedOutRecently(ctx context.Context, controlID uuid.UUID) (*Failure, error) {
+	// An invalid setting is reported by the binary; here it means the default,
+	// which is what the scheduler then runs on.
+	interval, _ := RecomputeIntervalFromEnv()
+	var out *Failure
+	err := e.store.inTx(ctx, func(ctx context.Context, q *dbx.Queries, _ pgx.Tx, tenantID uuid.UUID) error {
+		f, err := loadFailure(ctx, q, tenantID, controlID)
+		if err != nil || f == nil || f.Reason != FailureTimeout {
+			return err
+		}
+		now, err := e.clock(ctx, q)
+		if err != nil {
+			return err
+		}
+		if now.Sub(f.FailedAt) < 2*interval {
+			out = f
+		}
+		return nil
+	})
+	return out, err
 }
 
 // EvaluateControlBy is EvaluateControl recording who started the run: actor

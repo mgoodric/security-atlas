@@ -1168,13 +1168,10 @@ func main() {
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "atlas: eval scheduler pool: %v\n", err)
 		} else {
-			interval := eval.DefaultRecomputeInterval
-			if raw := os.Getenv("ATLAS_EVAL_RECOMPUTE_INTERVAL"); raw != "" {
-				if d, perr := time.ParseDuration(raw); perr == nil && d > 0 {
-					interval = d
-				} else {
-					fmt.Fprintf(os.Stderr, "atlas: ATLAS_EVAL_RECOMPUTE_INTERVAL=%q invalid: %v\n", raw, perr)
-				}
+			interval, perr := eval.RecomputeIntervalFromEnv()
+			if perr != nil {
+				fmt.Fprintf(os.Stderr, "atlas: ATLAS_EVAL_RECOMPUTE_INTERVAL=%q invalid: %v\n",
+					os.Getenv("ATLAS_EVAL_RECOMPUTE_INTERVAL"), perr)
 			}
 			scheduler := eval.NewScheduler(schedPool, eval.NewEngineFactory(pool), logger)
 			run.fatal("eval scheduler", func() error {

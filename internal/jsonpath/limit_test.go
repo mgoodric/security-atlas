@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PaesslerAG/gval"
+
 	"github.com/mgoodric/security-atlas/internal/jsonpath"
 )
 
@@ -98,4 +100,18 @@ func sameElements(got, want string) bool {
 		}
 	}
 	return true
+}
+
+// A walk cut short while building an object is an error, not a shorter object.
+func TestEvaluate_PlaceholderWalkCutShortIsAnError(t *testing.T) {
+	t.Parallel()
+	eval, err := gval.Full(jsonpath.PlaceholderExtension()).NewEvaluable(`{#0: $[:]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if v, err := eval(ctx, []any{1.0, 2.0}); !errors.Is(err, context.Canceled) || v != nil {
+		t.Errorf("v = %v, err = %v; want %v", v, err, context.Canceled)
+	}
 }

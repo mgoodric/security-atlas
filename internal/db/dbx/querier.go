@@ -2575,6 +2575,9 @@ type Querier interface {
 	// replay of T sees only the rows that were in the ledger at T, so a record
 	// backdated to before T but written after it is not counted.
 	// This is a pure SELECT — the engine never mutates the ledger.
+	// length(control_ref) <= 36 changes no result, since the ref passed is the
+	// control's UUID text; it lets idx_evidence_records_tenant_control_ref serve
+	// that arm, without which every read walks the tenant's whole ledger (#3393).
 	// observed_since, ingested_by and max_rows (#3263) narrow the read for an
 	// explanation; NULL, as evaluation passes, reads everything.
 	ListEvidenceForControlAsOf(ctx context.Context, arg ListEvidenceForControlAsOfParams) ([]ListEvidenceForControlAsOfRow, error)

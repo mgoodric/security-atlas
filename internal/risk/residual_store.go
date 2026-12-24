@@ -19,6 +19,7 @@
 package risk
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -188,6 +189,11 @@ func (d *ResidualDeriver) Derive(ctx context.Context, riskID uuid.UUID, recomput
 // both call this; the GET handler calls Derive (no write). `recompute` is
 // forwarded to Derive — the subscriber passes true to close the race with
 // slice 012's ingest subscriber.
+//
+// Writers of one risk run concurrently, and one that read before an evaluation
+// committed could write after the writer that read it (#3393). So after writing
+// it derives again, and writes again if the answer moved: whoever writes last
+// has then read everything committed before its write.
 func (d *ResidualDeriver) DeriveAndPersist(ctx context.Context, riskID uuid.UUID, recompute bool) (ResidualResult, error) {
 	result, err := d.Derive(ctx, riskID, recompute)
 	if err != nil {
@@ -203,7 +209,37 @@ func (d *ResidualDeriver) DeriveAndPersist(ctx context.Context, riskID uuid.UUID
 	if err != nil {
 		return ResidualResult{}, fmt.Errorf("marshal residual_score: %w", err)
 	}
-	err = d.store.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+	// Bounded: a score still moving after this has newer evaluations behind
+	// it, and each brings its own recalculation.
+	for range maxResidualWrites {
+		if err := d.writeResidual(ctx, riskID, blob); err != nil {
+			return ResidualResult{}, err
+		}
+		latest, err := d.Derive(ctx, riskID, false)
+		if err != nil {
+			return ResidualResult{}, err
+		}
+		if latest.Unscored {
+			break
+		}
+		next, err := json.Marshal(residualBlobFromResult(latest))
+		if err != nil {
+			return ResidualResult{}, fmt.Errorf("marshal residual_score: %w", err)
+		}
+		if bytes.Equal(next, blob) {
+			break
+		}
+		result, blob = latest, next
+	}
+	return result, nil
+}
+
+// maxResidualWrites bounds DeriveAndPersist's write-and-check rounds.
+const maxResidualWrites = 3
+
+// writeResidual stores one residual blob on the risk.
+func (d *ResidualDeriver) writeResidual(ctx context.Context, riskID uuid.UUID, blob []byte) error {
+	return d.store.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
 		if _, err := q.UpdateRiskResidual(ctx, dbx.UpdateRiskResidualParams{
 			TenantID:      pgUUID(tenantID),
 			ID:            pgUUID(riskID),
@@ -216,10 +252,6 @@ func (d *ResidualDeriver) DeriveAndPersist(ctx context.Context, riskID uuid.UUID
 		}
 		return nil
 	})
-	if err != nil {
-		return ResidualResult{}, err
-	}
-	return result, nil
 }
 
 // controlBreakdown computes the §6.2 effectiveness components for one linked

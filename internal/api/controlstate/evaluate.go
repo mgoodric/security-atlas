@@ -55,6 +55,9 @@ import (
 // evaluateTimeout bounds one synchronous evaluation.
 const evaluateTimeout = 30 * time.Second
 
+// stateReadTimeout bounds reading the state back after the evaluation.
+const stateReadTimeout = 5 * time.Second
+
 // controlRunner is the evaluate seam: run evaluation, then read the state
 // back. *eval.Engine satisfies it.
 type controlRunner interface {
@@ -140,7 +143,11 @@ func (h *EvaluateHandler) Evaluate(w http.ResponseWriter, r *http.Request) {
 		if _, err := h.runner.EvaluateControlBy(ctx, controlID, eval.TriggerManual, actor, eval.FarFuture); err != nil {
 			return nil, err
 		}
-		return h.runner.ControlState(ctx, controlID, "", eval.FarFuture)
+		// The evaluation succeeded. Its recovery work (the linked risks'
+		// residuals) can outlast ctx, so the read has its own limit (#3393).
+		readCtx, cancelRead := context.WithTimeout(runCtx, stateReadTimeout)
+		defer cancelRead()
+		return h.runner.ControlState(readCtx, controlID, "", eval.FarFuture)
 	})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, eval.ErrTimeout) {
