@@ -213,7 +213,9 @@ func (e *env3230) authCode(t *testing.T, iss string) string {
 		t.Fatalf("user: %v", err)
 	}
 	tenant := uuid.MustParse(e.tenant)
-	code := "it-3230-code-" + uuid.NewString()
+	// The token endpoint looks up only codes of the shape atlas issues.
+	a, b := uuid.New(), uuid.New()
+	code := base64.RawURLEncoding.EncodeToString(append(a[:], b[:]...))
 	if _, err := oauthcode.New(e.app).Insert(context.Background(), oauthcode.InsertParams{
 		Code: code, ClientID: e.clientID, RedirectURI: redirect3230,
 		CodeChallenge: challenge3230(verifier), CodeChallengeMethod: oauthcode.PKCEMethodS256,

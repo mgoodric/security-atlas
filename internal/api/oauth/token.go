@@ -111,7 +111,9 @@ type TokenEndpoint struct {
 	// addrLimiter bounds client_credentials and device_code per source
 	// address (#3224).
 	addrLimiter *perMinuteLimiter
-	now         func() time.Time
+	// codeGate bounds concurrent authorization code lookups. Set with codes.
+	codeGate *codeGate
+	now      func() time.Time
 	// superAdmins re-reads super_admins on token exchange (#1850).
 	// Nil fails closed: no exchanged token carries super_admin.
 	superAdmins superadmin.Checker
@@ -260,7 +262,8 @@ func (t *TokenEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// These two grants only, one bucket each. The sign-in grants have no
 	// address limit: behind a proxy atlas does not trust, every caller has
-	// the proxy's address. The API key exchange has its own limit.
+	// the proxy's address. authorization_code bounds concurrent lookups
+	// (code_lookup_gate.go); the API key exchange has its own limit.
 	limited := grant == GrantTypeClientCredentials || grant == GrantTypeDeviceCode
 	if limited && !t.addrLimiter.Allow(grant+" "+ratekey.IP(t.clientIP(r))) {
 		writeRateLimited(w, t.addrLimiter.WindowSeconds())

@@ -178,6 +178,8 @@ export interface CompleteLoginFlowResult {
 //   - missing verifier (sessionStorage cleared mid-flow)
 //   - non-2xx response from /oauth/token (the error body is included
 //     in the thrown Error message)
+//   - a busy token endpoint (503 temporarily_unavailable): a plain
+//     message; the keys and the code are kept, so a reload can retry
 export async function completeLoginFlow(
   params: CompleteLoginFlowParams,
 ): Promise<CompleteLoginFlowResult> {
@@ -211,6 +213,9 @@ export async function completeLoginFlow(
   });
   if (!resp.ok) {
     const body = await resp.text();
+    if (resp.status === 503 && body.includes('"temporarily_unavailable"')) {
+      throw new Error("Sign-in is busy. Reload this page to try again.");
+    }
     throw new Error(`oauth: token exchange failed (${resp.status}): ${body}`);
   }
   const data = (await resp.json()) as {

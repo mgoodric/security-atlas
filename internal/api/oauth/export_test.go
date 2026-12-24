@@ -163,3 +163,14 @@ func ExportLimiterLen(l *ExportTokenBucketLimiter) int {
 func ExportIntrospectLimiterLens(e *IntrospectionEndpoint) (perClient, perIP int) {
 	return ExportLimiterLen(e.limiter.perClient), ExportLimiterLen(e.limiter.perIP)
 }
+
+// ExportSetCodeGate replaces the authorization code gate's bounds.
+func ExportSetCodeGate(t *TokenEndpoint, slots int, wait, lookup time.Duration) {
+	t.codeGate = newCodeGate(slots)
+	t.codeGate.wait, t.codeGate.lookupTimeout = wait, lookup
+}
+
+// ExportCodeGateLoad is how many lookups are running and waiting.
+func ExportCodeGateLoad(t *TokenEndpoint) (running int, waiting int64) {
+	return len(t.codeGate.slots), t.codeGate.waiting.Load()
+}

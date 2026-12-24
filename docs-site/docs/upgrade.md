@@ -262,6 +262,13 @@ keeps the window closed.
     `deploy/docker/bootstrap/migrate.sh` ledgered runner.
 <!-- prettier-ignore-end -->
 
+**Authorization-code redemption can answer 503.** `POST /oauth/token` now looks
+up only so many codes at once, to bound its database load. When it is that busy,
+a request waits briefly and is then told `temporarily_unavailable`: try again,
+and start sign-in again if the retry gets `invalid_grant`. Nothing needs setting.
+See
+[Token endpoint limits](api-authentication.md#token-endpoint-limits).
+
 ### Duplicate email addresses
 
 A tenant holds one account per email address, whatever the letter case

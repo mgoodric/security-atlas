@@ -6,6 +6,8 @@ package api_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -68,7 +70,9 @@ func (e *env3230) authorize(t *testing.T, cookie *http.Cookie) string {
 		t.Fatalf("session user: %v", err)
 	}
 	tenant := uuid.MustParse(e.tenant)
-	code := "it-sessions-code-" + uuid.NewString()
+	// Redemption accepts only the shape authorize issues: 32 bytes, base64url.
+	sum := sha256.Sum256([]byte(uuid.NewString()))
+	code := base64.RawURLEncoding.EncodeToString(sum[:])
 	if _, err := oauthcode.New(e.app).Insert(context.Background(), oauthcode.InsertParams{
 		Code: code, ClientID: e.clientID, RedirectURI: redirect3230,
 		CodeChallenge: challenge3230(verifierSess), CodeChallengeMethod: oauthcode.PKCEMethodS256,

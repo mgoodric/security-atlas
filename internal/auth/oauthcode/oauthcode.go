@@ -127,6 +127,14 @@ func New(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool, now: time.Now}
 }
 
+// MaxConns is the size of the store's connection pool, 0 without one.
+func (s *Store) MaxConns() int32 {
+	if s.pool == nil {
+		return 0
+	}
+	return s.pool.Config().MaxConns
+}
+
 // WithClock returns a Store that uses the supplied clock. Tests
 // inject a pinned clock for deterministic expiry semantics.
 func (s *Store) WithClock(now func() time.Time) *Store {

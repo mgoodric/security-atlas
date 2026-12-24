@@ -98,7 +98,21 @@ page), calendar feed tokens and policy sync keys cannot be exchanged.
 `POST /oauth/token` limits the `client_credentials` and device-code grants per
 client address, at twice `ATLAS_OAUTH_TOKEN_RATE_PER_MIN` a minute, and API
 key exchanges at 30 a minute per address. Tenant switching and SSO sign-in
-have no address limit. Atlas and web must each be told which proxies to
+have no address limit.
+
+The authorization-code grant (used by apps that sign people in through atlas;
+the web app does not start this flow today) instead limits how many codes are
+looked up at once, to half the database pool in each atlas process, to bound the
+database load these requests can cause. A request over that waits up to five
+seconds for its turn, and a lookup gets two seconds. A request that is turned
+away gets `503 temporarily_unavailable` with `Retry-After`. Its code is normally
+still valid, so send it again; if the retry gets `invalid_grant`, start sign-in
+again. A code that atlas could not have issued is answered `invalid_grant`
+without a lookup. A flood that arrives faster than codes can be looked up still
+turns some requests away, and atlas logs a warning at most once a minute while
+it does.
+
+Atlas and web must each be told which proxies to
 believe, or many clients count as one address and can use up each other's
 allowance. That stops assistants renewing, machine clients getting tokens and
 command-line device logins:

@@ -1,0 +1,1 @@
+- **fix(oauth): `POST /oauth/token` checks authorization codes and limits how many are looked up at once.** A code atlas could not have issued is refused without a database query. This bounds the database load these requests can cause. When every lookup place is busy, a request waits briefly and then gets `503 temporarily_unavailable`; its code is normally still valid.
