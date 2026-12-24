@@ -280,7 +280,7 @@ docker run -d --name localstack -p 4566:4566 \
 # 3. Opt in via the env gate and run the cosign integration tests.
 export ATLAS_COSIGN_KMS_LOCALSTACK=1
 export ATLAS_COSIGN_KMS_LOCALSTACK_ENDPOINT=http://localhost:4566   # default
-go test -tags=integration -run TestIntegration_LocalStackKMS -v \
+go test -count=1 -tags=integration -run TestIntegration_LocalStackKMS -v \
   ./internal/oscal/cosign/...
 ```
 
