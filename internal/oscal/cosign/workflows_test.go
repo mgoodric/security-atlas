@@ -1,6 +1,8 @@
 package cosign
 
 import (
+	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -9,17 +11,20 @@ import (
 )
 
 type workflowStep struct {
-	Name            string `yaml:"name"`
-	Run             string `yaml:"run"`
-	Uses            string `yaml:"uses"`
-	If              string `yaml:"if"`
-	ContinueOnError bool   `yaml:"continue-on-error"`
+	Name            string         `yaml:"name"`
+	Run             string         `yaml:"run"`
+	Uses            string         `yaml:"uses"`
+	With            map[string]any `yaml:"with"`
+	Env             map[string]any `yaml:"env"`
+	If              string         `yaml:"if"`
+	ContinueOnError bool           `yaml:"continue-on-error"`
 }
 
 type workflowJob struct {
-	If    string         `yaml:"if"`
-	Env   map[string]any `yaml:"env"`
-	Steps []workflowStep `yaml:"steps"`
+	If          string            `yaml:"if"`
+	Env         map[string]any    `yaml:"env"`
+	Permissions map[string]string `yaml:"permissions"`
+	Steps       []workflowStep    `yaml:"steps"`
 }
 
 type workflow struct {
@@ -84,6 +89,19 @@ func TestScratchWorkflowIsHandStartedAndSeparate(t *testing.T) {
 			t.Errorf("job %s: if %q, want main only", name, job.If)
 		}
 	}
+	rights := map[string]map[string]string{
+		"blob":   {"id-token": "write"},
+		"attest": {"id-token": "write", "attestations": "write"},
+		"image":  {"id-token": "write", "packages": "write"},
+	}
+	if len(w.Jobs) != len(rights) {
+		t.Errorf("%d jobs, want %d", len(w.Jobs), len(rights))
+	}
+	for name, want := range rights {
+		if got := w.Jobs[name].Permissions; !maps.Equal(got, want) {
+			t.Errorf("job %s: permissions %v, want %v", name, got, want)
+		}
+	}
 	text := shellComment.ReplaceAllString(repoFile(t, ".github/workflows/cosign-scratch.yml"), "")
 	images := 0
 	for _, line := range strings.Split(text, "\n") {
@@ -138,6 +156,148 @@ func TestScratchRunsTheReleaseCosignCommands(t *testing.T) {
 	} {
 		if got := flags(scratch, cmd); !slices.Equal(got, want) {
 			t.Errorf("scratch `cosign %s` flags %v, release uses %v", cmd, got, want)
+		}
+	}
+}
+
+func findStep(t *testing.T, file, job, name string) workflowStep {
+	t.Helper()
+	for _, s := range readWorkflow(t, file).Jobs[job].Steps {
+		if s.Name == name {
+			return s
+		}
+	}
+	t.Fatalf("%s job %s has no step %q", file, job, name)
+	return workflowStep{}
+}
+
+// script is a step's shell without comments, continuation lines joined.
+func script(s workflowStep) string {
+	return continuation.ReplaceAllString(shellComment.ReplaceAllString(s.Run, ""), "")
+}
+
+// #3398: the scratch image job pushes and tags with the release's own lines.
+// Only the image name, how the per-arch sources are built and which tags are
+// applied may differ.
+func TestScratchPushesAndTagsAsTheReleaseDoes(t *testing.T) {
+	const scratch, release = "cosign-scratch.yml", "container-publish.yml"
+	imageName := strings.NewReplacer("${{ matrix.image.target }}", "@IMAGE@", "${IMAGE}", "@IMAGE@")
+	lines := func(file, job, step string) []string {
+		var out []string
+		for _, line := range strings.Split(imageName.Replace(script(findStep(t, file, job, step))), "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				out = append(out, line)
+			}
+		}
+		return out
+	}
+	compare := func(what string, got, want []string) {
+		if !strings.Contains(strings.Join(want, "\n"), "imagetools create") {
+			t.Fatalf("%s: no `imagetools create` in the release lines, so nothing was compared", what)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s differs.\nscratch:\n%s\nrelease:\n%s", what, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+
+	// The push: everything from the dry run on. Above it each side only
+	// names the image and collects its sources.
+	push := func(file, job, step string) []string {
+		all := lines(file, job, step)
+		i := slices.IndexFunc(all, func(l string) bool { return strings.HasPrefix(l, "index=$(") })
+		if i < 0 {
+			t.Fatalf("%s %q has no `index=$(` line", file, step)
+		}
+		return all[i:]
+	}
+	compare("push of the index by digest",
+		push(scratch, "image", "Push a throwaway multi-arch index by digest"),
+		push(release, "merge", "Push multi-arch index by digest"))
+
+	// The tagging: the whole step, but for the line that fills `tags`.
+	fillsTags := regexp.MustCompile(`^(mapfile -t tags |tags=\()`)
+	tag := func(file, job string) []string {
+		all := lines(file, job, "Tag the signed index")
+		n := len(all)
+		all = slices.DeleteFunc(all, fillsTags.MatchString)
+		if len(all) != n-1 {
+			t.Errorf("%s: %d lines fill `tags`, want 1", file, n-len(all))
+		}
+		return all
+	}
+	compare("tagging", tag(scratch, "image"), tag(release, "merge"))
+
+	// The per-arch push is an action input in the release.
+	outputs := func(s string) string {
+		_, rest, _ := strings.Cut(s, "type=image,name=")
+		_, opts, _ := strings.Cut(rest, ",")
+		opts, _, _ = strings.Cut(opts, `"`)
+		return strings.TrimSpace(opts)
+	}
+	built, _ := findStep(t, release, "build", "Build + push by digest").With["outputs"].(string)
+	run := script(findStep(t, scratch, "image", "Push a throwaway multi-arch index by digest"))
+	if outputs(built) == "" || outputs(run) != outputs(built) {
+		t.Errorf("per-arch push: scratch output options %q, release %q", outputs(run), outputs(built))
+	}
+}
+
+// #3398: the scratch attestation uses the release's action, pin, inputs and
+// verify command. The workflow named in the identity is the one difference.
+func TestScratchAttestsAsTheReleaseDoes(t *testing.T) {
+	const name = "Attest build provenance (SLSA) for release artifacts"
+	got := findStep(t, "cosign-scratch.yml", "attest", name)
+	want := findStep(t, "release.yml", "goreleaser", name)
+	if got.Uses != want.Uses || !strings.HasPrefix(want.Uses, "actions/attest") {
+		t.Errorf("scratch attests with %q, release with %q", got.Uses, want.Uses)
+	}
+	if g, w := slices.Sorted(maps.Keys(got.With)), slices.Sorted(maps.Keys(want.With)); !slices.Equal(g, w) {
+		t.Errorf("scratch attest inputs %v, release %v", g, w)
+	}
+
+	verify := regexp.MustCompile(`(?m)gh attestation verify .*$`)
+	command := func(file, job string) (string, any) {
+		s := findStep(t, file, job, "Self-verify SLSA provenance (round-trip)")
+		found := verify.FindString(script(s))
+		if found == "" {
+			t.Fatalf("%s: no `gh attestation verify`", file)
+		}
+		return strings.Join(strings.Fields(found), " "), s.Env["GH_TOKEN"]
+	}
+	gotCmd, gotToken := command("cosign-scratch.yml", "attest")
+	wantCmd, wantToken := command("release.yml", "goreleaser")
+	wantCmd = strings.Replace(wantCmd, `release\.yml@.*"`, `cosign-scratch\.yml@refs/heads/main"`, 1)
+	if gotCmd != wantCmd || gotToken != wantToken {
+		t.Errorf("verify differs.\nscratch: %s\nrelease: %s", gotCmd, wantCmd)
+	}
+}
+
+// The scratch run proves a pin only while it is the release's pin.
+func TestScratchPinsMatchTheReleaseWorkflows(t *testing.T) {
+	pins := func(files ...string) map[string]string {
+		out := map[string]string{}
+		for _, file := range files {
+			for _, job := range readWorkflow(t, file).Jobs {
+				for _, s := range job.Steps {
+					action, ref, ok := strings.Cut(s.Uses, "@")
+					if !ok {
+						continue
+					}
+					if v, has := s.With["cosign-release"].(string); has {
+						ref += " " + v
+					}
+					if prev, seen := out[action]; seen && prev != ref {
+						t.Errorf("%s is pinned both %q and %q across %v", action, prev, ref, files)
+					}
+					out[action] = ref
+				}
+			}
+		}
+		return out
+	}
+	release := pins("release.yml", "container-publish.yml")
+	for action, ref := range pins("cosign-scratch.yml") {
+		if release[action] != ref {
+			t.Errorf("scratch pins %s at %q, the release workflows at %q", action, ref, release[action])
 		}
 	}
 }
