@@ -39,15 +39,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # #3380: nothing below publishes until ci.yml has a green full run on
-  # the tagged commit. docs/ci/NIGHTLY.md "Releases".
-  full-run:
-    name: Require a green full CI run
+  # #3397: release-please has already created the release, marked latest, with
+  # no binaries. Make it a prerelease before anything else, so latest stays on
+  # the previous release until `publish-latest` below. done=true means the
+  # release is already published in full, and every other job is skipped.
+  hold:
+    name: Hold the release out of latest
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: read
-      actions: read
+      # contents:write — to edit the release.
+      contents: write
+    outputs:
+      done: ${{ steps.hold.outputs.done }}
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -56,12 +60,50 @@ jobs:
           disable-sudo: true
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Check the tagged commit
+      - name: Mark the release a prerelease
+        id: hold
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+        run: bash scripts/release-latest.sh hold
+
+  # #3380: nothing below publishes until ci.yml has a green full run on the
+  # tagged commit. #3397: this job starts that run if there is none and waits
+  # for it. docs/ci/NIGHTLY.md "Releases".
+  full-run:
+    name: Require a green full CI run
+    needs: hold
+    if: needs.hold.outputs.done != 'true'
+    runs-on: ubuntu-latest
+    # A full run takes about 40 minutes. WAIT_SECONDS stays under this.
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      # actions:write — to start the full run.
+      actions: write
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start and wait for the full run on the tagged commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          WAIT: "1"
+          START: "1"
+          WAIT_SECONDS: "6000"
         run: bash scripts/require-full-run.sh
 
   # #3114: start the stable, signed image build for this tag. It used to
@@ -71,13 +113,16 @@ jobs:
   # creates the release, and a `workflow_dispatch` always creates a run,
   # even under GITHUB_TOKEN. It does not wait for GoReleaser: the images
   # do not depend on the binaries, and a GoReleaser failure must not cost
-  # the release its images.
+  # the release its images. #3397: it waits for that run, because the images
+  # are signed there and the release becomes latest only after that.
   # Decisions: docs/audit-log/3114-release-notes-overflow-decisions.md.
   container-images:
-    name: Dispatch stable container images
+    name: Publish stable container images
     needs: full-run
     runs-on: ubuntu-latest
+    timeout-minutes: 165
     permissions:
+      contents: read
       # actions:write — to create the workflow_dispatch run. Job-scoped.
       actions: write
     steps:
@@ -87,14 +132,17 @@ jobs:
           egress-policy: audit
           disable-sudo: true
 
-      - name: Dispatch container-publish on the tag
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Dispatch container-publish on the tag and wait for it
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          gh workflow run container-publish.yml \
-            --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}"
-          echo "Dispatched container-publish.yml on ${GITHUB_REF_NAME}"
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          WAIT_SECONDS: "9000"
+        run: bash scripts/release-latest.sh images
 
   goreleaser:
     name: GoReleaser · build · sign · publish
@@ -317,3 +365,32 @@ jobs:
             --bundle "${bundle}" \
             "${checksums}"
           echo "cosign verify-blob OK for ${checksums}"
+
+  # #3397: binaries and images are published and signed, so the release becomes
+  # a normal release and latest. If anything above failed this job is skipped:
+  # the release stays a prerelease and latest stays on the previous one.
+  publish-latest:
+    name: Mark the release latest
+    needs: [goreleaser, container-images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # contents:write — to edit the release.
+      contents: write
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Make it a normal release and latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: bash scripts/release-latest.sh promote

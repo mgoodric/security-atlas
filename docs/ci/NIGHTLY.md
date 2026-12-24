@@ -45,28 +45,34 @@ gh run list --workflow nightly-report.yml --status failure --limit 5
 ## Releases
 
 `release.yml`, and `container-publish.yml` on any tag, refuse to publish unless
-the newest finished full run of `ci.yml` on the tagged commit is green
+the full run of `ci.yml` that started last on the tagged commit is green
 (`scripts/require-full-run.sh`). Push and pull request runs do not count. They
-also refuse if the tag has moved since the run started.
+also refuse if the tag has moved.
 
-The release commit is new when release-please tags it, so expect the first
-attempt to be refused. The GitHub release entry already exists by then, with no
-binaries or images, and `scripts/install.sh` fails while it is marked latest.
+Nothing has to be started by hand (#3397). `release.yml`:
+
+1. marks the new release a prerelease, so `latest` stays on the previous one;
+2. starts the full run for the tagged commit if there is none, and waits for it
+   (up to 100 minutes);
+3. publishes the binaries, and starts and waits for the image run;
+4. marks the release a normal release and `latest`. A version with a suffix
+   (`v1.2.3-rc1`) stays a prerelease, and an older version never takes `latest`
+   from a newer one.
+
+When a step fails, the release stays a prerelease. Fix the cause, then:
 
 ```bash
-# 1. Point latest back at the previous release.
-gh release list --limit 5
-gh release edit <previous tag> --latest
-# 2. Run the full suite on the tagged commit.
-gh workflow run ci.yml --ref vX.Y.Z
-gh run watch <that run id> --exit-status
-# 3. When it is green, publish, then mark the release latest.
-gh run rerun <refused release run id> --failed
-gh release edit vX.Y.Z --latest
+gh run rerun <release run id> --failed
 ```
+
+"Re-run all jobs" on a release that is already complete does nothing.
 
 If the full run is red:
 
-- **A flake:** `gh run rerun <full run id> --failed`.
+- **A flake:** `gh run rerun <full run id> --failed`, then re-run the release
+  run's failed jobs. It waits for the full run.
 - **A real failure:** do not move or re-create the tag. Fix it on `main` and cut
-  the next patch release. Leave latest on the previous release meanwhile.
+  the next patch release. The failed release stays a prerelease.
+
+**Limit:** between release-please creating the release and the first job
+starting, the new release is latest with no files.

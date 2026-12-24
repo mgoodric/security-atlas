@@ -194,7 +194,13 @@ release:
     owner: mgoodric
     name: security-atlas
   draft: false
-  prerelease: auto
+  # #3397: GoReleaser edits the release release.yml is holding. `auto` would
+  # clear the prerelease mark before any file is uploaded and make it latest.
+  # release.yml's `publish-latest` job removes the mark, and keeps it for a
+  # version with a suffix.
+  prerelease: "true"
+  # A second attempt after a half-finished upload replaces what is there.
+  replace_existing_artifacts: true
   # The header is rendered above the changelog. Keep verification instructions
   # close to the artifacts so security-conscious users can paste-and-go.
   header: |
