@@ -83,6 +83,9 @@ export function RequirementMapping({
   const titleRef = useRef<HTMLDivElement>(null);
   const triggers = useTriggerRefs();
   const [retireAsked, setRetireAsked] = useState(false);
+  // A retire can fail and still lose its row (someone else got there first),
+  // so the card says why once the row has gone.
+  const [failed, setFailed] = useState<{ edge: OverlayEdge; why: string }>();
   const retiring = useIsMutating({
     mutationKey: ["retire-mapping", requirement.id],
   });
@@ -141,6 +144,11 @@ export function RequirementMapping({
             </AlertDescription>
           </Alert>
         ) : null}
+        {failed && !mine.some((e) => e.id === failed.edge.id) ? (
+          <p role="alert" className="text-destructive">
+            {failed.edge.anchor_code}: {failed.why}
+          </p>
+        ) : null}
         <ul className="space-y-2">
           {[...current, ...stale].map((e) => (
             <MappingRow
@@ -151,8 +159,10 @@ export function RequirementMapping({
               onSettled={refresh}
               onRetire={() => {
                 setRetireAsked(true);
+                setFailed(undefined);
                 removal.arm(e.id);
               }}
+              onFailed={(why) => setFailed({ edge: e, why })}
               triggerRef={triggers.ref(e.id)}
               canRetire={canEdit}
             />
@@ -176,6 +186,7 @@ function MappingRow({
   also,
   onSettled,
   onRetire,
+  onFailed,
   triggerRef,
   canRetire,
 }: {
@@ -185,6 +196,7 @@ function MappingRow({
   also: OverlayEdge[];
   onSettled: () => Promise<unknown>;
   onRetire: () => void;
+  onFailed: (why: string) => void;
   triggerRef: (el: HTMLElement | null) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -211,6 +223,7 @@ function MappingRow({
         await retireMapping(e.id, reason.trim());
       }
     },
+    onError: (err) => onFailed(err.message),
     onSettled,
   });
   return (
@@ -244,7 +257,7 @@ function MappingRow({
           className="mt-2 flex flex-wrap items-center gap-2"
           onSubmit={(ev) => {
             ev.preventDefault();
-            if (retire.isPending) return;
+            if (retire.isPending || !reason.trim()) return;
             onRetire();
             retire.mutate();
           }}
@@ -261,10 +274,12 @@ function MappingRow({
           <Button
             type="submit"
             size="sm"
-            disabled={!reason.trim()}
-            aria-disabled={retire.isPending}
+            disabled={!reason.trim() || retire.isPending}
+            // Stays focusable while retiring, so keyboard focus isn't lost.
+            focusableWhenDisabled
+            className="aria-disabled:opacity-50"
           >
-            Retire mapping
+            {retire.isPending ? "Retiring…" : "Retire mapping"}
           </Button>
           <Button
             type="button"

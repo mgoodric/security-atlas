@@ -208,13 +208,21 @@ test("a retire keeps the keyboard user's place", async ({
   const first = rows.first();
   const submit = first.getByRole("button", { name: "Retire mapping" });
 
-  // A failed retire keeps its row, and focus stays on the button.
-  await page.route("**/api/mapping-overlays/*/retire", (route) =>
-    route.fulfill({ status: 500, json: { error: "nope" } }),
-  );
+  // A failed retire keeps its row, and focus stays on the button, which says
+  // that the request is running until it ends.
+  let finish = () => {};
+  const held = new Promise<void>((resolve) => (finish = resolve));
+  await page.route("**/api/mapping-overlays/*/retire", async (route) => {
+    await held;
+    await route.fulfill({ status: 500, json: { error: "nope" } });
+  });
   await first.getByRole("button", { name: "Retire" }).click();
   await first.getByLabel("Reason for retiring").fill("Wrong anchor");
   await submit.click();
+  const running = first.getByRole("button", { name: "Retiring…" });
+  await expect(running).toBeFocused();
+  await expect(running).toHaveAttribute("aria-disabled", "true");
+  finish();
   await expect(first.getByRole("alert")).toBeVisible();
   await expect(submit).toBeFocused();
   await page.unroute("**/api/mapping-overlays/*/retire");
@@ -244,6 +252,9 @@ test("a retire keeps the keyboard user's place", async ({
   expect(gone.ok()).toBe(true);
   await rows.getByRole("button", { name: "Retire mapping" }).click();
   await expect(rows).toHaveCount(0);
+  await expect(
+    page.getByTestId("requirement-mapping").getByRole("alert"),
+  ).toContainText(`${kept}: `);
   await expect(
     page.getByTestId("requirement-mapping").getByText("Map to SCF", {
       exact: true,
