@@ -515,9 +515,9 @@ func apiError(status int, raw []byte) error {
 }
 
 // printOverlayImport prints what an import wrote and every rejected row.
-// It is an error when nothing was written.
+// It is an error when nothing was written. 200 is an export with nothing new.
 func printOverlayImport(out io.Writer, status int, raw []byte) error {
-	if status != http.StatusCreated && status != http.StatusUnprocessableEntity {
+	if status != http.StatusCreated && status != http.StatusOK && status != http.StatusUnprocessableEntity {
 		return apiError(status, raw)
 	}
 	var resp struct {
@@ -532,6 +532,9 @@ func printOverlayImport(out io.Writer, status int, raw []byte) error {
 			Code   string `json:"code"`
 			Reason string `json:"reason"`
 		} `json:"rejected"`
+		Skipped []struct {
+			Row int `json:"row"`
+		} `json:"skipped"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		return fmt.Errorf("decode response: %w", err)
@@ -547,5 +550,8 @@ func printOverlayImport(out io.Writer, status int, raw []byte) error {
 		return fmt.Errorf("nothing imported: %d row(s) rejected", len(resp.Rejected))
 	}
 	_, _ = fmt.Fprintf(out, "imported %d overlay edge(s), %d row(s) rejected\n", len(resp.Created), len(resp.Rejected))
+	if len(resp.Skipped) > 0 {
+		_, _ = fmt.Fprintf(out, "skipped %d row(s) already held or retired\n", len(resp.Skipped))
+	}
 	return nil
 }

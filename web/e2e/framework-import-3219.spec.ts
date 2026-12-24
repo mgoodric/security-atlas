@@ -156,9 +156,9 @@ test("map an uploaded requirement to SCF and retire the mapping", async ({
   await expect(page.getByTestId("requirement-not-mapped")).toBeVisible();
 });
 
-// A corrected version of an uploaded framework: the preview says it starts
-// with no mappings.
-test("the preview of a new version says mappings are not carried over", async ({
+// A corrected version of an uploaded framework: the preview says mappings
+// can be carried over once it is added.
+test("the preview of a new version offers to carry mappings over", async ({
   authedPage: page,
 }) => {
   const name = `Versioned rules ${Date.now()}`;
@@ -184,8 +184,59 @@ test("the preview of a new version says mappings are not carried over", async ({
 
   await preview("2");
   await expect(page.getByTestId("framework-import-summary")).toContainText(
-    "It starts with no mappings: those on 1 are not carried over.",
+    "After adding it, you can review the mappings on earlier versions and carry them over.",
   );
+});
+
+// #3349 — the corrected version offers the earlier version's mapping and
+// adds it only on confirm.
+test("carries a mapping over to a corrected version", async ({
+  authedPage: page,
+}) => {
+  const name = `Carried rules ${Date.now()}`;
+  await signInToTenant(page, {
+    tenantId: TENANT,
+    userId: ADMIN,
+    roles: ["admin"],
+  });
+  const add = async (version: string) => {
+    await page.goto("/catalog/frameworks/import");
+    await page.getByLabel("Framework name").fill(name);
+    await page.getByLabel("Version").fill(version);
+    await page.getByLabel("Requirements file").setInputFiles({
+      name: "rules.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from("Code,Title\nA.1,Use two factors"),
+    });
+    await page.getByRole("button", { name: "Preview" }).click();
+    await page.getByRole("button", { name: "Add 1 requirements" }).click();
+    await expect(page).toHaveURL(/\/catalog\/frameworks\/[0-9a-f-]{36}$/);
+  };
+
+  await add("1");
+  await page.getByRole("link", { name: "A.1" }).click();
+  const form = page.getByTestId("add-mapping-form");
+  await form.getByLabel("SCF anchor").fill("ZZ-3220");
+  await form.getByRole("button", { name: /^ZZ-3220 / }).click();
+  await form.getByLabel("Relationship").selectOption("equal");
+  await form.getByLabel("Strength (0 to 1)").fill("0.75");
+  await form.getByLabel("Rationale").fill("Same intent");
+  await form.getByRole("button", { name: "Add mapping" }).click();
+  await expect(page.getByTestId("requirement-mapping-row")).toContainText(
+    "ZZ-3220",
+  );
+
+  await add("2");
+  const carry = page.getByTestId("carry-over");
+  await expect(carry.getByTestId("carry-over-mapping")).toContainText(
+    "ZZ-3220",
+  );
+  await expect(page.getByText("0 of 1 requirements mapped")).toBeVisible();
+  await carry.getByRole("button", { name: "Carry over 1 mappings" }).click();
+  await expect(page.getByTestId("carry-over-done")).toContainText(
+    "1 mappings carried over.",
+  );
+  await expect(page.getByText("1 of 1 requirements mapped")).toBeVisible();
 });
 
 // The notice and the loading messages depend on states that are slow or

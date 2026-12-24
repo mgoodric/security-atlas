@@ -35,6 +35,12 @@ type importedWire struct {
 	OverlayEdge edgeWire `json:"overlay_edge"`
 }
 
+type skippedWire struct {
+	Row    int    `json:"row"`
+	Line   int    `json:"line"`
+	Reason string `json:"reason"`
+}
+
 type rejectedWire struct {
 	Row    int    `json:"row"`
 	Line   int    `json:"line"`
@@ -44,7 +50,8 @@ type rejectedWire struct {
 
 // Import handles POST /v1/mapping-overlays/import. 201 when edges were
 // written; 422 with every bad row when nothing was (a bad row without
-// ?partial=true, or no valid row at all); 400 for a file refused as a
+// ?partial=true, or no valid row at all); 200 when every row of an export was
+// already held or retired; 400 for a file refused as a
 // whole.
 func (h *Handler) Import(w http.ResponseWriter, r *http.Request) {
 	if !requireOverlayWrite(w, r) || !requireTenant(w, r) {
@@ -108,7 +115,14 @@ func writeImportResult(w http.ResponseWriter, res mappingoverlay.ImportResult, p
 	for i, rj := range res.Rejected {
 		rejected[i] = rejectedWire{Row: rj.Row, Line: rj.Line, Code: rj.Code, Reason: rj.Reason}
 	}
+	skipped := make([]skippedWire, len(res.Skipped))
+	for i, sk := range res.Skipped {
+		skipped[i] = skippedWire{Row: sk.Row, Line: sk.Line, Reason: sk.Reason}
+	}
 	status := http.StatusCreated
+	if res.Written && len(created) == 0 {
+		status = http.StatusOK
+	}
 	if !res.Written {
 		status = http.StatusUnprocessableEntity
 	}
@@ -117,6 +131,7 @@ func writeImportResult(w http.ResponseWriter, res mappingoverlay.ImportResult, p
 		"partial":  partial,
 		"created":  created,
 		"rejected": rejected,
+		"skipped":  skipped,
 	})
 }
 

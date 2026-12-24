@@ -117,6 +117,9 @@ type NewEdge struct {
 	Strength         float64
 	Rationale        string
 	SourceRef        string
+	// CarriedFrom is the edge this one copies (#3349), recorded on its audit
+	// row. No request field sets it.
+	CarriedFrom string
 }
 
 // Edge is an overlay edge with the codes it was named by.
@@ -139,6 +142,9 @@ type Edge struct {
 	CreatedAt              time.Time
 	RetiredBy              string
 	RetiredAt              *time.Time
+	// CarriedFrom is set on the edge a carry-over just wrote, for its audit
+	// row; it is not stored on the edge.
+	CarriedFrom string
 }
 
 // Filter narrows List. Every field is optional.
@@ -249,6 +255,7 @@ func create(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID, in NewEdge,
 	if err != nil {
 		return Edge{}, err
 	}
+	out.CarriedFrom = in.CarriedFrom
 	return out, writeAudit(ctx, q, tenantID, "create", nil, &out, actor)
 }
 
@@ -434,6 +441,7 @@ type auditState struct {
 	SourceRef        string  `json:"source_ref"`
 	Status           string  `json:"status"`
 	RetirementReason string  `json:"retirement_reason,omitempty"`
+	CarriedFrom      string  `json:"carried_from,omitempty"`
 }
 
 func auditJSON(e *Edge) ([]byte, error) {
@@ -444,7 +452,7 @@ func auditJSON(e *Edge) ([]byte, error) {
 		Framework: e.Framework, FrameworkVersion: e.FrameworkVersion, RequirementCode: e.RequirementCode,
 		SCFRelease: e.SCFRelease, AnchorCode: e.AnchorCode, RelationshipType: e.RelationshipType,
 		Strength: e.Strength, Rationale: e.Rationale, SourceRef: e.SourceRef, Status: e.Status,
-		RetirementReason: e.RetirementReason,
+		RetirementReason: e.RetirementReason, CarriedFrom: e.CarriedFrom,
 	})
 }
 

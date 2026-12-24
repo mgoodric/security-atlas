@@ -9,6 +9,10 @@ package mappingoverlay
 // under its own savepoint: by default any bad row rolls the whole import
 // back, and with partial the valid rows commit.
 //
+// An export loads as it is (#3349): its extra columns are accepted, its
+// retired rows and the rows the organisation already holds unchanged are
+// skipped and reported, and the export's formula quote is taken off.
+//
 // A bad row is reported by its number and a reason. The reason is fixed
 // text chosen by the kind of failure; it never repeats the file's cell
 // content back to the caller.
@@ -20,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -61,6 +66,25 @@ var ExportColumns = []string{
 	"created_by", "created_by_id", "created_at", "retired_by", "retired_by_id", "retired_at",
 }
 
+// exportOnly reports a column only the export writes. An import accepts it
+// and does not write it.
+func exportOnly(name string) bool {
+	return slices.Contains(ExportColumns, name) && !slices.Contains(ImportColumns, name)
+}
+
+// Why a row of an export was not written.
+const (
+	SkippedRetired = "retired"
+	SkippedPresent = "already_present"
+)
+
+// SkippedRow is a row of an export that had nothing to add.
+type SkippedRow struct {
+	Row    int
+	Line   int
+	Reason string
+}
+
 // FileError refuses an import file as a whole: an unreadable file, a
 // missing or unknown column, a tenant column, too many rows.
 type FileError struct{ Reason string }
@@ -83,6 +107,10 @@ type ImportRow struct {
 	Line int
 	Edge NewEdge
 	Err  *RowError
+	// FromExport marks a row in the export's shape; Retired one the export
+	// says is retired.
+	FromExport bool
+	Retired    bool
 }
 
 // ImportedEdge is a row that was written.
@@ -96,6 +124,7 @@ type ImportedEdge struct {
 type ImportResult struct {
 	Created  []ImportedEdge
 	Rejected []RowError
+	Skipped  []SkippedRow
 	Written  bool
 }
 
@@ -224,7 +253,7 @@ func checkColumn(name string, seen map[string]bool) error {
 	switch {
 	case tenantColumns[name]:
 		return &FileError{Reason: "the file names a tenant; the tenant comes from the credential"}
-	case !isImportColumn(name):
+	case !slices.Contains(ImportColumns, name) && !exportOnly(name):
 		return &FileError{Reason: "the file has a column that is not one of " + strings.Join(ImportColumns, ", ")}
 	case seen[name]:
 		return &FileError{Reason: "the column " + name + " appears twice"}
@@ -233,18 +262,28 @@ func checkColumn(name string, seen map[string]bool) error {
 	return nil
 }
 
-func isImportColumn(name string) bool {
-	for _, c := range ImportColumns {
-		if c == name {
-			return true
-		}
+// unquoteExported takes off the quote the export puts before a cell a
+// spreadsheet would read as a formula (internal/export).
+func unquoteExported(v string) string {
+	if len(v) > 1 && v[0] == '\'' && strings.IndexByte("=+-@\t\r", v[1]) >= 0 {
+		return v[1:]
 	}
-	return false
+	return v
 }
 
 func rowFromFields(n, line int, f map[string]string) ImportRow {
-	get := func(k string) string { return strings.TrimSpace(f[k]) }
-	row := ImportRow{Row: n, Line: line, Edge: NewEdge{
+	_, hasID := f["id"]
+	_, hasStatus := f["status"]
+	_, hasCreator := f["created_by_id"]
+	fromExport := hasID && hasStatus && hasCreator
+	get := func(k string) string {
+		v := f[k]
+		if fromExport {
+			v = unquoteExported(v)
+		}
+		return strings.TrimSpace(v)
+	}
+	row := ImportRow{Row: n, Line: line, FromExport: fromExport, Edge: NewEdge{
 		Framework:        get("framework"),
 		FrameworkVersion: get("framework_version"),
 		RequirementCode:  get("requirement_code"),
@@ -254,6 +293,16 @@ func rowFromFields(n, line int, f map[string]string) ImportRow {
 		Rationale:        get("rationale"),
 		SourceRef:        get("source_ref"),
 	}}
+	// A status column never brings a retired mapping back.
+	switch strings.ToLower(get("status")) {
+	case "", StatusActive:
+	case StatusRetired:
+		row.Retired = true
+		return row
+	default:
+		row.Err = rowInvalid(n, line, "status must be active or retired")
+		return row
+	}
 	raw := get("strength")
 	if raw == "" {
 		row.Err = rowInvalid(n, line, "strength is required")
@@ -292,9 +341,23 @@ func (s *Store) Import(ctx context.Context, rows []ImportRow, partial bool, acto
 				res.Rejected = append(res.Rejected, *row.Err)
 				continue
 			}
+			if row.Retired {
+				res.Skipped = append(res.Skipped, SkippedRow{Row: row.Row, Line: row.Line, Reason: SkippedRetired})
+				continue
+			}
 			edge, rowErr, err := importRow(ctx, tx, tenantID, row, actor)
 			if err != nil {
 				return err
+			}
+			if rowErr != nil && rowErr.Code == "overlay_edge_exists" && row.FromExport {
+				same, err := alreadyHeld(ctx, tx, tenantID, row.Edge)
+				if err != nil {
+					return err
+				}
+				if same {
+					res.Skipped = append(res.Skipped, SkippedRow{Row: row.Row, Line: row.Line, Reason: SkippedPresent})
+					continue
+				}
 			}
 			if rowErr != nil {
 				res.Rejected = append(res.Rejected, *rowErr)
@@ -302,7 +365,9 @@ func (s *Store) Import(ctx context.Context, rows []ImportRow, partial bool, acto
 			}
 			res.Created = append(res.Created, ImportedEdge{Row: row.Row, Edge: edge})
 		}
-		if len(res.Created) == 0 || (len(res.Rejected) > 0 && !partial) {
+		// Nothing new is a failure only when there is nothing to skip either.
+		nothing := len(res.Created) == 0 && (len(res.Rejected) > 0 || len(res.Skipped) == 0)
+		if nothing || (len(res.Rejected) > 0 && !partial) {
 			return errRollback
 		}
 		return nil
@@ -316,6 +381,28 @@ func (s *Store) Import(ctx context.Context, rows []ImportRow, partial bool, acto
 	}
 	res.Written = true
 	return res, nil
+}
+
+// alreadyHeld reports whether the organisation's active edge on the row's
+// requirement and anchor says exactly what the row says.
+func alreadyHeld(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in NewEdge) (bool, error) {
+	rows, err := dbx.New(tx).ListOverlayEdges(ctx, dbx.ListOverlayEdgesParams{
+		TenantID: pgUUID(tenantID), FrameworkSlug: optional(in.Framework), RequirementCode: optional(in.RequirementCode),
+		AnchorCode: optional(in.AnchorCode), Status: optional(StatusActive),
+	})
+	if err != nil {
+		return false, fmt.Errorf("mapping overlay: list: %w", err)
+	}
+	text := func(s string) string { return strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n")) }
+	for _, r := range rows {
+		e := edgeFromView(dbx.GetOverlayEdgeViewRow(r))
+		if (in.FrameworkVersion == "" || e.FrameworkVersion == in.FrameworkVersion) &&
+			e.SCFRelease == in.SCFRelease && e.RelationshipType == in.RelationshipType &&
+			e.Strength == in.Strength && text(e.Rationale) == text(in.Rationale) && text(e.SourceRef) == text(in.SourceRef) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // importRow writes one row under a savepoint, so a refused row (including a
@@ -370,6 +457,12 @@ func Classify(err error) (code, reason string, ok bool) {
 		return "already_retired", "the overlay edge is already retired", true
 	case errors.Is(err, ErrNotFound):
 		return "not_found", "overlay edge not found", true
+	case errors.Is(err, ErrCarryVersions):
+		return "carry_versions_not_found", "no such pair of versions of your own framework", true
+	case errors.Is(err, ErrCarryNotCurrent):
+		return "carry_target_not_current", "this version is not the framework's current one", true
+	case errors.Is(err, ErrCarryChanged):
+		return "carry_over_changed", "the mappings changed since you looked; check the list and confirm again", true
 	case errors.As(err, &remap):
 		return "invalid_remap_decision", remap.Reason, true
 	case errors.Is(err, ErrRemapNotFound):
