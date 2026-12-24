@@ -58,47 +58,49 @@ type SectionRecord struct {
 	ModelProvider string     `json:"model_provider"`
 	CloudRouted   bool       `json:"cloud_routed"`
 	UpdatedAt     time.Time  `json:"updated_at"`
-	ContentHash   string     `json:"content_hash"`
+	ContentHash   string     `json:"content_hash,omitempty"`
 }
 
 // Sections returns the period's stored sections in canonical order. With
-// approvedOnly, unapproved sections are left out and no model draft is
-// returned: a draft is not shown to anyone who cannot approve it.
+// approvedOnly, unapproved sections are left out, and neither the model draft
+// nor the content hash (which covers it) is returned: that caller cannot
+// approve or reject.
 func (s *Store) Sections(ctx context.Context, periodEnd string, approvedOnly bool) ([]SectionRecord, error) {
 	out := []SectionRecord{}
-	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, _ *dbx.Queries, tenantID uuid.UUID) error {
-		rows, err := tx.Query(ctx, `
-			SELECT id::text, section_key, period_end, raw_draft, final_text, citations,
-			       human_approved, COALESCE(human_approver, ''),
-			       model_name, model_version, model_provider, updated_at
-			FROM board_narrative_sections
-			WHERE tenant_id = $1 AND period_end = $2 AND (human_approved OR NOT $3)`,
-			pgUUID(tenantID), periodEnd, approvedOnly)
+	err := s.inTx(ctx, func(ctx context.Context, _ pgx.Tx, q *dbx.Queries, tenantID uuid.UUID) error {
+		rows, err := q.ListBoardNarrativeSections(ctx, dbx.ListBoardNarrativeSectionsParams{
+			TenantID:     pgUUID(tenantID),
+			PeriodEnd:    periodEnd,
+			ApprovedOnly: approvedOnly,
+		})
 		if err != nil {
 			return fmt.Errorf("boardnarrative: list sections: %w", err)
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var r SectionRecord
-			var key string
-			var citations []byte
-			if err := rows.Scan(&r.RecordID, &key, &r.PeriodEnd, &r.Draft, &r.FinalText, &citations,
-				&r.HumanApproved, &r.HumanApprover,
-				&r.ModelName, &r.ModelVersion, &r.ModelProvider, &r.UpdatedAt); err != nil {
-				return fmt.Errorf("boardnarrative: scan section: %w", err)
+		for _, row := range rows {
+			approved := approvedFromRow(row)
+			r := SectionRecord{
+				RecordID:      approved.RecordID,
+				Section:       approved.Section,
+				PeriodEnd:     row.PeriodEnd,
+				FinalText:     approved.FinalText,
+				HumanApproved: approved.HumanApproved,
+				HumanApprover: approved.HumanApprover,
+				ModelName:     row.ModelName,
+				ModelVersion:  row.ModelVersion,
+				ModelProvider: row.ModelProvider,
+				CloudRouted:   isCloudProvider(row.ModelProvider),
+				UpdatedAt:     row.UpdatedAt.Time,
 			}
-			if err := json.Unmarshal(citations, &r.Citations); err != nil {
+			if err := json.Unmarshal(row.Citations, &r.Citations); err != nil {
 				return fmt.Errorf("boardnarrative: decode citations: %w", err)
 			}
-			r.Section = SectionKey(key)
-			r.ContentHash = ContentHash(r.Draft, r.FinalText, citations)
-			r.CloudRouted = isCloudProvider(r.ModelProvider)
-			if approvedOnly {
-				r.Draft = ""
+			if !approvedOnly {
+				r.Draft = row.RawDraft
+				r.ContentHash = ContentHash(row.RawDraft, row.FinalText, row.Citations)
 			}
 			out = append(out, r)
 		}
-		return rows.Err()
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -114,35 +116,29 @@ func (s *Store) Sections(ctx context.Context, periodEnd string, approvedOnly boo
 // what the caller read; a section that has changed since is kept. The audit row
 // names the section, the period and the generation the draft came from.
 func (s *Store) Reject(ctx context.Context, recordID uuid.UUID, contentHash, actor string) error {
-	return s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, _ *dbx.Queries, tenantID uuid.UUID) error {
-		var section, periodEnd, draft, finalText string
-		var citations []byte
-		var approved bool
-		err := tx.QueryRow(ctx, `
-			SELECT section_key, period_end, raw_draft, final_text, citations, human_approved
-			FROM board_narrative_sections
-			WHERE tenant_id = $1 AND id = $2
-			FOR UPDATE`, pgUUID(tenantID), pgUUID(recordID)).Scan(&section, &periodEnd, &draft, &finalText, &citations, &approved)
+	return s.inTx(ctx, func(ctx context.Context, _ pgx.Tx, q *dbx.Queries, tenantID uuid.UUID) error {
+		row, err := q.LockBoardNarrativeSection(ctx, dbx.LockBoardNarrativeSectionParams{
+			TenantID: pgUUID(tenantID), ID: pgUUID(recordID),
+		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrRecordNotFound
 		}
 		if err != nil {
 			return fmt.Errorf("boardnarrative: read section: %w", err)
 		}
-		if approved {
+		if row.HumanApproved {
 			return ErrSectionApproved
 		}
-		if ContentHash(draft, finalText, citations) != contentHash {
+		if ContentHash(row.RawDraft, row.FinalText, row.Citations) != contentHash {
 			return ErrSectionChanged
 		}
 
-		var generationID string
-		err = tx.QueryRow(ctx, `
-			SELECT id::text FROM ai_generations
-			WHERE tenant_id = $1 AND surface = $2 AND surface_subject = $3 AND raw_draft = $4
-			ORDER BY created_at DESC, id DESC
-			LIMIT 1`,
-			pgUUID(tenantID), string(llm.SurfaceBoardNarrative), periodEnd+":"+section, draft).Scan(&generationID)
+		generation, err := q.FindBoardNarrativeGeneration(ctx, dbx.FindBoardNarrativeGenerationParams{
+			TenantID:       pgUUID(tenantID),
+			Surface:        string(llm.SurfaceBoardNarrative),
+			SurfaceSubject: row.PeriodEnd + ":" + row.SectionKey,
+			RawDraft:       row.RawDraft,
+		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoGeneration
 		}
@@ -150,17 +146,19 @@ func (s *Store) Reject(ctx context.Context, recordID uuid.UUID, contentHash, act
 			return fmt.Errorf("boardnarrative: find generation: %w", err)
 		}
 
-		reason := fmt.Sprintf("section %s, period %s, generation %s", section, periodEnd, generationID)
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO decision_audit_log
-				(tenant_id, user_id, action, resource_type, resource_id, result, reason, subject_module)
-			VALUES ($1, $2, $3, 'board_narrative_section', $4, 'allow', $5, 'core')`,
-			pgUUID(tenantID), actor, ActionReject, recordID.String(), reason); err != nil {
+		if err := q.InsertBoardNarrativeRejectAudit(ctx, dbx.InsertBoardNarrativeRejectAuditParams{
+			TenantID:   pgUUID(tenantID),
+			UserID:     actor,
+			Action:     ActionReject,
+			ResourceID: recordID.String(),
+			Reason: fmt.Sprintf("section %s, period %s, generation %s",
+				row.SectionKey, row.PeriodEnd, uuid.UUID(generation.Bytes)),
+		}); err != nil {
 			return fmt.Errorf("boardnarrative: audit reject: %w", err)
 		}
-		if _, err := tx.Exec(ctx,
-			`DELETE FROM board_narrative_sections WHERE tenant_id = $1 AND id = $2`,
-			pgUUID(tenantID), pgUUID(recordID)); err != nil {
+		if err := q.DeleteBoardNarrativeSection(ctx, dbx.DeleteBoardNarrativeSectionParams{
+			TenantID: pgUUID(tenantID), ID: pgUUID(recordID),
+		}); err != nil {
 			return fmt.Errorf("boardnarrative: delete draft: %w", err)
 		}
 		return nil

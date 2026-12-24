@@ -32,8 +32,9 @@ export type StoredSection = {
   model_provider: string;
   cloud_routed: boolean;
   updated_at: string;
-  // Identifies what was read; reject sends it back.
-  content_hash: string;
+  // Identifies what was read; reject sends it back. Absent for a caller who
+  // cannot reject.
+  content_hash?: string;
 };
 
 // The text an editor starts from.
@@ -71,6 +72,29 @@ export function approvalBlocker(
     return "Keep at least one of this section's citations in the text.";
   }
   return "";
+}
+
+// The withheld-draft copy says to write the section by hand. This page has no
+// editor for a section with nothing stored, so it offers a retry instead.
+export function withheldMessage(message: string): string {
+  return `${message.replace(
+    / Write the section manually[^.]*\./,
+    "",
+  )} Try generating again.`;
+}
+
+// What regenerating would destroy, or "" when there is nothing to lose.
+export function regenerateWarning(
+  approved: boolean,
+  unsavedEdits: boolean,
+): string {
+  const lost = [
+    approved ? "removes its approval" : "",
+    unsavedEdits ? "discards your unsaved edits" : "",
+  ].filter(Boolean);
+  return lost.length
+    ? `Regenerating replaces this section and ${lost.join(" and ")}.`
+    : "";
 }
 
 export function citationHref(c: NarrativeCitation): string {

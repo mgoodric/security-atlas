@@ -123,7 +123,7 @@ func TestIntegration_ListHidesUnapprovedFromNonAdmins(t *testing.T) {
 		t.Fatalf("Approve: %v", err)
 	}
 	got = f.list(t, f.tenant, false)
-	if len(got) != 1 || got[0].FinalText != "Edited final text." || got[0].Draft != "" || !got[0].HumanApproved {
+	if len(got) != 1 || got[0].FinalText != "Edited final text." || got[0].Draft != "" || got[0].ContentHash != "" || !got[0].HumanApproved {
 		t.Fatalf("non-admin list after approval: %+v", got)
 	}
 }

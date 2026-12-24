@@ -44,12 +44,19 @@ function json(body: unknown, status = 200) {
 async function open(
   page: Page,
   sections: ReturnType<typeof record>[],
-  opts: { isTenantAdmin?: boolean; approveRefusal?: string } = {},
+  opts: {
+    isTenantAdmin?: boolean;
+    approveRefusal?: string;
+    meFails?: boolean;
+  } = {},
 ) {
   const sent: { path: string; body: unknown }[] = [];
   const context = page.context();
-  await context.route("**/api/me", (route) =>
-    route.fulfill(
+  await context.route("**/api/me", (route) => {
+    if (opts.meFails) {
+      return route.fulfill(json({ error: "platform error" }, 500));
+    }
+    return route.fulfill(
       json({
         user_id: "u1",
         roles: ["grc_engineer"],
@@ -58,8 +65,8 @@ async function open(
         is_tenant_admin: opts.isTenantAdmin ?? true,
         has_tenant_role: true,
       }),
-    ),
-  );
+    );
+  });
   await context.route("**/api/board/narrative?**", (route) =>
     route.fulfill(json({ sections })),
   );
@@ -116,6 +123,9 @@ test("approving one section records it and leaves the others alone", async ({
   await coverage.getByTestId("narrative-approve").click();
 
   await expect(coverage.getByTestId("narrative-state")).toHaveText("Approved");
+  await expect(
+    coverage.getByRole("heading", { name: "Control coverage" }),
+  ).toBeFocused();
   await expect(risk.getByTestId("narrative-state")).toHaveText("Not approved");
   expect(sent).toEqual([
     {
@@ -189,8 +199,17 @@ test("reject and regenerate-over-approval both ask first", async ({
   await expect(risk.getByTestId("narrative-confirm")).toContainText(
     "removes its approval",
   );
+  // Cancel has focus, and cancelling or Escape hands it back.
+  await expect(risk.getByTestId("narrative-confirm-cancel")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(risk.getByTestId("narrative-confirm")).toHaveCount(0);
+  await expect(risk.getByTestId("narrative-generate")).toBeFocused();
+  await risk.getByTestId("narrative-generate").click();
+  await risk.getByTestId("narrative-confirm-cancel").click();
+  await expect(risk.getByTestId("narrative-generate")).toBeFocused();
   expect(sent).toHaveLength(0);
-  await risk.getByTestId("narrative-confirm-yes").click();
+  await risk.getByTestId("narrative-generate").click();
+  await risk.getByTestId("narrative-confirm-ok").click();
   await expect(risk.getByTestId("narrative-withheld")).toContainText(
     "stored text is unchanged",
   );
@@ -201,8 +220,11 @@ test("reject and regenerate-over-approval both ask first", async ({
 
   await coverage.getByTestId("narrative-reject").click();
   expect(sent).toHaveLength(1);
-  await coverage.getByTestId("narrative-confirm-yes").click();
+  await coverage.getByTestId("narrative-confirm-ok").click();
   await expect(coverage.getByTestId("narrative-state")).toHaveText("No text");
+  await expect(
+    coverage.getByRole("heading", { name: "Control coverage" }),
+  ).toBeFocused();
   expect(sent[1]).toEqual({
     path: "reject",
     body: {
@@ -210,6 +232,54 @@ test("reject and regenerate-over-approval both ask first", async ({
       content_hash: "hash-control_coverage_summary",
     },
   });
+});
+
+test("regenerating asks before discarding edits or a newer approval", async ({
+  authedPage: page,
+}) => {
+  const sections = [
+    record("control_coverage_summary"),
+    record("risk_posture_summary"),
+  ];
+  const sent = await open(page, sections);
+  const coverage = card(page, "control_coverage_summary");
+  const risk = card(page, "risk_posture_summary");
+
+  await coverage.getByTestId("narrative-text").fill(`Mine (${CONTROL}).`);
+  await coverage.getByTestId("narrative-generate").click();
+  await expect(coverage.getByTestId("narrative-confirm")).toContainText(
+    "unsaved edits",
+  );
+
+  // Someone else approves after this page loaded.
+  Object.assign(sections[1], { human_approved: true, final_text: "Theirs." });
+  await risk.getByTestId("narrative-generate").click();
+  await expect(risk.getByTestId("narrative-confirm")).toContainText(
+    "removes its approval",
+  );
+  expect(sent).toHaveLength(0);
+});
+
+test("a failed permission check is reported", async ({ authedPage: page }) => {
+  await open(page, [record("control_coverage_summary")], { meFails: true });
+  await expect(page.getByTestId("narrative-me-error")).toBeVisible();
+  await expect(page.getByTestId("narrative-state")).toHaveCount(0);
+});
+
+test("a later refusal replaces an earlier one", async ({
+  authedPage: page,
+}) => {
+  await open(page, [record("control_coverage_summary")], {
+    approveRefusal: "approve this in the web app",
+  });
+  const coverage = card(page, "control_coverage_summary");
+  await coverage.getByTestId("narrative-approve").click();
+  await expect(coverage.getByTestId("narrative-failure")).toBeVisible();
+  await coverage.getByTestId("narrative-generate").click();
+  await expect(coverage.getByTestId("narrative-withheld")).toContainText(
+    "Try generating again.",
+  );
+  await expect(coverage.getByTestId("narrative-failure")).toHaveCount(0);
 });
 
 test("someone who cannot approve reads the narrative without controls", async ({

@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   approvalBlocker,
   citationHref,
+  regenerateWarning,
+  withheldMessage,
   shownAsApproved,
   storedText,
   type StoredSection,
@@ -59,4 +61,28 @@ describe("approval state", () => {
 it("links a citation to its record", () => {
   expect(citationHref(cites[0])).toBe(`/controls/${ID}`);
   expect(citationHref({ kind: "evidence", id: ID })).toBe(`/evidence/${ID}`);
+});
+
+it("offers a retry, not a manual write, for a withheld draft", () => {
+  expect(
+    withheldMessage(
+      "The AI draft had no citations and was withheld. Write the section manually.",
+    ),
+  ).toBe(
+    "The AI draft had no citations and was withheld. Try generating again.",
+  );
+  expect(
+    withheldMessage(
+      "Board-narrative AI is temporarily unavailable. Write the section manually or try again.",
+    ),
+  ).toBe(
+    "Board-narrative AI is temporarily unavailable. Try generating again.",
+  );
+});
+
+it("warns about exactly what regenerating loses", () => {
+  expect(regenerateWarning(false, false)).toBe("");
+  expect(regenerateWarning(true, false)).toMatch(/removes its approval\.$/);
+  expect(regenerateWarning(false, true)).toMatch(/unsaved edits\.$/);
+  expect(regenerateWarning(true, true)).toMatch(/approval and discards/);
 });

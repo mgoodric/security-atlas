@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useRef, useState } from "react";
 
 import { PageShell } from "@/components/shell/page-shell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -17,6 +17,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { ConfirmInline } from "@/components/ui/row-actions";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TONE_CHIP } from "@/components/board-pack/tone";
 import { getMe } from "@/lib/api/me";
@@ -28,9 +29,11 @@ import {
   citationHref,
   generateSection,
   getNarrative,
+  regenerateWarning,
   rejectSection,
   shownAsApproved,
   storedText,
+  withheldMessage,
   type StoredSection,
 } from "@/lib/board/narrative-page";
 import { pageTitle } from "@/lib/page-titles";
@@ -58,31 +61,78 @@ function Section({
   onChanged: () => Promise<unknown>;
 }) {
   const [text, setText] = useState(stored ? storedText(stored) : "");
-  const [confirming, setConfirming] = useState<"" | "regenerate" | "reject">(
-    "",
-  );
+  // A changed record starts the editor again from the server. The section
+  // stays mounted, so focus can be put on its heading after an action.
+  const version = `${stored?.record_id ?? ""}:${stored?.updated_at ?? ""}`;
+  const [loaded, setLoaded] = useState(version);
+  if (loaded !== version) {
+    setLoaded(version);
+    setText(stored ? storedText(stored) : "");
+  }
+  // What the open confirmation says would be lost, or null when none is open.
+  const [confirming, setConfirming] = useState<{
+    action: "regenerate" | "reject";
+    prompt: string;
+  } | null>(null);
   const [withheld, setWithheld] = useState<NarrativeViewModel | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const rejectRef = useRef<HTMLButtonElement>(null);
+  const generateRef = useRef<HTMLButtonElement>(null);
+
+  async function changed() {
+    await onChanged();
+    headingRef.current?.focus();
+  }
 
   const generate = useMutation({
     mutationFn: () => generateSection(periodEnd, sectionKey),
     onSuccess: async (vm) => {
-      setConfirming("");
       setWithheld(vm.status === "drafted" ? null : vm);
-      if (vm.status === "drafted") await onChanged();
+      if (vm.status === "drafted") await changed();
+      else headingRef.current?.focus();
     },
   });
   const approve = useMutation({
     mutationFn: () => approveSection(stored?.record_id ?? "", text),
-    onSuccess: onChanged,
+    onSuccess: changed,
   });
   const reject = useMutation({
     mutationFn: () =>
       rejectSection(stored?.record_id ?? "", stored?.content_hash ?? ""),
-    onSuccess: onChanged,
+    onSuccess: changed,
+  });
+  // Regenerating asks first when it would destroy something: unsaved edits, or
+  // an approval the server holds now, which may be newer than the page's.
+  const regenerate = useMutation({
+    mutationFn: async () =>
+      (await getNarrative(periodEnd)).find((s) => s.section === sectionKey),
+    onSuccess: (current) => {
+      const prompt = regenerateWarning(
+        current?.human_approved === true,
+        stored ? text !== storedText(stored) : false,
+      );
+      if (prompt) setConfirming({ action: "regenerate", prompt });
+      else generate.mutate();
+    },
   });
 
-  const busy = generate.isPending || approve.isPending || reject.isPending;
-  const failure = approve.error ?? reject.error ?? generate.error;
+  // Each action starts clean, so the message shown is the latest one's.
+  function start(run: () => void) {
+    approve.reset();
+    reject.reset();
+    generate.reset();
+    regenerate.reset();
+    setWithheld(null);
+    run();
+  }
+
+  const busy =
+    generate.isPending ||
+    approve.isPending ||
+    reject.isPending ||
+    regenerate.isPending;
+  const failure =
+    approve.error ?? reject.error ?? regenerate.error ?? generate.error;
   const citations = stored?.citations ?? [];
   const approved = stored ? shownAsApproved(stored, text) : false;
   const edited = stored ? text !== storedText(stored) : false;
@@ -94,8 +144,15 @@ function Section({
     <Card data-testid={`narrative-section-${sectionKey}`}>
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2">
-          <h2>{label}</h2>
+          <h2
+            ref={headingRef}
+            tabIndex={-1}
+            aria-describedby={`${textId}-state`}
+          >
+            {label}
+          </h2>
           <Badge
+            id={`${textId}-state`}
             variant="outline"
             className={approved ? TONE_CHIP.pass : WARN}
             data-testid="narrative-state"
@@ -184,7 +241,7 @@ function Section({
           <Alert variant="destructive" data-testid="narrative-withheld">
             <AlertTitle>No new draft</AlertTitle>
             <AlertDescription>
-              {withheld.message}
+              {withheldMessage(withheld.message)}
               {stored ? " The stored text is unchanged." : null}
             </AlertDescription>
           </Alert>
@@ -196,33 +253,29 @@ function Section({
         ) : null}
 
         {isAdmin && confirming ? (
-          <div
-            className="space-y-2 rounded-md border p-3 text-sm"
+          <ConfirmInline
+            prompt={confirming.prompt}
+            confirmLabel={
+              confirming.action === "reject" ? "Delete the draft" : "Regenerate"
+            }
+            busy={busy}
+            returnFocus={() =>
+              confirming.action === "reject"
+                ? rejectRef.current
+                : generateRef.current
+            }
+            onCancel={() => setConfirming(null)}
+            onConfirm={() => {
+              setConfirming(null);
+              headingRef.current?.focus();
+              start(() =>
+                confirming.action === "reject"
+                  ? reject.mutate()
+                  : generate.mutate(),
+              );
+            }}
             data-testid="narrative-confirm"
-          >
-            <p>
-              {confirming === "reject"
-                ? "Rejecting deletes this draft. The generation record keeps its text."
-                : "Regenerating replaces this text and removes its approval."}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="destructive"
-                disabled={busy}
-                onClick={() =>
-                  confirming === "reject" ? reject.mutate() : generate.mutate()
-                }
-                data-testid="narrative-confirm-yes"
-              >
-                {confirming === "reject"
-                  ? "Delete the draft"
-                  : "Regenerate and remove approval"}
-              </Button>
-              <Button variant="outline" onClick={() => setConfirming("")}>
-                Cancel
-              </Button>
-            </div>
-          </div>
+          />
         ) : null}
 
         {isAdmin && !confirming ? (
@@ -230,10 +283,7 @@ function Section({
             {stored && !approved ? (
               <Button
                 disabled={busy || blocker !== ""}
-                onClick={() => {
-                  reject.reset();
-                  approve.mutate();
-                }}
+                onClick={() => start(() => approve.mutate())}
                 data-testid="narrative-approve"
               >
                 {approve.isPending ? "Approving…" : "Approve section"}
@@ -241,22 +291,26 @@ function Section({
             ) : null}
             {stored && !stored.human_approved ? (
               <Button
+                ref={rejectRef}
                 variant="outline"
                 disabled={busy}
-                onClick={() => setConfirming("reject")}
+                onClick={() =>
+                  setConfirming({
+                    action: "reject",
+                    prompt:
+                      "Rejecting deletes this draft. The generation record keeps its text.",
+                  })
+                }
                 data-testid="narrative-reject"
               >
                 Reject draft
               </Button>
             ) : null}
             <Button
+              ref={generateRef}
               variant="outline"
               disabled={busy}
-              onClick={() =>
-                stored?.human_approved
-                  ? setConfirming("regenerate")
-                  : generate.mutate()
-              }
+              onClick={() => start(() => regenerate.mutate())}
               data-testid="narrative-generate"
             >
               {generate.isPending
@@ -337,6 +391,14 @@ function Narrative() {
         </Button>
       </form>
 
+      {meQ.isError ? (
+        <Alert variant="destructive" data-testid="narrative-me-error">
+          <AlertTitle>Could not check what you may do</AlertTitle>
+          <AlertDescription>
+            {meQ.error.message} Reload the page to try again.
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {periodEnd && (sectionsQ.isLoading || meQ.isLoading) ? (
         <Skeleton className="h-32 w-full" />
       ) : null}
@@ -346,15 +408,12 @@ function Narrative() {
           <AlertDescription>{sectionsQ.error.message}</AlertDescription>
         </Alert>
       ) : null}
-      {sectionsQ.data && !meQ.isLoading
+      {sectionsQ.data && meQ.data
         ? NARRATIVE_SECTIONS.map(({ key, label }) => {
             const stored = sectionsQ.data.find((s) => s.section === key);
             return (
               <Section
-                // A changed record starts the editor again from the server.
-                key={`${periodEnd}:${key}:${stored?.record_id ?? ""}:${
-                  stored?.updated_at ?? ""
-                }`}
+                key={`${periodEnd}:${key}`}
                 sectionKey={key}
                 label={label}
                 periodEnd={periodEnd}
