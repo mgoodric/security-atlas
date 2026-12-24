@@ -54,7 +54,9 @@ func newModuleAccessEnv(t *testing.T) *moduleAccessEnv {
 	srv := api.New(api.Config{})
 	srv.AttachDB(app)
 	srv.AttachAuthz(engine, authz.NewAuditWriter(app))
-	f := &moduleGateFixture{admin: srv.IssueTestJWT(t, testjwt.AdminFor(tid))}
+	web := testjwt.AdminFor(tid)
+	web.WebSignIn = true // setting module access takes one
+	f := &moduleGateFixture{admin: srv.IssueTestJWT(t, web)}
 	ts := httptest.NewServer(srv.HTTPHandlerForTests())
 	t.Cleanup(ts.Close)
 	f.url = ts.URL
@@ -69,6 +71,7 @@ func (e *moduleAccessEnv) member(t *testing.T, role string) (uuid.UUID, string) 
 	u := seedPeriodUser(t, e.migrate, e.tenant, "active", role)
 	c := testjwt.OwnerFor(uuid.MustParse(e.tenant), []string{role})
 	c.Subject = "user:" + u.String()
+	c.WebSignIn = true // a person in the web app
 	return u, e.srv.IssueTestJWT(t, c)
 }
 

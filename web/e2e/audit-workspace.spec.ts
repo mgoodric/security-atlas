@@ -60,6 +60,8 @@ async function mintJWT(userID: string, role: string): Promise<string> {
       user_id: `user:${userID}`,
       roles: [role],
       super_admin: false,
+      // Assigning auditors takes a web sign-in.
+      web_sign_in: true,
     }),
   });
   if (!res.ok) {

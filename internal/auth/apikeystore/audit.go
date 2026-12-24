@@ -31,8 +31,8 @@ type Actor struct {
 	Principal string
 }
 
-// keyAudit is one side of an API key audit row: the key's id, last4, flags
-// and roles. It has no field that can hold the bearer token or its hash;
+// keyAudit is one side of an API key audit row: the key's id, last4, owning
+// user id, flags and roles. It has no field that can hold the bearer token or its hash;
 // last4 identifies the key, and anything more would be a copy of the secret
 // in the audit log.
 type keyAudit struct {
@@ -52,6 +52,9 @@ type keyAudit struct {
 	// Purpose is the key's api_keys.purpose (#2849); absent on an
 	// ordinary key.
 	Purpose string `json:"purpose,omitempty"`
+	// OwnerUserID is the users(id) that owns the key; absent when no user
+	// does. The id only, never an email or name.
+	OwnerUserID string `json:"owner_user_id,omitempty"`
 }
 
 func keyAuditOf(c credstore.Credential) keyAudit {
@@ -66,6 +69,9 @@ func keyAuditOf(c credstore.Credential) keyAudit {
 		RotatedFrom:  c.RotatedFrom,
 		Label:        c.Label,
 		Purpose:      c.Purpose,
+	}
+	if owner, ok := credstore.CallerUserID(c); ok {
+		a.OwnerUserID = owner.String()
 	}
 	if json.Valid([]byte(c.ScopePredicate)) {
 		a.ScopePredicate = json.RawMessage(c.ScopePredicate)

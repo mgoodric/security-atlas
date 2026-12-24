@@ -1,9 +1,7 @@
 // Slice 108: GET /v1/me/sessions + DELETE /v1/me/sessions/{id} + DELETE /v1/me/sessions.
 //
-// Reads + revokes the caller's slice-034 sessions rows. The is_current flag uses the
-// atlas_session cookie when present (slice 034 OIDC flow set it on login); when the
-// caller is on a bearer-only path (BFF holding sa_session_token), no row is flagged
-// current — that's honest, not a bug. A spillover slice files BFF cookie forwarding.
+// Reads + revokes the caller's slice-034 sessions rows. The is_current row is the
+// one the caller's token was minted from, else the atlas_session cookie's.
 //
 // Cross-user revoke is OUT OF SCOPE for this slice. The SQL WHERE clause's user_id
 // guard ensures a cross-user id never touches another user's row; we return 404 (not
@@ -11,16 +9,26 @@
 package me
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
+	"slices"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	authapi "github.com/mgoodric/security-atlas/internal/api/auth"
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
+	"github.com/mgoodric/security-atlas/internal/api/oauth"
+	"github.com/mgoodric/security-atlas/internal/auth/jwtmw"
+	"github.com/mgoodric/security-atlas/internal/auth/localpassword"
 	"github.com/mgoodric/security-atlas/internal/auth/sessions"
+	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
 // SessionsHandler bundles the /v1/me/sessions routes.
@@ -57,9 +65,10 @@ type sessionWire struct {
 }
 
 func sessionWireFrom(s sessions.Session, currentID string) sessionWire {
+	handle := sessionHandle(s.ID)
 	w := sessionWire{
-		ID:         s.ID,
-		Last4:      last4OfSessionID(s.ID),
+		ID:         handle,
+		Last4:      handle[len(handle)-4:],
 		CreatedAt:  s.IssuedAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
 		IsCurrent:  s.ID == currentID && currentID != "",
 		UserAgent:  s.UserAgent,
@@ -74,15 +83,16 @@ func sessionWireFrom(s sessions.Session, currentID string) sessionWire {
 	return w
 }
 
-// last4OfSessionID extracts the last four chars of the session id for a human-readable
-// fingerprint on the wire. Session IDs are URL-safe-base64 43 chars; the trailing
-// four characters are random enough to disambiguate "this device" from "another
-// device" in the UI without leaking the full id (which is the cookie value).
-func last4OfSessionID(id string) string {
-	if len(id) <= 4 {
-		return id
+// sessionHandle names a session on the wire and in the audit log. The session
+// ID itself is the atlas_session cookie value: whoever reads it can replay it,
+// and any token of the user can list their sessions. The ID is 32 random
+// bytes, so the digest cannot be turned back into it.
+func sessionHandle(id string) string {
+	if id == "" {
+		return ""
 	}
-	return id[len(id)-4:]
+	sum := sha256.Sum256([]byte("atlas-session-handle\x00" + id))
+	return hex.EncodeToString(sum[:16])
 }
 
 // ----- handlers -----
@@ -107,12 +117,17 @@ func (h *SessionsHandler) ListSessions(w http.ResponseWriter, r *http.Request) {
 		httpresp.WriteError(w, http.StatusUnauthorized, "tenant context invalid")
 		return
 	}
+	ctx, tenantUUID, err = h.homeTenant(ctx, tenantUUID, userUUID)
+	if err != nil {
+		httperr.WriteInternal(w, r, "list sessions", err)
+		return
+	}
 	rows, err := h.sessions.ListForUser(ctx, tenantUUID, userUUID)
 	if err != nil {
 		httperr.WriteInternal(w, r, "list sessions", err)
 		return
 	}
-	currentID := currentSessionIDFromRequest(r)
+	currentID := currentSessionID(r, rows)
 	out := make([]sessionWire, len(rows))
 	for i, s := range rows {
 		out[i] = sessionWireFrom(s, currentID)
@@ -124,16 +139,21 @@ func (h *SessionsHandler) ListSessions(w http.ResponseWriter, r *http.Request) {
 
 }
 
-// RevokeSession handles DELETE /v1/me/sessions/{id}. Returns 204 on success, 404
-// when the id is unknown OR belongs to another user (avoids existence oracle). AC-8.
+// RevokeSession handles DELETE /v1/me/sessions/{id}: the session ends, and so
+// does every token minted from it. Returns 204 on success, 404 when the id is
+// unknown OR belongs to another user (avoids existence oracle). Repeating it
+// is a 204, so a revoke that failed part way can be retried. AC-8.
 func (h *SessionsHandler) RevokeSession(w http.ResponseWriter, r *http.Request) {
 	ctx, cred, ok := authnContext(r)
 	if !ok {
 		httpresp.WriteError(w, http.StatusUnauthorized, "tenant context missing")
 		return
 	}
-	id := chi.URLParam(r, "id")
-	if id == "" {
+	if refuseKeyToken(w, ctx) {
+		return
+	}
+	handle := chi.URLParam(r, "id")
+	if handle == "" {
 		httpresp.WriteError(w, http.StatusBadRequest, "session id required")
 		return
 	}
@@ -147,29 +167,58 @@ func (h *SessionsHandler) RevokeSession(w http.ResponseWriter, r *http.Request) 
 		httpresp.WriteError(w, http.StatusUnauthorized, "tenant context invalid")
 		return
 	}
-	updated, err := h.sessions.RevokeForUser(ctx, tenantUUID, userUUID, id)
+	ctx, tenantUUID, err = h.homeTenant(ctx, tenantUUID, userUUID)
 	if err != nil {
 		httperr.WriteInternal(w, r, "revoke session", err)
 		return
 	}
-	if !updated {
+	ids, err := h.sessions.UnexpiredIDs(ctx, tenantUUID, userUUID)
+	if err != nil {
+		httperr.WriteInternal(w, r, "revoke session", err)
+		return
+	}
+	var id string
+	for _, candidate := range ids {
+		if sessionHandle(candidate) == handle {
+			id = candidate
+			break
+		}
+	}
+	if id == "" {
 		httpresp.WriteError(w, http.StatusNotFound, "session not found")
 		return
 	}
-	auditBefore := map[string]any{"session_id": id, "revoked": false}
-	auditAfter := map[string]any{"session_id": id, "revoked": true}
+	signIns, found, err := h.sessions.RevokeForUser(ctx, tenantUUID, userUUID, id)
+	if err != nil {
+		httperr.WriteInternal(w, r, "revoke session", err)
+		return
+	}
+	if !found {
+		httpresp.WriteError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	// The device's access tokens outlive the session row.
+	if err := h.sessions.EndSignIns(ctx, signIns, oauth.AccessTokenLifetime, "user:"+userUUID.String(), authapi.ClientIP(r)); err != nil {
+		httperr.WriteInternal(w, r, "revoke session", err)
+		return
+	}
+	auditBefore := map[string]any{"session_id": handle, "revoked": false}
+	auditAfter := map[string]any{"session_id": handle, "revoked": true}
 	ah := &ProfileHandler{pool: h.pool}
 	_ = ah.writeAuditLog(ctx, tenantUUID, userUUID, "session.revoke", auditBefore, auditAfter)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// RevokeOtherSessions handles DELETE /v1/me/sessions. Revokes every valid session
-// for the caller except the one the request is on (identified by the atlas_session
-// cookie). AC-9.
+// RevokeOtherSessions handles DELETE /v1/me/sessions. Ends every sign-in of
+// the caller except the one the request is on: session rows and issued tokens,
+// in one transaction. AC-9.
 func (h *SessionsHandler) RevokeOtherSessions(w http.ResponseWriter, r *http.Request) {
 	ctx, cred, ok := authnContext(r)
 	if !ok {
 		httpresp.WriteError(w, http.StatusUnauthorized, "tenant context missing")
+		return
+	}
+	if refuseKeyToken(w, ctx) {
 		return
 	}
 	userUUID, ok := credstore.CallerUserID(cred)
@@ -182,19 +231,98 @@ func (h *SessionsHandler) RevokeOtherSessions(w http.ResponseWriter, r *http.Req
 		httpresp.WriteError(w, http.StatusUnauthorized, "tenant context invalid")
 		return
 	}
-	currentID := currentSessionIDFromRequest(r)
-	n, err := h.sessions.RevokeOthersForUser(ctx, tenantUUID, userUUID, currentID)
+	ctx, tenantUUID, err = h.homeTenant(ctx, tenantUUID, userUUID)
 	if err != nil {
 		httperr.WriteInternal(w, r, "revoke other sessions", err)
 		return
 	}
-	if n > 0 {
-		auditBefore := map[string]any{"keep_session_id": currentID, "revoked_count": 0}
-		auditAfter := map[string]any{"keep_session_id": currentID, "revoked_count": n}
-		ah := &ProfileHandler{pool: h.pool}
-		_ = ah.writeAuditLog(ctx, tenantUUID, userUUID, "session.revoke", auditBefore, auditAfter)
+	rows, err := h.sessions.ListForUser(ctx, tenantUUID, userUUID)
+	if err != nil {
+		httperr.WriteInternal(w, r, "revoke other sessions", err)
+		return
 	}
+	currentID := currentSessionID(r, rows)
+	var jti string
+	if claims := jwtmw.FromContext(ctx); claims != nil {
+		jti = claims.ID
+	}
+	n, err := localpassword.NewStore(h.pool, nil, nil).EndOtherSignIns(ctx, tenantUUID, userUUID, jti, currentID)
+	if err != nil {
+		httperr.WriteInternal(w, r, "revoke other sessions", err)
+		return
+	}
+	// Recorded even when no session row ended: tokens did.
+	keep := sessionHandle(currentID)
+	auditBefore := map[string]any{"keep_session_id": keep, "revoked_count": 0}
+	auditAfter := map[string]any{"keep_session_id": keep, "revoked_count": n}
+	ah := &ProfileHandler{pool: h.pool}
+	_ = ah.writeAuditLog(ctx, tenantUUID, userUUID, "session.revoke", auditBefore, auditAfter)
 	httpresp.WriteJSON(w, http.StatusOK, map[string]any{"revoked_count": n})
+}
+
+// refuseKeyToken answers 403 to a token exchanged from an API key: a key is
+// not a sign-in, and must not end its owner's. The web sign-in gate refuses it
+// first; this holds if the gate's route list and the router drift.
+func refuseKeyToken(w http.ResponseWriter, ctx context.Context) bool {
+	if claims := jwtmw.FromContext(ctx); claims != nil && claims.APIKey != nil {
+		httpresp.WriteError(w, http.StatusForbidden, "a token from an API key cannot end sessions")
+		return true
+	}
+	return false
+}
+
+// homeTenant returns the tenant holding userID's row, and ctx for it. The
+// sessions are there, whichever tenant the token has been switched to. It
+// looks only at tenants the signed token lists, under row-level security, and
+// keeps current when none of them has the row.
+func (h *SessionsHandler) homeTenant(ctx context.Context, current, userID uuid.UUID) (context.Context, uuid.UUID, error) {
+	claims := jwtmw.FromContext(ctx)
+	if claims == nil {
+		return ctx, current, nil
+	}
+	for _, t := range append([]uuid.UUID{current}, claims.AvailableTenants...) {
+		tctx, err := tenancy.WithTenant(ctx, t.String())
+		if err != nil {
+			return ctx, current, err
+		}
+		found, err := h.hasUser(tctx, t, userID)
+		if err != nil {
+			return ctx, current, err
+		}
+		if found {
+			return tctx, t, nil
+		}
+	}
+	return ctx, current, nil
+}
+
+func (h *SessionsHandler) hasUser(ctx context.Context, tenantID, userID uuid.UUID) (bool, error) {
+	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := tenancy.ApplyTenant(ctx, tx); err != nil {
+		return false, err
+	}
+	var found bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE tenant_id = $1 AND id = $2)`,
+		tenantID, userID).Scan(&found)
+	return found, err
+}
+
+// currentSessionID picks the row the request is on: the one the token was
+// minted from, else the atlas_session cookie's. The web app keeps no session
+// cookie for a password sign-in, so the token is what says.
+func currentSessionID(r *http.Request, rows []sessions.Session) string {
+	if claims := jwtmw.FromContext(r.Context()); claims != nil {
+		for _, s := range rows {
+			if slices.Contains(s.SignIns, claims.SignIn()) {
+				return s.ID
+			}
+		}
+	}
+	return currentSessionIDFromRequest(r)
 }
 
 // currentSessionIDFromRequest reads the slice 034 atlas_session cookie if present.

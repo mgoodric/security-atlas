@@ -296,14 +296,20 @@ upgrade means pulling the updated `docker-compose.edge.yml`
 relying on Watchtower alone.
 
 ```sh
+# Only the ghcr.io/mgoodric images are named: a bare `pull` also refreshes
+# Postgres and NATS, and `up -d` then recreates them. The old server is stopped
+# first, so that it does not serve while the new release migrates.
 cd ~/security-atlas && git pull        # refresh the compose template + .env.example
 docker compose \
   -f deploy/docker/docker-compose.edge.yml \
   --env-file deploy/docker/.env.edge \
   -p security-atlas-edge \
-  pull atlas-migrate-edge atlas-edge web-edge oscal-bridge-edge
-# ^ the ghcr.io/mgoodric images only; a bare `pull` also refreshes Postgres
-#   and NATS, and `up -d` then recreates them.
+  pull atlas-migrate-edge atlas-edge web-edge oscal-bridge-edge &&
+docker compose \
+  -f deploy/docker/docker-compose.edge.yml \
+  --env-file deploy/docker/.env.edge \
+  -p security-atlas-edge \
+  stop atlas-edge web-edge &&
 docker compose \
   -f deploy/docker/docker-compose.edge.yml \
   --env-file deploy/docker/.env.edge \

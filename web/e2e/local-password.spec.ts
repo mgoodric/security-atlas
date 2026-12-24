@@ -68,6 +68,8 @@ test.describe("#3226 — change and reset a local password", () => {
         user_id: `user:${ADMIN}`,
         roles: ["admin"],
         super_admin: false,
+        // Inviting and resetting take a web sign-in.
+        web_sign_in: true,
       }),
     );
   });

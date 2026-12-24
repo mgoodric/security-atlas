@@ -173,7 +173,7 @@ type keep struct {
 // issued JWTs and sign-ins still in flight (by session version),
 // authorization and device codes not yet redeemed, and open reset links. API
 // keys are not sessions and are left alone.
-func (s *Store) endSessions(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID, kept keep) error {
+func (s *Store) endSessions(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID, kept keep) (revoked int64, err error) {
 	steps := []struct {
 		what, sql string
 		args      []any
@@ -200,12 +200,16 @@ func (s *Store) endSessions(ctx context.Context, tx pgx.Tx, tenantID, userID uui
 			WHERE tenant_id = $1 AND user_id = $2 AND used_at IS NULL AND cancelled_at IS NULL`,
 			[]any{tenantID, userID}},
 	}
-	for _, step := range steps {
-		if _, err := tx.Exec(ctx, step.sql, step.args...); err != nil {
-			return fmt.Errorf("localpassword: %s: %w", step.what, err)
+	for i, step := range steps {
+		tag, err := tx.Exec(ctx, step.sql, step.args...)
+		if err != nil {
+			return 0, fmt.Errorf("localpassword: %s: %w", step.what, err)
+		}
+		if i == 0 {
+			revoked = tag.RowsAffected()
 		}
 	}
-	return nil
+	return revoked, nil
 }
 
 // auditState has no field that can hold a password, a secret or a hash.
@@ -280,12 +284,26 @@ func (s *Store) Change(ctx context.Context, in ChangeInput) error {
 		if err := setPassword(ctx, tx, in.TenantID, in.UserID, hash, a.hash); err != nil {
 			return err
 		}
-		if err := s.endSessions(ctx, tx, in.TenantID, in.UserID, keep{jti: in.JTI, sessionID: in.SessionID}); err != nil {
+		if _, err := s.endSessions(ctx, tx, in.TenantID, in.UserID, keep{jti: in.JTI, sessionID: in.SessionID}); err != nil {
 			return err
 		}
 		return audit(ctx, tx, in.TenantID, in.UserID, "user:"+in.UserID.String(),
 			ActionChange, auditState{Email: a.email})
 	})
+}
+
+// EndOtherSignIns ends every sign-in the user holds except the caller's, the
+// tokens those sign-ins already issued included ("sign out other devices"),
+// and returns how many sessions it ended. homeTenantID is the tenant of the
+// user row, which a token switched to another tenant is not on. keepJTI is the
+// one token that stays, so it is the one the caller is using, not its sign-in
+// ID; keepSessionID is the caller's session row. Either may be empty.
+func (s *Store) EndOtherSignIns(ctx context.Context, homeTenantID, userID uuid.UUID, keepJTI, keepSessionID string) (ended int64, err error) {
+	err = s.inTenant(ctx, homeTenantID, func(ctx context.Context, tx pgx.Tx) error {
+		ended, err = s.endSessions(ctx, tx, homeTenantID, userID, keep{jti: keepJTI, sessionID: keepSessionID})
+		return err
+	})
+	return ended, err
 }
 
 // issuerMayReset is the authority a link carries. It is checked when the link
@@ -483,7 +501,7 @@ func (s *Store) Redeem(ctx context.Context, token, plaintext string) error {
 		if err := setPassword(ctx, tx, tenantID, userID, hash, ""); err != nil {
 			return err
 		}
-		if err := s.endSessions(ctx, tx, tenantID, userID, keep{}); err != nil {
+		if _, err := s.endSessions(ctx, tx, tenantID, userID, keep{}); err != nil {
 			return err
 		}
 		// The issuer held the link, so the row names them too.
@@ -520,7 +538,7 @@ func (s *Store) OperatorSet(ctx context.Context, tenantID uuid.UUID, email, plai
 		if err := setPassword(ctx, tx, tenantID, userID, hash, ""); err != nil {
 			return err
 		}
-		if err := s.endSessions(ctx, tx, tenantID, userID, keep{}); err != nil {
+		if _, err := s.endSessions(ctx, tx, tenantID, userID, keep{}); err != nil {
 			return err
 		}
 		return audit(ctx, tx, tenantID, userID, "operator:atlas-cli", ActionResetOperator,

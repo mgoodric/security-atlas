@@ -120,6 +120,23 @@ func (q *Queries) GetTenantVendorInitialReviewDays(ctx context.Context, id pgtyp
 	return vendor_initial_review_days, err
 }
 
+const lockTenant = `-- name: LockTenant :one
+SELECT id
+FROM tenants
+WHERE id = $1
+FOR NO KEY UPDATE
+`
+
+// Lock the caller-tenant's row for the rest of the transaction, so a value
+// read next is the one an update replaces. NO KEY UPDATE leaves foreign-key
+// inserts into other tables unblocked.
+func (q *Queries) LockTenant(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockTenant, id)
+	var id_2 pgtype.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
 const updateTenantAllowSelfApproval = `-- name: UpdateTenantAllowSelfApproval :one
 UPDATE tenants
 SET allow_self_approval = $2

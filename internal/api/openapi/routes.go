@@ -296,7 +296,7 @@ var RouteSpecs = []RouteSpec{
 	{Method: "PATCH", Path: "/v1/themes/{ref}", Tag: "risks", Tier: "bearer", Internal: false, Summary: "PATCH /v1/themes/{ref} — rename an organisation theme; body {name?, description?}; rewrites every risk and aggregation rule that used the old name"},
 	{Method: "PATCH", Path: "/v1/vendors/{id}", Tag: "vendors", Tier: "bearer", Internal: false, Summary: "PATCH /v1/vendors/{id}"},
 	{Method: "POST", Path: "/auth/local/login", Tag: "auth", Tier: "none", Internal: false, Summary: "POST /auth/local/login — local sign-in; JSON body {tenant_id, email, password}. tenant_id may be omitted when the install has exactly one tenant; otherwise 400 tenant_id is required"},
-	{Method: "POST", Path: "/auth/logout", Tag: "auth", Tier: "none", Internal: false, Summary: "POST /auth/logout"},
+	{Method: "POST", Path: "/auth/logout", Tag: "auth", Tier: "none", Internal: false, Summary: "POST /auth/logout — end the cookie's session and its tokens; X-Tenant-Id names the home tenant (required on an install with several tenants: 400); 404 when that tenant holds no such session"},
 	{Method: "POST", Path: "/oauth/device_authorization", Tag: "oauth", Tier: "none", Internal: false, Summary: "POST /oauth/device_authorization — device authorization endpoint (RFC 8628)"},
 	{Method: "POST", Path: "/oauth/device_authorization/approve", Tag: "oauth", Tier: "none", Internal: false, Summary: "POST /oauth/device_authorization/approve — atlas-internal device approval hook"},
 	{Method: "POST", Path: "/oauth/device_authorization/deny", Tag: "oauth", Tier: "none", Internal: false, Summary: "POST /oauth/device_authorization/deny — atlas-internal device denial hook"},

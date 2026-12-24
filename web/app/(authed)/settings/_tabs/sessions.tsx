@@ -125,7 +125,7 @@ export function SessionsSection() {
                       <Badge variant="outline">current</Badge>
                     ) : confirming === s.id ? (
                       <ConfirmInline
-                        prompt="Revoke this session? That device is signed out immediately."
+                        prompt='Revoke this session? It is signed out immediately. A command-line login approved from it is not: end that by changing your password, or with "sign out other devices" (API only: DELETE /v1/me/sessions).'
                         confirmLabel="Revoke session"
                         ariaLabel={`Confirm: revoke session …${s.last4}`}
                         busy={revokeMut.isPending}

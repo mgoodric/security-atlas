@@ -57,6 +57,7 @@ type env3230 struct {
 	// web is a local-password sign-in of a tenant admin; session its cookie.
 	web     string
 	session *http.Cookie
+	auth    *authapi.Handler
 }
 
 func newEnv3230(t *testing.T) *env3230 {
@@ -118,9 +119,10 @@ func newEnv3230(t *testing.T) *env3230 {
 	srv.AttachOAuthHandler(handler)
 	srv.AttachAPIKeyStore(base.keys)
 	userStore := users.NewStoreWithAuthPool(app, admin)
-	srv.AttachAuthHandler(authapi.New(nil, userStore, sess, false, &authapi.LocalASConfig{
+	e.auth = authapi.New(nil, userStore, sess, false, &authapi.LocalASConfig{
 		Signer: e.signer, Resolver: resolver, Issuer: issuer3223,
-	}))
+	})
+	srv.AttachAuthHandler(e.auth)
 
 	ts := httptest.NewServer(srv.HTTPHandlerForTests())
 	t.Cleanup(ts.Close)
@@ -218,6 +220,7 @@ func (e *env3230) authCode(t *testing.T, iss string) string {
 		UserID: userID, IDPIssuer: iss, IDPSubject: iss,
 		CurrentTenantID: tenant, AvailableTenants: []uuid.UUID{tenant},
 		RolesJSON: []byte(`{"` + e.tenant + `":["admin"]}`), TTL: time.Minute,
+		SessionRef: oauthcode.SessionRef(e.session.Value),
 	}); err != nil {
 		t.Fatalf("insert code: %v", err)
 	}
@@ -457,9 +460,10 @@ func challenge3230(verifier string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-// #3329: every route the golden file marks "web" refuses every token that is
-// not a web sign-in, and lets a web sign-in past the gate. The gate answers
-// before the handler, so the path parameters need no records behind them;
+// #3329: every route the golden file marks "web" or "refuse+web" refuses every
+// token that is not a web sign-in, and lets a web sign-in past the gates. On a
+// "refuse+web" route the key gate answers a key-derived token first. The gates
+// answer before the handler, so the path parameters need no records behind them;
 // each package's own integration tests approve for real.
 func TestApprovalsNeedWebSignIn3329(t *testing.T) {
 	e := newEnv3230(t)
@@ -468,10 +472,10 @@ func TestApprovalsNeedWebSignIn3329(t *testing.T) {
 		t.Fatalf("read golden: %v", err)
 	}
 	param := regexp.MustCompile(`\{[^}]*\}`)
-	var routes [][2]string // method, path
+	var routes [][3]string // verdict, method, path
 	for line := range strings.Lines(string(raw)) {
-		if f := strings.Fields(line); len(f) == 3 && f[0] == "web" {
-			routes = append(routes, [2]string{f[1], param.ReplaceAllString(f[2], uuid.NewString())})
+		if f := strings.Fields(line); len(f) == 3 && (f[0] == "web" || f[0] == "refuse+web") {
+			routes = append(routes, [3]string{f[0], f[1], param.ReplaceAllString(f[2], uuid.NewString())})
 		}
 	}
 	if len(routes) == 0 {
@@ -481,16 +485,32 @@ func TestApprovalsNeedWebSignIn3329(t *testing.T) {
 	_, key := e.issue(t, e.web, `{"ttl_seconds":3600,"roles":["admin"]}`)
 	web := e.webTokens(t)
 	for _, route := range routes {
-		method, path := route[0], route[1]
+		verdict, method, path := route[0], route[1], route[2]
+		// Cloud LLM routing has no web page, so its refusal names the login.
+		want := "web app"
+		if path == "/v1/admin/llm-routing" {
+			want = "single-sign-on login"
+		}
 		for name, token := range refused {
 			status, out := e.call(t, method, path, token, "application/json", "{}")
 			msg, _ := out["error"].(string)
-			if status != http.StatusForbidden || out["code"] != "web_sign_in_required" || !strings.Contains(msg, "web app") {
+			if verdict == "refuse+web" && strings.HasPrefix(name, "API key") {
+				if status != http.StatusForbidden || !strings.HasPrefix(msg, "a token exchanged from an API key") {
+					t.Errorf("%s: %s = %d %v; want the key gate's 403", path, name, status, out)
+				}
+				continue
+			}
+			if status != http.StatusForbidden || out["code"] != "web_sign_in_required" || !strings.Contains(msg, want) {
 				t.Errorf("%s: %s = %d %v; want 403 web_sign_in_required", path, name, status, out)
 			}
 		}
 		if status, out := e.call(t, method, path, key, "application/json", "{}"); status != http.StatusUnauthorized {
 			t.Errorf("%s: raw API key = %d %v; want 401", path, status, out)
+		}
+		// Ending sessions would end the sign-ins this loop goes on using;
+		// the session tests make these calls for real.
+		if strings.HasPrefix(path, "/v1/me/sessions") {
+			continue
 		}
 		for name, token := range web {
 			status, out := e.call(t, method, path, token, "application/json", "{}")

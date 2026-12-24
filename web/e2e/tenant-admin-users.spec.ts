@@ -38,6 +38,8 @@ async function mintTenantAdminJWT(): Promise<string> {
       user_id: `user:${ADMIN}`,
       roles: ["admin"],
       super_admin: false,
+      // The spec grants a role, which takes a web sign-in.
+      web_sign_in: true,
     }),
   });
   if (!res.ok) {

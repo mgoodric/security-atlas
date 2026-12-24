@@ -374,6 +374,7 @@ func (a *AuthorizeEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		RolesJSON:           rolesJSON,
 		SuperAdmin:          identity.SuperAdmin,
 		SessionVersion:      sess.Version,
+		SessionRef:          oauthcode.SessionRef(c.Value),
 		TTL:                 a.codeTTL,
 	}); ierr != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error",
@@ -540,6 +541,18 @@ func (t *TokenEndpoint) handleAuthorizationCode(w http.ResponseWriter, r *http.R
 	// AC-31: mint JWT via tokensign.Sign.
 	now := t.now()
 	claims := buildAtlasClaimsForUser(t.issuer, ac, roles, now)
+	// Recorded before signing: a token the session does not know of could
+	// not be ended with it.
+	if err := t.codes.RecordSignIn(r.Context(), ac, claims.ID, time.Unix(claims.ExpiresAt, 0)); err != nil {
+		if errors.Is(err, oauthcode.ErrSessionEnded) {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_grant",
+				"authorization code is invalid")
+			return
+		}
+		writeOAuthError(w, http.StatusInternalServerError, "server_error",
+			"code redemption failed")
+		return
+	}
 	tok, signErr := t.signer.Sign(r.Context(), claims)
 	if signErr != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error",

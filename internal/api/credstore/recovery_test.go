@@ -55,6 +55,24 @@ func TestAuthenticate_ExpiredKeyRejected(t *testing.T) {
 	}
 }
 
+// An expired key is refused like a retired one: rotating must not give it a
+// new lifetime.
+func TestRotate_ExpiredKeyRejected(t *testing.T) {
+	s := New(0)
+	cred, _, err := s.Issue(recoveryTenant, "", nil, time.Hour)
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	s.byID[cred.ID].cred.IssuedAt = time.Now().Add(-2 * time.Hour)
+	_, bearer, _, err := s.Rotate(cred.ID)
+	if !errors.Is(err, ErrUnknownKey) || bearer != "" {
+		t.Fatalf("expired key: err = %v; want ErrUnknownKey and no bearer", err)
+	}
+	if len(s.byID) != 1 || !s.byID[cred.ID].retiresAt.IsZero() {
+		t.Fatalf("refused rotate changed the store: %d keys", len(s.byID))
+	}
+}
+
 func TestIssueRecoveryAdmin_MarkedExpiringAdmin(t *testing.T) {
 	s := New(0)
 	const issuer = "33333333-3333-3333-3333-333333333333"

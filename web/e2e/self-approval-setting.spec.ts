@@ -54,6 +54,8 @@ async function mintJWT(
       user_id: `user:${user}`,
       roles,
       super_admin: superAdmin,
+      // Changing Allow self-approval takes a web-app sign-in.
+      web_sign_in: true,
     }),
   });
   if (!res.ok) {

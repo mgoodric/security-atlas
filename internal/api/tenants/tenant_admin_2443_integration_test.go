@@ -41,6 +41,7 @@ func newRoleRouter(t *testing.T, tenantID uuid.UUID, liveRoles, claimRoles []str
 				TenantRoles: liveRoles,
 			})
 			ctx = jwtmw.WithClaimsForTest(ctx, &jwt.AtlasClaims{
+				WebSignIn:       true,
 				CurrentTenantID: tenantID,
 				Roles:           map[uuid.UUID][]string{tenantID: claimRoles},
 			})

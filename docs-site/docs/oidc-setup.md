@@ -30,7 +30,10 @@ the `oidc_idp_configs` table. You set it through the admin SSO surface:
 - the web UI at **`/admin/sso`**, or
 - the API: **`PATCH /v1/admin/sso`**.
 
-Both require an **admin** credential for the tenant you are configuring.
+Both require an **admin** of the tenant you are configuring, signed in to the
+web app. To call the API, use the token of a password or single-sign-on login:
+a command-line login or a machine client is refused (403
+`web_sign_in_required`).
 
 <!-- prettier-ignore-start -->
 !!! warning "There is no `OIDC_ISSUER_URL` environment variable"

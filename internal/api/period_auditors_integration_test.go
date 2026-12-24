@@ -181,6 +181,7 @@ func TestPeriodAuditors_AdminAssignsAndRemoves(t *testing.T) {
 	bearer := func(sub, role string) string {
 		c := testjwt.OwnerFor(tid, []string{role})
 		c.Subject = sub
+		c.WebSignIn = true // assigning auditors takes one
 		return srv.IssueTestJWT(t, c)
 	}
 	// Mint before building the handler: the first IssueTestJWT wires the

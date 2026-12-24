@@ -290,14 +290,15 @@ These commands need an admin `--token`, and they act only in that
 credential's tenant: a `--tenant` naming another tenant is refused, and
 `rotate` or `revoke` of another tenant's key reports it as unknown.
 
-`credentials rotate` refuses some keys, all of which `credentials revoke`
-still accepts:
+`credentials rotate` refuses some keys. `credentials revoke` still accepts
+them, except that it may report an expired key as unknown:
 
 | Key                            | What to do instead                                                               |
 | ------------------------------ | -------------------------------------------------------------------------------- |
 | A calendar feed token          | Revoke it; its owner then chooses **Subscribe in calendar** on the Calendar page |
 | A key owned by another user    | Revoke it and have a new key issued                                              |
 | A personal API key, even yours | Revoke it and create another                                                     |
+| An expired key                 | Have a new key issued; the old one already does not work, so needs no revoke     |
 
 A rotate returns the new bearer, so rotating another user's key would let you
 act as that user.

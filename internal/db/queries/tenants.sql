@@ -26,6 +26,15 @@ SELECT
 FROM tenants
 WHERE id = $1;
 
+-- name: LockTenant :one
+-- Lock the caller-tenant's row for the rest of the transaction, so a value
+-- read next is the one an update replaces. NO KEY UPDATE leaves foreign-key
+-- inserts into other tables unblocked.
+SELECT id
+FROM tenants
+WHERE id = $1
+FOR NO KEY UPDATE;
+
 -- name: GetTenantBundleGateMode :one
 -- Slice 608: read the caller-tenant's control-bundle upload gate policy.
 -- RLS scopes the row to the current tenant; the WHERE clause exists only so

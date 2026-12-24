@@ -63,6 +63,7 @@ async function mintAdminJWT(): Promise<string> {
     user_id: `user:${ADMIN}`,
     roles: ["admin"],
     super_admin: false,
+    web_sign_in: true,
   });
   return res.token as string;
 }

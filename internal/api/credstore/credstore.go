@@ -576,7 +576,8 @@ func (s *Store) rotateLocked(id string, persist func(pc PersistedCredential, pre
 		err = ErrUnknownKey
 		return
 	}
-	if !pred.retiresAt.IsZero() {
+	// An expired key is as dead as a retired one: a successor gets a fresh TTL.
+	if !pred.retiresAt.IsZero() || pred.cred.expired(time.Now().UTC()) {
 		err = ErrUnknownKey
 		return
 	}

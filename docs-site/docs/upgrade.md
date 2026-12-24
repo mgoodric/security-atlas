@@ -20,6 +20,25 @@ path.
     place; the checkpoint is the only rollback that always works.
 <!-- prettier-ignore-end -->
 
+<!-- prettier-ignore-start -->
+!!! warning "The server checks its database role at start"
+
+    `DATABASE_URL_APP` must log in as `atlas_app`; with any other role the new
+    server stops. Check it before upgrading: see
+    [the application connection check](install.md#upgrading-the-application-connection-is-checked).
+<!-- prettier-ignore-end -->
+
+<!-- prettier-ignore-start -->
+!!! warning "Watchtower does not run migrations"
+
+    A server that Watchtower updates can be newer than the schema. Run the
+    upgrade commands yourself: see [step 3](#3-apply-the-new-release). For the
+    Watchtower example, see
+    [moving to a new minor or major version](https://github.com/mgoodric/security-atlas/blob/main/docs/SELF_HOSTING.md#moving-to-a-new-minor-or-major-version);
+    for the edge stack, see
+    [edge-deploy.md](https://github.com/mgoodric/security-atlas/blob/main/docs/operations/edge-deploy.md#upgrading-pull-the-compose-not-just-the-image).
+<!-- prettier-ignore-end -->
+
 ---
 
 ## Before you start
@@ -146,6 +165,31 @@ updates running containers unless `WATCHTOWER_INCLUDE_STOPPED` is set, and
 `atlas-migrate` has exited, so a server it updates can be newer than the
 schema. After such an update, run the upgrade commands yourself.
 
+**Upgrading across the session-revocation migrations (`20261390` to `20261392`):
+stop every running `atlas` replica first, on Compose, Helm and native installs.** A replica
+still on the old release keeps returning session cookie values and writing them
+to the audit log, and the tokens it issues are not ended when their session is.
+
+- **Compose:** `$COMPOSE stop atlas web` before step 2 below (`$COMPOSE` as
+  defined there).
+- **Helm:** a plain `helm upgrade` rolls, and migrates while old pods still
+  serve. Follow [Upgrade order with Helm](#upgrade-order-with-helm).
+
+This upgrade also ends every server-side session, so users sign in again.
+Scripts that approve AI drafts, mappings, imports or remaps, or write mappings,
+with a token from an API key, a machine client or a command-line login are now
+refused; do those in the web app. So are scripts that confirm AI proposals.
+
+Scripts that change access or sign-in settings, turn Allow self-approval on or
+off, set the bundle gate to advisory or move it off `mandatory_tests`, or save
+cloud LLM routing, with a command-line login or a machine client are now refused; do those in the web app.
+Cloud LLM routing has no web page: send that request with the token of a password
+or single-sign-on login.
+
+`POST /auth/logout` now ends the session. On an install with several tenants a
+script that calls it must send `X-Tenant-Id` naming the session's home tenant:
+without the header it gets 400, and with another tenant 404.
+
 The compose bundle builds the security-atlas images from your checkout, so
 update the checkout first and pass `--build`: `pull` alone refreshes only
 the third-party images, and `up -d` without `--build` keeps the images it
@@ -225,8 +269,9 @@ A tenant holds one account per email address, whatever the letter case
 differ only in case, migration `20261357000000` stops and the upgrade does not
 go through. It changes no account. You can find and resolve them before any
 downtime: the list and the SQL below work while the old release still serves.
-The steps here are for Docker Compose; see
-[On Kubernetes](#duplicate-email-addresses-on-kubernetes) for Helm.
+The steps here are for Docker Compose. With Helm, follow
+[Upgrade order with Helm](#upgrade-order-with-helm), which uses steps 2, 4 and 5
+below.
 
 1. After building the new release's images (`$COMPOSE build`), list them
    (read-only, every tenant):
@@ -260,10 +305,12 @@ The steps here are for Docker Compose; see
    that account. Without this the next bootstrap fails. **Never set it to the
    address of the other account.**
 
-3. Run the list again until it prints `no duplicate email addresses`, then
-   upgrade, or run `$COMPOSE up -d` again if the migration had already stopped.
-   Before the upgrade, a sign-in or SCIM update can put the old address back,
-   so run the list again right before you upgrade.
+3. Run the list again until it prints `no duplicate email addresses`. Until
+   `atlas` stops, a sign-in or SCIM update can put an old address back, so
+   [stop it](#3-apply-the-new-release) (`$COMPOSE stop atlas web`), run the list
+   once more, then upgrade. If the migration stops, do not start the old release on
+   that database: resolve the duplicate and run `$COMPOSE up -d`, or
+   [roll back](#5-roll-back).
 
 4. Once the server is up, give the account you kept the roles it needs, under
    **Admin, Users** (**Add user**, or **Assign user to tenant**), and super
@@ -281,13 +328,16 @@ If your identity provider still sends the old address for an account you
 changed, its next sign-in or SCIM update for that account is refused. Remove
 that identity at the provider, or keep that account instead.
 
-### Duplicate email addresses on Kubernetes
+### Upgrade order with Helm
 
-With the Helm chart the `-migrate` Job runs before the new pods, so duplicates
-fail `helm upgrade` and the old pods keep serving. To check first, or to
-resolve after a failure, start a pod from the new release's bootstrap image.
-Use your namespace, your release tag, and `secrets.existingSecret` if you set
-one (otherwise `<fullname>-secrets`):
+The `-migrate` Job runs before the new pods, while the old pods still serve.
+Upgrade in this order.
+
+**1. While the old release serves, resolve
+[duplicate email addresses](#duplicate-email-addresses).** Start a pod from the
+new release's bootstrap image and list them. Use your namespace, your release
+tag, and `secrets.existingSecret` if you set one (otherwise
+`<fullname>-secrets`):
 
 ```sh
 kubectl -n security-atlas apply -f - <<'EOF'
@@ -313,7 +363,8 @@ kubectl -n security-atlas wait --for=condition=Ready --timeout=5m pod/atlas-dbto
 kubectl -n security-atlas exec atlas-dbtool -- atlas-cli users duplicate-emails
 ```
 
-Change an account's address (step 2 above) with:
+Change an account's address (step 2 of
+[Duplicate email addresses](#duplicate-email-addresses)) with:
 
 ```sh
 kubectl -n security-atlas exec -i atlas-dbtool -- sh -c \
@@ -326,25 +377,43 @@ SQL
 
 For the Default Administrator, set the chart value `bootstrap.defaultUserEmail`
 to its new address, on this `helm upgrade` and every later one. The warning in
-step 2 applies: never the other account's address.
+step 2 of
+[Duplicate email addresses](#duplicate-email-addresses) applies: never the other account's address.
 
-The old pods keep serving until the upgrade replaces them, so a sign-in or SCIM
-update can put an old address back. Right before you delete the pod, run the
-list again:
+**2. Scale atlas to 0** and wait until the second command lists no pod. Remove
+any autoscaler of your own on that Deployment first.
+
+```sh
+kubectl -n security-atlas scale deployment <fullname>-atlas --replicas=0
+kubectl -n security-atlas get pods \
+  -l app.kubernetes.io/instance=<release>,app.kubernetes.io/component=atlas
+```
+
+**3. Run the list once more.** Until atlas stopped, a sign-in or SCIM update
+could put an old address back. Continue when it prints
+`no duplicate email addresses`.
 
 ```sh
 kubectl -n security-atlas exec atlas-dbtool -- atlas-cli users duplicate-emails
 ```
 
 The pod stops after an hour. If it has, delete it and create it again with the
-commands above, then run the list.
+commands in step 1.
 
-Continue when it prints `no duplicate email addresses`. If a duplicate slips
-through, migration `20261357000000` stops and changes no account,
-`helm upgrade` fails, and the old pods keep serving.
+**4. Upgrade.** Delete the pod (`kubectl -n security-atlas delete pod
+atlas-dbtool`) and run `helm upgrade`, which sets `atlas.replicaCount` again.
+If it reports a conflict on `.spec.replicas` (Helm 4 server-side apply,
+after the `kubectl scale`), add `--force-conflicts`. Then follow steps 4 and 5 under
+[Duplicate email addresses](#duplicate-email-addresses).
 
-Then delete the pod (`kubectl -n security-atlas delete pod atlas-dbtool`), run
-`helm upgrade`, and follow steps 4 and 5.
+**If the migration stops**, `helm upgrade` fails and atlas stays at 0. The
+migration that stops on duplicates, `20261357000000`, runs before the
+session-revocation migrations (`20261390` to `20261392`). Those must run with no
+old replica serving, so **do not scale the old release back up on that
+database**. Create the pod again, resolve the duplicates it lists, and run
+`helm upgrade` again, or [roll back](#5-roll-back). Do not use
+`--rollback-on-failure` (`--atomic` in Helm 3) or `helm rollback` for this
+upgrade: both bring the old pods back.
 
 ---
 

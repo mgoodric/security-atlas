@@ -246,16 +246,14 @@ func (s *Service) requireOwnKey(caller credstore.Credential, id string) error {
 	return nil
 }
 
-// mayRotate refuses a rotation whose successor the caller must not get. A
-// rotate returns the new plaintext, so another user's key is refused: holding
-// it would be acting as that user. Revoking it stays open.
+// mayRotate is apikeystore.RotationAllowed as a gRPC status. A rotate returns
+// the new plaintext, so another user's key is refused: holding it would be
+// acting as that user. Revoking it stays open.
 func mayRotate(caller credstore.Credential) func(credstore.Credential) error {
+	allow := apikeystore.RotationAllowed(caller)
 	return func(key credstore.Credential) error {
-		if credstore.OwnedByUser(key) {
-			owner, _ := credstore.CallerUserID(key)
-			if self, isUser := credstore.CallerUserID(caller); !isUser || self != owner {
-				return status.Error(codes.PermissionDenied, "this key belongs to another user and cannot be rotated; revoke it instead")
-			}
+		if err := allow(key); err != nil {
+			return status.Error(codes.PermissionDenied, err.Error())
 		}
 		return nil
 	}

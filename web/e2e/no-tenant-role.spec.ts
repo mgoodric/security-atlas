@@ -58,7 +58,13 @@ function memberJWT(): Promise<string> {
 }
 
 function adminJWT(): Promise<string> {
-  return mintJWT({ tenant_id: TENANT, roles: ["admin"], super_admin: true });
+  // It changes roles, which takes a web sign-in.
+  return mintJWT({
+    tenant_id: TENANT,
+    roles: ["admin"],
+    super_admin: true,
+    web_sign_in: true,
+  });
 }
 
 async function signInAs(page: Page, bearer: string): Promise<void> {

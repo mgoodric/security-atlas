@@ -384,7 +384,9 @@ func (h *Handler) Rotate(w http.ResponseWriter, r *http.Request) {
 	if !h.callerMayHandle(w, r, cred, uid, true) {
 		return
 	}
-	successor, plain, predExp, err := h.store.Rotate(ctx, cred.TenantID, uid, auditActor(cred))
+	// The owner check is for every caller, admins included, and runs on the
+	// locked row.
+	successor, plain, predExp, err := h.store.RotateIf(ctx, cred.TenantID, uid, auditActor(cred), apikeystore.RotationAllowed(cred))
 	if err != nil {
 		if errors.Is(err, apikeystore.ErrUnknownKey) {
 			httpresp.WriteError(w, http.StatusNotFound, "unknown credential id")
@@ -396,6 +398,10 @@ func (h *Handler) Rotate(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, apikeystore.ErrPersonalKeyNotRotatable) {
 			httpresp.WriteError(w, http.StatusForbidden, "a personal API key cannot be rotated; revoke it and create another")
+			return
+		}
+		if errors.Is(err, apikeystore.ErrOtherUsersKey) {
+			httpresp.WriteError(w, http.StatusForbidden, err.Error())
 			return
 		}
 		httperr.WriteInternal(w, r, "rotate failed", err)
@@ -563,10 +569,9 @@ func boundByCallerKey(cred credstore.Credential, ttl time.Duration, predicate st
 // plaintext with the same flags, so a tenant admin rotating an is_admin key
 // would get an admin credential. For the same reason a rotate is refused when
 // the successor, which keeps the key's TTL, scope and kinds, would be wider
-// than a calling key (boundByCallerKey, #2656). A rotate of another user's personal
-// (user-bound) key is refused too: the plaintext would let the caller act as
-// that user, and the user's own token would retire. Revoking one stays
-// allowed. An unknown id passes here and the store answers 404.
+// than a calling key (boundByCallerKey, #2656). Whose key may be rotated at
+// all is apikeystore.RotationAllowed, which binds admin credentials too.
+// An unknown id passes here and the store answers 404.
 func (h *Handler) callerMayHandle(w http.ResponseWriter, r *http.Request, cred credstore.Credential, id uuid.UUID, rotate bool) bool {
 	if cred.IsAdmin {
 		return true
@@ -587,14 +592,6 @@ func (h *Handler) callerMayHandle(w http.ResponseWriter, r *http.Request, cred c
 		if rotate {
 			if msg := boundByCallerKey(cred, c.TTL, c.ScopePredicate, c.Kinds, time.Now()); msg != "" {
 				httpresp.WriteError(w, http.StatusForbidden, "rotating this key would mint one wider than the calling key: "+msg)
-				return false
-			}
-		}
-		if rotate && credstore.OwnedByUser(c) {
-			owner, _ := credstore.CallerUserID(c)
-			self, isUser := credstore.CallerUserID(cred)
-			if !isUser || owner != self {
-				httpresp.WriteError(w, http.StatusForbidden, "a tenant admin cannot rotate another user's personal key; revoke it instead")
 				return false
 			}
 		}

@@ -3634,6 +3634,7 @@ type Session struct {
 	// Slice 162: city name. Populated by a future enrichment slice; ships NULL.
 	GeoCity        *string `json:"geo_city"`
 	SessionVersion int64   `json:"session_version"`
+	SignIns        []byte  `json:"sign_ins"`
 }
 
 type SlackChannelOptin struct {

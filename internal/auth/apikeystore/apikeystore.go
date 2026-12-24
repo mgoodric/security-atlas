@@ -173,6 +173,30 @@ func (s *Store) Rotate(ctx context.Context, tenantID string, predecessorID uuid.
 	return s.RotateWithGrace(ctx, tenantID, predecessorID, by, s.rotationGrace, nil)
 }
 
+// ErrOtherUsersKey is the refusal of RotationAllowed.
+var ErrOtherUsersKey = errors.New("this key belongs to another user and cannot be rotated; revoke it instead")
+
+// RotationAllowed refuses a rotation whose successor caller must not get, for
+// every caller, admins included. A rotate returns the new plaintext, so
+// another user's key is refused: holding it would be acting as that user. It
+// can still be revoked.
+func RotationAllowed(caller credstore.Credential) func(credstore.Credential) error {
+	return func(key credstore.Credential) error {
+		if credstore.OwnedByUser(key) {
+			owner, _ := credstore.CallerUserID(key)
+			if self, isUser := credstore.CallerUserID(caller); !isUser || self != owner {
+				return ErrOtherUsersKey
+			}
+		}
+		return nil
+	}
+}
+
+// RotateIf is Rotate with a check on the locked predecessor.
+func (s *Store) RotateIf(ctx context.Context, tenantID string, predecessorID uuid.UUID, by Actor, allow func(credstore.Credential) error) (credstore.Credential, string, time.Time, error) {
+	return s.RotateWithGrace(ctx, tenantID, predecessorID, by, s.rotationGrace, allow)
+}
+
 // RotateWithGrace is Rotate with the caller's grace window: the gRPC admin
 // service rotates with the credstore's, not this store's (#3245). allow, when
 // not nil, sees the locked predecessor and its error refuses the rotation.
@@ -200,7 +224,9 @@ func (s *Store) RotateWithGrace(ctx context.Context, tenantID string, predecesso
 		}
 		return credstore.Credential{}, "", time.Time{}, err
 	}
-	if pred.RevokedAt.Valid || pred.RetiresAt.Valid {
+	// An expired key is as dead as a retired one: a successor gets a fresh TTL.
+	if pred.RevokedAt.Valid || pred.RetiresAt.Valid ||
+		(pred.ExpiresAt.Valid && s.clock().After(pred.ExpiresAt.Time)) {
 		return credstore.Credential{}, "", time.Time{}, ErrUnknownKey
 	}
 	// #3223: a successor's secret would go to whoever rotates, who could
