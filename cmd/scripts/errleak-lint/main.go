@@ -4,11 +4,17 @@
 //
 // # What it flags
 //
-// A call to writeJSON, writeError, or render.JSON / json.NewEncoder etc.
+// A call to writeJSON, writeError, a package's own error writer (see
+// writeFnNames) or httpresp.WriteError
 // whose status-code argument is a 5xx constant AND whose body argument
 // transitively contains a call to (error).Error() — meaning the call
 // itself, a string concatenation that includes it, or a map literal whose
-// values include it.
+// values include it. A concatenation with a string variable whose name
+// ends in "Err" counts too, as does an error passed to fmt.Sprintf.
+//
+// Also status.Error / status.Errorf with codes.Internal that carry an error.
+//
+// Files in knownExceptions are not reported.
 //
 // What it does NOT flag
 //
@@ -38,6 +44,7 @@ package main
 import (
 	"go/ast"
 	"go/token"
+	"path/filepath"
 	"strings"
 
 	"golang.org/x/tools/go/analysis"
@@ -70,6 +77,36 @@ var writeFnNames = map[string]struct{}{
 	"writeError": {},
 	"WriteJSON":  {},
 	"WriteError": {},
+	// Export handlers' own writers.
+	"exportWriteError":        {},
+	"samplesExportWriteError": {},
+	"writeExportError":        {},
+	// Other per-package writers.
+	"writeAuthError":      {},
+	"writeAttestError":    {},
+	"writeAssignError":    {},
+	"writeSavedViewError": {},
+}
+
+// knownExceptions are files this check skips. Paths are repo-relative.
+var knownExceptions = []string{
+	"internal/api/admin/service.go",
+	"internal/api/calendar/handler.go",
+	"internal/api/connectors/service.go",
+	"internal/api/controls/attest.go",
+	"internal/api/controls/owner_assign.go",
+	"internal/api/controls/saved_views.go",
+	"internal/api/evidence/service.go",
+}
+
+func knownException(filename string) bool {
+	filename = filepath.ToSlash(filename)
+	for _, path := range knownExceptions {
+		if strings.HasSuffix(filename, "/"+path) {
+			return true
+		}
+	}
+	return false
 }
 
 var analyzer = &analysis.Analyzer{
@@ -84,15 +121,21 @@ func main() {
 
 func run(pass *analysis.Pass) (interface{}, error) {
 	for _, file := range pass.Files {
+		if knownException(pass.Fset.Position(file.Pos()).Filename) {
+			continue
+		}
 		ast.Inspect(file, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
 			}
+			if site := internalStatusSite(call); site != token.NoPos {
+				pass.Reportf(site, "CWE-209: gRPC status at codes.Internal reflects an error into the response - log it and return a fixed message")
+				return true
+			}
 			fnName, isPkg := writeCallName(call)
-			if isPkg {
-				// foo.WriteJSON(...) — skip if foo is the httperr helper.
-				// Conservative: only flag bare writeJSON / writeError calls.
+			if isPkg && !isSharedWriteError(call) {
+				// Qualified calls other than httpresp.WriteError are skipped.
 				return true
 			}
 			if _, ok := writeFnNames[fnName]; !ok {
@@ -132,6 +175,16 @@ func writeCallName(call *ast.CallExpr) (string, bool) {
 	return "", false
 }
 
+// isSharedWriteError reports whether call is httpresp.WriteError.
+func isSharedWriteError(call *ast.CallExpr) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "WriteError" {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	return ok && pkg.Name == "httpresp"
+}
+
 // hasStatus5xxArg returns true when one of the call's args is a
 // net/http status constant in the 5xx set OR a numeric literal in
 // [500, 599].
@@ -163,9 +216,24 @@ func findErrorReflectionSite(call *ast.CallExpr) token.Pos {
 	var hit token.Pos
 	for _, arg := range call.Args {
 		ast.Inspect(arg, func(n ast.Node) bool {
+			// "op: " + queryErr — error text already held in a string.
+			if b, ok := n.(*ast.BinaryExpr); ok && b.Op == token.ADD {
+				for _, side := range []ast.Expr{b.X, b.Y} {
+					if id, ok := side.(*ast.Ident); ok && strings.HasSuffix(id.Name, "Err") {
+						hit = id.Pos()
+						return false
+					}
+				}
+			}
 			c, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
+			}
+			if isQualified(c.Fun, "fmt", "Sprintf") {
+				if pos := errorIdentArg(c.Args); pos != token.NoPos {
+					hit = pos
+					return false
+				}
 			}
 			sel, ok := c.Fun.(*ast.SelectorExpr)
 			if !ok {
@@ -187,6 +255,41 @@ func findErrorReflectionSite(call *ast.CallExpr) token.Pos {
 		})
 		if hit != token.NoPos {
 			return hit
+		}
+	}
+	return token.NoPos
+}
+
+// internalStatusSite returns the position of an error carried by a
+// status.Error or status.Errorf call at codes.Internal.
+func internalStatusSite(call *ast.CallExpr) token.Pos {
+	if !isQualified(call.Fun, "status", "Error") && !isQualified(call.Fun, "status", "Errorf") {
+		return token.NoPos
+	}
+	if len(call.Args) < 2 || !isQualified(call.Args[0], "codes", "Internal") {
+		return token.NoPos
+	}
+	if pos := errorIdentArg(call.Args[1:]); pos != token.NoPos {
+		return pos
+	}
+	return findErrorReflectionSite(call)
+}
+
+func isQualified(x ast.Expr, pkg, name string) bool {
+	sel, ok := x.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != name {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	return ok && id.Name == pkg
+}
+
+// errorIdentArg returns the position of the first argument that is a
+// variable named like an error (err, terr, queryErr).
+func errorIdentArg(args []ast.Expr) token.Pos {
+	for _, arg := range args {
+		if id, ok := arg.(*ast.Ident); ok && (strings.HasSuffix(id.Name, "err") || strings.HasSuffix(id.Name, "Err")) {
+			return id.Pos()
 		}
 	}
 	return token.NoPos

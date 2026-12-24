@@ -161,9 +161,10 @@ func (h *Handler) ExportUnified(w http.ResponseWriter, r *http.Request) {
 	// unified read and this export admit the same roles (#2378).
 	allowed, err := h.callerAllowedUnified(ctx, tenantID, cred, authz.IsTenantAdmin(cred))
 	if err != nil {
+		r, reason := httperr.ActivityReason(r)
 		h.writeExportMetaAudit(ctx, tenantID, userIdentifier, exportMetaAudit{
 			Format: string(format), From: params.fromRaw, To: params.toRaw,
-			Result: "error:role_probe", Reason: err.Error(),
+			Result: "error:role_probe", Reason: reason,
 			IncludePayload: includePayloadPtr(includePayload),
 		})
 		httperr.WriteInternal(w, r, "role probe", err)
@@ -270,7 +271,6 @@ func (h *Handler) ExportUnified(w http.ResponseWriter, r *http.Request) {
 		usedClamp    bool
 		clampUsed    time.Time
 		metaErr      string
-		queryErr     string
 	)
 
 	rowCap := defaultExportRowCap
@@ -289,7 +289,6 @@ func (h *Handler) ExportUnified(w http.ResponseWriter, r *http.Request) {
 			WindowTo:   pgtype.Timestamptz{Time: params.queryParams.To, Valid: true},
 		})
 		if err != nil {
-			queryErr = "frozen-window probe: " + err.Error()
 			return fmt.Errorf("frozen-window probe: %w", err)
 		}
 		effectiveTo := params.queryParams.To
@@ -319,7 +318,6 @@ func (h *Handler) ExportUnified(w http.ResponseWriter, r *http.Request) {
 
 		entries, _, err := unifiedlog.Query(ctx, q, clampedParams)
 		if err != nil {
-			queryErr = err.Error()
 			return err
 		}
 		gate.apply(entries)
@@ -354,10 +352,9 @@ func (h *Handler) ExportUnified(w http.ResponseWriter, r *http.Request) {
 
 		cw := &countingWriter{w: w}
 		if err := encoder.WriteRowsWithOpts(cw, header, rowIter, writeOpts); err != nil {
-			queryErr = "encoder: " + err.Error()
 			// We already started the body; cannot change status now.
 			// The meta-audit captures the partial state.
-			return err
+			return fmt.Errorf("encoder: %w", err)
 		}
 		bodyBytes = cw.n
 		rowsEmitted = len(entries)
@@ -371,18 +368,21 @@ func (h *Handler) ExportUnified(w http.ResponseWriter, r *http.Request) {
 		// txn errored after we may have started writing the body.
 		// The meta-audit fires with result=error:tx; if we hadn't
 		// already WriteHeader'd, surface a 500.
+		r, reason := httperr.ActivityReason(r)
 		h.writeExportMetaAudit(ctx, tenantID, userIdentifier, exportMetaAudit{
 			Format: string(format), From: params.fromRaw, To: params.toRaw,
 			Kinds:             kindStringsFromQuery(params.queryParams),
 			Actor:             params.queryParams.ActorFilter,
 			Result:            "error:tx",
-			Reason:            queryErr,
+			Reason:            reason,
 			ClampedToFrozenAt: clampPtrIfSet(usedClamp, clampUsed),
 			RowCount:          rowsEmitted, ByteCount: bodyBytes,
 			IncludePayload: includePayloadPtr(includePayload),
 		})
 		if statusToSend == 0 {
-			httpresp.WriteError(w, http.StatusInternalServerError, "export: "+queryErr)
+			httperr.WriteInternal(w, r, "export activity log", err)
+		} else {
+			httperr.LogCause(r, statusToSend, "export activity log", err)
 		}
 		// If statusToSend was already set we already started the
 		// response; there's nothing more to write.

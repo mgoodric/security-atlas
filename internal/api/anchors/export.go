@@ -78,6 +78,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
+	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/export"
 )
@@ -238,12 +239,13 @@ func (h *ExportHandler) ExportAnchors(w http.ResponseWriter, r *http.Request) {
 	rowCap := defaultAnchorsExportRowCap
 	anchors, exceededCap, err := h.listAnchorsFor(ctx, rowCap+1)
 	if err != nil {
+		r, reason := httperr.ActivityReason(r)
 		h.writeMetaAudit(ctx, tenantID, userIdentifier, anchorsExportMetaAudit{
 			Format: string(format),
 			Result: "error:query",
-			Reason: err.Error(),
+			Reason: reason,
 		})
-		writeExportError(w, http.StatusInternalServerError, "list anchors for export: "+err.Error())
+		httperr.WriteInternal(w, r, "list anchors for export", err)
 		return
 	}
 	if exceededCap {
@@ -265,12 +267,13 @@ func (h *ExportHandler) ExportAnchors(w http.ResponseWriter, r *http.Request) {
 	// (~3–8) and the catalog total is ~10K rows.
 	edges, err := h.listEdgesFor(ctx)
 	if err != nil {
+		r, reason := httperr.ActivityReason(r)
 		h.writeMetaAudit(ctx, tenantID, userIdentifier, anchorsExportMetaAudit{
 			Format: string(format),
 			Result: "error:query",
-			Reason: err.Error(),
+			Reason: reason,
 		})
-		writeExportError(w, http.StatusInternalServerError, "list edges for export: "+err.Error())
+		httperr.WriteInternal(w, r, "list edges for export", err)
 		return
 	}
 
@@ -299,10 +302,12 @@ func (h *ExportHandler) ExportAnchors(w http.ResponseWriter, r *http.Request) {
 		err = fmt.Errorf("unsupported format %q", format)
 	}
 	if err != nil {
+		r, reason := httperr.ActivityReason(r)
+		httperr.LogCause(r, http.StatusOK, "encode anchors export", err)
 		h.writeMetaAudit(ctx, tenantID, userIdentifier, anchorsExportMetaAudit{
 			Format:    string(format),
 			Result:    "error:encoder",
-			Reason:    err.Error(),
+			Reason:    reason,
 			RowCount:  len(anchors),
 			ByteCount: cw.n,
 		})

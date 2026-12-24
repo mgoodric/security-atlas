@@ -26,6 +26,7 @@ import (
 	oauthapi "github.com/mgoodric/security-atlas/internal/api/oauth"
 	"github.com/mgoodric/security-atlas/internal/api/ratekey"
 	"github.com/mgoodric/security-atlas/internal/api/ratelimit"
+	"github.com/mgoodric/security-atlas/internal/api/requestidmw"
 	"github.com/mgoodric/security-atlas/internal/auth/invites"
 	"github.com/mgoodric/security-atlas/internal/auth/jwt"
 	"github.com/mgoodric/security-atlas/internal/auth/localpassword"
@@ -208,6 +209,11 @@ func loginTenant(ctx context.Context, raw string, resolver ImplicitTenantResolve
 	}
 }
 
+// ErrMsgSignInFailed is the body for a server-side failure of the OIDC
+// callback. It is one message for every step, so it says nothing about the
+// account; the cause goes to the server log.
+const ErrMsgSignInFailed = "sign-in could not be completed; start again from the sign-in page, and if it keeps failing contact your administrator"
+
 // LocalLogin verifies (tenant, email, password) and on success establishes
 // a session cookie. Returns 401 on any failure (no oracle). tenant_id may be
 // omitted on a single-tenant install when an ImplicitTenantResolver is
@@ -354,7 +360,15 @@ func (h *Handler) OIDCLogin(w http.ResponseWriter, r *http.Request) {
 			writeAuthError(w, http.StatusServiceUnavailable, ErrMsgSSOConfigUnusable)
 			return
 		}
-		writeAuthError(w, http.StatusBadRequest, "OIDC begin: "+err.Error())
+		// An unknown provider is the caller's mistake; anything else is ours.
+		level := slog.LevelError
+		if errors.Is(err, oidc.ErrUnknownIdp) {
+			level = slog.LevelWarn
+		}
+		slog.Log(ctx, level, "oidc sign-in could not be started",
+			"request_id", requestidmw.RequestIDFromContext(ctx),
+			"tenant_id", tenantID, "idp", idpName, "err", err)
+		writeAuthError(w, http.StatusBadRequest, ErrMsgSSOStartFailed)
 		return
 	}
 	for _, c := range result.Cookies {
@@ -362,6 +376,12 @@ func (h *Handler) OIDCLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	http.Redirect(w, r, result.AuthURL, http.StatusFound)
 }
+
+// ErrMsgSSOStartFailed is the 400 body when a sign-in cannot be started for
+// any other reason. The body is one message for every such cause (the status
+// still differs between outcomes); the cause goes to the server log.
+const ErrMsgSSOStartFailed = "single sign-on could not be started; try again from the sign-in page, " +
+	"and if it keeps failing contact your administrator"
 
 // ErrMsgSSOConfigUnusable is the 503 body when the tenant's saved SSO config
 // cannot be used (#2609). Why it cannot (a non-https issuer, a secret that
@@ -436,7 +456,7 @@ func (h *Handler) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 			writeAuthError(w, http.StatusServiceUnavailable, ErrMsgSSOConfigUnusable)
 			return
 		}
-		writeAuthError(w, http.StatusBadGateway, "OIDC callback: "+err.Error())
+		writeSignInFailed(w, r, http.StatusBadGateway, "oidc callback", err)
 		return
 	}
 
@@ -464,7 +484,7 @@ func (h *Handler) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 			writeAuthError(w, http.StatusConflict, ErrMsgBootstrapAmbiguousTenant)
 			return
 		}
-		writeAuthError(w, http.StatusInternalServerError, "bootstrap: "+bootErr.Error())
+		writeSignInFailed(w, r, http.StatusInternalServerError, "oidc callback: bootstrap", bootErr)
 		return
 	}
 
@@ -475,12 +495,12 @@ func (h *Handler) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		// session establishment under the new tenant.
 		bootCtx, ctxErr := tenancy.WithTenant(r.Context(), boot.TenantID.String())
 		if ctxErr != nil {
-			writeAuthError(w, http.StatusInternalServerError, "bootstrap tenant context: "+ctxErr.Error())
+			writeSignInFailed(w, r, http.StatusInternalServerError, "oidc callback: bootstrap tenant context", ctxErr)
 			return
 		}
 		usr, err = h.users.GetByID(bootCtx, boot.TenantID, boot.UserID)
 		if err != nil {
-			writeAuthError(w, http.StatusInternalServerError, "bootstrap reload user: "+err.Error())
+			writeSignInFailed(w, r, http.StatusInternalServerError, "oidc callback: bootstrap reload user", err)
 			return
 		}
 		// Replace ctx so the session creation below writes under the
@@ -510,7 +530,7 @@ func (h *Handler) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			writeAuthError(w, http.StatusInternalServerError, "user upsert: "+err.Error())
+			writeSignInFailed(w, r, http.StatusInternalServerError, "oidc callback: user upsert", err)
 			return
 		}
 	}
@@ -535,14 +555,14 @@ func (h *Handler) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// (subject to the guard), which is the correct reconciliation.
 	if h.groupDeriver != nil {
 		if derr := h.groupDeriver.DeriveOnLogin(ctx, result.IDPConfigID, usr.ID.String(), result.Groups); derr != nil {
-			writeAuthError(w, http.StatusInternalServerError, "group-role derivation: "+derr.Error())
+			writeSignInFailed(w, r, http.StatusInternalServerError, "oidc callback: group-role derivation", derr)
 			return
 		}
 	}
 
 	version, err := h.users.SessionVersion(ctx, usr.ID)
 	if err != nil {
-		writeAuthError(w, http.StatusInternalServerError, "session create: "+err.Error())
+		writeSignInFailed(w, r, http.StatusInternalServerError, "oidc callback: session version", err)
 		return
 	}
 	sess, err := h.sessions.Create(ctx, sessions.CreateInput{
@@ -555,7 +575,7 @@ func (h *Handler) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		IPAddress:  clientIP(r),
 	})
 	if err != nil {
-		writeAuthError(w, http.StatusInternalServerError, "session create: "+err.Error())
+		writeSignInFailed(w, r, http.StatusInternalServerError, "oidc callback: session create", err)
 		return
 	}
 	sessions.SetCookie(w, sess.ID, sess.ExpiresAt, h.secureCookies)
@@ -610,6 +630,12 @@ func (h *Handler) endSession(r *http.Request, tenantID uuid.UUID, id string) (bo
 		return false, err
 	}
 	return true, h.sessions.EndSignIns(ctx, signIns, oauthapi.AccessTokenLifetime, "user:"+userID.String(), ClientIP(r))
+}
+
+// writeSignInFailed logs the cause and answers ErrMsgSignInFailed.
+func writeSignInFailed(w http.ResponseWriter, r *http.Request, status int, op string, err error) {
+	httperr.LogCause(r, status, op, err)
+	writeAuthError(w, status, ErrMsgSignInFailed)
 }
 
 func writeAuthError(w http.ResponseWriter, code int, msg string) {

@@ -64,6 +64,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
+	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
 	"github.com/mgoodric/security-atlas/internal/api/people"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
@@ -300,20 +301,19 @@ func (h *ExportHandler) ExportRisks(w http.ResponseWriter, r *http.Request) {
 	var (
 		rows         []riskRow
 		exceededCap  bool
-		queryErr     string
 		statusToSend int
 		bodyBytes    int64
 	)
 
 	rows, exceededCap, err = h.listRisksForExport(ctx, rowCap+1)
 	if err != nil {
-		queryErr = err.Error()
+		r, reason := httperr.ActivityReason(r)
 		h.writeMetaAudit(ctx, tenantID, userIdentifier, riskExportMetaAudit{
 			Format: string(format),
 			Result: "error:query",
-			Reason: queryErr,
+			Reason: reason,
 		})
-		httpresp.WriteError(w, http.StatusInternalServerError, "list risks for export: "+queryErr)
+		httperr.WriteInternal(w, r, "list risks for export", err)
 		return
 	}
 
@@ -346,11 +346,12 @@ func (h *ExportHandler) ExportRisks(w http.ResponseWriter, r *http.Request) {
 
 	cw := &exportCountingWriter{w: w}
 	if err := encoder.WriteRows(cw, header, risksToRowIter(rows)); err != nil {
-		queryErr = "encoder: " + err.Error()
+		r, reason := httperr.ActivityReason(r)
+		httperr.LogCause(r, http.StatusOK, "encode risks export", err)
 		h.writeMetaAudit(ctx, tenantID, userIdentifier, riskExportMetaAudit{
 			Format:    string(format),
 			Result:    "error:encoder",
-			Reason:    queryErr,
+			Reason:    reason,
 			RowCount:  len(rows),
 			ByteCount: cw.n,
 		})

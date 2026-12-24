@@ -128,10 +128,24 @@ func writeStatus(w http.ResponseWriter, r *http.Request, status int, op string, 
 }
 
 // LogCause records the cause of a 5xx whose body the caller writes itself,
-// because its message says more than "internal error". The log line is the
-// one WriteStatus emits.
+// because its message says more than "internal error", or of a failure after
+// the response started, where status is the one already sent. The log line is
+// the one WriteStatus emits.
 func LogCause(r *http.Request, status int, op string, err error) {
 	logCause(r, requestidmw.RequestIDFromContext(r.Context()), status, op, err)
+}
+
+// ActivityReason returns the reason an activity-log row stores for a server
+// failure: fixed text naming the request ID, never the cause, which belongs
+// in the server log. The returned request carries that ID, so log and answer
+// with it, not with r.
+func ActivityReason(r *http.Request) (*http.Request, string) {
+	id := requestidmw.RequestIDFromContext(r.Context())
+	if id == "" {
+		id = uuid.NewString()
+		r = r.WithContext(requestidmw.WithRequestID(r.Context(), id))
+	}
+	return r, genericInternalMessage + " (request_id " + id + ")"
 }
 
 // logCause writes the server-side line. It carries the full error text: this

@@ -1,0 +1,1 @@
+- **fix(api): export endpoints answer a server error with a generic body.** A failed export now returns `{"error":"internal error","request_id":"..."}`; the cause is written to the server log under that request ID, and the activity log stores a fixed reason naming it.

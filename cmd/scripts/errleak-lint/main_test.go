@@ -17,3 +17,16 @@ func TestErrLeakAnalyzer(t *testing.T) {
 	testdata := analysistest.TestData()
 	analysistest.Run(t, testdata, analyzer, "a")
 }
+
+func TestKnownException(t *testing.T) {
+	for name, want := range map[string]bool{
+		"/src/repo/internal/api/evidence/service.go":   true,
+		"/src/repo/internal/api/evidence/export.go":    false,
+		"/src/repo/internal/other/evidence/service.go": false,
+		"/src/repo/internal/api/auth/http.go":          false,
+	} {
+		if got := knownException(name); got != want {
+			t.Errorf("knownException(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

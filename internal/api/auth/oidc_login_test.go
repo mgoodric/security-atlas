@@ -1,8 +1,11 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -98,8 +101,8 @@ func TestOIDCLoginUnknownIdpStillReturnsExisting4xx(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("response body is not JSON: %v", err)
 	}
-	if body["error"] != "OIDC begin: oidc: unknown IdP" {
-		t.Fatalf("error = %q, want existing unknown-IdP body", body["error"])
+	if body["error"] != ErrMsgSSOStartFailed {
+		t.Fatalf("error = %q, want %q", body["error"], ErrMsgSSOStartFailed)
 	}
 	if strings.Contains(rec.Body.String(), "auth_provider_unavailable") {
 		t.Fatalf("unknown IdP response was not distinguishable from outage: %s", rec.Body.String())
@@ -112,6 +115,42 @@ func assertNoInternalLeak(t *testing.T, body string) {
 	for _, forbidden := range []string{"internal/", ".go:", "goroutine ", "\t"} {
 		if strings.Contains(body, forbidden) {
 			t.Fatalf("response body leaked internal detail %q: %s", forbidden, body)
+		}
+	}
+}
+
+// Every other begin failure answers one fixed 400; the cause is only logged.
+func TestOIDCLoginBeginFailureAnswersFixedMessage(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	want := `{"error":"` + ErrMsgSSOStartFailed + `"}` + "\n"
+	for name, cause := range map[string]string{
+		"unknown": oidc.ErrUnknownIdp.Error(),
+		"load":    "oidc: load IdP config: dial tcp 192.0.2.10:5432: connection refused",
+	} {
+		logs.Reset()
+		err := oidc.ErrUnknownIdp
+		if name == "load" {
+			err = errors.New(cause)
+		}
+		handler := New(oidc.New(oidcLoginTestResolver{err: err}, testStateKey), nil, nil, false, nil)
+		rec := httptest.NewRecorder()
+		handler.OIDCLogin(rec, httptest.NewRequest(http.MethodGet,
+			"/auth/oidc/login?tenant_id="+uuid.NewString()+"&idp=example", nil))
+
+		if rec.Code != http.StatusBadRequest || rec.Body.String() != want {
+			t.Errorf("%s: got %d %q, want 400 %q", name, rec.Code, rec.Body.String(), want)
+		}
+		level := "level=ERROR"
+		if name == "unknown" {
+			level = "level=WARN"
+		}
+		if strings.Count(logs.String(), "\n") != 1 || !strings.Contains(logs.String(), cause) ||
+			!strings.Contains(logs.String(), level) {
+			t.Errorf("%s: want one %s line with %q, got %q", name, level, cause, logs.String())
 		}
 	}
 }

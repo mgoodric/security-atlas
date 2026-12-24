@@ -755,7 +755,7 @@ func main() {
 		// deployment — a default local user signs in with email+password,
 		// no external IdP. OIDC is an opt-in post-install step: an admin
 		// saves an IdP on the SSO page, and until then the resolver finds
-		// no config and /auth/oidc/* answers "unknown IdP" (#2034).
+		// no config and /auth/oidc/* is refused (#2034).
 		// secureCookies follows ATLAS_SECURE_COOKIES (default false for
 		// the local-HTTP self-host default; operators set it true behind
 		// TLS).

@@ -44,6 +44,7 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
+	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/authz"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/export"
@@ -195,12 +196,13 @@ func (h *ExportHandler) ExportEvidence(w http.ResponseWriter, r *http.Request) {
 	rowCap := defaultEvidenceExportRowCap
 	rows, exceededCap, err := h.listEvidenceForExport(ctx, rowCap+1)
 	if err != nil {
+		r, reason := httperr.ActivityReason(r)
 		h.writeMetaAudit(ctx, tenantID, userIdentifier, evidenceExportMetaAudit{
 			Format: string(format),
 			Result: "error:query",
-			Reason: err.Error(),
+			Reason: reason,
 		})
-		exportWriteError(w, http.StatusInternalServerError, "list evidence for export: "+err.Error())
+		httperr.WriteInternal(w, r, "list evidence for export", err)
 		return
 	}
 
@@ -228,10 +230,12 @@ func (h *ExportHandler) ExportEvidence(w http.ResponseWriter, r *http.Request) {
 
 	cw := &evidenceCountingWriter{w: w}
 	if err := encoder.WriteRows(cw, header, evidenceToRowIter(rows)); err != nil {
+		r, reason := httperr.ActivityReason(r)
+		httperr.LogCause(r, http.StatusOK, "encode evidence export", err)
 		h.writeMetaAudit(ctx, tenantID, userIdentifier, evidenceExportMetaAudit{
 			Format:    string(format),
 			Result:    "error:encoder",
-			Reason:    "encoder: " + err.Error(),
+			Reason:    reason,
 			RowCount:  len(rows),
 			ByteCount: cw.n,
 		})

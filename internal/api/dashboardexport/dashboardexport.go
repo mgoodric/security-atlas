@@ -299,10 +299,11 @@ func (h *Handler) ExportDashboard(w http.ResponseWriter, r *http.Request) {
 
 	admitted, authzErr := h.mayExport(r, cred)
 	if authzErr != nil {
+		r, reason := httperr.ActivityReason(r)
 		h.writeMetaAudit(ctx, tenantID, userIdentifier, exportMetaAudit{
 			Format: string(format),
 			Result: "error:authz",
-			Reason: authzErr.Error(),
+			Reason: reason,
 		})
 		httperr.WriteInternal(w, r, "authorize dashboard export", authzErr)
 		return
@@ -334,10 +335,11 @@ func (h *Handler) ExportDashboard(w http.ResponseWriter, r *http.Request) {
 		snapshot, snapErr = h.source.Snapshot(ctx, filter)
 	}
 	if snapErr != nil {
+		r, reason := httperr.ActivityReason(r)
 		h.writeMetaAudit(ctx, tenantID, userIdentifier, exportMetaAudit{
 			Format: string(format),
 			Result: "error:snapshot",
-			Reason: snapErr.Error(),
+			Reason: reason,
 		})
 		moduleaccess.WriteError(w, r, "compose dashboard snapshot", snapErr)
 		return
@@ -359,10 +361,12 @@ func (h *Handler) ExportDashboard(w http.ResponseWriter, r *http.Request) {
 		// Body already started; cannot change status now. Record the
 		// failure in the meta-audit row so a forensic query can still
 		// distinguish "completed" from "encoder failed mid-stream".
+		r, reason := httperr.ActivityReason(r)
+		httperr.LogCause(r, http.StatusOK, "encode dashboard export", encErr)
 		h.writeMetaAudit(ctx, tenantID, userIdentifier, exportMetaAudit{
 			Format:    string(format),
 			Result:    "error:encoder",
-			Reason:    "encoder: " + encErr.Error(),
+			Reason:    reason,
 			RowCount:  panelRowCount(snapshot),
 			ByteCount: cw.n,
 		})
