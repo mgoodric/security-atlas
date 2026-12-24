@@ -97,7 +97,7 @@ const (
 	// exchange or login; it exists solely as a stable, non-empty
 	// enumeration key so the slice-192 resolver surfaces the local user's
 	// multi-tenant memberships without the empty-tuple over-match.
-	LocalSyntheticIssuer = "urn:atlas:local"
+	LocalSyntheticIssuer = users.LocalSyntheticIssuer
 
 	// auditActionAssign / auditActionRevoke are the action values written to
 	// me_audit_log (always) and super_admin_audit_log (cross-tenant path

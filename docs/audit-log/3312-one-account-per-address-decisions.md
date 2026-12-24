@@ -6,7 +6,7 @@
 - **D2. The address lock from #3262 stays.** With the index it is no longer
   needed to keep two accounts apart: with its triggers dropped and
   `lock_user_email` a no-op, the `users`, `scim` and `invites` integration
-  tests pass, concurrent sign-ins included. Removing it is a follow-up, and
+  tests pass, concurrent sign-ins included. Removing it is a follow-up (no ticket yet), and
   the triggers and the explicit calls must go together: the SCIM replace call
   without the triggers removed is what prevents a deadlock.
 - **D3. `UpsertOIDC` reruns once on a taken address.** The checks run before

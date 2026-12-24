@@ -56,11 +56,9 @@ func (s *Store) resolveOwners(ctx context.Context, owners []string) (map[string]
 	}
 	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) error {
 		rows, err := tx.Query(ctx, `
-			SELECT lower(email), (array_agg(id))[1]
+			SELECT lower(email), id
 			FROM users
 			WHERE tenant_id = $1 AND status = 'active' AND lower(email) = ANY($2::text[])
-			GROUP BY lower(email)
-			HAVING count(*) = 1
 		`, tenantID, emails)
 		if err != nil {
 			return fmt.Errorf("riskimport: resolve owners: %w", err)

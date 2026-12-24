@@ -15,6 +15,10 @@ func IsEmailTaken(err error) bool {
 		"users_email_per_tenant_unique", "users_email_lower_per_tenant_unique")
 }
 
+// LocalSyntheticIssuer is the idp_issuer a local account is given when it is
+// assigned to a tenant (slice 478 D1). No IdP signs it in.
+const LocalSyntheticIssuer = "urn:atlas:local"
+
 // DuplicateEmailAccount is one account whose address another account of its
 // tenant holds in the same or another letter case.
 type DuplicateEmailAccount struct {
@@ -47,7 +51,7 @@ func DuplicateEmails(ctx context.Context, db beginner) ([]DuplicateEmailAccount,
 	rows, err := tx.Query(ctx, `
 		SELECT u.tenant_id, u.id, u.email, u.status,
 		       concat_ws(',',
-		           CASE WHEN u.idp_issuer <> '' THEN 'sso' END,
+		           CASE WHEN u.idp_issuer NOT IN ('', $1) THEN 'sso' END,
 		           CASE WHEN u.scim_managed THEN 'scim' END,
 		           CASE WHEN EXISTS (SELECT 1 FROM local_credentials lc WHERE lc.user_id = u.id) THEN 'password' END,
 		           CASE WHEN EXISTS (SELECT 1 FROM super_admins sa WHERE sa.user_id = u.id) THEN 'super_admin' END)
@@ -55,7 +59,7 @@ func DuplicateEmails(ctx context.Context, db beginner) ([]DuplicateEmailAccount,
 		 WHERE (u.tenant_id, lower(u.email)) IN (
 		           SELECT tenant_id, lower(email) FROM users
 		            GROUP BY tenant_id, lower(email) HAVING count(*) > 1)
-		 ORDER BY u.tenant_id, lower(u.email), u.created_at, u.id`)
+		 ORDER BY u.tenant_id, lower(u.email), u.created_at, u.id`, LocalSyntheticIssuer)
 	if err != nil {
 		return nil, fmt.Errorf("users: duplicate emails: %w", err)
 	}

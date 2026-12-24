@@ -68,6 +68,13 @@ func TestUsersEmailLowerMigration_StopsOnDuplicatesAndChangesNothing(t *testing.
 		}
 		return s
 	}
+	// A local account assigned to a tenant carries a synthetic issuer, which
+	// is no IdP.
+	for id, issuer := range map[uuid.UUID]string{first: users.LocalSyntheticIssuer, second: "https://idp.test/"} {
+		if _, err := tx.Exec(ctx, `UPDATE users SET idp_issuer = $2, idp_subject = 'ada' WHERE id = $1`, id, issuer); err != nil {
+			t.Fatalf("issuer: %v", err)
+		}
+	}
 	before := snapshot()
 
 	run, err := tx.Begin(ctx)
@@ -97,6 +104,9 @@ func TestUsersEmailLowerMigration_StopsOnDuplicatesAndChangesNothing(t *testing.
 	listed := map[uuid.UUID]uuid.UUID{}
 	for _, a := range accounts {
 		listed[a.UserID] = a.TenantID
+		if want := map[uuid.UUID]string{first: "", second: "sso"}[a.UserID]; a.SignIn != want {
+			t.Errorf("sign-in of %s = %q, want %q", a.UserID, a.SignIn, want)
+		}
 	}
 	if len(listed) != 2 || listed[first] != dup || listed[second] != dup {
 		t.Errorf("listed = %v, want the two accounts of tenant %s", listed, dup)
