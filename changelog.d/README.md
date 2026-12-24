@@ -15,7 +15,17 @@ Name the file `<name>.<type>.md`:
   `removed`, `fixed`, `security`, `performance`, `documentation` or
   `quality`.
 
-No line may start with `## `, which would end the release section early.
+No line may start with `## ` or `### `, which would end the entry's
+section early.
+
+Mark a breaking change with the word `Breaking` or `BREAKING` (for
+example `**Breaking change.** ...`), or with `!:` in the bold title
+(`**feat(x)!: ...**`). Lower-case "breaking" is not recognised. Start what
+an operator has to do on upgrade with `Upgrade note:`. Both decide what is
+kept when release notes are too long for GitHub (below).
+
+Keep lines inside an entry from starting with `- ` or `* `, even in a code
+block: such a line reads as a new entry there.
 
 The body is one Markdown bullet, written the way entries have always been
 written here:
@@ -102,8 +112,11 @@ GitHub caps a release body. When the version's section is longer than
 124,000 characters, `scripts/release-notes-overflow.sh` publishes the
 release itself with: the whole `BREAKING CHANGES` section, every other
 entry marked breaking (`Breaking` or `BREAKING` in it, or `!:` in its bold
-title), as many more whole entries as fit (`Security` first), how many
-were left out per heading, and a link to `CHANGELOG.md` at the tag.
+title), then as many whole entries with an upgrade note as fit, then as
+many others as fit (`Security` first), how many were left out per heading
+(and how many of those had an upgrade note), and a link to `CHANGELOG.md`
+at the tag. The margin under GitHub's 125,000 does not cover GitHub
+counting bytes rather than characters, which is not verified either way.
 
 It never cuts a breaking change. If those alone do not fit, it fails: no
 tag and no release are created, the release PR stays
@@ -120,8 +133,16 @@ bash scripts/release-notes-overflow.sh section <version> <CHANGELOG.md |
 
 This prints the body that would be published if the section is over the
 limit (otherwise the section itself), and fails if the breaking changes do
-not fit. If it fails, shorten them on the release branch before merging.
-If the release PR is already merged: write the notes by hand, create the
-release with `gh release create v<version> --target <merge commit>
---title v<version> --notes-file <file>`, and move the PR's label from
-`autorelease: pending` to `autorelease: tagged`.
+not fit. It also fails on empty input, so treat empty output as a failure:
+the version is probably wrong. If the breaking changes do not fit, shorten
+them on the release branch before merging.
+
+If the release PR is already merged, do by hand what the workflow does:
+
+1. Check that no release exists for the tag (`gh release view v<version>`
+   must fail with "release not found").
+2. Write the notes, under 124,000 characters.
+3. `gh release create v<version> --target <full merge commit SHA>
+--title v<version> --notes-file <file>`
+4. Move the PR's label from `autorelease: pending` to
+   `autorelease: tagged`.

@@ -89,9 +89,10 @@ cmd_check() {
       echo "changelog: $f: must start with a Markdown bullet ('- ')" >&2
       bad=1
     fi
-    # A `## ` line would end the release section early.
-    if grep -q '^## ' "$f"; then
-      echo "changelog: $f: no line may start with '## '" >&2
+    # A `## ` line would end the release section early; a `### ` line would
+    # start a section, splitting the entry when release notes are shortened.
+    if grep -Eq '^###? ' "$f"; then
+      echo "changelog: $f: no line may start with '## ' or '### '" >&2
       bad=1
     fi
   done <<<"$list"

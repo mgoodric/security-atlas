@@ -84,9 +84,13 @@ printf '%s\n' '- x' '' '## [1.0.0]' >"$bad/12.fixed.md"
 run "$bad" check
 assert_eq "$rc" "1" "check fails on a line starting '## '"
 assert_contains "$out" "12.fixed.md" "check names the file with the '## ' line"
-printf '%s\n' '- x, see ## this' '  ## indented' '### sub' >"$bad/12.fixed.md"
+printf '%s\n' '- x' '' '### Sub' >"$bad/12.fixed.md"
 run "$bad" check
-assert_eq "$rc" "0" "check allows '## ' that does not start a line, and '### '"
+assert_eq "$rc" "1" "check fails on a line starting '### '"
+assert_contains "$out" "12.fixed.md" "check names the file with the '### ' line"
+printf '%s\n' '- x, see ## this' '  ## indented' '  ### indented' '#### sub' >"$bad/12.fixed.md"
+run "$bad" check
+assert_eq "$rc" "0" "check allows '## ' and '### ' that do not start a line, and '#### '"
 
 # --- render ----------------------------------------------------------------
 

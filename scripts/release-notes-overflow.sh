@@ -24,11 +24,13 @@
 #   - the complete `BREAKING CHANGES` section;
 #   - every other entry marked breaking: `Breaking` or `BREAKING` in it, or
 #     `!:` in its bold title;
+#   - as many entries with an upgrade note (`Upgrade note:`) as fit;
 #   - as many more entries as fit, `Security` first, then document order;
-#   - how many were left out per heading;
+#   - how many were left out per heading, and how many of those had an
+#     upgrade note;
 #   - a link to the full CHANGELOG.md at the tag.
 # An entry starts with `- ` or `* ` at the start of a line and runs to the
-# next one or the next `### ` heading. If the first two do not fit, the script
+# next one or the next `### ` heading. If the first two of these do not fit, the script
 # fails before it writes anything: no release and no tag are created, and the
 # job stops before release-please, so the PR stays `autorelease: pending`.
 #
@@ -44,7 +46,9 @@
 # Plane (most emoji) counted twice, so the count is never below either the
 # code points or the UTF-16 units. GitHub's error says "maximum is 125000
 # characters" (#3114); how it counts them is NOT verified, hence the default
-# limit 1,000 under it.
+# limit 1,000 under it. That margin does not cover GitHub counting bytes,
+# which this script did before #3468: a section with much non-ASCII text could
+# then be rejected.
 
 set -euo pipefail
 export LC_ALL=C
@@ -97,12 +101,13 @@ function close_entry(    t, title) {
   title = ""
   if (match(t, /^[-*] \*\*[^*]*/)) title = substr(t, RSTART, RLENGTH)
   must[n] = (t ~ /BREAKING|Breaking/ || index(title, "!:") > 0)
+  note[n] = (t ~ /[Uu]pgrade [Nn]otes?(\*\*)?(:| for | \()/)
 }
 function group(h) {
   if (!(h in seen)) { seen[h] = 1; order[++groups] = h }
 }
 function label(h) { return h == "" ? "Other" : substr(h, 5) }
-function footer(counts,    out, i, h, listed) {
+function footer(counts, notes,    out, i, h, listed) {
   out = "\n---\n\nThese notes are cut to fit GitHub" q "s release limit."
   out = out " The full list is in [CHANGELOG.md](" url ").\n"
   for (i = 1; i <= groups; i++) {
@@ -112,6 +117,7 @@ function footer(counts,    out, i, h, listed) {
       out = out "- " label(h) ": " counts[h] "\n"
     }
   }
+  if (notes > 0) out = out "\nEntries with an upgrade note among those left out: " notes "\n"
   return out
 }
 # What entry i adds to the length, with the heading its group still needs.
@@ -171,10 +177,14 @@ END {
 
   # Room for the closing note is set aside as if every optional entry were
   # left out.
-  for (i = 1; i <= n; i++) if (!must[i]) total[of[i]]++
-  used = units(breaking) + units(footer(total))
+  for (i = 1; i <= n; i++) if (!must[i]) { total[of[i]]++; notes += note[i] }
+  used = units(breaking) + units(footer(total, notes))
   for (i = 1; i <= n; i++) if (must[i]) take(i)
   if (used > limit) { print used; exit 3 }
+  # Entries with an upgrade note next, then the rest.
+  for (g = 1; g <= groups; g++)
+    for (i = 1; i <= n; i++)
+      if (of[i] == order[g] && note[i] && !keep[i] && used + cost(i) <= limit) take(i)
   for (g = 1; g <= groups; g++)
     for (i = 1; i <= n; i++)
       if (of[i] == order[g] && !keep[i] && used + cost(i) <= limit) take(i)
@@ -186,7 +196,7 @@ END {
     first = 1
     for (i = 1; i <= n; i++) {
       if (of[i] != h) continue
-      if (!keep[i]) { left[h]++; continue }
+      if (!keep[i]) { left[h]++; left_notes += note[i]; continue }
       printf "%s", sep
       if (first && h != "") printf "%s\n\n", h
       first = 0
@@ -194,7 +204,7 @@ END {
       sep = "\n"
     }
   }
-  printf "%s", footer(left)
+  printf "%s", footer(left, left_notes)
 }
 '
 
@@ -205,6 +215,10 @@ truncate_notes() {
   local limit="$1" url="$2" body out rc=0 len
   body="$(cat; printf x)"
   body="${body%x}"
+  if [ -z "$body" ]; then
+    echo "release-notes-overflow: no notes on stdin; is the version right?" >&2
+    return 1
+  fi
   len="$(printf '%s' "$body" | count)"
   if [ "$len" -le "$limit" ]; then
     printf '%s' "$body"

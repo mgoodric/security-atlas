@@ -174,6 +174,32 @@ assert_eq "$(grep -c '^### Performance' "$tmp/made.out")" "1" "a repeated headin
 assert_contains "$(cat "$tmp/made.out")" "* p4" "a later entry that fits is still added"
 assert_whole_and_counted "$tmp/made.md" "$tmp/made.out" "made-up"
 
+# Upgrade notes come before Security and the rest, without ever failing.
+{
+  printf '### Security\n\n- security %s\n\n' "$filler"
+  printf '### Changed\n\n- plain %s\n\n' "$filler"
+  printf -- '- noted one %s **Upgrade note:** a.\n\n' "$filler"
+  printf -- '- noted two %s Upgrade notes (Helm): b.\n\n' "$filler"
+  printf -- '- noted three %s\n\n  Upgrade note for operators, c.\n' "$filler"
+} >"$tmp/notes-in.md"
+shorten 2300 "$tmp/notes-in.md" "$tmp/notes.out"
+out="$(cat "$tmp/notes.out")"
+assert_eq "$rc" "0" "upgrade notes over the limit do not fail"
+assert_contains "$out" "noted one" "an upgrade note is kept before Security"
+assert_contains "$out" "noted two" "Upgrade notes (…) counts too"
+assert_not_contains "$out" "- security " "Security gives way to upgrade notes"
+assert_contains "$out" "Entries with an upgrade note among those left out: 1" "left-out upgrade notes are counted"
+assert_whole_and_counted "$tmp/notes-in.md" "$tmp/notes.out" "upgrade notes"
+assert_le "$(chars "$tmp/notes.out")" 2300 "upgrade notes: short form fits"
+printf -- '### Changed\n\n- **Breaking: a.**\n\n- noted Upgrade note: b.\n\n- plain %s\n' "$filler" >"$tmp/allnotes.md"
+shorten 600 "$tmp/allnotes.md" "$tmp/allnotes.out"
+assert_not_contains "$(cat "$tmp/allnotes.out")" "upgrade note among" "no count when every upgrade note is kept"
+
+# Nothing on stdin (a wrong version given to `section`) is a failure.
+: >"$tmp/empty.md"
+shorten 124000 "$tmp/empty.md" "$tmp/no.out"
+assert_eq "$rc" "1" "empty input fails"
+
 # What may not be left out does not fit: fail, and write nothing.
 shorten 1500 "$REAL" "$tmp/no.out"
 assert_eq "$rc" "1" "BREAKING CHANGES over the limit fails"
