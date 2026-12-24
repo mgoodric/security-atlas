@@ -1,0 +1,83 @@
+# Paths that make a pull request run the full suite on every push, with no
+# label (#3380). Read by dorny/paths-filter in ci.yml's `changes` job and
+# tested by scripts/ci-mode_test.sh, which also fails when a pattern matches no
+# file. docs/ci/FULL_CI.md.
+#
+# Only `*` and `**` are used.
+full:
+  # Migrations and row-level security
+  - "migrations/**"
+  - "internal/db/**"
+  - "sqlc.yaml"
+  # Tenant separation
+  - "internal/tenancy/**"
+  - "internal/api/tenancymw/**"
+  - "internal/api/tenants/**"
+  - "internal/api/admintenants/**"
+  - "internal/tenantpurge/**"
+  # Sign-in, sessions and API keys
+  - "internal/auth/**"
+  - "internal/scim/**"
+  - "internal/api/*.go"
+  - "internal/api/auth/**"
+  - "internal/api/oauth/**"
+  - "internal/api/me/**"
+  - "internal/api/scim/**"
+  - "internal/api/credstore/**"
+  - "internal/api/admincreds/**"
+  - "internal/api/adminsso/**"
+  - "internal/api/adminscim/**"
+  - "internal/api/adminusers/**"
+  - "web/proxy.ts"
+  - "web/lib/auth.ts"
+  - "web/lib/auth/**"
+  - "web/lib/secure-cookie.ts"
+  - "web/components/auth/**"
+  - "web/app/oauth/**"
+  - "web/app/api/me/sessions/**"
+  - "web/app/api/me/api-keys/**"
+  - "web/app/api/me/password/**"
+  - "web/app/api/me/tenants/**"
+  - "web/app/api/admin/credentials/**"
+  - "web/app/api/admin/sso/**"
+  - "web/app/api/admin/tenants/**"
+  - "web/app/api/admin/users/**"
+  - "web/app/api/tenants/**"
+  - "web/app/api/auth/**"
+  - "web/app/api/oauth/**"
+  - "web/app/login/**"
+  # Authorization policy
+  - "internal/authz/**"
+  - "internal/api/authzmw/**"
+  - "internal/api/authctx/**"
+  - "internal/api/adminauthzbundle/**"
+  - "internal/api/adminsuperadmins/**"
+  - "internal/api/admingroupmappings/**"
+  - "policies/**"
+  # Evidence and audit-log write paths
+  - "internal/evidence/**"
+  - "internal/api/evidence/**"
+  - "internal/audit/**"
+  - "internal/api/adminauditlog/**"
+  # sqlc (internal/db above) and protobuf output
+  - "proto/**"
+  - "gen/**"
+  - "buf.yaml"
+  - "buf.gen.yaml"
+  # Dependencies and toolchain
+  - "go.mod"
+  - "go.sum"
+  - "go.work"
+  - "go.work.sum"
+  - "**/package.json"
+  - "**/package-lock.json"
+  - "pyproject.toml"
+  - "**/pyproject.toml"
+  - "uv.lock"
+  - ".nvmrc"
+  # The workflows, their scripts, and what builds and ships
+  - ".github/**"
+  - "scripts/**"
+  - "justfile"
+  - "**/*.Dockerfile"
+  - "deploy/**"

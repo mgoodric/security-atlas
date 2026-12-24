@@ -12,7 +12,7 @@
 # never reports, and the merge waits forever; or with both running.
 #
 # Recognised gates, after stripping `${{ }}` and whitespace (X is one of the
-# `changes` outputs code, go, web):
+# `changes` outputs code, go, web, heavy_code, heavy_go, heavy_web):
 #
 #   real                                                       stub
 #   needs.changes.outputs.X == 'true'                          needs.changes.outputs.X != 'true'
@@ -25,7 +25,7 @@
 #   NOT-COMPLEMENT   a twin exists but its `if:` is not the real job's complement
 #   ORPHAN-STUB      a stub with no real job of the same `name:` and complement
 #   DUPLICATE        more than two jobs share a gated `name:`
-#   UNRECOGNISED     a job-level `if:` reads changes.outputs.{code,go,web} in a
+#   UNRECOGNISED     a job-level `if:` reads changes.outputs.{code,go,web,heavy_*} in a
 #                    shape not listed above, so its twin cannot be checked
 #
 # NO_TWIN names a real job that deliberately has no stub, with the reason.
@@ -87,7 +87,7 @@ if not isinstance(jobs, dict) or not jobs:
     print(f"check-stub-twins: no jobs found under 'jobs:' in {path}", file=sys.stderr)
     sys.exit(2)
 
-OUT = r"needs\.changes\.outputs\.(code|go|web)"
+OUT = r"needs\.changes\.outputs\.(code|go|web|heavy_code|heavy_go|heavy_web)"
 PR = "github.event_name=='pull_request'"
 NOT_PR = "github.event_name!='pull_request'"
 REAL = [
