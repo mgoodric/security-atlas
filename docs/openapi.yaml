@@ -3556,7 +3556,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/controls/{id}/versions:
     get:
-      summary: GET /v1/controls/{id}/versions — every revision of the control's bundle with its anchor, fit, note, who uploaded it and when, newest first (#3215)
+      summary: "GET /v1/controls/{id}/versions — every revision of the control's bundle with its anchor, fit, note, who uploaded it and when, newest first, and links_left_behind; ?note_authors=false leaves note_by and note_at null (#3215, #3373)"
       tags: [controls]
       operationId: get-v1-controls-id-versions
       security:

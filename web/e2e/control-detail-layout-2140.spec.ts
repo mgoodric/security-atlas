@@ -202,7 +202,7 @@ async function mockPage(page: Page, opts: Opts) {
   );
 
   const base = `**/api/controls/${CONTROL_ID}`;
-  await page.route(`${base}/versions`, (route: Route) =>
+  await page.route(`${base}/versions**`, (route: Route) =>
     route.fulfill(json(versionsBody(CONTROL_ID, []))),
   );
   await page.route(`${base}/coverage`, (route: Route) =>
@@ -643,9 +643,13 @@ test("#3373 left-behind links show after a replacement and a reload", async ({
   authedPage: page,
 }) => {
   const NEW_ID = "00000000-0000-4000-8000-000000003254";
-  let left = [{ control_id: CONTROL_ID, version: 1, risks: 2 }];
+  const V2_ID = "00000000-0000-4000-8000-000000003373";
+  let left = [
+    { control_id: V2_ID, version: 2, risks: 1 },
+    { control_id: CONTROL_ID, version: 1, risks: 2 },
+  ];
   await mockPage(page, { approver: true });
-  await page.route(`**/api/controls/${NEW_ID}/versions`, (route: Route) =>
+  await page.route(`**/api/controls/${NEW_ID}/versions**`, (route: Route) =>
     route.fulfill(json(versionsBody(NEW_ID, left))),
   );
   await page.route("**/api/controls/upload-bundle", (route: Route) =>
@@ -678,15 +682,20 @@ test("#3373 left-behind links show after a replacement and a reload", async ({
   await page.getByTestId("control-upload-submit").click();
 
   await expect(page).toHaveURL(new RegExp(`/controls/${NEW_ID}$`));
-  await expect(notice).toContainText("1 owner link, 2 risk links.");
-  await expect(notice).toContainText(`carry-forward ${CONTROL_ID}`);
+  await expect(notice).toContainText("2 owner links, 3 risk links.");
+  await expect(notice).toContainText("running these in order");
+  // Newest first, as the server lists them.
+  await expect(notice.locator("li")).toContainText([
+    `carry-forward ${V2_ID}`,
+    `carry-forward ${CONTROL_ID}`,
+  ]);
   await expect(page.getByTestId("control-carry-forward-link")).toHaveAttribute(
     "href",
     /\/cli\/#carry-a-superseded-controls-links/,
   );
 
   await page.reload();
-  await expect(notice).toContainText("1 owner link, 2 risk links.");
+  await expect(notice).toContainText("2 owner links, 3 risk links.");
 
   left = [];
   await page.reload();

@@ -108,12 +108,12 @@ func TestVersionsForControl_FailsClosed(t *testing.T) {
 	app := dbtest.NewAppPool(t)
 	store := controldetail.NewStore(app)
 	ctx := context.Background()
-	if _, _, err := store.VersionsForControl(ctx, uuid.New()); err == nil {
+	if _, _, err := store.VersionsForControl(ctx, uuid.New(), true); err == nil {
 		t.Error("no tenant: want an error")
 	}
 	cancelled, cancel := context.WithCancel(withTenant(t, uuid.NewString()))
 	cancel()
-	if _, _, err := store.VersionsForControl(cancelled, uuid.New()); err == nil {
+	if _, _, err := store.VersionsForControl(cancelled, uuid.New(), true); err == nil {
 		t.Error("cancelled context: want an error")
 	}
 }

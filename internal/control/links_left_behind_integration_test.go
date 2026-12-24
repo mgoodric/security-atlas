@@ -254,6 +254,42 @@ func TestLinksLeftBehind_CountsOnlyWhatCanMove(t *testing.T) {
 	}
 }
 
+// Two versions holding links are both listed, newest first, and summed.
+func TestLinksLeftBehind_TwoVersionsListed(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	seeded, code := seedSCFAnchor(t, admin, "IAC-3376", "IAC")
+	code += "@" + releaseOfAnchor(t, admin, seeded)
+	tenant := dbtest.SeedTenant(t, admin, leftTables...)
+	store := control.NewStore(app)
+	ctx := dbtest.WithTenantCtx(t, tenant)
+	manifest := func(title string) []byte { return manifestWith("left-two", code, title, "Two.") }
+	seedException := func(controlID uuid.UUID) {
+		t.Helper()
+		if _, err := admin.Exec(context.Background(), `
+			INSERT INTO exceptions (id, tenant_id, control_id, scope_cell_predicate, justification, requested_by, expires_at)
+			VALUES (gen_random_uuid(), $1, $2, '{"op":"true"}'::jsonb, 'left behind', 'tester', now() + interval '30 days')`,
+			tenant, controlID); err != nil {
+			t.Fatalf("seed exception: %v", err)
+		}
+	}
+
+	v1 := uploadAs(t, ctx, store, manifest("v1"))
+	seedOwner(t, admin, tenant, v1.ControlID)
+	seedException(v1.ControlID)
+	v2 := uploadAs(t, ctx, store, manifest("v2"))
+	linkRisk(t, admin, tenant, seedRisk(t, admin, tenant), v2.ControlID)
+	seedException(v2.ControlID)
+	v3 := uploadAs(t, ctx, store, manifest("v3"))
+
+	got := *v3.LinksLeftBehind
+	if totals(got) != (linkTotals{Owners: 1, Risks: 1, Exceptions: 2}) || len(got.Versions) != 2 ||
+		got.Versions[0].ControlID != v2.ControlID || got.Versions[1].ControlID != v1.ControlID ||
+		got.CarryForwardPath != got.Versions[0].CarryForwardPath {
+		t.Fatalf("v3 upload = %+v, want v2 then v1, summed", got)
+	}
+}
+
 // Choosing an anchor and confirming no fit report the counts too.
 func TestLinksLeftBehind_SettleReportsThem(t *testing.T) {
 	admin := dbtest.NewMigratePool(t)

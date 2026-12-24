@@ -57,12 +57,14 @@ type ControlVersionsResponse struct {
 }
 
 type controlVersionReader interface {
-	VersionsForControl(ctx context.Context, controlID uuid.UUID) ([]ControlVersion, control.LinksLeftBehind, error)
+	VersionsForControl(ctx context.Context, controlID uuid.UUID, noteAuthors bool) ([]ControlVersion, control.LinksLeftBehind, error)
 }
 
 // VersionsForControl reads the revisions of controlID's bundle. It returns
 // errControlNotFound when controlID is not a control of the tenant in ctx.
-func (s *Store) VersionsForControl(ctx context.Context, controlID uuid.UUID) ([]ControlVersion, control.LinksLeftBehind, error) {
+// noteAuthors false leaves NoteBy and NoteAt null, without reading the stored
+// manifests.
+func (s *Store) VersionsForControl(ctx context.Context, controlID uuid.UUID, noteAuthors bool) ([]ControlVersion, control.LinksLeftBehind, error) {
 	var left control.LinksLeftBehind
 	tenantStr, err := tenancy.TenantFromContext(ctx)
 	if err != nil {
@@ -123,6 +125,9 @@ func (s *Store) VersionsForControl(ctx context.Context, controlID uuid.UUID) ([]
 	left, err = control.ReadLinksLeftBehind(ctx, dbx.New(tx), tenantID, controlID)
 	if err != nil {
 		return nil, left, fmt.Errorf("controldetail: %w", err)
+	}
+	if !noteAuthors {
+		return out, left, nil
 	}
 	return out, left, attributeNotes(ctx, tx, tenantID, out)
 }
@@ -201,13 +206,15 @@ func manifestNote(raw string) string {
 	return strings.TrimSpace(m.Note)
 }
 
-// Versions handles GET /v1/controls/{id}/versions.
+// Versions handles GET /v1/controls/{id}/versions. ?note_authors=false skips
+// note_by and note_at, which cost a parse of every stored manifest; the control
+// page, which needs only links_left_behind, asks for that (#3373).
 func (h *Handler) Versions(w http.ResponseWriter, r *http.Request) {
 	ctx, controlID, ok := guardAndResolvePathControl(w, r)
 	if !ok {
 		return
 	}
-	versions, left, err := h.versions.VersionsForControl(ctx, controlID)
+	versions, left, err := h.versions.VersionsForControl(ctx, controlID, r.URL.Query().Get("note_authors") != "false")
 	if errors.Is(err, errControlNotFound) {
 		httpresp.WriteError(w, http.StatusNotFound, "control not found")
 		return

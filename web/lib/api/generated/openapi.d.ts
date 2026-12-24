@@ -2872,7 +2872,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/controls/{id}/versions — every revision of the control's bundle with its anchor, fit, note, who uploaded it and when, newest first (#3215) */
+        /** GET /v1/controls/{id}/versions — every revision of the control's bundle with its anchor, fit, note, who uploaded it and when, newest first, and links_left_behind; ?note_authors=false leaves note_by and note_at null (#3215, #3373) */
         get: operations["get-v1-controls-id-versions"];
         put?: never;
         post?: never;

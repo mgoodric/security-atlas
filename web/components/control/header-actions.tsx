@@ -256,10 +256,11 @@ export function ControlHeaderActions({
   });
 
   // #3373: what earlier versions still hold, read from the server so it
-  // survives a reload. The History tab shares this query.
+  // survives a reload. Without the note authors, which only the History tab
+  // shows.
   const versions = useQuery({
-    queryKey: ["control", controlID, "versions"],
-    queryFn: () => fetchControlVersions(controlID),
+    queryKey: ["control", controlID, "versions", "links"],
+    queryFn: () => fetchControlVersions(controlID, { noteAuthors: false }),
   });
 
   const upload = useMutation({
