@@ -2,7 +2,8 @@
 //
 // GET /v1/controls lists active versions only, so a screen holding the id of
 // a superseded version (an exception, a risk link, an activity row) could not
-// name it. This read covers every version and carries only what names one.
+// name it. This read covers every version that has an own ID, superseded ones
+// included, and carries only what names one.
 //
 // Authz: resource "controls", action "read", the same OPA admit as
 // GET /v1/controls.
