@@ -190,7 +190,7 @@ test("the preview of a new version says mappings are not carried over", async ({
 
 // The notice and the loading messages depend on states that are slow or
 // expensive to set up for real, so these two shape the platform's answers.
-test("needs remapping shows on your own frameworks only", async ({
+test("needs remapping shows on your own and bundled frameworks", async ({
   authedPage: page,
 }) => {
   let own = true;
@@ -239,10 +239,10 @@ test("needs remapping shows on your own frameworks only", async ({
   own = false;
   await page.goto(url);
   await expect(page.getByTestId("framework-requirement")).toHaveCount(1);
-  await expect(page.getByTestId("framework-needs-remap")).toHaveCount(0);
-  await expect(page.getByText("Needs remapping", { exact: true })).toHaveCount(
-    0,
-  );
+  await expect(page.getByTestId("framework-needs-remap")).toBeVisible();
+  await expect(
+    page.getByText("Needs remapping", { exact: true }),
+  ).toBeVisible();
 });
 
 test("the mapping card says when it is loading and searching", async ({
@@ -281,6 +281,67 @@ test("the mapping card says when it is loading and searching", async ({
   release();
   await expect(card.getByText("Loading your mappings…")).toHaveCount(0);
   await expect(card.getByText("Searching…")).toHaveCount(0);
+});
+
+// #3329 — the organisation's mappings on a bundled framework are loaded on
+// the framework page and retired on the requirement page. Real platform,
+// demo tenant; fixtures/e2e/bundled-mapping.sql seeds the framework.
+test("a bundled framework takes a mapping file, and its mappings retire", async ({
+  authedPage: page,
+}) => {
+  seedFromFixture("bundled-mapping");
+  const versionId = "e2e33290-0000-0000-0000-0000000f0003";
+  const requirementId = "e2e33290-0000-0000-0000-00000000b001";
+
+  await page.goto(`/catalog/frameworks/${versionId}`);
+  const card = page.getByTestId("mapping-import");
+  await expect(card).toContainText("scf_release is");
+  const list = await page.request.get(
+    `/api/frameworks/versions/${versionId}/requirements`,
+  );
+  const release = (await list.json()).scf_release as string;
+  await card.getByLabel("Mappings file").setInputFiles({
+    name: "mappings.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      "framework,framework_version,requirement_code,scf_release,anchor_code,relationship_type,strength,rationale,source_ref\n" +
+        `bm-e2e,2026-bm-e2e,BM-01,${release},BM-E2E-A1,equal,1,Same ask,Auditor letter`,
+    ),
+  });
+  await card.getByRole("button", { name: "Load mappings" }).click();
+  await expect(card.getByRole("status")).toContainText("1 mappings loaded.");
+
+  await page.goto(`/requirements/${requirementId}`);
+  const mine = page.getByTestId("requirement-mapping");
+  await expect(mine.getByTestId("requirement-mapping-row")).toContainText(
+    "BM-E2E-A1",
+  );
+  await expect(mine.getByTestId("add-mapping-form")).toHaveCount(0);
+  await mine.getByRole("button", { name: "Retire" }).click();
+  await mine.getByLabel("Reason for retiring").fill("Wrong anchor");
+  await mine.getByRole("button", { name: "Retire mapping" }).click();
+  await expect(mine).toHaveCount(0);
+});
+
+// #3329 — load and retire are for admins and GRC engineers; the list stays
+// readable. Only /api/me is shaped here.
+test("a viewer reads their mappings and cannot load or retire", async ({
+  authedPage: page,
+}) => {
+  seedFromFixture("org-mapping");
+  await page.route("**/api/me", (route) =>
+    route.fulfill({ json: { is_approver: false, roles: [] } }),
+  );
+  await page.goto("/catalog/frameworks/e2e18000-0000-0000-0000-0000000f0003");
+  await expect(page.getByTestId("framework-requirement")).toHaveCount(1);
+  await expect(page.getByTestId("mapping-import")).toHaveCount(0);
+
+  await page.goto("/requirements/e2e18000-0000-0000-0000-00000000b001");
+  const mine = page.getByTestId("requirement-mapping");
+  await expect(mine.getByTestId("requirement-mapping-row")).toContainText(
+    "OM-E2E-A2",
+  );
+  await expect(mine.getByRole("button", { name: "Retire" })).toHaveCount(0);
 });
 
 // #3327 — "None" for the description column, and the inputs locked while a
