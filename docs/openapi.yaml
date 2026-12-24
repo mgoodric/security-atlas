@@ -8516,6 +8516,7 @@ components:
         - control_id
         - versions
         - count
+        - links_left_behind
       additionalProperties: false
       properties:
         control_id:
@@ -8526,6 +8527,8 @@ components:
             $ref: "#/components/schemas/ControlVersion"
         count:
           type: integer
+        links_left_behind:
+          $ref: "#/components/schemas/LinksLeftBehind"
     EdgeRemapProposal:
       type: object
       required:
@@ -8612,6 +8615,27 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/EdgeRemapProposal"
+    LinksLeftBehind:
+      type: object
+      required:
+        - owners
+        - risks
+        - exceptions
+        - versions
+      additionalProperties: false
+      properties:
+        owners:
+          type: integer
+        risks:
+          type: integer
+        exceptions:
+          type: integer
+        carry_forward_path:
+          type: string
+        versions:
+          type: array
+          items:
+            $ref: "#/components/schemas/SupersededVersionLinks"
     RemapBulkResult:
       type: object
       required:
@@ -8691,6 +8715,10 @@ components:
           type: string
         decided_at:
           type: string
+        links_left_behind:
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/LinksLeftBehind"
     RemapProposal:
       type: object
       required:
@@ -8779,6 +8807,7 @@ components:
         - superseded_id
         - version
         - anchor_fit
+        - links_left_behind
       additionalProperties: false
       properties:
         control_id:
@@ -8794,6 +8823,32 @@ components:
         scf_id:
           type: string
         scf_release:
+          type: string
+        links_left_behind:
+          $ref: "#/components/schemas/LinksLeftBehind"
+    SupersededVersionLinks:
+      type: object
+      required:
+        - control_id
+        - version
+        - owners
+        - risks
+        - exceptions
+        - carry_forward_path
+      additionalProperties: false
+      properties:
+        control_id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+        owners:
+          type: integer
+        risks:
+          type: integer
+        exceptions:
+          type: integer
+        carry_forward_path:
           type: string
     TenantResponse:
       type: object

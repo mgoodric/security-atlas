@@ -54,6 +54,15 @@ func TestVersions_ListsEveryRevisionNewestFirst(t *testing.T) {
 	`, v1, v2); err != nil {
 		t.Fatalf("seed revisions: %v", err)
 	}
+	// #3373: an exception left on the earlier revision.
+	if _, err := admin.Exec(context.Background(), `
+		INSERT INTO exceptions (id, tenant_id, control_id, scope_cell_predicate, justification, requested_by, expires_at)
+		VALUES (gen_random_uuid(), $1, $2, '{"op":"true"}'::jsonb, 'left behind', 'tester', now() + interval '30 days')`, tenant, v1); err != nil {
+		t.Fatalf("seed exception: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = admin.Exec(context.Background(), `DELETE FROM exceptions WHERE tenant_id = $1`, tenant)
+	})
 
 	srv := api.New(api.Config{})
 	srv.AttachDB(app)
@@ -67,6 +76,11 @@ func TestVersions_ListsEveryRevisionNewestFirst(t *testing.T) {
 		resp, body := get(t, viewer, versionsURL(id))
 		if resp.StatusCode != http.StatusOK || body["count"] != float64(2) {
 			t.Fatalf("via %s: status %d body %v; want 200 with two versions", id, resp.StatusCode, body)
+		}
+		left := body["links_left_behind"].(map[string]any)
+		if left["exceptions"] != float64(1) || left["owners"] != float64(0) ||
+			left["carry_forward_path"] != "/v1/controls/"+v1.String()+"/carry-forward" {
+			t.Fatalf("via %s: links_left_behind = %v", id, left)
 		}
 		got := body["versions"].([]any)
 		head, old := got[0].(map[string]any), got[1].(map[string]any)
@@ -94,12 +108,12 @@ func TestVersionsForControl_FailsClosed(t *testing.T) {
 	app := dbtest.NewAppPool(t)
 	store := controldetail.NewStore(app)
 	ctx := context.Background()
-	if _, err := store.VersionsForControl(ctx, uuid.New()); err == nil {
+	if _, _, err := store.VersionsForControl(ctx, uuid.New()); err == nil {
 		t.Error("no tenant: want an error")
 	}
 	cancelled, cancel := context.WithCancel(withTenant(t, uuid.NewString()))
 	cancel()
-	if _, err := store.VersionsForControl(cancelled, uuid.New()); err == nil {
+	if _, _, err := store.VersionsForControl(cancelled, uuid.New()); err == nil {
 		t.Error("cancelled context: want an error")
 	}
 }

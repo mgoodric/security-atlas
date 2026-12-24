@@ -398,11 +398,6 @@ type Querier interface {
 	CountSoleSourceGroupRolesForConfig(ctx context.Context, arg CountSoleSourceGroupRolesForConfigParams) (int64, error)
 	// Count claims for a recipient (tests assert no duplicate rows after a re-run).
 	CountStalenessRollupClaims(ctx context.Context, arg CountStalenessRollupClaimsParams) (int64, error)
-	// Issue #3254: the owner, risk and exception rows still keyed on a
-	// superseded control, which the upload response reports. They are three of
-	// the tables CarryForward moves; exceptions count in every status, as it
-	// moves them.
-	CountSupersededControlLinks(ctx context.Context, arg CountSupersededControlLinksParams) (CountSupersededControlLinksRow, error)
 	// #2446 — how many of the given control ids exist in the tenant. A policy's
 	// linked_control_ids must all resolve here on create and draft edit.
 	// A retired control is not counted (#2459): it no longer governs anything,
@@ -3618,6 +3613,13 @@ type Querier interface {
 	// the stock manifest the approval replaced; the shipped manifest is an
 	// update the tenant has not received when the two hashes differ.
 	ListStockControlHoldbacks(ctx context.Context, tenantID pgtype.UUID) ([]ListStockControlHoldbacksRow, error)
+	// Issues #3254, #3373: what CarryForward would still move off each superseded
+	// version of control_id's bundle, newest first. An owner or a risk link that a
+	// newer version already holds cannot move, so it is not counted: each owner or
+	// risk counts once, on the newest version holding it, and a count clears once
+	// it is carried forward. Exceptions never collide and count in every status.
+	// control_id may be any version of the bundle.
+	ListSupersededControlLinks(ctx context.Context, arg ListSupersededControlLinksParams) ([]ListSupersededControlLinksRow, error)
 	// #2853 — the published synced rows of one source whose page a run found
 	// absent, for that run's report. Read after MarkSyncedPoliciesMissing in
 	// the same transaction.

@@ -6529,6 +6529,7 @@ export interface components {
             control_id: string;
             versions: components["schemas"]["ControlVersion"][];
             count: number;
+            links_left_behind: components["schemas"]["LinksLeftBehind"];
         };
         EdgeRemapProposal: {
             id: string;
@@ -6557,6 +6558,13 @@ export interface components {
         EdgeRemapProposalsResponse: {
             proposals: components["schemas"]["EdgeRemapProposal"][];
         };
+        LinksLeftBehind: {
+            owners: number;
+            risks: number;
+            exceptions: number;
+            carry_forward_path?: string;
+            versions: components["schemas"]["SupersededVersionLinks"][];
+        };
         RemapBulkResult: {
             approved_count: number;
             approved: components["schemas"]["RemapDecision"][];
@@ -6584,6 +6592,7 @@ export interface components {
             reason?: string;
             decided_by: string;
             decided_at: string;
+            links_left_behind?: null | components["schemas"]["LinksLeftBehind"];
         };
         RemapProposal: {
             id: string;
@@ -6619,6 +6628,16 @@ export interface components {
             anchor_fit: string;
             scf_id?: string;
             scf_release?: string;
+            links_left_behind: components["schemas"]["LinksLeftBehind"];
+        };
+        SupersededVersionLinks: {
+            /** Format: uuid */
+            control_id: string;
+            version: number;
+            owners: number;
+            risks: number;
+            exceptions: number;
+            carry_forward_path: string;
         };
         TenantResponse: {
             tenant: components["schemas"]["TenantSettings"];
