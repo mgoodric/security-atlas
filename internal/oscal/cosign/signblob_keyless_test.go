@@ -2,6 +2,7 @@ package cosign
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"os"
 	"os/exec"
@@ -9,46 +10,49 @@ import (
 	"testing"
 )
 
-// keylessFakeRunner is a fake exec boundary for the keyless path. Unlike
-// the kms fakeRunner, the keyless sign path reads the issued signature +
-// certificate from the files cosign is told to write (--output-signature /
-// --output-certificate), so this fake parses those argv flags and writes
-// the canned sig/cert there — faithfully standing in for a Fulcio that
-// issued a cert and a cosign that captured it, with NO real Sigstore.
+// keylessFakeRunner is a fake exec boundary for the keyless path: it writes
+// the bundle cosign would write on sign, with NO real Sigstore.
 type keylessFakeRunner struct {
-	wantStderr   []byte
-	wantErr      error
-	sigContents  string
-	certContents string
-	bundle       string
+	wantStderr []byte
+	wantErr    error
+	bundle     string
 
 	gotArgs  []string
 	gotStdin []byte
 	gotEnv   []string
+	all      [][]string
 	calls    int
 }
 
 func (f *keylessFakeRunner) run(_ context.Context, _ string, env []string, stdin []byte, args ...string) ([]byte, []byte, error) {
+	if args[0] == "version" { // see version_test.go
+		return nil, nil, nil
+	}
 	f.calls++
 	f.gotArgs = args
+	f.all = append(f.all, args)
 	f.gotStdin = stdin
 	f.gotEnv = env
 	if f.wantErr != nil {
 		return nil, f.wantStderr, f.wantErr
 	}
-	// Emulate cosign writing the captured signature + cert to the files it
-	// was told to use.
-	for i := 0; i < len(args)-1; i++ {
-		switch args[i] {
-		case "--output-signature":
-			_ = os.WriteFile(args[i+1], []byte(f.sigContents), 0o600)
-		case "--bundle":
-			_ = os.WriteFile(args[i+1], []byte(f.bundle), 0o600)
-		case "--output-certificate":
-			_ = os.WriteFile(args[i+1], []byte(f.certContents), 0o600)
+	if args[0] == "sign-blob" {
+		if err := os.WriteFile(flagValue(args, "--bundle"), []byte(f.bundle), 0o600); err != nil {
+			return nil, nil, err
 		}
 	}
 	return nil, f.wantStderr, nil
+}
+
+// keylessBundle is a bundle holding signature, the certificate bytes "CERT"
+// and, unless index is empty, one log entry.
+func keylessBundle(signature, index string) string {
+	entries := ""
+	if index != "" {
+		entries = `,"tlogEntries":[{"logIndex":"` + index + `"}]`
+	}
+	return `{"messageSignature":{"signature":"` + signature + `"},` +
+		`"verificationMaterial":{"certificate":{"rawBytes":"Q0VSVA=="}` + entries + `}}`
 }
 
 const (
@@ -59,9 +63,8 @@ const (
 func TestSignBlobKeyless_HappyPath(t *testing.T) {
 	t.Parallel()
 	fr := &keylessFakeRunner{
-		sigContents:  "BASE64KEYLESSSIG==",
-		certContents: "-----BEGIN CERTIFICATE-----\nMIIB...\n-----END CERTIFICATE-----",
-		wantStderr:   []byte("Using signing certificate...\ntlog entry created with index: 4242\n"),
+		bundle:     keylessBundle("BASE64KEYLESSSIG==", ""),
+		wantStderr: []byte("Using signing certificate...\ntlog entry created with index: 4242\n"),
 	}
 	c := New(withRunner(fr))
 	out, err := c.SignBlobKeyless(context.Background(), KeylessSignParams{
@@ -76,16 +79,25 @@ func TestSignBlobKeyless_HappyPath(t *testing.T) {
 	if string(out.Signature) != "BASE64KEYLESSSIG==" {
 		t.Errorf("signature = %q", out.Signature)
 	}
-	if !strings.Contains(out.CertificatePEM, "BEGIN CERTIFICATE") {
-		t.Errorf("certificate = %q", out.CertificatePEM)
+	if want := "-----BEGIN CERTIFICATE-----\nQ0VSVA==\n-----END CERTIFICATE-----"; out.CertificatePEM != want {
+		t.Errorf("certificate = %q, want %q", out.CertificatePEM, want)
 	}
 	if out.RekorLogIndex != 4242 {
 		t.Errorf("rekor log index = %d, want 4242", out.RekorLogIndex)
 	}
+	if len(fr.all) != 2 {
+		t.Fatalf("cosign runs = %q, want a signing config then sign-blob", fr.all)
+	}
+	config := strings.Join(fr.all[0], " ")
+	for _, want := range []string{"signing-config create", "--fulcio url=" + testFulcio + ",", "--rekor url=" + testRekor + ",", "--rekor-config ANY"} {
+		if !strings.Contains(config, want) {
+			t.Errorf("argv %q missing %q", config, want)
+		}
+	}
 	// The blob is on stdin; the token must NOT appear on the argv (it is
 	// passed by file).
 	joined := strings.Join(fr.gotArgs, " ")
-	for _, want := range []string{"sign-blob", "--fulcio-url", testFulcio, "--rekor-url", testRekor, "--identity-token", "--tlog-upload=true", "--new-bundle-format=false"} {
+	for _, want := range []string{"sign-blob", "--signing-config " + flagValue(fr.all[0], "--out"), "--identity-token", "--bundle"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("argv %q missing %q", joined, want)
 		}
@@ -102,15 +114,15 @@ func TestSignBlobKeyless_HappyPath(t *testing.T) {
 func TestSignBlobKeyless_RekorIndexFromBundle(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		bundle string
-		want   int64
+		index string
+		want  int64
 	}{
-		"index":          {`{"base64Signature":"s","rekorBundle":{"SignedEntryTimestamp":"","Payload":{"body":"","logIndex":77}}}`, 77},
-		"index zero":     {`{"rekorBundle":{"Payload":{"logIndex":0}}}`, 0},
-		"no rekor entry": {`{"base64Signature":"s"}`, -1},
-		"not JSON":       {`nope`, -1},
+		"index":          {"77", 77},
+		"index zero":     {"0", 0},
+		"no rekor entry": {"", -1},
+		"not a number":   {"nope", -1},
 	} {
-		fr := &keylessFakeRunner{sigContents: "SIG", certContents: "CERT", bundle: tc.bundle}
+		fr := &keylessFakeRunner{bundle: keylessBundle("SIG", tc.index)}
 		out, err := New(withRunner(fr)).SignBlobKeyless(context.Background(), KeylessSignParams{
 			Blob: []byte("d"), IdentityToken: "t", FulcioURL: testFulcio, RekorURL: testRekor,
 		})
@@ -191,27 +203,23 @@ func TestSignBlobKeyless_BinaryNotFound(t *testing.T) {
 
 func TestSignBlobKeyless_EmptyOutputsFail(t *testing.T) {
 	t.Parallel()
-	// cosign "succeeds" but writes no signature → ErrSignFailed.
-	fr := &keylessFakeRunner{sigContents: "", certContents: "cert"}
-	c := New(withRunner(fr))
-	if _, err := c.SignBlobKeyless(context.Background(), KeylessSignParams{
-		Blob: []byte("b"), IdentityToken: "t", FulcioURL: testFulcio, RekorURL: testRekor,
-	}); !errors.Is(err, ErrSignFailed) {
-		t.Errorf("empty signature: err = %v, want ErrSignFailed", err)
-	}
-	// cosign writes a sig but no cert → ErrSignFailed.
-	fr2 := &keylessFakeRunner{sigContents: "sig", certContents: ""}
-	c2 := New(withRunner(fr2))
-	if _, err := c2.SignBlobKeyless(context.Background(), KeylessSignParams{
-		Blob: []byte("b"), IdentityToken: "t", FulcioURL: testFulcio, RekorURL: testRekor,
-	}); !errors.Is(err, ErrSignFailed) {
-		t.Errorf("empty cert: err = %v, want ErrSignFailed", err)
+	for name, bundle := range map[string]string{
+		"no signature":   keylessBundle("", ""),
+		"no certificate": `{"messageSignature":{"signature":"sig"}}`,
+		"not JSON":       "nope",
+	} {
+		fr := &keylessFakeRunner{bundle: bundle}
+		if _, err := New(withRunner(fr)).SignBlobKeyless(context.Background(), KeylessSignParams{
+			Blob: []byte("b"), IdentityToken: "t", FulcioURL: testFulcio, RekorURL: testRekor,
+		}); !errors.Is(err, ErrSignFailed) {
+			t.Errorf("%s: err = %v, want ErrSignFailed", name, err)
+		}
 	}
 }
 
 func TestSignBlobKeyless_MissingRekorIndexIsNotFatal(t *testing.T) {
 	t.Parallel()
-	fr := &keylessFakeRunner{sigContents: "sig", certContents: "cert", wantStderr: []byte("no index line here")}
+	fr := &keylessFakeRunner{bundle: keylessBundle("sig", ""), wantStderr: []byte("no index line here")}
 	c := New(withRunner(fr))
 	out, err := c.SignBlobKeyless(context.Background(), KeylessSignParams{
 		Blob: []byte("b"), IdentityToken: "t", FulcioURL: testFulcio, RekorURL: testRekor,
@@ -224,29 +232,58 @@ func TestSignBlobKeyless_MissingRekorIndexIsNotFatal(t *testing.T) {
 	}
 }
 
+// Manifests hold the certificate as PEM; bundle create takes its base64.
 func TestVerifyBlobKeyless_HappyPath(t *testing.T) {
 	t.Parallel()
-	fr := &keylessFakeRunner{}
-	c := New(withRunner(fr))
-	err := c.VerifyBlobKeyless(context.Background(), KeylessVerifyParams{
-		Blob:                  []byte("digest-bytes"),
-		Signature:             []byte("BASE64SIG=="),
-		CertificatePEM:        "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----",
-		CertificateIdentity:   "https://atlas.example/client:oscal-signer",
-		CertificateOIDCIssuer: "https://atlas.example/oauth",
-		RekorURL:              testRekor,
-	})
-	if err != nil {
-		t.Fatalf("VerifyBlobKeyless: %v", err)
-	}
-	joined := strings.Join(fr.gotArgs, " ")
-	for _, want := range []string{"verify-blob", "--certificate", "--certificate-identity", "https://atlas.example/client:oscal-signer", "--certificate-oidc-issuer", "--rekor-url", testRekor} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("argv %q missing %q", joined, want)
+	const pemCert = "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----"
+	asBase64 := base64.StdEncoding.EncodeToString([]byte(pemCert + "\n"))
+	for name, stored := range map[string]string{"PEM": pemCert, "PEM with blank lines around": "\n" + pemCert + "\n\n"} {
+		var certFile string
+		fr := &keylessFakeRunner{}
+		capture := runnerFunc(func(ctx context.Context, bin string, env []string, stdin []byte, args ...string) ([]byte, []byte, error) {
+			if path := flagValue(args, "--certificate"); path != "" {
+				raw, err := os.ReadFile(path) //nolint:gosec // the path under test
+				if err != nil {
+					t.Fatalf("read certificate: %v", err)
+				}
+				certFile = string(raw)
+			}
+			return fr.run(ctx, bin, env, stdin, args...)
+		})
+		err := New(withRunner(capture)).VerifyBlobKeyless(context.Background(), KeylessVerifyParams{
+			Blob:                  []byte("digest-bytes"),
+			Signature:             []byte("BASE64SIG=="),
+			CertificatePEM:        stored,
+			CertificateIdentity:   "https://atlas.example/client:oscal-signer",
+			CertificateOIDCIssuer: "https://atlas.example/oauth",
+			RekorURL:              testRekor,
+		})
+		if err != nil {
+			t.Fatalf("%s: VerifyBlobKeyless: %v", name, err)
 		}
-	}
-	if string(fr.gotStdin) != "digest-bytes" {
-		t.Errorf("blob must be on stdin, got %q", fr.gotStdin)
+		if certFile != asBase64 {
+			t.Errorf("%s: certificate file = %q, want the base64 of the PEM", name, certFile)
+		}
+		if len(fr.all) != 2 {
+			t.Fatalf("%s: cosign runs = %q, want bundle create then verify-blob", name, fr.all)
+		}
+		create, verify := strings.Join(fr.all[0], " "), strings.Join(fr.all[1], " ")
+		for _, want := range []string{"bundle create --artifact", "--signature", "--certificate", "--rekor-url " + testRekor, "--out"} {
+			if !strings.Contains(create, want) {
+				t.Errorf("%s: argv %q missing %q", name, create, want)
+			}
+		}
+		if strings.Contains(create, "--ignore-tlog") {
+			t.Errorf("%s: a keyless signature must keep its log entry: %q", name, create)
+		}
+		for _, want := range []string{"verify-blob --bundle", "--certificate-identity https://atlas.example/client:oscal-signer", "--certificate-oidc-issuer https://atlas.example/oauth"} {
+			if !strings.Contains(verify, want) {
+				t.Errorf("%s: argv %q missing %q", name, verify, want)
+			}
+		}
+		if strings.Contains(verify, "--rekor-threshold") {
+			t.Errorf("%s: the log entry must be required: %q", name, verify)
+		}
 	}
 }
 

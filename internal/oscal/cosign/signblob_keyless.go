@@ -20,10 +20,12 @@ package cosign
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -79,6 +81,10 @@ func validateKeylessEndpoints(fulcioURL, rekorURL string) error {
 		if u == "" {
 			return fmt.Errorf("%w: %s URL is required (operator-run PRIVATE Sigstore; ADR-0016)", ErrKeylessConfig, name)
 		}
+		if strings.Contains(u, ",") {
+			// The signing config takes comma-separated key=value pairs.
+			return fmt.Errorf("%w: %s URL %q must not contain a comma", ErrKeylessConfig, name, u)
+		}
 		if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
 			return fmt.Errorf("%w: %s URL %q must be an http(s) URL", ErrKeylessConfig, name, u)
 		}
@@ -92,29 +98,17 @@ func validateKeylessEndpoints(fulcioURL, rekorURL string) error {
 //
 // argv (fixed, server-controlled):
 //
-//		cosign sign-blob --yes \
-//		    --fulcio-url <fulcio> --rekor-url <rekor> \
-//		    --identity-token <tokenFile> \
-//		    --output-signature <sigFile> --output-certificate <certFile> \
-//		    --use-signing-config=false --tlog-upload=true \
-//		    --new-bundle-format=false --bundle <bundleFile> -
+//		cosign signing-config create --fulcio url=<fulcio>,... \
+//		    --rekor url=<rekor>,... --rekor-config ANY --out <config>
+//		cosign sign-blob --yes --signing-config <config> \
+//		    --identity-token <tokenFile> --bundle <bundle> -
 //
-//	  - --fulcio-url / --rekor-url: the operator's PRIVATE endpoints. There is
-//	    no default; absent these the call is rejected offline.
+//	  - <config>: the operator's PRIVATE endpoints and nothing else. There is no
+//	    default; absent the URLs the call is rejected offline.
 //	  - --identity-token <tokenFile>: atlas's oscal-signer OIDC token, passed
 //	    by FILE (not on the argv) so it never appears in a process listing.
-//	  - --output-signature / --output-certificate: capture the detached
-//	    signature + the Fulcio cert to private temp files (cleaner than
-//	    parsing stdout, which cosign also uses for human logs).
-//	  - --use-signing-config=false: do NOT fetch a TUF signing-config from a
-//	    well-known location — the operator supplies the endpoints explicitly.
-//	  - --tlog-upload=true: upload to the operator's Rekor (the transparency
-//	    log IS the keyless value).
-//	  - --bundle <bundleFile>: read for the Rekor log index, which cosign
-//	    v3.1.7 no longer prints. Older releases that print it are still read.
-//	  - --new-bundle-format=false: by default cosign v3.1.7 refuses to sign
-//	    without --bundle and ignores --output-signature/-certificate (#3355).
-//	    Deprecated, and no live test covers the keyless path.
+//	  - --bundle <bundle>: read for the signature, the certificate and the log
+//	    index. No live test covers this path.
 //	  - trailing "-": read the blob from stdin.
 func (c *Client) SignBlobKeyless(ctx context.Context, p KeylessSignParams) (KeylessSignOutput, error) {
 	if err := validateKeylessEndpoints(p.FulcioURL, p.RekorURL); err != nil {
@@ -130,72 +124,71 @@ func (c *Client) SignBlobKeyless(ctx context.Context, p KeylessSignParams) (Keyl
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
+	if err := c.checkSignVersion(ctx); err != nil {
+		return KeylessSignOutput{}, err
+	}
+
 	tokenFile, cleanupToken, err := writePrivateTemp("atlas-oscal-token-*.jwt", []byte(p.IdentityToken))
 	if err != nil {
 		return KeylessSignOutput{}, fmt.Errorf("%w: %v", ErrKeylessConfig, err)
 	}
 	defer cleanupToken()
-	sigFile, cleanupSig, err := writePrivateTemp("atlas-oscal-keyless-sig-*.sig", nil)
+	dir, err := os.MkdirTemp("", "atlas-oscal-keyless-*")
 	if err != nil {
 		return KeylessSignOutput{}, fmt.Errorf("%w: %v", ErrSignFailed, err)
 	}
-	defer cleanupSig()
-	certFile, cleanupCert, err := writePrivateTemp("atlas-oscal-keyless-cert-*.pem", nil)
+	defer func() { _ = os.RemoveAll(dir) }()
+	config, bundlePath := filepath.Join(dir, "signing-config.json"), filepath.Join(dir, "bundle.json")
+
+	// start-time only has to be in the past.
+	service := func(url string) string {
+		return "url=" + url + ",api-version=1,start-time=2000-01-01T00:00:00Z,operator=atlas"
+	}
+	var stderr []byte
+	for _, step := range []struct {
+		stdin []byte
+		args  []string
+	}{
+		{nil, []string{"signing-config", "create", "--fulcio", service(p.FulcioURL),
+			"--rekor", service(p.RekorURL), "--rekor-config", "ANY", "--out", config}},
+		{p.Blob, []string{"sign-blob", "--yes", "--signing-config", config,
+			"--identity-token", tokenFile, "--bundle", bundlePath, "-"}},
+	} {
+		var runErr error
+		_, stderr, runErr = c.run.run(ctx, c.bin, c.buildEnv(os.Getenv), step.stdin, step.args...)
+		if wrapped := classifyRunErr(ctx, ErrSignFailed, runErr, stderr); wrapped != nil {
+			return KeylessSignOutput{}, wrapped
+		}
+	}
+
+	signed, err := readSignedBundle(bundlePath)
 	if err != nil {
-		return KeylessSignOutput{}, fmt.Errorf("%w: %v", ErrSignFailed, err)
+		return KeylessSignOutput{}, err
 	}
-	defer cleanupCert()
-
-	bundleFile, cleanupBundle, err := writePrivateTemp("atlas-oscal-keyless-*.bundle", nil)
-	if err != nil {
-		return KeylessSignOutput{}, fmt.Errorf("%w: %v", ErrSignFailed, err)
-	}
-	defer cleanupBundle()
-
-	args := []string{
-		"sign-blob",
-		"--yes",
-		"--fulcio-url", p.FulcioURL,
-		"--rekor-url", p.RekorURL,
-		"--identity-token", tokenFile,
-		"--output-signature", sigFile,
-		"--output-certificate", certFile,
-		"--use-signing-config=false",
-		"--tlog-upload=true",
-		"--new-bundle-format=false",
-		"--bundle", bundleFile,
-		"-",
-	}
-	_, stderr, runErr := c.run.run(ctx, c.bin, c.buildEnv(os.Getenv), p.Blob, args...)
-	if wrapped := classifyRunErr(ctx, ErrSignFailed, runErr, stderr); wrapped != nil {
-		return KeylessSignOutput{}, wrapped
-	}
-
-	sig, err := os.ReadFile(sigFile) //nolint:gosec // path is a private temp file we created above
-	if err != nil || len(strings.TrimSpace(string(sig))) == 0 {
-		return KeylessSignOutput{}, fmt.Errorf("%w: cosign produced no signature", ErrSignFailed)
-	}
-	cert, err := os.ReadFile(certFile) //nolint:gosec // path is a private temp file we created above
-	if err != nil || len(strings.TrimSpace(string(cert))) == 0 {
+	der := signed.VerificationMaterial.Certificate.RawBytes
+	if len(der) == 0 {
 		return KeylessSignOutput{}, fmt.Errorf("%w: cosign produced no certificate", ErrSignFailed)
 	}
 
 	return KeylessSignOutput{
-		Signature:      []byte(strings.TrimSpace(string(sig))),
-		CertificatePEM: strings.TrimSpace(string(cert)),
-		RekorLogIndex:  rekorLogIndex(bundleFile, stderr),
+		Signature:      []byte(signed.MessageSignature.Signature),
+		CertificatePEM: strings.TrimSpace(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))),
+		RekorLogIndex:  rekorLogIndex(signed, stderr),
 	}, nil
 }
 
 // VerifyBlobKeyless verifies a keyless signature over blob against the
-// recorded Fulcio cert + identity + issuer, using the operator's PRIVATE
-// Rekor for the inclusion-proof check. Returns nil iff valid.
+// recorded Fulcio cert + identity + issuer. The manifest holds no bundle, so
+// one is built from the certificate and signature plus the entry that the
+// operator's PRIVATE Rekor has for them. Returns nil iff valid; there is no
+// other check behind cosign's.
 //
 // argv (fixed, server-controlled):
 //
-//	cosign verify-blob --signature <sigFile> --certificate <certFile> \
-//	    --certificate-identity <id> --certificate-oidc-issuer <iss> \
-//	    --rekor-url <rekor> -
+//	cosign bundle create --artifact <blob> --signature <sig> \
+//	    --certificate <cert> --rekor-url <rekor> --out <bundle>
+//	cosign verify-blob --bundle <bundle> \
+//	    --certificate-identity <id> --certificate-oidc-issuer <iss> <blob>
 func (c *Client) VerifyBlobKeyless(ctx context.Context, p KeylessVerifyParams) error {
 	if strings.TrimSpace(p.RekorURL) == "" {
 		return fmt.Errorf("%w: rekor URL is required for keyless verification", ErrKeylessConfig)
@@ -213,31 +206,30 @@ func (c *Client) VerifyBlobKeyless(ctx context.Context, p KeylessVerifyParams) e
 		return fmt.Errorf("%w: certificate identity and issuer are required", ErrVerifyFailed)
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
-
-	sigFile, cleanupSig, err := writePrivateTemp("atlas-oscal-keyless-vsig-*.sig", p.Signature)
+	files, cleanup, err := newVerifyFiles(p.Blob, p.Signature)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrVerifyFailed, err)
+		return err
 	}
-	defer cleanupSig()
-	certFile, cleanupCert, err := writePrivateTemp("atlas-oscal-keyless-vcert-*.pem", []byte(p.CertificatePEM))
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrVerifyFailed, err)
+	defer cleanup()
+	// bundle create takes the certificate as base64 of its PEM.
+	cert := base64.StdEncoding.EncodeToString([]byte(strings.TrimSpace(p.CertificatePEM) + "\n"))
+	certFile := filepath.Join(filepath.Dir(files.blob), "certificate")
+	if err := os.WriteFile(certFile, []byte(cert), 0o600); err != nil {
+		return fmt.Errorf("%w: write certificate: %v", ErrVerifyFailed, err)
 	}
-	defer cleanupCert()
 
-	args := []string{
-		"verify-blob",
-		"--signature", sigFile,
-		"--certificate", certFile,
-		"--certificate-identity", p.CertificateIdentity,
-		"--certificate-oidc-issuer", p.CertificateOIDCIssuer,
-		"--rekor-url", p.RekorURL,
-		"-",
+	for _, args := range [][]string{
+		{"bundle", "create", "--artifact", files.blob, "--signature", files.signature,
+			"--certificate", certFile, "--rekor-url", p.RekorURL, "--out", files.bundle},
+		{"verify-blob", "--bundle", files.bundle, "--certificate-identity", p.CertificateIdentity,
+			"--certificate-oidc-issuer", p.CertificateOIDCIssuer, files.blob},
+	} {
+		_, stderr, runErr := c.runOnce(ctx, nil, args...)
+		if err := classifyRunErr(ctx, ErrVerifyFailed, runErr, stderr); err != nil {
+			return err
+		}
 	}
-	_, stderr, runErr := c.run.run(ctx, c.bin, c.buildEnv(os.Getenv), p.Blob, args...)
-	return classifyRunErr(ctx, ErrVerifyFailed, runErr, stderr)
+	return nil
 }
 
 // writePrivateTemp creates a 0600 temp file with the given pattern and
@@ -268,16 +260,11 @@ func writePrivateTemp(pattern string, contents []byte) (string, func(), error) {
 
 // rekorLogIndex reads the index from the bundle cosign wrote, else from its
 // stderr; -1 when neither has one.
-func rekorLogIndex(bundleFile string, stderr []byte) int64 {
-	var bundle struct {
-		RekorBundle *struct {
-			Payload struct{ LogIndex *int64 }
-		} `json:"rekorBundle"`
-	}
-	raw, err := os.ReadFile(bundleFile) //nolint:gosec // path is a private temp file we created
-	if err == nil && json.Unmarshal(raw, &bundle) == nil &&
-		bundle.RekorBundle != nil && bundle.RekorBundle.Payload.LogIndex != nil {
-		return *bundle.RekorBundle.Payload.LogIndex
+func rekorLogIndex(b signedBundle, stderr []byte) int64 {
+	if entries := b.VerificationMaterial.TlogEntries; len(entries) > 0 {
+		if n, err := strconv.ParseInt(entries[0].LogIndex, 10, 64); err == nil {
+			return n
+		}
 	}
 	return parseRekorLogIndex(stderr)
 }

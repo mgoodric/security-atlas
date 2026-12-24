@@ -3,6 +3,7 @@ package cosign
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -18,37 +19,69 @@ type fakeRunner struct {
 	wantStderr []byte
 	wantErr    error
 
+	// bundle is what sign-blob writes to --bundle; empty means a signature.
+	bundle string
+
 	gotBin   string
 	gotEnv   []string
 	gotStdin []byte
 	gotArgs  []string
+	all      [][]string
 	calls    int
 }
 
+// flagValue is the argument after name, or "".
+func flagValue(args []string, name string) string {
+	if i := slices.Index(args, name); i >= 0 && i+1 < len(args) {
+		return args[i+1]
+	}
+	return ""
+}
+
 func (f *fakeRunner) run(_ context.Context, bin string, env []string, stdin []byte, args ...string) ([]byte, []byte, error) {
+	if args[0] == "version" { // see version_test.go
+		return nil, nil, nil
+	}
 	f.calls++
 	f.gotBin = bin
 	f.gotEnv = env
 	f.gotStdin = stdin
 	f.gotArgs = args
+	f.all = append(f.all, args)
+	if args[0] == "sign-blob" && f.wantErr == nil {
+		bundle := f.bundle
+		if bundle == "" {
+			bundle = `{"messageSignature":{"signature":"BASE64SIG=="}}`
+		}
+		if err := os.WriteFile(flagValue(args, "--bundle"), []byte(bundle), 0o600); err != nil {
+			return nil, nil, err
+		}
+	}
 	return f.wantStdout, f.wantStderr, f.wantErr
 }
 
 func TestSignBlob_HappyPath(t *testing.T) {
 	t.Parallel()
-	fr := &fakeRunner{wantStdout: []byte("BASE64SIG==\n")}
+	fr := &fakeRunner{}
 	c := New(withRunner(fr))
 	sig, err := c.SignBlob(context.Background(), "awskms:///alias/atlas-oscal", []byte("digest-bytes"))
 	if err != nil {
 		t.Fatalf("SignBlob: %v", err)
 	}
 	if string(sig) != "BASE64SIG==" {
-		t.Errorf("signature = %q, want trimmed BASE64SIG==", sig)
+		t.Errorf("signature = %q, want BASE64SIG==", sig)
+	}
+	if len(fr.all) != 2 || !slices.Equal(fr.all[0][:3], []string{"signing-config", "create", "--out"}) {
+		t.Fatalf("cosign runs = %q, want a signing config then sign-blob", fr.all)
+	}
+	// The config names no service, so nothing is uploaded or fetched.
+	if len(fr.all[0]) != 4 || flagValue(fr.all[1], "--signing-config") != fr.all[0][3] {
+		t.Errorf("sign-blob must take the empty config just made: %q", fr.all)
 	}
 	// argv must be the fixed, non-shell form with the KMS ref as a
 	// discrete element and the blob on stdin.
 	joined := strings.Join(fr.gotArgs, " ")
-	for _, want := range []string{"sign-blob", "--key", "awskms:///alias/atlas-oscal", "--use-signing-config=false", "--tlog-upload=false", "--new-bundle-format=false"} {
+	for _, want := range []string{"sign-blob", "--key awskms:///alias/atlas-oscal", "--yes", "--signing-config", "--bundle"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("argv %q missing %q", joined, want)
 		}
@@ -96,7 +129,7 @@ func TestSignBlob_AcceptsAllKnownSchemes(t *testing.T) {
 		"hashivault://transit-key",
 	}
 	for _, ref := range refs {
-		fr := &fakeRunner{wantStdout: []byte("SIG==")}
+		fr := &fakeRunner{}
 		c := New(withRunner(fr))
 		if _, err := c.SignBlob(context.Background(), ref, []byte("b")); err != nil {
 			t.Errorf("ref %q: unexpected err %v", ref, err)
@@ -106,7 +139,7 @@ func TestSignBlob_AcceptsAllKnownSchemes(t *testing.T) {
 
 func TestSignBlob_EmptySignatureOutput(t *testing.T) {
 	t.Parallel()
-	fr := &fakeRunner{wantStdout: []byte("   \n")}
+	fr := &fakeRunner{bundle: `{"messageSignature":{}}`}
 	c := New(withRunner(fr))
 	_, err := c.SignBlob(context.Background(), "awskms:///alias/k", []byte("b"))
 	if !errors.Is(err, ErrSignFailed) {
@@ -155,14 +188,19 @@ func TestVerifyBlob_HappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VerifyBlob: %v", err)
 	}
-	joined := strings.Join(fr.gotArgs, " ")
-	for _, want := range []string{"verify-blob", "--key", "--signature", "--insecure-ignore-tlog=true"} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("argv %q missing %q", joined, want)
+	if len(fr.all) != 2 {
+		t.Fatalf("cosign runs = %q, want bundle create then verify-blob", fr.all)
+	}
+	create, verify := strings.Join(fr.all[0], " "), strings.Join(fr.all[1], " ")
+	for _, want := range []string{"bundle create --artifact", "--signature", "--key awskms:///alias/k", "--ignore-tlog", "--out"} {
+		if !strings.Contains(create, want) {
+			t.Errorf("argv %q missing %q", create, want)
 		}
 	}
-	if string(fr.gotStdin) != "blob" {
-		t.Errorf("blob must be on stdin, got %q", fr.gotStdin)
+	for _, want := range []string{"verify-blob --key awskms:///alias/k --bundle " + flagValue(fr.all[0], "--out"), "--rekor-threshold=0"} {
+		if !strings.Contains(verify, want) {
+			t.Errorf("argv %q missing %q", verify, want)
+		}
 	}
 }
 
@@ -313,119 +351,5 @@ func TestAvailable_ExplicitPath(t *testing.T) {
 	c := New(WithBinary("/nonexistent/cosign-xyz"))
 	if c.Available() {
 		t.Error("Available must be false for a missing explicit path")
-	}
-}
-
-// hashRunner answers verify-blob by the hash asked for; a hash with no
-// entry verifies.
-type hashRunner struct {
-	errs  map[string]error
-	tried []string
-}
-
-func (h *hashRunner) run(_ context.Context, _ string, _ []string, _ []byte, args ...string) ([]byte, []byte, error) {
-	hash := args[slices.Index(args, "--signature-digest-algorithm")+1]
-	h.tried = append(h.tried, hash)
-	if err := h.errs[hash]; err != nil {
-		return nil, []byte("refused with " + hash), err
-	}
-	return nil, nil, nil
-}
-
-// #3355: the hash depends on the key and on the cosign that signed.
-func TestVerifyBlob_TriesEachHash(t *testing.T) {
-	t.Parallel()
-	refused := errors.New("exit status 1")
-	cases := map[string]struct {
-		errs  map[string]error
-		tried []string
-		want  error
-	}{
-		"sha256": {nil, []string{"sha256"}, nil},
-		"sha384": {map[string]error{"sha256": refused}, []string{"sha256", "sha384"}, nil},
-		"sha512": {map[string]error{"sha256": refused, "sha384": refused}, []string{"sha256", "sha384", "sha512"}, nil},
-		"none": {map[string]error{"sha256": refused, "sha384": refused, "sha512": refused},
-			[]string{"sha256", "sha384", "sha512"}, ErrVerifyFailed},
-		"timeout stops":   {map[string]error{"sha256": context.DeadlineExceeded}, []string{"sha256"}, ErrTimeout},
-		"no binary stops": {map[string]error{"sha256": exec.ErrNotFound}, []string{"sha256"}, ErrCosignNotFound},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			hr := &hashRunner{errs: tc.errs}
-			err := New(withRunner(hr)).VerifyBlob(context.Background(), "awskms:///alias/k", []byte("b"), []byte("s"))
-			if !errors.Is(err, tc.want) {
-				t.Errorf("err = %v, want %v", err, tc.want)
-			}
-			if !slices.Equal(hr.tried, tc.tried) {
-				t.Errorf("tried %v, want %v", hr.tried, tc.tried)
-			}
-			if tc.want == ErrVerifyFailed {
-				for _, hash := range tc.tried {
-					if !strings.Contains(err.Error(), "refused with "+hash) {
-						t.Errorf("answer for %s not reported: %v", hash, err)
-					}
-				}
-			}
-		})
-	}
-}
-
-// A KMS that drops out after a refusal must show, or an outage reads as a
-// signature that does not match.
-func TestVerifyBlob_ReportsLaterError(t *testing.T) {
-	t.Parallel()
-	refused := errors.New("exit status 1")
-	for name, tc := range map[string]struct {
-		later error
-		want  error
-	}{
-		"unrecognised": {refused, ErrVerifyFailed},
-		"timeout":      {context.DeadlineExceeded, ErrTimeout},
-		"no binary":    {exec.ErrNotFound, ErrCosignNotFound},
-	} {
-		hr := &hashRunner{errs: map[string]error{"sha256": refused, "sha384": tc.later, "sha512": refused}}
-		err := New(withRunner(hr)).VerifyBlob(context.Background(), "awskms:///alias/k", []byte("b"), []byte("s"))
-		if !errors.Is(err, tc.want) || !errors.Is(err, ErrVerifyFailed) {
-			t.Errorf("%s: err = %v, want both the refusal and %v", name, err, tc.want)
-		}
-		if tc.want == ErrVerifyFailed && !strings.Contains(err.Error(), "refused with sha384") {
-			t.Errorf("%s: later answer not reported: %v", name, err)
-		}
-	}
-}
-
-// deadlineRunner refuses every try and records each one's deadline.
-type deadlineRunner struct{ deadlines []time.Time }
-
-func (d *deadlineRunner) run(ctx context.Context, _ string, _ []string, _ []byte, _ ...string) ([]byte, []byte, error) {
-	deadline, _ := ctx.Deadline()
-	d.deadlines = append(d.deadlines, deadline)
-	time.Sleep(5 * time.Millisecond)
-	return nil, []byte("refused"), errors.New("exit status 1")
-}
-
-func TestVerifyBlob_TimeoutPerTry(t *testing.T) {
-	t.Parallel()
-	dr := &deadlineRunner{}
-	_ = New(withRunner(dr), WithTimeout(time.Minute)).VerifyBlob(context.Background(), "awskms:///alias/k", []byte("b"), []byte("s"))
-	if len(dr.deadlines) != 3 {
-		t.Fatalf("tries = %d, want 3", len(dr.deadlines))
-	}
-	for i := 1; i < len(dr.deadlines); i++ {
-		if !dr.deadlines[i].After(dr.deadlines[i-1]) {
-			t.Errorf("try %d shares the deadline of the one before", i+1)
-		}
-	}
-}
-
-// Not parallel: it swaps the package's hash list.
-func TestVerifyBlob_NoHashTriedIsAnError(t *testing.T) {
-	saved := verifyHashes
-	verifyHashes = nil
-	defer func() { verifyHashes = saved }()
-	err := New(withRunner(&hashRunner{})).VerifyBlob(context.Background(), "awskms:///alias/k", []byte("b"), []byte("s"))
-	if !errors.Is(err, ErrVerifyFailed) {
-		t.Fatalf("err = %v, want ErrVerifyFailed", err)
 	}
 }

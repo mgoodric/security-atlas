@@ -6,10 +6,10 @@ import (
 	"github.com/mgoodric/security-atlas/internal/oscal/cosign"
 )
 
-// A slow KMS must still reach the third hash (#3355).
-func TestVerifyTimeoutCoversEveryHash(t *testing.T) {
+// A slow KMS must still reach the fourth and last cosign run (#3355, #3420).
+func TestVerifyTimeoutCoversEveryCosignRun(t *testing.T) {
 	t.Parallel()
-	if verifyTimeout <= 3*cosign.DefaultTimeout {
-		t.Fatalf("verifyTimeout = %v, want more than three tries of %v", verifyTimeout, cosign.DefaultTimeout)
+	if verifyTimeout <= 4*cosign.DefaultTimeout {
+		t.Fatalf("verifyTimeout = %v, want more than four runs of %v", verifyTimeout, cosign.DefaultTimeout)
 	}
 }

@@ -13,7 +13,8 @@ import (
 
 // cosignFlag is one flag this repo passes to cosign. A non-empty
 // replacement says the pinned cosign deprecates it, and what takes its place
-// (#3371; the plan is docs/audit-log/3371-cosign-scratch-run-decisions.md).
+// (#3371, #3420). A pin bump that deprecates another fails the integration test
+// until the row says what replaces it.
 type cosignFlag struct {
 	cmd, name, value, replacement string
 }
@@ -26,24 +27,34 @@ var cosignFlags = []cosignFlag{
 	{"sign-blob", "--yes", "true", ""},
 	{"sign-blob", "--bundle", "b", ""},
 	{"sign-blob", "--identity-token", "t", ""},
-	{"sign-blob", "--use-signing-config", "false", "--signing-config <file from `cosign signing-config create`>"},
-	{"sign-blob", "--tlog-upload", "false", "--signing-config <file>: list no transparency log for none, or the Rekor to upload to"},
-	{"sign-blob", "--new-bundle-format", "false", "--bundle <file>, reading the detached signature from .messageSignature.signature"},
-	{"sign-blob", "--output-signature", "f", "--bundle <file>, .messageSignature.signature"},
-	{"sign-blob", "--output-certificate", "f", "--bundle <file>, .verificationMaterial.certificate"},
-	{"sign-blob", "--fulcio-url", "u", "--signing-config <file> naming the Fulcio"},
-	{"sign-blob", "--rekor-url", "u", "--signing-config <file> naming the Rekor"},
+	{"sign-blob", "--signing-config", "c", ""},
+
+	{"signing-config create", "--out", "f", ""},
+	{"signing-config create", "--fulcio", "url=u", ""},
+	{"signing-config create", "--rekor", "url=u", ""},
+	{"signing-config create", "--rekor-config", "ANY", ""},
+
+	{"bundle create", "--artifact", "a", ""},
+	{"bundle create", "--signature", "s", ""},
+	{"bundle create", "--certificate", "c", ""},
+	{"bundle create", "--key", "k", ""},
+	{"bundle create", "--ignore-tlog", "true", ""},
+	{"bundle create", "--rekor-url", "u", ""},
+	{"bundle create", "--out", "f", ""},
+
+	{"public-key", "--key", "k", ""},
+	{"version", "--json", "true", ""},
 
 	{"verify-blob", "--key", "k", ""},
 	{"verify-blob", "--bundle", "b", ""},
+	{"verify-blob", "--rekor-threshold", "0", ""},
+	{"verify-blob", "--help", "true", ""},
+	// Passed only to a cosign that has no --rekor-threshold (before v3.1.7). It
+	// can go when nothing needs verifying with cosign v3.0.6.
+	{"verify-blob", "--insecure-ignore-tlog", "true", "--rekor-threshold=0"},
 	{"verify-blob", "--certificate-identity", "i", ""},
 	{"verify-blob", "--certificate-identity-regexp", "i", ""},
 	{"verify-blob", "--certificate-oidc-issuer", "i", ""},
-	{"verify-blob", "--signature", "s", "--bundle <file> (`cosign bundle create` wraps a detached signature)"},
-	{"verify-blob", "--signature-digest-algorithm", "sha256", "--bundle <file>, which records the hash; a detached signature still needs each hash tried"},
-	{"verify-blob", "--insecure-ignore-tlog", "true", "--rekor-threshold=0"},
-	{"verify-blob", "--certificate", "c", "--bundle <file> with --trusted-root <file>"},
-	{"verify-blob", "--rekor-url", "u", "--bundle <file> with --trusted-root <file>"},
 
 	{"sign", "--yes", "true", ""},
 	{"verify", "--certificate-identity-regexp", "i", ""},
@@ -51,7 +62,7 @@ var cosignFlags = []cosignFlag{
 }
 
 var (
-	cosignCommand = regexp.MustCompile(`\bcosign (sign-blob|verify-blob|sign|verify) [^\n]*`)
+	cosignCommand = regexp.MustCompile(`\bcosign (sign-blob|verify-blob|sign|verify|bundle create|public-key) [^\n]*`)
 	longFlag      = regexp.MustCompile(`--[a-z][a-z0-9-]*`)
 	shellComment  = regexp.MustCompile(`(?m)^\s*#.*$`)
 	continuation  = regexp.MustCompile(`\\\n\s*`)
@@ -109,7 +120,7 @@ func TestCosignFlagInventory(t *testing.T) {
 
 	// The wrapper's argv literals. Their subcommand is not on the same line.
 	quoted := regexp.MustCompile(`"(--[a-z][a-z0-9-]*)[="]`)
-	for _, path := range []string{"internal/oscal/cosign/signblob.go", "internal/oscal/cosign/signblob_keyless.go"} {
+	for _, path := range []string{"internal/oscal/cosign/signblob.go", "internal/oscal/cosign/signblob_keyless.go", "internal/oscal/cosign/directverify.go", "internal/oscal/cosign/version.go", "internal/oscal/cosign/keyhint.go"} {
 		matches := quoted.FindAllStringSubmatch(repoFile(t, path), -1)
 		if len(matches) == 0 {
 			t.Errorf("%s: found no flags, so nothing was checked", path)

@@ -20,7 +20,9 @@ import (
 // #3419: run scripts/install.sh with VERIFY=cosign, offline, against the
 // pinned cosign. A release is signed keyless, which no test can do, so the
 // fixture is signed with a local key and a cosign shim swaps the two identity
-// flags for that key. The shim logs the argv the installer really passed.
+// flags for that key. The shim logs the argv the installer really passed. A
+// signer with another identity than release.yml's can therefore only be tried
+// against a real release; "wrong signer" below is another key.
 
 const (
 	installBundle    = "security-atlas_9.9.9_checksums.txt.sigstore.json"
@@ -76,6 +78,24 @@ func writeRelease(t *testing.T, dir, cliBody string) {
 	}
 }
 
+// signRelease signs the checksums file in fixtures with key, into the bundle
+// the installer downloads.
+func signRelease(t *testing.T, key, fixtures string) {
+	t.Helper()
+	signingConfig := filepath.Join(t.TempDir(), "signing-config.json")
+	for _, args := range [][]string{
+		{"signing-config", "create", "--out", signingConfig},
+		{"sign-blob", "--key", key, "--yes", "--signing-config", signingConfig,
+			"--bundle", filepath.Join(fixtures, installBundle), filepath.Join(fixtures, installChecksums)},
+	} {
+		cmd := exec.Command(DefaultBinary, args...)
+		cmd.Env = append(os.Environ(), "COSIGN_PASSWORD=")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("cosign %s: %v\n%s", args[0], err, out)
+		}
+	}
+}
+
 func TestIntegration_InstallScriptCosignVerify(t *testing.T) {
 	requireCosign(t)
 	realCosign, err := exec.LookPath(DefaultBinary)
@@ -92,6 +112,7 @@ func TestIntegration_InstallScriptCosignVerify(t *testing.T) {
 		name string
 		// tamper changes the signed fixture before the installer runs.
 		tamper     func(t *testing.T, fixtures string)
+		noCosign   bool
 		installed  bool
 		wantCosign bool
 		wantStderr string
@@ -104,6 +125,20 @@ func TestIntegration_InstallScriptCosignVerify(t *testing.T) {
 			tamper:     func(t *testing.T, fixtures string) { writeRelease(t, fixtures, "#!/bin/sh\necho evil\n") },
 			wantCosign: true,
 			wantStderr: "cosign verification failed",
+		},
+		{
+			name: "wrong signer",
+			tamper: func(t *testing.T, fixtures string) {
+				otherPriv, _ := genLocalKeyPair(t)
+				signRelease(t, otherPriv, fixtures)
+			},
+			wantCosign: true,
+			wantStderr: "cosign verification failed; nothing was installed (this check needs cosign v3)",
+		},
+		{
+			name:       "no cosign",
+			noCosign:   true,
+			wantStderr: "cosign is not on PATH",
 		},
 		{
 			name: "missing bundle",
@@ -121,18 +156,7 @@ func TestIntegration_InstallScriptCosignVerify(t *testing.T) {
 			fixtures, bin, prefix, work := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 			writeRelease(t, fixtures, "#!/bin/sh\necho good\n")
 
-			signingConfig := filepath.Join(work, "signing-config.json")
-			for _, args := range [][]string{
-				{"signing-config", "create", "--out", signingConfig},
-				{"sign-blob", "--key", priv, "--yes", "--signing-config", signingConfig,
-					"--bundle", filepath.Join(fixtures, installBundle), filepath.Join(fixtures, installChecksums)},
-			} {
-				cmd := exec.Command(realCosign, args...)
-				cmd.Env = append(os.Environ(), "COSIGN_PASSWORD=")
-				if out, err := cmd.CombinedOutput(); err != nil {
-					t.Fatalf("cosign %s: %v\n%s", args[0], err, out)
-				}
-			}
+			signRelease(t, priv, fixtures)
 			if tc.tamper != nil {
 				tc.tamper(t, fixtures)
 			}
@@ -142,12 +166,26 @@ func TestIntegration_InstallScriptCosignVerify(t *testing.T) {
 				}
 			}
 
+			path := bin + string(os.PathListSeparator) + os.Getenv("PATH")
+			if tc.noCosign {
+				// The system directories only, where CI puts no cosign.
+				if err := os.Remove(filepath.Join(bin, "cosign")); err != nil {
+					t.Fatal(err)
+				}
+				path = bin + string(os.PathListSeparator) + "/usr/bin" + string(os.PathListSeparator) + "/bin"
+				for _, dir := range []string{"/usr/bin", "/bin"} {
+					if _, err := os.Stat(filepath.Join(dir, DefaultBinary)); err == nil {
+						t.Fatalf("cosign is in %s, so this case cannot hide it", dir)
+					}
+				}
+			}
+
 			log := filepath.Join(work, "cosign.args")
 			cmd := exec.Command("sh", script)
 			// HOME is empty and the proxies are dead, so cosign has no
 			// cached or fetched trust root to fall back on.
 			cmd.Env = append(os.Environ(),
-				"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"PATH="+path,
 				"HOME="+work,
 				"HTTP_PROXY=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1",
 				"OS=linux", "ARCH=amd64", "VERSION=v9.9.9", "VERIFY=cosign", "DRY_RUN=",

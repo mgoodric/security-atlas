@@ -44,7 +44,8 @@ them. The call sites are the OSCAL wrapper (`signblob.go`,
 | `--signature`, `--signature-digest-algorithm`                                     | KMS verify, script           | `--bundle <file>`; see below                                                                                                           |
 | `--certificate`, `--signature`, `--rekor-url`                                     | keyless verify, `install.sh` | `--bundle <file>` with `--trusted-root <file>`                                                                                         |
 
-Order of work for the migration, to be ticketed before any v4 pin:
+Order of work for the migration, to be ticketed before any v4 pin (done in
+#3420, see [3420](3420-cosign-signing-config-decisions.md)):
 
 1. Sign with `--signing-config` and `--bundle`, keeping the detached signature
    in the export manifest. No format change for existing bundles.
