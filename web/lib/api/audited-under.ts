@@ -12,6 +12,7 @@
 // Client-safe: the page imports it. The BFF routes live under
 // app/api/mapping-overlays.
 
+import { ownControlLabel } from "../control-label";
 import { APIError } from "./base";
 import { bffControlFetch, upstreamErrorMessage } from "./_shared";
 
@@ -27,6 +28,8 @@ export interface AuditedUnderRow {
   control_id: string;
   control_bundle_id: string;
   control_title: string;
+  /** #3344: the organisation's own control ID, "" when it has none. */
+  org_control_id?: string;
   anchor_id: string | null;
   anchor_code?: string;
   anchor_scf_release?: string;
@@ -48,6 +51,7 @@ export interface UnresolvedReference {
   control_id: string;
   control_bundle_id: string;
   control_title: string;
+  org_control_id?: string;
   system: string;
   code: string;
   tested_under_note?: string;
@@ -164,6 +168,19 @@ export interface RowGroup {
   rows: AuditedUnderRow[];
 }
 
+/** The control as the report names it: its own ID first (#3344). */
+export function auditedUnderControlName(r: {
+  control_title: string;
+  org_control_id?: string;
+}): string {
+  return (
+    ownControlLabel({
+      title: r.control_title,
+      org_control_id: r.org_control_id,
+    }) ?? r.control_title
+  );
+}
+
 /** groupRows splits rows by control or by framework version, keeping the
  *  report's order within and between groups. */
 export function groupRows(rows: AuditedUnderRow[], by: GroupBy): RowGroup[] {
@@ -177,7 +194,7 @@ export function groupRows(rows: AuditedUnderRow[], by: GroupBy): RowGroup[] {
         by === "control"
           ? {
               key,
-              label: r.control_title,
+              label: auditedUnderControlName(r),
               detail: r.control_bundle_id,
               rows: [],
             }

@@ -18,6 +18,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Person } from "@/components/ui/person";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchTenantControlsList } from "@/lib/api/controls-list";
+import { useOwnControlNames } from "@/lib/use-own-control-names";
 import { fetchHierarchyOrgUnits } from "@/lib/api/risk-hierarchy";
 import { fetchRiskAuditLog, fetchRisksListWithRollUps } from "@/lib/api/risks";
 
@@ -26,7 +27,6 @@ import {
   historyChanges,
   type HistoryChange,
 } from "./history-format";
-import { ownControlLabel } from "@/lib/control-label";
 
 export function RiskHistory({ riskId }: { riskId: string }) {
   const { data, isLoading, error } = useQuery({
@@ -61,6 +61,9 @@ export function RiskHistory({ riskId }: { riskId: string }) {
     enabled: needs("risk"),
   });
 
+  // #3344: an own ID leads, a superseded version's included.
+  const { ownLabel } = useOwnControlNames();
+
   const titleOf = (ref: HistoryChange["ref"], v: string) => {
     if (v === "none") return v;
     if (ref === "risk") {
@@ -70,7 +73,7 @@ export function RiskHistory({ riskId }: { riskId: string }) {
     if (ref === "control") {
       const c = (controls.data ?? []).find((x) => x.id === v);
       return (
-        ownControlLabel(c) ??
+        ownLabel(v) ??
         c?.title ??
         (controls.isLoading ? "…" : "Unknown control")
       );

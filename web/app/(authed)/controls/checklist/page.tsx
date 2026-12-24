@@ -39,6 +39,7 @@ import {
   buildSectionState,
   canExport,
   disclosureText,
+  itemText,
   showCloudBanner,
 } from "@/lib/checklist/checklist-view";
 import { pageTitle } from "@/lib/page-titles";
@@ -266,7 +267,7 @@ function ChecklistBody({
                       className="text-sm"
                       data-testid={`item-${s.role}-${i}`}
                     >
-                      <span>{it.task}</span>
+                      <span>{itemText(s.role, it)}</span>
                       {it.no_evidence ? (
                         <Badge
                           variant="outline"

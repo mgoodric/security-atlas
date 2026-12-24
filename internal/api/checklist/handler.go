@@ -95,6 +95,7 @@ type citationWire struct {
 type itemWire struct {
 	ControlID    string         `json:"control_id"`
 	ControlTitle string         `json:"control_title,omitempty"`
+	OrgControlID string         `json:"org_control_id,omitempty"`
 	Task         string         `json:"task"`
 	NoEvidence   bool           `json:"no_evidence"`
 	Citations    []citationWire `json:"citations"`
@@ -296,7 +297,11 @@ func renderMarkdown(generationID string, sections []checklist.Section) (string, 
 			if it.NoEvidence {
 				marker = " _(no evidence yet)_"
 			}
-			b.WriteString("- [ ] " + it.Task + marker + "\n")
+			task := it.Task
+			if it.OrgControlID != "" {
+				task = it.OrgControlID + " — " + task
+			}
+			b.WriteString("- [ ] " + task + marker + "\n")
 		}
 	}
 	return b.String(), approved
@@ -343,6 +348,7 @@ func sectionWireFrom(s checklist.Section) sectionWire {
 		items = append(items, itemWire{
 			ControlID:    it.ControlID,
 			ControlTitle: it.ControlText,
+			OrgControlID: it.OrgControlID,
 			Task:         it.Task,
 			NoEvidence:   it.NoEvidence,
 			Citations:    cites,

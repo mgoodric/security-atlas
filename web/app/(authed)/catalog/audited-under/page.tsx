@@ -42,6 +42,7 @@ import { strmStyle } from "@/components/control/strm";
 import { APIError } from "@/lib/api/base";
 import {
   addOverlayEdge,
+  auditedUnderControlName,
   auditedUnderExportURL,
   defaultSourceRef,
   edgeFor,
@@ -284,7 +285,7 @@ function GapRow({
               href={`/controls/${encodeURIComponent(row.control_id)}`}
               className="text-sm underline underline-offset-3"
             >
-              {row.control_title}
+              {auditedUnderControlName(row)}
             </Link>
           )}
         </TableCell>
@@ -457,7 +458,7 @@ function AddEdgeForm({
           {row.framework} {row.requirement_code}
         </span>{" "}
         to <span className="font-mono">{row.anchor_code}</span>, the anchor of{" "}
-        {row.control_title}.
+        {auditedUnderControlName(row)}.
       </p>
       <label className="flex flex-col gap-1" htmlFor={`${id}-rationale`}>
         <span>Rationale (required)</span>
@@ -585,7 +586,7 @@ function UnresolvedNote({ report }: { report: AuditedUnderReport }) {
                   href={`/controls/${encodeURIComponent(u.control_id)}`}
                   className="underline underline-offset-3"
                 >
-                  {u.control_title}
+                  {auditedUnderControlName(u)}
                 </Link>
                 {u.tested_under_note ? ` (${u.tested_under_note})` : null}
               </li>

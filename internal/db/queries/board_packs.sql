@@ -102,7 +102,7 @@ WITH control_latest_run AS (
       AND evaluated_as_of IS NULL
     ORDER BY control_id, evaluated_at DESC, created_at DESC
 )
-SELECT * FROM (
+SELECT latest.*, COALESCE(control_own_id(c.external_refs), '')::text AS org_control_id FROM (
     SELECT DISTINCT ON (ce.control_id, ce.scope_cell_id)
         ce.id, ce.tenant_id, ce.control_id, ce.scope_cell_id, ce.eval_run_id,
         ce.evaluated_at, ce.result, ce.freshness_status, ce.last_observed_at
@@ -114,5 +114,7 @@ SELECT * FROM (
       AND ce.evaluated_at <= $2
     ORDER BY ce.control_id, ce.scope_cell_id, ce.evaluated_at DESC, ce.created_at DESC
 ) latest
+-- #3344: the pack stamps the control's own ID as it reads at generation.
+LEFT JOIN controls c ON c.tenant_id = latest.tenant_id AND c.id = latest.control_id
 WHERE latest.result = 'fail'
 ORDER BY latest.control_id ASC, latest.scope_cell_id ASC;

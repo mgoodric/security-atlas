@@ -39,6 +39,7 @@ type Gap struct {
 	ControlID        uuid.UUID
 	ControlBundleID  string
 	ControlTitle     string
+	OrgControlID     string // "" when the control has none (#3344)
 	AnchorFit        string
 	AnchorFitNote    string
 	AnchorID         *uuid.UUID // nil when the control has no anchor
@@ -63,6 +64,7 @@ type UnresolvedRef struct {
 	ControlID       uuid.UUID
 	ControlBundleID string
 	ControlTitle    string
+	OrgControlID    string
 	System          string
 	Code            string
 	TestedUnderNote string
@@ -121,6 +123,7 @@ func (s *Store) AuditedUnder(ctx context.Context, framework string, limit int) (
 				ControlID:       uuid.UUID(u.ControlID.Bytes),
 				ControlBundleID: u.ControlBundleID,
 				ControlTitle:    u.ControlTitle,
+				OrgControlID:    u.ControlOrgID,
 				System:          u.RefSystem,
 				Code:            u.RefCode,
 				TestedUnderNote: u.TestedUnderNote,
@@ -178,6 +181,7 @@ func gapFromRow(r dbx.ListAuditedUnderGapsRow, cands []GapCandidate) Gap {
 		ControlID:        uuid.UUID(r.ControlID.Bytes),
 		ControlBundleID:  r.ControlBundleID,
 		ControlTitle:     r.ControlTitle,
+		OrgControlID:     r.ControlOrgID,
 		AnchorFit:        r.AnchorFit,
 		Framework:        r.FrameworkSlug,
 		FrameworkVersion: r.FrameworkVersion,
@@ -209,6 +213,8 @@ var AuditedUnderColumns = []string{
 	"control_id", "control_bundle_id", "control_title",
 	"anchor_code", "anchor_scf_release", "anchor_fit", "anchor_fit_note",
 	"tested_under_note", "candidate_anchors", "candidate_scf_release",
+	// #3344: appended so every earlier column keeps its position.
+	"org_control_id",
 }
 
 // AuditedUnderRow renders a gap as the export's CSV cells, in
@@ -224,5 +230,6 @@ func AuditedUnderRow(g Gap, scfRelease string) []string {
 		g.ControlID.String(), g.ControlBundleID, g.ControlTitle,
 		g.AnchorCode, g.AnchorSCFRelease, g.AnchorFit, g.AnchorFitNote,
 		g.TestedUnderNote, strings.Join(cands, "; "), scfRelease,
+		g.OrgControlID,
 	}
 }

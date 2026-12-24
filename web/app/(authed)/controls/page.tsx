@@ -1126,9 +1126,8 @@ function ControlsPageInner() {
     },
     {
       id: "scf_id",
-      // #3216: the column shows the organisation's own control ID first
-      // when a row on the page has one.
-      // Tenant-wide, so it does not change from page to page.
+      // #3216: the column shows the organisation's own control ID first.
+      // The header is tenant-wide, so it does not change from page to page.
       header:
         view === "mine" && myControlsQ.data?.has_org_control_ids
           ? "Control ID"

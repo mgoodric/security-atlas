@@ -198,6 +198,9 @@ export type FixtureName =
   // controls-bulk-2141.spec.ts's bulk writes. #2780: inserts only, no
   // reset, so an apply from another worker never undoes a test's write.
   | "controls-bulk"
+  // #3344 — a tenant of its own with controls that have own IDs, one of
+  // them superseded and two sharing an ID (own-control-id.spec.ts).
+  | "own-control-id"
   // #2531 — the shared e2e user and its live roles, so the owner pickers
   // in risks-create.spec.ts and create-toasts.spec.ts list a user when the
   // spec runs alone or first.
