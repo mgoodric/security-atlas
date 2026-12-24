@@ -7,8 +7,6 @@ package boardnarrative
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,15 +31,6 @@ var (
 // ErrSectionChanged refuses a reject of a section whose content is no longer
 // what the caller read.
 var ErrSectionChanged = errors.New("boardnarrative: section changed since it was read")
-
-// ContentHash identifies what a reader saw of a stored section: SHA-256 over
-// the draft, the final text and the stored citations JSON.
-func ContentHash(draft, finalText string, citations []byte) string {
-	// Marshalling strings cannot fail; the array keeps the parts apart.
-	b, _ := json.Marshal([]string{draft, finalText, string(citations)})
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
-}
 
 // SectionRecord is one stored section as the page reads it.
 type SectionRecord struct {
@@ -96,7 +85,7 @@ func (s *Store) Sections(ctx context.Context, periodEnd string, approvedOnly boo
 			}
 			if !approvedOnly {
 				r.Draft = row.RawDraft
-				r.ContentHash = ContentHash(row.RawDraft, row.FinalText, row.Citations)
+				r.ContentHash = ContentHash(row)
 			}
 			out = append(out, r)
 		}
@@ -129,7 +118,7 @@ func (s *Store) Reject(ctx context.Context, recordID uuid.UUID, contentHash, act
 		if row.HumanApproved {
 			return ErrSectionApproved
 		}
-		if ContentHash(row.RawDraft, row.FinalText, row.Citations) != contentHash {
+		if ContentHash(row) != contentHash {
 			return ErrSectionChanged
 		}
 

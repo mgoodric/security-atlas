@@ -121,6 +121,9 @@ type Suggestion struct {
 	// persisted (insufficient evidence or suppressed).
 	AnswerID string `json:"answer_id,omitempty"`
 
+	// ContentHash names the stored draft; ai-approve takes it back.
+	ContentHash string `json:"content_hash,omitempty"`
+
 	// QuestionID echoes the question this suggestion is for.
 	QuestionID string `json:"question_id"`
 
@@ -167,6 +170,7 @@ type ApprovedAnswer struct {
 	AnswerValue   string `json:"answer_value"`
 	HumanApproved bool   `json:"human_approved"`
 	HumanApprover string `json:"human_approver"`
+	ContentHash   string `json:"content_hash"`
 }
 
 // RejectedAnswer is the result of Service.Reject (slice 757): the discarded

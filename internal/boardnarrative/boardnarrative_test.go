@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/mgoodric/security-atlas/internal/board"
+	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/llm"
 )
 
@@ -427,10 +428,17 @@ func TestService_Approve_BlankApproverRejected(t *testing.T) {
 
 func TestService_Approve_RecordsApprover(t *testing.T) {
 	t.Parallel()
-	store := &recordingStore{}
-	svc := NewService(nil, nil, nil, nil, store)
+	ctrlID := uuid.NewString()
+	text := "final (" + ctrlID + ")"
+	store := &recordingStore{section: dbx.BoardNarrativeSection{
+		RawDraft:  text,
+		Citations: []byte(`[{"kind":"control","id":"` + ctrlID + `"}]`),
+	}}
+	res := fakeResolver{owned: map[string]CitationKind{ctrlID: KindControl}}
+	store.res = res
+	svc := NewService(nil, nil, res, nil, store)
 	rid := uuid.New()
-	out, err := svc.Approve(context.Background(), ApproveParams{RecordID: rid, FinalText: "final", Approver: "alice"})
+	out, err := svc.Approve(context.Background(), ApproveParams{RecordID: rid, FinalText: text, Approver: "alice"})
 	if err != nil {
 		t.Fatalf("Approve: %v", err)
 	}
@@ -484,14 +492,24 @@ func (f fakeResolver) Resolve(_ context.Context, id uuid.UUID) (Citation, bool, 
 type recordingStore struct {
 	persisted int
 	approved  int
+	section   dbx.BoardNarrativeSection
+	res       CitationResolver // what the store's transaction resolves against
 }
 
-func (s *recordingStore) PersistDraft(_ context.Context, _ SectionKey, _, _ string, _ []byte, _ Provenance) (string, error) {
+func (s *recordingStore) GetSection(_ context.Context, _ uuid.UUID) (dbx.BoardNarrativeSection, error) {
+	return s.section, nil
+}
+
+func (s *recordingStore) PersistDraft(_ context.Context, _ SectionKey, _, _ string, _ []byte, _ Provenance) (string, string, error) {
 	s.persisted++
-	return uuid.NewString(), nil
+	return uuid.NewString(), "hash-1", nil
 }
 
-func (s *recordingStore) Approve(_ context.Context, recordID uuid.UUID, finalText, approver string) (ApprovedSection, error) {
+func (s *recordingStore) Approve(ctx context.Context, p ApproveParams, check ApprovalCheck) (ApprovedSection, error) {
+	if err := check(ctx, s.section, s.res); err != nil {
+		return ApprovedSection{}, err
+	}
+	recordID, finalText, approver := p.RecordID, p.FinalText, p.Approver
 	s.approved++
 	return ApprovedSection{
 		RecordID:      recordID.String(),

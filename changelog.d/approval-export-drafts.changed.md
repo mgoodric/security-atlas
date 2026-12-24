@@ -1,0 +1,1 @@
+- **fix(questionnaire): the PDF export and the answer library take only reviewed answers.** An AI draft that nobody has approved, edited by hand or not, now shows as "Not answered yet" in the PDF, and saving it to the answer library is refused until it is approved. Hand-written answers are unaffected. Upgrade note: library entries saved earlier are kept, so review them once.

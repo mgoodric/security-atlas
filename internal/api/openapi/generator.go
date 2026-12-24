@@ -506,6 +506,10 @@ func writeOperation(w io.Writer, r RouteSpec) error {
 		_, err := io.WriteString(w, details)
 		return err
 	}
+	if details, ok := approveOperationDetails(r); ok {
+		_, err := io.WriteString(w, details)
+		return err
+	}
 	// A documented request body; the responses follow as for any operation.
 	if body, ok := requestBodies[r.Method+" "+r.Path]; ok {
 		if _, err := io.WriteString(w, body); err != nil {
@@ -960,6 +964,79 @@ const soaExportOperationDetails = `      parameters:
                 $ref: "#/components/schemas/Error"
         "404":
           description: Unknown framework version or revision.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+`
+
+// approveOperationDetails documents the approve routes' content hash and
+// refusals. The narrative and answer routes also check the approved text.
+func approveOperationDetails(r RouteSpec) (string, bool) {
+	if r.Method != "POST" {
+		return "", false
+	}
+	switch r.Path {
+	case "/v1/board-packs/{id}/sections/{key}/approve":
+		return approveRequest("content_hash is section_hashes[key] of the pack that was shown.", "") +
+			approveConflict("The content changed, content_hash is missing, or the pack is not a draft."), true
+	case "/v1/board/narrative/approve":
+		return approveRequest("content_hash is the one GET /v1/board/narrative returned.", "record_id, final_text") +
+			approveConflict("The content changed or content_hash is missing.") + approveUnprocessable, true
+	case "/v1/questionnaires/{id}/answers/{qid}/ai-approve":
+		body := approveRequest("content_hash is that of the answer that was shown.", "answer_id, narrative")
+		body = strings.Replace(body, "                content_hash:\n", `                answer_value:
+                  type: string
+                  description: Stored as sent; omitting it clears the value.
+                content_hash:
+`, 1)
+		return body +
+			approveConflict("The content changed or content_hash is missing.") + approveUnprocessable, true
+	}
+	return "", false
+}
+
+func approveRequest(hashNote, fields string) string {
+	required, props := "content_hash", ""
+	if fields != "" {
+		required = fields + ", content_hash"
+		for _, f := range strings.Split(fields, ", ") {
+			props += "                " + f + ":\n                  type: string\n"
+		}
+	}
+	return `      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [` + required + `]
+              properties:
+` + props + `                content_hash:
+                  type: string
+                  description: ` + hashNote + `
+      responses:
+`
+}
+
+func approveConflict(why string) string {
+	return `        "409":
+          description: ` + why + `
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+`
+}
+
+const approveUnprocessable = `        "422":
+          description: The approved text is blank, cites nothing or an id that does not resolve, or states an unverified number.
           content:
             application/json:
               schema:

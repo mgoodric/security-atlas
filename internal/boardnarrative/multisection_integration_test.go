@@ -342,18 +342,21 @@ func TestIntegration_OnlyApprovedSectionsShip(t *testing.T) {
 
 	// Approve ONLY the coverage + drift sections; leave risk unapproved.
 	var approvedKeys []boardnarrative.SectionKey
+	approvedText := map[boardnarrative.SectionKey]string{}
 	for _, res := range results {
 		if res.Section == boardnarrative.SectionRiskPosture {
 			continue // leave unapproved
 		}
 		if _, err := svc.Approve(ctx, boardnarrative.ApproveParams{
-			RecordID:  uuid.MustParse(res.RecordID),
-			FinalText: "Approved: " + string(res.Section),
-			Approver:  "alice",
+			RecordID:    uuid.MustParse(res.RecordID),
+			FinalText:   res.Draft,
+			Approver:    "alice",
+			ContentHash: res.ContentHash,
 		}); err != nil {
 			t.Fatalf("Approve(%q): %v", res.Section, err)
 		}
 		approvedKeys = append(approvedKeys, res.Section)
+		approvedText[res.Section] = res.Draft
 	}
 
 	// The narrative ships ONLY approved sections.
@@ -371,7 +374,7 @@ func TestIntegration_OnlyApprovedSectionsShip(t *testing.T) {
 		if !sec.HumanApproved || sec.HumanApprover != "alice" {
 			t.Fatalf("shipped section %q not properly approved: %+v", sec.Section, sec)
 		}
-		if !strings.HasPrefix(sec.FinalText, "Approved: ") {
+		if sec.FinalText != approvedText[sec.Section] {
 			t.Fatalf("shipped section %q text is not the approved final text: %q", sec.Section, sec.FinalText)
 		}
 	}

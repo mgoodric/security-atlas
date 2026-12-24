@@ -32,8 +32,8 @@ export type StoredSection = {
   model_provider: string;
   cloud_routed: boolean;
   updated_at: string;
-  // Identifies what was read; reject sends it back. Absent for a caller who
-  // cannot reject.
+  // Identifies what was read; approve and reject send it back. Absent for a
+  // caller who can do neither.
   content_hash?: string;
 };
 
@@ -46,6 +46,14 @@ export function storedText(s: StoredSection): string {
 // text: any edit is unapproved until approved again.
 export function shownAsApproved(s: StoredSection, text: string): boolean {
   return s.human_approved && text === s.final_text;
+}
+
+// An approval refused with 409 reloads the section, so the editor's unsaved
+// text is gone. "" when nothing was lost.
+export function replacedEditsNote(status: number, hadEdits: boolean): string {
+  return status === 409 && hadEdits
+    ? "Your unsaved edits were replaced by the stored text."
+    : "";
 }
 
 // Anything shaped like a record id, including a mistyped one: four or more
@@ -135,10 +143,12 @@ export async function generateSection(
 export async function approveSection(
   recordId: string,
   finalText: string,
+  contentHash: string,
 ): Promise<void> {
   const res = await post("/api/board/narrative/approve", {
     record_id: recordId,
     final_text: finalText,
+    content_hash: contentHash,
   });
   if (!res.ok) throw await upstreamAPIError(res);
 }

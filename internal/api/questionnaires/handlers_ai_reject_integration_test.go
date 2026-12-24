@@ -27,6 +27,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/mgoodric/security-atlas/internal/api/authctx"
+	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/qaisuggest"
 )
 
@@ -135,6 +137,8 @@ func TestAIReject_ApprovedAnswer409(t *testing.T) {
 	approveBody, _ := json.Marshal(map[string]any{
 		"answer_id": answerID,
 		"narrative": "Yes, encrypted at rest (approved).",
+
+		"content_hash": shownHash(t, admin, answerID),
 	})
 	w := httptest.NewRecorder()
 	h.AIApprove(w, aiReq(t, tenant, string(approveBody), nil))
@@ -221,5 +225,33 @@ func TestAIReject_CrossTenantDenied(t *testing.T) {
 	}
 	if audits != 0 {
 		t.Fatalf("cross-tenant reject must not write an audit row, got %d", audits)
+	}
+}
+
+func TestAIReject_RecordsThePrincipal(t *testing.T) {
+	app := aiPool(t, aiAppDSN(t))
+	admin := aiPool(t, aiAdminDSN(t))
+	tenant := aiFreshTenant(t, admin)
+	h, answerID := rejectSeedDraft(t, app, admin, tenant)
+
+	user := uuid.NewString()
+	r := aiReq(t, tenant, rejectBody(t, answerID), nil)
+	r = r.WithContext(authctx.WithCredential(r.Context(), credstore.Credential{
+		ID: "jwt:" + uuid.NewString(), UserID: "user:" + user, TenantID: tenant, IsAdmin: true,
+	}))
+	w := httptest.NewRecorder()
+	h.AIReject(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("AIReject = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	var actor string
+	if err := admin.QueryRow(context.Background(), `
+		SELECT actor FROM questionnaire_answer_reject_audit
+		WHERE tenant_id = $1 AND answer_id = $2
+	`, tenant, answerID).Scan(&actor); err != nil {
+		t.Fatalf("read audit row: %v", err)
+	}
+	if actor != user {
+		t.Errorf("audit actor = %q, want %q", actor, user)
 	}
 }

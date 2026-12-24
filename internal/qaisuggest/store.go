@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/mgoodric/security-atlas/internal/approvalreset"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
@@ -239,29 +240,9 @@ func (s *Store) Resolve(ctx context.Context, id uuid.UUID) (Citation, bool, erro
 		ok  bool
 	)
 	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, _ *dbx.Queries, tenantID uuid.UUID) error {
-		var exists bool
-		if err := tx.QueryRow(ctx, `
-			SELECT EXISTS(SELECT 1 FROM policies WHERE tenant_id = $1 AND id = $2)
-		`, pgUUID(tenantID), pgUUID(id)).Scan(&exists); err != nil {
-			return fmt.Errorf("qaisuggest: resolve policy: %w", err)
-		}
-		if exists {
-			out = Citation{Kind: KindPolicy, ID: id.String()}
-			ok = true
-			return nil
-		}
-		if err := tx.QueryRow(ctx, `
-			SELECT EXISTS(SELECT 1 FROM evidence_records WHERE tenant_id = $1 AND id = $2)
-		`, pgUUID(tenantID), pgUUID(id)).Scan(&exists); err != nil {
-			return fmt.Errorf("qaisuggest: resolve evidence: %w", err)
-		}
-		if exists {
-			out = Citation{Kind: KindEvidence, ID: id.String()}
-			ok = true
-			return nil
-		}
-		ok = false
-		return nil
+		var err error
+		out, ok, err = txResolver{tx, tenantID}.Resolve(ctx, id)
+		return err
 	})
 	if err != nil {
 		return Citation{}, false, err
@@ -269,14 +250,83 @@ func (s *Store) Resolve(ctx context.Context, id uuid.UUID) (Citation, bool, erro
 	return out, ok, nil
 }
 
+// txResolver resolves citation ids inside the caller's transaction.
+type txResolver struct {
+	tx       pgx.Tx
+	tenantID uuid.UUID
+}
+
+func (r txResolver) exists(ctx context.Context, sql string, id uuid.UUID) (bool, error) {
+	var ok bool
+	if err := r.tx.QueryRow(ctx, sql, pgUUID(r.tenantID), pgUUID(id)).Scan(&ok); err != nil {
+		return false, fmt.Errorf("qaisuggest: resolve citation: %w", err)
+	}
+	return ok, nil
+}
+
+// Resolve reports whether id names a policy or evidence record of the tenant.
+func (r txResolver) Resolve(ctx context.Context, id uuid.UUID) (Citation, bool, error) {
+	ok, err := r.exists(ctx, `SELECT EXISTS(SELECT 1 FROM policies WHERE tenant_id = $1 AND id = $2)`, id)
+	if err != nil || ok {
+		return Citation{Kind: KindPolicy, ID: id.String()}, ok, err
+	}
+	ok, err = r.exists(ctx, `SELECT EXISTS(SELECT 1 FROM evidence_records WHERE tenant_id = $1 AND id = $2)`, id)
+	if err != nil || !ok {
+		return Citation{}, false, err
+	}
+	return Citation{Kind: KindEvidence, ID: id.String()}, true, nil
+}
+
+// ResolveEditor reports whether an editor citation ({type, id}) still names a
+// record of the tenant.
+func (r txResolver) ResolveEditor(ctx context.Context, typ string, id uuid.UUID) (bool, error) {
+	switch typ {
+	case "controls":
+		return r.exists(ctx, `SELECT EXISTS(SELECT 1 FROM controls WHERE tenant_id = $1 AND id = $2)`, id)
+	case "evidence":
+		return r.exists(ctx, `SELECT EXISTS(SELECT 1 FROM evidence_records WHERE tenant_id = $1 AND id = $2)`, id)
+	}
+	return false, nil
+}
+
 // PersistDraft upserts the AI-suggested DRAFT answer for one question
 // (ai_assisted=TRUE, human_approved=FALSE, human_approver=NULL) and returns the
 // stored row id. The draft text + model provenance are bound as parameters
 // (P0-498-7 — model output is never interpolated into SQL). citationsJSON is
 // the JSONB array of resolved citations the operator will see.
-func (s *Store) PersistDraft(ctx context.Context, questionID uuid.UUID, narrative string, citationsJSON []byte, prov Provenance) (string, error) {
-	var answerID string
-	err := s.inTx(ctx, func(ctx context.Context, _ pgx.Tx, q *dbx.Queries, tenantID uuid.UUID) error {
+func (s *Store) PersistDraft(ctx context.Context, questionID uuid.UUID, narrative string, citationsJSON []byte, prov Provenance) (string, string, error) {
+	var answerID, contentHash string
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, q *dbx.Queries, tenantID uuid.UUID) error {
+		// A new draft replaces the answer and clears any approval (the query
+		// does both); record that when there was one to clear.
+		// The question lock serializes writers before the answer row exists.
+		if _, err := tx.Exec(ctx, `
+			SELECT 1 FROM questionnaire_questions
+			WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE
+		`, pgUUID(tenantID), pgUUID(questionID)); err != nil {
+			return fmt.Errorf("qaisuggest: lock question: %w", err)
+		}
+		// Lock, then test: an approval committing after a filtered read would
+		// be replaced with no audit row.
+		var (
+			priorID  uuid.UUID
+			approved bool
+			approver *string
+		)
+		err := tx.QueryRow(ctx, `
+			SELECT id, human_approved, human_approver FROM questionnaire_answers
+			WHERE tenant_id = $1 AND question_id = $2
+			FOR UPDATE
+		`, pgUUID(tenantID), pgUUID(questionID)).Scan(&priorID, &approved, &approver)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			return fmt.Errorf("qaisuggest: read prior approval: %w", err)
+		case approved:
+			if err := approvalreset.Answer(ctx, tx, tenantID, prov.AuthoredBy, priorID, approver); err != nil {
+				return err
+			}
+		}
 		row, err := q.UpsertAISuggestedAnswer(ctx, dbx.UpsertAISuggestedAnswerParams{
 			ID:            pgUUID(uuid.New()),
 			TenantID:      pgUUID(tenantID),
@@ -294,12 +344,13 @@ func (s *Store) PersistDraft(ctx context.Context, questionID uuid.UUID, narrativ
 			return fmt.Errorf("qaisuggest: persist draft: %w", err)
 		}
 		answerID = uuid.UUID(row.ID.Bytes).String()
+		contentHash = approvalreset.AnswerHash(row)
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return answerID, nil
+	return answerID, contentHash, nil
 }
 
 // Provenance is the model + author metadata persisted onto a draft.
@@ -313,24 +364,53 @@ type Provenance struct {
 
 // ApproveDraft sets human_approved=TRUE + records the approver on an
 // AI-assisted draft, optionally replacing the narrative with the operator's
-// edited final text (AC-6/AC-12). The DB CHECK makes human_approved=TRUE with a
-// blank approver impossible (P0-441-8); the Service rejects a blank approver
-// before this call. Returns ErrAnswerNotFound when the id names no tenant-owned
+// edited final text (AC-6/AC-12). One transaction locks the row, refuses a
+// content hash that no longer matches it, runs check against it and writes.
+// The DB CHECK makes human_approved=TRUE with a blank approver impossible
+// (P0-441-8). Returns ErrAnswerNotFound when the id names no tenant-owned
 // AI-assisted draft.
-func (s *Store) ApproveDraft(ctx context.Context, answerID uuid.UUID, finalNarrative, answerValue, approver string) (dbx.QuestionnaireAnswer, error) {
+func (s *Store) ApproveDraft(ctx context.Context, p ApproveParams, check ApprovalCheck) (dbx.QuestionnaireAnswer, error) {
 	var out dbx.QuestionnaireAnswer
-	err := s.inTx(ctx, func(ctx context.Context, _ pgx.Tx, q *dbx.Queries, tenantID uuid.UUID) error {
-		row, err := q.ApproveQuestionnaireAnswer(ctx, dbx.ApproveQuestionnaireAnswerParams{
-			TenantID:      pgUUID(tenantID),
-			ID:            pgUUID(answerID),
-			Narrative:     finalNarrative,
-			AnswerValue:   answerValue,
-			HumanApprover: &approver,
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, q *dbx.Queries, tenantID uuid.UUID) error {
+		var locked uuid.UUID
+		err := tx.QueryRow(ctx, `
+			SELECT id FROM questionnaire_answers
+			WHERE tenant_id = $1 AND id = $2 AND ai_assisted
+			FOR UPDATE
+		`, pgUUID(tenantID), pgUUID(p.AnswerID)).Scan(&locked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrAnswerNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("qaisuggest: lock answer: %w", err)
+		}
+		cur, err := q.GetQuestionnaireAnswerByID(ctx, dbx.GetQuestionnaireAnswerByIDParams{
+			TenantID: pgUUID(tenantID), ID: pgUUID(p.AnswerID),
 		})
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrAnswerNotFound
+			return fmt.Errorf("qaisuggest: read answer: %w", err)
+		}
+		if p.ContentHash != approvalreset.AnswerHash(cur) {
+			return approvalreset.ErrContentChanged
+		}
+		if err := check(ctx, cur, txResolver{tx, tenantID}); err != nil {
+			return err
+		}
+		// Approving different content over an approval replaces it: record
+		// whose approval went.
+		if cur.HumanApproved && (cur.Narrative != p.Narrative || cur.AnswerValue != p.AnswerValue) {
+			if err := approvalreset.Answer(ctx, tx, tenantID, p.Approver, p.AnswerID, cur.HumanApprover); err != nil {
+				return err
 			}
+		}
+		row, err := q.ApproveQuestionnaireAnswer(ctx, dbx.ApproveQuestionnaireAnswerParams{
+			TenantID:      pgUUID(tenantID),
+			ID:            pgUUID(p.AnswerID),
+			Narrative:     p.Narrative,
+			AnswerValue:   p.AnswerValue,
+			HumanApprover: &p.Approver,
+		})
+		if err != nil {
 			return fmt.Errorf("qaisuggest: approve draft: %w", err)
 		}
 		out = row
@@ -386,6 +466,7 @@ func (s *Store) RejectDraft(ctx context.Context, answerID uuid.UUID, actor strin
 			       prompt_version, model_name, model_version, model_provider
 			FROM questionnaire_answers
 			WHERE tenant_id = $1 AND id = $2
+			FOR UPDATE
 		`, pgUUID(tenantID), pgUUID(answerID)).Scan(
 			&questionID, &aiAssisted, &approved,
 			&prov.PromptVersion, &prov.ModelName, &prov.ModelVersion, &prov.ModelProvider,
@@ -435,8 +516,8 @@ func (s *Store) RejectDraft(ctx context.Context, answerID uuid.UUID, actor strin
 // Approve is the ApprovalStore-shaped wrapper over ApproveDraft: it approves
 // the draft and projects the stored row into the API-shaped ApprovedAnswer
 // (proving human_approved=TRUE + the recorded approver).
-func (s *Store) Approve(ctx context.Context, answerID uuid.UUID, finalNarrative, answerValue, approver string) (ApprovedAnswer, error) {
-	row, err := s.ApproveDraft(ctx, answerID, finalNarrative, answerValue, approver)
+func (s *Store) Approve(ctx context.Context, p ApproveParams, check ApprovalCheck) (ApprovedAnswer, error) {
+	row, err := s.ApproveDraft(ctx, p, check)
 	if err != nil {
 		return ApprovedAnswer{}, err
 	}
@@ -445,6 +526,7 @@ func (s *Store) Approve(ctx context.Context, answerID uuid.UUID, finalNarrative,
 		approverStr = *row.HumanApprover
 	}
 	return ApprovedAnswer{
+		ContentHash:   approvalreset.AnswerHash(row),
 		AnswerID:      uuid.UUID(row.ID.Bytes).String(),
 		QuestionID:    uuid.UUID(row.QuestionID.Bytes).String(),
 		Narrative:     row.Narrative,

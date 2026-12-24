@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   approvalBlocker,
+  approveSection,
   citationHref,
   regenerateWarning,
+  replacedEditsNote,
   withheldMessage,
   shownAsApproved,
   storedText,
@@ -92,4 +94,29 @@ it("warns about exactly what regenerating loses", () => {
   expect(regenerateWarning(true, false)).toMatch(/removes its approval\.$/);
   expect(regenerateWarning(false, true)).toMatch(/unsaved edits\.$/);
   expect(regenerateWarning(true, true)).toMatch(/approval and discards/);
+});
+
+describe("approveSection", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends the hash that came with the text on screen", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    await approveSection("rec-1", text, "hash-1");
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      record_id: "rec-1",
+      final_text: text,
+      content_hash: "hash-1",
+    });
+  });
+});
+
+describe("replacedEditsNote", () => {
+  it("says so when a conflict replaced unsaved edits", () => {
+    expect(replacedEditsNote(409, true)).toMatch(/unsaved edits were replaced/);
+  });
+  it("says nothing otherwise", () => {
+    expect(replacedEditsNote(409, false)).toBe("");
+    expect(replacedEditsNote(403, true)).toBe("");
+  });
 });

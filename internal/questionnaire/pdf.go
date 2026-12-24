@@ -55,12 +55,16 @@ type PDFItem struct {
 	AnswerValue  string
 	Narrative    string
 	NeedsMapping bool
+	// Withheld marks an AI draft left out because nobody has approved it.
+	Withheld bool
 }
 
 // PDFItems projects a questionnaire's questions, with their answers, into
 // the rows the PDF export renders. It is the export's entire content
 // selection: the ExportPDF handler passes its result to RenderPDF
-// unchanged, so whatever answer reaches a PDFItem reaches the customer.
+// unchanged, so whatever answer reaches a PDFItem reaches the customer. A
+// hand-written answer is its author's text; an AI draft is included only once
+// a human has approved it.
 // isa/probes/human-approver-guard.sh (ISC-4) calls it directly for that
 // reason.
 func PDFItems(questions []Question) []PDFItem {
@@ -73,7 +77,11 @@ func PDFItems(questions []Question) []PDFItem {
 			ScfAnchorID:  q.ScfAnchorID,
 			NeedsMapping: q.NeedsMapping,
 		}
-		if q.Answer != nil {
+		switch {
+		case q.Answer == nil:
+		case q.Answer.AIAssisted && !q.Answer.HumanApproved:
+			pi.Withheld = true
+		default:
 			pi.AnswerValue = q.Answer.AnswerValue
 			pi.Narrative = q.Answer.Narrative
 		}
@@ -120,6 +128,15 @@ h1 { font-size: 20pt; border-bottom: 2px solid #333; padding-bottom: 8px; margin
 	fmt.Fprintf(&w, `<h1>%s</h1>`, html.EscapeString(in.QuestionnaireName))
 	fmt.Fprintf(&w, `<div class="sub">%s · generated %s</div>`,
 		html.EscapeString(in.SourceLabel), html.EscapeString(in.GeneratedAt))
+	withheld := 0
+	for _, it := range in.Items {
+		if it.Withheld {
+			withheld++
+		}
+	}
+	if withheld > 0 {
+		fmt.Fprintf(&w, `<div class="sub">Drafts awaiting approval, not included: %d</div>`, withheld)
+	}
 
 	for _, it := range in.Items {
 		w.WriteString(`<div class="item">`)
@@ -148,7 +165,7 @@ h1 { font-size: 20pt; border-bottom: 2px solid #333; padding-bottom: 8px; margin
 			}
 			w.WriteString(`</div>`)
 		} else {
-			w.WriteString(`<div class="unanswered">(unanswered)</div>`)
+			w.WriteString(`<div class="unanswered">Not answered yet</div>`)
 		}
 
 		w.WriteString(`</div>`)

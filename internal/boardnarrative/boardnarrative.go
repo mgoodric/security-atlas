@@ -131,6 +131,9 @@ type SectionResult struct {
 	// RecordID is the persisted draft record's id. Empty when suppressed.
 	RecordID string `json:"record_id,omitempty"`
 
+	// ContentHash names the stored draft; approve takes it back.
+	ContentHash string `json:"content_hash,omitempty"`
+
 	// Section echoes the section key this result is for.
 	Section SectionKey `json:"section"`
 
@@ -171,6 +174,7 @@ type ApprovedSection struct {
 	FinalText     string     `json:"final_text"`
 	HumanApproved bool       `json:"human_approved"`
 	HumanApprover string     `json:"human_approver"`
+	ContentHash   string     `json:"content_hash"`
 }
 
 // Suppression reasons (fixed vocabulary — safe to render in the UI; never carry

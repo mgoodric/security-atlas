@@ -97,6 +97,21 @@ func (f recordsFixture) reject(t *testing.T, tenant string, admin bool, hash str
 		`{"record_id":"`+f.recordID+`","content_hash":"`+hash+`"}`).Code
 }
 
+// editedText is the draft reworded so that it still passes the text checks.
+func (f recordsFixture) editedText() string {
+	return strings.Replace(f.draft, "for the period", "this period", 1)
+}
+
+// approve posts what the page posts.
+func (f recordsFixture) approve(t *testing.T, text, hash string) int {
+	t.Helper()
+	body, err := json.Marshal(map[string]string{"record_id": f.recordID, "final_text": text, "content_hash": hash})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	return f.call(t, f.h.Approve, f.tenant, true, http.MethodPost, "/v1/board/narrative/approve", string(body)).Code
+}
+
 func (f recordsFixture) count(t *testing.T, query string, args ...any) int {
 	t.Helper()
 	var n int
@@ -117,13 +132,12 @@ func TestIntegration_ListHidesUnapprovedFromNonAdmins(t *testing.T) {
 		t.Fatalf("non-admin sees an unapproved section: %+v", got)
 	}
 
-	if _, err := f.svc.Approve(tenantCtx(t, f.tenant), boardnarrative.ApproveParams{
-		RecordID: uuid.MustParse(f.recordID), FinalText: "Edited final text.", Approver: "key_3440",
-	}); err != nil {
-		t.Fatalf("Approve: %v", err)
+	edited := f.editedText()
+	if code := f.approve(t, edited, f.loadedHash(t)); code != http.StatusOK {
+		t.Fatalf("approve: %d", code)
 	}
 	got = f.list(t, f.tenant, false)
-	if len(got) != 1 || got[0].FinalText != "Edited final text." || got[0].Draft != "" || got[0].ContentHash != "" || !got[0].HumanApproved {
+	if len(got) != 1 || got[0].FinalText != edited || got[0].Draft != "" || got[0].ContentHash != "" || !got[0].HumanApproved {
 		t.Fatalf("non-admin list after approval: %+v", got)
 	}
 }
@@ -178,7 +192,7 @@ func TestIntegration_RejectRefusesApprovedAndOtherTenants(t *testing.T) {
 		t.Fatalf("cross-tenant reject: %d", code)
 	}
 	if _, err := f.svc.Approve(tenantCtx(t, f.tenant), boardnarrative.ApproveParams{
-		RecordID: uuid.MustParse(f.recordID), FinalText: f.draft, Approver: "key_3440",
+		RecordID: uuid.MustParse(f.recordID), FinalText: f.draft, Approver: "key_3440", ContentHash: f.loadedHash(t),
 	}); err != nil {
 		t.Fatalf("Approve: %v", err)
 	}
@@ -211,5 +225,53 @@ func TestIntegration_RejectRefusesAChangedSection(t *testing.T) {
 	}
 	if n := f.count(t, `SELECT count(*) FROM board_narrative_sections WHERE tenant_id = $1`, f.tenant); n != 1 {
 		t.Fatalf("changed section gone: %d", n)
+	}
+}
+
+// The hash the read returns is the one approve takes, before and after the
+// section holds an edit.
+func TestIntegration_ApproveTakesTheReadHash(t *testing.T) {
+	f := newRecordsFixture(t)
+	loaded := f.loadedHash(t)
+
+	if code := f.approve(t, f.draft, ""); code != http.StatusConflict {
+		t.Fatalf("no hash: %d", code)
+	}
+	if code := f.approve(t, f.editedText(), loaded); code != http.StatusOK {
+		t.Fatalf("approve with the read hash: %d", code)
+	}
+	if code := f.approve(t, f.draft, loaded); code != http.StatusConflict {
+		t.Fatalf("hash from before the approval: %d", code)
+	}
+	if code := f.approve(t, f.draft, f.loadedHash(t)); code != http.StatusOK {
+		t.Fatalf("approve with the hash read after an edit: %d", code)
+	}
+}
+
+// A signed-in person is one id in both the approval and its audit rows.
+func TestIntegration_ReplacedApprovalNamesThePerson(t *testing.T) {
+	f := newRecordsFixture(t)
+	user := uuid.NewString()
+	cred := credstore.Credential{ID: "jwt:" + uuid.NewString(), UserID: "user:" + user, TenantID: f.tenant, IsAdmin: true}
+	for _, text := range []string{f.draft, f.editedText()} {
+		body, err := json.Marshal(map[string]string{"record_id": f.recordID, "final_text": text, "content_hash": f.loadedHash(t)})
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		ctx := authctx.WithCredential(tenantCtx(t, f.tenant), cred)
+		rr := httptest.NewRecorder()
+		f.h.Approve(rr, httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(string(body))).WithContext(ctx))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("approve: %d %s", rr.Code, rr.Body)
+		}
+	}
+	var actor string
+	if err := f.admin.QueryRow(context.Background(),
+		`SELECT user_id FROM decision_audit_log WHERE tenant_id = $1 AND action = 'approval_reset' AND resource_id = $2`,
+		f.tenant, f.recordID).Scan(&actor); err != nil {
+		t.Fatalf("audit row: %v", err)
+	}
+	if actor != user {
+		t.Fatalf("actor = %q, want %q", actor, user)
 	}
 }

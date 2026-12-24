@@ -22,6 +22,8 @@ export interface Answer {
   narrative: string;
   citations: Citation[];
   authored_by?: string;
+  // Names the stored content; approval sends it back.
+  content_hash?: string;
   // Slice 757 — AI-assist boundary columns projected by the platform GET so
   // the review queue can render draft state + model provenance. An unapproved
   // AI draft is ai_assisted=true, human_approved=false.

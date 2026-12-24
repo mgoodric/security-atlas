@@ -341,11 +341,11 @@ func TestIntegration_ApprovalRequiresApprover(t *testing.T) {
 	}
 
 	// A real approval succeeds and records the approver.
-	approved, err := svc.Approve(ctx, boardnarrative.ApproveParams{RecordID: recID, FinalText: "Final coverage text.", Approver: "alice"})
+	approved, err := svc.Approve(ctx, boardnarrative.ApproveParams{RecordID: recID, ContentHash: shownHash(t, store, ctx, recID), FinalText: validStubDraft(ctrlID), Approver: "alice"})
 	if err != nil {
 		t.Fatalf("Approve: %v", err)
 	}
-	if !approved.HumanApproved || approved.HumanApprover != "alice" || approved.FinalText != "Final coverage text." {
+	if !approved.HumanApproved || approved.HumanApprover != "alice" || approved.FinalText != validStubDraft(ctrlID) {
 		t.Fatalf("approval state wrong: %+v", approved)
 	}
 	rec, _ := store.GetSection(ctx, recID)

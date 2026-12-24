@@ -10,7 +10,9 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/mgoodric/security-atlas/internal/approvalreset"
 	"github.com/mgoodric/security-atlas/internal/board"
+	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
@@ -191,29 +193,9 @@ func (s *Store) Resolve(ctx context.Context, id uuid.UUID) (Citation, bool, erro
 		ok  bool
 	)
 	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, _ *dbx.Queries, tenantID uuid.UUID) error {
-		var exists bool
-		if err := tx.QueryRow(ctx, `
-			SELECT EXISTS(SELECT 1 FROM controls WHERE tenant_id = $1 AND id = $2)
-		`, pgUUID(tenantID), pgUUID(id)).Scan(&exists); err != nil {
-			return fmt.Errorf("boardnarrative: resolve control: %w", err)
-		}
-		if exists {
-			out = Citation{Kind: KindControl, ID: id.String()}
-			ok = true
-			return nil
-		}
-		if err := tx.QueryRow(ctx, `
-			SELECT EXISTS(SELECT 1 FROM evidence_records WHERE tenant_id = $1 AND id = $2)
-		`, pgUUID(tenantID), pgUUID(id)).Scan(&exists); err != nil {
-			return fmt.Errorf("boardnarrative: resolve evidence: %w", err)
-		}
-		if exists {
-			out = Citation{Kind: KindEvidence, ID: id.String()}
-			ok = true
-			return nil
-		}
-		ok = false
-		return nil
+		var err error
+		out, ok, err = txResolver{tx, tenantID}.Resolve(ctx, id)
+		return err
 	})
 	if err != nil {
 		return Citation{}, false, err
@@ -221,13 +203,75 @@ func (s *Store) Resolve(ctx context.Context, id uuid.UUID) (Citation, bool, erro
 	return out, ok, nil
 }
 
+// txResolver resolves citation ids inside the caller's transaction.
+type txResolver struct {
+	tx       pgx.Tx
+	tenantID uuid.UUID
+}
+
+// Resolve reports whether id names a control or evidence record of the tenant.
+func (r txResolver) Resolve(ctx context.Context, id uuid.UUID) (Citation, bool, error) {
+	for _, c := range []struct {
+		kind CitationKind
+		sql  string
+	}{
+		{KindControl, `SELECT EXISTS(SELECT 1 FROM controls WHERE tenant_id = $1 AND id = $2)`},
+		{KindEvidence, `SELECT EXISTS(SELECT 1 FROM evidence_records WHERE tenant_id = $1 AND id = $2)`},
+	} {
+		var ok bool
+		if err := r.tx.QueryRow(ctx, c.sql, pgUUID(r.tenantID), pgUUID(id)).Scan(&ok); err != nil {
+			return Citation{}, false, fmt.Errorf("boardnarrative: resolve %s: %w", c.kind, err)
+		}
+		if ok {
+			return Citation{Kind: c.kind, ID: id.String()}, true, nil
+		}
+	}
+	return Citation{}, false, nil
+}
+
+// recordReplaced audits approved section text being replaced.
+func recordReplaced(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, actor string, recordID uuid.UUID, previous *string) error {
+	reason := "approved content replaced"
+	if previous != nil {
+		reason += "; previous approver " + *previous
+	}
+	return approvalreset.Record(ctx, tx, tenantID, actor, "board_narrative_section", recordID.String(), reason)
+}
+
 // PersistDraft upserts the validated, UNAPPROVED draft section
 // (ai_assisted=TRUE, human_approved=FALSE, human_approver=NULL) and returns the
 // stored row id. The draft text + model provenance are bound as parameters
 // (P0-498-7 — model output is never interpolated into SQL).
-func (s *Store) PersistDraft(ctx context.Context, section SectionKey, periodEnd, rawDraft string, citationsJSON []byte, prov Provenance) (string, error) {
-	var recordID string
-	err := s.inTx(ctx, func(ctx context.Context, _ pgx.Tx, q *dbx.Queries, tenantID uuid.UUID) error {
+func (s *Store) PersistDraft(ctx context.Context, section SectionKey, periodEnd, rawDraft string, citationsJSON []byte, prov Provenance) (string, string, error) {
+	var recordID, contentHash string
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, q *dbx.Queries, tenantID uuid.UUID) error {
+		// A new draft replaces the section and clears any approval (the query
+		// does both); record that when there was one to clear.
+		// The advisory lock serializes drafts before the row exists; the row
+		// lock is taken unfiltered so a just-committed approval is seen.
+		if err := advisorylock.LockText(ctx, tx, advisorylock.NarrativeDraft,
+			tenantID.String()+"|"+periodEnd+"|"+string(section)); err != nil {
+			return err
+		}
+		var (
+			priorID  uuid.UUID
+			approved bool
+			approver *string
+		)
+		err := tx.QueryRow(ctx, `
+			SELECT id, human_approved, human_approver FROM board_narrative_sections
+			WHERE tenant_id = $1 AND period_end = $2 AND section_key = $3
+			FOR UPDATE
+		`, pgUUID(tenantID), periodEnd, string(section)).Scan(&priorID, &approved, &approver)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			return fmt.Errorf("boardnarrative: read prior approval: %w", err)
+		case approved:
+			if err := recordReplaced(ctx, tx, tenantID, prov.AuthoredBy, priorID, approver); err != nil {
+				return err
+			}
+		}
 		row, err := q.UpsertBoardNarrativeDraft(ctx, dbx.UpsertBoardNarrativeDraftParams{
 			TenantID:      pgUUID(tenantID),
 			SectionKey:    string(section),
@@ -244,32 +288,62 @@ func (s *Store) PersistDraft(ctx context.Context, section SectionKey, periodEnd,
 			return fmt.Errorf("boardnarrative: persist draft: %w", err)
 		}
 		recordID = uuid.UUID(row.ID.Bytes).String()
+		contentHash = ContentHash(row)
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return recordID, nil
+	return recordID, contentHash, nil
 }
 
 // Approve records the operator's edited final text + approver and flips
-// human_approved=TRUE on an AI-assisted draft (guardrail 2 — per section). The
-// DB CHECK makes human_approved=TRUE with a blank approver impossible
-// (P0-440-2); the Service rejects a blank approver before this call. Returns
-// ErrRecordNotFound when the id names no tenant-owned AI-assisted draft.
-func (s *Store) Approve(ctx context.Context, recordID uuid.UUID, finalText, approver string) (ApprovedSection, error) {
+// human_approved=TRUE on an AI-assisted draft (guardrail 2 — per section). One
+// transaction locks the row, refuses a content hash that no longer matches it,
+// runs check against it and writes. The DB CHECK makes human_approved=TRUE
+// with a blank approver impossible (P0-440-2). Returns ErrRecordNotFound when
+// the id names no tenant-owned AI-assisted draft.
+func (s *Store) Approve(ctx context.Context, p ApproveParams, check ApprovalCheck) (ApprovedSection, error) {
 	var out ApprovedSection
-	err := s.inTx(ctx, func(ctx context.Context, _ pgx.Tx, q *dbx.Queries, tenantID uuid.UUID) error {
-		row, err := q.ApproveBoardNarrativeSection(ctx, dbx.ApproveBoardNarrativeSectionParams{
-			TenantID:      pgUUID(tenantID),
-			ID:            pgUUID(recordID),
-			OperatorEdit:  finalText,
-			HumanApprover: &approver,
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, q *dbx.Queries, tenantID uuid.UUID) error {
+		var locked uuid.UUID
+		err := tx.QueryRow(ctx, `
+			SELECT id FROM board_narrative_sections
+			WHERE tenant_id = $1 AND id = $2 AND ai_assisted
+			FOR UPDATE
+		`, pgUUID(tenantID), pgUUID(p.RecordID)).Scan(&locked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrRecordNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("boardnarrative: lock section: %w", err)
+		}
+		cur, err := q.GetBoardNarrativeSectionByID(ctx, dbx.GetBoardNarrativeSectionByIDParams{
+			TenantID: pgUUID(tenantID), ID: pgUUID(p.RecordID),
 		})
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrRecordNotFound
+			return fmt.Errorf("boardnarrative: read section: %w", err)
+		}
+		if p.ContentHash != ContentHash(cur) {
+			return approvalreset.ErrContentChanged
+		}
+		if err := check(ctx, cur, txResolver{tx, tenantID}); err != nil {
+			return err
+		}
+		// Approving different text over an approval replaces it: record whose
+		// approval went.
+		if cur.HumanApproved && cur.FinalText != p.FinalText {
+			if err := recordReplaced(ctx, tx, tenantID, p.Approver, p.RecordID, cur.HumanApprover); err != nil {
+				return err
 			}
+		}
+		row, err := q.ApproveBoardNarrativeSection(ctx, dbx.ApproveBoardNarrativeSectionParams{
+			TenantID:      pgUUID(tenantID),
+			ID:            pgUUID(p.RecordID),
+			OperatorEdit:  p.FinalText,
+			HumanApprover: &p.Approver,
+		})
+		if err != nil {
 			return fmt.Errorf("boardnarrative: approve section: %w", err)
 		}
 		out = approvedFromRow(row)
@@ -346,6 +420,7 @@ func approvedFromRow(row dbx.BoardNarrativeSection) ApprovedSection {
 		FinalText:     row.FinalText,
 		HumanApproved: row.HumanApproved,
 		HumanApprover: approver,
+		ContentHash:   ContentHash(row),
 	}
 }
 

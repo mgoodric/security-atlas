@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/llm"
 )
 
@@ -39,14 +40,36 @@ type fakeStore struct {
 	rejectCalls   int
 	rejectActor   string
 	rejectErr     error
+	citations     []byte
+	resolver      CitationResolver // set by newSvc
 }
 
-func (f *fakeStore) PersistDraft(_ context.Context, _ uuid.UUID, narrative string, _ []byte, _ Provenance) (string, error) {
+// fakeApprovalResolver resolves editor citations to the evidence id the fake
+// row carries by default, and to nothing else.
+type fakeApprovalResolver struct{ CitationResolver }
+
+func (fakeApprovalResolver) ResolveEditor(_ context.Context, _ string, id uuid.UUID) (bool, error) {
+	return id == uuid.MustParse("11111111-1111-4111-8111-111111111111"), nil
+}
+
+func (f *fakeStore) row() dbx.QuestionnaireAnswer {
+	cites := f.citations
+	if cites == nil {
+		cites = []byte(`[{"type":"evidence","id":"11111111-1111-4111-8111-111111111111"}]`)
+	}
+	return dbx.QuestionnaireAnswer{AiAssisted: true, Citations: cites}
+}
+
+func (f *fakeStore) PersistDraft(_ context.Context, _ uuid.UUID, narrative string, _ []byte, _ Provenance) (string, string, error) {
 	f.persisted++
 	f.persistedText = narrative
-	return "answer-id-1", nil
+	return "answer-id-1", "hash-1", nil
 }
-func (f *fakeStore) Approve(_ context.Context, _ uuid.UUID, narrative, _ string, approver string) (ApprovedAnswer, error) {
+func (f *fakeStore) Approve(ctx context.Context, p ApproveParams, check ApprovalCheck) (ApprovedAnswer, error) {
+	if err := check(ctx, f.row(), fakeApprovalResolver{f.resolver}); err != nil {
+		return ApprovedAnswer{}, err
+	}
+	narrative, approver := p.Narrative, p.Approver
 	f.approveCalls++
 	f.approver = approver
 	return ApprovedAnswer{
@@ -68,6 +91,9 @@ func (f *fakeStore) RejectDraft(_ context.Context, answerID uuid.UUID, actor str
 
 func newSvc(t *testing.T, ret Retriever, draft string, res CitationResolver, st ApprovalStore) *Service {
 	t.Helper()
+	if f, ok := st.(*fakeStore); ok {
+		f.resolver = res
+	}
 	client := &llm.StubClient{Result: llm.GenerateResult{
 		Text:          draft,
 		ModelName:     "stub-model",

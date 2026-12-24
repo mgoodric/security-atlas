@@ -106,7 +106,7 @@ func approveAllSections(t *testing.T, env testEnv, packID string) {
 		"vendor_burndown", "operational_metrics", "investment", "asks",
 	} {
 		resp, body := doJSON(t, env, http.MethodPost,
-			"/v1/board-packs/"+packID+"/sections/"+key+"/approve", map[string]any{})
+			"/v1/board-packs/"+packID+"/sections/"+key+"/approve", approveBody(t, env, packID, key))
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("approve section %q = %d, want 200 (body: %v)", key, resp.StatusCode, body)
 		}
@@ -317,7 +317,7 @@ func TestPackPublish_GatedOnEverySectionApproved(t *testing.T) {
 		"vendor_burndown", "operational_metrics", "investment",
 	} {
 		resp, _ := doJSON(t, env, http.MethodPost,
-			"/v1/board-packs/"+packID+"/sections/"+key+"/approve", map[string]any{})
+			"/v1/board-packs/"+packID+"/sections/"+key+"/approve", approveBody(t, env, packID, key))
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("approve %q = %d, want 200", key, resp.StatusCode)
 		}
@@ -331,7 +331,7 @@ func TestPackPublish_GatedOnEverySectionApproved(t *testing.T) {
 
 	// Approve the last section, then publish -> 200, status published.
 	resp, _ = doJSON(t, env, http.MethodPost,
-		"/v1/board-packs/"+packID+"/sections/asks/approve", map[string]any{})
+		"/v1/board-packs/"+packID+"/sections/asks/approve", approveBody(t, env, packID, "asks"))
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("approve asks = %d, want 200", resp.StatusCode)
 	}
@@ -734,4 +734,16 @@ func indexOf(haystack, needle string) int {
 		}
 	}
 	return -1
+}
+
+// approveBody carries the hash of the section as a page loading the pack now
+// would hold it.
+func approveBody(t *testing.T, env testEnv, packID, key string) map[string]any {
+	t.Helper()
+	resp, body := doJSON(t, env, http.MethodGet, "/v1/board-packs/"+packID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get pack = %d (body: %v)", resp.StatusCode, body)
+	}
+	hashes, _ := body["section_hashes"].(map[string]any)
+	return map[string]any{"content_hash": hashes[key]}
 }

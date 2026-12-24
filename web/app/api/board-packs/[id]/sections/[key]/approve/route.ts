@@ -21,17 +21,22 @@ const SECTION_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 export async function POST(
-  _req: Request,
+  req: Request,
   ctx: { params: Promise<{ id: string; key: string }> },
 ) {
   const { id, key } = await ctx.params;
   const bad =
     rejectNonUUID({ id }) ?? rejectUnsafeSegment({ key }, SECTION_KEYS);
   if (bad) return bad;
+  // content_hash names the section the approver was shown; the platform
+  // refuses an approval without it.
+  const body = (await req.json().catch(() => null)) as {
+    content_hash?: unknown;
+  } | null;
   return forwardJSON(
     `/v1/board-packs/${encodeURIComponent(id)}/sections/${encodeURIComponent(
       key,
     )}/approve`,
-    { method: "POST", jsonBody: {} },
+    { method: "POST", jsonBody: { content_hash: body?.content_hash ?? "" } },
   );
 }

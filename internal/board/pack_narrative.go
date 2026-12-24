@@ -21,6 +21,7 @@
 package board
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"text/template"
@@ -166,21 +167,51 @@ func renderSectionNarrative(sec Section, periodEnd string) (string, error) {
 	return strings.TrimSpace(sb.String()), nil
 }
 
+// ErrPackSectionMissing marks a stored pack that lacks a section this release
+// has. It cannot be rendered, so it cannot be changed or published.
+var ErrPackSectionMissing = errors.New("board: pack missing section")
+
+type missingSectionError struct{ key string }
+
+func (e missingSectionError) Error() string {
+	return fmt.Sprintf("%v %q", ErrPackSectionMissing, e.key)
+}
+
+func (e missingSectionError) Unwrap() error { return ErrPackSectionMissing }
+
+// checkSections reports the first section p should carry and does not.
+func (p Pack) checkSections() error {
+	for _, key := range p.Keys() {
+		if _, ok := p.Sections[key]; !ok {
+			return missingSectionError{key: key}
+		}
+	}
+	return nil
+}
+
 // RenderPackNarrative renders the whole pack to a single Markdown document —
 // the board-ready paste-into-deck artifact (AC-6). It walks SectionKeys in
 // canonical order and emits each section's EffectiveText (operator override
 // when present, else templated — AC-2). Pure, deterministic, NO LLM.
 func RenderPackNarrative(p Pack) (string, error) {
+	if err := p.checkSections(); err != nil {
+		return "", err
+	}
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "# Quarterly Board Pack — %s\n\n", p.PeriodEnd)
 	fmt.Fprintf(&sb, "_Generated %s. Status: %s._\n", p.GeneratedAt, p.Status)
 
 	for i, key := range p.Keys() {
-		sec, ok := p.Sections[key]
-		if !ok {
-			return "", fmt.Errorf("board: pack missing section %q", key)
-		}
+		sec := p.Sections[key]
 		fmt.Fprintf(&sb, "\n## %d. %s\n\n", i+1, sectionTitles[key])
+		// A draft says which sections a person has approved, as its PDF does.
+		if p.Status == PackStatusDraft {
+			label := "not approved"
+			if sec.Approved {
+				label = "approved"
+			}
+			fmt.Fprintf(&sb, "_Section %s._\n\n", label)
+		}
 		sb.WriteString(sec.EffectiveText())
 		sb.WriteString("\n")
 	}

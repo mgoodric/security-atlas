@@ -9845,8 +9845,24 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description content_hash is section_hashes[key] of the pack that was shown. */
+                    content_hash: string;
+                };
+            };
+        };
         responses: {
+            /** @description The content changed, content_hash is missing, or the pack is not a draft. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Default response envelope. */
             default: {
                 headers: {
@@ -9885,8 +9901,35 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    record_id: string;
+                    final_text: string;
+                    /** @description content_hash is the one GET /v1/board/narrative returned. */
+                    content_hash: string;
+                };
+            };
+        };
         responses: {
+            /** @description The content changed or content_hash is missing. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The approved text is blank, cites nothing or an id that does not resolve, or states an unverified number. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Default response envelope. */
             default: {
                 headers: {
@@ -14725,8 +14768,37 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    answer_id: string;
+                    narrative: string;
+                    /** @description Stored as sent; omitting it clears the value. */
+                    answer_value?: string;
+                    /** @description content_hash is that of the answer that was shown. */
+                    content_hash: string;
+                };
+            };
+        };
         responses: {
+            /** @description The content changed or content_hash is missing. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The approved text is blank, cites nothing or an id that does not resolve, or states an unverified number. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Default response envelope. */
             default: {
                 headers: {

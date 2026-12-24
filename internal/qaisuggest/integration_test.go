@@ -377,6 +377,7 @@ func TestApprove_RequiresApprover(t *testing.T) {
 	// A real approver succeeds and records the approver.
 	approved, err := svc.Approve(tenantCtx(t, tenant), qaisuggest.ApproveParams{
 		AnswerID: ansID, Narrative: "Yes, encrypted at rest.", Approver: "key_grc_engineer",
+		ContentHash: out.ContentHash,
 	})
 	if err != nil {
 		t.Fatalf("Approve: %v", err)

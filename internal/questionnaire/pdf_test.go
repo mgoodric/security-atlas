@@ -155,8 +155,8 @@ func TestBuildHTML_AnswerVsUnanswered(t *testing.T) {
 		},
 	}
 	got := buildHTML(in)
-	if !strings.Contains(got, "(unanswered)") {
-		t.Fatal("expected `(unanswered)` marker for A-1")
+	if !strings.Contains(got, "Not answered yet") {
+		t.Fatal("expected `Not answered yet` marker for A-1")
 	}
 	if !strings.Contains(got, `<span class="value">yes</span>`) {
 		t.Fatal("expected `yes` rendered as a value chip for A-2")

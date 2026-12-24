@@ -183,6 +183,8 @@ func TestAIHandlers_DraftThenApprove(t *testing.T) {
 	approveBody, _ := json.Marshal(map[string]any{
 		"answer_id": sug.AnswerID,
 		"narrative": "Yes, encrypted at rest (approved).",
+
+		"content_hash": shownHash(t, admin, sug.AnswerID),
 	})
 	w = httptest.NewRecorder()
 	h.AIApprove(w, aiReq(t, tenant, string(approveBody), nil))
