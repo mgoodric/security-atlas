@@ -34,10 +34,11 @@ export type FreshTokenState =
       // that triggered the rotate so the callout can render the
       // "rotated from ...XXXX" context.
       predecessor_last4: string;
-      // The deadline at which the predecessor stops accepting
-      // authenticated calls (slice 062 returns this from Rotate as the
-      // backend-set rotationGrace window).
+      // The end of the predecessor's grace window, as Rotate returns it
+      // (slice 062), and the predecessor's own expiry from its row. It
+      // stops working at the earlier of the two (#3410).
       predecessor_expires_at: string;
+      predecessor_own_expiry?: string | null;
     };
 
 export type TokenAction =
@@ -53,6 +54,7 @@ export type TokenAction =
       last4: string;
       predecessor_last4: string;
       predecessor_expires_at: string;
+      predecessor_own_expiry?: string | null;
     }
   | { kind: "DISMISS" };
 
@@ -77,6 +79,7 @@ export function reduce(
         last4: action.last4,
         predecessor_last4: action.predecessor_last4,
         predecessor_expires_at: action.predecessor_expires_at,
+        predecessor_own_expiry: action.predecessor_own_expiry,
       };
     case "DISMISS":
       return { kind: "none" };
