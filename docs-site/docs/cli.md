@@ -306,7 +306,8 @@ act as that user.
 administration over gRPC. It does not sign in to the web app, and the HTTP API
 refuses the key; a locked-out local account uses
 [`users reset-password`](install.md#change-reset-or-recover-a-password) (from
-release 3.0.0). See [First-time login](troubleshooting/first-login.md). It mints a tenant admin key that expires (24h by default, `--ttl` up to `168h`) and refuses `--scope` and `--kinds`; revoke the key when you no longer need it. An admin API key `--token` (such as `ATLAS_BOOTSTRAP_TOKEN`, single-tenant installs only) resets over gRPC at `--endpoint`; a super_admin JWT resets over HTTP at `--http-endpoint`.
+release 3.0.0). See [First-time login](troubleshooting/first-login.md). The
+command mints a tenant admin key that expires (24h by default, `--ttl` up to `168h`) and refuses `--scope` and `--kinds`; revoke the key once you have signed in another way. An admin API key `--token` (such as `ATLAS_BOOTSTRAP_TOKEN`, single-tenant installs only) resets over gRPC at `--endpoint`; a super_admin JWT resets over HTTP at `--http-endpoint`.
 
 ## catalog
 

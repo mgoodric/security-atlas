@@ -111,7 +111,9 @@ sign-in. OIDC is a later configuration step, not a prerequisite.
 
     Sign in with the email and password above. The bootstrap admin token and
     `--reset-bootstrap` recovery keys are API keys: they do not sign in to the
-    web app. If you are locked out,
+    web app. The bootstrap-token file (`${ATLAS_DATA_DIR}/bootstrap-token`,
+    mode 0600) is atomically deleted on first successful sign-in. If you are
+    locked out,
     [set the password on the server](#change-reset-or-recover-a-password)
     (from release 3.0.0). See also
     [Troubleshooting → First-time login](troubleshooting/first-login.md).
@@ -364,7 +366,7 @@ new client.
 
     The `ATLAS_BOOTSTRAP_TOKEN` from your `.env` is an **operator API
     key** (slice 037). The `atlas` service still mints it as a
-    fixed-token admin credential for gRPC and CLI use. It does not sign
+    one-shot fixed-token admin credential for gRPC and CLI use. It does not sign
     in to the web app. It is independent of the bootstrap OAuth client
     above; you rotate them separately. A future release will retire
     the fixed-token credential entirely.

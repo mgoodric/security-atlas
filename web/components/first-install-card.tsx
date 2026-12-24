@@ -75,7 +75,7 @@ export function FirstInstallCard() {
             or in yours if you set <code>secrets.existingSecret</code>.
           </li>
           <li>
-            <strong>Locked out?</strong> On the server, run{" "}
+            <strong>Locked out of a local account?</strong> On the server, run{" "}
             <code className="rounded bg-muted px-1 py-0.5">
               atlas-cli users reset-password --email &lt;your email&gt;
             </code>{" "}

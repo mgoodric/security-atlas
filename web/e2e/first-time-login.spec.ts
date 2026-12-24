@@ -57,7 +57,7 @@ test.describe("first-time login UX", () => {
     await expect(guidance).toContainText("First time signing in?");
     await expect(guidance).toContainText("docker-compose:");
     await expect(guidance).toContainText("Helm:");
-    await expect(guidance).toContainText("Locked out?");
+    await expect(guidance).toContainText("Locked out of a local account?");
     await expect(guidance).toContainText("atlas-cli users reset-password");
     // A sign-in form is still on the page (P0-A5). #2062: the token card
     // is decided from the server-side install-state read, which this

@@ -106,7 +106,9 @@ describe("signIn with a refused token (#3375)", () => {
 
   test.each([401, 403])("names the way back for an API key (%i)", async (s) => {
     const error = await refused("FAKE_opaque_key", s);
-    expect(error).toContain("atlas-cli users reset-password --email");
+    expect(error).toContain("atlas-cli users reset-password");
+    expect(error).toContain("SSO");
+    expect(error).toContain("Change, reset or recover a password");
     expect(error).toContain("3.0.0");
   });
 

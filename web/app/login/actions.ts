@@ -18,9 +18,10 @@ import { shouldUseSecureCookie } from "@/lib/secure-cookie";
 
 const REFUSED_JWT = "that token is invalid or has expired";
 const REFUSED_KEY =
-  "That key cannot sign in to the web app. Sign in with your email and " +
-  "password. If you are locked out, run `atlas-cli users reset-password " +
-  "--email <your email>` on the server (from release 3.0.0).";
+  "That key cannot sign in to the web app. Sign in with a local account's " +
+  "email and password, or with SSO. Locked out of a local account? Use " +
+  "`atlas-cli users reset-password` (from release 3.0.0), as described " +
+  'under "Change, reset or recover a password" in the install guide.';
 
 // signIn stores the supplied bearer token in an httpOnly cookie. Dev-mode
 // auth: the human pastes an atlas JWT. With the issuer set the API accepts

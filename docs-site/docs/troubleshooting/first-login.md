@@ -10,13 +10,15 @@ The bootstrap admin token is an API key generated at platform startup. It admini
 | Container logs (Helm / kubectl) | `kubectl logs deploy/atlas --tail=200 2>&1 \| grep BOOTSTRAP_TOKEN` |
 | Filesystem                      | `cat ${ATLAS_DATA_DIR:-/var/lib/atlas}/bootstrap-token`             |
 
-The **Developer sign-in** card on `/login` takes an atlas JWT only. That card is offered only while the install is in first-install state, which means no first sign-in is recorded, or a `--reset-bootstrap` (below) has put the install back into it. Set `ATLAS_WEB_DEV_TOKEN_SIGNIN=true` on the `web` service to keep it available afterwards. See the [configuration reference](../configuration.md#web). If the web server cannot read the install state, it hides the card and refuses token sign-in.
+The token is **single-use**: on the first successful sign-in the platform atomically deletes the file AND marks `platform_status.first_signin_at` so the login page swaps back to the existing copy. Long-lived bootstrap tokens on disk are a credential leak shape this platform does not introduce.
+
+The **Developer sign-in** card on `/login` takes an atlas JWT only. That card is offered only while the install is in first-install state, which means no one has signed in yet, or a `--reset-bootstrap` (below) has put the install back into it. Set `ATLAS_WEB_DEV_TOKEN_SIGNIN=true` on the `web` service to keep it available afterwards. See the [configuration reference](../configuration.md#web). If the web server cannot read the install state, it hides the card and refuses token sign-in.
 
 ---
 
 ## Token has scrolled out of the log buffer
 
-The container's stdout has rolled, but the token is still on disk if no first sign-in is recorded.
+The container's stdout has rolled, but the token is still on disk if no one has yet signed in.
 
 **Verified on docker-compose:**
 
@@ -32,11 +34,13 @@ cat ./atlas-data/bootstrap-token
 kubectl exec -it deploy/atlas -- cat /var/lib/atlas/bootstrap-token
 ```
 
-If the file is also gone and you cannot sign in to the web app, follow [Token was already consumed but no session was established](#token-was-already-consumed-but-no-session-was-established).
+If the file is also gone (someone signed in already) but you have no admin session, follow [Locked out of the web app](#token-was-already-consumed-but-no-session-was-established).
 
 ---
 
-## Token was already consumed but no session was established
+## Locked out of the web app { #token-was-already-consumed-but-no-session-was-established }
+
+The file is deleted when someone calls `/v1/install/mark-first-signin`, typically on a successful sign-in, and `platform_status.first_signin_at` is set.
 
 **To get back into the web app**, run `atlas-cli users reset-password --email <address>` on the server. The commands for docker-compose and Helm are under [Change, reset or recover a password](../install.md#change-reset-or-recover-a-password). It needs release 3.0.0 or later, and works only for an existing local account, not an SSO-only one.
 
@@ -69,7 +73,7 @@ The `--force` flag is the foot-gun gate: without it the CLI refuses because re-i
 
 **The recovery key expires.** It lasts 24h by default. Pass `--ttl` to change that, up to `168h` (7 days). The key cannot be made non-expiring.
 
-**Revoke it when you are done.** Don't wait for it to expire. To revoke it:
+**Revoke it after you sign in.** If the first sign-in uses another credential, the platform revokes the recovery key itself. Once you can sign in another way (local password or SSO), revoke it:
 
 ```sh
 atlas-cli credentials revoke --id <credential_id> --endpoint atlas:50051 --insecure --token <your admin token>

@@ -159,7 +159,9 @@ Detailed local dev setup, prerequisites, and the full `just` recipe surface live
 
 ### Your first sign-in (self-host)
 
-Sign in at `/login` with `ATLAS_DEFAULT_USER_EMAIL` and `ATLAS_DEFAULT_USER_PASSWORD` (docker-compose: your `.env`; Helm: the chart's Secret). The bootstrap admin token is an API key for gRPC and CLI use; it does not sign in to the web app. If you are locked out, run `atlas-cli users reset-password` on the server (from release 3.0.0); see the [first-time login troubleshooting page](./docs-site/docs/troubleshooting/first-login.md).
+Sign in at `/login` with `ATLAS_DEFAULT_USER_EMAIL` and `ATLAS_DEFAULT_USER_PASSWORD` (docker-compose: your `.env`; Helm: the password is in the chart's Secret, the email is `bootstrap.defaultUserEmail`). The bootstrap admin token is an API key for gRPC and CLI use; it does not sign in to the web app. If you are locked out, run `atlas-cli users reset-password` on the server (from release 3.0.0); see the [first-time login troubleshooting page](./docs-site/docs/troubleshooting/first-login.md).
+
+The bootstrap-token file is **deleted atomically on first successful sign-in**.
 
 ---
 

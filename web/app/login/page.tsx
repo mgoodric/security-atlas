@@ -209,7 +209,7 @@ export default async function LoginPage({
                     id="token"
                     name="token"
                     type="password"
-                    placeholder="long opaque string"
+                    placeholder="eyJ..."
                     required
                     autoComplete="off"
                     aria-describedby={signinLocalErrorId}

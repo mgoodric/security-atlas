@@ -5,8 +5,8 @@
 
 ## Decisions
 
-- D1. `/login` judges a pasted token by the answer to `mark-first-signin`,
-  not by its shape alone: 401, or 403 for a non-JWT (a policy-sync key),
+- D1. `/login` judges a pasted token by the API's answer to it, not by its
+  shape alone: 401, or 403 for a non-JWT (a policy-sync key),
   means no cookie and a message. A network or server error still signs in,
   as before. What the API accepts is unchanged.
 - D2. The first-install card leads with the seeded email and password. The
