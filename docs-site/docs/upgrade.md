@@ -243,6 +243,8 @@ The steps here are for Docker Compose; see
 
 3. Run the list again until it prints `no duplicate email addresses`, then
    upgrade, or run `$COMPOSE up -d` again if the migration had already stopped.
+   Before the upgrade, a sign-in or SCIM update can put the old address back,
+   so run the list again right before you upgrade.
 
 4. Once the server is up, give the account you kept the roles it needs, under
    **Admin, Users** (**Add user**, or **Assign user to tenant**), and super
