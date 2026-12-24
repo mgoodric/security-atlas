@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/api"
+	"github.com/mgoodric/security-atlas/internal/api/liveroletest"
 	"github.com/mgoodric/security-atlas/internal/auth/bearer"
 	"github.com/mgoodric/security-atlas/internal/dbtest"
 	"github.com/mgoodric/security-atlas/internal/scim"
@@ -102,6 +103,7 @@ func newSoleSuperAdmin(t *testing.T) soleSuperAdmin {
 	}
 
 	srv := api.New(api.Config{})
+	liveroletest.Attach(t, srv, app)
 	srv.AttachDB(app)
 	srv.AttachAuthPool(admin)
 	srv.AttachSCIM(creds)
