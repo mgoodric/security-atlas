@@ -20,7 +20,7 @@ import (
 //		cosign sign-blob --key <kmsRef> --yes \
 //		    --signing-config <config> --bundle <bundle> -
 //
-//	  - <config> names no service, so cosign fetches none and uploads to no
+//	  - <config> names no service, so cosign v3.1.7 fetches nothing and uploads to no
 //	    transparency log (P0-413-1: no Fulcio, Rekor or OIDC identity).
 //	  - <bundle> is where cosign writes the signature. Only the detached
 //	    signature is kept, so the export manifest's format is unchanged.
@@ -41,6 +41,9 @@ func (c *Client) SignBlob(ctx context.Context, kmsRef string, blob []byte) ([]by
 		return nil, fmt.Errorf("%w: create temp directory: %v", ErrSignFailed, err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
+	if err := c.checkSignVersion(ctx); err != nil {
+		return nil, err
+	}
 	config, bundlePath := filepath.Join(dir, "signing-config.json"), filepath.Join(dir, "bundle.json")
 
 	for _, step := range []struct {
@@ -169,9 +172,11 @@ func (c *Client) VerifyBlob(ctx context.Context, keyRef string, blob, signature 
 }
 
 // verifyBundle verifies the bundle against key. A cosign older than v3.1.7,
-// which the runbook still allows, has no --rekor-threshold and is run again
+// which the runbook allows for verifying old bundles, has no --rekor-threshold and is run again
 // with the flag it has; legacy reports that. Such a cosign tries SHA-256 only
 // for a public key file; for a KMS reference the provider picks the hash.
+// The second run can go when no Azure RSA bundle signed with cosign v3.1.3 or
+// older needs verifying with v3.0.6.
 func (c *Client) verifyBundle(ctx context.Context, key string, files verifyFiles) (legacy bool, err error) {
 	verify := func(tlog string) ([]byte, error) {
 		_, stderr, runErr := c.runOnce(ctx, nil, "verify-blob", "--key", key,

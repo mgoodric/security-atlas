@@ -92,9 +92,8 @@ func (l *lineWriter) printf(format string, args ...any) {
 	_, l.err = fmt.Fprintf(l.w, format, args...)
 }
 
-// verifyTimeout bounds `atlas oscal verify`. A KMS bundle can take three cosign
-// runs, each with its own DefaultTimeout, and a P-521 key needs the third
-// (#3355).
+// verifyTimeout bounds `atlas oscal verify`. A KMS bundle can take four cosign
+// runs that reach the key, each with its own DefaultTimeout (#3420).
 const verifyTimeout = 4*cosign.DefaultTimeout + 30*time.Second
 
 // cosignClientFromConfig builds a cosign.Client honoring the configured

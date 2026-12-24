@@ -37,6 +37,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -115,6 +116,8 @@ type Client struct {
 	extraEnvKeys []string
 	// onDirect is told when the direct check, not cosign, verified.
 	onDirect func(hash string)
+
+	signVersionOK atomic.Bool
 }
 
 // Option configures a Client.

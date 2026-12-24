@@ -123,7 +123,8 @@ holds '.signature.mode == "cosign-kms"' "$manifest" ||
   cannot "not a cosign-kms bundle; this script cannot verify it (see atlas oscal verify)"
 holds --arg digest "$digest" '.signature.digest == $digest' "$manifest" ||
   fail "the documents or the freeze revision differ from what was signed"
-holds '.signature.signature | type == "string" and length > 0 and (test("[^A-Za-z0-9+/=]") | not)' \
+holds '.signature.signature | type == "string" and length > 0 and
+    test("\\A(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?\\z")' \
   "$manifest" || fail "the signature is missing or is not base64"
 jq -r .signature.signature "$manifest" | tr -d '\r\n' >"$work/signature"
 

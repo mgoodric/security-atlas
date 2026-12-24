@@ -53,8 +53,8 @@ binary against a public key the operator publishes.
 
 ### What you need
 
-- The `cosign` binary. security-atlas is tested with cosign v3.1.7, so use
-  that version. `brew install cosign` installs the latest one instead, so
+- The `cosign` binary, v3.1.7: security-atlas is tested with it. An older release is
+  needed only for the old Azure RSA bundles described below. `brew install cosign` installs the latest one instead, so
   [download it from the release](#download-cosign).
 - The operator's **public key file** — ask the operator to publish it
   with `cosign public-key`, giving you a file such as `atlas-oscal.pub`.

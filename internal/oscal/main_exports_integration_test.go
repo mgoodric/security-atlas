@@ -236,13 +236,18 @@ func TestIntegration_MainExportsStillVerify(t *testing.T) {
 			sig[len(sig)-2] ^= 1
 			tampered.Signature.Signature = base64.StdEncoding.EncodeToString(sig)
 
+			// Cut short by one character, which is no longer base64.
+			truncated, _ := loadMainExport(t, name)
+			truncated.Signature.Signature = truncated.Signature.Signature[:len(truncated.Signature.Signature)-1]
+
 			for what, bad := range map[string]struct {
 				b   *Bundle
 				pub string
 			}{
-				"changed content":   {changed, pub},
-				"changed signature": {tampered, pub},
-				"wrong key":         {b, anotherKey(t, pub)},
+				"changed content":     {changed, pub},
+				"changed signature":   {tampered, pub},
+				"truncated signature": {truncated, pub},
+				"wrong key":           {b, anotherKey(t, pub)},
 			} {
 				if said, err := goVerify(bad.b, bad.pub); err == nil || said != "" {
 					t.Errorf("Go, %s: err = %v, direct %q; want a refusal", what, err, said)

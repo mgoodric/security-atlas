@@ -51,7 +51,7 @@ is signed** differs.
 | Mode               | Runtime dependency                 | Network                   | Identity anchor                  | Air-gap | Auditor verifies with                |
 | ------------------ | ---------------------------------- | ------------------------- | -------------------------------- | ------- | ------------------------------------ |
 | `embedded-ed25519` | none (Go binary only)              | none                      | raw public key in manifest       | YES     | `atlas oscal verify` (bespoke)       |
-| `cosign-kms`       | `cosign` binary + a KMS            | KMS endpoint only         | the KMS key + its IAM policy     | no      | stock `cosign verify-blob`           |
+| `cosign-kms`       | `cosign` v3.1.7+ and a KMS         | KMS endpoint only         | the KMS key + its IAM policy     | no      | stock `cosign verify-blob`           |
 | `cosign-keyless`   | `cosign` + your own Fulcio + Rekor | your Sigstore (and Rekor) | an OIDC identity in a short cert | no      | `atlas oscal verify` (runs `cosign`) |
 
 `embedded-ed25519` and `cosign-kms` use no Fulcio, Rekor or OIDC identity, and
@@ -124,21 +124,16 @@ stay verifiable but are not anchored to a long-lived identity.
 
 ### `cosign-kms` setup
 
-1. **Install cosign** (Apache-2.0; bundle-clean per ADR-0010). Use v3.1.7.
+1. **Install cosign** (Apache-2.0; bundle-clean per ADR-0010). Signing needs
+   v3.1.7 or later, and atlas refuses to sign with an older release.
    On a host, download it from the
    [v3.1.7 release](https://github.com/sigstore/cosign/releases/tag/v3.1.7) and
    check its SHA-256, as
    [the export guide](../../docs-site/docs/audit/verify-export.md) describes;
    `brew install cosign` installs whatever is latest. In CI, use the
-   `sigstore/cosign-installer` action with `cosign-release: "v3.1.7"`. From the cosign v3.1.7 source
-   code, signing fails with an Azure RSA-3072 or RSA-4096 key and a GCP
-   RSA-4096 SHA-512 key: cosign sends a SHA-256 digest the key does not accept.
-   This was not tried against either service. On Azure, move to an EC P-256
-   key (an RSA-2048 key is safe only once cosign is v3.1.7). Staying on v3.0.6 is only a stopgap there: bundles it signs
-   with an Azure RSA key verify only with v3.0.6 and the KMS reference. On
-   GCP, move to an EC P-256 or RSA-2048 (PKCS#1 v1.5) key, or stay on v3.0.6.
-   Check any key with
-   `atlas oscal config-check --probe`.
+   `sigstore/cosign-installer` action with `cosign-release: "v3.1.7"`.
+   cosign v3.0.6 is for verifying old bundles only. Check your key against
+   [Keys that cannot sign](#keys-that-cannot-sign).
 2. **Create a KMS key** in your cloud and grant the atlas runtime
    identity `sign` + `verify` permission. cosign KMS references:
    - AWS: `awskms:///arn:aws:kms:<region>:<acct>:key/<id>` or `awskms:///alias/<name>`
@@ -178,6 +173,20 @@ stay verifiable but are not anchored to a long-lived identity.
 > `TRANSIT_SECRET_ENGINE_PATH` do not reach cosign. Anything else — your
 > database DSN, OAuth signing keys — is withheld. A variable that is not on
 > the list has to be added in code (`WithExtraEnvKeys`).
+
+#### Keys that cannot sign
+
+From the cosign v3.1.7 source code, not tried against either service: cosign
+hands the key service a SHA-256 digest that these keys do not accept.
+
+| Key that cannot sign   | Use instead                            |
+| ---------------------- | -------------------------------------- |
+| Azure RSA-3072 or 4096 | Azure EC P-256 or RSA-2048             |
+| GCP RSA-4096 SHA-512   | GCP EC P-256 or RSA-2048 (PKCS#1 v1.5) |
+
+Keep the old key so that earlier bundles can still be checked. Then run
+`atlas oscal config-check --probe`. If you are upgrading, follow the order in
+[the upgrade guide](../../docs-site/docs/upgrade.md#export-signing-with-cosign-v31).
 
 ### `cosign-keyless` setup
 

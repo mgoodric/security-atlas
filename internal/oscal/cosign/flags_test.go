@@ -43,12 +43,14 @@ var cosignFlags = []cosignFlag{
 	{"bundle create", "--out", "f", ""},
 
 	{"public-key", "--key", "k", ""},
+	{"version", "--json", "true", ""},
 
 	{"verify-blob", "--key", "k", ""},
 	{"verify-blob", "--bundle", "b", ""},
 	{"verify-blob", "--rekor-threshold", "0", ""},
 	{"verify-blob", "--help", "true", ""},
-	// Passed only to a cosign that has no --rekor-threshold (before v3.1.7).
+	// Passed only to a cosign that has no --rekor-threshold (before v3.1.7). It
+	// can go when nothing needs verifying with cosign v3.0.6.
 	{"verify-blob", "--insecure-ignore-tlog", "true", "--rekor-threshold=0"},
 	{"verify-blob", "--certificate-identity", "i", ""},
 	{"verify-blob", "--certificate-identity-regexp", "i", ""},
@@ -118,7 +120,7 @@ func TestCosignFlagInventory(t *testing.T) {
 
 	// The wrapper's argv literals. Their subcommand is not on the same line.
 	quoted := regexp.MustCompile(`"(--[a-z][a-z0-9-]*)[="]`)
-	for _, path := range []string{"internal/oscal/cosign/signblob.go", "internal/oscal/cosign/signblob_keyless.go", "internal/oscal/cosign/directverify.go"} {
+	for _, path := range []string{"internal/oscal/cosign/signblob.go", "internal/oscal/cosign/signblob_keyless.go", "internal/oscal/cosign/directverify.go", "internal/oscal/cosign/version.go"} {
 		matches := quoted.FindAllStringSubmatch(repoFile(t, path), -1)
 		if len(matches) == 0 {
 			t.Errorf("%s: found no flags, so nothing was checked", path)

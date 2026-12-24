@@ -124,6 +124,10 @@ func (c *Client) SignBlobKeyless(ctx context.Context, p KeylessSignParams) (Keyl
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
+	if err := c.checkSignVersion(ctx); err != nil {
+		return KeylessSignOutput{}, err
+	}
+
 	tokenFile, cleanupToken, err := writePrivateTemp("atlas-oscal-token-*.jwt", []byte(p.IdentityToken))
 	if err != nil {
 		return KeylessSignOutput{}, fmt.Errorf("%w: %v", ErrKeylessConfig, err)
@@ -207,12 +211,8 @@ func (c *Client) VerifyBlobKeyless(ctx context.Context, p KeylessVerifyParams) e
 		return err
 	}
 	defer cleanup()
-	// bundle create takes the certificate as base64 of its PEM, which is also
-	// what `sign-blob --output-certificate` wrote into older manifests.
-	cert := strings.TrimSpace(p.CertificatePEM)
-	if strings.HasPrefix(cert, "-----BEGIN") {
-		cert = base64.StdEncoding.EncodeToString([]byte(cert + "\n"))
-	}
+	// bundle create takes the certificate as base64 of its PEM.
+	cert := base64.StdEncoding.EncodeToString([]byte(strings.TrimSpace(p.CertificatePEM) + "\n"))
 	certFile := filepath.Join(filepath.Dir(files.blob), "certificate")
 	if err := os.WriteFile(certFile, []byte(cert), 0o600); err != nil {
 		return fmt.Errorf("%w: write certificate: %v", ErrVerifyFailed, err)

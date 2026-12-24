@@ -25,6 +25,9 @@ type keylessFakeRunner struct {
 }
 
 func (f *keylessFakeRunner) run(_ context.Context, _ string, env []string, stdin []byte, args ...string) ([]byte, []byte, error) {
+	if args[0] == "version" { // see version_test.go
+		return nil, nil, nil
+	}
 	f.calls++
 	f.gotArgs = args
 	f.all = append(f.all, args)
@@ -229,13 +232,12 @@ func TestSignBlobKeyless_MissingRekorIndexIsNotFatal(t *testing.T) {
 	}
 }
 
-// Manifests hold the certificate as PEM, or as the base64 of it that older
-// releases got from `--output-certificate`; bundle create takes the base64.
+// Manifests hold the certificate as PEM; bundle create takes its base64.
 func TestVerifyBlobKeyless_HappyPath(t *testing.T) {
 	t.Parallel()
 	const pemCert = "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----"
 	asBase64 := base64.StdEncoding.EncodeToString([]byte(pemCert + "\n"))
-	for name, stored := range map[string]string{"PEM": pemCert, "base64": asBase64} {
+	for name, stored := range map[string]string{"PEM": pemCert, "PEM with blank lines around": "\n" + pemCert + "\n\n"} {
 		var certFile string
 		fr := &keylessFakeRunner{}
 		capture := runnerFunc(func(ctx context.Context, bin string, env []string, stdin []byte, args ...string) ([]byte, []byte, error) {

@@ -39,6 +39,9 @@ func flagValue(args []string, name string) string {
 }
 
 func (f *fakeRunner) run(_ context.Context, bin string, env []string, stdin []byte, args ...string) ([]byte, []byte, error) {
+	if args[0] == "version" { // see version_test.go
+		return nil, nil, nil
+	}
 	f.calls++
 	f.gotBin = bin
 	f.gotEnv = env
