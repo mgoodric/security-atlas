@@ -93,6 +93,6 @@ func (s *Server) registerBoard(root *chi.Mux, freshnessStore *freshness.Store, d
 		boardnarrative.NewAuditSink(llm.NewAuditWriter(s.dbPool)),
 		boardNarrativeStore,
 	)
-	boardNarrativeH := boardnarrativeapi.New(boardNarrativeSvc)
+	boardNarrativeH := boardnarrativeapi.New(boardNarrativeSvc).WithRecords(boardNarrativeStore)
 	boardNarrativeH.RegisterRoutes(root)
 }

@@ -36,6 +36,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	adminv1 "github.com/mgoodric/security-atlas/gen/proto/admin/v1"
+	"github.com/mgoodric/security-atlas/internal/auth/jwt"
 	"github.com/mgoodric/security-atlas/internal/auth/keystore/fsstore"
 	"github.com/mgoodric/security-atlas/internal/auth/tokensign"
 	"github.com/mgoodric/security-atlas/internal/dbtest"
@@ -170,5 +171,96 @@ func TestFirstLoginRecovery_SingleTenantEndToEnd(t *testing.T) {
 	}
 	if _, err := client.ResetBootstrap(adminCall(recoveryEnvToken), &adminv1.ResetBootstrapRequest{Force: true}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("reset on a multi-tenant install: err = %v; want PermissionDenied", err)
+	}
+}
+
+// #3375: neither key an operator may hold opens a web session. /login posts
+// the pasted bearer to mark-first-signin and every page reads /v1/me; with
+// the issuer set both answer 401 to the bootstrap key and to a recovery key.
+// gRPC takes both keys, and a JWT is taken over HTTP, so the 401 is about
+// the key's kind and not a dead key or an unwired route.
+func TestBootstrapAndRecoveryKeys_UnauthorizedOverHTTP(t *testing.T) {
+	ctx := context.Background()
+	app := dbtest.NewAppPool(t)
+	admin := dbtest.NewShadowMigratePool(t, "tenants", "users")
+
+	resetPlatformStatus(t, admin)
+	t.Cleanup(func() { resetPlatformStatus(t, admin) })
+	tenant := uuid.New()
+	if _, err := admin.Exec(ctx,
+		`INSERT INTO tenants (id, name, is_bootstrap_tenant) VALUES ($1, 'Default Tenant', TRUE)`, tenant); err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	ks, err := fsstore.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("fsstore.Open: %v", err)
+	}
+	signer := tokensign.New(ks)
+	status_ := platform.NewStatus(app, admin)
+	srv := New(Config{})
+	srv.AttachDB(app)
+	srv.AttachJWTValidator(signer, nil, "https://atlas.test", "https://atlas.test")
+	srv.AttachPlatformStatus(status_)
+	srv.AttachPlatformResetter(status_)
+	srv.AttachBootstrapTokenPath(filepath.Join(t.TempDir(), "bootstrap-token"))
+	if _, err := srv.IssueBootstrapFixedAdminCredential(tenant.String(), recoveryEnvToken); err != nil {
+		t.Fatalf("IssueBootstrapFixedAdminCredential: %v", err)
+	}
+
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	go func() { _ = srv.GRPC.Serve(lis) }()
+	t.Cleanup(srv.GRPC.Stop)
+	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	client := adminv1.NewAdminCredentialsServiceClient(conn)
+	recovery, err := client.ResetBootstrap(adminCall(recoveryEnvToken), &adminv1.ResetBootstrapRequest{Force: true})
+	if err != nil {
+		t.Fatalf("ResetBootstrap: %v", err)
+	}
+
+	handler := srv.HTTPHandlerForTests()
+	call := func(method, path, bearer string) int {
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr.Code
+	}
+	for name, key := range map[string]string{"bootstrap": recoveryEnvToken, "recovery": recovery.GetBearerToken()} {
+		if _, err := client.List(adminCall(key), &adminv1.ListRequest{}); err != nil {
+			t.Errorf("%s key over gRPC: %v; want accepted", name, err)
+		}
+		if got := call(http.MethodPost, "/v1/install/mark-first-signin", key); got != http.StatusUnauthorized {
+			t.Errorf("%s key: mark-first-signin = %d, want 401", name, got)
+		}
+		if got := call(http.MethodGet, "/v1/me", key); got != http.StatusUnauthorized {
+			t.Errorf("%s key: /v1/me = %d, want 401", name, got)
+		}
+	}
+	if first, err := status_.IsFirstInstall(ctx); err != nil || !first {
+		t.Fatalf("IsFirstInstall after refused keys = %v, %v; want true", first, err)
+	}
+
+	now := time.Now()
+	token, err := signer.Sign(ctx, jwt.AtlasClaims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			Issuer: "https://atlas.test", Subject: "user:" + uuid.NewString(), Audience: []string{"https://atlas.test"},
+			ExpiresAt: now.Add(time.Hour).Unix(), IssuedAt: now.Unix(), NotBefore: now.Unix(), ID: uuid.NewString(),
+		},
+		CurrentTenantID:  tenant,
+		AvailableTenants: []uuid.UUID{tenant},
+		SuperAdmin:       true,
+	})
+	if err != nil {
+		t.Fatalf("Sign: %v", err)
+	}
+	if got := call(http.MethodPost, "/v1/install/mark-first-signin", token); got != http.StatusOK {
+		t.Fatalf("super_admin JWT: mark-first-signin = %d, want 200", got)
 	}
 }

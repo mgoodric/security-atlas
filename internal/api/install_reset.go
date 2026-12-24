@@ -73,10 +73,9 @@ type resetBootstrapRequest struct {
 	TTLSeconds int64  `json:"ttl_seconds,omitempty"`
 }
 
-// defaultRecoveryTTL is longer than the 8h session cookie the bearer-paste
-// sign-in sets (web/app/login/actions.ts), so a session opened with the
-// recovery key does not outlive it by much, nor die before the cookie.
-// maxRecoveryTTL caps an operator override. ADR 0003 records both.
+// defaultRecoveryTTL is the recovery key's lifetime unless the operator
+// asks otherwise; the key opens no web session (#3375). maxRecoveryTTL caps
+// an operator override. ADR 0003 records both.
 const (
 	defaultRecoveryTTL = 24 * time.Hour
 	maxRecoveryTTL     = 7 * 24 * time.Hour

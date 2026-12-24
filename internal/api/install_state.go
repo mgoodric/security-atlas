@@ -140,8 +140,8 @@ func (s *Server) handleInstallState(w http.ResponseWriter, r *http.Request) {
 //
 // RevokedCredentialIDs lists the bootstrap-recovery keys this sign-in
 // revoked (#1892). RecoveryKeyKept is true when the caller is itself a
-// recovery key: it is left live, to expire on its TTL, because revoking it
-// would end the session that just signed in.
+// recovery key: it is left live, to expire on its TTL. It is an API key,
+// which the HTTP API refuses, so it opens no web session (#3375).
 type markFirstSigninResponse struct {
 	Marked               bool     `json:"marked"`
 	FileDelete           bool     `json:"file_deleted"`
@@ -229,10 +229,9 @@ func (s *Server) handleMarkFirstSignin(w http.ResponseWriter, r *http.Request) {
 // reset-bootstrap minted, now that someone has signed in (#1892). It
 // matches on the api_keys.purpose marker and the credential id, never on
 // the bearer, so the env ATLAS_BOOTSTRAP_TOKEN key and every ordinary key
-// are out of reach. The caller's own key is spared: the bearer-paste
-// sign-in uses the pasted key as the session, and revoking it would sign
-// the operator straight back out. That key expires on its TTL instead,
-// and the operator can revoke it after signing in another way.
+// are out of reach. The caller's own key is spared and expires on its TTL
+// instead. The HTTP API refuses API keys, so it opens no web session
+// (#3375).
 func (s *Server) revokeRecoveryKeysOnSignin(ctx context.Context, resp *markFirstSigninResponse) {
 	if s.credStore == nil {
 		return

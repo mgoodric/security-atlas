@@ -49,6 +49,8 @@ export default function FrameworkVersionPage() {
     .filter((r) => `${r.code} ${r.title}`.toLowerCase().includes(needle))
     .sort((a, b) => byCode.compare(a.code, b.code));
   const mapped = all.filter((r) => r.mapped).length;
+  // Mappings carry over between versions of your own framework only (#3349).
+  const own = Boolean(q.data?.framework.organisation_owned);
   // Set by the organisation's own mappings only, on any framework (#3329).
   const stale = all.filter((r) => r.needs_remap).length;
   const meQ = useQuery({ queryKey: ["me"], queryFn: getMe });
