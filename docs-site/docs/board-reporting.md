@@ -96,6 +96,27 @@ curl -fsS http://localhost:8080/v1/board-packs/<id>/pdf \
   -H "Authorization: Bearer $ATLAS_TOKEN" -o board-pack-2026q1.pdf
 ```
 
+## Approving the AI board narrative
+
+Open **Board packs**, then **Review the AI board narrative**, and enter the
+period end. A tenant admin sees each stored section and can generate, edit,
+approve or reject it, one section at a time. Other people who can read board
+reports see the approved sections only.
+
+- Loading the page generates nothing.
+- Approve is offered only while the text is not empty and every record it cites
+  is one of that section's cited records.
+- Regenerating an approved section removes its approval; the page asks first.
+- Rejecting deletes an unapproved draft. The deletion is written to the audit
+  log, and the generated text stays in the AI generation record. An approved
+  section cannot be rejected, and neither can one that has changed since the
+  page loaded it; reload and look again.
+- Approved narrative text is not yet included in the board pack.
+
+The API equivalents are `GET /v1/board/narrative?period_end=YYYY-MM-DD` and
+`POST /v1/board/narrative/reject` with `{"record_id": "...", "content_hash": "..."}`,
+both taken from the read.
+
 ## How the AI-drafted narrative is bounded
 
 This is the most valuable feature for solo operators **and** the highest

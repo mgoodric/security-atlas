@@ -96,9 +96,11 @@ export const NAV_GROUPS: readonly {
 //     F-3). #2081 listed it; #2774 took it back out.
 //   * /controls/unmapped — from the /controls page header and "Audited
 //     under" (#3215).
+//   * /board-packs/narrative — from the /board-packs page header (#3440).
 export const UNLISTED_ROUTES: readonly TitledRoute[] = [
   "/risks/hierarchy",
   "/controls/unmapped",
+  "/board-packs/narrative",
 ];
 
 export type NavFacts = {
