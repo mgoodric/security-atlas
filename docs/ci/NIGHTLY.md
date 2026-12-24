@@ -18,7 +18,7 @@ Some jobs and steps do not run on a full run:
   - `Schema · removal-age`
   - `Frontend · UI honesty (advisory)`
   - `Infra · branch-protection (PR-time validate)`
-  - the pull request steps in `changelog-fragment` and `stock-supersede-check`
+  - the pull request steps of `Repo checks` (changelog fragment, stock supersede)
 - These run only on a push to `main`:
   - `Infra · branch-protection (live drift)`
   - `Go · integration canary`

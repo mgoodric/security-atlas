@@ -139,7 +139,7 @@ of `added`, `changed`, `deprecated`, `removed`, `fixed`, `security`,
 `performance`, `documentation` or `quality`. Each PR touches only its own
 file, so parallel PRs no longer conflict on the changelog (#2357).
 
-The `changelog-fragment` CI check fails a PR that changes code and adds no
+The `changelog-fragment` steps of the `Repo checks` CI job fail a PR that changes code and adds no
 fragment. A PR with nothing user-visible (tests, CI, refactors) takes the
 `no-changelog` label; re-run the failed job after adding it. Docs-only,
 Dependabot and release-please PRs are exempt without a label.
@@ -560,7 +560,7 @@ unnoticed. The cost is the 17-slice retroactive-enrolment trail
 315, 317, 318, 319, 320) — each one enrolled a package whose
 integration test had shipped earlier and been forgotten.
 
-The `integration-enrolment-check` CI job (slice 345) makes this
+The `integration-enrolment-check` steps of the `Repo checks` CI job (slice 345) make this
 structural: it runs `scripts/audit-integration-enrolment.sh`, which
 fails the build when a package carries the build tag but is neither in
 the `ci.yml` list nor on the script's documented `KNOWN_UNENROLLED`

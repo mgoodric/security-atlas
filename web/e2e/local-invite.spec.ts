@@ -68,6 +68,10 @@ async function mintAdminJWT(): Promise<string> {
 }
 
 test.describe("#3225 — invite a second person with a link", () => {
+  // #3380 — one worker: beforeAll runs once per worker, and a second run
+  // creates a second scope with this name and deletes the other's rows.
+  test.describe.configure({ mode: "default" });
+
   let admin = "";
   test.beforeAll(async () => {
     seedFromFixture("local-invite");

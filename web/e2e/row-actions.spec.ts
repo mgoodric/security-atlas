@@ -16,6 +16,7 @@
 //   admin-users.spec.ts and super-admins.spec.ts.)
 
 import { expect, test } from "./fixtures";
+import { seedFromFixture } from "./seed";
 
 const FLAG = {
   key: "vendors",
@@ -250,6 +251,12 @@ test.describe("row actions with inline confirm", () => {
 });
 
 test.describe("neutral treatment tones", () => {
+  // #3380 — the pill is the dashboard fixture's mitigate risk; this file's
+  // shard may run before the dashboard specs seed it.
+  test.beforeAll(() => {
+    seedFromFixture("dashboard");
+  });
+
   test("the dashboard's mitigate treatment pill is not destructive", async ({
     authedPage: page,
   }) => {

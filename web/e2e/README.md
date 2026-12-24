@@ -87,7 +87,7 @@ npx playwright test e2e/route-sweep.spec.ts
 A failing route names each rule, its impact, the offending selectors and
 axe's fix summary in the assertion message. Every route also writes
 `web/axe-report/<route>.json` (pass or fail); CI uploads that directory
-as the `route-sweep-axe-report` artifact, so a CI failure can be read
+as the `route-sweep-axe-report-<shard>` artifact, so a CI failure can be read
 without a local bring-up. Fix the violation in the component or token
 that owns it. A per-route or per-rule exception needs a comment giving
 the reason and a follow-up issue link at the point of use; there are
@@ -354,7 +354,7 @@ The helper's pure logic is unit-tested at `web/lib/contracts/fulfill-from-golden
 
 ## How to debug a failure via the trace viewer
 
-When CI fails, the Playwright job uploads `web/playwright-report/` and `web/test-results/` as a workflow artifact named `playwright-report`. Download it, then:
+When CI fails, the Playwright job uploads `web/playwright-report/` and `web/test-results/` as a workflow artifact named `playwright-report-<shard>`. Download it, then:
 
 ```sh
 npx playwright show-trace path/to/trace.zip

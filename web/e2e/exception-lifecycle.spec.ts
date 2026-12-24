@@ -24,6 +24,7 @@
 import type { BrowserContext, Request, Route } from "@playwright/test";
 
 import { expect, seeded, test } from "./fixtures";
+import { seedFromFixture } from "./seed";
 
 const EXCEPTION_ID = "00000000-0000-0000-0000-000000002113";
 const REQUESTER = "00000000-0000-0000-0000-0000000021a1";
@@ -181,6 +182,12 @@ async function mockExceptions(ctx: BrowserContext, store: Store, me: string) {
 }
 
 test.describe("exception lifecycle in the app (#2113)", () => {
+  // #3380 — the control the request starts from is the fixture's, and this
+  // file's shard may run before any other spec has seeded it.
+  test.beforeAll(() => {
+    seedFromFixture("control-detail");
+  });
+
   test("request from a control; a second user approves and activates; the list shows it active", async ({
     authedPage: page,
     browser,

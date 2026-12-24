@@ -76,9 +76,9 @@ fi
 # These packages seed or import the GLOBAL scf_anchors catalog (no
 # tenant_id) and/or the catalog rows of evidence_kind_schemas; two of them
 # running in PARALLEL Phase B shards (separate DBs) would be safe, but the
-# slice-461 order-independence guard truncates + reseeds the catalog on
-# Leg A and expects these to live there — and pinning them removes the
-# foot-gun entirely. RATCHET: this set may only grow, never shrink, via a
+# slice-461 order-independence guard (on Leg B3 since #3380) truncates and
+# reseeds the catalog by itself. Pinning them together removes the foot-gun
+# entirely. RATCHET: this set may only grow, never shrink, via a
 # slice that re-argues the cross-binary collision analysis.
 PHASE_A_PINNED=(
   ./internal/db/...

@@ -89,11 +89,11 @@ and a web-only PR should not pay for the Go integration shards. The cost
 being cut is concurrent jobs, not minutes: the repo is capped at 40
 concurrent jobs, and a full run is ~65 job instances.
 
-| Output | Gates                                                                                                                                                                                                           |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `go`   | `build-go`, `tests-integration-shard`, `tests-integration`, `lint-go`, `fuzz`, `govulncheck`, `sqlc-drift`, `lint-python`, `oscal-bridge`, `assertion-density`                                                  |
-| `web`  | `build-atlas` (only the Playwright jobs download its binary), `build-frontend`, `frontend-vitest`, `frontend-lint`, `frontend-playwright`, `frontend-playwright-prod-build`, `frontend-ui-honesty`, `npm-audit` |
-| `code` | everything else that is path-filtered: `proto`, `test-self-host-bundle`, `helm-lint`, `phantom-deps`, `trivy-image`                                                                                             |
+| Output | Gates                                                                                                                                                          |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `go`   | `build-go`, `tests-integration-shard`, `tests-integration`, `lint-go`, `fuzz`, `govulncheck`, `sqlc-drift`, `lint-python`, `oscal-bridge`, `assertion-density` |
+| `web`  | `build-frontend`, `frontend-vitest`, `frontend-lint`, `frontend-playwright`, `frontend-playwright-prod-build`, `frontend-ui-honesty`, `npm-audit`              |
+| `code` | everything else that is path-filtered: `proto`, `test-self-host-bundle`, `helm-lint`, `phantom-deps`, `trivy-image`                                            |
 
 Each stub twin gates on the complement of its real job's output, so the
 required check names, the twins and branch protection are unchanged.
@@ -171,7 +171,7 @@ never grant one.
 
 ### The stub-twin guard
 
-`scripts/check-stub-twins.sh` (CI job `stub-twin-check`, `just
+`scripts/check-stub-twins.sh` (a step of the CI job `Repo checks`, `just
 check-stub-twins`, in merge-gate's `needs:`) parses `ci.yml` and fails
 when a gated real job and its twin disagree:
 
@@ -187,7 +187,8 @@ The recognised shapes are `X == 'true'` / `X != 'true'`, the same with a
 leading `always() &&` on the real job, and the `pull_request`-only pair
 `github.event_name == 'pull_request' && X == 'true'` /
 `github.event_name != 'pull_request' || X != 'true'`. Real jobs that
-deliberately have no stub (`build-atlas`, `tests-integration-shard`) sit
+deliberately have no stub (`tests-integration-shard`,
+`frontend-playwright-shard`) sit
 on the script's `NO_TWIN` list with a reason; a stale entry fails.
 
 When moving a job between tiers, change the real job's `if:` and its
