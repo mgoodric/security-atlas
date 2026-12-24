@@ -1231,6 +1231,28 @@ Audit rows written before the upgrade are not rewritten. Their `reason_code`
 can still quote refused values, so treat it and older server logs as holding
 evidence content.
 
+### Framework version references
+
+Creating a framework scope or an audit period, and setting a CSF profile
+selection, now require a framework version or requirement your organisation can
+see. Rows already stored are not changed. To list any that point at a version or
+requirement owned by a different organisation, run this read-only report as the
+migration role (the app role cannot see every tenant and gets an error):
+
+```bash
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/report-framework-version-references.sql
+```
+
+With Docker Compose, pass the script on stdin:
+
+```bash
+$COMPOSE exec -T postgres psql -U atlas_migrate -d security_atlas -v ON_ERROR_STOP=1 \
+  < scripts/report-framework-version-references.sql
+```
+
+No rows means none were found in the tables the script lists. Such a row also stops the owning organisation's
+framework version from being deleted while a scope or audit period holds it.
+
 ### Bootstrap token
 
 Releases v1.0.0 to v2.1.0 wrote bootstrap credentials to the log, from v1.6.0

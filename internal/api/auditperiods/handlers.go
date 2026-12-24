@@ -208,6 +208,10 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		PeriodEnd:          req.PeriodEnd,
 		CreatedBy:          cred.ID,
 	})
+	if errors.Is(err, period.ErrVersionNotFound) {
+		httpresp.WriteError(w, http.StatusNotFound, "framework_version_id: framework version not found")
+		return
+	}
 	if err != nil {
 		if msg, ok := frameworkimport.VersionGone(err); ok {
 			httpresp.WriteError(w, http.StatusConflict, msg)

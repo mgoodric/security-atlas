@@ -250,6 +250,8 @@ func (h *Handler) PutSelection(w http.ResponseWriter, r *http.Request) {
 			httpresp.WriteError(w, http.StatusBadRequest, "target_outcome must be one of not_targeted, partial, largely, fully")
 		case errors.Is(err, csfassessment.ErrNotFound):
 			httpresp.WriteError(w, http.StatusNotFound, "profile not found")
+		case errors.Is(err, csfassessment.ErrRequirementNotFound):
+			httpresp.WriteError(w, http.StatusNotFound, "requirement_id: requirement not found")
 		default:
 			httperr.WriteInternal(w, r, "set csf selection", err)
 		}
