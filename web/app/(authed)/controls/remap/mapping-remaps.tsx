@@ -1,0 +1,364 @@
+"use client";
+
+// #3329 — the mappings a new SCF release left behind, with their approval:
+// the organisation's own mappings, and (super-admins only) the crosswalk
+// edges. The platform keeps the role and people-only checks; a section whose
+// read it refuses (403) is not shown.
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useId, useState } from "react";
+
+import { AnchorSearch } from "@/components/mappings/anchor-search";
+
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPortal,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { APIError } from "@/lib/api/base";
+import { getMe } from "@/lib/api/me";
+import {
+  approveEdgeRemap,
+  approveOverlayRemap,
+  bulkApproveUnchangedEdges,
+  fetchEdgeRemapProposals,
+  fetchOverlayRemapProposals,
+  lookupAnchors,
+  type OverlayRemapProposal,
+} from "@/lib/api/remap";
+import {
+  REMAP_CLASS_LABELS,
+  isPending,
+  needsExplicitAnchor,
+} from "@/lib/remap-review";
+
+type Proposal = Pick<
+  OverlayRemapProposal,
+  | "id"
+  | "framework"
+  | "framework_version"
+  | "requirement_code"
+  | "relationship_type"
+  | "legacy_scf_id"
+  | "legacy_release"
+  | "target_release"
+  | "class"
+  | "successor_scf_ids"
+> & {
+  status: string;
+  /** Crosswalk edges carry it; an own mapping's is looked up. */
+  legacy_anchor_title?: string;
+};
+
+export function MappingRemaps() {
+  const qc = useQueryClient();
+  const overlaysQ = useQuery({
+    queryKey: ["remap-proposals", "overlays"],
+    queryFn: fetchOverlayRemapProposals,
+    retry: false,
+  });
+  // The same key as the page's edge read, so it is fetched once.
+  const edgesQ = useQuery({
+    queryKey: ["remap-proposals", "edges"],
+    queryFn: fetchEdgeRemapProposals,
+    retry: false,
+  });
+  // The platform admits admin and grc_engineer to these approvals.
+  const meQ = useQuery({ queryKey: ["me"], queryFn: getMe });
+  const canApprove = Boolean(meQ.data?.is_approver);
+  // The number the reviewer confirms; null while no dialog is open.
+  const [confirming, setConfirming] = useState<number | null>(null);
+  const bulk = useMutation<
+    Awaited<ReturnType<typeof bulkApproveUnchangedEdges>>,
+    Error,
+    number
+  >({
+    // The platform takes no ids (#3437), so it approves what is open and
+    // unchanged when the call arrives; `shown` is only to report against.
+    mutationFn: () => bulkApproveUnchangedEdges(),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["remap-proposals"] }),
+  });
+
+  const overlays = (overlaysQ.data?.proposals ?? []).filter(isPending);
+  const edges = (edgesQ.data?.proposals ?? [])
+    .filter(isPending)
+    .map((e) => ({ ...e, framework: e.framework_slug }));
+  const unchanged = edges.filter(
+    (e) => e.class === "unchanged" && e.status === "open",
+  ).length;
+  const overlaysFailed =
+    overlaysQ.isError &&
+    !(overlaysQ.error instanceof APIError && overlaysQ.error.status === 403);
+
+  return (
+    <>
+      {overlaysFailed ? (
+        <Alert variant="destructive" data-testid="overlay-remaps-error">
+          <AlertDescription>
+            Could not load your mapping proposals:{" "}
+            {(overlaysQ.error as Error).message}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {overlays.length > 0 ? (
+        <section className="space-y-2" data-testid="overlay-remaps">
+          <h2 className="text-base font-semibold">
+            Your organisation&apos;s mappings ({overlays.length})
+          </h2>
+          {overlays.map((p) => (
+            <RemapRow
+              key={p.id}
+              proposal={p}
+              approve={canApprove ? approveOverlayRemap : null}
+            />
+          ))}
+        </section>
+      ) : null}
+      {edges.length > 0 || bulk.data || bulk.error ? (
+        <section className="space-y-2" data-testid="edge-remaps">
+          <h2 className="text-base font-semibold">
+            Crosswalk edges ({edges.length})
+          </h2>
+          {unchanged > 0 ? (
+            <Button
+              data-testid="edge-remap-bulk-approve"
+              disabled={bulk.isPending}
+              onClick={() => setConfirming(unchanged)}
+            >
+              Approve all unchanged edges ({unchanged})
+            </Button>
+          ) : null}
+          {bulk.error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {bulk.error.message}
+            </p>
+          ) : null}
+          {/* Present before its text, so screen readers announce it. */}
+          <p role="status" data-testid="edge-remap-bulk-result">
+            {bulk.data
+              ? `${bulk.data.approved_count} approved.${
+                  bulk.data.approved_count !== bulk.variables
+                    ? ` That differs from the ${bulk.variables} shown when you confirmed.`
+                    : ""
+                }`
+              : null}
+          </p>
+          {bulk.data && bulk.data.skipped.length > 0 ? (
+            <Alert data-testid="edge-remap-bulk-skipped">
+              <AlertDescription>
+                {bulk.data.skipped.length} left open:{" "}
+                {bulk.data.skipped
+                  .map((s) => {
+                    const e = edges.find((x) => x.id === s.proposal_id);
+                    return e
+                      ? `${e.framework} ${e.requirement_code} (${s.reason})`
+                      : s.reason;
+                  })
+                  .join("; ")}
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          <Dialog
+            open={confirming !== null}
+            onOpenChange={(open) => (open ? null : setConfirming(null))}
+          >
+            <DialogPortal>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>
+                    Approve {confirming} unchanged crosswalk{" "}
+                    {confirming === 1 ? "edge" : "edges"}?
+                  </DialogTitle>
+                  <DialogDescription>
+                    This is final and applies to every organisation. Every
+                    unchanged edge open at that moment is approved, which can
+                    differ from this number.
+                  </DialogDescription>
+                </DialogHeader>
+                <DialogFooter>
+                  <DialogClose render={<Button variant="outline" />}>
+                    Cancel
+                  </DialogClose>
+                  <Button
+                    data-testid="edge-remap-bulk-confirm"
+                    onClick={() => {
+                      bulk.mutate(confirming ?? 0);
+                      setConfirming(null);
+                    }}
+                  >
+                    Approve
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </DialogPortal>
+          </Dialog>
+          {edges.map((p) => (
+            <RemapRow key={p.id} proposal={p} approve={approveEdgeRemap} />
+          ))}
+        </section>
+      ) : null}
+    </>
+  );
+}
+
+function RemapRow({
+  proposal: p,
+  approve,
+}: {
+  proposal: Proposal;
+  /** null: the reader may see the proposal but not decide it. */
+  approve: ((id: string, body: { scf_id?: string }) => Promise<unknown>) | null;
+}) {
+  const qc = useQueryClient();
+  const radioName = useId();
+  const [chosen, setChosen] = useState("");
+  // As for controls: split, reused and successor-less are never defaulted.
+  const explicit =
+    needsExplicitAnchor(p.class) || p.successor_scf_ids.length !== 1;
+  // Unchanged is the same code and title, so it needs no lookup: a release
+  // can leave hundreds of them.
+  const same = p.class === "unchanged";
+  const legacyQ = useQuery({
+    queryKey: ["scf-anchors", p.legacy_release, [p.legacy_scf_id]],
+    queryFn: () => lookupAnchors(p.legacy_release, [p.legacy_scf_id]),
+    enabled: !same && !p.legacy_anchor_title,
+    staleTime: Infinity,
+  });
+  const targets = p.successor_scf_ids.slice(0, 10);
+  // The successors, plus (for a reused ID) what the old code means now.
+  const lookups = [
+    ...new Set([
+      ...targets,
+      ...(p.class === "reused_id" ? [p.legacy_scf_id] : []),
+    ]),
+  ].slice(0, 10);
+  const targetQ = useQuery({
+    queryKey: ["scf-anchors", p.target_release, lookups],
+    queryFn: () => lookupAnchors(p.target_release, lookups),
+    enabled: !same && lookups.length > 0,
+    staleTime: Infinity,
+  });
+  // A new successor's title must have loaded before it can be approved.
+  const titled = same || lookups.length === 0 || targetQ.isSuccess;
+  const code = explicit ? chosen : p.successor_scf_ids[0];
+  const decide = useMutation({
+    mutationFn: () => approve!(p.id, explicit ? { scf_id: code } : {}),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["remap-proposals"] }),
+  });
+
+  const lookupError = legacyQ.error ?? targetQ.error;
+
+  const named = (release: string, c: string, name?: string) =>
+    `${c}@${release}${name ? ` ${name}` : ""}`;
+  const what = `${p.framework}:${p.framework_version} ${p.requirement_code}`;
+
+  return (
+    <Card data-testid="mapping-remap" data-proposal-id={p.id}>
+      <CardHeader>
+        <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="font-mono">{what}</span>
+          <span className="text-muted-foreground">{p.relationship_type}</span>
+          <Badge variant={p.class === "reused_id" ? "warning" : "outline"}>
+            {REMAP_CLASS_LABELS[p.class]}
+          </Badge>
+          {p.status === "rejected" ? (
+            <Badge variant="secondary">Rejected earlier</Badge>
+          ) : null}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-2 text-sm">
+        <p>
+          Now:{" "}
+          {named(
+            p.legacy_release,
+            p.legacy_scf_id,
+            p.legacy_anchor_title ??
+              legacyQ.data?.anchors[p.legacy_scf_id]?.name,
+          )}
+        </p>
+        {targets.length === 0 ? (
+          <p>Proposed: no successor</p>
+        ) : (
+          <ul aria-label="Proposed successors">
+            {targets.map((c) => {
+              const text = named(
+                p.target_release,
+                c,
+                targetQ.data?.anchors[c]?.name,
+              );
+              return (
+                <li key={c}>
+                  {explicit && approve ? (
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        name={radioName}
+                        checked={chosen === c}
+                        onChange={() => setChosen(c)}
+                      />
+                      {text}
+                    </label>
+                  ) : (
+                    `Proposed: ${text}`
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {p.successor_scf_ids.length > targets.length ? (
+          <p className="text-muted-foreground">
+            And {p.successor_scf_ids.length - targets.length} more, which the
+            search finds.
+          </p>
+        ) : null}
+        {lookupError ? (
+          <p role="alert" className="text-destructive">
+            Could not load anchor titles: {lookupError.message}
+          </p>
+        ) : null}
+        {p.class === "reused_id" ? (
+          <p data-testid="mapping-remap-reused">
+            {p.legacy_scf_id} is a reused ID. In {p.target_release} it means{" "}
+            <strong>
+              {targetQ.data?.anchors[p.legacy_scf_id]?.name ?? "…"}
+            </strong>
+            .
+          </p>
+        ) : null}
+        {explicit && approve ? (
+          <AnchorSearch
+            release={p.target_release}
+            chosen={chosen}
+            onChoose={setChosen}
+          />
+        ) : null}
+        {decide.error ? (
+          <p role="alert" className="text-destructive">
+            {decide.error.message}
+          </p>
+        ) : null}
+        {approve ? (
+          <Button
+            size="sm"
+            data-testid="mapping-remap-approve"
+            aria-label={`Approve ${what}`}
+            disabled={!code || !titled || decide.isPending}
+            onClick={() => decide.mutate()}
+          >
+            Approve
+          </Button>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}

@@ -11,7 +11,9 @@
 //
 // Crosswalk-edge proposals (#1777) are global catalog data, and the
 // platform answers them for super-admins only. A 403 from that read hides
-// the edge section; the platform, not this page, is the gate.
+// the edge section; the platform, not this page, is the gate. Edges and the
+// organisation's own mappings are listed and approved below the controls
+// (#3329).
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -35,6 +37,8 @@ import {
   pendingByClass,
 } from "@/lib/remap-review";
 
+import { getMe } from "@/lib/api/me";
+import { MappingRemaps } from "./mapping-remaps";
 import { ProposalCard } from "./proposal-card";
 import { useOwnControlNames } from "@/lib/use-own-control-names";
 
@@ -60,6 +64,10 @@ export default function RemapReviewPage() {
     edgesQ.isError &&
     !(edgesQ.error instanceof APIError && edgesQ.error.status === 403);
 
+  // The platform admits admin and grc_engineer to these decisions.
+  const meQ = useQuery({ queryKey: ["me"], queryFn: getMe });
+  const canDecide = Boolean(meQ.data?.is_approver);
+
   const bulk = useMutation({
     mutationFn: bulkApproveUnchanged,
     onSuccess: () => qc.invalidateQueries({ queryKey: ["remap-proposals"] }),
@@ -73,7 +81,7 @@ export default function RemapReviewPage() {
   return (
     <PageShell
       title="SCF remap review"
-      subtitle="Controls still on an anchor from an earlier SCF release. Approve a successor anchor, reject for now, or keep the legacy anchor."
+      subtitle="Controls and mappings still on an anchor from an earlier SCF release. Approve a successor anchor. A control can also be rejected for now, or keep its legacy anchor."
       data-testid="remap-review-page"
       actions={
         <Link
@@ -134,7 +142,7 @@ export default function RemapReviewPage() {
           ) : null}
 
           <div role="tabpanel" className="space-y-4">
-            {tab === "unchanged" && active.length > 0 ? (
+            {canDecide && tab === "unchanged" && active.length > 0 ? (
               <div className="flex items-center gap-3">
                 <Button
                   data-testid="remap-bulk-approve"
@@ -181,6 +189,7 @@ export default function RemapReviewPage() {
             ) : (
               active.map((p) => (
                 <ProposalCard
+                  canDecide={canDecide}
                   key={p.id}
                   proposal={p}
                   edges={edges ? edgesFor(p, edges) : null}
@@ -190,6 +199,7 @@ export default function RemapReviewPage() {
           </div>
         </>
       ) : null}
+      <MappingRemaps />
     </PageShell>
   );
 }

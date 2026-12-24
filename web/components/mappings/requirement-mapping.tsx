@@ -1,10 +1,11 @@
 "use client";
 
 // #3220 — map one of the organisation's own requirements to SCF anchors, and
-// retire a mapping. The platform keeps the role guard (admin or
+// retire a mapping (#3329: retiring also on bundled frameworks). The platform keeps the role guard (admin or
 // grc_engineer) and the validation; a refusal is shown inline.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { strmStyle } from "@/components/control/strm";
@@ -19,6 +20,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { addOverlayEdge, OVERLAY_RELATIONSHIPS } from "@/lib/api/audited-under";
+import { APIError } from "@/lib/api/base";
 import {
   fetchRequirementMappings,
   RELATIONSHIP_HELP,
@@ -26,6 +28,7 @@ import {
   splitMappings,
   type OverlayEdge,
 } from "@/lib/api/framework-mapping";
+import { getMe } from "@/lib/api/me";
 import { searchAnchors, type SCFAnchor } from "@/lib/api/remap";
 import type { RequirementCoverage } from "@/lib/api/requirement-coverage";
 
@@ -34,8 +37,11 @@ const SELECT_CLASS =
 
 export function RequirementMapping({
   detail,
+  retireOnly = false,
 }: {
   detail: RequirementCoverage;
+  /** A bundled framework: list and retire only, and nothing when empty. */
+  retireOnly?: boolean;
 }) {
   const { framework, requirement, scf_release: release } = detail;
   const qc = useQueryClient();
@@ -44,6 +50,10 @@ export function RequirementMapping({
     queryKey: key,
     queryFn: () => fetchRequirementMappings(framework.slug, requirement.code),
   });
+  // The platform admits admin and grc_engineer to these writes.
+  const meQ = useQuery({ queryKey: ["me"], queryFn: getMe });
+  const canEdit = Boolean(meQ.data?.is_approver);
+  const listOnly = retireOnly || !canEdit;
   const refresh = () =>
     Promise.all([
       qc.invalidateQueries({ queryKey: key }),
@@ -58,10 +68,14 @@ export function RequirementMapping({
   );
   const { current, stale, twins } = splitMappings(mine, release);
 
+  // Nothing of yours to retire, or a role that may not read the mappings.
+  const refused = q.error instanceof APIError && q.error.status === 403;
+  if (retireOnly && mine.length === 0 && (!q.error || refused)) return null;
+
   return (
     <Card data-testid="requirement-mapping">
       <CardHeader>
-        <CardTitle>Map to SCF</CardTitle>
+        <CardTitle>{listOnly ? "Your mappings" : "Map to SCF"}</CardTitle>
         <CardDescription>
           Your mappings from this requirement to SCF anchors. Your controls on
           an anchor then count toward this requirement.
@@ -82,8 +96,18 @@ export function RequirementMapping({
           <Alert data-testid="mapping-needs-remap">
             <AlertDescription>
               These mappings were not carried over to SCF {release}, so they no
-              longer count. Map the requirement again, then retire the old
-              mapping.
+              longer count.{" "}
+              {!canEdit ? null : retireOnly ? (
+                <>
+                  Approve their successors on the{" "}
+                  <Link href="/controls/remap" className="underline">
+                    remap page
+                  </Link>
+                  , or retire them.
+                </>
+              ) : (
+                "Map the requirement again, then retire the old mapping."
+              )}
             </AlertDescription>
           </Alert>
         ) : null}
@@ -95,10 +119,11 @@ export function RequirementMapping({
               stale={stale.includes(e)}
               also={twins(e).filter((t) => t.id !== e.id)}
               onRetired={refresh}
+              canRetire={canEdit}
             />
           ))}
         </ul>
-        {release ? (
+        {listOnly ? null : release ? (
           <AddMapping detail={detail} release={release} onAdded={refresh} />
         ) : (
           <p className="text-sm text-muted-foreground">
@@ -115,7 +140,9 @@ function MappingRow({
   stale,
   also,
   onRetired,
+  canRetire,
 }: {
+  canRetire: boolean;
   edge: OverlayEdge;
   stale: boolean;
   also: OverlayEdge[];
@@ -157,7 +184,7 @@ function MappingRow({
           {strmStyle(edge.relationship_type).label}, {edge.strength}
         </span>
         <span className="text-muted-foreground">{edge.rationale}</span>
-        {!open ? (
+        {!open && canRetire ? (
           <Button
             ref={retireRef}
             type="button"
