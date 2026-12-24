@@ -1980,6 +1980,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/board/narrative": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /v1/board/narrative — the stored narrative sections of period_end (YYYY-MM-DD), without generating; a tenant admin sees every section, any other reader the approved ones without the model draft */
+        get: operations["get-v1-board-narrative"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/board/narrative/approve": {
         parameters: {
             query?: never;
@@ -2025,6 +2042,23 @@ export interface paths {
         put?: never;
         /** POST /v1/board/narrative/generate-all — draft the full multi-section narrative */
         post: operations["post-v1-board-narrative-generate-all"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/board/narrative/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /v1/board/narrative/reject — tenant admin: delete an unapproved section draft and record it in the audit log; takes record_id and the content_hash from the read; 409 for an approved section or one changed since that read; the draft text stays in the AI generation record */
+        post: operations["post-v1-board-narrative-reject"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6536,7 +6570,7 @@ export interface components {
         /**
          * @description A fresh admin credential for the caller's tenant, marked
          *     bootstrap-recovery. The first sign-in by a different credential
-         *     revokes it; a sign-in with the key itself keeps it until it expires.
+         *     revokes it. The key itself cannot sign in over HTTP.
          */
         ResetBootstrapResponse: {
             /** @description The bearer was written to the bootstrap-token file. False when the server has no file path configured. */
@@ -9748,6 +9782,26 @@ export interface operations {
             };
         };
     };
+    "get-v1-board-narrative": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
     "post-v1-board-narrative-approve": {
         parameters: {
             query?: never;
@@ -9789,6 +9843,26 @@ export interface operations {
         };
     };
     "post-v1-board-narrative-generate-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "post-v1-board-narrative-reject": {
         parameters: {
             query?: never;
             header?: never;

@@ -7,8 +7,10 @@
 //
 //	POST /v1/board/narrative/generate   generate the coverage-section DRAFT
 //	POST /v1/board/narrative/approve    one-click approve a section (records approver)
+//	GET  /v1/board/narrative            stored sections of a period (#3440)
+//	POST /v1/board/narrative/reject     delete an unapproved draft (#3440)
 //
-// Both routes are ROLE-GATED: board narratives are a tenant admin
+// Generate, approve and reject are ROLE-GATED: board narratives are a tenant admin
 // capability (AC-11, threat-model S; authz.IsTenantAdmin, the role set
 // OPA admits on "board", #2428). A bare read role cannot
 // generate a draft that becomes a board-facing artifact, nor approve one.
@@ -39,7 +41,8 @@ import (
 
 // Handler serves the board-narrative AI routes over a boardnarrative.Service.
 type Handler struct {
-	svc *boardnarrative.Service
+	svc     *boardnarrative.Service
+	records *boardnarrative.Store
 }
 
 // New constructs a Handler. A nil service is tolerated (the routes return 409)
@@ -51,6 +54,8 @@ func New(svc *boardnarrative.Service) *Handler {
 // RegisterRoutes appends the board-narrative AI routes onto the supplied chi
 // router (the Mount-append convention — chi panics on duplicate Mount at "/").
 func (h *Handler) RegisterRoutes(r chi.Router) {
+	r.Get("/v1/board/narrative", h.List)
+	r.Post("/v1/board/narrative/reject", h.Reject)
 	r.Post("/v1/board/narrative/generate", h.Generate)
 	r.Post("/v1/board/narrative/generate-all", h.GenerateAll)
 	r.Post("/v1/board/narrative/approve", h.Approve)

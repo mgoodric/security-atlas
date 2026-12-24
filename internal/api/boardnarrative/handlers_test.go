@@ -107,3 +107,26 @@ func TestGenerate_NilServiceUnavailable(t *testing.T) {
 // service. They are exercised end-to-end in the integration tier where a real
 // service is wired. The role + auth + nil-service guards above are the
 // DB-free branches worth a fast unit test.
+
+// #3440 — the read and reject guards that fire before any store call.
+func TestRecords_Guards(t *testing.T) {
+	t.Parallel()
+	h := New(nil)
+	viewer := &credstore.Credential{ID: "key_viewer", TenantID: testTenant}
+	for name, tc := range map[string]struct {
+		fn   http.HandlerFunc
+		r    *http.Request
+		want int
+	}{
+		"list no tenant":   {h.List, reqWith(t, "GET", "/x", "", "", nil), http.StatusUnauthorized},
+		"reject no tenant": {h.Reject, reqWith(t, "POST", "/x", "{}", "", nil), http.StatusUnauthorized},
+		"reject non-admin": {h.Reject, reqWith(t, "POST", "/x", "{}", testTenant, viewer), http.StatusForbidden},
+		"list no records":  {h.List, reqWith(t, "GET", "/x", "", testTenant, approverCred()), http.StatusConflict},
+		"reject no records": {h.Reject, reqWith(t, "POST", "/x", "{}", testTenant, approverCred()),
+			http.StatusConflict},
+	} {
+		if w := run(tc.fn, tc.r); w.Code != tc.want {
+			t.Errorf("%s: got %d, want %d", name, w.Code, tc.want)
+		}
+	}
+}

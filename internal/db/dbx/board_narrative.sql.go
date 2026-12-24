@@ -67,6 +67,54 @@ func (q *Queries) ApproveBoardNarrativeSection(ctx context.Context, arg ApproveB
 	return i, err
 }
 
+const deleteBoardNarrativeSection = `-- name: DeleteBoardNarrativeSection :exec
+DELETE FROM board_narrative_sections
+WHERE tenant_id = $1 AND id = $2
+`
+
+type DeleteBoardNarrativeSectionParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	ID       pgtype.UUID `json:"id"`
+}
+
+// DeleteBoardNarrativeSection removes a rejected draft. Its text stays in
+// ai_generations (#3440).
+func (q *Queries) DeleteBoardNarrativeSection(ctx context.Context, arg DeleteBoardNarrativeSectionParams) error {
+	_, err := q.db.Exec(ctx, deleteBoardNarrativeSection, arg.TenantID, arg.ID)
+	return err
+}
+
+const findBoardNarrativeGeneration = `-- name: FindBoardNarrativeGeneration :one
+SELECT id FROM ai_generations
+WHERE tenant_id = $1
+  AND surface = $2
+  AND surface_subject = $3
+  AND raw_draft = $4
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+type FindBoardNarrativeGenerationParams struct {
+	TenantID       pgtype.UUID `json:"tenant_id"`
+	Surface        string      `json:"surface"`
+	SurfaceSubject string      `json:"surface_subject"`
+	RawDraft       string      `json:"raw_draft"`
+}
+
+// FindBoardNarrativeGeneration names the newest generation record that holds a
+// draft's text (#3440).
+func (q *Queries) FindBoardNarrativeGeneration(ctx context.Context, arg FindBoardNarrativeGenerationParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, findBoardNarrativeGeneration,
+		arg.TenantID,
+		arg.Surface,
+		arg.SurfaceSubject,
+		arg.RawDraft,
+	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getBoardNarrativeSectionByID = `-- name: GetBoardNarrativeSectionByID :one
 SELECT id, tenant_id, section_key, period_end, raw_draft, operator_edit, final_text, citations, authored_by, ai_assisted, human_approved, human_approver, prompt_version, model_name, model_version, model_provider, created_at, updated_at FROM board_narrative_sections
 WHERE tenant_id = $1 AND id = $2
@@ -103,6 +151,35 @@ func (q *Queries) GetBoardNarrativeSectionByID(ctx context.Context, arg GetBoard
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const insertBoardNarrativeRejectAudit = `-- name: InsertBoardNarrativeRejectAudit :exec
+INSERT INTO decision_audit_log (
+    tenant_id, user_id, action, resource_type, resource_id, result, reason, subject_module
+) VALUES (
+    $1, $2, $3, 'board_narrative_section', $4, 'allow', $5, 'core'
+)
+`
+
+type InsertBoardNarrativeRejectAuditParams struct {
+	TenantID   pgtype.UUID `json:"tenant_id"`
+	UserID     string      `json:"user_id"`
+	Action     string      `json:"action"`
+	ResourceID string      `json:"resource_id"`
+	Reason     string      `json:"reason"`
+}
+
+// InsertBoardNarrativeRejectAudit records a rejected draft in the decision
+// audit log, on the reject's own transaction (#3440).
+func (q *Queries) InsertBoardNarrativeRejectAudit(ctx context.Context, arg InsertBoardNarrativeRejectAuditParams) error {
+	_, err := q.db.Exec(ctx, insertBoardNarrativeRejectAudit,
+		arg.TenantID,
+		arg.UserID,
+		arg.Action,
+		arg.ResourceID,
+		arg.Reason,
+	)
+	return err
 }
 
 const listApprovedBoardNarrativeSections = `-- name: ListApprovedBoardNarrativeSections :many
@@ -160,6 +237,99 @@ func (q *Queries) ListApprovedBoardNarrativeSections(ctx context.Context, arg Li
 		return nil, err
 	}
 	return items, nil
+}
+
+const listBoardNarrativeSections = `-- name: ListBoardNarrativeSections :many
+SELECT id, tenant_id, section_key, period_end, raw_draft, operator_edit, final_text, citations, authored_by, ai_assisted, human_approved, human_approver, prompt_version, model_name, model_version, model_provider, created_at, updated_at FROM board_narrative_sections
+WHERE tenant_id = $1
+  AND period_end = $2
+  AND (human_approved OR NOT $3::boolean)
+`
+
+type ListBoardNarrativeSectionsParams struct {
+	TenantID     pgtype.UUID `json:"tenant_id"`
+	PeriodEnd    string      `json:"period_end"`
+	ApprovedOnly bool        `json:"approved_only"`
+}
+
+// ListBoardNarrativeSections returns a period's stored sections for the
+// narrative page (#3440). With approved_only the unapproved ones are left out.
+func (q *Queries) ListBoardNarrativeSections(ctx context.Context, arg ListBoardNarrativeSectionsParams) ([]BoardNarrativeSection, error) {
+	rows, err := q.db.Query(ctx, listBoardNarrativeSections, arg.TenantID, arg.PeriodEnd, arg.ApprovedOnly)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BoardNarrativeSection
+	for rows.Next() {
+		var i BoardNarrativeSection
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.SectionKey,
+			&i.PeriodEnd,
+			&i.RawDraft,
+			&i.OperatorEdit,
+			&i.FinalText,
+			&i.Citations,
+			&i.AuthoredBy,
+			&i.AiAssisted,
+			&i.HumanApproved,
+			&i.HumanApprover,
+			&i.PromptVersion,
+			&i.ModelName,
+			&i.ModelVersion,
+			&i.ModelProvider,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockBoardNarrativeSection = `-- name: LockBoardNarrativeSection :one
+SELECT id, tenant_id, section_key, period_end, raw_draft, operator_edit, final_text, citations, authored_by, ai_assisted, human_approved, human_approver, prompt_version, model_name, model_version, model_provider, created_at, updated_at FROM board_narrative_sections
+WHERE tenant_id = $1 AND id = $2
+FOR UPDATE
+`
+
+type LockBoardNarrativeSectionParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	ID       pgtype.UUID `json:"id"`
+}
+
+// LockBoardNarrativeSection reads one section and holds its row until the
+// transaction ends, so a reject decides on the state it deletes (#3440).
+func (q *Queries) LockBoardNarrativeSection(ctx context.Context, arg LockBoardNarrativeSectionParams) (BoardNarrativeSection, error) {
+	row := q.db.QueryRow(ctx, lockBoardNarrativeSection, arg.TenantID, arg.ID)
+	var i BoardNarrativeSection
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.SectionKey,
+		&i.PeriodEnd,
+		&i.RawDraft,
+		&i.OperatorEdit,
+		&i.FinalText,
+		&i.Citations,
+		&i.AuthoredBy,
+		&i.AiAssisted,
+		&i.HumanApproved,
+		&i.HumanApprover,
+		&i.PromptVersion,
+		&i.ModelName,
+		&i.ModelVersion,
+		&i.ModelProvider,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const upsertBoardNarrativeDraft = `-- name: UpsertBoardNarrativeDraft :one
