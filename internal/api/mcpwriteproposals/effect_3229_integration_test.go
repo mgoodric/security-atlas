@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -385,6 +386,13 @@ func TestEffect3229_PropertyHierarchy(t *testing.T) {
 	}
 }
 
+// evidenceLabels is what the page calls each evidence column.
+var evidenceLabels = map[string]string{
+	"evidence_kind": "Evidence kind", "schema_version": "Schema version", "result": "Result",
+	"observed_at": "Observed at", "valid_until": "Valid until", "freshness_class": "Freshness",
+	"payload": "Payload", "payload_uri": "Payload location",
+}
+
 // evidence files, reviews, approves and holds the page to the stored row.
 func (f filing) evidence(admin, tool, input string) (review3229, map[string]string) {
 	f.t.Helper()
@@ -395,23 +403,44 @@ func (f filing) evidence(admin, tool, input string) (review3229, map[string]stri
 	}
 	row := f.row("evidence_records", f.subject(id))
 	page := got.shown()
-	for column, value := range row {
+	// Each column is compared with its own line; one with no value has none.
+	for column, label := range evidenceLabels {
+		want := row[column]
+		switch {
+		case column == "observed_at" && !strings.Contains(input, `"observed_at"`):
+			want = "set at approval"
+		case column == "freshness_class":
+			want = words3229(want)
+		}
+		shown := got.line(label)
+		if want != "" {
+			want = "-|" + want
+		}
+		if column == "payload" {
+			var a, b any
+			value, ok := strings.CutPrefix(shown, "-|")
+			if !ok || json.Unmarshal([]byte(value), &a) != nil || json.Unmarshal([]byte(row[column]), &b) != nil ||
+				!reflect.DeepEqual(a, b) {
+				f.t.Errorf("%s: %s %q, stored %q", tool, label, shown, row[column])
+			}
+			continue
+		}
+		if shown != want {
+			f.t.Errorf("%s: %s %q, stored %q", tool, label, shown, row[column])
+		}
+	}
+	for column := range row {
 		switch column {
-		case "evidence_kind", "schema_version", "result", "freshness_class", "valid_until", "observed_at":
-			if column == "observed_at" && !strings.Contains(input, "observed_at") {
-				value = "set at approval"
-			}
-			if !strings.Contains(page, value) {
-				f.t.Errorf("%s: stored %s=%q is not on the page:\n%s", input, column, value, page)
-			}
-		case "payload", "control_id":
+		case "control_id":
 			// Below.
 		case "id", "tenant_id", "created_at", "ingested_at", "hash", "idempotency_key", "control_ref",
 			"provenance", "source_attribution", "scope_canonical", "scope_id", "observed_at_nanos",
 			"credential_id", "ingestion_path":
 			// Set by the server, and the page says so.
 		default:
-			f.t.Errorf("%s: stored column %s=%q is unknown to this test", input, column, value)
+			if _, ok := evidenceLabels[column]; !ok {
+				f.t.Errorf("%s: stored column %s=%q is unknown to this test", input, column, row[column])
+			}
 		}
 	}
 	if !strings.Contains(page, "The server sets the scope, source, credential and ingestion path.") {
@@ -422,8 +451,8 @@ func (f filing) evidence(admin, tool, input string) (review3229, map[string]stri
 		f.t.Fatalf("payload: %v", err)
 	}
 	for k, v := range payload {
-		if !strings.Contains(page, fmt.Sprintf("%q: %s", k, v)) {
-			f.t.Errorf("%s: stored payload %s=%s is not on the page:\n%s", input, k, v, page)
+		if !strings.Contains(got.line("Payload"), fmt.Sprintf("%q: %s", k, v)) {
+			f.t.Errorf("%s: stored payload %s=%s is not on its line: %q", input, k, v, got.line("Payload"))
 		}
 	}
 	if v := row["control_id"]; v != "" && !strings.Contains(got.line("Control"), v[:8]) {
@@ -439,10 +468,16 @@ func TestEffect3229_PropertyEvidence(t *testing.T) {
 	seed := rand.Uint64()
 	t.Logf("seed %d", seed)
 	r := rand.New(rand.NewPCG(seed, 4))
-	for range 4 {
+	for i := range 4 {
+		observed := ""
+		if i%2 == 0 {
+			// Inside ingest.MaxObservedAtSkew.
+			observed = fmt.Sprintf(`,"observed_at":%q`,
+				time.Now().UTC().Add(-time.Duration(r.IntN(3600))*time.Second).Format(time.RFC3339Nano))
+		}
 		f.evidence(admin, "push_evidence", fmt.Sprintf(
-			`{"control_id":%q,"kind":"manual.attestation.v1","result":%q,"payload":{"attestor":"a%d","statement":"s"}}`,
-			f.controlID, pick(r, "pass", "fail", "na", "inconclusive"), r.IntN(1000)))
+			`{"control_id":%q,"kind":"manual.attestation.v1","result":%q%s,"payload":{"attestor":"a%d","statement":"s"}}`,
+			f.controlID, pick(r, "pass", "fail", "na", "inconclusive"), observed, r.IntN(1000)))
 		f.evidence(admin, "update_control_state", fmt.Sprintf(
 			`{"control_id":%q,"state":%q,"rationale":"r%d"}`,
 			f.controlID, pick(r, "pass", "fail", "na", "inconclusive"), r.IntN(1000)))
@@ -596,7 +631,7 @@ func TestEffect3229_OverrideDoesNotPromiseAState(t *testing.T) {
 	for field, want := range map[string]string{
 		"Control's state now": "-|fail",
 		"Override recorded":   "-|pass",
-		"State afterwards":    "-|The state is recalculated from all evidence and may not change.",
+		"State afterwards":    "-|The state is recalculated from the evidence this control's evaluation reads and may not change.",
 		"State":               "",
 	} {
 		if got.line(field) != want {

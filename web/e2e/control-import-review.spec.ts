@@ -704,6 +704,16 @@ test.describe("control import review (#1785)", () => {
         .getByTestId("toast")
         .filter({ hasText: "Approved 0 of 1 answered row; 1 skipped" }),
     ).toHaveCount(1);
+
+    // #3396: each opening starts empty.
+    await panel.getByRole("button", { name: "Cancel" }).click();
+    await expect(panel).toHaveCount(0);
+    await page.getByTestId("control-import-approve-clear").click();
+    await expect(panel.getByTestId("control-import-clear-row")).toHaveCount(1);
+    await expect(panel.getByTestId("control-import-clear-skipped")).toHaveCount(
+      0,
+    );
+    await expect(panel.getByTestId("anchor-fit-exact")).not.toBeChecked();
   });
   test("approve as not mapped yet sends the explicit choice (#3214)", async ({
     authedPage: page,

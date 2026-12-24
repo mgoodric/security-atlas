@@ -173,12 +173,40 @@ func writeBodyError(w http.ResponseWriter, err error, advice string) {
 	httpresp.WriteError(w, http.StatusBadRequest, "body must be a JSON object: "+err.Error())
 }
 
-var errTooManyAnswers = fmt.Errorf("at most %d answers in one request; send the rest in another", controlimport.MaxClearAnswers)
+// answersRefusal is a readable approve-clear body that is not accepted. Its
+// text is the whole 400 message.
+type answersRefusal string
+
+func (r answersRefusal) Error() string { return string(r) }
+
+var errTooManyAnswers = answersRefusal(fmt.Sprintf("at most %d answers in one request; send the rest in another", controlimport.MaxClearAnswers))
+
+const (
+	errAnswersTwice = answersRefusal("answers is given twice; send it once")
+	errTrailingText = answersRefusal("there is text after the JSON object; send the object alone")
+)
 
 // readClearAnswers reads {"answers": [...]} one element at a time and stops
 // past controlimport.MaxClearAnswers, so a large array of empty answers is
-// never built in memory. An empty body or null has no answers.
+// never built in memory. An empty body or null has no answers. Only white
+// space may follow.
 func readClearAnswers(dec *json.Decoder) ([]controlimport.ClearAnswer, error) {
+	answers, err := readAnswersObject(dec)
+	if err != nil {
+		return nil, err
+	}
+	var tooLarge *http.MaxBytesError
+	switch _, err := dec.Token(); {
+	case errors.Is(err, io.EOF):
+		return answers, nil
+	case errors.As(err, &tooLarge):
+		return nil, err
+	default:
+		return nil, errTrailingText
+	}
+}
+
+func readAnswersObject(dec *json.Decoder) ([]controlimport.ClearAnswer, error) {
 	start, err := dec.Token()
 	if errors.Is(err, io.EOF) || (err == nil && start == nil) {
 		return nil, nil
@@ -190,6 +218,7 @@ func readClearAnswers(dec *json.Decoder) ([]controlimport.ClearAnswer, error) {
 		return nil, errors.New("want an object")
 	}
 	var answers []controlimport.ClearAnswer
+	seen := false
 	for dec.More() {
 		key, err := dec.Token()
 		if err != nil {
@@ -198,11 +227,14 @@ func readClearAnswers(dec *json.Decoder) ([]controlimport.ClearAnswer, error) {
 		if name, _ := key.(string); !strings.EqualFold(name, "answers") {
 			return nil, fmt.Errorf("json: unknown field %q", name)
 		}
+		if seen {
+			return nil, errAnswersTwice
+		}
+		seen = true
 		open, err := dec.Token()
 		if err != nil {
 			return nil, unexpected(err)
 		}
-		answers = nil
 		if open == nil {
 			continue
 		}
@@ -213,11 +245,15 @@ func readClearAnswers(dec *json.Decoder) ([]controlimport.ClearAnswer, error) {
 			if len(answers) == controlimport.MaxClearAnswers {
 				return nil, errTooManyAnswers
 			}
-			var a controlimport.ClearAnswer
+			// A pointer, because null leaves a struct untouched without an error.
+			var a *controlimport.ClearAnswer
 			if err := dec.Decode(&a); err != nil {
 				return nil, unexpected(err)
 			}
-			answers = append(answers, a)
+			if a == nil {
+				return nil, answersRefusal(fmt.Sprintf("answers[%d] is null; send an object for each row", len(answers)))
+			}
+			answers = append(answers, *a)
 		}
 		if _, err := dec.Token(); err != nil {
 			return nil, unexpected(err)
@@ -306,7 +342,8 @@ func (h *Handler) ApproveClear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	answers, err := readClearAnswers(boundedDecoder(w, r, maxApproveClearBody))
-	if errors.Is(err, errTooManyAnswers) {
+	var refused answersRefusal
+	if errors.As(err, &refused) {
 		httpresp.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}

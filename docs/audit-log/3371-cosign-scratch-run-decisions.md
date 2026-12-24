@@ -56,7 +56,8 @@ Order of work for the migration, to be ticketed before any v4 pin:
 3. Keyless: the manifest holds the certificate and signature but no bundle, so
    old exports need a bundle built from them plus the Rekor entry. Untried.
 4. `install.sh VERIFY=cosign` asks for `.sig` and `.pem` files releases no longer
-   publish (noted in #3355). Move it to `--bundle`.
+   publish (noted in #3355). Move it to `--bundle`. Done in #3419, which leaves
+   `scripts/install.sh` passing no deprecated flag.
 
 Tried on v3.1.7 offline with a local ECDSA P-256 key: sign with an empty signing
 config and `--bundle`; verify with `--rekor-threshold=0`; extract the detached
