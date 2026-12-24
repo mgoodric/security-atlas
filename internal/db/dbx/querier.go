@@ -4079,8 +4079,7 @@ type Querier interface {
 	// row holds the email (case-insensitive). UpsertOIDC asks only after
 	// LinkUserIdpByEmail declined, so that row is bound to another principal or
 	// the link was refused; the sign-in must not mint a second user for the
-	// email. users_email_per_tenant_unique is case-sensitive and would miss a
-	// case variant. A returning principal is never refused here.
+	// email. A returning principal is never refused here.
 	OIDCFirstSignInEmailTaken(ctx context.Context, arg OIDCFirstSignInEmailTakenParams) (bool, error)
 	// Slice 053 cycle detection (AC-4). Returns every node id in the parent_id
 	// chain starting at $2 ("the proposed parent"), tenant-scoped to $1. The

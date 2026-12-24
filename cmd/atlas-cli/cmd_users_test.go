@@ -36,3 +36,31 @@ func TestUsersResetPasswordRefusesBadInput(t *testing.T) {
 		})
 	}
 }
+
+// #3312: the lister needs a DSN, and an unreachable database is an error, not
+// a clean result.
+func TestUsersDuplicateEmailsRefusesWithoutADatabase(t *testing.T) {
+	t.Setenv("DATABASE_URL", "")
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"no dsn":      {nil, "DATABASE_URL is required"},
+		"unreachable": {[]string{"--dsn=" + unreachableDSN}, "duplicate emails"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd := newUsersDuplicateEmailsCmd()
+			cmd.SetArgs(append([]string{}, tc.args...))
+			var out strings.Builder
+			cmd.SetOut(&out)
+			cmd.SetErr(io.Discard)
+			err := cmd.Execute()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+			if strings.Contains(out.String(), "no duplicate") {
+				t.Errorf("reported a clean result: %s", out.String())
+			}
+		})
+	}
+}

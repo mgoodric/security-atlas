@@ -379,7 +379,7 @@ After release-please merges a `chore(main): release X.Y.Z` PR to main, the tag `
 
 Neither is in `required_status_checks.contexts` (both are tag-triggered, not PR-triggered — slice 080 P0-A3 anti-criterion), so failures are silent unless the maintainer checks. Use this checklist after every release-please merge.
 
-### 11.0 Before merging the release-please PR: scratch run when the cosign pin changed
+### 11.0 Before merging the release-please PR: scratch run when a signing pin changed
 
 This one step happens **before** the tag. Merging the release-please PR cuts the
 tag, and release and image signing then run on whatever cosign `main` pins.
@@ -390,13 +390,14 @@ LAST=$(gh release view --repo "$REPO" --json tagName --jq .tagName)
 git fetch "https://github.com/${REPO}.git" "refs/tags/${LAST}:refs/tags/${LAST}"
 git fetch "https://github.com/${REPO}.git" main
 git diff "$LAST" FETCH_HEAD -- .github/workflows/release.yml .github/workflows/container-publish.yml |
-  grep -E '^[+-].*cosign-(release|installer)'
+  grep -E '^[+-].*(cosign-(release|installer)|attest-build-provenance)'
 ```
 
-No output: the pin is unchanged, skip to 11.1 after merging. Any output: run the
+No output: the pins are unchanged, skip to 11.1 after merging. Any output: run the
 scratch workflow first. It signs a throwaway file and a throwaway image with the
-pinned cosign, and **writes permanent entries to the public Rekor log**, so the
-maintainer starts it. Signing in `release.yml` and `container-publish.yml` runs
+pinned cosign, attests another throwaway file with the pinned attest action, and
+**writes permanent entries to the public Rekor log**, the attestation included,
+so the maintainer starts it. Signing in `release.yml` and `container-publish.yml` runs
 only after a green full CI run on the tagged commit, so this run adds to that one
 and does not replace it.
 
@@ -420,13 +421,15 @@ gh run watch "$RUN" --repo "$REPO" --exit-status
 gh run view "$RUN" --repo "$REPO" --log | grep -E 'Verified OK|SCRATCH OK|checks were performed'
 ```
 
-Good result: both jobs (`sign-blob + verify-blob` and `sign + verify a throwaway
-image`) are green, and the log shows `Verified OK`, `SCRATCH OK: sign-blob and
-verify-blob`, `The following checks were performed on each of these signatures`
-and `SCRATCH OK: signed, verified and tagged ...`. Anything red: do not merge the
+Good result: all three jobs (`sign-blob + verify-blob`, `attest + verify a
+throwaway file` and `sign + verify a throwaway image`) are green, and the log
+shows `Verified OK`, `SCRATCH OK: sign-blob and verify-blob`, `SCRATCH OK: attest
+and verify provenance`, `The following checks were performed on each of these
+signatures` and `SCRATCH OK: signed, verified and tagged ...`. Anything red: do not merge the
 release PR.
 
-Then remove the throwaway image. The package
+Clean up after every run, red ones included. First remove the throwaway image.
+The package
 `ghcr.io/mgoodric/security-atlas-cosign-scratch` holds nothing but scratch runs,
 so delete the whole package (its signatures go with it). The token needs
 `read:packages` and `delete:packages`:
@@ -436,12 +439,22 @@ gh auth refresh -h github.com -s read:packages,delete:packages
 gh api --method DELETE /user/packages/container/security-atlas-cosign-scratch
 ```
 
+A 404 from the `DELETE` means there is no package: the `image` job failed before
+its first push.
+
 Last, take the delete right away from your token again. It covers every package
 you own, release images included:
 
 ```sh
 gh auth refresh -h github.com -r delete:packages
 ```
+
+Each run of the `attest` job, re-runs included, stores one more attestation on
+the repository. To delete them, open the repository's Actions tab, pick
+**Attestations** under "Management", select every `attest-scratch.txt` entry and
+press **Delete**
+([GitHub's docs](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/manage-attestations)).
+Deleting does not remove the Rekor entries.
 
 The Rekor entries stay. They name the `cosign-scratch.yml` identity, which the
 release verification commands below do not accept.

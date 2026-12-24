@@ -155,7 +155,9 @@ function RequirementDetailView({ detail }: { detail: RequirementCoverage }) {
         </CardContent>
       </Card>
 
-      {own ? <RequirementMapping detail={detail} /> : null}
+      {/* #3329 — a bundled framework's mappings are added on the audited-under
+          page, and retired here. */}
+      <RequirementMapping detail={detail} retireOnly={!own} />
 
       {own && catalog.length === 0 ? null : (
         <Card data-testid="requirement-catalog-mappings">

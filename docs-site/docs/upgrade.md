@@ -199,6 +199,118 @@ keeps the window closed.
     `deploy/docker/bootstrap/migrate.sh` ledgered runner.
 <!-- prettier-ignore-end -->
 
+### Duplicate email addresses
+
+A tenant holds one account per email address, whatever the letter case
+(#3312). If an older install has two accounts in one tenant whose addresses
+differ only in case, migration `20261357000000` stops and the upgrade does not
+go through. It changes no account. You can find and resolve them before any
+downtime: the list and the SQL below work while the old release still serves.
+The steps here are for Docker Compose; see
+[On Kubernetes](#duplicate-email-addresses-on-kubernetes) for Helm.
+
+1. After building the new release's images (`$COMPOSE build`), list them
+   (read-only, every tenant):
+
+   ```sh
+   COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
+   $COMPOSE run --rm --no-deps --entrypoint atlas-cli atlas-bootstrap users duplicate-emails
+   ```
+
+   Without Docker, run `atlas-cli users duplicate-emails` with `DATABASE_URL`
+   set to the `atlas_migrate` connection. The `SIGN-IN` column shows how each
+   account is used (`sso`, `scim`, `password`, `super_admin`).
+
+2. For each address, keep the account the person signs in with. If the only
+   administrator signs in with SSO, keep that account. Give every
+   other account of that address a different one. The command below adds the
+   account's own id, so two changed accounts cannot collide, and prints the
+   new address:
+
+   ```sh
+   $COMPOSE exec -T postgres psql -U atlas_migrate -d security_atlas \
+     -v ON_ERROR_STOP=1 -v id='<USER ID from the list>' <<'SQL'
+   UPDATE users SET email = email || '.duplicate-' || id, updated_at = now()
+    WHERE id = :'id' RETURNING email;
+   SQL
+   ```
+
+   **If you changed the seeded Default Administrator**, the account whose id is
+   `c0000000-0000-4000-8000-000000000001`, set `ATLAS_DEFAULT_USER_EMAIL` in
+   `deploy/docker/.env` now, to the new address the command just printed for
+   that account. Without this the next bootstrap fails. **Never set it to the
+   address of the other account.**
+
+3. Run the list again until it prints `no duplicate email addresses`, then
+   upgrade, or run `$COMPOSE up -d` again if the migration had already stopped.
+   Before the upgrade, a sign-in or SCIM update can put the old address back,
+   so run the list again right before you upgrade.
+
+4. Once the server is up, give the account you kept the roles it needs, under
+   **Admin, Users** (**Add user**, or **Assign user to tenant**), and super
+   admin under **Admin, Super admins** (`/admin/super-admins`; the link is hidden
+   when there is one tenant) if the other account had it. If the only
+   administrator is an account you changed, sign in with it under its new
+   address to do this.
+
+5. Then remove the other account, because changing its address did not end its
+   access: under **Admin, Users**, **Revoke roles** with remove membership
+   ticked. This disables it and revokes its sessions and API keys. Nothing it
+   owns moves to the kept account.
+
+If your identity provider still sends the old address for an account you
+changed, its next sign-in or SCIM update for that account is refused. Remove
+that identity at the provider, or keep that account instead.
+
+### Duplicate email addresses on Kubernetes
+
+With the Helm chart the `-migrate` Job runs before the new pods, so duplicates
+fail `helm upgrade` and the old pods keep serving. To check first, or to
+resolve after a failure, start a pod from the new release's bootstrap image.
+Use your namespace, your release tag, and `secrets.existingSecret` if you set
+one (otherwise `<fullname>-secrets`):
+
+```sh
+kubectl -n security-atlas apply -f - <<'EOF'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: atlas-dbtool
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  containers:
+    - name: dbtool
+      image: ghcr.io/mgoodric/security-atlas-bootstrap:<NEW RELEASE TAG>
+      command: ["sleep", "3600"]
+      env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: security-atlas-secrets
+              key: DATABASE_URL_MIGRATE
+EOF
+kubectl -n security-atlas wait --for=condition=Ready --timeout=5m pod/atlas-dbtool
+kubectl -n security-atlas exec atlas-dbtool -- atlas-cli users duplicate-emails
+```
+
+Change an account's address (step 2 above) with:
+
+```sh
+kubectl -n security-atlas exec -i atlas-dbtool -- sh -c \
+  '. /bootstrap/pg-conn.sh; pg_conn_split; psql "$PSQL_URL" -v ON_ERROR_STOP=1 -v id="$1"' \
+  sh '<USER ID from the list>' <<'SQL'
+UPDATE users SET email = email || '.duplicate-' || id, updated_at = now()
+ WHERE id = :'id' RETURNING email;
+SQL
+```
+
+For the Default Administrator, set the chart value `bootstrap.defaultUserEmail`
+to its new address, on this `helm upgrade` and every later one. The warning in
+step 2 applies: never the other account's address. Then delete the pod
+(`kubectl -n security-atlas delete pod atlas-dbtool`), run `helm upgrade`, and
+follow steps 4 and 5.
+
 ---
 
 ## 4. Verify the upgrade

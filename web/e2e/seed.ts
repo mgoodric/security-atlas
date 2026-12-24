@@ -100,6 +100,9 @@ export type FixtureName =
   // #3327 — only the shared walkthrough seed, for route-sweep.spec.ts.
   | "route-sweep"
   | "dashboard"
+  // #3329 — a bundled framework with one unmapped requirement, for the
+  // mapping load and retire test.
+  | "bundled-mapping"
   | "control-detail"
   | "audit-workspace"
   | "risk-hierarchy"
