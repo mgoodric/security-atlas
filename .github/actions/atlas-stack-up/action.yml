@@ -64,7 +64,7 @@ inputs:
       the Go integration shards run their tests in-process and never
       need an HTTP server; the three Playwright jobs pass 'true'. The
       caller is responsible for having put an `atlas` binary on PATH
-      (slice 695 downloads the prebuilt one from the build-atlas job).
+      (the Playwright jobs build it before they start the stack).
     required: false
     default: "false"
   minio-bucket:

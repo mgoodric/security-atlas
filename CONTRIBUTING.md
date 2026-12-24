@@ -139,7 +139,7 @@ of `added`, `changed`, `deprecated`, `removed`, `fixed`, `security`,
 `performance`, `documentation` or `quality`. Each PR touches only its own
 file, so parallel PRs no longer conflict on the changelog (#2357).
 
-The `changelog-fragment` CI check fails a PR that changes code and adds no
+The `changelog-fragment` steps of the `Repo checks` CI job fail a PR that changes code and adds no
 fragment. A PR with nothing user-visible (tests, CI, refactors) takes the
 `no-changelog` label; re-run the failed job after adding it. Docs-only,
 Dependabot and release-please PRs are exempt without a label.

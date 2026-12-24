@@ -46,9 +46,10 @@ monoliths that were the critical-path floors and adding two parallel legs
   `evidence_kind_schemas`, plus the eval/control consumers tightly coupled
   to that freshly-seeded catalog. These genuinely collide cross-binary on
   the platform layer, so they stay on one serial leg (P0-2). Leg A is also
-  where the migration round-trip (slice 297), the slice-461
-  order-independence guard, the slice-417 shard-coverage guard, and the
-  slice-393 wall-clock watermark run — **once**, not per shard.
+  where the migration round-trip (slice 297), the slice-417
+  shard-coverage guard, and the slice-393 wall-clock watermark run —
+  **once**, not per shard. The slice-461 order-independence guard reseeds
+  the catalog itself and runs on B3 (#3380).
 - **Leg B1/B2/B3/B4/B5** = the **tenant-scoped** handler families (plus the
   self-seeding, non-pinned OSCAL-import + `api/controls` packages, which
   create their own `scf_anchors` fixtures and never truncate/globally reseed
@@ -166,3 +167,11 @@ addresses the top-level package as the non-recursive `./internal/oscal`
 tree across legs, prefer explicit non-recursive args and verify with:
 `comm -12 <(xargs go list -tags=integration <legX args>) <(... legY ...)`
 returns empty.
+
+## #3380: Leg A lightened by measured time
+
+Leg A ran 15 to 21 minutes where no other leg passed 12. The 3-minute
+order-independence guard moved to B3, and `eval`, `control`,
+`control/bundletest`, `api/controlimports`, `api/mappingoverlays` and
+`api/frameworkimports` moved to B5. Each of those passed with no skips on a
+database no other package had seeded.
