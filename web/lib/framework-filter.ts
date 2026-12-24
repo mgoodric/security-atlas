@@ -78,3 +78,5 @@ export function resolveFrameworkFilter(
   const slug = LEGACY_FRAMEWORK_SLUGS[raw] ?? raw;
   return !loaded || loaded.has(slug) ? slug : ALL;
 }
+
+// TEST ONLY (atlas#3380 measurement); never merged.
