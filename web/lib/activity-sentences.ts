@@ -193,42 +193,46 @@ function roleChange(row: SentenceRow): Sentence {
 }
 
 // scim_audit_log.action and group_role_audit_log.change (#3412). The
-// subject renders as "System", so each phrase names where the change came
-// from. The target is the affected user.
+// subject renders as "System", so each sentence ends with where the change
+// came from. The target is the affected user. A SCIM delete only disables
+// the user (internal/scim/store.go), so it does not read as a removal.
 const SCIM_PHRASES: Record<string, string> = {
-  "user.provision": "added, from the identity provider, the account of",
-  "user.replace":
-    "replaced, from the identity provider, the account details of",
-  "user.patch": "updated, from the identity provider, the account of",
-  "user.deprovision": "deactivated, from the identity provider, the account of",
-  "user.reprovision": "reactivated, from the identity provider, the account of",
-  "user.delete": "removed, from the identity provider, the account of",
-  tenant_last_admin_deprovisioned:
-    "left no active admin, after an identity provider change, by deactivating",
+  "user.provision": "added the account of",
+  "user.replace": "replaced the account details of",
+  "user.patch": "updated the account of",
+  "user.deprovision": "deactivated the account of",
+  "user.reprovision": "reactivated the account of",
+  "user.delete": "deactivated, on a delete request, the account of",
+  tenant_last_admin_deprovisioned: "left no active admin by deactivating",
 };
 
 const GROUP_ROLE_PHRASES: Record<string, string> = {
-  grant: "granted, from a group mapping, a role to",
-  revoke: "removed, from a group mapping, a role from",
+  grant: "granted a role to",
+  revoke: "removed a role from",
 };
 
 // A change to the user named by target_id, which a SCIM row may lack.
-function userChange(row: SentenceRow, phrase: string): Sentence {
-  if (!row.target_id) return sentence(row, `${phrase} a user`, "");
-  return { ...sentence(row, phrase, ""), person: true };
+function userChange(
+  row: SentenceRow,
+  phrase: string,
+  suffix: string,
+): Sentence {
+  if (!row.target_id) return sentence(row, `${phrase} a user`, "", suffix);
+  return { ...sentence(row, phrase, "", suffix), person: true };
 }
 
 // The role is in the payload, which only a tenant admin receives.
 function groupRole(row: SentenceRow): Sentence {
+  const via = "via a group mapping";
   const phrase = GROUP_ROLE_PHRASES[row.action];
-  if (!phrase)
-    return userChange(row, "recorded a group-mapping change affecting");
+  if (!phrase) return userChange(row, "recorded a role change for", via);
   const role = (row.payload_json as { role?: unknown } | null)?.role;
   return userChange(
     row,
     typeof role === "string"
       ? phrase.replace("a role", `the ${nounOf(role)} role`)
       : phrase,
+    via,
   );
 }
 
@@ -320,8 +324,8 @@ export const KIND_TEMPLATES: Record<AuditLogKind, Template | typeof GENERIC> = {
   scim: (row) =>
     userChange(
       row,
-      SCIM_PHRASES[row.action] ??
-        "recorded an identity provider event affecting",
+      SCIM_PHRASES[row.action] ?? "recorded an event for",
+      "via the identity provider",
     ),
   group_role: groupRole,
 };

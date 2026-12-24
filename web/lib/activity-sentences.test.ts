@@ -262,58 +262,66 @@ describe("groupByDay", () => {
 
 describe("identity provider and group mapping rows (#3412)", () => {
   const user = "6f1c2d3e-4b5a-4c6d-8e7f-901234567890";
+  const idp = "via the identity provider";
+  const mapping = "via a group mapping";
 
   it("gives each SCIM action its own sentence about the person", () => {
-    const actions = [
-      "user.provision",
-      "user.replace",
-      "user.patch",
-      "user.deprovision",
-      "user.reprovision",
-      "user.delete",
-      "tenant_last_admin_deprovisioned",
-    ];
-    const sentences = actions.map((a) =>
-      describeEvent(row("scim", a, "user", user)),
-    );
-    expect(new Set(sentences.map((s) => s.phrase)).size).toBe(actions.length);
-    for (const s of sentences) {
-      expect(s).toMatchObject({ noun: "", targetId: user, person: true });
-      expect(s.phrase).toContain("identity provider");
+    const want: Record<string, string> = {
+      "user.provision": "added the account of",
+      "user.replace": "replaced the account details of",
+      "user.patch": "updated the account of",
+      "user.deprovision": "deactivated the account of",
+      "user.reprovision": "reactivated the account of",
+      "user.delete": "deactivated, on a delete request, the account of",
+      tenant_last_admin_deprovisioned: "left no active admin by deactivating",
+    };
+    for (const [action, phrase] of Object.entries(want)) {
+      expect(describeEvent(row("scim", action, "user", user))).toMatchObject({
+        phrase,
+        noun: "",
+        targetId: user,
+        person: true,
+        suffix: idp,
+      });
     }
+    expect(new Set(Object.values(want)).size).toBe(7);
   });
 
   it("names the group-mapped role only when the payload is sent", () => {
     const grant = row("group_role", "grant", "user", user);
-    expect(describeEvent(grant).phrase).toBe(
-      "granted, from a group mapping, a role to",
-    );
+    expect(describeEvent(grant)).toMatchObject({
+      phrase: "granted a role to",
+      suffix: mapping,
+      person: true,
+    });
     expect(
       describeEvent({ ...grant, payload_json: { role: "grc_engineer" } })
         .phrase,
-    ).toBe("granted, from a group mapping, the grc engineer role to");
+    ).toBe("granted the grc engineer role to");
+    const revoke = row("group_role", "revoke", "user", user);
+    expect(describeEvent(revoke).phrase).toBe("removed a role from");
     expect(
-      describeEvent(row("group_role", "revoke", "user", user)),
-    ).toMatchObject({
-      phrase: "removed, from a group mapping, a role from",
-      person: true,
-    });
+      describeEvent({ ...revoke, payload_json: { role: "auditor" } }).phrase,
+    ).toBe("removed the auditor role from");
   });
 
   it("reads an unknown action as a neutral text", () => {
-    expect(describeEvent(row("scim", "user.x", "user", user)).phrase).toBe(
-      "recorded an identity provider event affecting",
-    );
-    expect(describeEvent(row("group_role", "x", "user", user)).phrase).toBe(
-      "recorded a group-mapping change affecting",
-    );
+    expect(describeEvent(row("scim", "user.x", "user", user))).toMatchObject({
+      phrase: "recorded an event for",
+      suffix: idp,
+    });
+    expect(describeEvent(row("group_role", "x", "user", user))).toMatchObject({
+      phrase: "recorded a role change for",
+      suffix: mapping,
+    });
   });
 
   it("says 'a user' when the row names none", () => {
     const s = describeEvent(row("scim", "user.delete", "user", ""));
     expect(s.phrase).toBe(
-      "removed, from the identity provider, the account of a user",
+      "deactivated, on a delete request, the account of a user",
     );
+    expect(s.suffix).toBe(idp);
     expect(s.person).toBeUndefined();
   });
 });

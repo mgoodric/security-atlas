@@ -164,6 +164,13 @@ func TestUnified3412_RolesAndPayload(t *testing.T) {
 					t.Errorf("filter %q: identity rows = %d; want %d", filter, seen, want)
 				}
 			}
+			// The actor picker follows the same visibility rule.
+			actors := queryActors(t, tenant, privileged, false)
+			for _, a := range []string{"system:scim", "system:group-mapping"} {
+				if slices.Contains(actors, a) != privileged {
+					t.Errorf("actors = %q; listed %s = %v, want %v", actors, a, !privileged, privileged)
+				}
+			}
 			if privileged {
 				check3412(t, "export", tenant, user, export3412(t, r, window3412()))
 			}
