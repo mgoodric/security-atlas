@@ -68,7 +68,7 @@ echo "run-integration-shard: leg ${LEG} — ${#PKGS[@]} package(s), -p 1 (serial
 printf '  %s\n' "${PKGS[@]}"
 
 # shellcheck disable=SC2086  # GO_TEST_EXTRA is intentionally word-split.
-go test -tags=integration -p 1 -v \
+go test -tags=integration -count=1 -p 1 -v \
   -covermode=atomic \
   -coverprofile="$COVERPROFILE" \
   -coverpkg=./... \

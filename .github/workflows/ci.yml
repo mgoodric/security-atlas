@@ -654,7 +654,7 @@ jobs:
   #   SHARD_MANIFEST=scripts/integration-shards.txt \
   #     scripts/run-integration-shard.sh A /tmp/cov-A.txt
   # Full serial reproducer (unchanged):
-  #   go test -tags=integration -race -p 1 ./internal/...
+  #   go test -tags=integration -count=1 -race -p 1 ./internal/...
   # ====================================================================
   tests-integration-shard:
     name: Go · integration (shard ${{ matrix.leg }})
