@@ -33,10 +33,15 @@ import (
 	"time"
 )
 
-// requireCosign skips the test when the cosign binary is absent.
+// requireCosign skips the test when the cosign binary is absent. CI sets
+// ATLAS_REQUIRE_COSIGN=1, where an absent binary fails instead, so losing the
+// install step cannot quietly turn these tests off (#3371).
 func requireCosign(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath(DefaultBinary); err != nil {
+		if os.Getenv("ATLAS_REQUIRE_COSIGN") == "1" {
+			t.Fatalf("ATLAS_REQUIRE_COSIGN=1 and cosign is not on PATH: %v", err)
+		}
 		t.Skipf("cosign binary not found on PATH — skipping real-binary integration test: %v", err)
 	}
 }

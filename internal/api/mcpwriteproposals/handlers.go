@@ -414,6 +414,13 @@ func (h *Handler) writeTransitionErr(w http.ResponseWriter, r *http.Request, err
 			body.State = ws.State
 		}
 		httpresp.WriteJSON(w, http.StatusConflict, body)
+	case errors.Is(err, writeproposals.ErrEvidenceRecorded):
+		// #3287: ending it would leave its evidence behind; it stays pending.
+		httpresp.WriteJSON(w, http.StatusConflict, transitionErrBody{
+			Error:   err.Error() + ": a tenant admin confirms the proposal to close it",
+			Code:    CodeEvidenceRecorded,
+			Message: "The evidence this proposal wrote is already recorded, so it cannot be rejected or withdrawn. An admin can approve it to close it.",
+		})
 	case errors.Is(err, writeproposals.ErrReviewChanged):
 		httpresp.WriteJSON(w, http.StatusConflict, transitionErrBody{
 			Error: "This changed since you opened it. Check the values and decide again.",
@@ -494,6 +501,10 @@ var applyMessages = map[string]string{
 // CodeAlreadyDecided is the code of a confirm, reject or withdraw of a
 // proposal that is no longer pending.
 const CodeAlreadyDecided = "already_decided"
+
+// CodeEvidenceRecorded is the code of a reject or withdraw of a proposal
+// whose own evidence is already in the ledger.
+const CodeEvidenceRecorded = "evidence_already_recorded"
 
 // applyErrStatus maps an applier refusal on confirm to a status and a
 // stable code. The evidence appliers return ingest's sentinels (#1751), so

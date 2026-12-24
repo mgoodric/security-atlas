@@ -116,6 +116,10 @@ const (
 	// reads "no newer run" while that run commits (#3263, eval.lockFailure).
 	// Key: hashtext(tenant uuid || '|' || control uuid).
 	ControlEvaluationFailure Namespace = 21
+	// MCPProposalCap serialises one person's AI proposal filings, so the
+	// pending cap holds under concurrency (#3287). Key: hashtext(tenant
+	// uuid || ':' || principal).
+	MCPProposalCap Namespace = 23
 )
 
 // Keys within IntegrationTestSeed. Distinct values; never reuse one.
@@ -158,6 +162,7 @@ func All() []Entry {
 		{StalenessRollup, "staleness_rollup"},
 		{Backup, "backup"},
 		{ControlEvaluationFailure, "control_evaluation_failure"},
+		{MCPProposalCap, "mcp_proposal_cap"},
 	}
 }
 
