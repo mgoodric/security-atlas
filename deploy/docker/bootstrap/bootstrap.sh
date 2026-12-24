@@ -365,7 +365,7 @@ fi
 # grep-line + file write still happen — the slice-037 fixed-token
 # legacy mint at cmd/atlas/main.go also continues to work.
 if [ -n "${ATLAS_BOOTSTRAP_TOKEN:-}" ]; then
-    echo "ATLAS_BOOTSTRAP_TOKEN=${ATLAS_BOOTSTRAP_TOKEN}  # one-time use, see docs-site/docs/troubleshooting/first-login.md"
+    echo "ATLAS_BOOTSTRAP_TOKEN=${ATLAS_BOOTSTRAP_TOKEN}  # API key, not a web sign-in; see docs-site/docs/troubleshooting/first-login.md"
     TOKEN_FILE="${ATLAS_DATA_DIR:-/var/lib/atlas}/bootstrap-token"
     TOKEN_DIR="$(dirname "$TOKEN_FILE")"
     if mkdir -p "$TOKEN_DIR" 2>/dev/null; then
@@ -374,9 +374,9 @@ if [ -n "${ATLAS_BOOTSTRAP_TOKEN:-}" ]; then
             && log "bootstrap-token file written at $TOKEN_FILE (mode 0600)"
     fi
     if in_container; then
-        log "first-time sign-in: see ${TOKEN_FILE} or 'docker compose logs atlas-bootstrap | grep BOOTSTRAP_TOKEN'"
+        log "admin API key (not a web sign-in): ${TOKEN_FILE} or 'docker compose logs atlas-bootstrap | grep BOOTSTRAP_TOKEN'"
     else
-        log "first-time sign-in: see ${TOKEN_FILE}"
+        log "admin API key (not a web sign-in): ${TOKEN_FILE}"
     fi
 fi
 

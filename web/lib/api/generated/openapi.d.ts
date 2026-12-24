@@ -6570,7 +6570,7 @@ export interface components {
         /**
          * @description A fresh admin credential for the caller's tenant, marked
          *     bootstrap-recovery. The first sign-in by a different credential
-         *     revokes it; a sign-in with the key itself keeps it until it expires.
+         *     revokes it. The key itself cannot sign in over HTTP.
          */
         ResetBootstrapResponse: {
             /** @description The bearer was written to the bootstrap-token file. False when the server has no file path configured. */

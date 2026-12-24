@@ -5,10 +5,10 @@
 //   (a) the web server runs with ATLAS_WEB_DEV_TOKEN_SIGNIN=true, or
 //   (b) the platform reports first_install=true (first_signin_at IS NULL).
 //
-// (b) keeps the two flows that need a pasted token working with the flag
-// off: first sign-in with the bootstrap token, and sign-in with the
-// recovery key minted by `atlas-cli credentials issue --reset-bootstrap`
-// (which clears first_signin_at, putting the install back into (b)).
+// (b) covers an install with no recorded first sign-in, including one that
+// `atlas-cli credentials issue --reset-bootstrap` put back there. Neither
+// the bootstrap token nor a recovery key signs in: the API accepts only
+// JWTs (#3375).
 //
 // The same decision gates the signIn server action on every call, not only
 // the page render, so a stale /login tab cannot post a token after the
