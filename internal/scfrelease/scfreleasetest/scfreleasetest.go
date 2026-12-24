@@ -5,13 +5,13 @@ package scfreleasetest
 import (
 	"context"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/api/scfimport"
+	"github.com/mgoodric/security-atlas/internal/reporoot"
 )
 
 // Release labels of the two fixture catalogs. B is imported second, so it
@@ -24,8 +24,11 @@ const (
 // CatalogPath returns the absolute path of a fixture catalog file
 // ("scf-release-a.json" or "scf-release-b.json").
 func CatalogPath(name string) string {
-	_, file, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(file), "..", "testdata", name)
+	root, err := reporoot.Find()
+	if err != nil {
+		panic(err)
+	}
+	return filepath.Join(root, "internal", "scfrelease", "testdata", name)
 }
 
 // LoadAB imports release A then release B through the real importer, so B
