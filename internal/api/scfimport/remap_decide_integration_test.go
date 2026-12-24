@@ -304,12 +304,13 @@ func TestRemapDecide_BulkApprovesOnlyOpenUnchanged(t *testing.T) {
 	if _, err := hold.Exec(context.Background(), `SELECT 1 FROM scf_remap_proposals WHERE id = $1 FOR UPDATE`, f.proposals["DEC-01"]); err != nil {
 		t.Fatalf("hold lock: %v", err)
 	}
-	if _, err := store.BulkApproveUnchangedRemaps(ctx, approver); !errors.Is(err, control.ErrRemapBulkRunning) {
+	shown := []string{f.proposals["DEC-01"], f.proposals["DEC-05"]}
+	if _, err := store.BulkApproveUnchangedRemaps(ctx, shown, approver); !errors.Is(err, control.ErrRemapBulkRunning) {
 		t.Errorf("bulk while locked: err = %v; want ErrRemapBulkRunning", err)
 	}
 	_ = hold.Rollback(context.Background())
 
-	res, err := store.BulkApproveUnchangedRemaps(ctx, approver)
+	res, err := store.BulkApproveUnchangedRemaps(ctx, shown, approver)
 	if err != nil {
 		t.Fatalf("bulk approve: %v", err)
 	}
@@ -330,12 +331,106 @@ func TestRemapDecide_BulkApprovesOnlyOpenUnchanged(t *testing.T) {
 	}
 
 	// Idempotent: a second run finds nothing to approve.
-	again, err := store.BulkApproveUnchangedRemaps(ctx, approver)
+	again, err := store.BulkApproveUnchangedRemaps(ctx, shown, approver)
 	if err != nil || again.ApprovedCount != 0 {
 		t.Errorf("second bulk: %+v, %v; want nothing approved", again, err)
 	}
 	if n := decisionCount(t, f.admin, f.proposals["DEC-01"]); n != 1 {
 		t.Errorf("DEC-01 has %d history rows; want 1", n)
+	}
+}
+
+// #3437: bulk approval takes the ids the reviewer was shown. What changed
+// between the showing and the approving is skipped with its reason, and what
+// appeared meanwhile is not approved.
+func TestRemapDecide_BulkApprovesOnlyTheShownProposals(t *testing.T) {
+	f := setupDecide(t, 1)[0]
+	store := control.NewStore(f.app)
+	ctx := withTenant(t, f.tenant)
+	approver := uuid.NewString()
+	approve := func(ids ...string) (control.RemapBulkResult, map[string]string) {
+		t.Helper()
+		res, err := store.BulkApproveUnchangedRemaps(ctx, ids, approver)
+		if err != nil {
+			t.Fatalf("bulk approve: %v", err)
+		}
+		why := map[string]string{}
+		for _, s := range res.Skipped {
+			why[s.ProposalID] = s.Reason
+		}
+		return res, why
+	}
+	open := func(code string) {
+		t.Helper()
+		if got := decideProposal(t, f.admin, f.proposals[code]).status; got != "open" {
+			t.Errorf("%s: status %s; want open", code, got)
+		}
+		if n := decisionCount(t, f.admin, f.proposals[code]); n != 0 {
+			t.Errorf("%s: %d decisions; want none", code, n)
+		}
+	}
+
+	// DEC-05 is open and unchanged too, but it was not on the page (it
+	// appeared after). DEC-02 is renamed with a single successor, which a
+	// single approval would take and bulk must not.
+	unknown := uuid.NewString()
+	res, why := approve(f.proposals["DEC-01"], f.proposals["DEC-01"], f.proposals["DEC-02"], unknown)
+	if res.ApprovedCount != 1 || res.Approved[0].ProposalID != f.proposals["DEC-01"] {
+		t.Fatalf("approved %+v; want DEC-01 only, once", res.Approved)
+	}
+	if len(res.Skipped) != 2 || why[f.proposals["DEC-02"]] != "proposal is not unchanged (class renamed)" || why[unknown] != "proposal not found" {
+		t.Errorf("skipped = %+v", res.Skipped)
+	}
+	open("DEC-02")
+	open("DEC-05")
+
+	// The control moved after DEC-05 was shown.
+	if _, err := f.admin.Exec(context.Background(), `UPDATE controls SET scf_anchor_id = $2 WHERE id = $1`,
+		f.controls["DEC-05"], anchorID(t, f.admin, decideReleaseA, "DEC-04")); err != nil {
+		t.Fatalf("move DEC-05: %v", err)
+	}
+	res, why = approve(f.proposals["DEC-05"])
+	if res.ApprovedCount != 0 || !strings.Contains(why[f.proposals["DEC-05"]], "no longer on its legacy anchor") {
+		t.Errorf("changed control: %+v", res)
+	}
+	open("DEC-05")
+
+	// Someone rejected it after it was shown. A single approval would still
+	// take a rejected proposal; bulk must not.
+	if _, err := store.RejectRemap(ctx, control.RemapCloseInput{ProposalID: f.proposals["DEC-05"], DecidedBy: approver}); err != nil {
+		t.Fatalf("reject DEC-05: %v", err)
+	}
+	res, why = approve(f.proposals["DEC-05"], f.proposals["DEC-01"])
+	if res.ApprovedCount != 0 || why[f.proposals["DEC-05"]] != "proposal already decided (status rejected)" ||
+		why[f.proposals["DEC-01"]] != "proposal already decided (status approved)" {
+		t.Errorf("decided meanwhile: %+v", res)
+	}
+	if got := decideProposal(t, f.admin, f.proposals["DEC-05"]).status; got != "rejected" {
+		t.Errorf("DEC-05: status %s; want rejected", got)
+	}
+}
+
+// #3437: a control whose stored manifest no longer validates is skipped with
+// its reason; the others are approved.
+func TestRemapDecide_BulkSkipsAControlWithAnInvalidManifest(t *testing.T) {
+	f := setupDecide(t, 1)[0]
+	store := control.NewStore(f.app)
+	ctx := withTenant(t, f.tenant)
+	if _, err := f.admin.Exec(context.Background(),
+		`UPDATE controls SET bundle_manifest_yaml = bundle_manifest_yaml || 'no_such_key: 1' || chr(10) WHERE id = $1`,
+		f.controls["DEC-05"]); err != nil {
+		t.Fatalf("break DEC-05: %v", err)
+	}
+	res, err := store.BulkApproveUnchangedRemaps(ctx, []string{f.proposals["DEC-05"], f.proposals["DEC-01"]}, uuid.NewString())
+	if err != nil {
+		t.Fatalf("bulk: %v", err)
+	}
+	if res.ApprovedCount != 1 || res.Approved[0].ProposalID != f.proposals["DEC-01"] || len(res.Skipped) != 1 ||
+		res.Skipped[0].ProposalID != f.proposals["DEC-05"] || !strings.Contains(res.Skipped[0].Reason, "stored manifest no longer validates") {
+		t.Fatalf("bulk = %+v; want DEC-01 approved and DEC-05 skipped", res)
+	}
+	if got := decideProposal(t, f.admin, f.proposals["DEC-05"]).status; got != "open" {
+		t.Errorf("DEC-05: status %s; want open", got)
 	}
 }
 
@@ -477,8 +572,15 @@ func TestRemapDecideAPI_OtherTenantCannotSeeOrActOnProposals(t *testing.T) {
 			t.Errorf("POST %s as other tenant: %d %s; want 404", c.path, rr.Code, rr.Body.String())
 		}
 	}
-	// The other tenant's bulk approve approves its own, never mine.
-	rr = call(t, other, http.MethodPost, "/v1/controls/remap-proposals/approve-unchanged", "")
+	// The other tenant's bulk approve approves its own, never mine, even
+	// when it names mine: those read as unknown ids.
+	named, err := json.Marshal(map[string][]string{"proposal_ids": {
+		theirs.proposals["DEC-01"], theirs.proposals["DEC-05"], mine.proposals["DEC-01"], mine.proposals["DEC-05"],
+	}})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	rr = call(t, other, http.MethodPost, "/v1/controls/remap-proposals/approve-unchanged", string(named))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("other bulk: %d %s", rr.Code, rr.Body.String())
 	}
@@ -493,6 +595,14 @@ func TestRemapDecideAPI_OtherTenantCannotSeeOrActOnProposals(t *testing.T) {
 	}
 	if bulk.ApprovedCount != 2 {
 		t.Errorf("other tenant's bulk approved %d; want its own 2", bulk.ApprovedCount)
+	}
+	for _, s := range bulk.Skipped {
+		if !minesIDs[s.ProposalID] || s.Reason != "proposal not found" || s.BundleID != "" {
+			t.Errorf("skip of another tenant's id = %+v; want not found, no bundle", s)
+		}
+	}
+	if len(bulk.Skipped) != 2 {
+		t.Errorf("skipped %d; want my 2", len(bulk.Skipped))
 	}
 	for code, id := range mine.proposals {
 		if p := decideProposal(t, mine.admin, id); p.status != "open" || decisionCount(t, mine.admin, id) != 0 {
@@ -626,7 +736,7 @@ func TestRemapDecide_ApprovalsReportLinksLeftBehind(t *testing.T) {
 	}
 	check("single", single, 1, 0)
 
-	res, err := store.BulkApproveUnchangedRemaps(ctx, approver)
+	res, err := store.BulkApproveUnchangedRemaps(ctx, []string{f.proposals["DEC-01"], f.proposals["DEC-05"]}, approver)
 	if err != nil || res.ApprovedCount != 2 {
 		t.Fatalf("bulk = %+v, %v; want DEC-01 and DEC-05", res, err)
 	}
@@ -638,7 +748,8 @@ func TestRemapDecide_ApprovalsReportLinksLeftBehind(t *testing.T) {
 		}
 	}
 
-	theirs, err := store.BulkApproveUnchangedRemaps(withTenant(t, other.tenant), approver)
+	theirs, err := store.BulkApproveUnchangedRemaps(withTenant(t, other.tenant),
+		[]string{other.proposals["DEC-01"], other.proposals["DEC-05"]}, approver)
 	if err != nil || theirs.ApprovedCount != 2 {
 		t.Fatalf("second tenant bulk = %+v, %v", theirs, err)
 	}

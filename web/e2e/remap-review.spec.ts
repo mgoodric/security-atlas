@@ -5,8 +5,8 @@
 // the next read returns:
 //
 //   * the tabs count the proposals a reviewer can still decide, per class;
-//     bulk-approve sends ONE call to the bulk endpoint and empties the
-//     unchanged tab;
+//     bulk-approve sends ONE call to the bulk endpoint, naming the open
+//     unchanged proposals shown (#3437), and empties the unchanged tab;
 //   * resolving a split (pick a successor) and a reused_id (both meanings
 //     shown, never approved by default, anchor picked by search) sends the
 //     chosen anchor and takes the proposal off the page;
@@ -24,6 +24,7 @@ import type { Page, Request } from "@playwright/test";
 // (#2394); every mocked body below `satisfies` one, so a contract change
 // fails typecheck here instead of leaving this spec green on a stale shape.
 import type {
+  EdgeRemapBulkResult,
   EdgeRemapProposal,
   EdgeRemapProposalsResponse,
   OverlayRemapProposal,
@@ -158,6 +159,7 @@ const EDGES: EdgeRemapProposal[] = [
     status: "open",
     successor_scf_ids: ["IAC-21.1", "IAC-21.2"],
     created_at: "2026-11-15T12:00:00Z",
+    content_digest: "digest-edge-1",
   },
 ];
 
@@ -178,6 +180,7 @@ const decided = (p: RemapProposal, decision: string): RemapDecision => ({
 type Fixture = {
   proposals: RemapProposal[];
   bulkCalls: number;
+  bulkBodies: unknown[];
   approvals: { id: string; body: Record<string, unknown> }[];
 };
 
@@ -188,6 +191,7 @@ async function mockRemap(
   const fx: Fixture = {
     proposals: seedProposals(),
     bulkCalls: 0,
+    bulkBodies: [],
     approvals: [],
   };
 
@@ -231,8 +235,12 @@ async function mockRemap(
 
     if (path.endsWith("/remap-proposals/approve-unchanged")) {
       fx.bulkCalls++;
+      fx.bulkBodies.push(req.postDataJSON());
+      const ids = (req.postDataJSON() as { proposal_ids: string[] })
+        .proposal_ids;
       const approved = fx.proposals.filter(
-        (p) => p.class === "unchanged" && p.status === "open",
+        (p) =>
+          ids.includes(p.id) && p.class === "unchanged" && p.status === "open",
       );
       for (const p of approved) p.status = "approved";
       return route.fulfill({
@@ -335,6 +343,18 @@ test.describe("SCF remap review", () => {
     await expect(page.getByTestId("remap-tab-empty")).toBeVisible();
     await expect(page.getByTestId("remap-proposal")).toHaveCount(0);
     expect(fx.bulkCalls).toBe(1);
+    // The two open unchanged proposals shown, and nothing else.
+    expect(fx.bulkBodies).toEqual([
+      {
+        proposal_ids: [
+          "00000000-0000-4000-8000-000000001701",
+          "00000000-0000-4000-8000-000000001702",
+        ],
+      },
+    ]);
+    await expect(page.getByTestId("remap-bulk-result")).toHaveText(
+      "2 approved.",
+    );
     expect(fx.approvals).toHaveLength(0);
     // Each approved control says what stayed behind.
     await expect(page.getByTestId("remap-left-behind")).toHaveCount(2);
@@ -554,11 +574,11 @@ test.describe("mapping remap approvals", () => {
       },
       {
         path: "/api/admin/crosswalk-edge-remap-proposals/edge-1/approve",
-        body: { scf_id: "IAC-21.2" },
+        body: { scf_id: "IAC-21.2", content_digest: "digest-edge-1" },
       },
       {
         path: "/api/admin/crosswalk-edge-remap-proposals/edge-1/approve",
-        body: { scf_id: "IAC-21.2" },
+        body: { scf_id: "IAC-21.2", content_digest: "digest-edge-1" },
       },
     ]);
   });
@@ -577,24 +597,29 @@ test.describe("mapping remap approvals", () => {
       }),
     );
 
-  test("approve all unchanged edges asks first and reports the count", async ({
+  test("approve all unchanged edges sends the edges shown when it asked", async ({
     authedPage: page,
   }) => {
     await mockRemap(page, { superAdmin: false });
     let calls = 0;
-    await edgeList(page, () => (calls === 0 ? [unchangedEdge] : []));
+    const bodies: unknown[] = [];
+    let list: EdgeRemapProposal[] = [unchangedEdge];
+    await edgeList(page, () => (calls === 0 ? list : []));
     await page.route(
       "**/api/admin/crosswalk-edge-remap-proposals/approve-unchanged",
       (route) => {
         calls++;
+        bodies.push(route.request().postDataJSON());
         return route.fulfill({
           json: {
-            approved_count: 3,
+            approved_count: 0,
+            approved: [],
             skipped: [{ proposal_id: "edge-1", reason: "the edge changed" }],
-          },
+          } satisfies EdgeRemapBulkResult,
         });
       },
     );
+    await page.clock.install();
     await page.goto("/controls/remap");
     await page.getByTestId("edge-remap-bulk-approve").click();
     const dialog = page.getByRole("dialog");
@@ -604,14 +629,38 @@ test.describe("mapping remap approvals", () => {
     expect(calls).toBe(0);
 
     await page.getByTestId("edge-remap-bulk-approve").click();
-    await page.getByTestId("edge-remap-bulk-confirm").click();
-    await expect(page.getByTestId("edge-remap-bulk-result")).toContainText(
-      "3 approved. That differs from the 1 shown",
+    // Another edge appears while the dialog is open.
+    list = [
+      unchangedEdge,
+      { ...unchangedEdge, id: "edge-2", requirement_code: "CC6.2" },
+    ];
+    const refetched = page.waitForResponse((r) =>
+      r.url().endsWith("/api/admin/crosswalk-edge-remap-proposals"),
     );
+    // Past the query's stale time, so coming back to the tab reads again.
+    await page.clock.fastForward("02:00");
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
+    await refetched;
+    await expect(
+      page.getByTestId("edge-remaps").getByTestId("mapping-remap"),
+    ).toHaveCount(2);
+    await expect(dialog).toContainText("Approve 1 unchanged crosswalk edge?");
+    await page.getByTestId("edge-remap-bulk-confirm").click();
+    await expect(page.getByTestId("edge-remap-bulk-result")).toHaveText(
+      "0 approved.",
+    );
+    // Named from what was on screen, though it has left the list.
     await expect(page.getByTestId("edge-remap-bulk-skipped")).toContainText(
-      "1 left open: the edge changed",
+      "1 skipped: soc2 CC6.1 (the edge changed)",
     );
     expect(calls).toBe(1);
+    expect(bodies).toEqual([
+      {
+        proposals: [{ proposal_id: "edge-1", content_digest: "digest-edge-1" }],
+      },
+    ]);
   });
 
   test("a refused bulk approval and a failed own-mapping read say so", async ({
@@ -692,5 +741,132 @@ test.describe("mapping remap approvals", () => {
     ]) {
       await expect(page.getByTestId(id)).toHaveCount(0);
     }
+  });
+});
+
+// #3437: one bulk approval takes 500. What it skips is left out of the next
+// call, so rows that are always skipped cannot hold back the rest.
+test.describe("bulk approval above the limit", () => {
+  const nth = (prefix: string, n: number) =>
+    `${prefix}-${String(n).padStart(4, "0")}`;
+
+  test("edges: the first 500 are sent, and a skipped one is left out next", async ({
+    authedPage: page,
+  }) => {
+    await mockRemap(page, { superAdmin: false });
+    let list: EdgeRemapProposal[] = Array.from({ length: 502 }, (_, i) => ({
+      ...EDGES[0]!,
+      id: nth("edge", i),
+      requirement_code: nth("REQ", i),
+      class: "unchanged",
+      successor_scf_ids: ["IAC-21"],
+      content_digest: nth("digest", i),
+    }));
+    await page.route("**/api/admin/crosswalk-edge-remap-proposals", (route) =>
+      route.fulfill({
+        json: { proposals: list } satisfies EdgeRemapProposalsResponse,
+      }),
+    );
+    const sent: { proposal_id: string; content_digest: string }[][] = [];
+    await page.route(
+      "**/api/admin/crosswalk-edge-remap-proposals/approve-unchanged",
+      (route) => {
+        const { proposals } = route.request().postDataJSON() as {
+          proposals: { proposal_id: string; content_digest: string }[];
+        };
+        sent.push(proposals);
+        // The first row is always skipped; the rest are approved.
+        const done = new Set(proposals.slice(1).map((p) => p.proposal_id));
+        list = list.filter((e) => !done.has(e.id));
+        return route.fulfill({
+          json: {
+            approved_count: done.size,
+            approved: [],
+            skipped: [{ proposal_id: "edge-0000", reason: "already mapped" }],
+          } satisfies EdgeRemapBulkResult,
+        });
+      },
+    );
+    await page.goto("/controls/remap");
+    const button = page.getByTestId("edge-remap-bulk-approve");
+    await expect(button).toHaveText("Approve first 500 of 502 unchanged edges");
+    await button.click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText(
+      "Approve 500 unchanged crosswalk edges?",
+    );
+    await expect(dialog).toContainText(
+      "One approval takes 500, so 2 stay open for another.",
+    );
+    await page.getByTestId("edge-remap-bulk-confirm").click();
+
+    await expect(page.getByTestId("edge-remap-bulk-left-out")).toContainText(
+      "1 skipped earlier is left out of the next batch",
+    );
+    await expect(button).toHaveText("Approve 2 of 3 unchanged edges");
+    await button.click();
+    await page.getByTestId("edge-remap-bulk-confirm").click();
+    await expect.poll(() => sent.length).toBe(2);
+
+    expect(sent[0]).toHaveLength(500);
+    expect(sent[0]![0]).toEqual({
+      proposal_id: "edge-0000",
+      content_digest: "digest-0000",
+    });
+    expect(sent[0]![499]!.proposal_id).toBe("edge-0499");
+    expect(sent[1]!.map((p) => p.proposal_id)).toEqual([
+      "edge-0500",
+      "edge-0501",
+    ]);
+  });
+
+  test("controls: the first 500 are sent, and a skipped one is left out next", async ({
+    authedPage: page,
+  }) => {
+    const fx = await mockRemap(page, { superAdmin: false });
+    fx.proposals = Array.from({ length: 502 }, (_, i) => ({
+      ...seedProposals()[0]!,
+      id: nth("proposal", i),
+      control_id: nth("control", i),
+      bundle_id: nth("bundle", i),
+    }));
+    const sent: string[][] = [];
+    await page.route(
+      "**/api/controls/remap-proposals/approve-unchanged",
+      (route) => {
+        const { proposal_ids } = route.request().postDataJSON() as {
+          proposal_ids: string[];
+        };
+        sent.push(proposal_ids);
+        const done = new Set(proposal_ids.slice(1));
+        for (const p of fx.proposals) if (done.has(p.id)) p.status = "approved";
+        return route.fulfill({
+          json: {
+            approved_count: done.size,
+            approved: [],
+            skipped: [
+              {
+                proposal_id: "proposal-0000",
+                bundle_id: "bundle-0000",
+                reason: "control changed",
+              },
+            ],
+          } satisfies RemapBulkResult,
+        });
+      },
+    );
+    await page.goto("/controls/remap");
+    const button = page.getByTestId("remap-bulk-approve");
+    await expect(button).toHaveText("Approve first 500 of 502 unchanged");
+    await button.click();
+    await expect(page.getByTestId("remap-bulk-left-out")).toContainText(
+      "1 skipped earlier is left out of the next batch",
+    );
+    await expect(button).toHaveText("Approve 2 of 3 unchanged");
+    await button.click();
+    await expect.poll(() => sent.length).toBe(2);
+
+    expect(sent[0]).toHaveLength(500);
+    expect(sent[1]).toEqual(["proposal-0500", "proposal-0501"]);
   });
 });

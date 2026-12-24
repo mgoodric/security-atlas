@@ -144,18 +144,29 @@ func TestEdgeRemapPrivate_BulkApprovesAndReportsOnlyCatalogProposals(t *testing.
 	if err != nil || len(listed) != 1 || listed[0].ID != catalog {
 		t.Fatalf("list = %+v, %v; want only R-02", listed, err)
 	}
-	res, err := store.BulkApproveUnchanged(ctx, uuid.NewString())
+	// Naming the private proposals too approves nothing of theirs, and each
+	// reads as an id that does not exist.
+	res, err := store.BulkApproveUnchanged(ctx, append(shownNow(t, app, catalog),
+		crosswalkremap.Shown{ProposalID: approvable, ContentDigest: "d"},
+		crosswalkremap.Shown{ProposalID: skippable, ContentDigest: "d"}), uuid.NewString())
 	if err != nil {
 		t.Fatalf("bulk: %v", err)
 	}
-	if res.ApprovedCount != 1 || res.Approved[0].ProposalID != catalog || len(res.Skipped) != 0 {
-		t.Errorf("bulk = %+v; want R-02 approved and nothing skipped", res)
+	if res.ApprovedCount != 1 || res.Approved[0].ProposalID != catalog || len(res.Skipped) != 2 {
+		t.Errorf("bulk = %+v; want R-02 approved and the two private ids skipped", res)
 	}
+	for _, s := range res.Skipped {
+		if s.Reason != "proposal not found" {
+			t.Errorf("private id skipped as %q; want proposal not found", s.Reason)
+		}
+	}
+	// The ids were the caller's own input; nothing else may show.
+	res.Skipped = nil
 	body, err := json.Marshal(res)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	secrets := []string{approvable, skippable, "TRM-03", "TRM-31", "TRM-05", "TRM-41"}
+	secrets := []string{"TRM-03", "TRM-31", "TRM-05", "TRM-41"}
 	for _, e := range private {
 		secrets = append(secrets, e.edge.String(), e.requirement.String())
 		if n := countRowsOf(t, admin, `SELECT count(*) FROM fw_to_scf_edges WHERE framework_requirement_id = $1 AND crosswalk_source LIKE 'scf-remap:%'`, e.requirement); n != 0 {
@@ -181,7 +192,7 @@ func TestEdgeRemapPrivate_DecideTreatsAPrivateProposalAsAbsent(t *testing.T) {
 	store := crosswalkremap.NewStore(app)
 	for _, id := range ids {
 		for _, decision := range []string{crosswalkremap.StatusApproved, crosswalkremap.StatusRejected, crosswalkremap.StatusKeptLegacy} {
-			_, err := store.Decide(ctx, crosswalkremap.DecideInput{ProposalID: id, Decision: decision, DecidedBy: uuid.NewString()})
+			_, err := store.Decide(ctx, crosswalkremap.DecideInput{ProposalID: id, ContentDigest: "d", Decision: decision, DecidedBy: uuid.NewString()})
 			if !errors.Is(err, crosswalkremap.ErrNotFound) {
 				t.Errorf("%s on a private proposal: err=%v; want ErrNotFound", decision, err)
 			}

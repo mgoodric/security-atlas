@@ -3,11 +3,12 @@
 //	POST /v1/controls/remap-proposals/{id}/approve      {"scf_id"?, "reason"?}
 //	POST /v1/controls/remap-proposals/{id}/reject       {"reason"?}
 //	POST /v1/controls/remap-proposals/{id}/keep-legacy  {"reason"?}
-//	POST /v1/controls/remap-proposals/approve-unchanged (no body)
+//	POST /v1/controls/remap-proposals/approve-unchanged {"proposal_ids": [...]}
 //
 // Approval re-anchors the control as a superseding revision; scf_id is
-// required for a split or no_successor proposal. Bulk approval applies to
-// open unchanged proposals only. Reject leaves the proposal revisitable;
+// required for a split or no_successor proposal. Bulk approval approves the
+// named proposals that are still open and unchanged, and reports the rest
+// (#3437). Reject leaves the proposal revisitable;
 // keep-legacy is final.
 //
 // Authz: resource "controls". /approve resolves to action "approve", the
@@ -42,13 +43,17 @@ import (
 // maxRemapDecisionBody bounds a decision body.
 const maxRemapDecisionBody = 16 * 1024
 
+// maxRemapBulkBody holds control.MaxBulkRemapProposals ids with room to
+// spare, so a list over the limit is refused by count, not cut short.
+const maxRemapBulkBody = 64 * 1024
+
 // remapDecider is the store seam the decision handler writes through; the
 // control.Store satisfies it.
 type remapDecider interface {
 	ApproveRemap(ctx context.Context, in control.RemapApproveInput) (control.RemapDecision, error)
 	RejectRemap(ctx context.Context, in control.RemapCloseInput) (control.RemapDecision, error)
 	KeepLegacyRemap(ctx context.Context, in control.RemapCloseInput) (control.RemapDecision, error)
-	BulkApproveUnchangedRemaps(ctx context.Context, decidedBy string) (control.RemapBulkResult, error)
+	BulkApproveUnchangedRemaps(ctx context.Context, proposalIDs []string, decidedBy string) (control.RemapBulkResult, error)
 }
 
 // RemapDecisionsHandler serves the remap proposal decisions.
@@ -74,6 +79,10 @@ func (h *RemapDecisionsHandler) RegisterRoutes(r chi.Router) {
 type remapApproveBody struct {
 	SCFID  string `json:"scf_id"`
 	Reason string `json:"reason"`
+}
+
+type remapBulkBody struct {
+	ProposalIDs []string `json:"proposal_ids"`
 }
 
 type remapCloseBody struct {
@@ -136,7 +145,11 @@ func (h *RemapDecisionsHandler) ApproveUnchanged(w http.ResponseWriter, r *http.
 	if !ok {
 		return
 	}
-	res, err := h.store.BulkApproveUnchangedRemaps(r.Context(), decider)
+	var body remapBulkBody
+	if !decodeRemapBodyLimit(w, r, &body, maxRemapBulkBody) {
+		return
+	}
+	res, err := h.store.BulkApproveUnchangedRemaps(r.Context(), body.ProposalIDs, decider)
 	if err != nil {
 		writeRemapError(w, r, err)
 		return
@@ -167,7 +180,11 @@ func remapDecidingPerson(w http.ResponseWriter, r *http.Request) (string, bool) 
 }
 
 func decodeRemapBody(w http.ResponseWriter, r *http.Request, dst any) bool {
-	dec := json.NewDecoder(io.LimitReader(r.Body, maxRemapDecisionBody))
+	return decodeRemapBodyLimit(w, r, dst, maxRemapDecisionBody)
+}
+
+func decodeRemapBodyLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
+	dec := json.NewDecoder(io.LimitReader(r.Body, limit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil && !errors.Is(err, io.EOF) {
 		httpresp.WriteError(w, http.StatusBadRequest, "body must be a JSON object: "+err.Error())
@@ -187,11 +204,13 @@ func writeRemapError(w http.ResponseWriter, r *http.Request, err error) {
 		httpresp.WriteError(w, http.StatusNotFound, "remap proposal not found")
 	case errors.Is(err, control.ErrRemapProposalDecided),
 		errors.Is(err, control.ErrRemapControlChanged),
-		errors.Is(err, control.ErrRemapBulkRunning):
+		errors.Is(err, control.ErrRemapBulkRunning),
+		errors.Is(err, control.ErrRemapManifestInvalid):
 		httpresp.WriteError(w, http.StatusConflict, msg)
 	case errors.Is(err, control.ErrRemapAnchorRequired),
 		errors.Is(err, control.ErrRemapAnchorNotInRelease),
-		errors.Is(err, control.ErrRemapReasonTooLong):
+		errors.Is(err, control.ErrRemapReasonTooLong),
+		errors.Is(err, control.ErrRemapBulkIDs):
 		httpresp.WriteError(w, http.StatusBadRequest, msg)
 	case errors.Is(err, control.ErrRemapDeciderRequired):
 		httpresp.WriteError(w, http.StatusForbidden, msg)
