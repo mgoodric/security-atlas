@@ -73,7 +73,9 @@ export default function BoardPackDetailPage({
     queryFn: getSessionMe,
     staleTime: 60_000,
   });
-  const canApprove = meQuery.data?.is_admin === true;
+  // The API admits a tenant admin, not only a super-admin, and a web sign-in
+  // is the only way to approve (#3329).
+  const canApprove = meQuery.data?.is_tenant_admin === true;
 
   if (packQuery.isLoading) {
     return (

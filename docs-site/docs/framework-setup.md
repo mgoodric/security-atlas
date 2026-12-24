@@ -140,8 +140,7 @@ note.
 The control keeps your control ID and tested-under criteria, takes
 evidence, is evaluated and can be linked to risks. It earns no framework
 credit until it is mapped. In a control import, choose **Approve as not
-mapped yet** on the row, or run
-`atlas-cli controls import approve <batch> <row> --not-mapped`. A named
+mapped yet** on the row. A named
 person has to approve it, and **Approve clear rows** never chooses it.
 Approving a row with an anchor instead asks for its fit, as below.
 
@@ -212,11 +211,10 @@ Recommended handling:
 3. Expect framework credit only through the anchor. An anchored control
    satisfies whatever requirements map to its anchor; an unanchored
    control satisfies none. For an anchored control, a tenant overlay
-   edge (`atlas-cli mappings overlay add`) maps a requirement its anchor
-   misses to that anchor for your organisation, and coverage counts it.
-   Many edges at once load from a CSV or YAML file with
-   `atlas-cli mappings overlay import <file>` (nothing is written if
-   any row is bad unless you pass `--partial`), and
+   edge maps a requirement its anchor misses to that anchor for your
+   organisation, and coverage counts it. Add one with **Map to SCF** on a gap
+   on the audited-under page, or load many from a CSV or YAML file on the
+   framework's version page. Both take a web sign-in (#3329).
    `atlas-cli mappings overlay export` writes them back out as CSV.
 
 ```yaml
@@ -326,7 +324,7 @@ same rules as for a bundled framework. A requirement with no mapping reads
 **Not mapped**; one that is mapped but has no coverage shows a strength of 0.
 
 To load many mappings, use **Load mappings from a file** on the framework
-page. The file and its rules are those of `atlas-cli mappings import`; the
+page. The file is a CSV or YAML list of overlay edges; the
 page shows the `framework`, `framework_version` and `scf_release` values for
 this list.
 
