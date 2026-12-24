@@ -154,8 +154,7 @@ func (e *Engine) EvaluateOnIngest(ctx context.Context, controlID uuid.UUID) (int
 // control to the scheduled run, or nil. Age is judged on the database clock,
 // which stamped failed_at.
 func (e *Engine) timedOutRecently(ctx context.Context, controlID uuid.UUID) (*Failure, error) {
-	// An invalid setting is reported by the binary; here it means the default,
-	// which is what the scheduler then runs on.
+	// An invalid setting means the default, as it does for the scheduler.
 	interval, _ := RecomputeIntervalFromEnv()
 	var out *Failure
 	err := e.store.inTx(ctx, func(ctx context.Context, q *dbx.Queries, _ pgx.Tx, tenantID uuid.UUID) error {

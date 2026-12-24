@@ -2578,6 +2578,9 @@ type Querier interface {
 	// length(control_ref) <= 36 changes no result, since the ref passed is the
 	// control's UUID text; it lets idx_evidence_records_tenant_control_ref serve
 	// that arm, without which every read walks the tenant's whole ledger (#3393).
+	// The declared-kinds array likewise changes no result beside the EXISTS: it
+	// lets the kind index bound the unbound arm, which otherwise fetches every
+	// control-free record of the tenant for every control.
 	// observed_since, ingested_by and max_rows (#3263) narrow the read for an
 	// explanation; NULL, as evaluation passes, reads everything.
 	ListEvidenceForControlAsOf(ctx context.Context, arg ListEvidenceForControlAsOfParams) ([]ListEvidenceForControlAsOfRow, error)

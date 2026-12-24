@@ -209,9 +209,7 @@ func (d *ResidualDeriver) DeriveAndPersist(ctx context.Context, riskID uuid.UUID
 	if err != nil {
 		return ResidualResult{}, fmt.Errorf("marshal residual_score: %w", err)
 	}
-	// Bounded: a score still moving after this has newer evaluations behind
-	// it, and each brings its own recalculation.
-	for range maxResidualWrites {
+	for attempt := 1; ; attempt++ {
 		if err := d.writeResidual(ctx, riskID, blob); err != nil {
 			return ResidualResult{}, err
 		}
@@ -220,18 +218,22 @@ func (d *ResidualDeriver) DeriveAndPersist(ctx context.Context, riskID uuid.UUID
 			return ResidualResult{}, err
 		}
 		if latest.Unscored {
-			break
+			return result, nil
 		}
 		next, err := json.Marshal(residualBlobFromResult(latest))
 		if err != nil {
 			return ResidualResult{}, fmt.Errorf("marshal residual_score: %w", err)
 		}
 		if bytes.Equal(next, blob) {
-			break
+			return result, nil
+		}
+		// Never report a score that may not be the stored one: the ingest
+		// subscriber redelivers on this error.
+		if attempt == maxResidualWrites {
+			return ResidualResult{}, fmt.Errorf("risk %s: residual still changing after %d writes", riskID, attempt)
 		}
 		result, blob = latest, next
 	}
-	return result, nil
 }
 
 // maxResidualWrites bounds DeriveAndPersist's write-and-check rounds.

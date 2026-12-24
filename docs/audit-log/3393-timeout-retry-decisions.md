@@ -15,34 +15,47 @@ integration or unit test now that fails on the old code.
 - **The page sentence shows only for a timeout.** Other failures do not stop
   ingest from evaluating the control.
 - **Residual race: write, derive again, write again if it moved**, at most
-  three writes. A lock held across the derivation would take further pool
+  three writes, then an error, which the ingest subscriber redelivers on. A lock held across the derivation would take further pool
   connections while holding one.
 
 ## EXPLAIN of the explanation reads
 
-Seeded scratch cluster, Postgres 16, one tenant, 2,002,000 ledger rows
-(904 MB): one control with 300,000 records, one with 2,000 records all older
-than the window, two with none (one declaring an unbound kind), and about 1,700
-each on the rest. Run as `atlas_app` under RLS, `EXPLAIN (ANALYZE, BUFFERS)`,
-custom and generic plans. Times are custom / generic, in ms.
+Seeded scratch cluster, Postgres 16, one tenant, 2,302,000 ledger rows: one
+control with 300,000 records, one with 2,000 all older than the window, one
+with none, one with none that declares an unbound kind, about 1,700 each on the
+rest, and 300,000 records bound to no control, all of that declared kind. Run
+as `atlas_app` under RLS, `EXPLAIN (ANALYZE, BUFFERS)`, before (main) and
+after on the same data. Times are custom plan / generic plan, in ms. After
+repeated executions Postgres picked the generic plan.
 
-| Control          | Read         | Before    | After       |
-| ---------------- | ------------ | --------- | ----------- |
-| 300,000 records  | window       | 262 / 703 | 117 / 96    |
-| 300,000 records  | newest older | 642 / 835 | 166 / 152   |
-| only old records | window       | 110 / 711 | 0.70 / 0.68 |
-| only old records | newest older | 598 / 762 | 1.1 / 0.95  |
-| no records       | window       | 107 / 698 | 0.04 / 0.03 |
-| no records       | newest older | 597 / 777 | 0.02 / 0.04 |
-| about 1,700      | window       | 110 / 812 | 4.5 / 1.6   |
-| about 1,700      | newest older | 603 / 792 | 1.8 / 1.5   |
+| Control                     | Read         | Before      | After      |
+| --------------------------- | ------------ | ----------- | ---------- |
+| 300,000 records             | window       | 144 / 1272  | 147 / 542  |
+| 300,000 records             | newest older | 1080 / 1968 | 174 / 452  |
+| only old records            | window       | 145 / 1287  | 0.7 / 100  |
+| only old records            | newest older | 1049 / 1746 | 1.1 / 125  |
+| no records                  | window       | 148 / 1361  | 0.07 / 90  |
+| no records                  | newest older | 1059 / 1946 | 0.08 / 121 |
+| none, declares unbound kind | window       | 154 / 1485  | 27 / 113   |
+| none, declares unbound kind | newest older | 1135 / 1953 | 596 / 569  |
+| about 1,700                 | window       | 145 / 1364  | 4.6 / 98   |
+| about 1,700                 | newest older | 1069 / 2011 | 1.8 / 123  |
 
-Before, every read walked the tenant's whole ledger (a sequential scan, or the
-whole tenant range of an index): the `control_ref` arm of the `OR` could not use
-`idx_evidence_records_tenant_control_ref`, which is partial on
-`length(control_ref) <= 36`. The query now repeats that predicate. The ref it
-passes is the control's UUID text, so the rows are the same. **No index added.**
-What remains for the 300,000-record control grows with that control's own
-history.
+Two arms of the `OR` could not be narrowed by an index, and both are fixed in
+the query. Neither changes which rows come back. **No index added.**
+
+- The `control_ref` arm could not use
+  `idx_evidence_records_tenant_control_ref`, which is partial on
+  `length(control_ref) <= 36`, so every read walked the tenant's whole ledger.
+  The query now repeats the predicate; the ref it passes is the control's UUID
+  text.
+- The unbound arm fetched every control-free record of the tenant for every
+  control and rejected them one by one. The query now also limits it to the
+  kinds the control declares.
+
+What remains: under the generic plan the unbound arm is still read through
+`control_id IS NULL`, so it costs about 100 ms per 300,000 control-free records.
+A control with a long history, or one declaring a kind with many control-free
+records, pays in proportion to those rows.
 
 The seeded database was deleted afterwards.

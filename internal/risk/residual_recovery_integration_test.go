@@ -64,17 +64,20 @@ func TestResidual_RecalculatedWhenControlRecovers(t *testing.T) {
 	}
 }
 
-// pausedRead runs hook once, after the deriver has read a control's states and
-// before it writes the score.
+// pausedRead runs hook after the deriver has read a control's states and
+// before it writes the score: once, or on every read with always.
 type pausedRead struct {
 	*eval.Engine
-	hook func()
+	hook   func()
+	always bool
 }
 
 func (p *pausedRead) ControlState(ctx context.Context, id uuid.UUID, pred string, asOf time.Time) ([]eval.State, error) {
 	states, err := p.Engine.ControlState(ctx, id, pred, asOf)
 	if h := p.hook; h != nil {
-		p.hook = nil
+		if !p.always {
+			p.hook = nil
+		}
 		h()
 	}
 	return states, err
@@ -163,5 +166,39 @@ func TestResidual_SupersededControlRecoversOnIngest(t *testing.T) {
 	}
 	if failures != 0 || res.ResidualScore >= res.InherentScore {
 		t.Fatalf("failures=%d residual=%v inherent=%v; want the control evaluated", failures, res.ResidualScore, res.InherentScore)
+	}
+}
+
+// #3393: a score that never holds still is an error, not a success carrying a
+// score that may not be the stored one.
+func TestResidual_ScoreThatKeepsMovingIsAnError(t *testing.T) {
+	migrate := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, migrate)
+	ctx := dbtest.WithTenantCtx(t, tenant)
+
+	ctrlID := seedEvalControl(t, migrate, tenant)
+	seedEvidence(t, migrate, tenant, ctrlID, "pass", time.Now().Add(-time.Hour))
+	riskID := seedNistRisk(t, migrate, tenant, 4, 4)
+	if _, err := migrate.Exec(context.Background(), `
+		INSERT INTO risk_control_links (tenant_id, risk_id, control_id) VALUES ($1, $2, $3)
+	`, tenant, riskID, ctrlID); err != nil {
+		t.Fatalf("link: %v", err)
+	}
+	engine := eval.NewEngine(eval.NewStore(app), scope.NewStore(app))
+	reads := 0
+	moving := &pausedRead{Engine: engine, always: true, hook: func() {
+		reads++
+		if _, err := migrate.Exec(context.Background(),
+			`UPDATE risk_control_links SET design_score = $2 WHERE risk_id = $1`, riskID, float64(reads)/10); err != nil {
+			t.Fatalf("move the score: %v", err)
+		}
+	}}
+	res, err := risk.NewResidualDeriver(risk.NewStore(app), moving).DeriveAndPersist(ctx, riskID, false)
+	if err == nil {
+		t.Fatalf("returned %v as stored", res.ResidualScore)
+	}
+	if reads != 4 {
+		t.Fatalf("reads = %d; want the first and one after each of three writes", reads)
 	}
 }
