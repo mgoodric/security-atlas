@@ -40,8 +40,8 @@ evaluation produces one row.
 | `result`         | `allow` or `deny`.                                                   |
 | `reason`         | Why (Rego policy explanation).                                       |
 | `policy_hits`    | Which OPA policy bundle paths matched.                               |
-| `request_path`   | The HTTP path.                                                       |
-| `request_method` | The HTTP method.                                                     |
+| `request_path`   | The HTTP path, or the full method name of a gRPC call.               |
+| `request_method` | The HTTP method. `POST` for a gRPC call.                             |
 
 The `result = 'deny'` slice is the one you scan during incident
 response: who tried to do what, and what was the reason for the deny.

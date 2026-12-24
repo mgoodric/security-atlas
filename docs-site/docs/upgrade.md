@@ -178,18 +178,78 @@ SELECT c.bound_tenant_id AS tenant_id, c.client_id, c.name,
     The 403 body says only `forbidden`; the reason is recorded in the
     `decision_audit_log` table.
 
-!!! warning "Connector keys need a role to register"
+!!! warning "gRPC calls now check the key's role"
 
-    `register` needs a key holding `admin`, `grc_engineer` or
-    `control_owner`. An unlabelled key from `security-atlas-cli credentials
-    issue` holds `grc_engineer`. A key bound to no user and labelled only
-    `viewer`, `auditor` or free text gets `PermissionDenied`. A key bound to
-    a user needs that user to hold a suitable live role within the key's
-    labels; a free-text label there allows at most `control_owner`, so the
-    key registers only if the user holds `control_owner` or `admin`. If
-    `register` is refused, issue the connector a new key with
-    `--owner-roles control_owner`. Listing connectors over gRPC needs `admin`
-    or `grc_engineer`.
+    Every gRPC call now takes the same role decision as HTTP. Pushing evidence
+    and `register` need `admin`, `grc_engineer` or `control_owner`; listing
+    connectors needs `admin` or `grc_engineer`. An unlabelled key from
+    `security-atlas-cli credentials issue` holds `grc_engineer` and works as
+    before. A key bound to no user and labelled only `viewer`, `auditor` or
+    free text gets `PermissionDenied`. A key bound to a user needs that user to
+    hold a suitable live role within the key's labels (no labels: any of the
+    user's roles). A free-text label there allows at most `control_owner`, so
+    the key works only if the user holds `control_owner` or `admin`. Replace a
+    refused key with one issued with `--owner-roles control_owner`. Each pushed
+    record now writes its own row to `decision_audit_log`, so a bulk sender
+    grows that table by one row per record.
+
+This query lists the live keys that will no longer push evidence or register.
+It only reads. Run it with the migration role (`DATABASE_URL`): row-level
+security hides every key from the application role. It does not cover listing
+connectors: a `control_owner` key loses that too and is not listed for it.
+
+It needs the schema of v2.0.0 or later. From v2.0.0 or later, run it
+**before** upgrading. On v1.x it stops with an error, so use the explicit
+migration commands in [step 3](#3-apply-the-new-release) and run it after
+`atlas-migrate` and before `up -d`, while the server is stopped. Issue
+replacement keys once the new server is up.
+
+On a native install, run it after `migrate.sh` and before you start atlas. With
+Helm, Watchtower or a plain `up -d --build` there is no such gap: run it as soon
+as the upgrade finishes. It then lists the keys that are being refused. Replace
+those keys and run their connectors again.
+
+```sql
+WITH keys AS (
+    SELECT k.tenant_id,
+           'key_' || k.id AS key_id,
+           k.label,
+           k.last4,
+           k.owner_roles,
+           k.issued_by,
+           k.last_used_at,
+           ARRAY(SELECT r.role FROM user_roles r
+                  WHERE r.tenant_id = k.tenant_id
+                    AND r.user_id = k.issued_by::text) AS user_roles,
+           -- the pushing roles the key's labels allow; free text on a
+           -- user's key allows control_owner
+           CASE WHEN k.issued_by IS NOT NULL AND k.owner_roles = '{}'
+                THEN ARRAY['admin', 'grc_engineer', 'control_owner']
+                ELSE ARRAY(SELECT l FROM unnest(k.owner_roles) l
+                            WHERE l IN ('admin', 'grc_engineer', 'control_owner'))
+                  || CASE WHEN k.issued_by IS NOT NULL AND NOT k.owner_roles <@
+                          ARRAY['admin', 'grc_engineer', 'control_owner', 'auditor', 'viewer']
+                          THEN ARRAY['control_owner'] ELSE '{}'::text[] END
+           END AS push_labels
+      FROM api_keys k
+     WHERE k.revoked_at IS NULL
+       AND (k.expires_at IS NULL OR k.expires_at > now())
+       AND (k.retires_at IS NULL OR k.retires_at > now())
+       -- policy-sync, personal and calendar keys could not push before either
+       AND (k.purpose IS NULL OR k.purpose = 'bootstrap-recovery')
+       AND NOT (k.allowed_kinds <> '{}' AND k.allowed_kinds <@ ARRAY['calendar.read.v1'])
+       AND NOT k.is_admin AND NOT k.is_approver
+)
+SELECT tenant_id, key_id, label, last4, owner_roles, issued_by, last_used_at
+  FROM keys
+ WHERE CASE
+         WHEN issued_by IS NULL
+           THEN owner_roles <> '{}' AND push_labels = '{}'
+         ELSE NOT (user_roles && push_labels
+                   OR (push_labels <> '{}' AND 'admin' = ANY (user_roles)))
+       END
+ ORDER BY tenant_id, key_id;
+```
 
 ---
 
@@ -364,7 +424,8 @@ $COMPOSE run --rm atlas-migrate
 $COMPOSE up -d
 ```
 
-Run steps 3 and 4 back to back, and freeze no audit period between them.
+Run steps 3 and 4 back to back (from v1.x, with only the read-only
+[key query](#before-you-start) between them), and freeze no audit period between them.
 Some migrations record a cutover instant that later reads pin against, such
 as evidence routing (`evidence_routing_cutover`, #2924, and
 `evidence_routing_kind_cutover`, #2973). A period frozen after the migration
