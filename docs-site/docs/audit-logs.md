@@ -81,6 +81,9 @@ whether the record was accepted or rejected.
   frozen while the write was in flight. Nothing was written; the
   request answers `409` with code `concurrent_freeze`, and a retry
   succeeds.
+- `rejected_schema_unusable` — the schema registered for the kind and
+  version does not compile or has malformed redaction rules. Nothing was
+  stored and a retry fails the same way; `reason_code` names the cause.
 - `rejected_internal_error` — the platform itself failed; receipt
   carries an opaque error.
 

@@ -70,6 +70,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/eval"
 	"github.com/mgoodric/security-atlas/internal/evidence/ingest"
+	"github.com/mgoodric/security-atlas/internal/evidence/redact"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
@@ -236,9 +237,9 @@ func (p poolControlReader) AttestationByIdempotencyKey(ctx context.Context, tena
 		if eerr != nil {
 			return eerr
 		}
-		var basis attestBasis
-		if err := json.Unmarshal(rec.Payload, &basis); err != nil {
-			return fmt.Errorf("decode attestation payload: %w", err)
+		basis, derr := storedBasis(rec.Payload)
+		if derr != nil {
+			return fmt.Errorf("decode attestation payload: %w", derr)
 		}
 		out, found = priorAttestation{observedAt: observed, superseded: newer, basis: basis}, true
 		return nil
@@ -373,6 +374,25 @@ type attestBasis struct {
 	// SelfAssigned: the attestor is the assigned owner and made that
 	// assignment themselves. It refuses nothing; the audit view shows it.
 	SelfAssigned bool `json:"self_assigned_owner"`
+}
+
+// storedBasis reads the basis of a recorded attestation. A tenant's
+// redaction rules may have replaced either field with redact.Marker.
+func storedBasis(payload []byte) (attestBasis, error) {
+	var stored struct {
+		AuthorizedBy string `json:"authorized_by"`
+		SelfAssigned any    `json:"self_assigned_owner"`
+	}
+	if err := json.Unmarshal(payload, &stored); err != nil {
+		return attestBasis{}, err
+	}
+	// The field is written only when true, so a redacted one was true.
+	basis := attestBasis{SelfAssigned: stored.SelfAssigned == true || stored.SelfAssigned == redact.Marker}
+	// An unreadable authority is left empty: the caller's current one is used.
+	if stored.AuthorizedBy != redact.Marker {
+		basis.AuthorizedBy = stored.AuthorizedBy
+	}
+	return basis, nil
 }
 
 // scopeValue is the control_owner scope dimension: the owner_role only when
@@ -950,6 +970,10 @@ func ingestErrorToStatus(err error) int {
 		// #3060: Process retried and a freeze refused every attempt;
 		// nothing was written, and a retry succeeds.
 		return http.StatusConflict
+	case errors.Is(err, ingest.ErrRegistryUnavailable):
+		return http.StatusServiceUnavailable
+	case errors.Is(err, ingest.ErrSchemaUnusable):
+		return http.StatusUnprocessableEntity
 	}
 	return http.StatusInternalServerError
 }

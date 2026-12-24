@@ -322,6 +322,12 @@ func writeBatchError(w http.ResponseWriter, index int, decision ingest.Decision,
 		// #3060: Process retried and a freeze refused every attempt.
 		statusCode = http.StatusConflict
 		code = httpresp.CodeConcurrentFreeze
+	case errors.Is(err, ingest.ErrRegistryUnavailable):
+		statusCode = http.StatusServiceUnavailable
+		code = "schema_registry_unavailable"
+	case errors.Is(err, ingest.ErrSchemaUnusable):
+		statusCode = http.StatusUnprocessableEntity
+		code = httpresp.CodeSchemaUnusable
 	}
 	httpresp.WriteJSON(w, statusCode, errorBody{
 		Error: fmt.Sprintf("record[%d] %s: %s", index, decision.String(), err.Error()),

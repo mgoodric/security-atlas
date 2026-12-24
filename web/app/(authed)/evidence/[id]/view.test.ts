@@ -101,7 +101,7 @@ describe("resultBadgeVariant", () => {
 
 describe("payloadText", () => {
   test("shows the note in place of a withheld payload", () => {
-    const note = "payload withheld: its schema isn't available";
+    const note = "payload withheld: its redaction rules could not be applied";
     expect(payloadText({ payload: null, payload_withheld: note })).toBe(note);
   });
 

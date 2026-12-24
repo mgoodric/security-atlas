@@ -11,6 +11,7 @@ import (
 	policyacksapi "github.com/mgoodric/security-atlas/internal/api/policyacks"
 	"github.com/mgoodric/security-atlas/internal/decision"
 	"github.com/mgoodric/security-atlas/internal/eval"
+	"github.com/mgoodric/security-atlas/internal/evidence/redact"
 	"github.com/mgoodric/security-atlas/internal/exception"
 	"github.com/mgoodric/security-atlas/internal/incident"
 	"github.com/mgoodric/security-atlas/internal/mcp/writeproposals"
@@ -67,6 +68,11 @@ func (s *Server) registerGovernance(root *chi.Mux) {
 	// inside the same transaction as the state flip so a downstream-write
 	// failure rolls the proposal back to state=ai_proposed.
 	mcpWriteStore := writeproposals.RegisterDefaultAppliers(writeproposals.NewStore(s.dbPool), s.ingestService).WithSwitches(s.moduleViews)
+	// The registry, when DB-backed, supplies the rules that redact what a
+	// reader is shown. Without it payloads are withheld.
+	if lookup, ok := s.registry.(redact.Lookup); ok {
+		mcpWriteStore.WithRedaction(lookup)
+	}
 	mcpWriteH := mcpwriteproposalsapi.New(mcpWriteStore)
 	root.Post("/v1/mcp/write-proposals", mcpWriteH.CreateProposal)
 	root.Get("/v1/mcp/write-proposals", mcpWriteH.ListProposals)

@@ -204,7 +204,7 @@ func TestEvidenceDetail_UnregisteredKindWithholdsPayload(t *testing.T) {
 		t.Fatalf("status %d; body %v", resp.StatusCode, body)
 	}
 	ev, _ := body["evidence"].(map[string]any)
-	if ev["payload"] != nil || ev["payload_withheld"] != "payload withheld: its schema isn't available" || ev["evidence_id"] != id.String() {
+	if ev["payload"] != nil || ev["payload_withheld"] != "payload withheld: its redaction rules could not be applied" || ev["evidence_id"] != id.String() {
 		t.Fatalf("evidence = %v", ev)
 	}
 }

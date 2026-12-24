@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -37,6 +38,7 @@ import (
 
 	evidencev1 "github.com/mgoodric/security-atlas/gen/proto/evidence/v1"
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
+	"github.com/mgoodric/security-atlas/internal/api/schemaregistry"
 	"github.com/mgoodric/security-atlas/internal/audit/sink"
 	"github.com/mgoodric/security-atlas/internal/audit/unifiedlog"
 	"github.com/mgoodric/security-atlas/internal/canonjson"
@@ -148,6 +150,9 @@ const (
 	// period froze while the write's transaction was open, and nothing was
 	// written (#3060). It is not a server fault; the caller retries.
 	DecisionRejectedConcurrentFreeze
+	// DecisionRejectedSchemaUnusable is ErrSchemaUnusable: the stored schema
+	// of the record's kind and version is broken. Retrying does not help.
+	DecisionRejectedSchemaUnusable
 )
 
 // Reason codes an accepted push's audit row carries when ingest rewrote,
@@ -189,6 +194,8 @@ func (d Decision) String() string {
 		return "rejected_rate_limit"
 	case DecisionRejectedConcurrentFreeze:
 		return "rejected_concurrent_freeze"
+	case DecisionRejectedSchemaUnusable:
+		return "rejected_schema_unusable"
 	default:
 		return "rejected_internal_error"
 	}
@@ -198,9 +205,16 @@ func (d Decision) String() string {
 // and an HTTP status / gRPC code at the boundary; see the HTTP handler
 // for the mapping.
 var (
-	ErrMissingField        = errors.New("ingest: required field missing")
-	ErrUnknownKind         = errors.New("ingest: evidence_kind not registered")
+	ErrMissingField = errors.New("ingest: required field missing")
+	ErrUnknownKind  = errors.New("ingest: evidence_kind not registered")
+	// ErrRegistryUnavailable means a schema or its redaction rules could
+	// not be read. Nothing was stored; the push can be retried.
+	ErrRegistryUnavailable = errors.New("ingest: schema registry unavailable, retry later")
 	ErrValidation          = errors.New("ingest: payload failed schema validation")
+	// ErrSchemaUnusable means the schema registered for the record's kind and
+	// version does not compile or has malformed redaction rules. Nothing was
+	// stored, and the same push fails until the registration is fixed.
+	ErrSchemaUnusable      = errors.New("ingest: the schema registered for this kind and version cannot be used; retrying will not help")
 	ErrIdempotencyMismatch = errors.New("ingest: idempotency_key reused with different content")
 	ErrScopeViolation      = errors.New("ingest: credential not authorized for this push")
 	ErrObservedAtSkew      = errors.New("ingest: observed_at outside permitted skew window")
@@ -406,6 +420,9 @@ type Service struct {
 	beforeCommit func(attempt int)
 	// noAudit makes writeAudit a no-op; set only on Check's copy.
 	noAudit bool
+	// rulesRead holds the redaction rules already read; non-nil only on a
+	// ReadingRulesOnce copy.
+	rulesRead map[[3]string][]string
 }
 
 // New constructs a Service over the supplied pool and validator. Pass
@@ -714,9 +731,9 @@ type LedgerOptions struct {
 //     flushes it after Commit; ctx without one fails with ErrNoAuditOutbox.
 //
 // Connections: the accepted path does all its database work on tx. The
-// domain-writer kinds are platform schemas, which the schema registry
-// serves from memory, so registration, validation and redaction lookups
-// take no second connection. A refusal does take one, for the audit row
+// schema registry reads a tenant's redaction rules, and a schema it has not
+// cached, on tx too, so registration, validation and redaction lookups take
+// no second connection. A refusal does take one, for the audit row
 // that must outlive the caller's rollback; auditWriteTimeout bounds that
 // wait, so a pool exhausted by callers each holding a transaction delays
 // the refusal (and may drop its audit row) but cannot deadlock it.
@@ -745,7 +762,7 @@ func (s *Service) ProcessInTx(ctx context.Context, tx pgx.Tx, rec *evidencev1.Ev
 		cp.proposalKey = true
 		pre = &cp
 	}
-	p, decision, err := pre.prepare(ctx, rec, cred, pgtype.UUID{})
+	p, decision, err := pre.prepare(redact.WithTx(ctx, tx), rec, cred, pgtype.UUID{})
 	if err != nil {
 		return Receipt{}, decision, err
 	}
@@ -794,8 +811,11 @@ func (s *Service) Redact(ctx context.Context, tenantID string, rec *evidencev1.E
 		return nil
 	}
 	rules, err := lookup.RedactionRulesFor(ctx, tenantID, rec.GetEvidenceKind(), rec.GetSchemaVersion())
+	if errors.Is(err, schemaregistry.ErrSchemaUnusable) {
+		return fmt.Errorf("%w: %w", ErrSchemaUnusable, err)
+	}
 	if err != nil {
-		return fmt.Errorf("ingest: redaction lookup: %w", err)
+		return fmt.Errorf("%w: redaction lookup: %w", ErrRegistryUnavailable, err)
 	}
 	if len(rules) == 0 {
 		return nil
@@ -815,6 +835,65 @@ func (s *Service) Trial() *Service {
 	quiet := *s
 	quiet.noAudit = true
 	return &quiet
+}
+
+// registrationLookup is a TenantAwareRegistry that also says when it could
+// not look. schemaregistry.Service satisfies it.
+type registrationLookup interface {
+	LookupRegistered(ctx context.Context, tenantID, kind, version string) (bool, error)
+}
+
+// registryUnavailable audits a failed registry read and returns the
+// retryable refusal. The cause is logged only: the error reaches the client.
+func (s *Service) registryUnavailable(ctx context.Context, rec *evidencev1.EvidenceRecord,
+	cred credstore.Credential, recordID pgtype.UUID, what string, cause error) error {
+	slog.WarnContext(ctx, "ingest: "+what+" failed", "evidence_kind", rec.EvidenceKind,
+		"schema_version", rec.SchemaVersion, "error", cause.Error())
+	s.writeAudit(ctx, cred, rec.IdempotencyKey, rec.EvidenceKind, DecisionRejectedInternalError,
+		what+" failed", recordID)
+	return fmt.Errorf("%w: %s failed", ErrRegistryUnavailable, what)
+}
+
+// lookupRefusal audits and classifies a registry lookup that returned
+// cause. Only a failed read is retryable: a broken registration, or one that
+// is gone, would refuse the same record every time.
+func (s *Service) lookupRefusal(ctx context.Context, rec *evidencev1.EvidenceRecord,
+	cred credstore.Credential, recordID pgtype.UUID, what string, cause error) (Decision, error) {
+	switch {
+	case errors.Is(cause, schemaregistry.ErrSchemaUnusable):
+		slog.WarnContext(ctx, "ingest: stored schema cannot be used", "evidence_kind", rec.EvidenceKind,
+			"schema_version", rec.SchemaVersion, "error", cause.Error())
+		s.writeAudit(ctx, cred, rec.IdempotencyKey, rec.EvidenceKind, DecisionRejectedSchemaUnusable,
+			cause.Error(), recordID)
+		// The cause describes the tenant's own schema, never the payload.
+		return DecisionRejectedSchemaUnusable, fmt.Errorf("%w: %v", ErrSchemaUnusable, cause)
+	case errors.Is(cause, schemaregistry.ErrUnknownKind):
+		s.writeAudit(ctx, cred, rec.IdempotencyKey, rec.EvidenceKind, DecisionRejectedUnknownKind,
+			fmt.Sprintf("kind=%s version=%s", rec.EvidenceKind, rec.SchemaVersion), recordID)
+		return DecisionRejectedUnknownKind, fmt.Errorf("%w: %s/%s", ErrUnknownKind, rec.EvidenceKind, rec.SchemaVersion)
+	}
+	return DecisionRejectedInternalError, s.registryUnavailable(ctx, rec, cred, recordID, what, cause)
+}
+
+// ReadingRulesOnce returns a copy of s that reads each kind and version's
+// redaction rules once and reuses them. Build one per transaction and use it
+// from one goroutine.
+func (s *Service) ReadingRulesOnce() *Service {
+	copy := *s
+	copy.rulesRead = map[[3]string][]string{}
+	return &copy
+}
+
+func (s *Service) redactionRules(ctx context.Context, lookup RedactionLookup, tenantID, kind, version string) ([]string, error) {
+	key := [3]string{tenantID, kind, version}
+	if rules, ok := s.rulesRead[key]; ok {
+		return rules, nil
+	}
+	rules, err := lookup.RedactionRulesFor(ctx, tenantID, kind, version)
+	if err == nil && s.rulesRead != nil {
+		s.rulesRead[key] = rules
+	}
+	return rules, err
 }
 
 // prepared is a record that passed every pre-write check, with the
@@ -895,8 +974,8 @@ func (s *Service) prepare(ctx context.Context, rec *evidencev1.EvidenceRecord, c
 	// post-redact size check is needed.
 	payloadJSON, err := protojson.Marshal(rec.GetPayload())
 	if err != nil {
-		s.writeAudit(ctx, cred, rec.IdempotencyKey, rec.EvidenceKind, DecisionRejectedValidation, "payload marshal: "+err.Error(), recordID)
-		return nil, DecisionRejectedValidation, fmt.Errorf("%w: payload marshal: %v", ErrValidation, err)
+		s.writeAudit(ctx, cred, rec.IdempotencyKey, rec.EvidenceKind, DecisionRejectedValidation, "payload marshal failed", recordID)
+		return nil, DecisionRejectedValidation, fmt.Errorf("%w: payload marshal failed", ErrValidation)
 	}
 	if len(payloadJSON) > MaxPayloadBytes && rec.PayloadUri == nil {
 		s.writeAudit(ctx, cred, rec.IdempotencyKey, rec.EvidenceKind, DecisionRejectedOversized,
@@ -910,7 +989,14 @@ func (s *Service) prepare(ctx context.Context, rec *evidencev1.EvidenceRecord, c
 	// a private kind via POST /v1/schemas) are honored here. The
 	// global-only IsRegistered cache would reject them as unknown.
 	registered := false
-	if probe, ok := s.valid.(TenantAwareRegistry); ok {
+	if probe, ok := s.valid.(registrationLookup); ok {
+		found, lerr := probe.LookupRegistered(ctx, cred.TenantID, rec.EvidenceKind, rec.SchemaVersion)
+		if lerr != nil {
+			decision, err := s.lookupRefusal(ctx, rec, cred, recordID, "schema lookup", lerr)
+			return nil, decision, err
+		}
+		registered = found
+	} else if probe, ok := s.valid.(TenantAwareRegistry); ok {
 		registered = probe.IsRegisteredForTenant(ctx, cred.TenantID, rec.EvidenceKind, rec.SchemaVersion)
 	} else {
 		registered = s.valid.IsRegistered(rec.EvidenceKind, rec.SchemaVersion)
@@ -921,6 +1007,10 @@ func (s *Service) prepare(ctx context.Context, rec *evidencev1.EvidenceRecord, c
 		return nil, DecisionRejectedUnknownKind, fmt.Errorf("%w: %s/%s", ErrUnknownKind, rec.EvidenceKind, rec.SchemaVersion)
 	}
 	if err := s.valid.ValidatePayload(ctx, cred.TenantID, rec.EvidenceKind, rec.SchemaVersion, payloadJSON); err != nil {
+		if errors.Is(err, schemaregistry.ErrRegistryReadFailed) || errors.Is(err, schemaregistry.ErrSchemaUnusable) {
+			decision, rerr := s.lookupRefusal(ctx, rec, cred, recordID, "schema read", err)
+			return nil, decision, rerr
+		}
 		s.writeAudit(ctx, cred, rec.IdempotencyKey, rec.EvidenceKind, DecisionRejectedValidation, err.Error(), recordID)
 		return nil, DecisionRejectedValidation, fmt.Errorf("%w: %v", ErrValidation, err)
 	}
@@ -945,11 +1035,10 @@ func (s *Service) prepare(ctx context.Context, rec *evidencev1.EvidenceRecord, c
 	// (the pre-redact marshal serves all three purposes — single marshal,
 	// already optimal).
 	if lookup, ok := s.valid.(RedactionLookup); ok {
-		rules, rerr := lookup.RedactionRulesFor(ctx, cred.TenantID, rec.EvidenceKind, rec.SchemaVersion)
+		rules, rerr := s.redactionRules(ctx, lookup, cred.TenantID, rec.EvidenceKind, rec.SchemaVersion)
 		if rerr != nil {
-			s.writeAudit(ctx, cred, rec.IdempotencyKey, rec.EvidenceKind, DecisionRejectedInternalError,
-				"redaction lookup: "+rerr.Error(), recordID)
-			return nil, DecisionRejectedInternalError, fmt.Errorf("ingest: redaction lookup: %w", rerr)
+			decision, err := s.lookupRefusal(ctx, rec, cred, recordID, "redaction lookup", rerr)
+			return nil, decision, err
 		}
 		if len(rules) > 0 {
 			redacted, aerr := redact.Apply(rec.Payload, rules)

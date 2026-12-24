@@ -285,6 +285,16 @@ func (h *Handler) writeErr(w http.ResponseWriter, r *http.Request, op string, er
 		// The postmortem evidence for this incident already exists with
 		// different content.
 		httpresp.WriteError(w, http.StatusConflict, "postmortem evidence already recorded with different content")
+	case errors.Is(err, ingest.ErrRegistryUnavailable):
+		httpresp.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"error": "schema registry unavailable; nothing was written, retry",
+			"code":  "schema_registry_unavailable",
+		})
+	case errors.Is(err, ingest.ErrSchemaUnusable):
+		httpresp.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{
+			"error": "the schema registered for the postmortem evidence cannot be used; nothing was written",
+			"code":  httpresp.CodeSchemaUnusable,
+		})
 	case errors.Is(err, ingest.ErrUnavailable):
 		httpresp.WriteError(w, http.StatusServiceUnavailable, "evidence ingest unavailable")
 	case errors.Is(err, ingest.ErrConcurrentFreeze):

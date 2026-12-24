@@ -34,7 +34,6 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/evidence/ingest"
-	"github.com/mgoodric/security-atlas/internal/evidence/redact"
 	"github.com/mgoodric/security-atlas/internal/evidence/routed"
 )
 
@@ -90,6 +89,7 @@ func (s *Store) Review(ctx context.Context, p Proposal, by Confirmer) (Review, e
 	// Nothing is flushed: the run is rolled back.
 	ctx, _ = ingest.WithAuditOutbox(ctx)
 	var out Review
+	var record *reviewedRecord
 	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) error {
 		// Opening a page waits on no one and runs no long query.
 		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '2s'; SET LOCAL statement_timeout = '5s'`); err != nil {
@@ -99,12 +99,14 @@ func (s *Store) Review(ctx context.Context, p Proposal, by Confirmer) (Review, e
 		if err != nil {
 			return err
 		}
-		out = got.review
+		out, record = got.review, got.record
 		return errRollback
 	})
 	if !errors.Is(err, errRollback) {
 		return Review{}, err
 	}
+	// Outside the transaction: the rule lookup may need a connection.
+	s.redactReview(ctx, p, &out, record)
 	return out, nil
 }
 
@@ -125,6 +127,8 @@ type outcome struct {
 	review  Review
 	subject string
 	refused error
+	// record is the evidence record the review shows, nil for other tools.
+	record *reviewedRecord
 }
 
 // describer collects the fields of one proposal.
@@ -137,7 +141,8 @@ type describer struct {
 	out      Review
 	// err is the first failed lookup. A record that is not there is not an
 	// error: the proposal is still shown, naming the missing id.
-	err error
+	err    error
+	record *reviewedRecord
 }
 
 func newDescriber(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, p Proposal) *describer {
@@ -276,8 +281,11 @@ func effect(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, p Proposal, appl
 			return outcome{}, err
 		}
 		d.out.Blocked = visible(blockedReason(p.ToolName, err))
-		d.out.Changes = []Change{{Field: "Input as filed", Proposed: jsonText(p.ToolInput)}}
+		d.out.Changes = []Change{}
 		review, verr := d.finish(before)
+		// Added after versioning: a refused proposal cannot be approved, and
+		// Review replaces the value with the one a reader may see.
+		review.Changes = []Change{{Field: inputAsFiled, Proposed: visible(jsonText(p.ToolInput))}}
 		review.Refusal = err
 		return outcome{review: review, refused: err}, verr
 	}
@@ -299,7 +307,7 @@ func effect(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, p Proposal, appl
 		d.evidenceRow(t, before.row != nil, after.row)
 	}
 	review, verr := d.finish(before)
-	return outcome{review: review, subject: subject}, verr
+	return outcome{review: review, subject: subject, record: d.record}, verr
 }
 
 // fault reports an error that says nothing about the proposal: the database
@@ -365,7 +373,9 @@ func (d *describer) finish(before state) (Review, error) {
 	// proposal cannot be approved, so it is not part of the version.
 	versioned := d.out
 	versioned.Blocked = ""
-	content, err := json.Marshal([]any{d.p.ID, d.p.ToolInput, versioned, before.row, children})
+	// tool_input is fixed for a proposal id, and hashing it would let a
+	// reader test guesses at a redacted value.
+	content, err := json.Marshal([]any{d.p.ID, versioned, before.row, children})
 	if err != nil {
 		return Review{}, fmt.Errorf("describe proposal: %w", err)
 	}
@@ -682,6 +692,7 @@ func (d *describer) evidenceRow(t target, existing bool, row map[string]json.Raw
 			d.add("Rationale", nil, rationale)
 		}
 	}
+	d.record = &reviewedRecord{kind: kind, version: text(row["schema_version"]), payload: row["payload"]}
 	for _, c := range columnsOf(evidenceColumns, row) {
 		v := d.value(c.name, row[c.name])
 		switch {
@@ -689,8 +700,6 @@ func (d *describer) evidenceRow(t target, existing bool, row map[string]json.Raw
 			continue
 		case c.name == "observed_at" && t.Seen == "" && !existing:
 			v = atApproval
-		case c.name == "payload" && strings.Contains(v, redact.Marker):
-			v += "\n(Some values are redacted before they are stored.)"
 		}
 		d.add(c.label, nil, v)
 	}

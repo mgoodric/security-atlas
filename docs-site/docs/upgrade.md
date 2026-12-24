@@ -134,6 +134,18 @@ SELECT c.bound_tenant_id AS tenant_id, c.client_id, c.name,
     release, run the check in
     [Super admin grants on accounts that cannot sign in](#super-admin-grants-on-accounts-that-cannot-sign-in).
 
+!!! warning "Steps to take before upgrading, listed further down"
+
+    Do these before you apply the release:
+
+    - [Tenant redaction rules](#tenant-redaction-rules-on-a-bundled-kind-and-version):
+      fix registrations with malformed rules, or every push of that kind and
+      version is refused.
+    - In the same section, check tenant rules for fields the platform reads,
+      such as roster and checklist fields.
+    - [Export signing keys](#export-signing-with-cosign-v31): replace an Azure
+      or GCP key that cannot sign with cosign v3.1.7.
+
 !!! warning "Addresses and installer grants"
 
     SCIM no longer changes some addresses, a `PUT` without `active` no longer
@@ -953,16 +965,197 @@ record in `evidence_records` with the proposal's `tool_input` in
 `mcp_write_proposals`. Fields covered by the kind's redaction rules are stored
 as `<<REDACTED>>`; look into that marker in any other field.
 
+### Tenant redaction rules on a bundled kind and version
+
+A tenant could register an evidence kind and version with `x-redaction-rules`
+before any release bundled it. Upgrading to a release that bundles the same kind
+and version made the bundled schema replace the tenant's registration at the next
+restart, including its rules, so later pushes were stored unredacted and no
+error was raised. This affects releases from v1.18.0 up to the one carrying this
+fix: v1.18.0, v1.20.0, v1.21.0 and v2.0.0 each bundled new kinds or versions,
+and the release after v2.1.0 adds `manual.attestation.v1` 1.4.0.
+
+Now the rules applied are the union of the tenant's and the bundled ones. A rule
+replaces the whole value it names, so where one rule names a field and another
+names something inside it, the outer one wins. The bundled schema still validates
+the payload. Rules belong to one version: they do not carry over to a later
+version of the kind.
+
+Stored records cannot be changed. The evidence detail page,
+`GET /v1/evidence/{id}` and proposal responses hide the matched values from now
+on, but the ledger, database backups and anything already copied out of them
+still hold them. With NATS ingestion, the stream also keeps the records as they
+were pushed, before redaction, for up to 7 days by default. Rotate any secret that was stored. Pushing an affected record
+again under its old `idempotency_key` now returns 409, because the redacted
+content differs from the stored content.
+
+To find affected tenants and records, run as `atlas_migrate`. The queries only
+read, and print no payload values. The first lists registrations whose rules a
+bundled schema hid:
+
+```sql
+BEGIN TRANSACTION READ ONLY;
+
+SELECT t.tenant_id, t.kind, t.semver,
+       t.schema_json->'x-redaction-rules' AS tenant_rules,
+       g.schema_json->'x-redaction-rules' AS bundled_rules,
+       g.created_at AS hidden_since, t.created_at AS registered_at
+FROM evidence_kind_schemas t
+JOIN evidence_kind_schemas g
+  ON g.tenant_id IS NULL AND g.kind = t.kind AND g.semver = t.semver
+WHERE t.tenant_id IS NOT NULL
+  AND t.schema_json ? 'x-redaction-rules'
+  AND t.schema_json->'x-redaction-rules' <> '[]'::jsonb
+  AND NOT COALESCE(g.schema_json->'x-redaction-rules', '[]'::jsonb)
+          @> (t.schema_json->'x-redaction-rules')
+ORDER BY 1, 2, 3;
+```
+
+The second lists records that still hold a value one of those rules names:
+
+```sql
+WITH rules AS (
+  SELECT t.tenant_id, t.kind, t.semver, r.rule,
+         CASE WHEN r.rule ~ '^\$(\.([^.\[\]]+(\[\*\])*|(\[\*\])+))+$' THEN
+           replace(
+             regexp_replace(
+               replace(replace(r.rule, '\', '\\'), '"', '\"'),
+               '\.([^.\[]+)', '."\1"', 'g'),
+             '.[', '[')::jsonpath
+         END AS path
+  FROM evidence_kind_schemas t
+  JOIN evidence_kind_schemas g
+    ON g.tenant_id IS NULL AND g.kind = t.kind AND g.semver = t.semver
+  CROSS JOIN LATERAL jsonb_array_elements_text(
+    CASE WHEN jsonb_typeof(t.schema_json->'x-redaction-rules') = 'array'
+         THEN t.schema_json->'x-redaction-rules' ELSE '[]'::jsonb END
+  ) AS r(rule)
+  WHERE t.tenant_id IS NOT NULL
+)
+SELECT e.tenant_id, e.id AS record_id, e.evidence_kind, e.schema_version,
+       e.ingested_at, array_agg(DISTINCT x.rule) AS unredacted_rules
+FROM rules x
+JOIN evidence_records e
+  ON e.tenant_id = x.tenant_id AND e.evidence_kind = x.kind
+ AND e.schema_version = x.semver
+WHERE EXISTS (
+  SELECT 1 FROM jsonb_path_query(e.payload, x.path, '{}', true) AS v
+  WHERE v <> '"<<REDACTED>>"'::jsonb
+)
+GROUP BY e.tenant_id, e.id, e.evidence_kind, e.schema_version, e.ingested_at
+ORDER BY e.tenant_id, e.ingested_at;
+
+-- Registrations with malformed rules: fix these before upgrading.
+SELECT t.tenant_id, t.kind, t.semver,
+       t.schema_json->'x-redaction-rules' AS malformed_rules
+FROM evidence_kind_schemas t
+WHERE t.tenant_id IS NOT NULL
+  AND CASE jsonb_typeof(t.schema_json->'x-redaction-rules')
+        WHEN 'null' THEN false
+        WHEN 'array' THEN EXISTS (
+          SELECT 1
+          FROM jsonb_array_elements(t.schema_json->'x-redaction-rules') AS r(v)
+          WHERE jsonb_typeof(r.v) <> 'string'
+             OR (r.v #>> '{}') !~ '^\$(\.([^.\[\]]+(\[\*\])*|(\[\*\])+))+$')
+        ELSE t.schema_json ? 'x-redaction-rules'
+      END
+ORDER BY 1, 2, 3;
+
+COMMIT;
+```
+
+The second query can list a record whose payload has an array where a rule
+expects an object, or the reverse; check such a row by hand.
+It skips a rule that is not a valid path, or rules that are not an array. The
+first query still lists those registrations: check their records by hand.
+
+The third query lists every tenant registration whose rules the platform cannot
+apply. From the upgrade, every push of such a kind and version is refused. A
+tenant-only kind was already refused as unknown, so nothing was stored for it. A
+registered version cannot be registered again, so as `atlas_migrate` set the
+rules to valid ones (`$.field`, `$.parent.child`, `$.items[*].field`). The
+UPDATE replaces the whole list of rules, so include every rule that was already
+valid, or it is dropped:
+
+```sql
+UPDATE evidence_kind_schemas
+SET schema_json = jsonb_set(schema_json, '{x-redaction-rules}', '["$.field"]')
+WHERE tenant_id = '<tenant_id>' AND kind = '<kind>' AND semver = '<semver>';
+```
+
+Where a bundled schema hid such a registration, records already stored may hold
+the values its rules meant to hide.
+
+Rules that were being ignored apply again from the upgrade, including to fields
+the platform itself reads. Control evaluations, HRIS roster sync
+(`source_hris`, `worker_id`, `employment_status`, `work_email`) and personnel
+security checklists (`checklist_id`) then see `<<REDACTED>>` in a covered field.
+For example, a rule on `worker_id` makes roster sync treat every worker from one
+source as the same person. Check the first query's `tenant_rules` for such
+fields before upgrading. A tenant rule on `worker_id` or `checklist_id` now
+applies and can break roster or checklist matching.
+
+With NATS ingestion, the personnel security subscriber reads
+`hris.worker_lifecycle.v1` records from the stream before redaction, so a rule
+on the worker id or work email does not apply to what it stores in the
+checklist tables.
+
+A push is now refused with 503 (`schema_registry_unavailable`), or gRPC
+`Unavailable`, when the registry cannot be read, and nothing is stored. The
+server log line `ingest: redaction lookup failed`, `schema lookup failed` or
+`schema read failed` gives the cause. With NATS ingestion (`NATS_URL` set) the
+push has already been accepted, so the pusher sees no error: the consumer
+redelivers the record until the read succeeds.
+
+A push of a kind and version whose stored schema has a malformed
+`x-redaction-rules`, or no longer compiles, is refused with 422
+(`schema_unusable`), or gRPC `FailedPrecondition`, and is not retried. With
+NATS ingestion the record is dropped, and the receipt status and
+`evidence_audit_log` show `rejected_schema_unusable` with the cause. SQL cannot
+find schemas that no longer compile; watch for that decision after the upgrade.
+Registering a schema with malformed rules is now refused (400).
+
 ### Withheld evidence payloads
 
 `GET /v1/evidence/{id}` and the evidence detail page apply the kind's current
-redaction rules before showing a payload. When the rules are not available,
+redaction rules before showing a payload. When the rules cannot be applied,
 for example because the record names no kind or schema version, they are not
-registered, or the lookup fails, the record is returned with `payload: null` and
-`payload_withheld: "payload withheld: its schema isn't available"`. The stored
+registered, the lookup fails, or the stored payload cannot be parsed or
+redacted, the record is returned with `payload: null` and
+`payload_withheld: "payload withheld: its redaction rules could not be applied"`. The stored
 record is not changed. The server log line `controldetail: evidence payload
-withheld` gives the cause. Registering the kind and version, or fixing the
-lookup, shows the payload again.
+withheld` gives the cause. Registering a missing kind and version, or fixing a
+failed lookup, shows the payload again.
+
+### Proposal payloads and schema refusals
+
+`GET /v1/mcp/write-proposals`, `GET /v1/mcp/write-proposals/{id}`, the filing,
+confirm, reject and withdraw responses and the approval page redact
+`tool_input.payload` under the kind's current rules, or return it as `null` with
+`payload_withheld` when the rules cannot be applied. The rationale of an
+`update_control_state` proposal is returned as filed. Fields a tool does not take,
+on proposals filed before they were refused, show as `<<REDACTED>>` or are
+withheld. A review that withholds a payload has no `version`, so confirm
+refuses it (400) and the approval page does not offer approval. Reading the
+proposal again once the rules can be applied returns a version. Approving still
+applies the stored proposal. A pending
+proposal whose evidence kind is no longer registered can be rejected or
+withdrawn, even when a record exists under its key. When that record matches
+the proposal outside its payload, or the proposal's input can no longer be
+built into a record, the record stays in the ledger, and the server log and the
+decision's audit row (`recorded_evidence_id`) name it.
+
+A payload a schema refuses is now described by field path and rule, for example
+`at '/status': enum: want one of [open closed]`, in push responses, confirm
+responses, server logs and `evidence_audit_log.reason_code`. The refused value,
+and the names of properties the schema does not take, are no longer repeated.
+Where a schema accepts arbitrary property names, the path can include a name the
+sender chose, so do not put secrets in property names.
+Clients that parsed the earlier message text need updating.
+
+Audit rows written before the upgrade are not rewritten. Their `reason_code`
+can still quote refused values, so treat it and older server logs as holding
+evidence content.
 
 ### Bootstrap token
 

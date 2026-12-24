@@ -578,7 +578,8 @@ func isPoison(d ingest.Decision) bool {
 		ingest.DecisionRejectedScopeViolation,
 		ingest.DecisionRejectedObservedAtSkew,
 		ingest.DecisionRejectedOversized,
-		ingest.DecisionRejectedUnauthenticated:
+		ingest.DecisionRejectedUnauthenticated,
+		ingest.DecisionRejectedSchemaUnusable:
 		return true
 	}
 	return false

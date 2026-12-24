@@ -85,6 +85,11 @@ func WriteConcurrentFreeze(w http.ResponseWriter, msg string) {
 	})
 }
 
+// CodeSchemaUnusable is the stable `code` on a write refused because the
+// stored schema of its evidence kind and version cannot be used. Retrying
+// does not help.
+const CodeSchemaUnusable = "schema_unusable"
+
 // CodeSelfApproval is the stable `code` on an approval refused because the
 // approver is the requester (or an author of the draft) and the organisation
 // has not turned on Allow self-approval (ADR 0024). The web client names the

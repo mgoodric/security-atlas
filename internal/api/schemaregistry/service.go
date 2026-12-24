@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"sync"
 
 	"github.com/google/uuid"
@@ -50,9 +51,8 @@ type storedSchema struct {
 }
 
 type tenantRow struct {
-	compiled  *jsonschema.Schema
-	stored    storedSchema
-	redaction []string
+	compiled *jsonschema.Schema
+	stored   storedSchema
 }
 
 // NewService constructs a DB-backed Service. The pool is the app-role
@@ -236,79 +236,153 @@ func NewEmbedded(root fs.FS) (*Service, error) {
 
 // IsRegisteredForTenant implements ingest.TenantAwareRegistry (slice 015).
 // Returns true if (kind, semver) is registered globally OR as a private
-// kind under tenantID. The global cache is hot; tenant-private kinds
-// fall through to the lookupCompiled slow path which hits the DB once
-// per (tenant, kind, semver) then memoizes.
+// kind under tenantID.
 //
 // AC-6 / TestAC6_RedactionAtIngestion depends on this: the test
 // registers `secret.scan.v1` as a tenant-private kind, so a
 // global-only IsRegistered probe would reject the push as unknown
 // and the consumer would Term it as poison.
 func (s *Service) IsRegisteredForTenant(ctx context.Context, tenantID, kind, version string) bool {
-	if s.cache.IsRegistered(kind, version) {
-		return true
-	}
-	if tenantID == "" {
-		return false
-	}
-	s.mu.RLock()
-	if m, ok := s.tenantSch[tenantID]; ok {
-		if _, ok := m[cacheKey(kind, version)]; ok {
-			s.mu.RUnlock()
-			return true
-		}
-	}
-	s.mu.RUnlock()
-	// Slow path: hydrate the tenant cache from the DB. lookupCompiled
-	// returns ErrUnknownKind when the row is absent for both tenant
-	// and global namespace, which we map to false.
-	if _, err := s.lookupCompiled(ctx, tenantID, kind, version); err == nil {
-		return true
-	}
-	return false
+	ok, err := s.LookupRegistered(ctx, tenantID, kind, version)
+	return err == nil && ok
 }
 
-// RedactionRulesFor implements ingest.RedactionLookup (slice 015). Returns
-// the JSONPath rule list for (tenantID, kind, semver) — tenant-private
-// rows shadow global rows. Empty slice + nil error means "no rules". A
-// lookup that fails, or does not find the kind, is an error.
+// LookupRegistered is IsRegisteredForTenant that tells a failed read apart
+// from an unregistered kind, so ingest can ask for a retry instead of
+// refusing the record for good.
+func (s *Service) LookupRegistered(ctx context.Context, tenantID, kind, version string) (bool, error) {
+	if s.cache.IsRegistered(kind, version) {
+		return true, nil
+	}
+	if tenantID == "" {
+		return false, nil
+	}
+	// lookupCompiled reads the database once per (tenant, kind, semver)
+	// and memoizes.
+	_, err := s.lookupCompiled(ctx, tenantID, kind, version)
+	if errors.Is(err, ErrUnknownKind) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// RedactionRulesFor implements redact.Lookup (slice 015). It returns the
+// union of the bundled (global) schema's rules for (kind, semver) and the
+// rules of the tenant's own registration of the same (kind, semver), which
+// a later release may also bundle. A rule only ever replaces a whole value
+// with redact.Marker, so the union is the stricter of the two: a rule on a
+// parent path covers one on its child, whichever side declares it.
+//
+// The tenant's rows are read from the database on every call and never
+// cached: a registration made on another replica applies at once, and a
+// stale answer would write plaintext to an append-only ledger. Inside a
+// caller's transaction (redact.WithTx) the read runs on it.
+//
+// Empty slice + nil error means "no rules". A read that fails, or a kind
+// that is not found, is an error: the caller must not fall back to part of
+// the rules.
 func (s *Service) RedactionRulesFor(ctx context.Context, tenantID, kind, version string) ([]string, error) {
-	if tenantID != "" {
-		s.mu.RLock()
-		if m, ok := s.tenantSch[tenantID]; ok {
-			if row, ok := m[cacheKey(kind, version)]; ok {
-				out := append([]string(nil), row.redaction...)
-				s.mu.RUnlock()
-				return out, nil
+	s.mu.RLock()
+	key := cacheKey(kind, version)
+	_, known := s.compiled[key]
+	rules := append([]string(nil), s.redaction[key]...)
+	s.mu.RUnlock()
+
+	// A NewEmbedded Service has no pool and holds bundled schemas only.
+	var rows []RegisteredSchema
+	if tenantID != "" && s.pool != nil {
+		var err error
+		if rows, err = s.redactionRows(ctx, tenantID, kind, version); err != nil {
+			return nil, err
+		}
+	}
+	if !known && len(rows) == 0 {
+		return nil, ErrUnknownKind
+	}
+	for _, row := range rows {
+		more, err := redact.ExtractRulesFromSchema(row.SchemaJSON)
+		if err != nil {
+			return nil, fmt.Errorf("%w: redaction rules %s/%s: %w", ErrSchemaUnusable, kind, version, err)
+		}
+		for _, r := range more {
+			if !slices.Contains(rules, r) {
+				rules = append(rules, r)
 			}
 		}
-		s.mu.RUnlock()
 	}
-	s.mu.RLock()
-	rules, ok := s.redaction[cacheKey(kind, version)]
-	s.mu.RUnlock()
-	if ok {
-		return append([]string(nil), rules...), nil
+	return rules, nil
+}
+
+// redactionRows reads the tenant's row and the global row for (kind,
+// semver), whichever exist. The global one is read too because a replica's
+// cache can predate the release that bundled it.
+func (s *Service) redactionRows(ctx context.Context, tenantID, kind, version string) ([]RegisteredSchema, error) {
+	tenantUUID, err := uuid.Parse(tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("tenant_id must be a UUID: %w", err)
 	}
-	// Tenant-private kinds might exist that haven't been hydrated into the
-	// tenant cache yet. Defer to lookupCompiled to load the row, then
-	// re-check the tenant cache. We re-use the existing slow path rather
-	// than duplicating it.
-	if _, err := s.lookupCompiled(ctx, tenantID, kind, version); err != nil {
-		return nil, err
+	var out []RegisteredSchema
+	read := func(tx pgx.Tx) error {
+		q := dbx.New(tx)
+		// Prefers the tenant's row, else returns the global one.
+		row, gerr := q.GetEvidenceKindSchemaForTenant(ctx, dbx.GetEvidenceKindSchemaForTenantParams{
+			TenantID: pgtype.UUID{Bytes: tenantUUID, Valid: true},
+			Kind:     kind, Semver: version,
+		})
+		if errors.Is(gerr, pgx.ErrNoRows) {
+			return nil
+		}
+		if gerr != nil {
+			return gerr
+		}
+		out = append(out, toRegistered(row))
+		if !row.TenantID.Valid {
+			return nil
+		}
+		global, gerr := q.GetEvidenceKindSchemaGlobal(ctx, dbx.GetEvidenceKindSchemaGlobalParams{
+			Kind: kind, Semver: version,
+		})
+		if errors.Is(gerr, pgx.ErrNoRows) {
+			return nil
+		}
+		if gerr != nil {
+			return gerr
+		}
+		out = append(out, toRegistered(global))
+		return nil
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if row, ok := s.tenantSch[tenantID][cacheKey(kind, version)]; ok {
-		return append([]string(nil), row.redaction...), nil
+	if err = s.readAsTenant(ctx, tenantID, read); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrRegistryReadFailed, err)
 	}
-	return nil, nil
+	return out, nil
+}
+
+// readAsTenant runs read with the tenant GUC set, on the caller's
+// transaction when ctx carries one (redact.WithTx), so a caller holding a
+// pooled connection does not need a second. Without the GUC, RLS hides the
+// tenant's rows.
+func (s *Service) readAsTenant(ctx context.Context, tenantID string, read func(pgx.Tx) error) error {
+	apply := func(tx pgx.Tx) error {
+		tctx, err := tenancy.WithTenant(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		if err := tenancy.ApplyTenant(tctx, tx); err != nil {
+			return err
+		}
+		return read(tx)
+	}
+	if tx, ok := redact.TxFrom(ctx); ok {
+		return apply(tx)
+	}
+	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, apply)
 }
 
 // ValidatePayload checks `payload` (the raw JSON bytes of an evidence
 // record's payload field) against the JSON Schema for (kind, semver).
-// Slice 013 calls this on the push hot path. Tenant-private kinds win
-// over a global kind of the same (kind, semver). Returns nil on conform;
+// Slice 013 calls this on the push hot path. A bundled schema wins over a
+// tenant's own of the same (kind, semver): the platform's writers build
+// payloads for the bundled one. Returns nil on conform;
 // ErrUnknownKind if the (kind, semver) is not registered; or a wrapped
 // validation error.
 func (s *Service) ValidatePayload(ctx context.Context, tenantID, kind, version string, payload []byte) error {
@@ -319,10 +393,10 @@ func (s *Service) ValidatePayload(ctx context.Context, tenantID, kind, version s
 
 	var v any
 	if err := json.Unmarshal(payload, &v); err != nil {
-		return fmt.Errorf("decode payload: %w", err)
+		return errors.New("decode payload: not valid JSON")
 	}
 	if err := compiled.Validate(v); err != nil {
-		return fmt.Errorf("schema %s/%s rejected payload: %w", kind, version, err)
+		return fmt.Errorf("schema %s/%s rejected payload: %s", kind, version, violations(err))
 	}
 	return nil
 }
@@ -335,6 +409,11 @@ var ErrUnknownKind = errors.New("schemaregistry: unknown (kind, semver)")
 // not be read. It is distinct from ErrUnknownKind so read-surface handlers
 // can return a retryable dependency-failure status without leaking DB detail.
 var ErrRegistryReadFailed = errors.New("schemaregistry: registry read failed")
+
+// ErrSchemaUnusable means the stored schema for (kind, semver) was read but
+// cannot be used: it no longer compiles, or its x-redaction-rules are
+// malformed. Unlike ErrRegistryReadFailed, retrying does not help.
+var ErrSchemaUnusable = errors.New("schemaregistry: stored schema cannot be used")
 
 // ErrUnauthorized is returned by Register when the caller's credential is
 // not flagged admin. Translates to HTTP 403 at the handler.
@@ -422,6 +501,11 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (Registered
 	}
 	if _, err := compileSchema(req.SchemaJSON); err != nil {
 		return RegisteredSchema{}, fmt.Errorf("schema is not valid JSON Schema 2020-12: %w", err)
+	}
+	// A rule the redactor cannot apply would refuse every push of this
+	// version, and a registered version cannot be replaced.
+	if _, err := redact.ExtractRulesFromSchema(req.SchemaJSON); err != nil {
+		return RegisteredSchema{}, err
 	}
 
 	// All RLS-bound work runs inside a transaction with the tenant GUC
@@ -571,14 +655,7 @@ func (s *Service) Get(ctx context.Context, tenantID, kind, version string) (Regi
 	}
 	var out RegisteredSchema
 	var unknown bool
-	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		tctx, terr := tenancy.WithTenant(ctx, tenantID)
-		if terr != nil {
-			return terr
-		}
-		if terr := tenancy.ApplyTenant(tctx, tx); terr != nil {
-			return terr
-		}
+	err = s.readAsTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		row, gerr := dbx.New(tx).GetEvidenceKindSchemaForTenant(ctx, dbx.GetEvidenceKindSchemaForTenantParams{
 			TenantID: pgtype.UUID{Bytes: tenantUUID, Valid: true},
 			Kind:     kind, Semver: version,
@@ -603,24 +680,19 @@ func (s *Service) Get(ctx context.Context, tenantID, kind, version string) (Regi
 }
 
 // lookupCompiled returns the compiled validator for (tenantID, kind,
-// semver). Loads from DB on cache miss. Tenant rows shadow global rows.
+// semver). Loads from DB on cache miss. A loaded global schema wins over a
+// tenant's own.
 func (s *Service) lookupCompiled(ctx context.Context, tenantID, kind, version string) (*jsonschema.Schema, error) {
-	// Tenant-private first.
-	if tenantID != "" {
-		s.mu.RLock()
-		if m, ok := s.tenantSch[tenantID]; ok {
-			if row, ok := m[cacheKey(kind, version)]; ok {
-				s.mu.RUnlock()
-				return row.compiled, nil
-			}
-		}
-		s.mu.RUnlock()
-	}
-	// Then global.
+	// Global first: a tenant validator cached before the global rows were
+	// loaded must not outlive the load.
 	s.mu.RLock()
 	if c, ok := s.compiled[cacheKey(kind, version)]; ok {
 		s.mu.RUnlock()
 		return c, nil
+	}
+	if row, ok := s.tenantSch[tenantID][cacheKey(kind, version)]; ok {
+		s.mu.RUnlock()
+		return row.compiled, nil
 	}
 	s.mu.RUnlock()
 
@@ -630,21 +702,18 @@ func (s *Service) lookupCompiled(ctx context.Context, tenantID, kind, version st
 	if tenantID != "" && s.pool != nil {
 		row, err := s.Get(ctx, tenantID, kind, version)
 		if err != nil && !errors.Is(err, ErrUnknownKind) {
-			return nil, err
+			// Every other failure, a failed begin included, is a read
+			// that can be retried.
+			return nil, fmt.Errorf("%w: %w", ErrRegistryReadFailed, err)
 		}
 		if err == nil && row.TenantID == tenantID {
 			compiled, err := compileSchema(row.SchemaJSON)
 			if err != nil {
-				return nil, fmt.Errorf("compile tenant schema: %w", err)
+				return nil, fmt.Errorf("%w: compile tenant schema %s/%s: %w", ErrSchemaUnusable, kind, version, err)
 			}
 			s.mu.Lock()
 			if s.tenantSch[tenantID] == nil {
 				s.tenantSch[tenantID] = map[string]*tenantRow{}
-			}
-			rules, rerr := redact.ExtractRulesFromSchema(row.SchemaJSON)
-			if rerr != nil {
-				s.mu.Unlock()
-				return nil, fmt.Errorf("tenant redaction rules: %w", rerr)
 			}
 			s.tenantSch[tenantID][cacheKey(kind, version)] = &tenantRow{
 				compiled: compiled,
@@ -655,7 +724,6 @@ func (s *Service) lookupCompiled(ctx context.Context, tenantID, kind, version st
 					owner:             row.Owner,
 					defaultSCFAnchors: row.DefaultSCFAnchors,
 				},
-				redaction: rules,
 			}
 			s.mu.Unlock()
 			return compiled, nil
