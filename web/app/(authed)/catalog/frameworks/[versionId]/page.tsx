@@ -11,6 +11,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 
+import { CarryOver } from "@/components/mappings/carry-over";
 import { MappingImport } from "@/components/mappings/mapping-import";
 import { PageShell } from "@/components/shell/page-shell";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -94,6 +95,9 @@ export default function FrameworkVersionPage() {
                 each one marked Needs remapping.
               </AlertDescription>
             </Alert>
+          ) : null}
+          {own && q.data.version.status === "current" ? (
+            <CarryOver versionId={versionId} release={q.data.scf_release} />
           ) : null}
           <div className="flex flex-wrap items-center gap-4">
             <Input

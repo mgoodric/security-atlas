@@ -167,6 +167,41 @@ func readOwn(ctx context.Context, tx pgx.Tx, tenantID, frameworkID uuid.UUID, lo
 	return f, nil
 }
 
+// Own is one of the organisation's own frameworks, for a writer elsewhere
+// that must run beside neither a rename nor a removal.
+type Own struct {
+	ID   uuid.UUID
+	Slug string
+	// Versions are newest first.
+	Versions []OwnVersion
+}
+
+// OwnVersion is one version of an Own framework.
+type OwnVersion struct {
+	ID      uuid.UUID
+	Version string
+	Current bool
+}
+
+// OwnOfVersion reads the framework versionID belongs to; a bundled, another
+// tenant's and an unknown version are all ErrNotFound. lock holds the
+// framework and its versions as Rename and Remove do, in the same order.
+func OwnOfVersion(ctx context.Context, tx pgx.Tx, tenantID, versionID uuid.UUID, lock bool) (Own, error) {
+	frameworkID, err := frameworkOf(ctx, tx, tenantID, versionID)
+	if err != nil {
+		return Own{}, err
+	}
+	f, err := readOwn(ctx, tx, tenantID, frameworkID, lock)
+	if err != nil {
+		return Own{}, err
+	}
+	out := Own{ID: f.id, Slug: f.slug}
+	for _, v := range f.versions {
+		out.Versions = append(out.Versions, OwnVersion{ID: v.ID, Version: v.Version, Current: v.Current})
+	}
+	return out, nil
+}
+
 // removal describes removing versionID, or the whole framework when it is
 // uuid.Nil or names the only version.
 func removal(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, f ownFramework, versionID uuid.UUID) (Removal, error) {

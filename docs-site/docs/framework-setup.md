@@ -293,9 +293,8 @@ A workbook that unpacks to more than 64 MiB is refused.
 The name can't be that of a bundled framework. A version is never edited:
 to correct one, upload the whole list again under the same name with a new
 version. The new version becomes current and the earlier one stays
-readable. Mappings stay on the version they were made on: map the new
-version again, for example by loading the same file with the new
-`framework_version`.
+readable. Mappings stay on the version they were made on, and you can
+[carry them over](#carry-mappings-to-a-corrected-version) to the new one.
 
 ### Map your framework to SCF
 
@@ -329,6 +328,35 @@ To load many mappings, use **Load mappings from a file** on the framework
 page. The file and its rules are those of `atlas-cli mappings import`; the
 page shows the `framework`, `framework_version` and `scf_release` values for
 this list.
+
+A CSV export of your mappings (`GET /v1/mapping-overlays/export`, or
+`atlas-cli mappings export`) loads again as it is. The columns the export
+adds are accepted and not written. Retired rows, and rows that match a
+mapping you already have exactly, are skipped and counted. An import takes
+at most 5,000 rows and 4 MiB, retired rows included, while an export can be
+larger: export with `?status=active` to leave the retired rows out.
+
+### Carry mappings to a corrected version
+
+After you add a corrected version, open it. An admin or GRC engineer sees
+the active mappings of the newest earlier version that has any, and can
+choose another version that has some. They are sorted by what happened to
+the requirement's code:
+
+| Group                   | What it means                               | Ticked |
+| ----------------------- | ------------------------------------------- | ------ |
+| Same code and text      | Code, title and description are unchanged.  | Yes    |
+| Text changed            | Same code; the old and new text are shown.  | No     |
+| Not in this version     | The code is gone. Nothing can be carried.   | -      |
+| Already on this version | The same requirement and anchor are mapped. | -      |
+
+A mapping made on an older SCF release is marked and not ticked: its copy
+would not count until remapped.
+
+Nothing is added until you select **Carry over**. Each copy keeps its
+anchor, SCF release, relationship, strength, rationale and source, and gets
+its own entry in the audit log, naming you and the mapping it was copied
+from. The earlier version's mappings stay as they are.
 
 When a new SCF release is imported, a mapping whose anchor kept its code and
 title is carried over. Any other stays on the old release, stops counting,
