@@ -154,6 +154,112 @@ test("map an uploaded requirement to SCF and retire the mapping", async ({
   await mapping.getByLabel("Reason for retiring").fill("Wrong anchor");
   await mapping.getByRole("button", { name: "Retire mapping" }).click();
   await expect(page.getByTestId("requirement-not-mapped")).toBeVisible();
+  // The row is gone; focus stays on the card (#3374).
+  await expect(mapping).toHaveCount(0);
+  await expect(
+    page.getByTestId("requirement-mapping").getByText("Map to SCF", {
+      exact: true,
+    }),
+  ).toBeFocused();
+});
+
+// #3374 — focus after a retire: it stays on the form when the retire fails,
+// moves to the next mapping's button, and falls back to the card's title when
+// someone else retired the last one first.
+test("a retire keeps the keyboard user's place", async ({
+  authedPage: page,
+}) => {
+  await signInToTenant(page, {
+    tenantId: TENANT,
+    userId: ADMIN,
+    roles: ["admin"],
+  });
+  await page.goto("/catalog/frameworks/import");
+  await page.getByLabel("Framework name").fill(`Focus rules ${Date.now()}`);
+  await page.getByLabel("Version").fill("1");
+  await page.getByLabel("Requirements file").setInputFiles({
+    name: "rules.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("Code,Title\nA.1,Use two factors"),
+  });
+  await page.getByRole("button", { name: "Preview" }).click();
+  await page.getByRole("button", { name: "Add 1 requirements" }).click();
+
+  const card = page.getByTestId("mapping-import");
+  await expect(card.locator("code")).toHaveCount(3);
+  const [slug, version, release] = await card.locator("code").allInnerTexts();
+  const line = (anchor: string) =>
+    `${slug},${version},A.1,${release},${anchor},subset_of,0.5,Focus,e2e\n`;
+  await card.getByLabel("Mappings file").setInputFiles({
+    name: "mappings.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      "framework,framework_version,requirement_code,scf_release,anchor_code,relationship_type,strength,rationale,source_ref\n" +
+        line("ZZ-3220") +
+        line("ZZ-3374"),
+    ),
+  });
+  await card.getByRole("button", { name: "Load mappings" }).click();
+  await expect(card.getByRole("status")).toContainText("2 mappings loaded.");
+  await page.getByRole("link", { name: "A.1" }).click();
+
+  const rows = page.getByTestId("requirement-mapping-row");
+  await expect(rows).toHaveCount(2);
+  const first = rows.first();
+  const submit = first.getByRole("button", { name: "Retire mapping" });
+
+  // A failed retire keeps its row, and focus stays on the button, which says
+  // that the request is running until it ends.
+  let finish = () => {};
+  const held = new Promise<void>((resolve) => (finish = resolve));
+  await page.route("**/api/mapping-overlays/*/retire", async (route) => {
+    await held;
+    await route.fulfill({ status: 500, json: { error: "nope" } });
+  });
+  await first.getByRole("button", { name: "Retire" }).click();
+  await first.getByLabel("Reason for retiring").fill("Wrong anchor");
+  await submit.click();
+  const running = first.getByRole("button", { name: "Retiring…" });
+  await expect(running).toBeFocused();
+  await expect(running).toHaveAttribute("aria-disabled", "true");
+  finish();
+  await expect(first.getByRole("alert")).toBeVisible();
+  await expect(submit).toBeFocused();
+  await page.unroute("**/api/mapping-overlays/*/retire");
+
+  // With another mapping left, focus goes to its button.
+  const kept = (await rows.nth(1).locator("span").first().innerText()).trim();
+  await submit.click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText(kept);
+  await expect(rows.getByRole("button", { name: "Retire" })).toBeFocused();
+
+  // Someone else retires it while the form is open: the retire fails, the row
+  // goes, and focus lands on the card.
+  await rows.getByRole("button", { name: "Retire" }).click();
+  await rows.getByLabel("Reason for retiring").fill("Wrong anchor");
+  const listed = await page.request.get(
+    `/api/mapping-overlays?framework=${slug}&requirement=A.1`,
+  );
+  const edges = (await listed.json()).overlay_edges as {
+    id: string;
+    anchor_code: string;
+  }[];
+  const id = edges.find((e) => e.anchor_code === kept)!.id;
+  const gone = await page.request.post(`/api/mapping-overlays/${id}/retire`, {
+    data: { reason: "Retired elsewhere" },
+  });
+  expect(gone.ok()).toBe(true);
+  await rows.getByRole("button", { name: "Retire mapping" }).click();
+  await expect(rows).toHaveCount(0);
+  await expect(
+    page.getByTestId("requirement-mapping").getByRole("alert"),
+  ).toContainText(`${kept}: `);
+  await expect(
+    page.getByTestId("requirement-mapping").getByText("Map to SCF", {
+      exact: true,
+    }),
+  ).toBeFocused();
 });
 
 // A corrected version of an uploaded framework: the preview says mappings
@@ -535,7 +641,9 @@ test("a bundled framework takes a mapping file, and its mappings retire", async 
   await mine.getByRole("button", { name: "Retire" }).click();
   await mine.getByLabel("Reason for retiring").fill("Wrong anchor");
   await mine.getByRole("button", { name: "Retire mapping" }).click();
-  await expect(mine).toHaveCount(0);
+  // Retiring the last one keeps the card, so focus has a place (#3374).
+  await expect(mine.getByTestId("requirement-mapping-row")).toHaveCount(0);
+  await expect(mine.getByText("Your mappings", { exact: true })).toBeFocused();
 });
 
 // #3329 — load and retire are for admins and GRC engineers; the list stays

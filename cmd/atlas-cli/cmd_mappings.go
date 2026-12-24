@@ -121,7 +121,7 @@ func newMappingsOverlayAuditedUnderCmd() *cobra.Command {
 				}
 				if n := hdr.Get("X-Atlas-Unresolved-References"); n != "" && n != "0" {
 					_, _ = fmt.Fprintf(cmd.ErrOrStderr(),
-						"warning: %s tested-under reference(s) do not resolve; run without --csv to list them\n", printable(n))
+						"warning: %s tested-under reference(s) do not resolve; see the rows whose row_type is unresolved\n", printable(n))
 				}
 				if outPath == "" {
 					_, err = out.Write(raw)

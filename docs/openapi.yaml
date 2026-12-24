@@ -4941,7 +4941,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/mapping-overlays/audited-under/export:
     get:
-      summary: GET /v1/mapping-overlays/audited-under/export — the audited-under report as CSV, streamed; X-Atlas-Truncated and X-Atlas-Unresolved-References headers; ?framework, ?limit
+      summary: "GET /v1/mapping-overlays/audited-under/export — the audited-under report as CSV, streamed: its gap rows, then one row per unresolved tested-under reference, told apart by the last column, row_type (gap or unresolved); X-Atlas-Truncated and X-Atlas-Unresolved-References headers; ?framework, ?limit"
       tags: [mapping-overlays]
       operationId: get-v1-mapping-overlays-audited-under-export
       security:

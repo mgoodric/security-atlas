@@ -205,8 +205,8 @@ func TestMappingsOverlayAuditedUnder_CSVReadsTheExport(t *testing.T) {
 	}
 }
 
-// A cut or partly unresolved export says so on stderr, since the CSV
-// itself cannot (#2324).
+// A cut or partly unresolved export says so on stderr: the CSV cannot say
+// it was cut (#2324), and its unresolved rows are easy to miss (#3374).
 func TestMappingsOverlayAuditedUnder_CSVWarnsWhenTruncated(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/csv")
@@ -223,7 +223,7 @@ func TestMappingsOverlayAuditedUnder_CSVWarnsWhenTruncated(t *testing.T) {
 	for _, want := range []string{
 		"framework,requirement_code",
 		"warning: the report was truncated at its row cap",
-		"warning: 2 tested-under reference(s) do not resolve",
+		"warning: 2 tested-under reference(s) do not resolve; see the rows whose row_type is unresolved",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)

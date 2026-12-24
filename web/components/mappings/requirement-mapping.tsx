@@ -4,7 +4,12 @@
 // retire a mapping (#3329: retiring also on bundled frameworks). The platform keeps the role guard (admin or
 // grc_engineer) and the validation; a refusal is shown inline.
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 
@@ -19,6 +24,10 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import {
+  useFocusAfterRemoval,
+  useTriggerRefs,
+} from "@/components/ui/row-actions";
 import { addOverlayEdge, OVERLAY_RELATIONSHIPS } from "@/lib/api/audited-under";
 import { APIError } from "@/lib/api/base";
 import {
@@ -68,14 +77,38 @@ export function RequirementMapping({
   );
   const { current, stale, twins } = splitMappings(mine, release);
 
+  // A retired row takes focus with it (#3374). The card's title is the last
+  // resort, so the card stays once a retire has been asked for, even when a
+  // bundled framework has no mapping left.
+  const titleRef = useRef<HTMLDivElement>(null);
+  const triggers = useTriggerRefs();
+  const [retireAsked, setRetireAsked] = useState(false);
+  // A retire can fail and still lose its row (someone else got there first),
+  // so the card says why once the row has gone.
+  const [failed, setFailed] = useState<{ edge: OverlayEdge; why: string }>();
+  const retiring = useIsMutating({
+    mutationKey: ["retire-mapping", requirement.id],
+  });
+  const removal = useFocusAfterRemoval(
+    [...current, ...stale].map((e) => e.id),
+    {
+      get: triggers.get,
+      fallback: () => titleRef.current,
+      settled: retiring === 0,
+    },
+  );
+
   // Nothing of yours to retire, or a role that may not read the mappings.
   const refused = q.error instanceof APIError && q.error.status === 403;
-  if (retireOnly && mine.length === 0 && (!q.error || refused)) return null;
+  if (retireOnly && !retireAsked && mine.length === 0 && (!q.error || refused))
+    return null;
 
   return (
     <Card data-testid="requirement-mapping">
       <CardHeader>
-        <CardTitle>{listOnly ? "Your mappings" : "Map to SCF"}</CardTitle>
+        <CardTitle ref={titleRef} tabIndex={-1}>
+          {listOnly ? "Your mappings" : "Map to SCF"}
+        </CardTitle>
         <CardDescription>
           Your mappings from this requirement to SCF anchors. Your controls on
           an anchor then count toward this requirement.
@@ -111,6 +144,11 @@ export function RequirementMapping({
             </AlertDescription>
           </Alert>
         ) : null}
+        {failed && !mine.some((e) => e.id === failed.edge.id) ? (
+          <p role="alert" className="text-destructive">
+            {failed.edge.anchor_code}: {failed.why}
+          </p>
+        ) : null}
         <ul className="space-y-2">
           {[...current, ...stale].map((e) => (
             <MappingRow
@@ -118,7 +156,14 @@ export function RequirementMapping({
               edge={e}
               stale={stale.includes(e)}
               also={twins(e).filter((t) => t.id !== e.id)}
-              onRetired={refresh}
+              onSettled={refresh}
+              onRetire={() => {
+                setRetireAsked(true);
+                setFailed(undefined);
+                removal.arm(e.id);
+              }}
+              onFailed={(why) => setFailed({ edge: e, why })}
+              triggerRef={triggers.ref(e.id)}
               canRetire={canEdit}
             />
           ))}
@@ -139,14 +184,20 @@ function MappingRow({
   edge,
   stale,
   also,
-  onRetired,
+  onSettled,
+  onRetire,
+  onFailed,
+  triggerRef,
   canRetire,
 }: {
   canRetire: boolean;
   edge: OverlayEdge;
   stale: boolean;
   also: OverlayEdge[];
-  onRetired: () => Promise<unknown>;
+  onSettled: () => Promise<unknown>;
+  onRetire: () => void;
+  onFailed: (why: string) => void;
+  triggerRef: (el: HTMLElement | null) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
@@ -164,6 +215,7 @@ function MappingRow({
     (open ? reasonRef : retireRef).current?.focus();
   }, [open]);
   const retire = useMutation({
+    mutationKey: ["retire-mapping", edge.framework_requirement_id],
     mutationFn: async () => {
       // The older-release originals of a carried mapping go with it, or the
       // requirement would ask for it to be mapped again.
@@ -171,7 +223,8 @@ function MappingRow({
         await retireMapping(e.id, reason.trim());
       }
     },
-    onSettled: onRetired,
+    onError: (err) => onFailed(err.message),
+    onSettled,
   });
   return (
     <li className="text-sm" data-testid="requirement-mapping-row">
@@ -186,7 +239,10 @@ function MappingRow({
         <span className="text-muted-foreground">{edge.rationale}</span>
         {!open && canRetire ? (
           <Button
-            ref={retireRef}
+            ref={(el) => {
+              retireRef.current = el;
+              triggerRef(el);
+            }}
             type="button"
             variant="outline"
             size="sm"
@@ -201,6 +257,8 @@ function MappingRow({
           className="mt-2 flex flex-wrap items-center gap-2"
           onSubmit={(ev) => {
             ev.preventDefault();
+            if (retire.isPending || !reason.trim()) return;
+            onRetire();
             retire.mutate();
           }}
         >
@@ -217,8 +275,11 @@ function MappingRow({
             type="submit"
             size="sm"
             disabled={!reason.trim() || retire.isPending}
+            // Stays focusable while retiring, so keyboard focus isn't lost.
+            focusableWhenDisabled
+            className="aria-disabled:opacity-50"
           >
-            Retire mapping
+            {retire.isPending ? "Retiring…" : "Retire mapping"}
           </Button>
           <Button
             type="button"

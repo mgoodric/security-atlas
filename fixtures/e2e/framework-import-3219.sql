@@ -57,3 +57,12 @@ WHERE f.slug = 'scf' AND fv.tenant_id IS NULL AND fv.status = 'current'
 ORDER BY fv.effective_from DESC NULLS LAST, fv.version DESC
 LIMIT 1
 ON CONFLICT DO NOTHING;
+
+-- #3374 — a second anchor, for a requirement with two mappings.
+INSERT INTO scf_anchors (id, framework_version_id, scf_id, family, title, description)
+SELECT '00000000-0000-0000-0000-3219a0000a02', fv.id, 'ZZ-3374', 'IAC', 'Second mapping e2e anchor', ''
+FROM framework_versions fv JOIN frameworks f ON f.id = fv.framework_id
+WHERE f.slug = 'scf' AND fv.tenant_id IS NULL AND fv.status = 'current'
+ORDER BY fv.effective_from DESC NULLS LAST, fv.version DESC
+LIMIT 1
+ON CONFLICT DO NOTHING;
