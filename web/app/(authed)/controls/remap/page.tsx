@@ -76,7 +76,7 @@ export default function RemapReviewPage() {
   return (
     <PageShell
       title="SCF remap review"
-      subtitle="Controls still on an anchor from an earlier SCF release. Approve a successor anchor, reject for now, or keep the legacy anchor."
+      subtitle="Controls and mappings still on an anchor from an earlier SCF release. Approve a successor anchor. A control can also be rejected for now, or keep its legacy anchor."
       data-testid="remap-review-page"
       actions={
         <Link

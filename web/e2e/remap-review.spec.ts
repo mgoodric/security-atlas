@@ -445,6 +445,29 @@ test.describe("mapping remap approvals", () => {
         },
       });
     });
+    // The first approval is refused, the second goes through.
+    let edgeTries = 0;
+    let edgeOpen = true;
+    await page.route("**/api/admin/crosswalk-edge-remap-proposals", (route) =>
+      route.fulfill({
+        json: {
+          proposals: edgeOpen
+            ? [
+                ...EDGES,
+                {
+                  ...EDGES[0],
+                  id: "edge-2",
+                  requirement_code: "CC7.1",
+                  legacy_scf_id: "OPS-09",
+                  legacy_anchor_title: "Retired operations anchor",
+                  class: "no_successor",
+                  successor_scf_ids: [],
+                },
+              ]
+            : [],
+        } satisfies EdgeRemapProposalsResponse,
+      }),
+    );
     await page.route(
       "**/api/admin/crosswalk-edge-remap-proposals/*/approve",
       (route) => {
@@ -452,10 +475,14 @@ test.describe("mapping remap approvals", () => {
           path: new URL(route.request().url()).pathname,
           body: route.request().postDataJSON(),
         });
-        return route.fulfill({
-          status: 409,
-          json: { error: "the edge changed since this proposal" },
-        });
+        if (edgeTries++ === 0) {
+          return route.fulfill({
+            status: 409,
+            json: { error: "the edge changed since this proposal" },
+          });
+        }
+        edgeOpen = false;
+        return route.fulfill({ json: {} });
       },
     );
     await page.goto("/controls/remap");
@@ -464,17 +491,37 @@ test.describe("mapping remap approvals", () => {
     await overlay.getByTestId("mapping-remap-approve").click();
     await expect(page.getByTestId("overlay-remaps")).toHaveCount(0);
 
-    const edge = page.getByTestId("edge-remaps");
-    const approve = edge.getByTestId("mapping-remap-approve");
+    const edges = page.getByTestId("edge-remaps");
+    await expect(edges.getByTestId("mapping-remap")).toHaveCount(2);
+    await expect(edges).toContainText("Retired operations anchor");
+    const split = edges
+      .getByTestId("mapping-remap")
+      .filter({ hasText: "CC6.1" });
+    const approve = split.getByTestId("mapping-remap-approve");
     await expect(approve).toBeDisabled();
-    await edge.getByLabel(/Anchor code in/).fill("IAC-21.2");
+    // A code the release does not have cannot be approved.
+    await split.getByLabel(/Anchor code in/).fill("IAC-99");
+    await expect(split.getByTestId("mapping-remap-chosen")).toContainText(
+      "No IAC-99",
+    );
+    await expect(approve).toBeDisabled();
+    await split.getByLabel(/Anchor code in/).fill("IAC-21.2");
+    await expect(split.getByTestId("mapping-remap-chosen")).toContainText(
+      "Privileged Session Monitoring",
+    );
     await approve.click();
-    await expect(edge.getByRole("alert")).toContainText("the edge changed");
+    await expect(split.getByRole("alert")).toContainText("the edge changed");
+    await approve.click();
+    await expect(page.getByTestId("edge-remaps")).toHaveCount(0);
 
     expect(sent).toEqual([
       {
         path: "/api/mapping-overlays/remap-proposals/00000000-0000-4000-8000-000000003329/approve",
         body: {},
+      },
+      {
+        path: "/api/admin/crosswalk-edge-remap-proposals/edge-1/approve",
+        body: { scf_id: "IAC-21.2" },
       },
       {
         path: "/api/admin/crosswalk-edge-remap-proposals/edge-1/approve",

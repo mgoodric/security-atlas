@@ -284,83 +284,41 @@ test("the mapping card says when it is loading and searching", async ({
 });
 
 // #3329 — the organisation's mappings on a bundled framework are loaded on
-// the framework page and retired on the requirement page. Both reads are
-// shaped here; no bundled catalog is needed.
+// the framework page and retired on the requirement page. Real platform,
+// demo tenant; fixtures/e2e/bundled-mapping.sql seeds the framework.
 test("a bundled framework takes a mapping file, and its mappings retire", async ({
   authedPage: page,
 }) => {
-  const versionId = "00000000-0000-0000-0000-000000003330";
-  const requirementId = "00000000-0000-0000-0000-000000003331";
-  const framework = {
-    id: "00000000-0000-0000-0000-000000003332",
-    slug: "soc2",
-    name: "SOC 2",
-    organisation_owned: false,
-  };
-  let retired: unknown;
-  await signInToTenant(page, {
-    tenantId: TENANT,
-    userId: ADMIN,
-    roles: ["admin"],
-  });
-  await page.route("**/api/frameworks/versions/*/requirements", (route) =>
-    route.fulfill({
-      json: {
-        framework: { ...framework, issuer: "" },
-        version: { id: versionId, version: "2017", status: "current" },
-        scf_release: "2026.1",
-        requirements: [],
-      },
-    }),
-  );
-  await page.route("**/api/requirements/*/coverage*", (route) =>
-    route.fulfill({
-      json: {
-        requirement: { id: requirementId, code: "CC1.1", title: "Integrity" },
-        framework: { ...framework, version: "2017", version_id: versionId },
-        scf_release: "2026.1",
-        anchors: [],
-        controls: [],
-        coverage_strength: 0,
-        confidence_band: "uncovered",
-        count: 0,
-      },
-    }),
-  );
-  await page.route("**/api/mapping-overlays?*", (route) =>
-    route.fulfill({
-      json: {
-        overlay_edges: retired
-          ? []
-          : [
-              {
-                id: "00000000-0000-0000-0000-000000003333",
-                framework_requirement_id: requirementId,
-                scf_release: "2026.1",
-                anchor_code: "GOV-01",
-                relationship_type: "equal",
-                strength: 1,
-                rationale: "Same ask",
-                source_ref: "Auditor letter",
-              },
-            ],
-      },
-    }),
-  );
-  await page.route("**/api/mapping-overlays/*/retire", (route) => {
-    retired = route.request().postDataJSON();
-    return route.fulfill({ json: {} });
-  });
+  seedFromFixture("bundled-mapping");
+  const versionId = "e2e33290-0000-0000-0000-0000000f0003";
+  const requirementId = "e2e33290-0000-0000-0000-00000000b001";
 
   await page.goto(`/catalog/frameworks/${versionId}`);
-  await expect(page.getByTestId("mapping-import")).toBeVisible();
+  const card = page.getByTestId("mapping-import");
+  await expect(card).toContainText("scf_release is");
+  const list = await page.request.get(
+    `/api/frameworks/versions/${versionId}/requirements`,
+  );
+  const release = (await list.json()).scf_release as string;
+  await card.getByLabel("Mappings file").setInputFiles({
+    name: "mappings.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      "framework,framework_version,requirement_code,scf_release,anchor_code,relationship_type,strength,rationale,source_ref\n" +
+        `bm-e2e,2026-bm-e2e,BM-01,${release},BM-E2E-A1,equal,1,Same ask,Auditor letter`,
+    ),
+  });
+  await card.getByRole("button", { name: "Load mappings" }).click();
+  await expect(card.getByRole("status")).toContainText("1 mappings loaded.");
 
   await page.goto(`/requirements/${requirementId}`);
-  const card = page.getByTestId("requirement-mapping");
-  await expect(card.getByTestId("add-mapping-form")).toHaveCount(0);
-  await card.getByRole("button", { name: "Retire" }).click();
-  await card.getByLabel("Reason for retiring").fill("Wrong anchor");
-  await card.getByRole("button", { name: "Retire mapping" }).click();
-  await expect(card).toHaveCount(0);
-  expect(retired).toEqual({ reason: "Wrong anchor" });
+  const mine = page.getByTestId("requirement-mapping");
+  await expect(mine.getByTestId("requirement-mapping-row")).toContainText(
+    "BM-E2E-A1",
+  );
+  await expect(mine.getByTestId("add-mapping-form")).toHaveCount(0);
+  await mine.getByRole("button", { name: "Retire" }).click();
+  await mine.getByLabel("Reason for retiring").fill("Wrong anchor");
+  await mine.getByRole("button", { name: "Retire mapping" }).click();
+  await expect(mine).toHaveCount(0);
 });
