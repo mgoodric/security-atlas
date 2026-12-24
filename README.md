@@ -146,8 +146,10 @@ git clone https://github.com/mgoodric/security-atlas.git
 cd security-atlas
 
 # bring up local Postgres + apply migrations
+# (a container from an older checkout: run `just db-down` once first)
 just db-up
-just migrate-up
+export DATABASE_URL="postgres://atlas_migrate:atlas_migrate@localhost:5432/security_atlas?sslmode=disable"
+ATLAS_APP_PASSWORD=atlas_app just migrate-up
 
 # build everything
 just build
@@ -168,9 +170,16 @@ The bootstrap-token file is **deleted atomically on first successful sign-in**.
 ## Quickstart: first evidence in 5 minutes
 
 ```sh
-# 1. start the platform locally
-just db-up && just migrate-up
-export DATABASE_URL_APP="postgres://postgres:postgres@localhost:5432/security_atlas?sslmode=disable"
+# 1. start the platform locally (skip `just db-up` if Install already ran it)
+just db-up
+# Two roles, as in a real install: atlas_migrate for migrations and scheduled
+# jobs, atlas_app (row-level security applies) for the application.
+export DATABASE_URL="postgres://atlas_migrate:atlas_migrate@localhost:5432/security_atlas?sslmode=disable"
+export DATABASE_URL_APP="postgres://atlas_app:atlas_app@localhost:5432/security_atlas?sslmode=disable"
+ATLAS_APP_PASSWORD=atlas_app just migrate-up
+export BEARER_HASH_KEY="$(openssl rand -hex 32)"
+export ATLAS_DATA_DIR="$HOME/.local/share/security-atlas"
+mkdir -p "$ATLAS_DATA_DIR"
 CGO_ENABLED=0 go build -o ./bin/ ./cmd/atlas ./cmd/atlas-cli
 ./bin/atlas &
 

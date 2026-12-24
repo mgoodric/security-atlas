@@ -9,7 +9,7 @@ Thanks for your interest in contributing. This document covers the local dev set
 - Go 1.27 toolchain (CI, images and releases build on 1.27; `go.mod` keeps the `go 1.26.0` language floor; slice 089/090 hardened the govulncheck pin under Go 1.26)
 - Node.js 20+
 - Python 3.11+ (for `oscal-bridge` and ruff)
-- Postgres 16+ (for migrations + integration tests) — `brew install postgresql@16` (keg-only; `just scratch-pg-up` finds it without a `PATH` change) or via Docker
+- Postgres 16+ (for migrations + integration tests) — `brew install postgresql@16` (keg-only; `just scratch-pg-up` finds it without a `PATH` change, `just migrate-up` needs `psql` on `PATH`) or via Docker
 - [`sqlc v1.31.1`](https://github.com/sqlc-dev/sqlc/releases/tag/v1.31.1) — `brew install sqlc` (the pinned version lives in `justfile` as `SQLC_VERSION`; `just sqlc-version-check` asserts your local binary matches). Running `sqlc generate` with a different version produces drift across `internal/db/dbx/*.go` that no committer intended — see slice 109.
 - [`just`](https://just.systems) — `brew install just`
 - [`pre-commit`](https://pre-commit.com) — `pip install pre-commit`

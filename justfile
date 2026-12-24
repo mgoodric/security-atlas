@@ -185,13 +185,21 @@ migrate-up:
 # with the schema. For a clean local reset, recreate the database:
 # `just db-down && just db-up && just migrate-up`.
 
+# The roles come from 01-roles.sql at cluster init, as in the compose bundle.
+# atlas_migrate gets the local-only password `atlas_migrate`; `migrate-up` sets
+# atlas_app's from $ATLAS_APP_PASSWORD. The waits use TCP because the image's
+# init server answers on the socket only.
 # Start a local Postgres 16 in Docker for development
 db-up:
     docker run -d --name security-atlas-pg \
         -e POSTGRES_PASSWORD=postgres \
         -e POSTGRES_DB=security_atlas \
-        -p 5432:5432 \
+        -p 127.0.0.1:5432:5432 \
+        -v "$PWD/migrations/bootstrap/01-roles.sql:/docker-entrypoint-initdb.d/01-roles.sql:ro" \
         postgres:16-alpine
+    i=0; until docker exec security-atlas-pg pg_isready -q -h 127.0.0.1 -U postgres; do i=$((i+1)); [ "$i" -lt 60 ] || exit 1; sleep 1; done
+    docker exec security-atlas-pg psql -h 127.0.0.1 -U postgres -d security_atlas -v ON_ERROR_STOP=1 \
+        -c "ALTER ROLE atlas_migrate PASSWORD 'atlas_migrate'"
 
 # Tear down the local Postgres
 db-down:

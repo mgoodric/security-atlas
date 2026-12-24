@@ -31,12 +31,12 @@
 #
 # Slice 473 — migrate-on-upgrade (confirmed production incident). The
 # migrate step is its OWN service that runs on EVERY bring-up (not just
-# first boot), so a Watchtower-driven binary update can never serve
-# against a stale schema: `atlas` is gated on `atlas-migrate`'s
-# `service_completed_successfully`, so a binary update re-runs migrate
-# first and the backend waits for it. A migration failure fails the
-# migrate step loudly (naming the file) and the gate blocks the backend
-# from serving a partial schema. See bootstrap/migrate.sh.
+# first boot). `atlas` is gated on `atlas-migrate`'s
+# `service_completed_successfully`, so `up -d` runs migrate first and the
+# backend waits for it. A Watchtower update alone does not: it skips exited
+# containers. A migration failure fails the migrate step loudly (naming the
+# file) and the gate blocks the backend from serving a partial schema. See
+# bootstrap/migrate.sh.
 #
 # Target: a mid-size VM (4 vCPU / 16 GB RAM). Initial bring-up < 5 min
 # (acceptance criterion AC-1). See docs/SELF_HOSTING.md and
@@ -203,7 +203,7 @@ services:
   # (the maintainer's edge box fell 3 migrations behind -> a masked HTTP
   # 500 on demo-seed). Splitting migrate into its own always-run service
   # AND gating the backend on `service_completed_successfully` (see the
-  # atlas block) means a binary update re-runs migrate first and the
+  # atlas block) means `up -d` with a new image runs migrate first and the
   # backend never serves a partial schema.
   #
   # Shares the bootstrap image (same migrations + psql); selects
@@ -216,13 +216,9 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/bootstrap.Dockerfile
-    # Watchtower opt-IN: the migrate one-shot must move forward in lockstep
-    # with the atlas binary so an auto-updated binary always runs against a
-    # migrated schema. Without this label Watchtower would advance the
-    # binary while migrate stayed pinned — the exact incident this slice
-    # fixes. (The bundled stack builds from source, so the label is inert
-    # here; it documents intent + mirrors the edge channel, where it is
-    # load-bearing.)
+    # Watchtower opt-IN label. Watchtower skips exited containers unless
+    # WATCHTOWER_INCLUDE_STOPPED is set, so the label alone does not re-run
+    # migrations; `up -d` does.
     labels:
       com.centurylinklabs.watchtower.enable: "true"
     entrypoint: ["/bootstrap/migrate.sh"]
@@ -339,13 +335,12 @@ services:
       # Slice 473 — FAIL-CLOSED migrate gate (P0-473-1, load-bearing).
       #
       # atlas does NOT start serving until atlas-migrate has exited 0
-      # (`service_completed_successfully`). This is the gate that makes a
-      # Watchtower-driven binary update safe: an updated atlas image waits
-      # for the always-run migrate step to bring the schema current before
-      # it serves a single request. If a migration fails, atlas-migrate
-      # exits non-zero (naming the failing file), this condition is NEVER
-      # satisfied, and atlas never serves a partial schema — the masked
-      # HTTP 500 class from the 2026-06-05 incident cannot recur.
+      # (`service_completed_successfully`). On `up -d` an updated atlas image
+      # waits for the migrate step to bring the schema current before it serves
+      # a single request. If a migration fails, atlas-migrate exits non-zero
+      # (naming the failing file), this condition is NEVER satisfied, and atlas
+      # never serves a partial schema. A Watchtower update restarts atlas
+      # without running atlas-migrate.
       atlas-migrate:
         condition: service_completed_successfully
       # Slice 065 bug #2 — startup-ordering deadlock (still load-bearing).

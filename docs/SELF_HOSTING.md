@@ -536,34 +536,166 @@ curl -fsSL \
   https://raw.githubusercontent.com/mgoodric/security-atlas/main/deploy/watchtower/docker-compose.example.yml \
   -o docker-compose.yml
 
-# 3. Edit the Postgres password and DATABASE_URL_APP.
-${EDITOR:-vi} docker-compose.yml
+# 3. Write the four secrets and the version into .env (keep this file; the API
+#    keys depend on BEARER_HASH_KEY). Replace X.Y with the major.minor of the
+#    release you install: https://github.com/mgoodric/security-atlas/releases
+umask 077
+for name in POSTGRES_PASSWORD ATLAS_MIGRATE_PASSWORD ATLAS_APP_PASSWORD BEARER_HASH_KEY; do
+  echo "$name=$(openssl rand -hex 32)"
+done > .env
+echo "ATLAS_VERSION=X.Y" >> .env
 
-# 4. Bring it up.
+# 4. Bring it up. The one-shot `atlas-roles` creates the database roles,
+#    `atlas-migrate` applies the migrations, and the server starts after both.
 docker compose up -d
 
-# 5. Migrations apply automatically on every bring-up *of a compose file
-#    that ships the always-run `atlas-migrate` one-shot* (slice 473+).
-#    The platform binary does NOT expose a `migrate` subcommand. Migrations
-#    are applied by the always-run `atlas-migrate` one-shot, which the
-#    `atlas` backend is gated on (it will not serve until migrations have
-#    completed). Watchtower only advances container *images* — it never
-#    re-pulls the *compose file*, so a box still on a pre-473 compose has
-#    no `atlas-migrate` service and silently drifts. See
-#    [Upgrading: pull the compose, not just the image](#upgrading-pull-the-compose-not-just-the-image).
-#    To apply migrations explicitly (e.g. ahead of bringing the server
-#    up), run just the migrate step:
-docker compose run --rm atlas-migrate
+# 5. Apply a patch release, including one Watchtower has already installed.
+#    Watchtower only updates running containers, so it never runs
+#    `atlas-migrate`; these two commands do. For a new minor or major version,
+#    read "Moving to a new minor or major version" below first.
+docker compose pull atlas atlas-roles atlas-migrate && docker compose up -d
 
 # 6. Confirm the platform is alive.
 curl -fsSL http://localhost:8080/health
 ```
 
-The example compose file brings up three containers:
+The example compose file brings up two one-shots (`atlas-roles` and
+`atlas-migrate`) and three containers:
 
 - `security-atlas` — the platform server
 - `security-atlas-postgres` — Postgres 16 (data persisted in the `atlas-pg-data` volume)
 - `watchtower` — opt-in auto-updater (see below)
+
+Backups go to the `atlas-data` volume at `/var/lib/atlas`.
+
+### Moving to a new minor or major version
+
+`ATLAS_VERSION` is a minor tag, so Watchtower installs that minor's patch
+releases only. A new minor or major version is a deliberate step:
+
+1. Back up the database and read the
+   [upgrade guide](../docs-site/docs/upgrade.md) and the release notes.
+2. Coming from 2.x, check for
+   [duplicate email addresses](../docs-site/docs/upgrade.md#duplicate-email-addresses)
+   while the old version still serves. Run the check with the new version
+   (replace `X.Y`; the old version does not have the command):
+
+   ```sh
+   ATLAS_VERSION=X.Y docker compose run --rm --no-deps \
+     --entrypoint atlas-cli atlas-migrate users duplicate-emails
+   ```
+
+   If it lists accounts, resolve them as the guide says, typing
+   `docker compose` where it has `$COMPOSE`. This example has no bootstrap
+   step, so skip the `ATLAS_DEFAULT_USER_EMAIL` paragraph. To run the list
+   again, use the command above, not the guide's.
+
+3. Set `ATLAS_VERSION` in `.env` to the new version, then run step 5 of the
+   quick start.
+
+4. If you changed duplicate accounts, finish with steps 4 and 5 of the guide,
+   which end the changed account's access. This example has no web app, so use
+   the admin API, as below, or a web app connected to this server.
+
+#### Finishing duplicate accounts with the admin API
+
+The example does not set `ATLAS_ISSUER_URL`, so the admin API accepts no
+sign-in as shipped. Turn it on for this task with a second Compose file (if you
+have a `docker-compose.override.yml`, name it with another `-f` before this
+one):
+
+```sh
+cat > admin-api.yml <<'EOF'
+services:
+  atlas:
+    environment:
+      ATLAS_ISSUER_URL: http://localhost:8080
+      ATLAS_KEYSTORE_PATH: /var/lib/atlas/keys
+EOF
+docker compose -f docker-compose.yml -f admin-api.yml up -d atlas
+curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8080/ready
+```
+
+Sign in with a password, as an administrator of the tenant who is also a super
+admin if you need to grant super admin. If that administrator is the account
+you renamed, `ADMIN` is its new address. The commands need `jq` and bash or
+zsh. `TENANT`, `KEPT` and `CHANGED` are the tenant and user IDs from the
+duplicate list, and `ROLE` is the role the kept account needs. Paste this, then
+type the password:
+
+```sh
+TENANT='<tenant ID>' KEPT='<user ID you kept>' CHANGED='<user ID you renamed>'
+export TENANT ROLE='<role>' ADMIN='<administrator email>'
+printf 'Password: '; read -rs PW; echo; export PW
+```
+
+Then step 4, giving the kept account its role (expect `[200]`):
+
+```sh
+TOKEN=$(jq -n '{tenant_id: env.TENANT, email: env.ADMIN, password: env.PW}' |
+  curl -fsS -H 'Content-Type: application/json' -d @- \
+    http://localhost:8080/auth/local/login | jq -r .token)
+unset PW
+
+api() {
+  curl -sS -w ' [%{http_code}]\n' -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' -d "$2" "http://localhost:8080$1"
+}
+
+api /v1/admin/users/assign \
+  "{\"tenant_id\":\"$TENANT\",\"user_id\":\"$KEPT\",\"roles\":[\"$ROLE\"]}"
+```
+
+Only if the changed account was a super admin, make the kept one a super admin
+too (expect `[200]`):
+
+```sh
+api /v1/admin/super-admins "{\"user_id\":\"$KEPT\"}"
+```
+
+Then step 5, which disables the changed account and revokes its sessions and
+API keys (expect `[204]`):
+
+```sh
+api /v1/admin/users/revoke \
+  "{\"tenant_id\":\"$TENANT\",\"user_id\":\"$CHANGED\",\"remove_membership\":true}"
+```
+
+Then turn the sign-in off again:
+
+```sh
+docker compose up -d atlas && rm admin-api.yml
+```
+
+This works only with an account that has a password on this server. If no
+administrator has one (all sign in with SSO), do steps 4 and 5 from a web app
+connected to this server.
+
+### Upgrading from an earlier copy of the example
+
+An earlier copy of this file could not start as shipped (no `BEARER_HASH_KEY`,
+no role creation, no migrate step). If you made yours run:
+
+- The application connection is `DATABASE_URL_APP`, not `DATABASE_URL`, and it
+  must log in as `atlas_app`. `DATABASE_URL` is now the `atlas_migrate`
+  connection.
+- Back up the database first, then check the migration ledger:
+  `docker compose exec postgres psql -U postgres -d security_atlas -c 'SELECT count(*), max(filename) FROM schema_migrations'`.
+  If the table is missing or empty but the database is in use, it was migrated
+  by hand, and `atlas-migrate` would replay every file and fail. Record the
+  applied files first (see [Recovery](#recovery)) and make sure `atlas_migrate`
+  owns the tables.
+- Pin the version now. An earlier copy followed `latest`, so Watchtower would
+  install 3.0.0 by itself, without its migrations. If you run 2.x, do this
+  before 3.0.0 is published: set `ATLAS_VERSION=2.1` in `.env`. The new file
+  requires it; if you keep your own file, change its `security-atlas` image tag
+  to `2.1`. Watchtower follows the tag of the running container, so the pin
+  takes effect only after `docker compose up -d`.
+- Take the new file, and put your existing `POSTGRES_PASSWORD` and
+  `BEARER_HASH_KEY` in `.env`. A new `BEARER_HASH_KEY` invalidates every API
+  key.
+- Run `docker compose up -d`. Watchtower does not re-read the file, so the
+  rename and the pin take effect only when you do this.
 
 ---
 
@@ -576,7 +708,7 @@ security-atlas publishes a new container image to `ghcr.io/mgoodric/security-atl
 ```yaml
 services:
   atlas:
-    image: ghcr.io/mgoodric/security-atlas:latest
+    image: ghcr.io/mgoodric/security-atlas:${ATLAS_VERSION:?} # a minor tag
     labels:
       com.centurylinklabs.watchtower.enable: "true"
 
@@ -609,11 +741,12 @@ docker logs watchtower --tail=50
 
 | Tag pattern       | Behavior                                                 | Use when                                            |
 | ----------------- | -------------------------------------------------------- | --------------------------------------------------- |
-| `:latest`         | Every release auto-applies                               | You trust the project's release discipline          |
+| `:latest`         | A breaking release installs itself, without migrations   | Never on a server that Watchtower updates           |
 | `:1.18` (minor)   | Auto-updates within `1.18.x`, never auto-jumps to `1.19` | You want patches but explicit opt-in for new minors |
 | `:1.18.0` (patch) | No auto-updates; Watchtower is effectively a no-op       | You want fully manual upgrade control               |
 
-For production self-hosters, **pin to a minor** until you've done one or two upgrade cycles and built confidence in the release pipeline.
+For production self-hosters, **pin to a minor**, and move to a new minor or
+major version deliberately.
 
 ---
 
@@ -634,8 +767,8 @@ curl -fsSL \
   https://raw.githubusercontent.com/mgoodric/security-atlas/main/deploy/watchtower/docker-compose.example.yml \
   -o docker-compose.yml
 
-# Edit DATABASE_URL_APP password.
-nano docker-compose.yml
+# Write .env as in step 3 of the quick start above.
+nano .env
 
 # Bring it up.
 docker compose up -d
@@ -669,11 +802,14 @@ compose up`, not only first boot, and it is:
   `service_completed_successfully`) **does not start**. The platform
   never serves against a partially-migrated schema.
 
-This is what makes a [Watchtower](#watchtower-opt-in-auto-update-from-ghcr)
-auto-update safe: when Watchtower pulls a newer `atlas` image, the
-`atlas-migrate` service advances in lockstep (it carries the same
-auto-update label) and the backend waits for it to finish before serving.
-A binary can never end up newer than its schema.
+A [Watchtower](#watchtower-opt-in-auto-update-from-ghcr) auto-update does not
+run this step. Watchtower only updates running containers unless
+`WATCHTOWER_INCLUDE_STOPPED` is set
+([its arguments](https://containrrr.dev/watchtower/arguments/#include_stopped)),
+and `atlas-migrate` has exited, so a server it updates can be newer than the
+schema. After an update, run the upgrade commands below yourself (for the
+Watchtower example, step 5 of its
+[quick start](#quick-start--the-watchtower-auto-update-example-server-only)).
 
 <!-- prettier-ignore-start -->
 !!! note "Why this is a dedicated service (the 2026-06-05 incident)"
@@ -715,7 +851,7 @@ migration then drifts the schema.
 | `atlas` binary         |           yes           |         yes          |
 | new compose service    |           no            |         yes          |
 | `atlas-migrate` gating |           no            |         yes          |
-| new migrations applied | only if service present |         yes          |
+| new migrations applied |           no            |         yes          |
 
 #### Symptom of drift
 
@@ -744,7 +880,7 @@ docker compose -f deploy/docker/docker-compose.yml up -d --build
 ```
 
 The now-present `atlas-migrate` service applies every pending migration
-before `atlas` serves, and stays in lockstep on future image bumps.
+before `atlas` serves, and does so again on every later `up -d`.
 
 **Stop-gap — hand-apply pending migrations** (only if you cannot pull the
 compose right now):

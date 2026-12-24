@@ -103,10 +103,10 @@ believe, or many clients count as one address and can use up each other's
 allowance. That stops assistants renewing, machine clients getting tokens and
 command-line device logins:
 
-| Deployment                        | Shared until you set it   | Setting                                                                                                              |
-| --------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Helm, default                     | Everyone                  | `atlas.trustedProxyCIDRs` to the web pods' range; behind an Ingress also `web.trustedProxyCIDRs` to the controller's |
-| `docker-compose.edge.yml`         | Everyone behind web       | `TRUSTED_PROXY_CIDRS`, added to `atlas-edge`'s environment, naming web                                               |
-| A reverse proxy in front of web   | Everyone behind the proxy | `WEB_TRUSTED_PROXY_CIDRS` on web, naming the proxy                                                                   |
-| A load balancer in front of atlas | Everyone behind it        | `TRUSTED_PROXY_CIDRS` on atlas: add the load balancer and keep the web `/32` in the list                             |
-| The self-host bundle, no proxy    | Nothing: atlas trusts web |                                                                                                                      |
+| Deployment                        | Shared until you set it   | Setting                                                                                                                                     |
+| --------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Helm, default                     | Everyone                  | `atlas.trustedProxyCIDRs` to the web pods' range; behind an Ingress also `web.trustedProxyCIDRs` to the controller's                        |
+| `docker-compose.edge.yml`         | Everyone behind web       | `TRUSTED_PROXY_CIDRS`, added to `atlas-edge`'s environment, naming web                                                                      |
+| A reverse proxy in front of web   | Everyone behind the proxy | `WEB_TRUSTED_PROXY_CIDRS` on web, naming the proxy                                                                                          |
+| A load balancer in front of atlas | Everyone behind it        | `TRUSTED_PROXY_CIDRS` on atlas: add the load balancer and keep web's address or range in the list (the bundle's default is `10.125.0.2/32`) |
+| The self-host bundle, no proxy    | Nothing: atlas trusts web |                                                                                                                                             |

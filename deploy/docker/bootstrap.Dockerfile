@@ -29,8 +29,9 @@
 #
 # The repo tree (migrations/, controls/, bootstrap scripts) is baked into
 # the image at /repo at build time. Tagged releases carry their own
-# matched migrations + control bundles, so a Watchtower-driven upgrade
-# (pull new image -> restart) brings new migrations along automatically.
+# matched migrations + control bundles, so `pull` + `up -d` brings new
+# migrations along. Watchtower skips exited containers by default, so its
+# update of the server does not run them.
 # The legacy `-v $repo:/repo:ro` bind-mount path is no longer required
 # (and is omitted from the GHCR-image self-host bundle).
 

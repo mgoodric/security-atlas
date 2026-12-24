@@ -31,7 +31,7 @@ describe("assistant client configuration", () => {
       writeFileSync(file, "old\n");
       chmodSync(file, 0o644);
       execFileSync("bash", ["-c", SAVE_KEY_COMMAND], {
-        env: { ...process.env, HOME: home },
+        env: { ...process.env, HOME: home, BASH_ENV: "" },
         input: "new-key\n",
       });
       expect(statSync(file).mode & 0o777).toBe(0o600);

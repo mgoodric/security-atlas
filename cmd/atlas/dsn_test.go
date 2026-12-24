@@ -15,6 +15,7 @@ func TestAppDSN(t *testing.T) {
 		"no database":       {env: map[string]string{}},
 		"app only":          {env: map[string]string{"DATABASE_URL_APP": "a"}, want: "a"},
 		"both":              {env: map[string]string{"DATABASE_URL_APP": "a", "DATABASE_URL": "m"}, want: "a"},
+		"same string":       {env: map[string]string{"DATABASE_URL_APP": "a", "DATABASE_URL": "a"}, wantErr: errSameDSN},
 		"app missing":       {env: map[string]string{"DATABASE_URL": "m"}, wantErr: errAppDSNRequired},
 		"app set but empty": {env: map[string]string{"DATABASE_URL_APP": "", "DATABASE_URL": "m"}, wantErr: errAppDSNRequired},
 	} {

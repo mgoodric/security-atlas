@@ -186,6 +186,7 @@ func main() {
 
 	var schemaSvc *schemaregistry.Service
 	var pool *pgxpool.Pool
+	appRoleChecked := false
 	if dbURL != "" {
 		p, err := atlasotel.NewTracedPool(ctxBoot, dbURL)
 		if err != nil {
@@ -193,6 +194,8 @@ func main() {
 			os.Exit(1)
 		}
 		pool = p
+		// #3308: stop before anything serves if this is not the app role.
+		appRoleChecked = verifyAppRoleAtStart(context.Background(), pool)
 		schemaSvc = schemaregistry.NewService(pool)
 	}
 
@@ -950,6 +953,15 @@ func main() {
 	// #2781: a fatal subsystem's error cancels ctx, so every loop below
 	// drains and the process exits 1 instead of running half-dead.
 	run, ctx := newRunGroup(ctx)
+
+	// #3308: the role could not be asked at start and boot went on anyway, as
+	// with an atlas_app that has no password yet while DATABASE_URL is set.
+	// Keep asking; a wrong role stops the server.
+	if pool != nil && !appRoleChecked {
+		run.fatal("app role check", func() error {
+			return awaitAppRole(ctx, pool, appRoleRetryInterval, os.Stderr)
+		})
+	}
 
 	run.fatal("grpc", func() error {
 		fmt.Fprintf(os.Stderr, "atlas: gRPC listening on %s\n", grpcAddr)

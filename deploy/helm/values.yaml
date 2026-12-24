@@ -185,7 +185,8 @@ postgres:
   #    deployment; `disable` is dev-only.
   sslmode: disable
   # -- The application role (RLS-enforced). The atlas server connects as
-  #    this. Password comes from secrets.postgresAppPassword.
+  #    this. Password comes from secrets.postgresAppPassword. The server
+  #    refuses to run as any role but atlas_app.
   appUser: atlas_app
   # -- The migration role (BYPASSRLS CREATEROLE — slice 065). Both Jobs
   #    and the boot-time schema import connect as this. On a shared cluster the

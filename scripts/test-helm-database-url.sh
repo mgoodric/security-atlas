@@ -98,6 +98,9 @@ check "app DSN in extraEnv: DATABASE_URL kept" "$(entries "$out")" 1
 renders() {
   if render "$@" >/dev/null 2>&1; then echo yes; else echo no; fi
 }
+# #3308: the server only runs as atlas_app, so the chart refuses another name.
+check "appUser other than atlas_app refused" "$(renders --set postgres.appUser=someone)" no
+check "appUser atlas_app renders" "$(renders --set postgres.appUser=atlas_app)" yes
 for tag in 1.18.0 v1.18.0 1.21.0 2.0.3 2.1.0 v2.1.0 2.1 1.18 1 2 v2; do
   check "image $tag refused" "$(renders --set-string "image.tag=$tag")" no
 done

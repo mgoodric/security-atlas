@@ -609,6 +609,9 @@ jobs:
       # image needs `-js -sd /data` passed explicitly). Started via
       # `docker run` in the `Start NATS JetStream` step.
     env:
+      # #3308: the postgres superuser on purpose (role and database setup,
+      # cross-tenant seeding); a real install uses atlas_migrate here. The
+      # app connection, DATABASE_URL_APP, is atlas_app as everywhere.
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/security_atlas?sslmode=disable
       # The app role's password is set by a step below from a workflow-scoped
       # value, then injected into DATABASE_URL_APP for the test step.
@@ -1559,6 +1562,11 @@ jobs:
           PATH="${pgbin:+$pgbin:}$PATH" bash scripts/scratch-pg_test.sh
       - name: Run self-host bundle smoke test (${{ matrix.mode }})
         run: deploy/docker/test-self-host-bundle.sh ${{ matrix.mode }}
+      # #3308: the Watchtower example must start from empty volumes with
+      # images built from this checkout. One matrix leg is enough.
+      - name: Start the Watchtower example from scratch
+        if: matrix.mode == 'bundled'
+        run: bash deploy/watchtower/test-example.sh
       - name: Dump compose logs on failure
         if: failure()
         run: |
@@ -1921,6 +1929,9 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
+      # #3308: the postgres superuser on purpose (role and database setup,
+      # cross-tenant seeding); a real install uses atlas_migrate here. The
+      # app connection, DATABASE_URL_APP, is atlas_app as everywhere.
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/security_atlas?sslmode=disable
       ATLAS_APP_PASSWORD: ${{ secrets.CI_ATLAS_APP_PASSWORD || 'ci-ephemeral' }}
       MINIO_ENDPOINT: http://localhost:9000
@@ -2218,6 +2229,9 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
+      # #3308: the postgres superuser on purpose (role and database setup,
+      # cross-tenant seeding); a real install uses atlas_migrate here. The
+      # app connection, DATABASE_URL_APP, is atlas_app as everywhere.
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/security_atlas?sslmode=disable
       ATLAS_APP_PASSWORD: ${{ secrets.CI_ATLAS_APP_PASSWORD || 'ci-ephemeral' }}
       MINIO_ENDPOINT: http://localhost:9000
@@ -2431,6 +2445,9 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
+      # #3308: the postgres superuser on purpose (role and database setup,
+      # cross-tenant seeding); a real install uses atlas_migrate here. The
+      # app connection, DATABASE_URL_APP, is atlas_app as everywhere.
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/security_atlas?sslmode=disable
       ATLAS_APP_PASSWORD: ${{ secrets.CI_ATLAS_APP_PASSWORD || 'ci-ephemeral' }}
       MINIO_ENDPOINT: http://localhost:9000
@@ -4009,6 +4026,9 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
+      # #3308: the postgres superuser on purpose (role and database setup,
+      # cross-tenant seeding); a real install uses atlas_migrate here. The
+      # app connection, DATABASE_URL_APP, is atlas_app as everywhere.
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/security_atlas?sslmode=disable
       ATLAS_APP_PASSWORD: ${{ secrets.CI_ATLAS_APP_PASSWORD || 'ci-ephemeral' }}
     steps:
@@ -4675,6 +4695,9 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
+      # #3308: the postgres superuser on purpose (role and database setup,
+      # cross-tenant seeding); a real install uses atlas_migrate here. The
+      # app connection, DATABASE_URL_APP, is atlas_app as everywhere.
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/security_atlas?sslmode=disable
       ATLAS_APP_PASSWORD: ${{ secrets.CI_ATLAS_APP_PASSWORD || 'ci-ephemeral' }}
       MINIO_ENDPOINT: http://localhost:9000

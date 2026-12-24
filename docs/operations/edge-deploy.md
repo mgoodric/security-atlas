@@ -267,11 +267,15 @@ control bundles. This takes ~2–3 min on a 4 vCPU box.
 ## Migration safety
 
 A schema-breaking commit on `main` will run its migrations against
-the edge Postgres on the next Watchtower pull. **This is by design**
+the edge Postgres on the next `up -d` with the new images; a Watchtower pull
+alone does not run them. **This is by design**
 — edge is the canary for migration breakage. The workflow is:
 
 1. Merge a feature branch to `main`.
-2. Edge auto-updates within ~5–10 min.
+2. Edge auto-updates within ~5–10 min. The operator then runs the `pull` and
+   `up -d` commands under
+   [Upgrading](#upgrading-pull-the-compose-not-just-the-image), which run the
+   migrations.
 3. The operator opens `atlas-edge.home.gmoney.sh`. If the UI loads
    and the smoke tests pass, the migration succeeded and the change
    is safe for the next release-please cut.
@@ -297,7 +301,9 @@ docker compose \
   -f deploy/docker/docker-compose.edge.yml \
   --env-file deploy/docker/.env.edge \
   -p security-atlas-edge \
-  pull                                 # refresh the images; `up -d` keeps cached ones
+  pull atlas-migrate-edge atlas-edge web-edge oscal-bridge-edge
+# ^ the ghcr.io/mgoodric images only; a bare `pull` also refreshes Postgres
+#   and NATS, and `up -d` then recreates them.
 docker compose \
   -f deploy/docker/docker-compose.edge.yml \
   --env-file deploy/docker/.env.edge \
@@ -317,15 +323,15 @@ docker pull ghcr.io/mgoodric/security-atlas-oscal-bridge:edge
 A newly published GHCR package can be private. If the pull is refused, make
 the package public (or `docker login ghcr.io` with read access) first.
 
-**Why.** Watchtower advances the `atlas-edge`, `web-edge`,
-`atlas-migrate-edge` and `oscal-bridge-edge` container **images**; it never re-pulls the compose
+**Why.** Watchtower advances the running `atlas-edge`, `web-edge` and
+`oscal-bridge-edge` container **images**; it never re-pulls the compose
 **file**. Services, labels, and gating are operator-managed. Slice 473
 added the always-run, backend-gating `atlas-migrate-edge` service (the
 `atlas-edge` backend is gated on it via `service_completed_successfully`),
-so a binary update always re-runs migrations before serving — **but only
-on a box whose compose file ships that service.** A box still on a pre-473
-compose lets Watchtower advance the binary while migrations only ever ran
-once at first boot. Every image bump with a new migration then drifts the
+so `up -d` runs migrations before serving. A Watchtower update alone does
+not: it skips exited containers unless `WATCHTOWER_INCLUDE_STOPPED` is set, so
+run the commands above after it. A box still on a pre-473 compose has no
+migrate service at all. Every image bump with a new migration then drifts the
 schema (the confirmed 2026-06-05 and 2026-06-07 incidents).
 
 This is the slice-473 mechanism that
@@ -347,10 +353,10 @@ refuses to start on it, and Watchtower alone can bring that image in.
 atlas: ATLAS_PUBLIC_BASE_URL must be an absolute http:// or https:// URL ...
 ```
 
-Pull the compose file and the images and run `up -d`, as above. The current
-file passes the port-built value as `ATLAS_PUBLIC_BASE_URL_DEFAULT`, which
-atlas ignores with a warning. Set `ATLAS_PUBLIC_BASE_URL` in `.env.edge` to
-the address your browser uses, so that login and notification links work.
+Set `ATLAS_PUBLIC_BASE_URL` in `.env.edge` to the address your browser uses,
+so that login and notification links work. Then pull the compose file and the
+images and run `up -d`, as above. The current file passes the port-built value
+as `ATLAS_PUBLIC_BASE_URL_DEFAULT`, which atlas ignores with a warning.
 
 ### Symptom of drift
 
