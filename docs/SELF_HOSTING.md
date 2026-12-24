@@ -536,20 +536,23 @@ curl -fsSL \
   https://raw.githubusercontent.com/mgoodric/security-atlas/main/deploy/watchtower/docker-compose.example.yml \
   -o docker-compose.yml
 
-# 3. Write the four secrets into .env (keep this file; the API keys depend
-#    on BEARER_HASH_KEY).
+# 3. Write the four secrets and the version into .env (keep this file; the API
+#    keys depend on BEARER_HASH_KEY). Replace X.Y with the major.minor of the
+#    release you install: https://github.com/mgoodric/security-atlas/releases
 umask 077
 for name in POSTGRES_PASSWORD ATLAS_MIGRATE_PASSWORD ATLAS_APP_PASSWORD BEARER_HASH_KEY; do
   echo "$name=$(openssl rand -hex 32)"
 done > .env
+echo "ATLAS_VERSION=X.Y" >> .env
 
 # 4. Bring it up. The one-shot `atlas-roles` creates the database roles,
 #    `atlas-migrate` applies the migrations, and the server starts after both.
 docker compose up -d
 
-# 5. Upgrade, including after Watchtower has updated the server. Watchtower
-#    only updates running containers, so it never runs `atlas-migrate`; these
-#    two commands do.
+# 5. Apply a patch release, including one Watchtower has already installed.
+#    Watchtower only updates running containers, so it never runs
+#    `atlas-migrate`; these two commands do. For a new minor or major version,
+#    read "Moving to a new minor or major version" below first.
 docker compose pull atlas atlas-roles atlas-migrate && docker compose up -d
 
 # 6. Confirm the platform is alive.
@@ -565,6 +568,30 @@ The example compose file brings up two one-shots (`atlas-roles` and
 
 Backups go to the `atlas-data` volume at `/var/lib/atlas`.
 
+### Moving to a new minor or major version
+
+`ATLAS_VERSION` is a minor tag, so Watchtower installs that minor's patch
+releases only. A new minor or major version is a deliberate step:
+
+1. Back up the database and read the
+   [upgrade guide](../docs-site/docs/upgrade.md) and the release notes.
+2. Coming from 2.x, check for
+   [duplicate email addresses](../docs-site/docs/upgrade.md#duplicate-email-addresses)
+   while the old version still serves. Run the check with the new version
+   (replace `X.Y`; the old version does not have the command):
+
+   ```sh
+   ATLAS_VERSION=X.Y docker compose run --rm --no-deps \
+     --entrypoint atlas-cli atlas-migrate users duplicate-emails
+   ```
+
+   If it lists accounts, resolve them as the guide says, typing
+   `docker compose` where it has `$COMPOSE`. This example has no bootstrap
+   step, so skip the `ATLAS_DEFAULT_USER_EMAIL` paragraph.
+
+3. Set `ATLAS_VERSION` in `.env` to the new version, then run step 5 of the
+   quick start.
+
 ### Upgrading from an earlier copy of the example
 
 An earlier copy of this file could not start as shipped (no `BEARER_HASH_KEY`,
@@ -579,6 +606,11 @@ no role creation, no migrate step). If you made yours run:
   by hand, and `atlas-migrate` would replay every file and fail. Record the
   applied files first (see [Recovery](#recovery)) and make sure `atlas_migrate`
   owns the tables.
+- Pin the version now. An earlier copy followed `latest`, so Watchtower would
+  install 3.0.0 by itself, without its migrations. If you run 2.x, do this
+  before 3.0.0 is published: set `ATLAS_VERSION=2.1` in `.env`. The new file
+  requires it; if you keep your own file, change its `security-atlas` image tag
+  to `2.1`.
 - Take the new file, and put your existing `POSTGRES_PASSWORD` and
   `BEARER_HASH_KEY` in `.env`. A new `BEARER_HASH_KEY` invalidates every API
   key.
@@ -596,7 +628,7 @@ security-atlas publishes a new container image to `ghcr.io/mgoodric/security-atl
 ```yaml
 services:
   atlas:
-    image: ghcr.io/mgoodric/security-atlas:latest
+    image: ghcr.io/mgoodric/security-atlas:${ATLAS_VERSION:?} # a minor tag
     labels:
       com.centurylinklabs.watchtower.enable: "true"
 

@@ -30,14 +30,20 @@
 # its own container logs (`docker logs watchtower`).
 #
 # This file is an example. Copy it to your deployment root and write a `.env`
-# file next to it with the four values below, then `docker compose up -d`.
-# Use `openssl rand -hex 32` for each (the passwords go into connection URLs,
-# so keep them to letters and digits):
+# file next to it with the five values below, then `docker compose up -d`.
+# Use `openssl rand -hex 32` for the four secrets (the passwords go into
+# connection URLs, so keep them to letters and digits):
 #
 #   POSTGRES_PASSWORD=...
 #   ATLAS_MIGRATE_PASSWORD=...
 #   ATLAS_APP_PASSWORD=...
 #   BEARER_HASH_KEY=...        # 32 bytes or more; keep it, API keys depend on it
+#   ATLAS_VERSION=...          # major.minor of the release you install, from
+#                              # https://github.com/mgoodric/security-atlas/releases
+#
+# A new minor or major version is a deliberate step: back up, read the upgrade
+# notes, change ATLAS_VERSION, then run the command below. See
+# docs/SELF_HOSTING.md.
 #
 # Watchtower only updates running containers. It does not run the one-shot
 # `atlas-migrate`, so after an update that ships a migration (or on a schedule
@@ -47,11 +53,10 @@
 
 services:
   atlas:
-    # Pinning to `:latest` here means Watchtower will pull the latest
-    # tagged release every poll cycle. Pin to a specific minor (e.g.
-    # `:0.3`) if you want auto-updates within a minor but explicit
-    # opt-in for new minors.
-    image: ghcr.io/mgoodric/security-atlas:${ATLAS_VERSION:-latest}
+    # ATLAS_VERSION is a minor tag, so Watchtower takes that minor's patch
+    # releases and never a new minor or major. Do not set it to `latest`:
+    # a breaking release would install itself without its migrations.
+    image: ghcr.io/mgoodric/security-atlas:${ATLAS_VERSION:?set it in .env to the minor version you install}
     container_name: security-atlas
     restart: unless-stopped
     depends_on:
@@ -79,7 +84,7 @@ services:
   # One-shot: creates the atlas_migrate and atlas_app roles as the Postgres
   # superuser and sets atlas_migrate's password. Safe to run again.
   atlas-roles:
-    image: ghcr.io/mgoodric/security-atlas-bootstrap:${ATLAS_VERSION:-latest}
+    image: ghcr.io/mgoodric/security-atlas-bootstrap:${ATLAS_VERSION:?set it in .env to the minor version you install}
     depends_on:
       postgres:
         condition: service_healthy
@@ -102,7 +107,7 @@ services:
 
   # One-shot: applies the migrations and sets atlas_app's password.
   atlas-migrate:
-    image: ghcr.io/mgoodric/security-atlas-bootstrap:${ATLAS_VERSION:-latest}
+    image: ghcr.io/mgoodric/security-atlas-bootstrap:${ATLAS_VERSION:?set it in .env to the minor version you install}
     depends_on:
       atlas-roles:
         condition: service_completed_successfully

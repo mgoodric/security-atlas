@@ -4,8 +4,8 @@
 // Real Postgres (DATABASE_URL = BYPASSRLS migrator, DATABASE_URL_APP =
 // RLS-enforced app role) + real MinIO. Skipped automatically when the env is
 // unset (local dev without docker-compose). The restore check creates a
-// database, so the DATABASE_URL role also needs CREATEDB: CI and local runs
-// use the postgres superuser; a plain atlas_migrate is not enough.
+// database, so the DATABASE_URL role also needs CREATEDB; CI uses the
+// postgres superuser.
 //
 // Run with: go test -tags=integration -p 1 ./internal/backup/...
 //
