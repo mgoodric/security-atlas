@@ -6,7 +6,9 @@ Slice 039 wires the pipeline. This doc is the operator-facing reference.
 
 ## Before anything is published
 
-The tagged commit needs a green full CI run, or the release is refused. See
+The tagged commit needs a green full CI run, or the release is refused.
+`release.yml` starts that run itself. Every release is a prerelease, out of
+`latest`, until its binaries and images are published and signed. See
 [`ci/NIGHTLY.md`](ci/NIGHTLY.md#releases).
 
 ## Distribution channels
@@ -133,8 +135,10 @@ cannot be installed this way: verify them by hand, or use the default
 
 ## Versioning
 
-Semver. Tags are `vMAJOR.MINOR.PATCH`. Pre-release suffixes (`-rc.1`,
-`-beta.2`) are honored — GoReleaser flags those as prereleases on GitHub.
+Semver. Tags are `vMAJOR.MINOR.PATCH`. A version with a suffix (`-rc.1`,
+`-beta.2`) stays a prerelease on GitHub after it is published; the others
+become a normal release and `latest` then. A suffixed tag still moves the
+container images' `latest` tag.
 
 ## Release notes (AC-6)
 
