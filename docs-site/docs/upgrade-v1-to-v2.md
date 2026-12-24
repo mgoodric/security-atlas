@@ -13,6 +13,10 @@ pinned to the `v2.0.0` tag. Nothing here was run against a live v2 server:
 the claims come from reading the source, the migrations and the OpenAPI
 diff, and anything not confirmed in code is marked **unverified**.
 
+The `changelog.d/` files cited below that shipped by v2.1.0 are no longer on
+`main`; read them in
+[`changelog.d/` at the `v2.0.0` tag](https://github.com/mgoodric/security-atlas/tree/v2.0.0/changelog.d).
+
 <!-- prettier-ignore-start -->
 !!! note "Scope of the diff"
     The baseline is **v1.21.0**. If you run an earlier v1.x, migrations
