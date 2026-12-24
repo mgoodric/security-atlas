@@ -26,6 +26,7 @@
 
 import { expect, test } from "./fixtures";
 import { pickFirstUser } from "./owner-picker";
+import { seedFromFixture } from "./seed";
 
 const CONTROL_ACCESS_ID = "33333333-3333-3333-3333-3333000ac001";
 const CONTROL_OTHER_ID = "33333333-3333-3333-3333-3333000bk002";
@@ -57,6 +58,12 @@ function controlsBody() {
 }
 
 test.describe("/risks/new control-link multi-select", () => {
+  // #3380 — pickFirstUser needs a user row, and this file's shard may run
+  // before any other spec has made one.
+  test.beforeAll(() => {
+    seedFromFixture("owner-picker");
+  });
+
   test("multi-select renders only when treatment is mitigate (AC-3)", async ({
     authedPage: page,
   }) => {

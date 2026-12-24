@@ -21,6 +21,7 @@ import type { Page, Route } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
 import { pickFirstUser } from "./owner-picker";
+import { seedFromFixture } from "./seed";
 
 const ACTIVE_ID = "00000000-0000-4000-8000-000000001817";
 const ARCHIVED_ID = "00000000-0000-4000-8000-000000001818";
@@ -103,6 +104,12 @@ async function mockCategories(page: Page) {
 }
 
 test.describe("/risks organisation categories (#1817)", () => {
+  // #3380 — pickFirstUser needs a user row, and this file's shard may run
+  // before any other spec has made one.
+  test.beforeAll(() => {
+    seedFromFixture("owner-picker");
+  });
+
   test("the picker lists active categories by name and posts the slug", async ({
     authedPage: page,
   }) => {
