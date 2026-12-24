@@ -399,8 +399,9 @@ jobs:
             type=raw,value=edge,enable=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=sha,prefix=main-,format=short,enable=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
-      # A hand-started run on a ref that is neither `main` nor a `v*` tag has
-      # no channel tag. Stop before anything is pushed or attested.
+      # A run started by hand on a branch, `main` included (`edge` needs a push
+      # event), has no channel tag. The per-arch images are already pushed by
+      # digest; stop before the index is pushed or attested.
       - name: Stop when there is no tag to apply
         run: |
           set -euo pipefail
