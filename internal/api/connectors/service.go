@@ -1,11 +1,18 @@
 // Package connectors implements the ConnectorRegistryService gRPC service.
 // The handler reads the caller's tenant from the auth context (slice 003)
 // and never accepts a client-supplied tenant_id.
+//
+// There is no HTTP connector route to share a rule with. Register follows
+// the rule for pushing evidence (POST /v1/evidence:push), since a connector
+// registers with the key it pushes with: admin, grc_engineer or
+// control_owner. List is a program-wide read: admin or grc_engineer.
 package connectors
 
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"slices"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -14,21 +21,51 @@ import (
 	connectorsv1 "github.com/mgoodric/security-atlas/gen/proto/connectors/v1"
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
 	"github.com/mgoodric/security-atlas/internal/api/connectorregistry"
+	"github.com/mgoodric/security-atlas/internal/api/credstore"
+	"github.com/mgoodric/security-atlas/internal/authz"
 )
 
 type Service struct {
 	connectorsv1.UnimplementedConnectorRegistryServiceServer
 	store connectorregistry.Store
+	// roles is called per request: the database pool is attached after
+	// the service is built.
+	roles func() authz.RolesResolver
 }
 
-func New(store connectorregistry.Store) *Service {
-	return &Service{store: store}
+// New constructs the handler. roles looks up a user's live tenant roles.
+func New(store connectorregistry.Store, roles func() authz.RolesResolver) *Service {
+	return &Service{store: store, roles: roles}
+}
+
+var (
+	registerRoles = []authz.Role{authz.RoleAdmin, authz.RoleGRCEngineer, authz.RoleControlOwner}
+	listRoles     = []authz.Role{authz.RoleAdmin, authz.RoleGRCEngineer}
+)
+
+// authorize returns the caller's credential if it holds one of allowed.
+func (s *Service) authorize(ctx context.Context, allowed []authz.Role) (credstore.Credential, error) {
+	cred, ok := authctx.CredentialFromContext(ctx)
+	if !ok {
+		return cred, status.Error(codes.Unauthenticated, "no credential in context")
+	}
+	held, err := authz.EffectiveRoles(ctx, s.roles(), cred)
+	if err != nil {
+		slog.ErrorContext(ctx, "connector registry: role lookup failed", "error", err)
+		return cred, status.Error(codes.Unavailable, "authorize: role lookup failed")
+	}
+	for _, r := range held {
+		if slices.Contains(allowed, r) {
+			return cred, nil
+		}
+	}
+	return cred, status.Error(codes.PermissionDenied, "this credential's roles do not allow this call")
 }
 
 func (s *Service) Register(ctx context.Context, req *connectorsv1.RegisterRequest) (*connectorsv1.RegisterResponse, error) {
-	cred, ok := authctx.CredentialFromContext(ctx)
-	if !ok {
-		return nil, status.Error(codes.Unauthenticated, "no credential in context")
+	cred, err := s.authorize(ctx, registerRoles)
+	if err != nil {
+		return nil, err
 	}
 	switch {
 	case req.GetName() == "":
@@ -54,9 +91,9 @@ func (s *Service) Register(ctx context.Context, req *connectorsv1.RegisterReques
 }
 
 func (s *Service) List(ctx context.Context, _ *connectorsv1.ListRequest) (*connectorsv1.ListResponse, error) {
-	cred, ok := authctx.CredentialFromContext(ctx)
-	if !ok {
-		return nil, status.Error(codes.Unauthenticated, "no credential in context")
+	cred, err := s.authorize(ctx, listRoles)
+	if err != nil {
+		return nil, err
 	}
 	handles := s.store.List(cred.TenantID)
 	out := make([]*connectorsv1.ConnectorHandle, 0, len(handles))

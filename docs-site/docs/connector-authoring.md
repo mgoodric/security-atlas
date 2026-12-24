@@ -273,8 +273,9 @@ one:
 
 Out-of-tree connectors (operator-private) follow the same SDK contract
 but ship as the operator's own binary. The platform's
-`ConnectorRegistry` accepts any registered connector that authenticates
-against a valid platform credential.
+`ConnectorRegistry` accepts a connector that authenticates with a valid
+platform credential holding the `admin`, `grc_engineer` or `control_owner`
+role; `control_owner` is enough to register.
 
 ## A complete worked example
 
