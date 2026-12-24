@@ -417,9 +417,12 @@ security-atlas-cli controls carry-forward <old-control-id>
 ```
 
 Calls `POST /v1/controls/{id}/carry-forward`; the credential must be a tenant
-admin's. `<old-control-id>` is a superseded control: an upload that supersedes
-one reports it as `superseded_id`, with the owner, risk and exception links left
-on it in `links_left_behind`. In one transaction it
+admin's. `<old-control-id>` is a superseded control. Every replacement (an
+upload, choosing an anchor or "no fit", approving an SCF remap) reports
+`links_left_behind`: the owner, risk and exception links still on any earlier
+version, listed per version with the id to pass here. The control page shows the
+same until they are carried forward. When more than one version is listed, run
+them newest first, so the newest owner is the one kept. In one transaction it
 re-points the control's owner, exception, risk, decision, action-plan, change
 and personnel-checklist links to the bundle's current
 version, copies its incident links (that table is insert-only, so the old rows

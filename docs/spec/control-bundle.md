@@ -356,7 +356,9 @@ Responses:
 
 A successful response carries `anchor_warning` when the `scf_anchor_id` reaches no requirement in an enabled framework, so the control earns no framework credit (#1738). Enabled means the tenant's activated FrameworkScopes, or every current framework version when none is activated. The warning names the parent anchor (`NET-26.5` -> `NET-26`) when that one is mapped. It is non-fatal: the control is persisted, and `atlas-cli controls upload` repeats it on stderr. `validate` does not check it, because it is local-only and has no catalog.
 
-`links_left_behind` is set with `superseded_id` (#3254): `owners`, `risks` and `exceptions` count the links still on the replaced version, and `carry_forward_path` is the `POST /v1/controls/{id}/carry-forward` route (tenant admin) that moves them.
+`links_left_behind` is set with `superseded_id` (#3254, #3373): `owners`, `risks` and `exceptions` count the links carry-forward would still move off **any** superseded version of the bundle, not only the one just replaced. `versions` lists each version still holding some, newest first, with its `control_id`, `version`, counts and `carry_forward_path` (the `POST /v1/controls/{id}/carry-forward` route, tenant admin). The top-level `carry_forward_path` is the newest listed version's, or the replaced version's when nothing is left. A link that a newer version already holds (a second owner, the same risk) cannot move and is not counted.
+
+The same object is on `GET /v1/controls/{id}/versions`, on the responses to `POST /v1/controls/{id}/anchor` and `/no-fit`, and on each SCF remap approval.
 
 ### Versioning + supersession
 
