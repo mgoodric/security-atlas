@@ -1956,8 +1956,8 @@ jobs:
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
-          # Slice 117 per-job exception: Playwright's `npx playwright
-          # install --with-deps chromium` step uses sudo to install
+          # Slice 117 per-job exception: the Playwright chromium step
+          # (.github/actions/playwright-chromium) uses sudo to install
           # chromium's system dependencies (libfontconfig, etc.).
           # `disable-sudo: true` (the slice-117 default) breaks that.
           # Egress audit still applies; only sudo is permitted on this
@@ -2249,9 +2249,8 @@ jobs:
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
-          # Same slice 069 / 117 D5 exception: Playwright's
-          # `--with-deps chromium` step uses sudo to install chromium's
-          # system libs. Egress audit still applies; only sudo is
+          # Same slice 069 / 117 D5 exception: the Playwright chromium
+          # step uses sudo to install chromium's system libs. Egress audit still applies; only sudo is
           # permitted on this one job.
           disable-sudo: false
 
@@ -2451,7 +2450,7 @@ jobs:
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
           egress-policy: audit
-          # Playwright's `--with-deps` still needs sudo for chromium's
+          # The Playwright chromium step needs sudo for chromium's
           # system libs. Same exception as slice 069 / 117 D5.
           disable-sudo: false
 
