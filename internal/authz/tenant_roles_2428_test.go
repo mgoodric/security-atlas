@@ -59,6 +59,8 @@ var routes2428 = []route2428{
 	// #3215: settling an unmapped control.
 	{http.MethodPost, "/v1/controls/" + id2428 + "/anchor", tenantApproverGate},
 	{http.MethodPost, "/v1/controls/" + id2428 + "/no-fit", tenantApproverGate},
+	{http.MethodPost, "/v1/controls/imports", tenantApproverGate},
+	{http.MethodPost, "/v1/controls/imports/preview", tenantApproverGate},
 	{http.MethodPatch, "/v1/framework-scopes/" + id2428 + "/approve", tenantApproverGate},
 	{http.MethodPatch, "/v1/exceptions/" + id2428 + "/approve", tenantApproverGate},
 	{http.MethodPatch, "/v1/exceptions/" + id2428 + "/deny", tenantApproverGate},

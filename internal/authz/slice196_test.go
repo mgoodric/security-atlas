@@ -7,22 +7,11 @@ import (
 	"github.com/mgoodric/security-atlas/internal/authz"
 )
 
-// Slice 196 — bootstrap OAuth migration. The atlas-bootstrap one-shot
-// container uses an OAuth client_credentials JWT (slice 188) to drive
-// `atlas-cli controls upload`. The OAuth-issued JWT has no per-tenant
-// role binding (Roles = {}, SuperAdmin = false per slice 188's
-// handleClientCredentials), so a plain authz path would land at
-// default-deny. Slice 196 extends the slice-035 system.rego machine-
-// actor carve-outs to cover `upload-bundle` on `controls`, symmetric
-// with the existing evidence-push carve-out.
-//
-// These tests pin both the positive case (machine actor allowed) and
-// two negative regression guards (human actors NOT shortcut, non-
-// controls resources NOT shortcut).
+// Uploading a control bundle takes a role. A machine actor that holds none
+// is refused, as a person is; system.rego has no carve-out for it.
 
-// TestSlice196_MachineActorUploadBundleAllowed is the positive case:
-// a machine actor with no roles can upload-bundle to controls.
-func TestSlice196_MachineActorUploadBundleAllowed(t *testing.T) {
+// TestSlice196_MachineActorUploadBundleNeedsARole is the machine case.
+func TestSlice196_MachineActorUploadBundleNeedsARole(t *testing.T) {
 	t.Parallel()
 	e := engine(t)
 	d, err := e.Decide(context.Background(), authz.Input{
@@ -44,8 +33,8 @@ func TestSlice196_MachineActorUploadBundleAllowed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
-	if !d.Allow {
-		t.Fatalf("expected allow on machine-actor upload-bundle controls, got deny: %s", d.Reason)
+	if d.Allow {
+		t.Fatalf("expected deny on machine-actor upload-bundle without a role, got allow")
 	}
 }
 

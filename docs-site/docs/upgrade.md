@@ -39,6 +39,78 @@ path.
     [edge-deploy.md](https://github.com/mgoodric/security-atlas/blob/main/docs/operations/edge-deploy.md#upgrading-pull-the-compose-not-just-the-image).
 <!-- prettier-ignore-end -->
 
+<!-- prettier-ignore-start -->
+!!! warning "OAuth clients need a role to upload controls"
+
+    **Breaking.** Every client that uploads controls stops working until it is
+    granted a role.
+
+    A `client_credentials` token now passes the same role check as a person on
+    the control upload routes:
+
+    | Route                                   | Role the client needs                       |
+    | --------------------------------------- | ------------------------------------------- |
+    | `POST /v1/controls:upload-bundle`       | `admin`                                     |
+    | `POST /v1/controls/imports`, `/preview` | `admin` or `grc_engineer`                   |
+
+    No client can upload controls after the upgrade until it is granted a role,
+    including one made with
+    `oauth migrate-api-key`, whatever roles the old key had. Grant one to each
+    client that uploads, with `DATABASE_URL` set:
+
+    ```sh
+    atlas-cli oauth grant-role <client_id> admin
+    ```
+
+    `admin` covers every route in the tenant, not only uploads. Give it only to
+    a client that needs it, and take it back with
+    `atlas-cli oauth revoke-role <client_id> admin`.
+
+    The self-host bootstrap needs nothing from you: it grants its own client
+    `admin` for the stock control upload and revokes it afterwards, and each run
+    also takes `admin` from the clients earlier bootstrap runs made for that
+    tenant, disabled ones included. Run the bootstrap from the new release,
+    script and image together. On Helm, if you pin `bootstrap.image.tag`
+    separately, move it to the new release as well.
+    A script of your own that reuses a bootstrap client must grant the role
+    itself, and the next bootstrap run revokes it.
+
+    A bootstrap killed outright during the upload (`SIGKILL`, a lost node)
+    leaves its client with `admin` until the next run. To clear it at once,
+    run `atlas-cli oauth revoke-role <client_id> admin`. The client is named
+    `atlas-bootstrap-controls-<first 8 characters of the tenant ID>`, with
+    `-retry-<number>` appended on some installs; the query below lists it
+    with its roles unless it is disabled.
+
+This query lists active, tenant-bound clients, the roles each holds, and when
+each last uploaded. It only reads. Run it with the migration role
+(`DATABASE_URL`): row-level security hides the rows from the application role.
+An empty upload time can also mean the audit rows were not kept.
+
+```sql
+SELECT c.bound_tenant_id AS tenant_id, c.client_id, c.name,
+       ARRAY(SELECT r.role FROM user_roles r
+              WHERE r.tenant_id = c.bound_tenant_id
+                AND r.user_id = 'oauth_client:' || c.client_id
+              ORDER BY r.role) AS roles,
+       (SELECT max(d.occurred_at) FROM decision_audit_log d
+         WHERE d.tenant_id = c.bound_tenant_id
+           AND d.user_id = 'oauth_client:' || c.client_id
+           AND d.result = 'allow'
+           AND d.request_method = 'POST'
+           AND d.request_path = '/v1/controls:upload-bundle') AS last_bundle_upload,
+       (SELECT max(d.occurred_at) FROM decision_audit_log d
+         WHERE d.tenant_id = c.bound_tenant_id
+           AND d.user_id = 'oauth_client:' || c.client_id
+           AND d.result = 'allow'
+           AND d.request_method = 'POST'
+           AND d.request_path IN ('/v1/controls/imports', '/v1/controls/imports/preview')) AS last_sheet_upload
+  FROM oauth_clients c
+ WHERE c.disabled_at IS NULL AND c.bound_tenant_id IS NOT NULL
+ ORDER BY 1, 3;
+```
+<!-- prettier-ignore-end -->
+
 ---
 
 ## Before you start

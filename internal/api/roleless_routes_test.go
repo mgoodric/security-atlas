@@ -12,9 +12,9 @@ import (
 )
 
 // A caller with no role in the current tenant is allowed only the two reads
-// the web's "no role" page makes, over every route the router mounts. A
-// machine actor is also allowed the bundle upload. Paths under an
-// authz-exempt prefix never reach the policy and are skipped.
+// the web's "no role" page makes, over every route the router mounts, whether
+// it is a person or a machine actor. Paths under an authz-exempt prefix never
+// reach the policy and are skipped.
 func TestPolicyRoutesForCallerWithoutRole(t *testing.T) {
 	t.Setenv("ATLAS_TEST_MODE", "1")
 	routes := walkRoutes(t, routeWalkServer(t))
@@ -32,7 +32,7 @@ func TestPolicyRoutesForCallerWithoutRole(t *testing.T) {
 		want    []string
 	}{
 		{"person", false, selfReads},
-		{"machine", true, append(slices.Clone(selfReads), "POST /v1/controls:upload-bundle")},
+		{"machine", true, slices.Clone(selfReads)},
 	} {
 		var allowed []string
 		for _, rt := range routes {

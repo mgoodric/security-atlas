@@ -749,6 +749,14 @@ IN_NIL="$(db_count "SELECT count(*) FROM controls WHERE tenant_id = '${NIL_TENAN
 UNBOUND="$(db_count "SELECT count(*) FROM oauth_clients WHERE name LIKE 'atlas-bootstrap-controls-%' AND bound_tenant_id IS DISTINCT FROM '${BOOTSTRAP_TENANT_ID}'")"
 [ "${UNBOUND}" = "0" ] || fail "${UNBOUND} bootstrap OAuth client(s) not bound to the bootstrap tenant"
 
+# The bootstrap's clients hold the upload role only while it uploads.
+BOOT_NAME_RE='^atlas-bootstrap-controls-00000000(-retry-[0-9]+)?$'
+boot_roles() {
+    db_count "SELECT count(*) FROM user_roles r JOIN oauth_clients c ON r.user_id = 'oauth_client:' || c.client_id WHERE c.name ~ '${BOOT_NAME_RE}'"
+}
+[ "$(boot_roles)" = "0" ] || fail "a bootstrap OAuth client still holds a role after first boot"
+log "no bootstrap OAuth client holds a role after first boot"
+
 CONTROLS_RESP="$(mktemp)"
 CONTROLS_CODE="$(curl -sS -o "${CONTROLS_RESP}" -w "%{http_code}" \
     -H "Authorization: Bearer ${TOKEN}" \
@@ -759,6 +767,24 @@ API_COUNT="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get
 rm -f "${CONTROLS_RESP}"
 [ "${API_COUNT}" = "65" ] || fail "default user's GET /v1/controls count = ${API_COUNT}, want 65"
 log "default user sees the 65 stock controls in the bootstrap tenant; none in the all-zeros tenant"
+
+# A run killed outright leaves its client with admin. The next run takes it
+# from every bootstrap client of the tenant, a disabled one included.
+bootstrap_cli() {
+    "${COMPOSE[@]}" run --rm -T --no-deps --entrypoint atlas-cli atlas-bootstrap "$@"
+}
+for suffix in 1 2; do
+    LEFT_OUT="$(bootstrap_cli oauth issue-client "atlas-bootstrap-controls-00000000-retry-${suffix}" \
+        --tenant "${BOOTSTRAP_TENANT_ID}")" || fail "issue-client for the leftover-role check failed"
+    LEFT_ID="$(sed -n 's/^client_id: //p' <<<"${LEFT_OUT}")"
+    [ -n "${LEFT_ID}" ] || fail "no client_id line in issue-client output"
+    bootstrap_cli oauth grant-role "${LEFT_ID}" admin >/dev/null || fail "grant-role failed"
+done
+db_count "UPDATE oauth_clients SET disabled_at = now() WHERE client_id = '${LEFT_ID}'" >/dev/null
+[ "$(boot_roles)" = "2" ] || fail "leftover-role setup: bootstrap clients hold $(boot_roles) roles, want 2"
+"${COMPOSE[@]}" run --rm atlas-bootstrap || fail "atlas-bootstrap with leftover roles exited non-zero"
+[ "$(boot_roles)" = "0" ] || fail "a bootstrap OAuth client still holds a role after the next run"
+log "the next bootstrap run took admin from an active and a disabled bootstrap client"
 
 # ---------------------------------------------------------------------
 # Assertion 8b (security-atlas#1721): the bootstrap imports the bundled
@@ -1241,6 +1267,7 @@ USERS_AFTER="$(db_count 'SELECT count(*) FROM users')"
 [ "${CONTROLS_AFTER}" = "${CONTROLS_BEFORE}" ] || fail "controls changed on re-run: ${CONTROLS_BEFORE} -> ${CONTROLS_AFTER}"
 [ "${SCOPES_AFTER}" = "${SCOPES_BEFORE}" ]     || fail "scope_cells changed on re-run: ${SCOPES_BEFORE} -> ${SCOPES_AFTER}"
 [ "${USERS_AFTER}" = "${USERS_BEFORE}" ]       || fail "users changed on re-run: ${USERS_BEFORE} -> ${USERS_AFTER}"
+[ "$(boot_roles)" = "0" ] || fail "a bootstrap OAuth client still holds a role after the re-run"
 log "atlas-bootstrap re-run exited 0 with identical row counts (idempotent)"
 
 # security-atlas#3145: CONTROLS_DIR pointing at a non-existent directory is the
@@ -1264,6 +1291,75 @@ esac
 [ "$(db_count 'SELECT count(*) FROM controls')" = "${CONTROLS_BEFORE}" ] \
     || fail "controls changed on the seed-none re-run"
 log "atlas-bootstrap with a non-existent CONTROLS_DIR seeded none and completed"
+
+# ---------------------------------------------------------------------
+# Interrupted runs (bundled mode): a bootstrap stopped mid-upload leaves no
+# role behind, and one killed outright has it removed by the next run.
+# ---------------------------------------------------------------------
+if [ "${MODE}" = "bundled" ]; then
+    # Start a bootstrap and freeze atlas once the client holds the role, so
+    # the upload cannot finish before the signal. Sets UPLOAD_CID.
+    start_stalled_upload() {
+        UPLOAD_CID="$("${COMPOSE[@]}" run -d --no-deps atlas-bootstrap 2>/dev/null)"
+        [ -n "${UPLOAD_CID}" ] || fail "could not start a detached atlas-bootstrap"
+        for i in $(seq 1 600); do
+            [ "$(boot_roles)" = "1" ] && break
+            [ "$i" -eq 600 ] && fail "the bootstrap client was never granted the upload role"
+            sleep 0.1
+        done
+        "${COMPOSE[@]}" pause atlas
+        [ "$(boot_roles)" = "1" ] || fail "the upload finished before atlas was paused"
+        [ "$(docker inspect -f '{{.State.Running}}' "${UPLOAD_CID}")" = "true" ] \
+            || fail "atlas-bootstrap exited before it could be interrupted"
+    }
+
+    log "stopping atlas-bootstrap mid-upload (docker stop)"
+    start_stalled_upload
+    docker stop -t 10 "${UPLOAD_CID}" >/dev/null
+    STOP_RC="$(docker inspect -f '{{.State.ExitCode}}' "${UPLOAD_CID}")"
+    docker logs "${UPLOAD_CID}" 2>&1 | tail -5
+    docker rm "${UPLOAD_CID}" >/dev/null
+    "${COMPOSE[@]}" unpause atlas
+    # 128 + the image's stop signal: SIGINT from the postgres base, or SIGTERM.
+    case "${STOP_RC}" in
+        130 | 143) ;;
+        *) fail "stopped atlas-bootstrap exited ${STOP_RC}, want 130 or 143" ;;
+    esac
+    [ "$(boot_roles)" = "0" ] || fail "a stopped bootstrap left its client holding a role"
+    log "docker stop mid-upload revoked the role (exit ${STOP_RC})"
+
+    log "killing atlas-bootstrap mid-upload (SIGKILL), then re-running with no bundles"
+    start_stalled_upload
+    docker kill -s KILL "${UPLOAD_CID}" >/dev/null
+    docker rm -f "${UPLOAD_CID}" >/dev/null
+    "${COMPOSE[@]}" unpause atlas
+    [ "$(boot_roles)" = "1" ] || fail "SIGKILL left no role behind, so the next-run check would prove nothing"
+    "${COMPOSE[@]}" run --rm -e CONTROLS_DIR=/nonexistent-controls atlas-bootstrap
+    [ "$(boot_roles)" = "0" ] || fail "the run after a killed bootstrap did not revoke the role"
+    log "the next run revoked the role a killed run left"
+
+    # A Helm Job's pod takes the client secret with it, so the next Job
+    # issues a new client. It must still strip the old one, and must not
+    # touch an operator's client with a similar name.
+    log "re-running atlas-bootstrap with no persisted credentials (Helm shape)"
+    boot_cli() { "${COMPOSE[@]}" run --rm -T --no-deps --entrypoint atlas-cli atlas-bootstrap "$@"; }
+    OLD_ID="$(db_count "SELECT client_id FROM oauth_clients WHERE name = 'atlas-bootstrap-controls-00000000'")"
+    OP_OUT="$(boot_cli oauth issue-client atlas-bootstrap-controls-00000000-operator --tenant "${BOOTSTRAP_TENANT_ID}")"
+    OP_ID="$(sed -n 's/^client_id: //p' <<<"${OP_OUT}" | tr -d '\r')"
+    boot_cli oauth grant-role "${OLD_ID}" admin
+    boot_cli oauth grant-role "${OP_ID}" admin
+    retry_clients() { db_count "SELECT count(*) FROM oauth_clients WHERE name LIKE 'atlas-bootstrap-controls-00000000-retry-%'"; }
+    RETRIES_BEFORE="$(retry_clients)"
+    "${COMPOSE[@]}" run --rm -e ATLAS_DATA_DIR=/tmp/fresh atlas-bootstrap
+    [ "$(retry_clients)" -gt "${RETRIES_BEFORE}" ] \
+        || fail "the run without credentials did not issue a new client"
+    [ "$(boot_roles)" = "0" ] || fail "an earlier bootstrap client still holds a role"
+    [ "$(db_count "SELECT count(*) FROM user_roles WHERE user_id = 'oauth_client:${OP_ID}' AND role = 'admin'")" = "1" ] \
+        || fail "an operator's client lost its role"
+    [ "$(db_count "SELECT count(*) FROM me_audit_log WHERE action = 'user_roles_replace' AND actor_principal = 'operator:atlas-cli' AND after->>'target_user_id' = 'oauth_client:${OLD_ID}' AND after->'roles' = '[]'::jsonb")" -ge 1 ] \
+        || fail "the revoke wrote no me_audit_log row"
+    log "a new client's run revoked the old bootstrap client only, and audited it"
+fi
 
 # ---------------------------------------------------------------------
 # Slice 473 — AC-7: REPRODUCE THE MIGRATE-ON-UPGRADE INCIDENT.

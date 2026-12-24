@@ -172,14 +172,6 @@ func shapes2596() []shape2596 {
 	return out
 }
 
-// roleFree2596 are the routes2428 routes OPA admits whatever the caller's
-// roles, so a shape deriving none still passes OPA there and the handler
-// gate is the narrower layer: system.rego admits a machine actor (an unbound key,
-// a machine token, a legacy credential) to the bundle upload.
-var roleFree2596 = map[string]bool{
-	"/v1/controls:upload-bundle": true,
-}
-
 // TestFreeTextLabels2596_HandlerAgreesWithOPA sends every shape through
 // authzmw (BuildInput + Decide, then the live roles stamped on the
 // credential) and the route's handler gate, for every routes2428 route.
@@ -203,8 +195,7 @@ func TestFreeTextLabels2596_HandlerAgreesWithOPA(t *testing.T) {
 			r = r.WithContext(authctx.WithCredential(r.Context(), sh.cred))
 			h.ServeHTTP(httptest.NewRecorder(), r)
 
-			narrower := roleFree2596[rt.path] ||
-				sh.effective != "" && handlerNarrower2428[rt.path+" "+string(sh.effective)]
+			narrower := sh.effective != "" && handlerNarrower2428[rt.path+" "+string(sh.effective)]
 			switch {
 			case handler && !opa:
 				t.Errorf("%s: %s %s: handler %s admits what OPA refuses", sh.name, rt.method, rt.path, rt.gate.name)

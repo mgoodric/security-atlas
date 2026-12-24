@@ -57,6 +57,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
+	"github.com/mgoodric/security-atlas/internal/authz"
 	"github.com/mgoodric/security-atlas/internal/controlimport"
 	"github.com/mgoodric/security-atlas/internal/frameworkimport"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
@@ -154,6 +155,9 @@ func readUpload(w http.ResponseWriter, r *http.Request) (upload, bool) {
 
 // Create stages an uploaded control sheet as an import batch.
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
+	if !requireSheetRole(w, r) {
+		return
+	}
 	up, ok := readUpload(w, r)
 	if !ok {
 		return
@@ -174,10 +178,25 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	httpresp.WriteJSON(w, http.StatusCreated, batch)
 }
 
+// requireSheetRole refuses a caller that holds neither admin nor
+// grc_engineer. OPA alone would admit an OAuth client's token holding
+// neither, on the grc_engineer default.
+func requireSheetRole(w http.ResponseWriter, r *http.Request) bool {
+	cred, ok := authctx.CredentialFromContext(r.Context())
+	if ok && !authz.IsTenantApprover(cred) {
+		httpresp.WriteError(w, http.StatusForbidden, "admin or grc_engineer role required")
+		return false
+	}
+	return true
+}
+
 // Preview reads an upload with the same fields as Create (framework is not
 // needed) and returns its header row, the field each header maps to, the
 // fields a control row reads and the first rows (#2836). Nothing is staged.
 func (h *Handler) Preview(w http.ResponseWriter, r *http.Request) {
+	if !requireSheetRole(w, r) {
+		return
+	}
 	up, ok := readUpload(w, r)
 	if !ok {
 		return

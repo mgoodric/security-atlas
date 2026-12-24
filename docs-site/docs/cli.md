@@ -125,6 +125,8 @@ See [Tenant membership](tenant-membership.md) for opting in to multi-tenant.
 | `bootstrap hash-password`                 | Read a password from stdin, print its argon2id hash                                |
 | `oauth issue-client <name>`               | Issue an OAuth `client_credentials` identity bound to a tenant                     |
 | `oauth bind-client <client_id>`           | Bind an existing OAuth client to a tenant                                          |
+| `oauth grant-role <client_id> <role>`     | Give an OAuth client a role in its tenant                                          |
+| `oauth revoke-role <client_id> <role>`    | Take a role from an OAuth client                                                   |
 | `oauth unbound-rows [--purge]`            | List (or purge) rows left in the all-zeros tenant                                  |
 | `oauth add-redirect-uri <id> <uri>`       | Register a redirect URI for an OAuth client                                        |
 | `oauth migrate-api-key <api_key>`         | Issue an OAuth client mirroring a legacy API key                                   |
@@ -367,7 +369,8 @@ security-atlas-cli controls upload ./bundles/my-control
 
 `controls upload` authenticates with `--token`, or with OAuth
 `client_credentials` when you pass `--client-id` + `--client-secret`
-(and optionally `--issuer`).
+(and optionally `--issuer`). Uploading takes the `admin` role; a client holds
+it only after `oauth grant-role <client_id> admin`.
 
 `controls validate` and `controls upload` also take a folder of bundles. A
 directory with no `control.yaml` of its own is treated as a folder: every
@@ -469,7 +472,13 @@ use the BYPASSRLS `atlas_migrate` connection.
 security-atlas-cli oauth issue-client ci-pipeline          # bound to your organisation
 security-atlas-cli oauth issue-client cli-public --unbound # public device-flow client
 security-atlas-cli oauth bind-client <client_id>           # bind an existing client
+security-atlas-cli oauth grant-role <client_id> admin      # let it upload controls
 ```
+
+A client cannot upload controls until `grant-role` gives it `admin`, or
+`grc_engineer` for control sheets only. `revoke-role` takes a granted role
+away, from a disabled client too. Both take effect on tokens already issued.
+Neither narrows what a client may do on other routes.
 
 An OAuth `client_credentials` client is **bound to a tenant**: its tokens act
 in that tenant and its writes land there. `issue-client` binds the new client

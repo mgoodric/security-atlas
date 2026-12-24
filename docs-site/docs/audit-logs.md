@@ -113,8 +113,11 @@ including changes to users' roles.
 - `risk_export`, `vendors_export`, `controls_export`, `evidence_export`,
   `policies_export`, `exceptions_export`, `samples_export` — bulk
   exports (slices 136–138).
-- `user_roles_replace` — an admin replaced a user's roles. `before` and
-  `after` hold the role sets. No row when the set does not change.
+- `user_roles_replace` — an admin replaced a user's roles, or an operator ran
+  `atlas-cli oauth grant-role` or `revoke-role` on an OAuth client. `before`
+  and `after` hold the role sets. No row when the set does not change. For an
+  OAuth client, `actor_principal` is `operator:atlas-cli` and
+  `after.target_user_id` is `oauth_client:<client_id>`.
 - `user_tenant_assign`, `user_tenant_revoke` — an admin assigned or removed
   a user's roles. `before` and `after` hold the role sets, and
   `membership_removed` or `membership_restored` marks a membership that was

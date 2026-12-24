@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -186,6 +187,7 @@ func TestOAuthClientUpload_LandsInBoundTenantAndIsVisible(t *testing.T) {
 	if err != nil {
 		t.Fatalf("IssueForTenant: %v", err)
 	}
+	grantClientRole(t, s.admin, tenant, client.ClientID, "admin")
 	token := clientCredentialsToken(t, s, client.ClientID, secret)
 
 	claims, err := s.signer.Verify(ctx, token)
@@ -285,5 +287,158 @@ func TestOAuthClientUpload_ViewerRefusedByAuthz(t *testing.T) {
 	}
 	if n := countControlsByBundle(t, s.admin, bundleID, tenant); n != 0 {
 		t.Errorf("a refused upload persisted %d control row(s)", n)
+	}
+}
+
+func grantClientRole(t *testing.T, admin *pgxpool.Pool, tenant uuid.UUID, clientID, role string) {
+	t.Helper()
+	if err := oauthclient.New(dbtest.NewAppPool(t)).GrantRole(context.Background(), tenant, clientID, role); err != nil {
+		t.Fatalf("grant client role: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = admin.Exec(context.Background(), `DELETE FROM user_roles WHERE tenant_id = $1`, tenant)
+	})
+}
+
+// Uploading a control bundle takes the tenant admin role, for a client's
+// token as for a person.
+func TestOAuthClientUpload_RequiresAdminRole(t *testing.T) {
+	s := setupOAuthTenantHTTP(t)
+	for _, tc := range []struct {
+		role string
+		want int
+	}{
+		{"", http.StatusForbidden},
+		{"viewer", http.StatusForbidden},
+		{"control_owner", http.StatusForbidden},
+		{"grc_engineer", http.StatusForbidden},
+		{"admin", http.StatusCreated},
+	} {
+		t.Run("role="+tc.role, func(t *testing.T) {
+			tenant := seedBoundTenant(t, s.admin)
+			client, secret, err := s.clients.IssueForTenant(context.Background(), "it-role-"+uuid.NewString()[:8], tenant)
+			if err != nil {
+				t.Fatalf("IssueForTenant: %v", err)
+			}
+			if tc.role != "" {
+				grantClientRole(t, s.admin, tenant, client.ClientID, tc.role)
+			}
+			bundleID := "it_role_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
+			code, raw := uploadManualBundle(t, s, clientCredentialsToken(t, s, client.ClientID, secret), bundleID)
+			if code != tc.want {
+				t.Fatalf("upload: status %d body %s, want %d", code, raw, tc.want)
+			}
+			wantRows := 0
+			if tc.want == http.StatusCreated {
+				wantRows = 1
+			}
+			if n := countControlsByBundle(t, s.admin, bundleID, tenant); n != wantRows {
+				t.Errorf("control rows = %d, want %d", n, wantRows)
+			}
+		})
+	}
+}
+
+// A person holding only control_owner may not stage a sheet either.
+func TestControlOwnerPersonImport_IsRefused(t *testing.T) {
+	s := setupOAuthTenantHTTP(t)
+	tenant := seedBoundTenant(t, s.admin)
+	claims := testjwt.OwnerFor(tenant, []string{"control_owner"})
+	claims.Subject = "user:" + liveroletest.Seed(t, tenant.String(), "control_owner").String()
+	token := testjwt.MustMint(t, s.signer, oauthTenantIssuer, oauthTenantIssuer, claims)
+	for _, path := range []string{"/v1/controls/imports/preview", "/v1/controls/imports"} {
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, s.server.URL+path, strings.NewReader(""))
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("POST %s: %v", path, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("POST %s: status %d, want 403", path, resp.StatusCode)
+		}
+	}
+}
+
+// A revoke takes effect on a token already issued.
+func TestOAuthClientUpload_RevokedRoleIsRefused(t *testing.T) {
+	s := setupOAuthTenantHTTP(t)
+	tenant := seedBoundTenant(t, s.admin)
+	ctx := context.Background()
+	client, secret, err := s.clients.IssueForTenant(ctx, "it-revoke-"+uuid.NewString()[:8], tenant)
+	if err != nil {
+		t.Fatalf("IssueForTenant: %v", err)
+	}
+	grantClientRole(t, s.admin, tenant, client.ClientID, "admin")
+	token := clientCredentialsToken(t, s, client.ClientID, secret)
+	if err := s.clients.RevokeRole(ctx, tenant, client.ClientID, "admin"); err != nil {
+		t.Fatalf("RevokeRole: %v", err)
+	}
+	code, raw := uploadManualBundle(t, s, token, "it_revoked_"+strings.ReplaceAll(uuid.NewString()[:8], "-", ""))
+	if code != http.StatusForbidden {
+		t.Fatalf("upload after revoke: status %d body %s, want 403", code, raw)
+	}
+}
+
+// Staging a control sheet takes admin or grc_engineer, for a client's token
+// as for a person.
+func TestOAuthClientImport_RequiresControlWriteRole(t *testing.T) {
+	s := setupOAuthTenantHTTP(t)
+	for _, tc := range []struct {
+		role    string
+		allowed bool
+	}{
+		{"", false},
+		{"viewer", false},
+		{"control_owner", false},
+		{"grc_engineer", true},
+		{"admin", true},
+	} {
+		t.Run("role="+tc.role, func(t *testing.T) {
+			tenant := seedBoundTenant(t, s.admin)
+			t.Cleanup(func() {
+				for _, table := range []string{"control_import_rows", "control_import_batches"} {
+					if _, err := s.admin.Exec(context.Background(), `DELETE FROM `+table+` WHERE tenant_id = $1`, tenant); err != nil {
+						t.Logf("cleanup %s: %v", table, err)
+					}
+				}
+			})
+			client, secret, err := s.clients.IssueForTenant(context.Background(), "it-imp-"+uuid.NewString()[:8], tenant)
+			if err != nil {
+				t.Fatalf("IssueForTenant: %v", err)
+			}
+			if tc.role != "" {
+				grantClientRole(t, s.admin, tenant, client.ClientID, tc.role)
+			}
+			token := clientCredentialsToken(t, s, client.ClientID, secret)
+			for _, path := range []string{"/v1/controls/imports/preview", "/v1/controls/imports"} {
+				var body bytes.Buffer
+				mp := multipart.NewWriter(&body)
+				part, err := mp.CreateFormFile("file", "sheet.csv")
+				if err != nil {
+					t.Fatalf("form file: %v", err)
+				}
+				_, _ = part.Write([]byte("id,title,description\nEX-1,Example control,Invented text\n"))
+				_ = mp.WriteField("framework", "soc2")
+				_ = mp.Close()
+				req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, s.server.URL+path, &body)
+				req.Header.Set("Authorization", "Bearer "+token)
+				req.Header.Set("Content-Type", mp.FormDataContentType())
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatalf("POST %s: %v", path, err)
+				}
+				raw, _ := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				if refused := resp.StatusCode == http.StatusForbidden; refused == tc.allowed {
+					t.Errorf("POST %s: status %d body %s, allowed want %v", path, resp.StatusCode, raw, tc.allowed)
+				}
+				// Past the role check, the create is refused for the
+				// framework this database has not loaded.
+				if tc.allowed && resp.StatusCode != http.StatusOK && path == "/v1/controls/imports/preview" {
+					t.Errorf("POST %s: status %d body %s", path, resp.StatusCode, raw)
+				}
+			}
+		})
 	}
 }

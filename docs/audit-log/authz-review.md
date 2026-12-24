@@ -94,9 +94,9 @@ of the core modules. ADR 0027 (decision 4) accepts this.
 | `/v1/scopes/dimensions`                     | scope dimensions and allowed values                | Yes                                                                |
 | `/v1/themes`                                | themes with risk and rule counts                   | Yes                                                                |
 
-No route is mounted under `scf` or `ucf`. Two other rules admit a caller with
-no role, both for machine credentials only: `POST /v1/controls:upload-bundle`
-(`system.rego`, machine actor) and `POST /v1/policies:sync` (policy-sync key).
+No route is mounted under `scf` or `ucf`. One other rule admits a caller with
+no role: `POST /v1/policies:sync` (policy-sync key). A machine caller with no
+role is refused `POST /v1/controls:upload-bundle`.
 
 ## Per-role review log
 

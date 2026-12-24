@@ -143,6 +143,31 @@ psql "$PSQL_URL" -v ON_ERROR_STOP=1 \
     -v default_user_password_hash="$DEFAULT_USER_HASH" \
     -f "$BOOTSTRAP_DIR/seed.sql"
 
+# An upload takes the admin role, which a bootstrap client holds only while
+# phase 5b uploads. A run killed outright in that window (SIGKILL, a lost
+# node) cannot revoke it, so take it from every client a bootstrap made for
+# this tenant, here, before any later phase can fail. That includes clients
+# whose secret went with a Helm Job's pod, and disabled clients, whose role
+# would come back if the row were enabled again. Only the names phase 5a
+# issues are matched.
+TENANT_SHORT="$(printf '%s' "$ATLAS_BOOTSTRAP_TENANT" | tr -d -- '-' | cut -c1-8)"
+OAUTH_CLIENT_NAME="atlas-bootstrap-controls-${TENANT_SHORT}"
+LEFT_ADMIN="$(psql "$PSQL_URL" -v ON_ERROR_STOP=1 -tA \
+    -v tenant="$ATLAS_BOOTSTRAP_TENANT" -v name="$OAUTH_CLIENT_NAME" <<'SQL'
+SELECT c.client_id
+  FROM oauth_clients c
+  JOIN user_roles r ON r.tenant_id = c.bound_tenant_id
+                   AND r.user_id = 'oauth_client:' || c.client_id
+                   AND r.role = 'admin'
+ WHERE c.bound_tenant_id = :'tenant'
+   AND c.name ~ ('^' || :'name' || '(-retry-[0-9]+)?$');
+SQL
+)"
+for client_id in $LEFT_ADMIN; do
+    log "revoking the admin role an earlier bootstrap left on client $client_id"
+    atlas-cli oauth revoke-role "$client_id" admin >/dev/null
+done
+
 # ----- Phase 3: import the SCF catalog -----
 log "importing SCF catalog from $SCF_CATALOG ..."
 atlas-cli catalog import-scf "$SCF_CATALOG"
@@ -228,8 +253,6 @@ log "atlas /health is up"
 # calling oauth issue-client.
 ATLAS_DATA_DIR="${ATLAS_DATA_DIR:-/var/lib/atlas-bootstrap}"
 OAUTH_CREDS_FILE="${ATLAS_DATA_DIR}/oauth-bootstrap-credentials.json"
-TENANT_SHORT="$(printf '%s' "$ATLAS_BOOTSTRAP_TENANT" | tr -d -- '-' | cut -c1-8)"
-OAUTH_CLIENT_NAME="atlas-bootstrap-controls-${TENANT_SHORT}"
 
 mkdir -p "$ATLAS_DATA_DIR"
 chmod 0700 "$ATLAS_DATA_DIR" 2>/dev/null || true
@@ -295,6 +318,8 @@ fi
 # there this is a no-op, and a client bound elsewhere fails loudly here
 # rather than uploading into the wrong tenant.
 atlas-cli oauth bind-client "$OAUTH_CLIENT_ID" --tenant "$ATLAS_BOOTSTRAP_TENANT" >/dev/null
+# Whatever this boot goes on to do, the client starts it without the role.
+atlas-cli oauth revoke-role "$OAUTH_CLIENT_ID" admin >/dev/null
 
 # ----- Phase 5b: upload the 65 stock control bundles -----
 log "uploading control bundles from $CONTROLS_DIR ..."
@@ -311,13 +336,44 @@ log "uploading control bundles from $CONTROLS_DIR ..."
 # (docs/SELF_HOSTING.md, .env.example); the CLI errors on an empty folder, so
 # guard here and carry on to the later phases.
 if ls "$CONTROLS_DIR"/*/control.yaml >/dev/null 2>&1; then
+    # An upload takes the admin role. The client holds it for this step
+    # only, so the secret left on the volume does not carry it: every exit
+    # from here, a failure or a HUP, INT or TERM included, revokes it. The
+    # upload runs in the background because sh defers a trap until a
+    # foreground command ends, which can outlast a stop's grace period.
+    upload_pid=""
+    upload_status=0
+    drop_upload_role() {
+        exit_status=$?
+        # A further signal must not cut the revoke short; atlas-cli inherits
+        # the ignored HUP and INT, so Ctrl-C does not reach it either.
+        trap '' HUP INT TERM
+        trap - EXIT
+        if [ -n "$upload_pid" ]; then
+            kill "$upload_pid" 2>/dev/null || true
+            wait "$upload_pid" 2>/dev/null || true
+        fi
+        atlas-cli oauth revoke-role "$OAUTH_CLIENT_ID" admin >/dev/null || exit_status=1
+        exit "$exit_status"
+    }
+    trap drop_upload_role EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    atlas-cli oauth grant-role "$OAUTH_CLIENT_ID" admin >/dev/null
     # shellcheck disable=SC2086
     atlas-cli controls upload "$CONTROLS_DIR" \
         $INSECURE_HTTP_FLAG \
         --endpoint "$ATLAS_HTTP_URL" \
         --issuer "$ATLAS_HTTP_URL" \
         --client-id "$OAUTH_CLIENT_ID" \
-        --client-secret "$OAUTH_CLIENT_SECRET"
+        --client-secret "$OAUTH_CLIENT_SECRET" &
+    upload_pid=$!
+    wait "$upload_pid" || upload_status=$?
+    upload_pid=""
+    atlas-cli oauth revoke-role "$OAUTH_CLIENT_ID" admin >/dev/null
+    trap - EXIT HUP INT TERM
+    [ "$upload_status" -eq 0 ] || exit "$upload_status"
 else
     log "no control bundles under $CONTROLS_DIR; seeding none"
 fi
