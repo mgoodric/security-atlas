@@ -6,8 +6,7 @@ on:
   pull_request:
     # #3380: `labeled` starts the full run when `full-ci` is added.
     # docs/ci/FULL_CI.md.
-    # `edited` covers a change of base branch.
-    types: [opened, synchronize, reopened, labeled, edited]
+    types: [opened, synchronize, reopened, labeled]
   # Slice 415 — GitHub native merge queue. The queue speculatively builds
   # each queued PR on top of the latest `main` (and the PRs ahead of it)
   # and dispatches a `merge_group` event against a temporary
@@ -48,7 +47,7 @@ concurrency:
   # re-formed — so we never need `cancel-in-progress` to reclaim them.
   # #3380: a `schedule` run's ref is refs/heads/main, the same as a push, so
   # full runs key on the run id instead and are never cancelled.
-  # #3380: every label or edit event is a real run in the same group. GitHub
+  # #3380: every label event is a real run in the same group. GitHub
   # counts only the newest run of this workflow on a head, so a run that skipped
   # its jobs would hide a finished full run. Pull requests key on their number:
   # an event on a merged one must not join main's group.

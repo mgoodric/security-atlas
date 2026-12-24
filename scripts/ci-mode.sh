@@ -37,10 +37,10 @@ if [[ "${EVENT_NAME:-}" != "pull_request" ]]; then
   mode=full reason="${EVENT_NAME:-unknown} event"
 elif [[ -n "$everything" ]]; then
   mode=full reason="$everything"
-elif [[ ("${ACTION:-}" == "labeled" || "${ACTION:-}" == "edited") && "${HAS_FULL_CI:-}" == "true" ]]; then
-  # Whichever label or edit it was: this run replaces any earlier one on the
-  # head. A push ignores the label, so it resets the gate.
-  mode=full reason="a label or edit on a pull request labelled full-ci"
+elif [[ "${ACTION:-}" == "labeled" && "${HAS_FULL_CI:-}" == "true" ]]; then
+  # Whichever label was added: this run replaces any earlier one on the head.
+  # A push ignores the label, so it resets the gate.
+  mode=full reason="a label event on a pull request labelled full-ci"
 elif [[ "${PR_AUTHOR:-}" == "dependabot[bot]" ]]; then
   mode=full reason="Dependabot pull request"
 elif [[ "${HEAD_REF:-}" == release-please--* && "${HEAD_REPO:-}" == "${REPO:-}" ]]; then

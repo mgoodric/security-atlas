@@ -55,8 +55,6 @@ check "more files than can be listed" "$all" CHANGED_FILES=3000 "${docs[@]}"
 check "changed-file count unknown" "$all" CHANGED_FILES= "${docs[@]}"
 check "just under the listing limit" "$review" CHANGED_FILES=2999
 check "base is not main" "$all" BASE_REF=feature "${docs[@]}"
-check "edit without full-ci" "$review" ACTION=edited HAS_FULL_CI=false
-check "edit with full-ci" "$all" ACTION=edited HAS_FULL_CI=true
 # Outside a pull request the tiers are left as resolved.
 check "push to main" "full true true false true true false" EVENT_NAME=push ACTION=
 check "nightly" "$all" EVENT_NAME=schedule ACTION= WEB=true
