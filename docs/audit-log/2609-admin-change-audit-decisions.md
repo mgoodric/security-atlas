@@ -172,6 +172,10 @@ value, so existing `errors.Is` checks keep working. Other fall-through errors
 (`OIDC begin: ...`, `OIDC callback: ...`) are unchanged: the ticket names
 this one, and the others carry no organisation configuration.
 
+Update: those two texts are no longer returned. A sign-in that cannot start
+or complete for another reason answers a fixed message, and the cause is
+written to the server log.
+
 ## D11. One issuer policy
 
 PATCH validated the issuer with `PreflightOptions.AllowPrivateIPs`, and the

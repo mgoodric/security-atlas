@@ -238,10 +238,11 @@ func (h *Handler) ExportVendors(w http.ResponseWriter, r *http.Request) {
 	// filter behind a separate decision.
 	vendors, err := h.store.List(ctx, vendor.ListFilter{})
 	if err != nil {
+		r, reason := httperr.ActivityReason(r)
 		h.writeExportMetaAudit(ctx, tenantID, userIdentifier, exportMetaAudit{
 			Format: string(format),
 			Result: "error:db",
-			Reason: err.Error(),
+			Reason: reason,
 		})
 		httperr.WriteInternal(w, r, "list vendors", err)
 		return
@@ -263,10 +264,11 @@ func (h *Handler) ExportVendors(w http.ResponseWriter, r *http.Request) {
 
 	names, err := h.ownerNames(ctx, tenantID)
 	if err != nil {
+		r, reason := httperr.ActivityReason(r)
 		h.writeExportMetaAudit(ctx, tenantID, userIdentifier, exportMetaAudit{
 			Format: string(format),
 			Result: "error:db",
-			Reason: err.Error(),
+			Reason: reason,
 		})
 		httperr.WriteInternal(w, r, "list vendor owner names", err)
 		return
@@ -282,10 +284,12 @@ func (h *Handler) ExportVendors(w http.ResponseWriter, r *http.Request) {
 
 	cw := &countingWriter{w: w}
 	if err := encoder.WriteRows(cw, header, vendorsToRowIter(vendors, names, h.now())); err != nil {
+		r, reason := httperr.ActivityReason(r)
+		httperr.LogCause(r, http.StatusOK, "encode vendors export", err)
 		h.writeExportMetaAudit(ctx, tenantID, userIdentifier, exportMetaAudit{
 			Format:    string(format),
 			Result:    "error:encode",
-			Reason:    err.Error(),
+			Reason:    reason,
 			RowCount:  len(vendors),
 			ByteCount: cw.n,
 		})

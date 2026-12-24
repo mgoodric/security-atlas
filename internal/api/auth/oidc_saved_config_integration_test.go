@@ -275,8 +275,8 @@ func TestSavedSSOConfig_OtherTenantsConfigRefused(t *testing.T) {
 	h.saveSSO(t, b, settingsFor(idp, "b-secret"))
 
 	rec := h.signIn(t, h.dbResolverAuthn(t), idp, a)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "unknown IdP") {
-		t.Fatalf("tenant A login = %d %s, want 400 unknown IdP", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), authapi.ErrMsgSSOStartFailed) {
+		t.Fatalf("tenant A login = %d %s, want 400 sign-in not started", rec.Code, rec.Body.String())
 	}
 	if idp.gotClientSecret != "" {
 		t.Error("the IdP was called with tenant B's client")
@@ -332,7 +332,7 @@ func TestSavedSSOConfig_UnknownIssuerRefused(t *testing.T) {
 }
 
 // ATLAS_OIDC_LOCAL_MODE=true wires LocalModeResolver: a saved config is not
-// used and OIDC sign-in answers unknown IdP.
+// used and OIDC sign-in is refused.
 func TestSavedSSOConfig_LocalModeIgnoresIt(t *testing.T) {
 	h := newHarness(t)
 	tenant := uuid.New()
@@ -343,7 +343,7 @@ func TestSavedSSOConfig_LocalModeIgnoresIt(t *testing.T) {
 
 	authn := oidc.New(idpconfig.LocalModeResolver{}, testStateKey, loopbackIdP)
 	rec := h.signIn(t, authn, idp, tenant)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "unknown IdP") {
-		t.Fatalf("local-mode login = %d %s, want 400 unknown IdP", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), authapi.ErrMsgSSOStartFailed) {
+		t.Fatalf("local-mode login = %d %s, want 400 sign-in not started", rec.Code, rec.Body.String())
 	}
 }

@@ -9,10 +9,12 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -32,6 +34,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/evidence"
 	"github.com/mgoodric/security-atlas/internal/api/idemstore"
 	"github.com/mgoodric/security-atlas/internal/api/oauth"
+	"github.com/mgoodric/security-atlas/internal/api/requestidmw"
 	"github.com/mgoodric/security-atlas/internal/api/schemaregistry"
 	"github.com/mgoodric/security-atlas/internal/artifact"
 	"github.com/mgoodric/security-atlas/internal/auth/apikeystore"
@@ -627,14 +630,35 @@ func extractBearer(ctx context.Context) (string, error) {
 }
 
 // recoverInterceptor turns handler panics into codes.Internal so the
-// server doesn't crash on bad metadata or nil deref.
+// server doesn't crash on bad metadata or nil deref. The panic value and
+// stack go to the log only.
 func recoverInterceptor() grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (resp any, err error) {
 		defer func() {
 			if r := recover(); r != nil {
-				err = status.Errorf(codes.Internal, "panic: %v", r)
+				attrs := []any{"method", info.FullMethod, "panic", fmt.Sprint(r), "stack", string(debug.Stack())}
+				if id := grpcRequestID(ctx); id != "" {
+					attrs = append(attrs, "request_id", id)
+				}
+				slog.ErrorContext(ctx, "grpc handler panic", attrs...)
+				err = status.Error(codes.Internal, "internal error")
 			}
 		}()
 		return handler(ctx, req)
 	}
+}
+
+// grpcRequestID returns the request ID on the context, else the caller's
+// x-request-id metadata if it is a UUID, else "". The metadata is read
+// before authentication, so nothing else from it reaches the log.
+func grpcRequestID(ctx context.Context) string {
+	if id := requestidmw.RequestIDFromContext(ctx); id != "" {
+		return id
+	}
+	for _, v := range metadata.ValueFromIncomingContext(ctx, requestidmw.HeaderName) {
+		if id, err := uuid.Parse(v); err == nil {
+			return id.String()
+		}
+	}
+	return ""
 }

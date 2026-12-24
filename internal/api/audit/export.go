@@ -31,6 +31,7 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
+	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/authz"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/demoprov"
@@ -180,12 +181,13 @@ func (h *SamplesExportHandler) ExportSamples(w http.ResponseWriter, r *http.Requ
 	rowCap := defaultSamplesExportRowCap
 	rows, exceededCap, err := h.listSamplesForExport(ctx, rowCap+1)
 	if err != nil {
+		r, reason := httperr.ActivityReason(r)
 		h.writeMetaAudit(ctx, tenantID, userIdentifier, samplesExportMetaAudit{
 			Format: string(format),
 			Result: "error:query",
-			Reason: err.Error(),
+			Reason: reason,
 		})
-		samplesExportWriteError(w, http.StatusInternalServerError, "list samples for export: "+err.Error())
+		httperr.WriteInternal(w, r, "list samples for export", err)
 		return
 	}
 
@@ -213,10 +215,12 @@ func (h *SamplesExportHandler) ExportSamples(w http.ResponseWriter, r *http.Requ
 
 	cw := &samplesCountingWriter{w: w}
 	if err := encoder.WriteRows(cw, header, samplesToRowIter(rows)); err != nil {
+		r, reason := httperr.ActivityReason(r)
+		httperr.LogCause(r, http.StatusOK, "encode samples export", err)
 		h.writeMetaAudit(ctx, tenantID, userIdentifier, samplesExportMetaAudit{
 			Format:    string(format),
 			Result:    "error:encoder",
-			Reason:    "encoder: " + err.Error(),
+			Reason:    reason,
 			RowCount:  len(rows),
 			ByteCount: cw.n,
 		})

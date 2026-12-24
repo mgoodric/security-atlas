@@ -71,6 +71,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
+	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/export"
@@ -287,20 +288,19 @@ func (h *HistoryExportHandler) ExportControlsHistory(w http.ResponseWriter, r *h
 	var (
 		rows         []controlHistoryExportRow
 		exceededCap  bool
-		queryErr     string
 		statusToSend int
 		bodyBytes    int64
 	)
 
 	rows, exceededCap, err = h.listHistoryForExport(ctx, rowCap+1)
 	if err != nil {
-		queryErr = err.Error()
+		r, reason := httperr.ActivityReason(r)
 		h.writeMetaAudit(ctx, tenantID, userIdentifier, controlsHistoryExportMetaAudit{
 			Format: string(format),
 			Result: "error:query",
-			Reason: queryErr,
+			Reason: reason,
 		})
-		httpresp.WriteError(w, http.StatusInternalServerError, "list controls history for export: "+queryErr)
+		httperr.WriteInternal(w, r, "list controls history for export", err)
 		return
 	}
 
@@ -333,11 +333,12 @@ func (h *HistoryExportHandler) ExportControlsHistory(w http.ResponseWriter, r *h
 
 	cw := &controlsCountingWriter{w: w}
 	if err := encoder.WriteRows(cw, header, controlsHistoryToRowIter(rows)); err != nil {
-		queryErr = "encoder: " + err.Error()
+		r, reason := httperr.ActivityReason(r)
+		httperr.LogCause(r, http.StatusOK, "encode controls history export", err)
 		h.writeMetaAudit(ctx, tenantID, userIdentifier, controlsHistoryExportMetaAudit{
 			Format:    string(format),
 			Result:    "error:encoder",
-			Reason:    queryErr,
+			Reason:    reason,
 			RowCount:  len(rows),
 			ByteCount: cw.n,
 		})

@@ -31,6 +31,7 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
+	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/authz"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/export"
@@ -172,12 +173,13 @@ func (h *ExportHandler) ExportPolicies(w http.ResponseWriter, r *http.Request) {
 	rowCap := defaultPoliciesExportRowCap
 	rows, exceededCap, err := h.listPoliciesForExport(ctx, rowCap+1)
 	if err != nil {
+		r, reason := httperr.ActivityReason(r)
 		h.writeMetaAudit(ctx, tenantID, userIdentifier, policiesExportMetaAudit{
 			Format: string(format),
 			Result: "error:query",
-			Reason: err.Error(),
+			Reason: reason,
 		})
-		exportWriteError(w, http.StatusInternalServerError, "list policies for export: "+err.Error())
+		httperr.WriteInternal(w, r, "list policies for export", err)
 		return
 	}
 
@@ -205,10 +207,12 @@ func (h *ExportHandler) ExportPolicies(w http.ResponseWriter, r *http.Request) {
 
 	cw := &policiesCountingWriter{w: w}
 	if err := encoder.WriteRows(cw, header, policiesToRowIter(rows)); err != nil {
+		r, reason := httperr.ActivityReason(r)
+		httperr.LogCause(r, http.StatusOK, "encode policies export", err)
 		h.writeMetaAudit(ctx, tenantID, userIdentifier, policiesExportMetaAudit{
 			Format:    string(format),
 			Result:    "error:encoder",
-			Reason:    "encoder: " + err.Error(),
+			Reason:    reason,
 			RowCount:  len(rows),
 			ByteCount: cw.n,
 		})

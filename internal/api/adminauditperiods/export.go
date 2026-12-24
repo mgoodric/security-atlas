@@ -242,10 +242,11 @@ func (h *Handler) ExportAuditPeriods(w http.ResponseWriter, r *http.Request) {
 	// "narrow the filter" UX as slice 135.
 	periods, err := h.store.List(ctx)
 	if err != nil {
+		r, reason := httperr.ActivityReason(r)
 		h.writeExportMetaAudit(ctx, tenantID, userIdentifier, exportMetaAudit{
 			Format: string(format),
 			Result: "error:db",
-			Reason: err.Error(),
+			Reason: reason,
 		})
 		httperr.WriteInternal(w, r, "list audit periods", err)
 		return
@@ -279,10 +280,12 @@ func (h *Handler) ExportAuditPeriods(w http.ResponseWriter, r *http.Request) {
 	if err := encoder.WriteRows(cw, header, periodsToRowIter(periods)); err != nil {
 		// Body already started; we cannot change status. Record the
 		// partial state in the meta-audit.
+		r, reason := httperr.ActivityReason(r)
+		httperr.LogCause(r, http.StatusOK, "encode audit periods export", err)
 		h.writeExportMetaAudit(ctx, tenantID, userIdentifier, exportMetaAudit{
 			Format:    string(format),
 			Result:    "error:encode",
-			Reason:    err.Error(),
+			Reason:    reason,
 			RowCount:  len(periods),
 			ByteCount: cw.n,
 		})

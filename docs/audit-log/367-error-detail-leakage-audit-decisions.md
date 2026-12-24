@@ -297,3 +297,9 @@ chooses to pursue it; it is not a slice 327 audit finding.
 - **P0-367-2.** Server-side logging strengthened, never weakened. `slog.Error` log line now carries `request_id`/`op`/`method`/`path`/`status`/`error` — strictly more context than the pre-slice baseline.
 - **P0-367-3.** No new top-level dependency. `golang.org/x/tools` was already in `go.sum` as an indirect dep (slice 069's lint tooling pulls it); slice 367 promotes it to a direct require via `go mod tidy`. No new module added to the build graph.
 - **P0-367-4.** Not auto-merged. Decisions log + PR + human review pipeline.
+
+## Update: activity-log reason for a failed export
+
+The export handlers changed with this update store a fixed reason naming the
+request ID, and write the cause to the server log only. Rows stored before the
+change are left as they are.
