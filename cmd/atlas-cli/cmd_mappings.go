@@ -39,7 +39,7 @@ func newMappingsOverlayCmd() *cobra.Command {
 		Short: "add, list, retire, import or export the organisation's overlay edges (requirement -> SCF anchor)",
 		Long: "An overlay edge is the organisation's own link from a framework requirement to an SCF anchor, " +
 			"such as a criterion its auditor tested a control under. Overlay edges belong to the token's " +
-			"tenant only. Adding, retiring and importing need an admin or grc_engineer token and are audit-logged.",
+			"tenant only. Adding, retiring and importing are done in the web app by an admin or grc_engineer, and are audit-logged.",
 	}
 	cmd.AddCommand(newMappingsOverlayAddCmd(), newMappingsOverlayListCmd(), newMappingsOverlayRetireCmd(),
 		newMappingsOverlayImportCmd(), newMappingsOverlayExportCmd(), newMappingsOverlayAuditedUnderCmd())
@@ -211,7 +211,7 @@ type overlayEdge struct {
 
 func newMappingsOverlayAddCmd() *cobra.Command {
 	return webAppOnly("add", "Adding a mapping",
-		"use \"Map to SCF\" on a gap in /catalog/audited-under, or load a file on the framework's page under /catalog/frameworks")
+		"use \"Add overlay edge\" on /catalog/audited-under, or load a file on the framework's page under /catalog/frameworks")
 }
 
 func newMappingsOverlayListCmd() *cobra.Command {

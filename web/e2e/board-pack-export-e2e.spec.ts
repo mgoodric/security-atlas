@@ -163,7 +163,7 @@ test.describe("board-pack export end-to-end (slice 388 — closes slice 351 #12)
 
     // === Stage 2 — Render (GET /api/board-packs/{id} + /api/me). ===
     // The detail page calls getBoardPack(id) and the approver probe
-    // (getSessionMe → GET /api/me; decision D3 of slice 043). The
+    // (getMe → GET /api/me; decision D3 of slice 043). The
     // generated DRAFT pack renders immediately; the ExportBar exposes the
     // PDF link. canApprove is irrelevant to the export path, so the probe
     // returns a non-admin shape (the PDF/markdown links render regardless).

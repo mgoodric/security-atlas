@@ -49,7 +49,7 @@ allow  PATCH /v1/me
 allow  PATCH /v1/me/notifications/{id}/read
 allow  PATCH /v1/me/preferences
 allow  PATCH /v1/org_units/{id}
-allow  PATCH /v1/oscal/component-claims/{id}/scf-anchor
+web    PATCH /v1/oscal/component-claims/{id}/scf-anchor
 allow  PATCH /v1/policies/{id}
 allow  PATCH /v1/policies/{id}/approve
 allow  PATCH /v1/policies/{id}/controls
@@ -182,7 +182,7 @@ refuse POST /v1/me/api-keys
 refuse POST /v1/me/password
 allow  POST /v1/metrics/{id}/inputs
 allow  POST /v1/org_units
-allow  POST /v1/oscal/component-claims/{id}:accept
+web    POST /v1/oscal/component-claims/{id}:accept
 allow  POST /v1/oscal/component-claims/{id}:needs-info
 allow  POST /v1/oscal/component-claims/{id}:reject
 allow  POST /v1/personnel-security/checklist-items/{id}/complete

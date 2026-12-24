@@ -157,6 +157,9 @@ func TestKeyTokenGateDeclaresEveryWrite(t *testing.T) {
 		if got := w.Code == http.StatusForbidden; got != (verdict == "web") {
 			t.Errorf("%s: web sign-in gate refuses = %v; declared %s", route, got, verdict)
 		}
+		// These two checks go by name. A new approval or mapping write called
+		// something else, outside /v1/mapping-overlays, still passes as
+		// "allow": whoever declares it has to ask whether it is a person's call.
 		if (strings.Contains(route, "approve") || strings.Contains(route, "confirm")) &&
 			verdict != "web" && !approvalsOpenToKeys[route] {
 			t.Errorf("%s: an approval takes a web sign-in; declare it web, or add it to approvalsOpenToKeys and say why in the decisions log", route)

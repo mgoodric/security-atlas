@@ -332,8 +332,9 @@ atlas-cli controls import controls.csv --framework soc2 --endpoint "$ATLAS" --to
 atlas-cli controls import show <batch id> --endpoint "$ATLAS" --token "$TOKEN"
 ```
 
-Then approve each staged row into a real control on the import review page,
-**Import controls** on the Controls page. Choose one of a candidate, any other SCF anchor, or
+Then approve each staged row into a real control on the batch's review
+page in the web app, `/controls/imports/<batch id>` (`controls import`
+prints the address). Choose one of a candidate, any other SCF anchor, or
 [not mapped yet](framework-setup.md#controls-not-mapped-yet). Approving takes
 a web sign-in
 ([#3329](https://github.com/mgoodric/security-atlas/issues/3329)): an API key

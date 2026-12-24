@@ -16,8 +16,8 @@ func TestWebAppOnlyCommands(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	for line, where := range map[string]string{
-		"controls import approve batch-1 2 --candidate 1 --expect-scf-id IAC-01 --fit exact": "/controls/imports",
-		"controls import approve-clear batch-1 --exact 2:IAC-01":                             "/controls/imports",
+		"controls import approve batch-1 2 --candidate 1 --expect-scf-id IAC-01 --fit exact": "/controls/imports/batch-1",
+		"controls import approve-clear batch-1 --exact 2:IAC-01":                             "/controls/imports/batch-1",
 		"catalog remap approve prop-1 --scf-id IAC-60 --reason same":                         "/controls/remap",
 		"catalog remap approve-unchanged --json":                                             "/controls/remap",
 		"mappings overlay add soc2 CC1.1 HRS-07.1 --strength 0.8 --scf-release 2025.2":       "/catalog/audited-under",

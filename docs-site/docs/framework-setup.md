@@ -212,7 +212,7 @@ Recommended handling:
    satisfies whatever requirements map to its anchor; an unanchored
    control satisfies none. For an anchored control, a tenant overlay
    edge maps a requirement its anchor misses to that anchor for your
-   organisation, and coverage counts it. Add one with **Map to SCF** on a gap
+   organisation, and coverage counts it. Add one with **Add overlay edge**
    on the audited-under page, or load many from a CSV or YAML file on the
    framework's version page. Both take a web sign-in (#3329).
    `atlas-cli mappings overlay export` writes them back out as CSV.

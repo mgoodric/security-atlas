@@ -15,7 +15,7 @@ const webSignInMessage = "Do this in the web app. " +
 	"If you are already in the web app, sign out and sign in again."
 
 // webSignInRoutes are the writes that only a person signed in to the web app
-// may make, all POSTs. Each approves AI or imported work, or changes a control
+// may make, each a POST or a PATCH. Each approves AI or imported work, or changes a control
 // mapping. Exception, policy, framework-scope and risk-acceptance approvals
 // and manual attestations are deliberately not here (#3329 decisions log).
 var webSignInRoutes = routeSet(
@@ -36,6 +36,8 @@ var webSignInRoutes = routeSet(
 	"/v1/mapping-overlays/import",
 	"/v1/mapping-overlays/carry-over",
 	"/v1/mapping-overlays/{id}/retire",
+	"/v1/oscal/component-claims/{id}:accept",
+	"/v1/oscal/component-claims/{id}/scf-anchor",
 	// Imports.
 	"/v1/controls/imports/{id}/approve-clear",
 	"/v1/controls/imports/{id}/rows/{row}/approve",
@@ -48,7 +50,7 @@ var webSignInRoutes = routeSet(
 func routeSet(patterns ...string) *chi.Mux {
 	m := chi.NewRouter()
 	for _, p := range patterns {
-		m.Post(p, func(http.ResponseWriter, *http.Request) {})
+		m.Handle(p, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	}
 	return m
 }
@@ -59,7 +61,7 @@ func routeSet(patterns ...string) *chi.Mux {
 // refused. testdata/keytoken_writes.golden marks these routes "web".
 func requireWebSignIn(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && webSignInOnly(r) && !jwtmw.IsWebSignIn(r.Context()) {
+		if (r.Method == http.MethodPost || r.Method == http.MethodPatch) && webSignInOnly(r) && !jwtmw.IsWebSignIn(r.Context()) {
 			httpresp.WriteJSON(w, http.StatusForbidden, map[string]string{
 				"error":   webSignInMessage,
 				"code":    "web_sign_in_required",
