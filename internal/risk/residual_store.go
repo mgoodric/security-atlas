@@ -192,8 +192,10 @@ func (d *ResidualDeriver) Derive(ctx context.Context, riskID uuid.UUID, recomput
 //
 // Writers of one risk run concurrently, and one that read before an evaluation
 // committed could write after the writer that read it (#3393). So after writing
-// it derives again, and writes again if the answer moved: whoever writes last
-// has then read everything committed before its write.
+// it derives again, and writes again if the answer moved. A nil error means
+// that check saw the score it had written; once a write has landed, every
+// failure to confirm it is ErrResidualUnsettled. A process that stops between
+// the write and the check can still leave an older score.
 func (d *ResidualDeriver) DeriveAndPersist(ctx context.Context, riskID uuid.UUID, recompute bool) (ResidualResult, error) {
 	result, err := d.Derive(ctx, riskID, recompute)
 	if err != nil {
@@ -211,29 +213,42 @@ func (d *ResidualDeriver) DeriveAndPersist(ctx context.Context, riskID uuid.UUID
 	}
 	for attempt := 1; ; attempt++ {
 		if err := d.writeResidual(ctx, riskID, blob); err != nil {
+			if attempt > 1 {
+				return ResidualResult{}, unsettled(riskID, err)
+			}
 			return ResidualResult{}, err
 		}
 		latest, err := d.Derive(ctx, riskID, false)
 		if err != nil {
-			return ResidualResult{}, err
+			return ResidualResult{}, unsettled(riskID, err)
 		}
 		if latest.Unscored {
 			return result, nil
 		}
 		next, err := json.Marshal(residualBlobFromResult(latest))
 		if err != nil {
-			return ResidualResult{}, fmt.Errorf("marshal residual_score: %w", err)
+			return ResidualResult{}, unsettled(riskID, err)
 		}
 		if bytes.Equal(next, blob) {
 			return result, nil
 		}
-		// Never report a score that may not be the stored one: the ingest
-		// subscriber redelivers on this error.
+		// Never report a score that may not be the stored one.
 		if attempt == maxResidualWrites {
-			return ResidualResult{}, fmt.Errorf("risk %s: residual still changing after %d writes", riskID, attempt)
+			return ResidualResult{}, unsettled(riskID, fmt.Errorf("still changing after %d writes", attempt))
 		}
 		result, blob = latest, next
 	}
+}
+
+// ErrResidualUnsettled means DeriveAndPersist stored a score but could not
+// confirm it is the latest. The ingest subscriber redelivers on it; a request
+// whose own change has committed answers with the risk as it now stands.
+var ErrResidualUnsettled = errors.New("risk: residual stored but not confirmed current")
+
+// unsettled wraps cause without its chain, so a cause such as ErrUnderivable
+// does not make the subscriber give up on a message it should redeliver.
+func unsettled(riskID uuid.UUID, cause error) error {
+	return fmt.Errorf("%w: risk %s: %v", ErrResidualUnsettled, riskID, cause)
 }
 
 // maxResidualWrites bounds DeriveAndPersist's write-and-check rounds.

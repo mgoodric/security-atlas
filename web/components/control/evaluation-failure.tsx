@@ -24,7 +24,7 @@ export function ControlEvaluationFailureNote({
         ? " The state shown is the last one that could be evaluated."
         : null}
       {failure.reason === "timeout"
-        ? " New evidence is not evaluated until the next scheduled run or Evaluate now."
+        ? " New evidence may not be evaluated until the next scheduled run or Evaluate now."
         : null}
     </p>
   );

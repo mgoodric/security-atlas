@@ -40,7 +40,7 @@ describe("evaluation failure", () => {
 
   it("says after a timeout only that new evidence is waiting", () => {
     const waiting =
-      "New evidence is not evaluated until the next scheduled run or Evaluate now.";
+      "New evidence may not be evaluated until the next scheduled run or Evaluate now.";
     const note = (reason: string) =>
       renderToStaticMarkup(
         h(ControlEvaluationFailureNote, {

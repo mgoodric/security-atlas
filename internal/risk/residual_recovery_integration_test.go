@@ -4,6 +4,7 @@ package risk_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -195,8 +196,8 @@ func TestResidual_ScoreThatKeepsMovingIsAnError(t *testing.T) {
 		}
 	}}
 	res, err := risk.NewResidualDeriver(risk.NewStore(app), moving).DeriveAndPersist(ctx, riskID, false)
-	if err == nil {
-		t.Fatalf("returned %v as stored", res.ResidualScore)
+	if !errors.Is(err, risk.ErrResidualUnsettled) {
+		t.Fatalf("score %v, err = %v; want ErrResidualUnsettled", res.ResidualScore, err)
 	}
 	if reads != 4 {
 		t.Fatalf("reads = %d; want the first and one after each of three writes", reads)

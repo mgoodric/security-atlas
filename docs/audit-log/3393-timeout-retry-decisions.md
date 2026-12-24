@@ -9,14 +9,22 @@ integration or unit test now that fails on the old code.
 ## Decisions
 
 - **Ingest retries after two recompute intervals** (the ticket's example). The
-  interval is read from `ATLAS_EVAL_RECOMPUTE_INTERVAL` by the engine itself,
+  age is never under ten minutes, so a very short interval keeps the
+  protection of #3263. The interval is read from `ATLAS_EVAL_RECOMPUTE_INTERVAL` by the engine itself,
   so it also holds where no scheduler starts and for both ingest subscribers.
   Age is judged on the database clock.
 - **The page sentence shows only for a timeout.** Other failures do not stop
   ingest from evaluating the control.
 - **Residual race: write, derive again, write again if it moved**, at most
-  three writes, then an error, which the ingest subscriber redelivers on. A lock held across the derivation would take further pool
+  three writes, then `ErrResidualUnsettled`. The ingest subscriber redelivers
+  on it; link, unlink and PATCH have committed by then, so they answer 200 with
+  the risk re-read. A lock held across the derivation would take further pool
   connections while holding one.
+
+- **The cost of deriving twice is accepted.** The recovery hook's 30 seconds
+  reaches fewer linked risks (the rest are logged), and a control with many
+  linked risks reaches the residual subscriber's 60-second `AckWait` sooner,
+  where a redelivery appends evaluation rows again.
 
 ## EXPLAIN of the explanation reads
 

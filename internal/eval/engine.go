@@ -134,11 +134,13 @@ func unevaluable(err error) error { return unevaluableError{err: err} }
 // touching the recorded failure. The scheduled sweep and Evaluate now still
 // run it, and a success there lets ingest evaluate it again.
 //
-// The skip ends once the failure is older than two recompute intervals
-// (#3393): by then no scheduled run is coming, because the control is
-// superseded or the scheduler is not running. Another timeout moves failed_at,
-// so ingest pays for at most one run in that time. Evaluations a person is
-// waiting on use EvaluateControl.
+// The skip ends once the failure is older than two recompute intervals, and at
+// least minTimeoutRetryAge (#3393): by then no scheduled run is coming, because
+// the control is superseded or the scheduler is not running. Another timeout
+// moves failed_at and the skip starts again. That bounds the cost to about one
+// run per ingest consumer in that time, not exactly one: consumers can read the
+// old failure together, and a failure that cannot be written leaves failed_at
+// as it was. Evaluations a person is waiting on use EvaluateControl.
 func (e *Engine) EvaluateOnIngest(ctx context.Context, controlID uuid.UUID) (int, error) {
 	skipped, err := e.timedOutRecently(ctx, controlID)
 	if err != nil {
@@ -149,6 +151,10 @@ func (e *Engine) EvaluateOnIngest(ctx context.Context, controlID uuid.UUID) (int
 	}
 	return e.EvaluateControl(ctx, controlID, TriggerIngest, FarFuture)
 }
+
+// minTimeoutRetryAge keeps a very short recompute interval from having ingest
+// pay a control's time limit again and again.
+const minTimeoutRetryAge = 10 * time.Minute
 
 // timedOutRecently returns the control's timeout while ingest still leaves the
 // control to the scheduled run, or nil. Age is judged on the database clock,
@@ -166,7 +172,7 @@ func (e *Engine) timedOutRecently(ctx context.Context, controlID uuid.UUID) (*Fa
 		if err != nil {
 			return err
 		}
-		if now.Sub(f.FailedAt) < 2*interval {
+		if now.Sub(f.FailedAt) < max(2*interval, minTimeoutRetryAge) {
 			out = f
 		}
 		return nil

@@ -473,6 +473,13 @@ func TestEvaluationFailure_IngestRetriesAnOldTimeout(t *testing.T) {
 		t.Fatal("ran again straight after another timeout")
 	}
 
+	// A very short interval still waits ten minutes.
+	t.Setenv("ATLAS_EVAL_RECOMPUTE_INTERVAL", "1s")
+	age(time.Minute)
+	if !skipped() {
+		t.Fatal("a short interval had ingest pay the time limit again within a minute")
+	}
+
 	// A longer interval waits longer.
 	t.Setenv("ATLAS_EVAL_RECOMPUTE_INTERVAL", "24h")
 	age(3 * time.Hour)

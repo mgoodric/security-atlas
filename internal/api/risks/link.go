@@ -17,6 +17,7 @@ package risks
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -170,11 +171,23 @@ func (h *Handler) writeRiskAfterLinkChange(w http.ResponseWriter, r *http.Reques
 	// subscriber is the steady-state path; this is the immediate one).
 	if h.deriver != nil {
 		res, derr := h.deriver.DeriveAndPersist(ctx, riskID, false)
-		if derr != nil {
+		switch {
+		case errors.Is(derr, risk.ErrResidualUnsettled):
+			// The link change committed and a score is stored (#3393): answer
+			// with the risk as it now stands, without a residual.
+			slog.WarnContext(ctx, "derive residual after link", "risk_id", riskID.String(), "err", derr)
+			fresh, err := h.store.Get(ctx, riskID)
+			if err != nil {
+				httperr.WriteInternal(w, r, "get risk after link", err)
+				return
+			}
+			body["risk"] = riskWireFrom(fresh)
+		case derr != nil:
 			httperr.WriteInternal(w, r, "derive residual after link", derr)
 			return
+		default:
+			body["residual"] = residualWireFrom(res)
 		}
-		body["residual"] = residualWireFrom(res)
 	}
 	httpresp.WriteJSON(w, http.StatusOK, body)
 }

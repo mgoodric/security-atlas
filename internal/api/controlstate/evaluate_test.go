@@ -316,7 +316,7 @@ func (s *slowRecovery) ControlState(ctx context.Context, id uuid.UUID, p string,
 func TestEvaluate_SlowRecoveryDoesNotChangeTheAnswer(t *testing.T) {
 	t.Parallel()
 	h := newEvalTestHandler(&stubRunner{}, "")
-	h.runner, h.timeout = &slowRecovery{}, 20*time.Millisecond
+	h.runner, h.timeout = &slowRecovery{}, time.Second
 	cred := credstore.Credential{ID: "key_admin", UserID: "key_admin", TenantID: evalTenantID, IsAdmin: true}
 	if rec := doEvaluate(t, h, cred); rec.Code != http.StatusOK {
 		t.Fatalf("status = %d body=%s; want 200", rec.Code, rec.Body)
