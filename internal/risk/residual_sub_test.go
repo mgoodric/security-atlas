@@ -112,6 +112,12 @@ func TestResidualSubscriberHandle(t *testing.T) {
 			wantUnder: 1,
 		},
 		{
+			name:     "an unconfirmed residual naks, whatever caused it",
+			risks:    []uuid.UUID{bad, good1},
+			errs:     map[uuid.UUID]error{bad: unsettled(bad, underivableErr(bad))},
+			wantNaks: 1,
+		},
+		{
 			name:     "vanished risk is skipped and the message acks",
 			risks:    []uuid.UUID{bad, good1},
 			errs:     map[uuid.UUID]error{bad: ErrNotFound},

@@ -428,3 +428,70 @@ func TestExplain_LoadsNoHistory(t *testing.T) {
 		t.Fatalf("future-dated record: rows=%d %+v", rows(), got)
 	}
 }
+
+// #3393: the skip ends once no scheduled run has tried the control for two
+// recompute intervals, and another timeout starts it again.
+func TestEvaluationFailure_IngestRetriesAnOldTimeout(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, admin)
+	ctx := ctxFor(t, tenant)
+	eng := newEngine(app)
+	ctrl := seedControl(t, admin, tenant, "automated", "monthly", queryJSON("rego", eval.RunawayRegoForTest))
+	seedEvidence(t, admin, tenant, ctrl, "pass", time.Now().UTC().Add(-time.Hour))
+	age := func(by time.Duration) {
+		t.Helper()
+		if _, err := admin.Exec(context.Background(), `
+			UPDATE control_evaluation_failures
+			SET failed_at = clock_timestamp() - make_interval(secs => $2), first_failed_at = clock_timestamp() - make_interval(secs => $2)
+			WHERE control_id = $1`, ctrl, by.Seconds()); err != nil {
+			t.Fatalf("age the failure: %v", err)
+		}
+	}
+	// skipped reports whether ingest left the control alone.
+	skipped := func() bool {
+		t.Helper()
+		before := failureOf(ctx, t, eng, ctrl)
+		if _, err := eng.EvaluateOnIngest(ctx, ctrl); !errors.Is(err, eval.ErrTimeout) {
+			t.Fatalf("ingest: err = %v; want a timeout", err)
+		}
+		return failureOf(ctx, t, eng, ctrl).FailedAt.Equal(before.FailedAt)
+	}
+
+	if _, err := eng.EvaluateOnIngest(ctx, ctrl); !errors.Is(err, eval.ErrTimeout) {
+		t.Fatalf("first ingest: err = %v; want a timeout", err)
+	}
+	age(90 * time.Minute)
+	if !skipped() {
+		t.Fatal("ran a control whose next scheduled run is still due")
+	}
+	age(3 * time.Hour)
+	if skipped() {
+		t.Fatal("never tried again after two missed intervals")
+	}
+	if !skipped() {
+		t.Fatal("ran again straight after another timeout")
+	}
+
+	// A very short interval still waits ten minutes.
+	t.Setenv("ATLAS_EVAL_RECOMPUTE_INTERVAL", "1s")
+	age(time.Minute)
+	if !skipped() {
+		t.Fatal("a short interval had ingest pay the time limit again within a minute")
+	}
+
+	// A longer interval waits longer.
+	t.Setenv("ATLAS_EVAL_RECOMPUTE_INTERVAL", "24h")
+	age(3 * time.Hour)
+	if !skipped() {
+		t.Fatal("ignored the configured interval")
+	}
+	age(49 * time.Hour)
+	setQueries(t, admin, ctrl, queryJSON("rego", failurePassRego))
+	if n, err := eng.EvaluateOnIngest(ctx, ctrl); err != nil || n == 0 {
+		t.Fatalf("ingest after two missed daily runs: n=%d err=%v", n, err)
+	}
+	if f := failureOf(ctx, t, eng, ctrl); f != nil {
+		t.Fatalf("failure not cleared: %+v", f)
+	}
+}

@@ -47,6 +47,12 @@ RETURNING *;
 -- replay of T sees only the rows that were in the ledger at T, so a record
 -- backdated to before T but written after it is not counted.
 -- This is a pure SELECT — the engine never mutates the ledger.
+-- length(control_ref) <= 36 changes no result, since the ref passed is the
+-- control's UUID text; it lets idx_evidence_records_tenant_control_ref serve
+-- that arm, without which every read walks the tenant's whole ledger (#3393).
+-- The declared-kinds array likewise changes no result beside the EXISTS: it
+-- lets the kind index bound the unbound arm, which otherwise fetches every
+-- control-free record of the tenant for every control.
 -- observed_since, ingested_by and max_rows (#3263) narrow the read for an
 -- explanation; NULL, as evaluation passes, reads everything.
 SELECT id, tenant_id, control_id, control_ref, scope_id,
@@ -55,9 +61,13 @@ SELECT id, tenant_id, control_id, control_ref, scope_id,
 FROM evidence_records
 WHERE evidence_records.tenant_id = sqlc.arg(tenant_id)
   AND (control_id = sqlc.arg(control_id)
-       OR (control_ref = sqlc.arg(control_ref) AND (evidence_kind IS NULL OR evidence_kind <> ALL(sqlc.arg(routed_kinds)::text[])))
+       OR (control_ref = sqlc.arg(control_ref) AND length(control_ref) <= 36 AND (evidence_kind IS NULL OR evidence_kind <> ALL(sqlc.arg(routed_kinds)::text[])))
        OR (control_id IS NULL
            AND evidence_kind = ANY(sqlc.arg(unbound_kinds)::text[])
+           AND evidence_kind = ANY(ARRAY(
+                 SELECT jsonb_array_elements_text(jsonb_path_query_array(dk.evidence_queries, '$[*].evidence_kind'))
+                 FROM controls dk
+                 WHERE dk.tenant_id = sqlc.arg(tenant_id) AND dk.id = sqlc.arg(control_id)))
            AND EXISTS (SELECT 1 FROM controls uc
                        WHERE uc.tenant_id = evidence_records.tenant_id AND uc.id = sqlc.arg(control_id)
                          AND uc.evidence_queries @> jsonb_build_array(
