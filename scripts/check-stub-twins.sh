@@ -56,6 +56,7 @@ PYTHON="${STUB_TWINS_PYTHON:-python3}"
 # self-test only; ci.yml never sets it.
 NO_TWIN="${STUB_TWINS_NO_TWIN-build-atlas not a required check; the playwright jobs that need it post their own named checks (slice 695)
 tests-integration-shard per-leg checks are not required; the roll-up tests-integration carries the twin (slice 417)
+frontend-playwright-shard per-shard checks are not required; the roll-up frontend-playwright carries the twin (#3380)
 }"
 
 if [[ ! -f "$WORKFLOW" || ! -r "$WORKFLOW" ]]; then
