@@ -1957,7 +1957,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard:
+          [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+          ]
     # Slice 082 — un-quarantined. Slice 079's `continue-on-error: true`
     # is removed; the job again fails the PR on red. The seed-data
     # harness (`web/e2e/seed.ts`, `fixtures/e2e/*.sql`) supplies the
