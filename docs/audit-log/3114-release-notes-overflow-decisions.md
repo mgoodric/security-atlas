@@ -66,3 +66,11 @@ Matt's call, through the dispatcher. A re-fired `release: published` for v2.0.0,
 - `bash scripts/release-notes-overflow_test.sh`: 26 passed. It cuts this tree's real `[2.0.0]` section from 142,349 to 124,849 bytes. Against a fake `gh`, `run` creates the cut release at the merge commit and relabels the PR. With the release already present, it relabels without re-creating. Under the limit, and with no pending PR, it writes nothing. A missing section fails. `DRY_RUN=1` prints the writes and makes none. With the length check disabled, 5 assertions fail.
 - `actionlint` on the three changed workflows: no findings. `shellcheck` on both scripts: clean. `scripts/check-action-pins.sh`: passes.
 - End-to-end, the dispatch can't be exercised without cutting a tag. The next release shows it: a `workflow_dispatch` run of `container-publish` on `refs/tags/vX.Y.Z`, with `Sign release image digest` and `Self-verify release image signature` green for all four images.
+
+## Addition, 2026-12-24 (#3468)
+
+Changes D1's line cut and D2's byte count; the rest stands.
+
+- **Whole entries, not a line cut.** The body is the complete `BREAKING CHANGES` section, every other entry marked breaking (`Breaking`, `BREAKING`, or `!:` in the bold title), entries with an upgrade note, then others (`Security` first), with left-out counts and the `CHANGELOG.md` link. Only the first two can make the script fail, before it writes anything.
+- **Characters, limit 124,000.** A character beyond the BMP counts twice. How GitHub counts is not verified, and the 1,000 margin does not cover it counting bytes.
+- **Marking.** The markers are text in the entry, so an unmarked breaking change can be left out. `changelog.d/README.md` states how to mark one, and `changelog.sh check` refuses `### ` lines inside a fragment.
