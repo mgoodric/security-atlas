@@ -82,8 +82,8 @@ export function AssistantsSection() {
     onSuccess: () => qc.invalidateQueries({ queryKey: QUERY_KEY }),
   });
 
-  // No admin choice: an admin key can approve the assistant's own proposals
-  // (#3230).
+  // No admin choice: an admin key can still make the approvals that are not
+  // web-only, such as exceptions and policies (#3329).
   const roles = (list.data?.grantable_roles ?? []).filter((r) => r !== "admin");
 
   return (

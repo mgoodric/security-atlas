@@ -192,34 +192,7 @@ func newCatalogRemapListCmd() *cobra.Command {
 }
 
 func newCatalogRemapApproveCmd() *cobra.Command {
-	var (
-		scfID, reason string
-		jsonOutput    bool
-	)
-	cmd := &cobra.Command{
-		Use:   "approve <proposal-id>",
-		Short: "re-anchor a control on its successor as a new control revision",
-		Long: "Approve one remap proposal. The control is re-anchored on the successor in the " +
-			"proposal's target SCF release as a new, superseding control revision. --scf-id names " +
-			"the successor; it is required for split and no_successor proposals, and otherwise " +
-			"defaults to the single proposed successor. The credential must belong to a person.",
-		Args:    cobra.ExactArgs(1),
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
-		RunE: func(cmd *cobra.Command, args []string) error {
-			body := map[string]any{}
-			if s := strings.TrimSpace(scfID); s != "" {
-				body["scf_id"] = s
-			}
-			if reason != "" {
-				body["reason"] = reason
-			}
-			return decideRemap(cmd.OutOrStdout(), args[0], "approve", body, jsonOutput)
-		},
-	}
-	cmd.Flags().StringVar(&scfID, "scf-id", "", "the successor SCF code in the target release")
-	cmd.Flags().StringVar(&reason, "reason", "", "why, kept in the anchor history")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the API response as JSON")
-	return cmd
+	return webAppOnly("approve", "Approving a remap proposal", "open /controls/remap")
 }
 
 func newCatalogRemapCloseCmd(verb, short string) *cobra.Command {
@@ -247,40 +220,7 @@ func newCatalogRemapCloseCmd(verb, short string) *cobra.Command {
 }
 
 func newCatalogRemapApproveUnchangedCmd() *cobra.Command {
-	var jsonOutput bool
-	cmd := &cobra.Command{
-		Use:   "approve-unchanged",
-		Short: "approve every open unchanged proposal with its single successor",
-		Long: "Approve every open proposal of class unchanged (a renumbered SCF code with the same " +
-			"title), re-anchoring each control as a new revision. Other classes, and proposals a " +
-			"person already rejected or kept legacy, are left alone. The credential must belong to a person.",
-		Args:    cobra.NoArgs,
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			raw, err := callPlatformAPI("POST", "/v1/controls/remap-proposals/approve-unchanged", []byte("{}"))
-			if err != nil {
-				return err
-			}
-			if jsonOutput {
-				return printIndented(cmd.OutOrStdout(), raw)
-			}
-			var res control.RemapBulkResult
-			if err := json.Unmarshal(raw, &res); err != nil {
-				return fmt.Errorf("decode response: %w", err)
-			}
-			out := cmd.OutOrStdout()
-			_, _ = fmt.Fprintf(out, "approved %d unchanged proposals, skipped %d\n", res.ApprovedCount, len(res.Skipped))
-			for _, d := range res.Approved {
-				renderRemapDecision(out, d)
-			}
-			for _, s := range res.Skipped {
-				_, _ = fmt.Fprintf(out, "skipped %s  %s: %s\n", printable(s.ProposalID), printable(s.BundleID), printable(s.Reason))
-			}
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the API response as JSON")
-	return cmd
+	return webAppOnly("approve-unchanged", "Approving the unchanged remap proposals", "open /controls/remap")
 }
 
 func decideRemap(out io.Writer, id, verb string, body map[string]any, jsonOutput bool) error {

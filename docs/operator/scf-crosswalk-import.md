@@ -342,7 +342,9 @@ release" above). That leaves the rest open.
 
 Edges are global, so only a super-admin reviews them. Approve on the remap
 page (`/controls/remap`), under **Crosswalk edges**; reject and keep legacy
-are API only. The API is `/v1/admin/crosswalk-edge-remap-proposals`:
+are API only. Both approve routes take a web sign-in (#3329): a command-line
+login or a token exchanged from an API key is refused with 403
+`web_sign_in_required`, and a raw API key with 401. The API is `/v1/admin/crosswalk-edge-remap-proposals`:
 
 - **List:** `GET /v1/admin/crosswalk-edge-remap-proposals?class=&status=`.
 - **Approve:** `POST …/{id}/approve` with `{"scf_id"?, "reason"?}`. A split or
@@ -372,7 +374,8 @@ Overlay edges belong to a tenant, so each tenant's own writers (admin,
 grc_engineer) review them under `/v1/mapping-overlays/remap-proposals`. No
 super-admin is involved, and a tenant never sees or decides another tenant's
 proposals. Approve on the remap page, under **Your organisation's mappings**;
-reject and keep legacy are API only:
+reject and keep legacy are API only. The approve route takes a web sign-in
+(#3329):
 
 - **List:** `GET /v1/mapping-overlays/remap-proposals?class=&status=`.
 - **Approve:** `POST …/{id}/approve` with `{"scf_id"?, "reason"?}`. A split or

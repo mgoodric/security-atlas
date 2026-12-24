@@ -63,8 +63,11 @@ tenant content, treated like `POST /v1/controls:upload-bundle`.
 `POST /v1/artifacts:upload` stays allowed: it creates no credential and changes
 neither access nor tenant policy.
 `testdata/keytoken_writes.golden` makes every write route declare itself.
-Approvals and attestations stay allowed for now (dispatcher's call); #3230
-covers confirming AI proposals.
+#3230 made confirming AI proposals web-only, and #3329 did the same for
+approving AI drafts, mappings, imports and remaps and for writing an
+organisation's own mappings. Exception, policy, framework-scope and
+risk-acceptance approvals and manual attestations stay allowed; see
+[`3329-web-only-approvals-decisions.md`](3329-web-only-approvals-decisions.md).
 
 ## D7. Defaults
 

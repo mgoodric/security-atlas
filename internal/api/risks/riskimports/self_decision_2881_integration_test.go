@@ -44,6 +44,7 @@ func secondAdmin(t *testing.T, e env) (uuid.UUID, string) {
 	}
 	claims := testjwt.OwnerFor(uuid.MustParse(e.tenant), []string{"admin"})
 	claims.Subject = "user:" + id.String()
+	claims.WebSignIn = true
 	return id, e.issue(t, claims)
 }
 

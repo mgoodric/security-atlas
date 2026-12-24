@@ -39,13 +39,6 @@ func (a *remapAPI) server(t *testing.T) *httptest.Server {
 	return srv
 }
 
-var approvedDecision = control.RemapDecision{
-	ProposalID: "prop-1", Decision: "approved", BundleID: "acme_mfa",
-	LegacyControlID: "ctl-old", LegacySCFID: "IAC-06", LegacyRelease: "2025.1",
-	NewControlID: "ctl-new", NewVersion: 2, NewSCFID: "IAC-60", NewRelease: "2025.2",
-	DecidedBy: "user-1", DecidedAt: "2026-11-15T12:00:00Z",
-}
-
 func TestCatalogRemapList_FiltersAndRenders(t *testing.T) {
 	resetControlsAuth(t)
 	api := &remapAPI{status: http.StatusOK, response: map[string]any{
@@ -90,74 +83,6 @@ func TestCatalogRemapList_PagesAndNamesTheNextCursor(t *testing.T) {
 	}
 	if want := "1 of 2 shown; next page: --cursor cur-1"; !strings.Contains(out, want) {
 		t.Errorf("output %q; want it to contain %q", out, want)
-	}
-}
-
-func TestCatalogRemapApprove_SendsChosenAnchor(t *testing.T) {
-	resetControlsAuth(t)
-	api := &remapAPI{status: http.StatusOK, response: approvedDecision}
-	srv := api.server(t)
-	out, err := runImportCmd(t, "--endpoint", srv.URL, "--token", "tok-1",
-		"catalog", "remap", "approve", "prop-1", "--scf-id", "IAC-60", "--reason", "same intent")
-	if err != nil {
-		t.Fatalf("approve: %v\n%s", err, out)
-	}
-	if api.gotMethod != http.MethodPost || api.gotPath != "/v1/controls/remap-proposals/prop-1/approve" {
-		t.Errorf("request %s %s", api.gotMethod, api.gotPath)
-	}
-	if api.gotBody["scf_id"] != "IAC-60" || api.gotBody["reason"] != "same intent" {
-		t.Errorf("body = %v", api.gotBody)
-	}
-	for _, want := range []string{
-		"proposal prop-1  acme_mfa  approved",
-		"legacy:  IAC-06 in SCF release 2025.1 (control ctl-old)",
-		"new:     IAC-60 in SCF release 2025.2 (control ctl-new, version 2)",
-		"decided by user-1 at 2026-11-15T12:00:00Z",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("output missing %q:\n%s", want, out)
-		}
-	}
-}
-
-func TestCatalogRemapApprove_WithoutAnchorSendsEmptyBodyAndSurfacesError(t *testing.T) {
-	resetControlsAuth(t)
-	api := &remapAPI{status: http.StatusBadRequest, response: map[string]string{
-		"error": "choose the successor anchor (scf_id) to approve this proposal (class split)",
-	}}
-	srv := api.server(t)
-	out, err := runImportCmd(t, "--endpoint", srv.URL, "--token", "tok-1", "catalog", "remap", "approve", "prop-1")
-	if err == nil || !strings.Contains(err.Error(), "HTTP 400: choose the successor anchor") {
-		t.Fatalf("err = %v; want the API's 400\n%s", err, out)
-	}
-	if len(api.gotBody) != 0 {
-		t.Errorf("body = %v; want empty", api.gotBody)
-	}
-}
-
-func TestCatalogRemapApproveUnchanged_ReportsApprovedAndSkipped(t *testing.T) {
-	resetControlsAuth(t)
-	api := &remapAPI{status: http.StatusOK, response: control.RemapBulkResult{
-		ApprovedCount: 1,
-		Approved:      []control.RemapDecision{approvedDecision},
-		Skipped:       []control.RemapBulkSkip{{ProposalID: "prop-2", BundleID: "acme_keys", Reason: "the control changed since the proposal was made"}},
-	}}
-	srv := api.server(t)
-	out, err := runImportCmd(t, "--endpoint", srv.URL, "--token", "tok-1", "catalog", "remap", "approve-unchanged")
-	if err != nil {
-		t.Fatalf("approve-unchanged: %v\n%s", err, out)
-	}
-	if api.gotMethod != http.MethodPost || api.gotPath != "/v1/controls/remap-proposals/approve-unchanged" {
-		t.Errorf("request %s %s", api.gotMethod, api.gotPath)
-	}
-	for _, want := range []string{
-		"approved 1 unchanged proposals, skipped 1",
-		"proposal prop-1  acme_mfa  approved",
-		"skipped prop-2  acme_keys: the control changed since the proposal was made",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("output missing %q:\n%s", want, out)
-		}
 	}
 }
 

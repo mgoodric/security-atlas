@@ -83,9 +83,9 @@ curl -fsS -X POST http://localhost:8080/v1/board-packs \
   -H "Content-Type: application/json" \
   -d '{"period_end":"2026-03-31"}'
 
-# 2. Approve each narrative section (edit first with PUT .../sections/<key>).
-curl -fsS -X POST http://localhost:8080/v1/board-packs/<id>/sections/<key>/approve \
-  -H "Authorization: Bearer $ATLAS_TOKEN"
+# 2. Approve each narrative section in the web app, on the pack's page
+#    (/board-packs/<id>), as a tenant admin. Approval takes a web sign-in;
+#    an API key or CLI token is refused (#3329).
 
 # 3. Publish, then export.
 curl -fsS -X POST http://localhost:8080/v1/board-packs/<id>/publish \

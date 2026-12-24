@@ -84,6 +84,7 @@ func TestOverlayAuthor2286_NamedFromOwnTenantOnly(t *testing.T) {
 	srv.AttachDB(app)
 	liveroletest.Attach(t, srv, app)
 	claims := testjwt.OwnerFor(uuid.MustParse(f.tenantA.tenant), []string{"admin"})
+	claims.WebSignIn = true
 	claims.Subject = "user:" + alice.String()
 	bearer := srv.IssueTestJWT(t, claims)
 	ts := httptest.NewServer(srv.HTTPHandlerForTests())

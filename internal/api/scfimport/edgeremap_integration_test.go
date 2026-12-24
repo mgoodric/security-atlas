@@ -563,6 +563,7 @@ func superAdminBearer(t *testing.T, srv *api.Server, tenant uuid.UUID) string {
 	user, _ := liveroletest.Person(t, srv, tenant.String(), "admin")
 	c := testjwt.AdminFor(tenant)
 	c.Subject = "user:" + user.String()
+	c.WebSignIn = true
 	return srv.IssueTestJWT(t, c)
 }
 
