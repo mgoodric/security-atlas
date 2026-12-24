@@ -178,6 +178,19 @@ SELECT c.bound_tenant_id AS tenant_id, c.client_id, c.name,
     The 403 body says only `forbidden`; the reason is recorded in the
     `decision_audit_log` table.
 
+!!! warning "Connector keys need a role to register"
+
+    `register` needs a key holding `admin`, `grc_engineer` or
+    `control_owner`. An unlabelled key from `security-atlas-cli credentials
+    issue` holds `grc_engineer`. A key bound to no user and labelled only
+    `viewer`, `auditor` or free text gets `PermissionDenied`. A key bound to
+    a user needs that user to hold a suitable live role within the key's
+    labels; a free-text label there allows at most `control_owner`, so the
+    key registers only if the user holds `control_owner` or `admin`. If
+    `register` is refused, issue the connector a new key with
+    `--owner-roles control_owner`. Listing connectors over gRPC needs `admin`
+    or `grc_engineer`.
+
 ---
 
 ## 1. Pin a version

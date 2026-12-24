@@ -401,7 +401,9 @@ func New(cfg Config) *Server {
 	evidencev1.RegisterEvidenceIngestServiceServer(grpcServer, evidence.New(cfg.IngestService, reg, idem))
 	adminSvc := admin.New(cred)
 	adminv1.RegisterAdminCredentialsServiceServer(grpcServer, adminSvc)
-	connectorsv1.RegisterConnectorRegistryServiceServer(grpcServer, connectors.New(connReg))
+	connectorsv1.RegisterConnectorRegistryServiceServer(grpcServer, connectors.New(connReg, func() authz.RolesResolver {
+		return authz.NewDBRolesResolver(srv.dbPool)
+	}))
 
 	srv = &Server{
 		GRPC:                   grpcServer,
