@@ -91,7 +91,8 @@ mismatch, etc.
 ### `me_audit_log` — every self-service action
 
 Every action a user takes against their own profile, preferences, or
-sessions, plus a small set of cross-cutting read events.
+sessions, plus a small set of cross-cutting read events and admin changes,
+including changes to users' roles.
 
 | Column        | Meaning                                            |
 | ------------- | -------------------------------------------------- |
@@ -112,6 +113,14 @@ sessions, plus a small set of cross-cutting read events.
 - `risk_export`, `vendors_export`, `controls_export`, `evidence_export`,
   `policies_export`, `exceptions_export`, `samples_export` — bulk
   exports (slices 136–138).
+- `user_roles_replace` — an admin replaced a user's roles. `before` and
+  `after` hold the role sets. No row when the set does not change.
+- `user_tenant_assign`, `user_tenant_revoke` — an admin assigned or removed
+  a user's roles. `before` and `after` hold the role sets, and
+  `membership_removed` or `membership_restored` marks a membership that was
+  disabled or re-enabled. For a change a super admin makes in another
+  organization, the row in their own organization holds only the roles
+  requested; the roles before and after are in `super_admin_audit_log`.
 
 The `before` / `after` JSONB pair makes diff reconstruction trivial.
 
