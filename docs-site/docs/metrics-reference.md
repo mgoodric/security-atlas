@@ -47,11 +47,13 @@ flowchart TB
   open_findings_severity["Open findings by severity"]
 ```
 
-| ID                       | Level   | Cadence | Compute                            | Unit    | Notes                                                                |
-| ------------------------ | ------- | ------- | ---------------------------------- | ------- | -------------------------------------------------------------------- |
-| `critical_findings_sla`  | board   | weekly  | computed (`critical_findings_sla`) | percent | Cannot be measured until audit_notes stores a finding's severity and |
-| `mttr_critical_findings` | program | weekly  | manual_input                       | days    | Manual until the audit_notes close-time aggregation query lands.     |
-| `open_findings_severity` | program | daily   | manual_input                       | count   | Manual roll-up; the v1 persona reads this off the audit hub          |
+| ID                       | Level   | Cadence | Compute                            | Unit    | Notes                                                                         |
+| ------------------------ | ------- | ------- | ---------------------------------- | ------- | ----------------------------------------------------------------------------- |
+| `critical_findings_sla`  | board   | weekly  | computed (`critical_findings_sla`) | percent | P0 in 7 days, P1 in 30, from raising; an open P0 rated after day 7 is missed. |
+| `mttr_critical_findings` | program | weekly  | manual_input                       | days    | Manual until the audit_notes close-time aggregation query lands.              |
+| `open_findings_severity` | program | daily   | manual_input                       | count   | Manual roll-up; the v1 persona reads this off the audit hub                   |
+
+`critical_findings_sla`: The metric's API details include `closed_by_author`, the number of findings closed by their own author.
 
 ## Evidence Freshness
 
@@ -192,12 +194,12 @@ flowchart TB
   risk_treatment_plan_completeness["Risk-treatment plan completeness rate"]
 ```
 
-| ID                                 | Level   | Cadence   | Compute                                   | Unit        | Notes                                                                 |
-| ---------------------------------- | ------- | --------- | ----------------------------------------- | ----------- | --------------------------------------------------------------------- |
-| `open_risk_financial_exposure`     | board   | weekly    | computed (`open_risk_financial_exposure`) | dollars_ale | v1 proxy for annualized loss expectancy. Aggregated parent risks with |
-| `risk_treatment_progress`          | program | monthly   | manual_input                              | percent     | Manual roll-up until the decision_audit_log query for "treatment      |
-| `top_risks_residual`               | program | weekly    | manual_input                              | count       | Dimensions['risk_ids'] holds the top-5 list; the numeric_value        |
-| `risk_treatment_plan_completeness` | team    | quarterly | manual_input                              | percent     | The v1 persona reviews this each quarter as part of the risk          |
+| ID                                 | Level   | Cadence   | Compute                                   | Unit    | Notes                                                                 |
+| ---------------------------------- | ------- | --------- | ----------------------------------------- | ------- | --------------------------------------------------------------------- |
+| `open_risk_financial_exposure`     | board   | weekly    | computed (`open_risk_financial_exposure`) | count   | v1 proxy for annualized loss expectancy. Aggregated parent risks with |
+| `risk_treatment_progress`          | program | monthly   | manual_input                              | percent | Manual roll-up until the decision_audit_log query for "treatment      |
+| `top_risks_residual`               | program | weekly    | manual_input                              | count   | Dimensions['risk_ids'] holds the top-5 list; the numeric_value        |
+| `risk_treatment_plan_completeness` | team    | quarterly | manual_input                              | percent | The v1 persona reviews this each quarter as part of the risk          |
 
 ## Vendor Risk
 

@@ -34,6 +34,7 @@ func (s *Server) registerMe(root *chi.Mux) {
 	//
 	//   POST /v1/audit-notes              auditor-only write (period assignment gated)
 	//   GET  /v1/audit-notes              caller's own notes within a period
+	//   POST /v1/audit-notes/{id}/finding-events  rate or close a finding (#3385)
 	//   GET  /v1/me/audit-period          AC-5 -- single active assignment
 	//   GET  /v1/me/audit-periods         AC-6 -- all assignments
 	//
@@ -47,13 +48,15 @@ func (s *Server) registerMe(root *chi.Mux) {
 	// 'shared' notes. The notifications.Store is also wired into the
 	// /v1/me/notifications endpoints below.
 	notificationsStore := notifications.NewStore(s.dbPool)
-	auditNotesH := auditnotesapi.New(notes.NewStore(s.dbPool), notificationsStore, nil)
+	auditNotesH := auditnotesapi.New(notes.NewStore(s.dbPool), notificationsStore, nil).
+		WithAssignments(auditor.NewStore(s.dbPool))
 	root.Post("/v1/audit-notes", auditNotesH.Create)
 	root.Get("/v1/audit-notes", auditNotesH.List)
 	// Thread retrieval is a literal sub-route declared BEFORE any
 	// potential /v1/audit-notes/{id} so chi's declaration-order match
 	// keeps it ahead of a bare-id route.
 	root.Get("/v1/audit-notes/thread", auditNotesH.Thread)
+	root.Post("/v1/audit-notes/{id}/finding-events", auditNotesH.RecordFindingEvent)
 	meAuditorStore := auditor.NewStore(s.dbPool)
 	meH := meapi.New(meAuditorStore)
 	root.Get("/v1/me/audit-period", meH.AuditPeriod)
