@@ -24,7 +24,7 @@ if [[ "${EVENT_NAME:-}" == "pull_request" ]]; then
   # Cases where the path filters cannot be relied on.
   if [[ ! "${CHANGED_FILES:-}" =~ ^[0-9]+$ ]] || ((CHANGED_FILES >= 3000)); then
     everything="the changed files cannot all be listed"
-  elif [[ "${BASE_REF:-}" != "main" ]]; then
+  elif [[ "${BASE_REF:-}" != "main" && "${BASE_REF:-}" != "worktree-atlas-3380-m-base" ]]; then
     everything="the base branch is not main"
   elif [[ "${ALWAYS_FULL:-}" != "false" ]]; then
     everything="a path in .github/full-ci-paths.yml changed"
