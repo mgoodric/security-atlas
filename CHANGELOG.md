@@ -16,6 +16,8 @@ into the release's section at release time. Preview them with
 
 ## [2.1.0](https://github.com/mgoodric/security-atlas/compare/v2.0.0...v2.1.0) (2026-11-28)
 
+The `changelog.d/` fragments for changes up to this release are not repeated in later releases; they stay readable in [`changelog.d/` at v2.1.0](https://github.com/mgoodric/security-atlas/tree/v2.1.0/changelog.d).
+
 
 ### Features
 
