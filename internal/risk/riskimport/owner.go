@@ -37,9 +37,8 @@ const FieldOwner = "owner"
 // resolveOwners maps each owner cell, lowercased, to the active user of
 // the caller's tenant whose email it is. A cell that names no such user is
 // absent from the result. Another tenant's users are invisible under RLS
-// and excluded by the tenant predicate besides; an address held by two
-// users of the tenant (users_email_per_tenant_unique is case-sensitive)
-// matches neither.
+// and excluded by the tenant predicate besides. A tenant holds one user per
+// address in any letter case (#3312).
 func (s *Store) resolveOwners(ctx context.Context, owners []string) (map[string]uuid.UUID, error) {
 	out := map[string]uuid.UUID{}
 	var emails []string
@@ -57,11 +56,9 @@ func (s *Store) resolveOwners(ctx context.Context, owners []string) (map[string]
 	}
 	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) error {
 		rows, err := tx.Query(ctx, `
-			SELECT lower(email), (array_agg(id))[1]
+			SELECT lower(email), id
 			FROM users
 			WHERE tenant_id = $1 AND status = 'active' AND lower(email) = ANY($2::text[])
-			GROUP BY lower(email)
-			HAVING count(*) = 1
 		`, tenantID, emails)
 		if err != nil {
 			return fmt.Errorf("riskimport: resolve owners: %w", err)

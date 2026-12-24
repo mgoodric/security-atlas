@@ -288,6 +288,10 @@ func (s *Store) Replace(ctx context.Context, actorCredentialID uuid.UUID, tenant
 			Active:      in.Active,
 		})
 		if rErr != nil {
+			// Another user holds the new address, in any letter case (#3312).
+			if isUniqueViolation(rErr) {
+				return ErrConflict
+			}
 			return fmt.Errorf("scim: replace user: %w", rErr)
 		}
 		out = domainUserFromRow(row)
