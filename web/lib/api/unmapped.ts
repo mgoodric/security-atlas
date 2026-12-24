@@ -45,10 +45,14 @@ export function confirmNoFit(id: string, note: string): Promise<SettleResult> {
   return bffPostJSON<SettleResult>(`${controlPath(id)}/no-fit`, { note });
 }
 
+// noteAuthors false skips note_by and note_at, which only the History tab
+// shows (#3373).
 export function fetchControlVersions(
   id: string,
+  { noteAuthors = true }: { noteAuthors?: boolean } = {},
 ): Promise<ControlVersionsResponse> {
+  const query = noteAuthors ? "" : "?note_authors=false";
   return bffControlFetch<ControlVersionsResponse>(
-    `${controlPath(id)}/versions`,
+    `${controlPath(id)}/versions${query}`,
   );
 }

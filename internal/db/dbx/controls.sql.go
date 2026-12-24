@@ -292,38 +292,6 @@ func (q *Queries) CountSCFRemapProposals(ctx context.Context, arg CountSCFRemapP
 	return count, err
 }
 
-const countSupersededControlLinks = `-- name: CountSupersededControlLinks :one
-SELECT
-    (SELECT count(*) FROM control_owner_assignments o
-      WHERE o.tenant_id = $1 AND o.control_id = $2)::bigint AS owners,
-    (SELECT count(*) FROM risk_control_links r
-      WHERE r.tenant_id = $1 AND r.control_id = $2)::bigint AS risks,
-    (SELECT count(*) FROM exceptions e
-      WHERE e.tenant_id = $1 AND e.control_id = $2)::bigint AS exceptions
-`
-
-type CountSupersededControlLinksParams struct {
-	TenantID  pgtype.UUID `json:"tenant_id"`
-	ControlID pgtype.UUID `json:"control_id"`
-}
-
-type CountSupersededControlLinksRow struct {
-	Owners     int64 `json:"owners"`
-	Risks      int64 `json:"risks"`
-	Exceptions int64 `json:"exceptions"`
-}
-
-// Issue #3254: the owner, risk and exception rows still keyed on a
-// superseded control, which the upload response reports. They are three of
-// the tables CarryForward moves; exceptions count in every status, as it
-// moves them.
-func (q *Queries) CountSupersededControlLinks(ctx context.Context, arg CountSupersededControlLinksParams) (CountSupersededControlLinksRow, error) {
-	row := q.db.QueryRow(ctx, countSupersededControlLinks, arg.TenantID, arg.ControlID)
-	var i CountSupersededControlLinksRow
-	err := row.Scan(&i.Owners, &i.Risks, &i.Exceptions)
-	return i, err
-}
-
 const getActiveControlByBundleID = `-- name: GetActiveControlByBundleID :one
 
 SELECT id, tenant_id, bundle_id, version, superseded_by, scf_id, scf_anchor_id,
@@ -2054,6 +2022,76 @@ func (q *Queries) ListStockControlHoldbacks(ctx context.Context, tenantID pgtype
 			&i.ShippedManifestHash,
 			&i.FirstHeldAt,
 			&i.LastHeldAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSupersededControlLinks = `-- name: ListSupersededControlLinks :many
+SELECT c.id, c.version,
+    (SELECT count(*) FROM control_owner_assignments o
+      WHERE o.tenant_id = c.tenant_id AND o.control_id = c.id
+        AND NOT EXISTS (
+            SELECT 1 FROM control_owner_assignments n
+            JOIN controls h ON h.tenant_id = n.tenant_id AND h.id = n.control_id
+            WHERE n.tenant_id = c.tenant_id AND h.bundle_id = c.bundle_id AND h.version > c.version))::bigint AS owners,
+    (SELECT count(*) FROM risk_control_links r
+      WHERE r.tenant_id = c.tenant_id AND r.control_id = c.id
+        AND NOT EXISTS (
+            SELECT 1 FROM risk_control_links n
+            JOIN controls h ON h.tenant_id = n.tenant_id AND h.id = n.control_id
+            WHERE n.tenant_id = c.tenant_id AND n.risk_id = r.risk_id
+              AND h.bundle_id = c.bundle_id AND h.version > c.version))::bigint AS risks,
+    (SELECT count(*) FROM exceptions e
+      WHERE e.tenant_id = c.tenant_id AND e.control_id = c.id)::bigint AS exceptions
+FROM controls c
+WHERE c.tenant_id = $1
+  AND c.bundle_id = (SELECT m.bundle_id FROM controls m
+                      WHERE m.tenant_id = $1 AND m.id = $2)
+  AND c.superseded_by IS NOT NULL
+ORDER BY c.version DESC
+`
+
+type ListSupersededControlLinksParams struct {
+	TenantID  pgtype.UUID `json:"tenant_id"`
+	ControlID pgtype.UUID `json:"control_id"`
+}
+
+type ListSupersededControlLinksRow struct {
+	ID         pgtype.UUID `json:"id"`
+	Version    int32       `json:"version"`
+	Owners     int64       `json:"owners"`
+	Risks      int64       `json:"risks"`
+	Exceptions int64       `json:"exceptions"`
+}
+
+// Issues #3254, #3373: what CarryForward would still move off each superseded
+// version of control_id's bundle, newest first. An owner or a risk link that a
+// newer version already holds cannot move, so it is not counted: each owner or
+// risk counts once, on the newest version holding it, and a count clears once
+// it is carried forward. Exceptions never collide and count in every status.
+// control_id may be any version of the bundle.
+func (q *Queries) ListSupersededControlLinks(ctx context.Context, arg ListSupersededControlLinksParams) ([]ListSupersededControlLinksRow, error) {
+	rows, err := q.db.Query(ctx, listSupersededControlLinks, arg.TenantID, arg.ControlID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSupersededControlLinksRow
+	for rows.Next() {
+		var i ListSupersededControlLinksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Version,
+			&i.Owners,
+			&i.Risks,
+			&i.Exceptions,
 		); err != nil {
 			return nil, err
 		}

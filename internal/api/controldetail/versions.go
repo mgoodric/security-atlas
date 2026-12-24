@@ -23,6 +23,8 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
+	"github.com/mgoodric/security-atlas/internal/control"
+	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
@@ -50,30 +52,35 @@ type ControlVersionsResponse struct {
 	ControlID string           `json:"control_id"`
 	Versions  []ControlVersion `json:"versions"`
 	Count     int              `json:"count"`
+	// LinksLeftBehind is what is still on the superseded versions (#3373).
+	LinksLeftBehind control.LinksLeftBehind `json:"links_left_behind"`
 }
 
 type controlVersionReader interface {
-	VersionsForControl(ctx context.Context, controlID uuid.UUID) ([]ControlVersion, error)
+	VersionsForControl(ctx context.Context, controlID uuid.UUID, noteAuthors bool) ([]ControlVersion, control.LinksLeftBehind, error)
 }
 
 // VersionsForControl reads the revisions of controlID's bundle. It returns
 // errControlNotFound when controlID is not a control of the tenant in ctx.
-func (s *Store) VersionsForControl(ctx context.Context, controlID uuid.UUID) ([]ControlVersion, error) {
+// noteAuthors false leaves NoteBy and NoteAt null, without reading the stored
+// manifests.
+func (s *Store) VersionsForControl(ctx context.Context, controlID uuid.UUID, noteAuthors bool) ([]ControlVersion, control.LinksLeftBehind, error) {
+	var left control.LinksLeftBehind
 	tenantStr, err := tenancy.TenantFromContext(ctx)
 	if err != nil {
-		return nil, err
+		return nil, left, err
 	}
 	tenantID, err := uuid.Parse(tenantStr)
 	if err != nil {
-		return nil, fmt.Errorf("controldetail: parse tenant id: %w", err)
+		return nil, left, fmt.Errorf("controldetail: parse tenant id: %w", err)
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return nil, fmt.Errorf("controldetail: begin tx: %w", err)
+		return nil, left, fmt.Errorf("controldetail: begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if err := tenancy.ApplyTenant(ctx, tx); err != nil {
-		return nil, err
+		return nil, left, err
 	}
 	// An in-place update overwrites a revision's uploader, so who made the
 	// revision is its first recorded manifest's, when there is one.
@@ -96,7 +103,7 @@ func (s *Store) VersionsForControl(ctx context.Context, controlID uuid.UUID) ([]
 		WHERE mine.tenant_id = $1 AND mine.id = $2
 		ORDER BY c.version DESC`, tenantID, controlID)
 	if err != nil {
-		return nil, fmt.Errorf("controldetail: list versions: %w", err)
+		return nil, left, fmt.Errorf("controldetail: list versions: %w", err)
 	}
 	defer rows.Close()
 	var out []ControlVersion
@@ -104,18 +111,25 @@ func (s *Store) VersionsForControl(ctx context.Context, controlID uuid.UUID) ([]
 		var v ControlVersion
 		if err := rows.Scan(&v.ControlID, &v.Version, &v.Current, &v.AnchorFit, &v.AnchorFitNote,
 			&v.SCFID, &v.SCFRelease, &v.UploadedBy, &v.UploadedAt); err != nil {
-			return nil, fmt.Errorf("controldetail: scan version: %w", err)
+			return nil, left, fmt.Errorf("controldetail: scan version: %w", err)
 		}
 		out = append(out, v)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("controldetail: list versions: %w", err)
+		return nil, left, fmt.Errorf("controldetail: list versions: %w", err)
 	}
 	if len(out) == 0 {
-		return nil, errControlNotFound
+		return nil, left, errControlNotFound
 	}
 	rows.Close()
-	return out, attributeNotes(ctx, tx, tenantID, out)
+	left, err = control.ReadLinksLeftBehind(ctx, dbx.New(tx), tenantID, controlID)
+	if err != nil {
+		return nil, left, fmt.Errorf("controldetail: %w", err)
+	}
+	if !noteAuthors {
+		return out, left, nil
+	}
+	return out, left, attributeNotes(ctx, tx, tenantID, out)
 }
 
 // noteRevision is one stored manifest of one version.
@@ -192,13 +206,15 @@ func manifestNote(raw string) string {
 	return strings.TrimSpace(m.Note)
 }
 
-// Versions handles GET /v1/controls/{id}/versions.
+// Versions handles GET /v1/controls/{id}/versions. ?note_authors=false skips
+// note_by and note_at, which cost a parse of every stored manifest; the control
+// page, which needs only links_left_behind, asks for that (#3373).
 func (h *Handler) Versions(w http.ResponseWriter, r *http.Request) {
 	ctx, controlID, ok := guardAndResolvePathControl(w, r)
 	if !ok {
 		return
 	}
-	versions, err := h.versions.VersionsForControl(ctx, controlID)
+	versions, left, err := h.versions.VersionsForControl(ctx, controlID, r.URL.Query().Get("note_authors") != "false")
 	if errors.Is(err, errControlNotFound) {
 		httpresp.WriteError(w, http.StatusNotFound, "control not found")
 		return
@@ -209,5 +225,6 @@ func (h *Handler) Versions(w http.ResponseWriter, r *http.Request) {
 	}
 	httpresp.WriteJSON(w, http.StatusOK, ControlVersionsResponse{
 		ControlID: controlID.String(), Versions: versions, Count: len(versions),
+		LinksLeftBehind: left,
 	})
 }
