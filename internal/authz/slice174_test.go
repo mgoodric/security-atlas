@@ -11,7 +11,7 @@ package authz_test
 // surfacing the divergence in code review.
 //
 // Slice 174's special property is that the underlying read endpoint
-// is a PUBLIC CATALOG read (admitted for any authenticated user via
+// is a catalog read (admitted for any role in the current tenant via
 // `defaults.rego`'s `catalog_resources` allow rule). The parity
 // contract therefore reduces to: every role that can read the
 // catalog can also export it; no role can export without first being
@@ -24,13 +24,10 @@ import (
 	"github.com/mgoodric/security-atlas/internal/authz"
 )
 
-// slice174RolePairs are the canonical roles plus the no-role baseline.
-// The catalog read is admitted for ANY authenticated user with a
-// role, so every named role in the platform admits — and the no-role
-// baseline (no roles at all) also admits IF the request bears a
-// recognised authenticated identity. (Per the slice 035 middleware,
-// a missing credential is a 401 before authz runs; we only test the
-// "has credential, has these roles" cases here.)
+// slice174RolePairs are the canonical roles, which all admit, and the
+// no-role baseline, which is denied. (Per the slice 035 middleware, a
+// missing credential is a 401 before authz runs; only the "has credential,
+// has these roles" cases are tested here.)
 var slice174RolePairs = []struct {
 	name  string
 	roles []authz.Role
@@ -41,11 +38,13 @@ var slice174RolePairs = []struct {
 	{"grc_engineer", []authz.Role{authz.RoleGRCEngineer}, true},
 	{"viewer", []authz.Role{authz.RoleViewer}, true},
 	{"control_owner", []authz.Role{authz.RoleControlOwner}, true},
+	{"no_role", nil, false},
 }
 
 // TestSlice174_AnchorsExportAdmitSet pins the per-role admit matrix
 // for the slice 174 export endpoint. Every named role MUST be
-// admitted (parity with the existing /v1/anchors read endpoint).
+// admitted and a caller with none denied (parity with the existing
+// /v1/anchors read endpoint).
 func TestSlice174_AnchorsExportAdmitSet(t *testing.T) {
 	t.Parallel()
 	e := engine(t)

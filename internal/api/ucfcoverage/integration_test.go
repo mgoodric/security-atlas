@@ -608,8 +608,8 @@ func TestUCFCoverage_RejectsMissingBearer(t *testing.T) {
 }
 
 // #3016: the engine refuses a person with no live role the tenant's
-// control coverage, with its own "forbidden" body, while the catalog
-// routes ("requirements", "anchors") stay open to any signed-in caller.
+// control coverage, with its own "forbidden" body, and the "requirements"
+// routes too, which list the tenant's controls.
 func TestUCFCoverage_UngrantedPersonRefusedControlsByAuthz(t *testing.T) {
 	ensureCatalog(t)
 	wipeTenantControls(t)
@@ -620,8 +620,8 @@ func TestUCFCoverage_UngrantedPersonRefusedControlsByAuthz(t *testing.T) {
 	if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), `"error":"forbidden"`) {
 		t.Fatalf("ungranted control coverage: status %d body=%s; want 403 forbidden", resp.StatusCode, body)
 	}
-	if resp, body := get(t, ts, "/v1/requirements/soc2:2017:CC6.6/coverage", ungranted); resp.StatusCode != http.StatusOK {
-		t.Fatalf("ungranted catalog read: status %d body=%s; want 200", resp.StatusCode, body)
+	if resp, body := get(t, ts, "/v1/requirements/soc2:2017:CC6.6/coverage", ungranted); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("ungranted requirement coverage: status %d body=%s; want 403", resp.StatusCode, body)
 	}
 }
 

@@ -51,9 +51,9 @@
 //     asserts heap delta stays under 200 MB at synthetic-50K-anchor
 //     scale.
 //
-// Role gate (slice 174 D4): NONE in the handler. The endpoint is
-// admitted for any authenticated user — same admit set as the
-// `/v1/anchors` read endpoint. The upstream OPA middleware enforces
+// Role gate (slice 174 D4): NONE in the handler. The endpoint needs a
+// role in the current tenant — same admit set as the `/v1/anchors` read
+// endpoint. The upstream OPA middleware enforces
 // the catalog-resources allow rule. Slice 174 P0-A9 admit-set
 // parity test pins it at the rego layer (see
 // `internal/authz/slice174_test.go`).

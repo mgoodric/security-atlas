@@ -281,7 +281,7 @@ func (s *Server) buildRouter() *chi.Mux {
 				auditapi.ResourceAttrs(atlasaudit.NewStore(s.dbPool)),
 			)
 		}
-		root.Use(authzmw.MiddlewareWithResourceAttrs(s.authzEngine, s.authzAudit, resourceAttrs, "/auth/", "/health", "/ready", "/metrics", "/v1/version", "/v1/install-state", "/v1/calendar.ics", "/.well-known/", "/oauth/", "/v1/test/issue-jwt", "/scim/"))
+		root.Use(authzmw.MiddlewareWithResourceAttrs(s.authzEngine, s.authzAudit, resourceAttrs, authzExemptPrefixes...))
 	}
 	queries := dbx.New(s.dbPool)
 
@@ -322,6 +322,10 @@ func (s *Server) buildRouter() *chi.Mux {
 	s.registerPersonnelSecurity(root)
 	return root
 }
+
+// authzExemptPrefixes are the path prefixes that never reach the authz
+// policy.
+var authzExemptPrefixes = []string{"/auth/", "/health", "/ready", "/metrics", "/v1/version", "/v1/install-state", "/v1/calendar.ics", "/.well-known/", "/oauth/", "/v1/test/issue-jwt", "/scim/"}
 
 // spanFilter excludes high-frequency probes from span generation
 // (AC-7). These endpoints are called every few seconds by the

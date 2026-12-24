@@ -1,4 +1,4 @@
-# security-atlas — authz default-deny + public-catalog allow.
+# security-atlas — authz default-deny + catalog allow.
 #
 # Source attribution: community_draft (slice 035). HITL gate pre-merge per
 # docs/audit-log/authz-review.md.
@@ -8,23 +8,24 @@
 # .rego files OR (logical OR) into `allow` by emitting their own
 # `allow := true` when the input matches their predicate.
 #
-# Catalog reads (scf_anchors, frameworks, schemas list) are explicitly
-# allowed here because they're platform-bundled, tenant-agnostic, and
-# already RLS-public (no tenant_id column). Slice 008 (UCF graph
-# traversal) and slice 006 (SCF importer) both rely on these reads
-# working for any authenticated user.
+# Catalog reads (anchors, frameworks, schemas and the rest of
+# catalog_resources) are allowed here for every role. Slice 008 (UCF graph
+# traversal) and slice 006 (SCF importer) both rely on them.
 package authz
 
 # Default-deny baseline. Every other rule OR's into this.
 default allow := false
 
-# Catalog reads are public to any authenticated user within the tenant.
-# These resources are RLS-public (no tenant_id) and have no write surface
-# under the catalog read path. POST to schemas / control bundles is
-# gated separately (admin / grc_engineer paths in their own .rego files).
+# Catalog reads need a role in the current tenant. The routes under these
+# resource types are not catalog-only: they also return the tenant's own
+# rows (control state, scope cells, theme usage, private schemas,
+# frameworks and requirements), some only when a query parameter asks,
+# which this rule cannot see. There is no write surface here; POST to
+# schemas is gated separately (admin.rego).
 allow if {
     input.action == "read"
     catalog_resources[input.resource.type]
+    count(input.user.roles) > 0
 }
 
 catalog_resources := {

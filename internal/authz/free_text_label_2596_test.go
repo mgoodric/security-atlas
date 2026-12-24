@@ -174,11 +174,9 @@ func shapes2596() []shape2596 {
 
 // roleFree2596 are the routes2428 routes OPA admits whatever the caller's
 // roles, so a shape deriving none still passes OPA there and the handler
-// gate is the narrower layer: frameworks is a catalog read
-// (defaults.rego), and system.rego admits a machine actor (an unbound key,
+// gate is the narrower layer: system.rego admits a machine actor (an unbound key,
 // a machine token, a legacy credential) to the bundle upload.
 var roleFree2596 = map[string]bool{
-	"/v1/frameworks/posture":     true,
 	"/v1/controls:upload-bundle": true,
 }
 

@@ -338,10 +338,9 @@ func TestMiddleware_GenuineEngineErrorStays500(t *testing.T) {
 	}
 }
 
-// TestMiddleware_CatalogReadAllowedForAnyCredential covers the public
-// catalog allow rule in defaults.rego -- viewer-class credentials can
-// read /v1/anchors etc.
-func TestMiddleware_CatalogReadAllowedForAnyCredential(t *testing.T) {
+// TestMiddleware_CatalogReadAllowedForDerivedRole covers the catalog allow
+// rule in defaults.rego: a credential with a role reads /v1/anchors etc.
+func TestMiddleware_CatalogReadAllowedForDerivedRole(t *testing.T) {
 	t.Parallel()
 	engine := buildEngine(t)
 	mw := authzmw.Middleware(engine, nil, "/auth/", "/health")
