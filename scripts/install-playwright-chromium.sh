@@ -9,8 +9,10 @@
 #
 # Worst case with the defaults, kill grace included: download 3x(90+5), apt
 # 3x(120+5), cleanup and repair 3x(2+20+5), launch check 30+5 = 776s. The step
-# that runs this has 16 minutes (960s), which leaves 3 for a stalled cache
-# restore. Keep the sum under 780 when changing a limit.
+# that runs this has 16 minutes (960s). Keep the sum under 780 when changing a
+# limit. The cache restore shares those minutes, and its 3-minute limit
+# (SEGMENT_DOWNLOAD_TIMEOUT_MINS) applies to each 128 MB segment, not to the
+# whole restore: a slow restore of several segments can take longer than that.
 #
 # Run by .github/actions/playwright-chromium, after it restores the browser
 # cache. Self-test: bash scripts/install-playwright-chromium_test.sh
@@ -25,7 +27,7 @@ LAUNCH_SECS="${PW_LAUNCH_TIMEOUT:-30}"
 KILL_AFTER="${PW_KILL_AFTER:-5}"
 TERM_GRACE="${PW_TERM_GRACE:-2}"
 PW="${PLAYWRIGHT_BIN:-$ROOT/node_modules/.bin/playwright}"
-SUDO="${PW_SUDO-sudo}" # empty in the self-test
+SUDO="${PW_SUDO-sudo}" # a stub in the self-test
 
 # A workflow command is only parsed at the start of a line, and a cut-off apt
 # can leave one unfinished.
@@ -110,7 +112,7 @@ retry "system packages" install_deps repair_dpkg || deps_installed=0
 echo "chromium launch check"
 if ! launches; then
   if [[ "$deps_installed" -eq 1 ]]; then
-    annotate error "chromium does not launch. The cached browser may be damaged: delete the playwright-chromium-* Actions cache and re-run"
+    annotate error "chromium does not launch. The cached browser may be damaged: re-run first; if it fails again, delete the playwright-chromium-* Actions cache"
   else
     annotate error "system packages failed $ATTEMPTS times and chromium does not launch without them"
   fi

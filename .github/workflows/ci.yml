@@ -2250,8 +2250,8 @@ jobs:
         with:
           egress-policy: audit
           # Same slice 069 / 117 D5 exception: the Playwright chromium
-          # step uses sudo to install chromium's system libs. Egress audit still applies; only sudo is
-          # permitted on this one job.
+          # step uses sudo to install chromium's system libs. Egress
+          # audit still applies; only sudo is permitted on this one job.
           disable-sudo: false
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
