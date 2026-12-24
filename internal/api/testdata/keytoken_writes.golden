@@ -168,6 +168,7 @@ allow  POST /v1/incidents
 allow  POST /v1/incidents/{id}/close
 allow  POST /v1/install/mark-first-signin
 allow  POST /v1/mapping-overlays
+allow  POST /v1/mapping-overlays/carry-over
 allow  POST /v1/mapping-overlays/import
 allow  POST /v1/mapping-overlays/remap-proposals/{id}/approve
 allow  POST /v1/mapping-overlays/remap-proposals/{id}/keep-legacy

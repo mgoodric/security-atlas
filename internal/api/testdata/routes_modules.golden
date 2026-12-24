@@ -159,6 +159,7 @@ GET /v1/install-state settings_admin
 GET /v1/mapping-overlays frameworks
 GET /v1/mapping-overlays/audited-under frameworks
 GET /v1/mapping-overlays/audited-under/export frameworks
+GET /v1/mapping-overlays/carry-over frameworks
 GET /v1/mapping-overlays/export frameworks
 GET /v1/mapping-overlays/remap-proposals frameworks
 GET /v1/mcp/write-proposals settings_admin
@@ -378,6 +379,7 @@ POST /v1/incidents incidents
 POST /v1/incidents/{id}/close incidents
 POST /v1/install/mark-first-signin settings_admin
 POST /v1/mapping-overlays frameworks
+POST /v1/mapping-overlays/carry-over frameworks
 POST /v1/mapping-overlays/import frameworks
 POST /v1/mapping-overlays/remap-proposals/{id}/approve frameworks
 POST /v1/mapping-overlays/remap-proposals/{id}/keep-legacy frameworks

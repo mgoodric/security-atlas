@@ -3964,6 +3964,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/mapping-overlays/carry-over": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /v1/mapping-overlays/carry-over?to={version id} — what carrying mappings to that version of your own framework would add: unchanged, changed, gone and already mapped; writes nothing; admin or GRC engineer (#3349) */
+        get: operations["get-v1-mapping-overlays-carry-over"];
+        put?: never;
+        /** POST /v1/mapping-overlays/carry-over — copy the chosen mappings (from, to, digest, mapping_ids) onto the current version of your own framework, all or none; admin or GRC engineer (#3349) */
+        post: operations["post-v1-mapping-overlays-carry-over"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/mapping-overlays/export": {
         parameters: {
             query?: never;
@@ -3990,7 +4008,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/mapping-overlays/import — import overlay edges from a CSV or YAML body (?format=csv|yaml or Content-Type); every row names its scf_release (a CSV needs the column, #1774); all or nothing unless ?partial=true; bad rows reported by row and reason */
+        /** POST /v1/mapping-overlays/import — import overlay edges from a CSV or YAML body (?format=csv|yaml or Content-Type); every row names its scf_release (a CSV needs the column, #1774); all or nothing unless ?partial=true; bad rows reported by row and reason; at most 5000 rows and 4 MiB; a CSV export loads as it is, its retired and already-held rows listed in skipped, and 200 when nothing is new */
         post: operations["post-v1-mapping-overlays-import"];
         delete?: never;
         options?: never;
@@ -12621,6 +12639,46 @@ export interface operations {
         };
     };
     "get-v1-mapping-overlays-audited-under-export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "get-v1-mapping-overlays-carry-over": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "post-v1-mapping-overlays-carry-over": {
         parameters: {
             query?: never;
             header?: never;

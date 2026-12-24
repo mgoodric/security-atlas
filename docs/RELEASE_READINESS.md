@@ -563,7 +563,7 @@ Slice 080's anti-criterion P0-A1 forbids retroactive re-tagging of a released-ta
 
 ## 12. Supply-chain verification — the diligence-facing guide
 
-> Added by slice 451. This section is written for an **external verifier** — a customer's security team, an auditor, or anyone diligencing a downloaded artifact — who has only the public release page and stock, open-source tooling (`cosign`, `gh`, `syft`). It requires **no atlas-internal context or tooling**. It is the one document that covers all three released supply-chain surfaces: containers, binaries/CLI/SDK, and OSCAL evidence bundles.
+> Added by slice 451. This section is written for an **external verifier** — a customer's security team, an auditor, or anyone diligencing a downloaded artifact — who has only the public release page and stock, open-source tooling (`cosign`, `gh`, `syft`). It requires **no atlas-internal context or tooling**. It is the one document that covers all three released supply-chain surfaces: containers, binary archives (server, CLI and `atlas-mcp`), and OSCAL evidence bundles.
 
 Every security-atlas release artifact carries, at minimum:
 
@@ -571,7 +571,7 @@ Every security-atlas release artifact carries, at minimum:
 | --------------------------- | ----------------------------- | ------------------------------------- | ------------------------------------------ |
 | Container images (`vX.Y.Z`) | cosign signature on the image | `attest-build-provenance` (pushed)    | buildx `sbom: true` (SPDX, pushed)         |
 | Container images (`:edge`)  | **deliberately unsigned**¹    | `attest-build-provenance` (pushed)    | buildx `sbom: true` (SPDX, pushed)         |
-| Binary / CLI / SDK archives | cosign on `checksums.txt`²    | `attest-build-provenance` (slice 451) | per-archive `*.spdx.sbom.json` (slice 451) |
+| Binary archives             | cosign on `checksums.txt`²    | `attest-build-provenance` (slice 451) | per-archive `*.spdx.sbom.json` (slice 451) |
 | OSCAL evidence bundles      | cosign on the bundle³         | n/a (runtime artifact, not CI-built)  | n/a                                        |
 
 ¹ Edge / `:main-<sha7>` images are unsigned by design — the keyless guarantee is bound to release-cut tag identity (slice 207 D1, re-confirmed slice 451). They still carry provenance + SBOM; verify those instead.
@@ -633,7 +633,7 @@ docker buildx imagetools inspect "${IMAGE}@${DIGEST}" \
 jq 'map_values(.SPDX.packages | length)' image.spdx.json
 ```
 
-### 12.2 Binaries / CLI / SDK archives
+### 12.2 Binary archives (server, CLI, atlas-mcp)
 
 Set `TAG` to the release, and `ASSET` to any released archive.
 
@@ -697,7 +697,7 @@ Then remove the downloads:
 cd - >/dev/null && rm -rf "$TMP"
 ```
 
-The SDK artifacts (Go / Python / TypeScript) released through the same GoReleaser run are covered by the identical provenance + SBOM commands — substitute the SDK archive name for `${ASSET}`.
+The same commands work for all three archive families in 11.1: change `ASSET`. No SDK archive is attached to a release. `.goreleaser.yaml` builds only `security-atlas`, `security-atlas-cli` and `atlas-mcp`.
 
 ### 12.3 OSCAL evidence bundles (runtime surface — pointer only)
 
