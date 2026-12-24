@@ -170,6 +170,13 @@ curl -X POST https://<atlas-instance>/oauth/revoke \
 (Or via the operator's own self-revocation path with the JWT
 in the `Authorization: Bearer` header.)
 
+Revoking one token ends the whole sign-in it belongs to, including the tokens a
+tenant switch made from it. It does not end the user's other sign-ins or their
+command-line (device) logins, including one approved from that browser. Each of
+those has to be revoked with a token of its own, or lapses within an hour of
+being issued. A device code that is approved but not yet redeemed can still be
+redeemed for up to 15 minutes.
+
 After revocation, the JWT validation middleware (slice 190)
 rejects the token on the next request with `401`. The operator
 must sign in again — and at that point the new JWT will reflect

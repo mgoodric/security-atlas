@@ -168,24 +168,10 @@ func (e *IntrospectionEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Check revocation. Revoked → {active: false} (P0-190-5).
-	if claims.ID != "" {
-		isRevoked, rerr := e.revoked.IsRevoked(r.Context(), claims.ID)
-		if rerr != nil {
-			// DB failure on revocation check fails CLOSED — report
-			// the token as inactive rather than risking a false
-			// "active" reply when we don't know revocation state.
-			writeInactive(w)
-			return
-		}
-		if isRevoked {
-			writeInactive(w)
-			return
-		}
-	}
-
-	// #3226: a password change or reset ends the token. Fails closed.
-	if _, cut, cerr := e.revoked.CheckSession(r.Context(), claims.Subject, claims.ID, claims.SessionVersion); cerr != nil || cut {
+	// Revoked, signed out, or ended by a password change → {active: false}
+	// (P0-190-5, #3226). A DB failure fails CLOSED: the token is reported
+	// inactive rather than risking a false "active".
+	if _, ended, rerr := e.revoked.Ended(r.Context(), claims); rerr != nil || ended {
 		writeInactive(w)
 		return
 	}
@@ -248,6 +234,10 @@ func writeActive(w http.ResponseWriter, c jwt.AtlasClaims) {
 	}
 	if c.WebSignIn {
 		body["atlas:web_sign_in"] = true
+	}
+	// Reported for the first token of a sign-in too, which carries no claim.
+	if id := c.SignIn(); id != "" {
+		body["atlas:sign_in_id"] = id
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

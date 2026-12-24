@@ -35,7 +35,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/mgoodric/security-atlas/internal/api/authctx"
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/api/oauth"
 	"github.com/mgoodric/security-atlas/internal/auth/keystore/fsstore"
@@ -366,7 +365,7 @@ func mountApproval(t *testing.T, cred *credstore.Credential) *httptest.Server {
 	wrap := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if cred != nil {
-				r = r.WithContext(authctx.WithCredential(r.Context(), *cred))
+				r = r.WithContext(webSignInContext(r.Context(), *cred))
 			}
 			next(w, r)
 		}

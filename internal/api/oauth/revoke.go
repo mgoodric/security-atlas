@@ -91,6 +91,10 @@ func NewRevocationEndpoint(signer *tokensign.Signer, revoked *revocation.Store, 
 	}
 }
 
+// signInMargin is how long a sign-in's denylist entry outlives the newest
+// token it can cover.
+const signInMargin = 5 * time.Minute
+
 // ServeHTTP implements `POST /oauth/revoke` per RFC 7009.
 func (e *RevocationEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ct := r.Header.Get("Content-Type")
@@ -157,7 +161,16 @@ func (e *RevocationEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	ipStr, _ := requestIP(r).(string)
 
-	if err := e.revoked.Revoke(r.Context(), targetClaims.ID, exp, revokedBy, ipStr); err != nil {
+	// Signing out ends the whole sign-in, including tokens a tenant switch
+	// made from this one. None of them outlives AccessTokenLifetime from now.
+	// The margin covers a tenant switch that passed its check just before
+	// this write and signs its token just after.
+	signInUntil := time.Now().Add(AccessTokenLifetime + signInMargin)
+	if exp.After(signInUntil) {
+		signInUntil = exp
+	}
+
+	if err := e.revoked.RevokeSignIn(r.Context(), targetClaims, exp, signInUntil, revokedBy, ipStr); err != nil {
 		// Internal failure — fail closed with a generic 500. The
 		// RFC's "silent 200 for unknown" applies to client
 		// behaviour; an internal error is different from "token

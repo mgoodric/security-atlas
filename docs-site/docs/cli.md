@@ -597,3 +597,8 @@ The token is saved to `~/.config/atlas/credentials.json` (mode `0600`).
 Commands that call the HTTP API use it when no token is given; see
 [Which token is used](#which-token-is-used). `login` replaces the file. If it
 was a symlink, the link is replaced and its old target keeps the old token.
+
+The sign-in lasts up to one hour and is separate from the browser session that
+approved it: signing out of the web app does not end it. A password change or
+reset does. To end it sooner, send its token to `POST /oauth/revoke`, with the
+same token as the `Authorization: Bearer` header.

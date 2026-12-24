@@ -431,10 +431,9 @@ func (t *TokenEndpoint) handleTokenExchange(w http.ResponseWriter, r *http.Reque
 	// between (#3285).
 	sessionVersion := claims.SessionVersion
 	if t.revoked != nil {
-		ended, rerr := t.revoked.IsRevoked(r.Context(), claims.ID)
-		if rerr == nil && !ended {
-			sessionVersion, ended, rerr = t.revoked.CheckSession(r.Context(), claims.Subject, claims.ID, claims.SessionVersion)
-		}
+		var ended bool
+		var rerr error
+		sessionVersion, ended, rerr = t.revoked.Ended(r.Context(), claims)
 		if rerr != nil || ended {
 			writeOAuthError(w, http.StatusUnauthorized, "invalid_token",
 				"subject_token is no longer valid")
@@ -489,6 +488,9 @@ func (t *TokenEndpoint) handleTokenExchange(w http.ResponseWriter, r *http.Reque
 		SessionVersion:   sessionVersion,
 		// #3230: copied, never set.
 		WebSignIn: claims.WebSignIn,
+		// The new token belongs to the same sign-in, so signing out of
+		// either one ends both.
+		SignInID: claims.SignIn(),
 	}
 
 	tok, err := t.signer.Sign(r.Context(), newClaims)

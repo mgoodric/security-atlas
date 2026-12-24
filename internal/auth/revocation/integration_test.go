@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mgoodric/security-atlas/internal/auth/jwt"
 	"github.com/mgoodric/security-atlas/internal/auth/revocation"
 	"github.com/mgoodric/security-atlas/internal/dbtest"
 )
@@ -173,5 +174,50 @@ func TestAuditLogAppended(t *testing.T) {
 	}
 	if count != 2 {
 		t.Fatalf("audit count = %d, want 2 (one per Revoke call)", count)
+	}
+}
+
+// The audit trail of a sign-in revocation names the sign-in as well as the
+// presented token; the two rows share a revoked_at.
+func TestAuditNamesTheSignIn(t *testing.T) {
+	pool := dbtest.NewAppPool(t)
+	s := revocation.New(pool)
+	ctx := context.Background()
+
+	jti, signInID := uniqueJTI("ut-audit-token"), uniqueJTI("ut-audit-signin")
+	claims := jwt.AtlasClaims{
+		RegisteredClaims: jwt.RegisteredClaims{ID: jti},
+		SignInID:         signInID,
+	}
+	until := time.Now().Add(time.Hour)
+	if err := s.RevokeSignIn(ctx, claims, until, until, "user:test", "203.0.113.42"); err != nil {
+		t.Fatalf("RevokeSignIn: %v", err)
+	}
+
+	const q = `
+		SELECT count(*) FROM oauth_revocation_events t
+		JOIN oauth_revocation_events f USING (revoked_at, revoked_by, ip_address)
+		WHERE t.jti = $1 AND f.jti = $2`
+	var count int
+	if err := pool.QueryRow(ctx, q, jti, "signin:"+signInID).Scan(&count); err != nil {
+		t.Fatalf("read audit rows: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("audit rows naming the sign-in = %d, want 1", count)
+	}
+}
+
+// A database error fails closed. The subject is not a user, so the session
+// cut-off query does not run and the error is the denylist lookup's.
+func TestEndedReportsADenylistError(t *testing.T) {
+	pool := dbtest.NewAppPool(t)
+	pool.Close()
+
+	_, _, err := revocation.New(pool).Ended(context.Background(), jwt.AtlasClaims{
+		RegisteredClaims: jwt.RegisteredClaims{ID: uniqueJTI("ut-err"), Subject: "oauth_client:test"},
+		SignInID:         uniqueJTI("ut-err-signin"),
+	})
+	if err == nil {
+		t.Fatal("Ended: nil error from a closed pool")
 	}
 }

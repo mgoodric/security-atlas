@@ -64,6 +64,19 @@ type AtlasClaims struct {
 	// Every other token, and every token minted before the claim existed,
 	// lacks it.
 	WebSignIn bool `json:"atlas:web_sign_in,omitempty"`
+	// SignInID names the sign-in a token descends from. A tenant switch
+	// writes it, so that sign-out ends every token of the sign-in. Read it
+	// through SignIn.
+	SignInID string `json:"atlas:sign_in_id,omitempty"`
+}
+
+// SignIn returns the ID of the sign-in c belongs to. A token that carries no
+// SignInID is the first one of its sign-in, whose ID is its own jti.
+func (c AtlasClaims) SignIn() string {
+	if c.SignInID != "" {
+		return c.SignInID
+	}
+	return c.ID
 }
 
 // APIKeyClaim names the key a token was exchanged from and the role cap the

@@ -334,7 +334,8 @@ recorded in tenant_data_purges	64c4346e-85af-452f-8e82-f0e384fe58a0
   reads those roles.
 - Audit logging: every token mint writes a row to
   `oauth_token_exchanges`; every `/oauth/revoke` writes to
-  `oauth_revocation_events`. Both tables are append-only.
+  `oauth_revocation_events` (one row for the token, one `signin:<id>` row for
+  the sign-in it ended). Both tables are append-only.
 
 ## What's deferred (v3)
 

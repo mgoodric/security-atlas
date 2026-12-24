@@ -66,7 +66,7 @@ func TestIntegrationDeviceFlow2401_RolelessApproverDerivesNothing(t *testing.T) 
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			next.ServeHTTP(w, req.WithContext(authctx.WithCredential(req.Context(), approver)))
+			next.ServeHTTP(w, req.WithContext(webSignInContext(req.Context(), approver)))
 		})
 	})
 	h.Mount(r)

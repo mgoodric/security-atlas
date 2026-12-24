@@ -123,6 +123,7 @@ describe("decisionErrorMessage", () => {
   test.each<[number, unknown, string]>([
     [400, { error: "expired_token" }, "This code has expired."],
     [400, { error: "invalid_grant" }, "already been used or denied"],
+    [403, { error: "access_denied" }, "sign in again"],
     [404, { error: "invalid_request" }, "not found or has already been used"],
     [500, { error: "server_error" }, "failed (HTTP 500)"],
     [502, null, "failed (HTTP 502)"],
