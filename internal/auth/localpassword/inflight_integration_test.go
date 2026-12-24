@@ -275,7 +275,7 @@ func TestDeviceApprovalOvertakenByAResetGetsADeadToken(t *testing.T) {
 	s, tenant := newStack(t), seedTenant(t)
 	p := member(t, tenant, authz.RoleViewer)
 
-	approver := s.token(t, p)
+	approver := s.token(t, p, func(c *jwt.AtlasClaims) { c.WebSignIn = true })
 	fired := s.resetMidway(t, p)
 	// The reset commits after the approver is authenticated and before the
 	// approval is written.

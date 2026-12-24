@@ -30,6 +30,9 @@ export function decisionErrorMessage(status: number, body: unknown): string {
   // RFC 8628 puts its code in `error`; a 5xx reads as none (#2433).
   const code = upstreamErrorText(status, body, "");
   const restart = "Run the sign-in command again to get a new code.";
+  if (code === "access_denied") {
+    return "Sign out, sign in again, then approve this device.";
+  }
   if (code === "expired_token") return `This code has expired. ${restart}`;
   if (code === "invalid_grant") {
     return `This code has already been used or denied. ${restart}`;

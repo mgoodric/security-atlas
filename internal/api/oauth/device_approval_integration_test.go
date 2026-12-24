@@ -40,7 +40,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/mgoodric/security-atlas/internal/api/authctx"
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/api/oauth"
 	"github.com/mgoodric/security-atlas/internal/auth/keystore/fsstore"
@@ -91,7 +90,7 @@ func newApprovalHarnessWithRoles(t *testing.T, cred credstore.Credential, now fu
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			req = req.WithContext(authctx.WithCredential(req.Context(), cred))
+			req = req.WithContext(webSignInContext(req.Context(), cred))
 			next.ServeHTTP(w, req)
 		})
 	})

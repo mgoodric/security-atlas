@@ -294,6 +294,7 @@ func discoveryDocument(issuer string, grantTypesSupported []string, revocationAc
 			"atlas:api_key",
 			"atlas:web_sign_in",
 			"atlas:session_version",
+			"atlas:sign_in_id",
 		},
 		"response_types_supported":              []string{"code"},
 		"code_challenge_methods_supported":      []string{"S256"},

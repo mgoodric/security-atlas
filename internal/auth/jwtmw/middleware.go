@@ -168,28 +168,13 @@ func Middleware(signer *tokensign.Signer, revoked *revocation.Store, opts Option
 				return
 			}
 
-			// Revocation check. PK lookup on jti — single index probe.
-			if claims.ID != "" && revoked != nil {
-				isRevoked, rerr := revoked.IsRevoked(r.Context(), claims.ID)
-				if rerr != nil {
-					// Defensive: a DB error on the revocation check
-					// fails closed. Operators see the error in logs;
-					// the client sees a 401.
-					write401(w)
-					return
-				}
-				if isRevoked {
-					write401(w)
-					return
-				}
-			}
-
-			// #3226: a password change or reset ends the user's other
-			// sessions. The token is stateless, so its session version is
-			// checked against the user's here. Fails closed.
+			// Revoked, signed out, or ended by a password change or
+			// reset (#3226). The token is stateless, so it is checked
+			// against the denylist and the user's session version here.
+			// A DB error fails closed.
 			if revoked != nil {
-				current, cut, cerr := revoked.CheckSession(r.Context(), claims.Subject, claims.ID, claims.SessionVersion)
-				if cerr != nil || cut {
+				current, ended, rerr := revoked.Ended(r.Context(), claims)
+				if rerr != nil || ended {
 					write401(w)
 					return
 				}

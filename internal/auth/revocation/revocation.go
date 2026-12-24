@@ -7,7 +7,7 @@
 //   - `oauth_revoked_tokens` — hot-path PK lookup on `jti TEXT`. The
 //     slice 190 JWT validation middleware consults this on every
 //     authenticated `/v1/*` request AFTER signature verification
-//     (P0-190-2). Index-only scan; cost is one B-tree probe.
+//     (P0-190-2). One primary-key query covers the token and its sign-in.
 //   - `oauth_revocation_events` — append-only audit log. Mirrors
 //     slice 188's `oauth_token_exchanges` shape.
 //
@@ -41,6 +41,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/mgoodric/security-atlas/internal/auth/jwt"
 )
 
 // ErrNoPool is returned when Store methods are called on a nil-pool
@@ -63,6 +65,28 @@ func New(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
 }
 
+// signInKey is the denylist entry that ends every token of one sign-in. A jti
+// is a bare UUID, so the prefix keeps the two apart.
+func signInKey(signInID string) string { return "signin:" + signInID }
+
+// Ended reports whether claims may no longer be used: the token is revoked,
+// its sign-in was signed out, or a password change cut it off. Every place
+// that accepts a token asks this. current is as CheckSession returns it.
+func (s *Store) Ended(ctx context.Context, claims jwt.AtlasClaims) (current int64, ended bool, err error) {
+	var keys []string
+	if claims.ID != "" {
+		keys = append(keys, claims.ID)
+	}
+	if id := claims.SignIn(); id != "" {
+		keys = append(keys, signInKey(id))
+	}
+	ended, err = s.anyListed(ctx, keys...)
+	if err != nil || ended {
+		return 0, ended, err
+	}
+	return s.CheckSession(ctx, claims.Subject, claims.ID, claims.SessionVersion)
+}
+
 // Revoke inserts (or refreshes) a revocation row for jti and appends
 // one row to oauth_revocation_events.
 //
@@ -81,6 +105,17 @@ func New(pool *pgxpool.Pool) *Store {
 // ipAddress is best-effort; pass an empty string when the source IP
 // is unknown (unit tests, internal calls).
 func (s *Store) Revoke(ctx context.Context, jti string, expiresAt time.Time, revokedBy, ipAddress string) error {
+	return s.revoke(ctx, jti, "", expiresAt, time.Time{}, revokedBy, ipAddress)
+}
+
+// RevokeSignIn revokes the token claims came from and, with it, the sign-in
+// it belongs to, and records both in the audit log. signInUntil must not be earlier than the expiry of any token
+// of that sign-in.
+func (s *Store) RevokeSignIn(ctx context.Context, claims jwt.AtlasClaims, expiresAt, signInUntil time.Time, revokedBy, ipAddress string) error {
+	return s.revoke(ctx, claims.ID, claims.SignIn(), expiresAt, signInUntil, revokedBy, ipAddress)
+}
+
+func (s *Store) revoke(ctx context.Context, jti, signInID string, expiresAt, signInUntil time.Time, revokedBy, ipAddress string) error {
 	if s.pool == nil {
 		return ErrNoPool
 	}
@@ -117,10 +152,18 @@ func (s *Store) Revoke(ctx context.Context, jti string, expiresAt time.Time, rev
 		return fmt.Errorf("revocation: insert revoked_tokens: %w", err)
 	}
 
-	// Append-only audit. Every Revoke call writes one row even on
-	// idempotent re-revocation — this is by design; the audit log
-	// answers "how many revocation attempts have we seen for this
-	// jti" which is forensically valuable.
+	if signInID != "" {
+		if _, err := tx.Exec(ctx, ins, signInKey(signInID), signInUntil, revokedBy); err != nil {
+			return fmt.Errorf("revocation: insert sign-in: %w", err)
+		}
+	}
+
+	// Append-only audit. Every Revoke call writes one row for the
+	// token even on idempotent re-revocation — this is by design; the
+	// audit log answers "how many revocation attempts have we seen for
+	// this jti" which is forensically valuable. Ending a sign-in writes
+	// a second row under its signin: key; both carry the same
+	// revoked_at.
 	const insertAudit = `
 		INSERT INTO oauth_revocation_events (jti, revoked_at, revoked_by, ip_address)
 		VALUES ($1, now(), $2, $3)
@@ -131,6 +174,11 @@ func (s *Store) Revoke(ctx context.Context, jti string, expiresAt time.Time, rev
 	}
 	if _, err := tx.Exec(ctx, insertAudit, jti, revokedBy, ip); err != nil {
 		return fmt.Errorf("revocation: insert audit: %w", err)
+	}
+	if signInID != "" {
+		if _, err := tx.Exec(ctx, insertAudit, signInKey(signInID), revokedBy, ip); err != nil {
+			return fmt.Errorf("revocation: insert sign-in audit: %w", err)
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -146,17 +194,25 @@ func (s *Store) Revoke(ctx context.Context, jti string, expiresAt time.Time, rev
 // PK lookup; expected cost is one index probe. Tested for index-only
 // scan in the integration suite.
 func (s *Store) IsRevoked(ctx context.Context, jti string) (bool, error) {
+	// Empty jti is not revoked — defensive default. The middleware
+	// should never call us with empty jti, but a false here is safer
+	// than an error.
+	if jti == "" {
+		return s.anyListed(ctx)
+	}
+	return s.anyListed(ctx, jti)
+}
+
+// anyListed reports whether any of keys has an unexpired denylist entry.
+func (s *Store) anyListed(ctx context.Context, keys ...string) (bool, error) {
 	if s.pool == nil {
 		return false, ErrNoPool
 	}
-	if jti == "" {
-		// Empty jti is not revoked — defensive default. The
-		// middleware should never call us with empty jti, but a
-		// false here is safer than an error.
+	if len(keys) == 0 {
 		return false, nil
 	}
-	const q = `SELECT 1 FROM oauth_revoked_tokens WHERE jti = $1 AND expires_at > now() LIMIT 1`
-	row := s.pool.QueryRow(ctx, q, jti)
+	const q = `SELECT 1 FROM oauth_revoked_tokens WHERE jti = ANY($1) AND expires_at > now() LIMIT 1`
+	row := s.pool.QueryRow(ctx, q, keys)
 	var one int
 	switch err := row.Scan(&one); {
 	case err == nil:

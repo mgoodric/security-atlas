@@ -117,6 +117,14 @@ func (e *DeviceApprovalEndpoint) ServeApprove(w http.ResponseWriter, r *http.Req
 			"authentication required to approve a device code")
 		return
 	}
+	// Approving starts a new sign-in with its own expiry, so it takes a
+	// person in the web app. A token from a command-line login would
+	// otherwise renew itself past sign-out. Fails closed.
+	if !jwtmw.IsWebSignIn(r.Context()) {
+		writeOAuthError(w, http.StatusForbidden, "access_denied",
+			"approve a device from the web app; if you are already there, sign out and sign in again")
+		return
+	}
 	body, ok := decodeApproveRequest(w, r)
 	if !ok {
 		return
