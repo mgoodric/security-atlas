@@ -70,6 +70,19 @@ labelled run.
 A full run runs the web tier whenever it runs the Go tier, because Playwright
 drives the Go binary. That is why it does not follow the tiers alone.
 
+## Couplings imports cannot see
+
+A Go test runs only code linked into its binary, so a test that reaches a
+package over in-process HTTP or through the database also imports it, directly
+or not, and the import graph covers it. What is left:
+
+| Coupling                                                      | How it is covered                                               |
+| ------------------------------------------------------------- | --------------------------------------------------------------- |
+| `internal/oscal` and `internal/oscal/cosign` run subprocesses | a change under `oscal-bridge/` cannot be placed, so all run     |
+| `internal/db` reads a contract golden and a runbook           | listed in `READ_BY` in `scripts/ci-affected.py`                 |
+| tests read `data/`, `catalogs/`, `fixtures/` from disk        | those files cannot be placed, so all run                        |
+| rows one package leaves for another in the shared database    | not covered in review; the full run runs every package in order |
+
 ## What a review run can miss
 
 `scripts/ci-affected.py` picks the changed packages, everything that imports
