@@ -142,14 +142,16 @@ export function MappingRemaps() {
               {bulk.error.message}
             </p>
           ) : null}
-          {bulk.data ? (
-            <p role="status" data-testid="edge-remap-bulk-result">
-              {bulk.data.approved_count} approved.
-              {bulk.data.approved_count !== bulk.variables
-                ? ` That differs from the ${bulk.variables} shown when you confirmed.`
-                : null}
-            </p>
-          ) : null}
+          {/* Present before its text, so screen readers announce it. */}
+          <p role="status" data-testid="edge-remap-bulk-result">
+            {bulk.data
+              ? `${bulk.data.approved_count} approved.${
+                  bulk.data.approved_count !== bulk.variables
+                    ? ` That differs from the ${bulk.variables} shown when you confirmed.`
+                    : ""
+                }`
+              : null}
+          </p>
           {bulk.data && bulk.data.skipped.length > 0 ? (
             <Alert data-testid="edge-remap-bulk-skipped">
               <AlertDescription>
@@ -173,7 +175,8 @@ export function MappingRemaps() {
               <DialogContent>
                 <DialogHeader>
                   <DialogTitle>
-                    Approve {confirming} unchanged crosswalk edges?
+                    Approve {confirming} unchanged crosswalk{" "}
+                    {confirming === 1 ? "edge" : "edges"}?
                   </DialogTitle>
                   <DialogDescription>
                     This is final and applies to every organisation. Every

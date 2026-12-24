@@ -75,7 +75,9 @@ function AnchorText({
 export function ProposalCard({
   proposal: p,
   edges,
+  canDecide,
 }: {
+  canDecide: boolean;
   proposal: RemapProposal;
   // null: the caller is not a super-admin, so edges are not shown at all.
   edges: EdgeRemapProposal[] | null;
@@ -222,7 +224,7 @@ export function ProposalCard({
           </Alert>
         ) : null}
 
-        {explicit ? (
+        {explicit && canDecide ? (
           <AnchorSearch
             release={p.target_release}
             chosen={chosen}
@@ -263,36 +265,38 @@ export function ProposalCard({
           </Alert>
         ) : null}
 
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            data-testid="remap-approve"
-            disabled={decide.isPending || (explicit && !chosen)}
-            onClick={() => decide.mutate("approve")}
-          >
-            Approve
-          </Button>
-          {p.status === "open" ? (
+        {canDecide ? (
+          <div className="flex flex-wrap gap-2">
             <Button
               size="sm"
-              variant="outline"
-              data-testid="remap-reject"
-              disabled={decide.isPending}
-              onClick={() => decide.mutate("reject")}
+              data-testid="remap-approve"
+              disabled={decide.isPending || (explicit && !chosen)}
+              onClick={() => decide.mutate("approve")}
             >
-              Reject
+              Approve
             </Button>
-          ) : null}
-          <Button
-            size="sm"
-            variant="ghost"
-            data-testid="remap-keep-legacy"
-            disabled={decide.isPending}
-            onClick={() => decide.mutate("keep-legacy")}
-          >
-            Keep legacy anchor
-          </Button>
-        </div>
+            {p.status === "open" ? (
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="remap-reject"
+                disabled={decide.isPending}
+                onClick={() => decide.mutate("reject")}
+              >
+                Reject
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="remap-keep-legacy"
+              disabled={decide.isPending}
+              onClick={() => decide.mutate("keep-legacy")}
+            >
+              Keep legacy anchor
+            </Button>
+          </div>
+        ) : null}
       </CardContent>
     </Card>
   );
