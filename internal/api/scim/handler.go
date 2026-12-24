@@ -202,6 +202,10 @@ func (h *Handler) ReplaceUser(w http.ResponseWriter, r *http.Request) {
 			writeSCIMError(w, http.StatusNotFound, "", "user not found")
 			return
 		}
+		if errors.Is(err, scim.ErrConflict) {
+			writeSCIMError(w, http.StatusConflict, "uniqueness", "a user with this userName already exists")
+			return
+		}
 		httperr.WriteInternal(w, r, "scim replace user", err)
 		return
 	}

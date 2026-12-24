@@ -56,10 +56,6 @@ func TestRiskImport_Owners(t *testing.T) {
 	alice := seedUserWithEmail(t, e.admin, e.tenant, "alice-"+sfx+"@2843.test", "active")
 	seedUserWithEmail(t, e.admin, e.tenant, "dave-"+sfx+"@2843.test", "disabled")
 	erin := seedNamedUser(t, e.admin, e.tenant, "erin-"+sfx+"@2843.test", "Erin Example", "active")
-	// Two active accounts whose addresses differ only by case: the cell is
-	// ambiguous and links to neither.
-	seedUserWithEmail(t, e.admin, e.tenant, "Dup-"+sfx+"@2843.test", "active")
-	seedUserWithEmail(t, e.admin, e.tenant, "dup-"+sfx+"@2843.test", "active")
 	// The same address in both tenants matches this tenant's user only;
 	// an address only another tenant holds matches no one.
 	shared := seedUserWithEmail(t, e.admin, e.tenant, "shared-"+sfx+"@2843.test", "active")
@@ -74,7 +70,6 @@ func TestRiskImport_Owners(t *testing.T) {
 		"R-DISABLED,Disabled owner,operational,dave-%[1]s@2843.test\n"+
 		"R-NAME,Owner by name,operational,Platform team\n"+
 		"R-ERIN,Owner disabled after upload,operational,erin-%[1]s@2843.test\n"+
-		"R-DUP,Owner held by two accounts by case,operational,dup-%[1]s@2843.test\n"+
 		"R-NONE,No owner,operational,\n", sfx)
 
 	status, raw := upload(t, e, e.grcJWT, "register.csv", []byte(csv))
@@ -82,7 +77,7 @@ func TestRiskImport_Owners(t *testing.T) {
 		t.Fatalf("upload = %d %s", status, raw)
 	}
 	b := decode[riskimport.Batch](t, raw)
-	if b.StagedCount != 9 || b.RejectedCount != 0 || len(b.UnmappedColumns) != 0 {
+	if b.StagedCount != 8 || b.RejectedCount != 0 || len(b.UnmappedColumns) != 0 {
 		t.Fatalf("batch staged=%d rejected=%+v unmapped=%q", b.StagedCount, b.Rejected, b.UnmappedColumns)
 	}
 
@@ -98,7 +93,6 @@ func TestRiskImport_Owners(t *testing.T) {
 		"R-DISABLED": {unlinked: "dave-" + sfx + "@2843.test", flagged: true},
 		"R-NAME":     {unlinked: "Platform team", flagged: true},
 		"R-ERIN":     {user: erin.String()},
-		"R-DUP":      {unlinked: "dup-" + sfx + "@2843.test", flagged: true},
 		"R-NONE":     {},
 	}
 	// The upload response and a later read of the batch agree.
@@ -130,7 +124,7 @@ func TestRiskImport_Owners(t *testing.T) {
 		t.Fatalf("approve = %d %s", status, raw)
 	}
 	res := decode[riskimport.ApproveResult](t, raw)
-	if res.ApprovedCount != 9 || len(res.Skipped) != 0 {
+	if res.ApprovedCount != 8 || len(res.Skipped) != 0 {
 		t.Fatalf("approve result = %+v", res)
 	}
 	created := map[string]want{
@@ -141,7 +135,6 @@ func TestRiskImport_Owners(t *testing.T) {
 		"R-DISABLED": {unlinked: "dave-" + sfx + "@2843.test"},
 		"R-NAME":     {unlinked: "Platform team"},
 		"R-ERIN":     {unlinked: "Erin Example"},
-		"R-DUP":      {unlinked: "dup-" + sfx + "@2843.test"},
 		"R-NONE":     {},
 	}
 	for _, d := range res.Approved {

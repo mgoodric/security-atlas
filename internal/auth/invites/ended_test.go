@@ -398,12 +398,10 @@ func TestRealRemovalPathsEndTheInvite(t *testing.T) {
 		s.member(t, home, authz.RoleAdmin)
 		superID := str(t, `SELECT user_id FROM user_roles WHERE tenant_id = $1`, home)
 		super := s.session(t, home, "user:"+superID, func(c *jwt.AtlasClaims) { c.SuperAdmin = true })
-		for path, body := range map[string]map[string]any{
-			"/v1/admin/users/revoke": {"tenant_id": tenant, "user_id": sender, "remove_membership": true},
-		} {
-			if rr := s.do(super, http.MethodPost, path, body); rr.Code != http.StatusNoContent && rr.Code != http.StatusOK {
-				t.Fatalf("%s = %d %s", path, rr.Code, rr.Body.String())
-			}
+		rr := s.do(super, http.MethodPost, "/v1/admin/users/revoke",
+			map[string]any{"tenant_id": tenant, "user_id": sender, "remove_membership": true})
+		if rr.Code != http.StatusNoContent && rr.Code != http.StatusOK {
+			t.Fatalf("revoke = %d %s", rr.Code, rr.Body.String())
 		}
 		exec(t, `UPDATE users SET status = 'active' WHERE tenant_id = $1 AND id = $2`, tenant, sender)
 		exec(t, `INSERT INTO user_roles (tenant_id, user_id, role) VALUES ($1, $2, 'admin')`, tenant, sender.String())
