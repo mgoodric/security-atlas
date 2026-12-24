@@ -164,6 +164,39 @@ print_env() {
     echo "export DATABASE_URL_APP='postgres://atlas_app@127.0.0.1:$port/$DB?sslmode=disable'"
 }
 
+# True when postmaster.pid names a PID that is not this cluster's server:
+# dead, or reused by another process (which `pg_ctl stop` would signal).
+# Anything unreadable or unknown is not stale, and is left to pg_ctl.
+stale_pid_file() {
+    local pid="" cmdline
+    [ -f "$PGDATA_DIR/postmaster.pid" ] || return 1
+    read -r pid <"$PGDATA_DIR/postmaster.pid" || true
+    case "$pid" in '' | *[!0-9]*) return 1 ;; esac
+    kill -0 "$pid" 2>/dev/null || return 0
+    cmdline="$(ps -ww -p "$pid" -o command=)" || return 1
+    [ -n "$cmdline" ] || return 1
+    # pg_ctl starts the server as `.../postgres -D <dir> <options>`.
+    case "$cmdline " in *postgres" -D $PGDATA_DIR "*) return 1 ;; esac
+}
+
+stop_server() {
+    if stale_pid_file; then
+        log "postmaster.pid does not name this cluster's postgres; treating it as stale"
+        return
+    fi
+    # pg_ctl stop -D signals the postmaster recorded in OUR data
+    # directory, never whatever happens to own the port.
+    pg_ctl -D "$PGDATA_DIR" -m fast -w stop >/dev/null 2>&1 || true
+    # `stop` also fails when nothing was running, so ask. 3 means no
+    # server on this data directory; anything else is not proof of that.
+    local status=0 out
+    out="$(pg_ctl -D "$PGDATA_DIR" status 2>&1)" || status=$?
+    [ "$status" -eq 3 ] ||
+        die "server at $PGDATA_DIR may still be running (pg_ctl status $status: $out); nothing was deleted.
+To recover: check with \`ps ax | grep -- '-D $PGDATA_DIR'\`. Stop that server if there is one;
+if there is none, remove $PGDATA_DIR/postmaster.pid. Then run down again."
+}
+
 case "$cmd" in
 up)
     start
@@ -192,15 +225,7 @@ env)
     ;;
 down)
     if [ -f "$PGDATA_DIR/PG_VERSION" ]; then
-        # pg_ctl stop -D signals the postmaster recorded in OUR data
-        # directory, never whatever happens to own the port.
-        pg_ctl -D "$PGDATA_DIR" -m fast -w stop >/dev/null 2>&1 || true
-        # `stop` also fails when nothing was running, so ask. 3 means no
-        # server on this data directory; anything else is not proof of that.
-        status=0
-        pg_ctl -D "$PGDATA_DIR" status >/dev/null 2>&1 || status=$?
-        [ "$status" -eq 3 ] ||
-            die "server at $PGDATA_DIR may still be running (pg_ctl status $status); nothing was deleted"
+        stop_server
     fi
     # Remove only what this script created, so a mistyped DIR cannot
     # take anything else with it.

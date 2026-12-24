@@ -36,7 +36,9 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/scratch-pg-test.XXXXXX")"
 WORK="$(cd "$WORK" && pwd -P)"
 FOREIGN="$WORK/foreign"
 
+HARMLESS=""
 cleanup() {
+    [ -z "$HARMLESS" ] || { kill "$HARMLESS" && wait "$HARMLESS"; } 2>/dev/null || true
     pg_ctl -D "$FOREIGN" -m immediate -w stop >/dev/null 2>&1 || true
     pg_ctl -D "$WORK/mine/pgdata" -m immediate -w stop >/dev/null 2>&1 || true
     rm -rf "${WORK:?}"
@@ -64,7 +66,7 @@ finish() {
 # A PATH holding the basics and no Postgres binaries, on macOS or Linux.
 SYSBIN="$WORK/sysbin"
 mkdir "$SYSBIN"
-for b in bash cat cksum cut dirname mkdir pwd rm rmdir sed seq sh; do
+for b in bash cat cksum cut dirname mkdir ps pwd rm rmdir sed seq sh; do
     ln -s "$(command -v "$b")" "$SYSBIN/$b"
 done
 BASH_BIN="$(command -v bash)"
@@ -251,6 +253,42 @@ grep 'nothing was deleted' "$WORK/nostop.out" >/dev/null &&
 [ -f "$WORK/mine/pgdata/PG_VERSION" ] && [ -f "$WORK/mine/port" ] &&
     pg_ctl -D "$WORK/mine/pgdata" status >/dev/null 2>&1 &&
     ok "failed stop: data directory and server intact" || bad "failed stop: our cluster was damaged"
+
+# --- a stale postmaster.pid: down cleans up and signals nothing ---
+stale_dir() { # DIR PID
+    mkdir -p "$1/pgdata"
+    echo 16 >"$1/pgdata/PG_VERSION"
+    echo "$2" >"$1/pgdata/postmaster.pid"
+}
+sleep 0 &
+dead=$!
+wait "$dead"
+stale_dir "$WORK/dead" "$dead"
+bash "$SCRIPT" down "$WORK/dead" >"$WORK/dead.out" 2>&1 && [ ! -e "$WORK/dead" ] &&
+    ok "stale pid (dead): down cleaned up" || bad "stale pid (dead): down did not clean up"
+
+# Job control, or the background process would ignore SIGINT, which is what
+# `pg_ctl stop -m fast` sends, and survive for the wrong reason.
+set -m
+sleep 300 &
+HARMLESS=$!
+set +m
+stale_dir "$WORK/reused" "$HARMLESS"
+bash "$SCRIPT" down "$WORK/reused" >"$WORK/reused.out" 2>&1 && [ ! -e "$WORK/reused" ] &&
+    ok "stale pid (reused): down cleaned up" || bad "stale pid (reused): down did not clean up"
+sleep 1
+kill -0 "$HARMLESS" 2>/dev/null &&
+    ok "stale pid (reused): the other process is alive" || bad "stale pid (reused): the other process was killed"
+
+# An empty pid file proves nothing either way: refuse, and say what to do.
+stale_dir "$WORK/corrupt" ""
+if bash "$SCRIPT" down "$WORK/corrupt" >"$WORK/corrupt.out" 2>&1; then
+    bad "corrupt pid: down exited 0"
+else
+    ok "corrupt pid: down refused"
+fi
+grep 'To recover' "$WORK/corrupt.out" >/dev/null && [ -f "$WORK/corrupt/pgdata/PG_VERSION" ] &&
+    ok "corrupt pid: says how to recover, deleted nothing" || bad "corrupt pid: no recovery hint"
 
 # --- down stops only our cluster ---
 bash "$SCRIPT" down "$WORK/mine" >/dev/null 2>&1
