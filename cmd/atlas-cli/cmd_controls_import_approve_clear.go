@@ -6,5 +6,5 @@ import "github.com/spf13/cobra"
 // which moved to the web app (#3329).
 func newControlsImportApproveClearCmd() *cobra.Command {
 	return webAppOnly("approve-clear", "Approving clear rows",
-		"open the import under Controls > Imports (/controls/imports)")
+		"open the import from Import controls on the Controls page (/controls/imports)")
 }

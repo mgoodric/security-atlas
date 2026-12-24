@@ -18,7 +18,7 @@ import (
 // moved to the web app (#3329).
 func newControlsImportApproveCmd() *cobra.Command {
 	return webAppOnly("approve", "Approving a staged control",
-		"open the import under Controls > Imports (/controls/imports)")
+		"open the import from Import controls on the Controls page (/controls/imports)")
 }
 
 // newControlsImportRejectCmd registers `controls import reject <batch> <row>
