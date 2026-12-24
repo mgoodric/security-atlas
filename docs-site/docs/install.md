@@ -107,13 +107,13 @@ Open <http://localhost:3000> and sign in with the
 sign-in. OIDC is a later configuration step, not a prerequisite.
 
 <!-- prettier-ignore-start -->
-!!! info "First-time sign-in"
+!!! info "Locked out?"
 
-    The `/login` page detects fresh-install state and shows three
-    orthogonal ways to find the bootstrap admin token (container logs,
-    Helm logs, and the file at `${ATLAS_DATA_DIR}/bootstrap-token`,
-    mode 0600). The file is atomically deleted on first successful
-    sign-in. If you get stuck, see
+    Sign in with the email and password above. The bootstrap admin token and
+    `--reset-bootstrap` recovery keys are API keys: they do not sign in to the
+    web app. If you are locked out,
+    [set the password on the server](#change-reset-or-recover-a-password)
+    (from release 3.0.0). See also
     [Troubleshooting → First-time login](troubleshooting/first-login.md).
 <!-- prettier-ignore-end -->
 
@@ -362,11 +362,10 @@ new client.
 <!-- prettier-ignore-start -->
 !!! info "Legacy fixed-token credential"
 
-    The `ATLAS_BOOTSTRAP_TOKEN` from your `.env` is the **operator
-    sign-in convenience credential** (slice 037). The `atlas` service
-    still mints it as a one-shot fixed-token admin credential so the
-    `/login` page's three orthogonal first-time-sign-in paths
-    continue to work. It is independent of the bootstrap OAuth client
+    The `ATLAS_BOOTSTRAP_TOKEN` from your `.env` is an **operator API
+    key** (slice 037). The `atlas` service still mints it as a
+    fixed-token admin credential for gRPC and CLI use. It does not sign
+    in to the web app. It is independent of the bootstrap OAuth client
     above; you rotate them separately. A future release will retire
     the fixed-token credential entirely.
 <!-- prettier-ignore-end -->

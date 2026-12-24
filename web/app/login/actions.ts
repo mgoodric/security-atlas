@@ -16,18 +16,25 @@ import { forwardedForHeaders } from "@/lib/client-ip";
 import { safeRedirectTarget } from "@/lib/safe-redirect";
 import { shouldUseSecureCookie } from "@/lib/secure-cookie";
 
+const REFUSED_JWT = "that token is invalid or has expired";
+const REFUSED_KEY =
+  "That key cannot sign in to the web app. Sign in with your email and " +
+  "password. If you are locked out, run `atlas-cli users reset-password " +
+  "--email <your email>` on the server (from release 3.0.0).";
+
 // signIn stores the supplied bearer token in an httpOnly cookie. Dev-mode
-// auth: the human pastes a token from `atlas-cli credentials issue` or
-// from the platform's stderr bootstrap output. Slice 034 replaces this with
-// an OIDC redirect.
+// auth: the human pastes an atlas JWT. With the issuer set the API accepts
+// only JWTs, so an API key (from `atlas-cli credentials issue`, the
+// bootstrap token, or a --reset-bootstrap recovery key) is refused here
+// (#3375).
 //
-// Slice 073 — after the cookie is set, server-side POST the bearer to
+// Slice 073 — server-side POST the bearer to
 // /v1/install/mark-first-signin so the platform flips the
 // first_signin_at marker AND atomically deletes the bootstrap-token
-// file (load-bearing P0-A1 safety property). The call is best-effort:
-// any failure is logged server-side but does NOT block the redirect to
-// the dashboard. The handler is idempotent platform-side, so subsequent
-// sign-ins are no-ops.
+// file (load-bearing P0-A1 safety property). A network or server failure
+// does NOT block sign-in. The handler is idempotent platform-side, so
+// subsequent sign-ins are no-ops. #3375: a 401 means the API will not take
+// the bearer at all, so no cookie is set and /login says why.
 //
 // Slice 086 — every redirect target sourced from the `from` form field
 // flows through `safeRedirectTarget` (web/lib/safe-redirect.ts) before
@@ -61,14 +68,41 @@ export async function signIn(formData: FormData): Promise<void> {
     )
   ) {
     redirect(
-      `/login?error=${encodeURIComponent("token sign-in is not enabled")}` +
-        `&from=${encodeURIComponent(target)}`,
+      `/login?error=${encodeURIComponent(
+        token && !token.startsWith("eyJ")
+          ? REFUSED_KEY
+          : "token sign-in is not enabled",
+      )}` + `&from=${encodeURIComponent(target)}`,
     );
   }
 
   if (!token) {
     redirect(
       `/login?error=${encodeURIComponent("token is required")}` +
+        `&from=${encodeURIComponent(target)}`,
+    );
+  }
+
+  // Slice 073 — mark-first-signin. Direct upstream call (the bearer is in
+  // scope here); the dedicated BFF route exists for client-side fallback
+  // paths and tests. A network failure is swallowed (P0-A5).
+  let status: number | undefined;
+  try {
+    const res = await fetch(`${apiBaseURL()}/v1/install/mark-first-signin`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    status = res.status;
+  } catch {
+    // Intentionally swallowed — P0-A5: existing sign-in flow preserved.
+  }
+
+  // #3375 — an opaque key never passes /v1: 401, or 403 for a policy-sync
+  // key. A JWT can get 403 here just for not being an admin, so it stays.
+  const isJWT = token.startsWith("eyJ");
+  if (status === 401 || (status === 403 && !isJWT)) {
+    redirect(
+      `/login?error=${encodeURIComponent(isJWT ? REFUSED_JWT : REFUSED_KEY)}` +
         `&from=${encodeURIComponent(target)}`,
     );
   }
@@ -91,19 +125,6 @@ export async function signIn(formData: FormData): Promise<void> {
     // 8 hours — short-lived, matching the typical CI bearer's TTL.
     maxAge: 60 * 60 * 8,
   });
-
-  // Slice 073 — fire-and-forget mark-first-signin. Direct upstream call
-  // (the bearer is in scope here); the dedicated BFF route exists for
-  // client-side fallback paths and tests. Failures are swallowed so the
-  // sign-in flow never blocks on a metadata write.
-  try {
-    await fetch(`${apiBaseURL()}/v1/install/mark-first-signin`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}` },
-    });
-  } catch {
-    // Intentionally swallowed — P0-A5: existing sign-in flow preserved.
-  }
 
   redirect(target);
 }
