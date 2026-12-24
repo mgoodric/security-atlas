@@ -236,12 +236,7 @@ func TestGRPCPush3211_RevokedExpiredAndDeactivatedRefused(t *testing.T) {
 	e.ahead.Store(0)
 
 	// The admin API mints unowned keys only, so the owner is set directly.
-	user := uuid.New()
-	if _, err := e.admin.Exec(context.Background(),
-		`INSERT INTO users (id, tenant_id, email, display_name, status) VALUES ($1, $2, $3, $3, 'active')`,
-		user, e.tenant, "owner-3211@example.com"); err != nil {
-		t.Fatalf("seed user: %v", err)
-	}
+	user := liveroletest.Seed(t, e.tenant, "grc_engineer")
 	_, owned, err := e.keys.Issue(dbtest.WithTenantCtx(t, e.tenant), e.tenant,
 		apikeystore.IssueInput{IssuedBy: &user}, apikeystore.Actor{})
 	if err != nil {

@@ -21,6 +21,7 @@ import (
 	adminv1 "github.com/mgoodric/security-atlas/gen/proto/admin/v1"
 	evidencev1 "github.com/mgoodric/security-atlas/gen/proto/evidence/v1"
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
+	"github.com/mgoodric/security-atlas/internal/api/liveroletest"
 	"github.com/mgoodric/security-atlas/internal/auth/apikeystore"
 	"github.com/mgoodric/security-atlas/internal/dbtest"
 )
@@ -256,7 +257,7 @@ func (e *env3211) untouched(t *testing.T, id string) {
 // is not rotated: the caller could act as that user. Revoking it stays open.
 func TestGRPCAdmin3245_RotateRefusesAnotherUsersKey(t *testing.T) {
 	e := newEnv3211(t, nil, nil)
-	user := e.seedUser(t)
+	user := liveroletest.Seed(t, e.tenant, "grc_engineer")
 	id, token := e.ownedKey(t, user, apikeystore.IssueInput{})
 
 	if _, err := e.rotate(t, id); status.Code(err) != codes.PermissionDenied {

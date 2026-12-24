@@ -100,6 +100,8 @@ type Server struct {
 	// production binary wires them once at startup via AttachAuthz.
 	authzEngine *authz.Engine
 	authzAudit  *authz.AuditWriter
+	// fallbackEngine decides gRPC calls when no engine is attached.
+	fallbackEngine func() (*authz.Engine, error)
 	// Slice 030: OSCAL export pipeline. When wired, the
 	// POST /v1/audit-periods/{id}/oscal-export route is mounted. Unit
 	// servers leave it nil (the export needs a running Python
@@ -396,14 +398,14 @@ func New(cfg Config) *Server {
 		grpc.ChainUnaryInterceptor(
 			recoverInterceptor(),
 			authInterceptor(cred, func() *apikeystore.Store { return srv.apikeyStore }),
+			authorizeInterceptor(func() *Server { return srv }),
 		),
+		grpc.ChainStreamInterceptor(refuseStreams()),
 	)
 	evidencev1.RegisterEvidenceIngestServiceServer(grpcServer, evidence.New(cfg.IngestService, reg, idem))
 	adminSvc := admin.New(cred)
 	adminv1.RegisterAdminCredentialsServiceServer(grpcServer, adminSvc)
-	connectorsv1.RegisterConnectorRegistryServiceServer(grpcServer, connectors.New(connReg, func() authz.RolesResolver {
-		return authz.NewDBRolesResolver(srv.dbPool)
-	}))
+	connectorsv1.RegisterConnectorRegistryServiceServer(grpcServer, connectors.New(connReg))
 
 	srv = &Server{
 		GRPC:                   grpcServer,
@@ -420,6 +422,9 @@ func New(cfg Config) *Server {
 		versionFieldsFn:        cfg.VersionFieldsFn,
 		adminSvc:               adminSvc,
 	}
+	srv.fallbackEngine = sync.OnceValues(func() (*authz.Engine, error) {
+		return authz.NewEngine(context.Background(), attachedRoles{srv})
+	})
 	srv.issuerPolicy, srv.issuerPolicyErr = oidc.IssuerPolicyFromEnv()
 	// #2121: the ResetBootstrap RPC runs the reset-bootstrap endpoint's
 	// code; it reads platformResetter and bootstrapTokenPath at call time,
@@ -583,6 +588,9 @@ func authInterceptor(store *credstore.Store, apikeys func() *apikeystore.Store) 
 			// The caller is unauthenticated: the detail goes to the log only.
 			slog.ErrorContext(ctx, "grpc auth: credential lookup failed", "method", info.FullMethod, "error", err)
 			return nil, status.Error(codes.Unavailable, "authenticate: credential lookup failed")
+		}
+		if cred.CalendarOnly() || cred.PolicySyncOnly() || cred.ExchangeOnly() {
+			logRefusal(ctx, info.FullMethod, cred)
 		}
 		if cred.CalendarOnly() {
 			return nil, status.Error(codes.Unauthenticated, "calendar feed tokens cannot call the API")

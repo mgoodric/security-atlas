@@ -17,7 +17,8 @@ import (
 // context. GracefulStop alone would wait on that stream forever; serveGRPC
 // must hard-stop once the deadline passes (#2805).
 func TestServeGRPC_StuckStreamDoesNotHoldShutdown(t *testing.T) {
-	srv := New(Config{RotationGrace: time.Hour})
+	// A bare gRPC server: the one New builds serves no stream.
+	srv := &Server{GRPC: grpc.NewServer()}
 	healthpb.RegisterHealthServer(srv.GRPC, health.NewServer())
 
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
