@@ -45,9 +45,20 @@ bash scripts/changelog.sh assemble 1.22.0  # release time: write them under
                                            # "## [1.22.0]" and delete them
 ```
 
-`assemble` runs `check` first. If any fragment is invalid it exits
-non-zero before it touches `CHANGELOG.md` or deletes anything. On success
-it deletes exactly the fragments it rendered.
+`assemble` runs `check` first. If any fragment is invalid, fails to
+render, or `CHANGELOG.md` cannot be written in full, it exits non-zero and
+changes neither `CHANGELOG.md` nor a fragment. The new file is written
+beside `CHANGELOG.md`, checked, and then renamed over it, and only after
+that are fragments deleted. On success it deletes exactly the fragments
+that are now in the section.
+
+If deleting stops partway, run the same `assemble` command again. A
+fragment whose text already stands in that version's section is deleted
+without being entered a second time. Entries under other versions do not
+count.
+
+The size of the assembled text is not limited by the operating system's
+argument or environment limits: `awk` reads it from a file (#3463).
 
 ## Release-please hand-off
 
