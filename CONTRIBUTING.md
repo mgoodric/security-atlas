@@ -141,7 +141,8 @@ file, so parallel PRs no longer conflict on the changelog (#2357).
 
 The `changelog-fragment` CI check fails a PR that changes code and adds no
 fragment. A PR with nothing user-visible (tests, CI, refactors) takes the
-`no-changelog` label; re-run the failed job after adding it. Docs-only,
+`no-changelog` label; adding it starts a new run by itself (add it before
+`full-ci`, see `docs/ci/FULL_CI.md`). Docs-only,
 Dependabot and release-please PRs are exempt without a label.
 
 `bash scripts/changelog.sh render` previews the assembled sections. At

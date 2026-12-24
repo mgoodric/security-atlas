@@ -7,35 +7,53 @@
 # so only a full run can unblock a merge. docs/ci/FULL_CI.md.
 #
 # A run is a review run only for an ordinary pull request push that changes
-# code. Anything unknown is a full run.
+# code. Anything unknown is a full run. On a pull request, a match in
+# .github/full-ci-paths.yml or an unclear case also sets code, go and web to
+# true, so that every job runs whatever the path filter said.
 #
 # Env: EVENT_NAME, ACTION, HAS_FULL_CI, PR_AUTHOR, HEAD_REF, HEAD_REPO, REPO,
-#      ALWAYS_FULL (paths-filter result), CODE, GO, WEB.
-# Writes to $GITHUB_OUTPUT: mode, go, web, heavy_code, heavy_go, heavy_web.
+#      CHANGED_FILES, BASE_REF, ALWAYS_FULL (paths-filter result), CODE, GO, WEB.
+# Writes to $GITHUB_OUTPUT: mode, code, go, web, heavy_code, heavy_go, heavy_web.
 # Self-test: bash scripts/ci-mode_test.sh
 
 set -euo pipefail
+
+# Why everything must run, or empty.
+everything=""
+if [[ "${EVENT_NAME:-}" == "pull_request" ]]; then
+  # Cases where the path filters cannot be relied on.
+  if [[ ! "${CHANGED_FILES:-}" =~ ^[0-9]+$ ]] || ((CHANGED_FILES >= 3000)); then
+    everything="the changed files cannot all be listed"
+  elif [[ "${BASE_REF:-}" != "main" ]]; then
+    everything="the base branch is not main"
+  elif [[ "${ALWAYS_FULL:-}" != "false" ]]; then
+    everything="a path in .github/full-ci-paths.yml changed"
+  fi
+fi
 
 mode=review
 reason="pull request push; add the full-ci label for the full run"
 if [[ "${EVENT_NAME:-}" != "pull_request" ]]; then
   mode=full reason="${EVENT_NAME:-unknown} event"
-elif [[ "${ACTION:-}" == "labeled" && "${HAS_FULL_CI:-}" == "true" ]]; then
-  # Whichever label was added: this run replaces any earlier one on the head.
-  # A push ignores the label, so it resets the gate.
-  mode=full reason="a label event on a pull request labelled full-ci"
+elif [[ -n "$everything" ]]; then
+  mode=full reason="$everything"
+elif [[ ("${ACTION:-}" == "labeled" || "${ACTION:-}" == "edited") && "${HAS_FULL_CI:-}" == "true" ]]; then
+  # Whichever label or edit it was: this run replaces any earlier one on the
+  # head. A push ignores the label, so it resets the gate.
+  mode=full reason="a label or edit on a pull request labelled full-ci"
 elif [[ "${PR_AUTHOR:-}" == "dependabot[bot]" ]]; then
   mode=full reason="Dependabot pull request"
 elif [[ "${HEAD_REF:-}" == release-please--* && "${HEAD_REPO:-}" == "${REPO:-}" ]]; then
   mode=full reason="release-please pull request"
-elif [[ "${ALWAYS_FULL:-}" != "false" ]]; then
-  mode=full reason="a path in .github/full-ci-paths.yml changed"
 elif [[ "${CODE:-}" != "true" ]]; then
   # Docs only: the stubs post the checks, so there is nothing to defer.
   mode=full reason="docs-only change"
 fi
 
 code="${CODE:-true}" go="${GO:-true}" web="${WEB:-true}"
+if [[ -n "$everything" ]]; then
+  code=true
+fi
 # A full run on a pull request that changes code runs both tiers.
 if [[ "$mode" == "full" && "${EVENT_NAME:-}" == "pull_request" && "$code" == "true" ]]; then
   go=true web=true
@@ -46,6 +64,7 @@ heavy() { if [[ "$mode" == "full" && "$1" == "true" ]]; then echo true; else ech
 echo "mode=$mode ($reason)"
 {
   echo "mode=$mode"
+  echo "code=$code"
   echo "go=$go"
   echo "web=$web"
   echo "heavy_code=$(heavy "$code")"

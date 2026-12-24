@@ -89,11 +89,16 @@ and a web-only PR should not pay for the Go integration shards. The cost
 being cut is concurrent jobs, not minutes: the repo is capped at 40
 concurrent jobs, and a full run is ~65 job instances.
 
-| Output | Gates                                                                                                                                                                                                           |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `go`   | `build-go`, `tests-integration-shard`, `tests-integration`, `lint-go`, `fuzz`, `govulncheck`, `sqlc-drift`, `lint-python`, `oscal-bridge`, `assertion-density`                                                  |
-| `web`  | `build-atlas` (only the Playwright jobs download its binary), `build-frontend`, `frontend-vitest`, `frontend-lint`, `frontend-playwright`, `frontend-playwright-prod-build`, `frontend-ui-honesty`, `npm-audit` |
-| `code` | everything else that is path-filtered: `proto`, `test-self-host-bundle`, `helm-lint`, `phantom-deps`, `trivy-image`                                                                                             |
+| Output | Gates                                                                                                                                                                         |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `go`   | `build-go`, `tests-integration-shard`, `tests-integration`, `lint-go`, `govulncheck`, `sqlc-drift`, `lint-python`, `oscal-bridge`, `assertion-density`                        |
+| `web`  | `build-atlas` (only the Playwright jobs download its binary), `build-frontend`, `frontend-vitest`, `frontend-lint`, `frontend-playwright`, `frontend-ui-honesty`, `npm-audit` |
+| `code` | everything else that is path-filtered: `proto`, `helm-lint`, `phantom-deps`                                                                                                   |
+
+The jobs `test-self-host-bundle`, `helm-kind`, `fuzz`,
+`frontend-playwright-prod-build` and `trivy-image` also wait for a full run:
+they gate on `heavy_code`, `heavy_go` and `heavy_web`, not on the tiers above.
+See [`FULL_CI.md`](FULL_CI.md).
 
 Each stub twin gates on the complement of its real job's output, so the
 required check names, the twins and branch protection are unchanged.

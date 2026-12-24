@@ -28,6 +28,9 @@ Add the label `full-ci` to the pull request. It runs on the head of that moment.
 - a change to any path in `.github/full-ci-paths.yml`
 - anything `scripts/ci-mode.sh` cannot work out
 
+A path match or one of those unclear cases runs every job, including on a
+change that otherwise counts as docs only.
+
 `main` pushes, the nightly run and manual runs are full too
 ([`NIGHTLY.md`](NIGHTLY.md)).
 
@@ -42,15 +45,23 @@ gh api "repos/OWNER/REPO/commits/<head sha>/check-runs?check_name=CI%20%C2%B7%20
   --jq '.check_runs[] | [.status, .conclusion]'
 ```
 
-## Other labels
+## Labels and edits
 
-GitHub counts only the newest run of the workflow on a head. So any label starts
-a complete new run and cancels the one in progress: a full run if the pull
-request carries `full-ci`, a review run if not. Set other labels before
-`full-ci`, and leave labels alone until the merge.
+GitHub counts only the newest run of the workflow on a head. So any label, and
+any edit of the title, body or base, starts a complete new run and cancels the
+one in progress: a full run if the pull request carries `full-ci`, a review run
+if not. Set other labels and finish the body before `full-ci`, then leave both
+alone until the merge.
+
+Do not label or edit a Dependabot pull request by hand. It is full anyway, and a
+run a person starts gets the Actions secrets, not the Dependabot ones.
 
 A green `CI · merge-gate` found by name on the head is therefore not enough. If
 `mergeStateStatus` is still `BLOCKED`, a newer run is in front; wait for it.
+
+A script must also stop when the run has completed without that check: if path
+detection fails or is cancelled, the gate is named `Review Gate` even in a
+labelled run.
 
 ## Limits
 
