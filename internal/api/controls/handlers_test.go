@@ -52,12 +52,7 @@ func TestUpload_RequiresAdmin(t *testing.T) {
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/controls:upload-bundle", strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
-	// A non-admin HUMAN credential (UserID is a plain UUID — not a
-	// machine-actor prefix) must be rejected. Slice 196 widened the
-	// handler to admit machine-actor credentials too (the bootstrap
-	// container's OAuth client_credentials JWT lands as UserID =
-	// "oauth_client:..."); this test pins the human-non-admin path
-	// still 403s.
+	// A non-admin person is rejected.
 	ctx := authctx.WithCredential(req.Context(), credstore.Credential{
 		ID:       "user-001",
 		TenantID: "00000000-0000-0000-0000-000000000001",
@@ -70,13 +65,9 @@ func TestUpload_RequiresAdmin(t *testing.T) {
 	}
 }
 
-// TestUpload_AdmitsMachineActor pins the slice 196 widening: a
-// machine-actor credential (UserID prefixed with "oauth_client:")
-// passes the handler-level auth gate even with IsAdmin=false. The
-// downstream path (tenancy + parse) is what fails here (we send a
-// bogus body) — the load-bearing assertion is that the handler did
-// NOT short-circuit at 403.
-func TestUpload_AdmitsMachineActor(t *testing.T) {
+// A client_credentials token with no role is refused at the handler, as a
+// person without the role is.
+func TestUpload_RefusesMachineActorWithoutRole(t *testing.T) {
 	t.Parallel()
 	h := New(nil, nil)
 	rr := httptest.NewRecorder()
@@ -89,8 +80,8 @@ func TestUpload_AdmitsMachineActor(t *testing.T) {
 		IsAdmin:  false,
 	})
 	h.UploadBundle(rr, req.WithContext(ctx))
-	if rr.Code == http.StatusForbidden {
-		t.Fatalf("machine-actor was rejected with 403; want admit and proceed past auth gate (body=%s)", rr.Body.String())
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403; got %d (body=%s)", rr.Code, rr.Body.String())
 	}
 }
 

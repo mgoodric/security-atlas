@@ -1552,6 +1552,9 @@ jobs:
       # #3125: SOC2_CROSSWALK picks, replaces or skips the SOC 2 crosswalk.
       - name: Run crosswalks self-test
         run: bash scripts/crosswalks_test.sh
+      # The bootstrap client gives up admin however the upload step ends.
+      - name: Run bootstrap upload-role self-test
+        run: bash scripts/bootstrap-upload-role_test.sh
       # #2033: the scratch-cluster script must refuse a Postgres it did not
       # start. The runner image ships PostgreSQL server binaries off PATH;
       # its cluster cases skip if none are found. One matrix leg is enough.

@@ -488,6 +488,19 @@ func runControlsUpload(out io.Writer, path string, upload func(string) error) er
 	return nil
 }
 
+// uploadRoleHint tells an OAuth client that was refused for its roles how to
+// get the upload role. The server's body says only "forbidden".
+func uploadRoleHint(status int, body []byte) string {
+	var refusal struct {
+		Error string `json:"error"`
+	}
+	if status != http.StatusForbidden || !controlsAuth.useOAuth ||
+		json.Unmarshal(body, &refusal) != nil || refusal.Error != "forbidden" {
+		return ""
+	}
+	return fmt.Sprintf("\nuploading takes the admin role; grant it with: atlas-cli oauth grant-role %s admin", controlsAuth.clientID)
+}
+
 // loadBundleFromPath dispatches on path shape: directory -> ParseDirectory,
 // tarball (.tar.gz / .tgz file) -> ParseTarball.
 func loadBundleFromPath(path string) (*control.Bundle, error) {
@@ -565,7 +578,8 @@ func uploadBundleHTTP(path string) error {
 		if msg, ok := renderGateRejection(rspBody); ok {
 			return fmt.Errorf("upload failed: HTTP %d: bundle rejected by the upload test-gate\n%s", resp.StatusCode, msg)
 		}
-		return fmt.Errorf("upload failed: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(rspBody)))
+		return fmt.Errorf("upload failed: HTTP %d: %s%s", resp.StatusCode,
+			strings.TrimSpace(string(rspBody)), uploadRoleHint(resp.StatusCode, rspBody))
 	}
 
 	// Pretty-print the JSON response.

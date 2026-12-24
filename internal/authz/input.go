@@ -82,9 +82,6 @@ func BuildInput(r *http.Request, attrs map[string]interface{}) Input {
 	//                            with UserID = claims.Subject which the
 	//                            slice 188 token handler sets to
 	//                            MachineSubjectPrefix + client_id).
-	// The slice-196 bootstrap migration uses the third form to land an
-	// OAuth-client identity that the slice-035 system.rego carve-out can
-	// match for the controls:upload-bundle path.
 	userAttrs := map[string]interface{}{
 		"is_machine_actor": cred.UserID == "" ||
 			strings.HasPrefix(cred.UserID, "key_") ||

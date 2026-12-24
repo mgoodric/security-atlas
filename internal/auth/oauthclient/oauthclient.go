@@ -310,6 +310,20 @@ func (s *Store) authenticate(row *Client, hash, secretPlaintext, dummyHash strin
 // path deliberately does NOT verify a secret. It is NOT a
 // substitute for Verify on the client_credentials hot path.
 func (s *Store) Lookup(ctx context.Context, clientID string) (*Client, error) {
+	c, err := s.LookupIncludingDisabled(ctx, clientID)
+	if err != nil {
+		return nil, err
+	}
+	if c.DisabledAt != nil {
+		return nil, ErrUnknownClient
+	}
+	return c, nil
+}
+
+// LookupIncludingDisabled is Lookup for a caller that only takes access away,
+// such as a role revoke: a disabled client is returned, with DisabledAt set.
+// Never use it to let a client do something.
+func (s *Store) LookupIncludingDisabled(ctx context.Context, clientID string) (*Client, error) {
 	if clientID == "" {
 		return nil, ErrUnknownClient
 	}
@@ -318,12 +332,9 @@ func (s *Store) Lookup(ctx context.Context, clientID string) (*Client, error) {
 		FROM oauth_clients
 		WHERE client_id = $1
 	`
-	var (
-		c        Client
-		disabled *time.Time
-	)
+	var c Client
 	err := s.pool.QueryRow(ctx, q, clientID).Scan(
-		&c.ID, &c.ClientID, &c.Name, &disabled, &c.CreatedAt, &c.TenantID,
+		&c.ID, &c.ClientID, &c.Name, &c.DisabledAt, &c.CreatedAt, &c.TenantID,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -331,10 +342,6 @@ func (s *Store) Lookup(ctx context.Context, clientID string) (*Client, error) {
 		}
 		return nil, fmt.Errorf("oauthclient: query: %w", err)
 	}
-	if disabled != nil {
-		return nil, ErrUnknownClient
-	}
-	c.DisabledAt = disabled
 	return &c, nil
 }
 

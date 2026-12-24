@@ -266,7 +266,7 @@ There is no in-place reassign: tenant-scoped tables reference each
 other through `(tenant_id, id)` keys, so rows cannot be moved one
 table at a time. To keep the data, re-create it in the right tenant
 with a bound client (for controls, re-run `atlas-cli controls upload`
-with that client's credentials). Then take a database backup and
+with that client's credentials, after `atlas-cli oauth grant-role <client_id> admin`). Then take a database backup and
 purge, restating the digest the listing printed. The digest is the
 purgeable total plus a hash of every purgeable table's row count, so a
 purge whose rows moved between tables since the listing is refused even
@@ -380,3 +380,19 @@ on the `oauth_clients` row. Then re-issue with
 `atlas-cli oauth issue-client`. The leaked secret cannot be used
 to mint a new token after the row is disabled (slice 188's
 `oauthclient.Verify` returns `invalid_client`).
+
+If the leaked client is the compose bootstrap's own, also delete its persisted
+credentials, or later bootstraps fail at `oauth bind-client`; the next run then
+issues a new client:
+`docker compose -f deploy/docker/docker-compose.yml run --rm --no-deps --entrypoint rm atlas-bootstrap /var/lib/atlas-bootstrap/oauth-bootstrap-credentials.json`.
+
+Disabling does not end tokens already issued, which live until they expire,
+and it leaves the client's roles in place. Take away every role you granted
+the client, with `DATABASE_URL` set; this works on a disabled client and
+applies to issued tokens:
+
+```sh
+atlas-cli oauth revoke-role <client_id> admin
+```
+
+The `grc_engineer` default every client token carries is not removed this way.

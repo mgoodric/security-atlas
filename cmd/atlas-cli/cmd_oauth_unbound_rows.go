@@ -47,8 +47,9 @@ retry" error and change nothing. It prints each table it purged and kept,
 and records the purge in the tenant_data_purges table.
 
 There is no reassign. To keep the data, re-create it in the right tenant
-with a bound client (for controls, re-run 'atlas-cli controls upload'
-with that client), then purge.
+with a bound client (for controls, grant it the upload role with
+'atlas-cli oauth grant-role <client_id> admin', then re-run
+'atlas-cli controls upload' with that client), then purge.
 
 Requires DATABASE_URL in the environment: the BYPASSRLS atlas_migrate
 connection, since an RLS-bound role sees none of these rows.
