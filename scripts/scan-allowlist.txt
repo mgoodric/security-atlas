@@ -1,0 +1,8 @@
+# Scan findings accepted for a limited time, read by scan-allowlist.sh for the
+# govulncheck and npm audit jobs in ci.yml. One entry a line:
+#
+#   ID  last-day(YYYY-MM-DD, UTC)  reason
+#
+# ID is the GO-... id govulncheck prints, or the GHSA-... id of an npm advisory.
+# After its last day an entry fails the job its ID belongs to until it is removed
+# or renewed.

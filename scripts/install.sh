@@ -124,7 +124,7 @@ verify_cosign() {
         fatal "VERIFY=cosign requested but cosign is not on PATH"
     fi
     if ! cosign verify-blob \
-        --certificate-identity-regexp "https://github.com/${REPO}/\.github/workflows/release\.yml@.*" \
+        --certificate-identity-regexp "^https://github\.com/${REPO}/\.github/workflows/release\.yml@refs/tags/v[0-9].*$" \
         --certificate-oidc-issuer https://token.actions.githubusercontent.com \
         --bundle "$2" \
         "$1" >&2; then

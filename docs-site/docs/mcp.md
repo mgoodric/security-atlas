@@ -184,7 +184,7 @@ gh release download "$version" \
   --pattern "security-atlas_${version#v}_checksums.txt.sigstore.json"
 
 cosign verify-blob \
-  --certificate-identity-regexp 'https://github.com/mgoodric/security-atlas/\.github/workflows/release\.yml@.*' \
+  --certificate-identity-regexp '^https://github\.com/mgoodric/security-atlas/\.github/workflows/release\.yml@refs/tags/v[0-9].*$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --bundle "security-atlas_${version#v}_checksums.txt.sigstore.json" \
   "security-atlas_${version#v}_checksums.txt"

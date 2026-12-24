@@ -12,6 +12,7 @@ import (
 )
 
 type workflowStep struct {
+	ID              string         `yaml:"id"`
 	Name            string         `yaml:"name"`
 	Run             string         `yaml:"run"`
 	Uses            string         `yaml:"uses"`
@@ -300,7 +301,7 @@ func TestScratchAttestsAsTheReleaseDoes(t *testing.T) {
 	}
 	gotCmd, gotToken := command("cosign-scratch.yml", "attest")
 	wantCmd, wantToken := command("release.yml", "goreleaser")
-	wantCmd = strings.Replace(wantCmd, `release\.yml@.*"`, `cosign-scratch\.yml@refs/heads/main"`, 1)
+	wantCmd = strings.Replace(wantCmd, `release\.yml@refs/tags/v[0-9].*$"`, `cosign-scratch\.yml@refs/heads/main$"`, 1)
 	if gotCmd != wantCmd || gotToken != wantToken {
 		t.Errorf("verify differs.\nscratch: %s\nrelease: %s", gotCmd, wantCmd)
 	}

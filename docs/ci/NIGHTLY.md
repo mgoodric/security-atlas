@@ -59,8 +59,8 @@ Nothing has to be started by hand (#3397). `release.yml`:
    (`v1.2.3-rc1`) stays a prerelease, and an older version never takes `latest`
    from a newer one.
 
-Do not rehearse this with a suffixed or scratch tag: `container-publish.yml`
-moves the images' `latest` tag on every `v*` tag, suffixed ones included.
+Do not rehearse this with a suffixed or scratch tag: every `v*` tag publishes
+public, signed images and a GitHub release.
 
 ### When a step fails
 
@@ -158,38 +158,43 @@ do not: cut the next patch release.
 
 The file checks in step 2 have never passed end to end on a real release.
 
-In a checkout of this repo, set the tag:
+In a checkout of this repo, set the tag and look up its commit. The checks
+below use that one commit:
 
 ```bash
 REPO=mgoodric/security-atlas
 TAG=vX.Y.Z
+SHA=$(gh api "repos/$REPO/commits/refs/tags/$TAG" --jq .sha)
 ```
 
 1. The full run on the tagged commit is green.
 
 ```bash
-REPO=$REPO TAG=$TAG GITHUB_SHA=$(gh api "repos/$REPO/commits/refs/tags/$TAG" --jq .sha) \
-  bash scripts/require-full-run.sh
+REPO=$REPO TAG=$TAG GITHUB_SHA="$SHA" bash scripts/require-full-run.sh
 ```
 
-2. Every file passes: signature, checksums, provenance, SBOM. The last line
-   must be `ALL FILE CHECKS PASSED`.
+2. Every file passes: signature, checksums, provenance, SBOM. Provenance must
+   name the tag and the commit above, so a file built before the tag moved
+   fails. The last line must be `ALL FILE CHECKS PASSED`.
 
 ```bash
 dir=$(mktemp -d)
+TAG_RE=$(printf '%s' "$TAG" | sed 's/\./\\./g')
 gh release download "$TAG" --repo "$REPO" --dir "$dir"
 (
   set -e
+  : "${SHA:?}"
   cd "$dir"
   sums="security-atlas_${TAG#v}_checksums.txt"
   cosign verify-blob \
-    --certificate-identity-regexp "https://github.com/$REPO/\.github/workflows/release\.yml@.*" \
+    --certificate-identity-regexp "^https://github\.com/${REPO}/\.github/workflows/release\.yml@refs/tags/${TAG_RE}$" \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
     --bundle "$sums.sigstore.json" "$sums"
   shasum -a 256 -c "$sums"
   for f in *.tar.gz *.zip "$sums" *.spdx.sbom.json; do
     gh attestation verify "$f" --repo "$REPO" \
-      --cert-identity-regex "https://github.com/$REPO/\.github/workflows/release\.yml@.*" \
+      --source-ref "refs/tags/$TAG" --source-digest "$SHA" \
+      --cert-identity-regex "^https://github\.com/${REPO}/\.github/workflows/release\.yml@refs/tags/${TAG_RE}$" \
       --cert-oidc-issuer https://token.actions.githubusercontent.com
   done
   for f in *.spdx.sbom.json; do jq -e '.packages | length > 0' "$f" >/dev/null; done
@@ -199,6 +204,8 @@ gh release download "$TAG" --repo "$REPO" --dir "$dir"
 
 3. The image run is green, and each image verifies
    ([`RELEASE_READINESS.md`](../RELEASE_READINESS.md) 12.1, for every image).
+   There, add `--source-ref "refs/tags/$TAG" --source-digest "${SHA:?}"` to the
+   `gh attestation verify` command.
 
 ```bash
 gh run list --repo "$REPO" --workflow container-publish.yml --branch "$TAG"
