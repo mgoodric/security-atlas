@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -211,53 +210,8 @@ type overlayEdge struct {
 }
 
 func newMappingsOverlayAddCmd() *cobra.Command {
-	var (
-		frameworkVersion, scfRelease, relationship, rationale, source string
-		strength                                                      float64
-	)
-	cmd := &cobra.Command{
-		Use:   "add <framework> <requirement-code> <anchor-code> --relationship <r> --strength <s> --rationale <text> --source <ref>",
-		Short: "add an overlay edge from a framework requirement to an SCF anchor",
-		Example: "  atlas-cli mappings overlay add soc2 CC1.1 HRS-07.1 --framework-version 2017 --scf-release 2025.2 \\\n" +
-			"    --relationship intersects_with --strength 0.8 \\\n" +
-			"    --rationale 'Auditor tested the confidentiality agreement control under CC1.1' \\\n" +
-			"    --source 'FY25 SOC 2 report, section 4, CC1.1'",
-		Args:    cobra.ExactArgs(3),
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if rationale == "" {
-				return fmt.Errorf("--rationale is required")
-			}
-			if source == "" {
-				return fmt.Errorf("--source is required")
-			}
-			raw, err := taxonomyRequest(http.MethodPost, "/v1/mapping-overlays", map[string]any{
-				"framework":         args[0],
-				"framework_version": frameworkVersion,
-				"requirement_code":  args[1],
-				"scf_release":       scfRelease,
-				"anchor_code":       args[2],
-				"relationship_type": relationship,
-				"strength":          strength,
-				"rationale":         rationale,
-				"source_ref":        source,
-			})
-			if err != nil {
-				return err
-			}
-			return printOverlayResult(cmd.OutOrStdout(), "added", raw)
-		},
-	}
-	cmd.Flags().StringVar(&frameworkVersion, "framework-version", "", "framework version label (default: the current version)")
-	cmd.Flags().StringVar(&scfRelease, "scf-release", "", "SCF release the anchor code is in, e.g. test-2026.3 (required)")
-	cmd.Flags().StringVar(&relationship, "relationship", "", "STRM relationship: equal, subset_of, superset_of or intersects_with (required)")
-	cmd.Flags().Float64Var(&strength, "strength", 0, "strength, 0 to 1 (required)")
-	cmd.Flags().StringVar(&rationale, "rationale", "", "why the requirement maps to the anchor (required)")
-	cmd.Flags().StringVar(&source, "source", "", "the evidence for the mapping, e.g. an audit report section (required)")
-	_ = cmd.MarkFlagRequired("scf-release")
-	_ = cmd.MarkFlagRequired("relationship")
-	_ = cmd.MarkFlagRequired("strength")
-	return cmd
+	return webAppOnly("add", "Adding a mapping",
+		"use \"Map to SCF\" on a gap in /catalog/audited-under, or load a file on the framework's page under /catalog/frameworks")
 }
 
 func newMappingsOverlayListCmd() *cobra.Command {
@@ -314,26 +268,7 @@ func newMappingsOverlayListCmd() *cobra.Command {
 }
 
 func newMappingsOverlayRetireCmd() *cobra.Command {
-	var reason string
-	cmd := &cobra.Command{
-		Use:     "retire <id> --reason <text>",
-		Short:   "retire an overlay edge; it stops counting and keeps its history",
-		Args:    cobra.ExactArgs(1),
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if reason == "" {
-				return fmt.Errorf("--reason is required")
-			}
-			raw, err := taxonomyRequest(http.MethodPost,
-				"/v1/mapping-overlays/"+url.PathEscape(args[0])+"/retire", map[string]string{"reason": reason})
-			if err != nil {
-				return err
-			}
-			return printOverlayResult(cmd.OutOrStdout(), "retired", raw)
-		},
-	}
-	cmd.Flags().StringVar(&reason, "reason", "", "why the edge is retired (required)")
-	return cmd
+	return webAppOnly("retire", "Retiring a mapping", "open the requirement from /catalog/frameworks and choose Retire")
 }
 
 func overlayRequirement(e overlayEdge) string {
@@ -344,68 +279,8 @@ func overlayAnchor(e overlayEdge) string {
 	return printable("SCF " + e.SCFRelease + ":" + e.AnchorCode)
 }
 
-func printOverlayResult(out io.Writer, verb string, raw []byte) error {
-	var resp struct {
-		OverlayEdge overlayEdge `json:"overlay_edge"`
-	}
-	if err := json.Unmarshal(raw, &resp); err != nil {
-		return fmt.Errorf("decode response: %w", err)
-	}
-	e := resp.OverlayEdge
-	_, _ = fmt.Fprintf(out, "%s %s: %s -> %s [%s]\n", verb, printable(e.ID), overlayRequirement(e), overlayAnchor(e), printable(e.Status))
-	return nil
-}
-
-// maxOverlayFileBytes mirrors the API's import body cap, so an oversized
-// file is refused before it is sent.
-const maxOverlayFileBytes = 4 << 20
-
 func newMappingsOverlayImportCmd() *cobra.Command {
-	var format string
-	var partial bool
-	cmd := &cobra.Command{
-		Use:   "import <file>",
-		Short: "import overlay edges from a CSV or YAML file",
-		Long: "Each row is an overlay edge with the columns framework, framework_version, requirement_code, " +
-			"scf_release, anchor_code, relationship_type, strength, rationale and source_ref. Every row is " +
-			"checked as a single add is. By default nothing is written if any row is bad; with --partial the " +
-			"valid rows are written. Bad rows are printed with their row number and reason.",
-		Example: "  atlas-cli mappings overlay import overlays.csv\n" +
-			"  atlas-cli mappings overlay import overlays.yaml --partial",
-		Args:    cobra.ExactArgs(1),
-		PreRunE: func(_ *cobra.Command, _ []string) error { return resolveHTTP() },
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if format == "" {
-				switch strings.ToLower(filepath.Ext(args[0])) {
-				case ".csv":
-					format = "csv"
-				case ".yaml", ".yml":
-					format = "yaml"
-				default:
-					return fmt.Errorf("cannot tell the format from %q: pass --format csv or --format yaml", filepath.Base(args[0]))
-				}
-			}
-			if format != "csv" && format != "yaml" {
-				return fmt.Errorf("--format must be csv or yaml")
-			}
-			body, err := readOverlayFile(args[0])
-			if err != nil {
-				return err
-			}
-			q := url.Values{"format": {format}}
-			if partial {
-				q.Set("partial", "true")
-			}
-			status, raw, err := overlayRawRequest(http.MethodPost, "/v1/mapping-overlays/import?"+q.Encode(), body)
-			if err != nil {
-				return err
-			}
-			return printOverlayImport(cmd.OutOrStdout(), status, raw)
-		},
-	}
-	cmd.Flags().StringVar(&format, "format", "", "csv or yaml (default: from the file extension)")
-	cmd.Flags().BoolVar(&partial, "partial", false, "write the valid rows even if some rows are bad")
-	return cmd
+	return webAppOnly("import", "Loading a mapping file", "open the framework's version page under /catalog/frameworks")
 }
 
 func newMappingsOverlayExportCmd() *cobra.Command {
@@ -454,22 +329,6 @@ func newMappingsOverlayExportCmd() *cobra.Command {
 	return cmd
 }
 
-func readOverlayFile(path string) ([]byte, error) {
-	f, err := os.Open(path) // #nosec G304 -- the operator names the file to import.
-	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", path, err)
-	}
-	defer func() { _ = f.Close() }()
-	body, err := io.ReadAll(io.LimitReader(f, maxOverlayFileBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
-	}
-	if len(body) > maxOverlayFileBytes {
-		return nil, fmt.Errorf("%s exceeds the 4 MiB import limit", path)
-	}
-	return body, nil
-}
-
 // overlayRawRequest is taxonomyRequest for a non-JSON body or response: it
 // sends body as-is and hands back the status, so the caller can read a
 // 422's row report.
@@ -512,40 +371,4 @@ func apiError(status int, raw []byte) error {
 		msg = e.Error
 	}
 	return fmt.Errorf("HTTP %d: %s", status, printable(msg))
-}
-
-// printOverlayImport prints what an import wrote and every rejected row.
-// It is an error when nothing was written.
-func printOverlayImport(out io.Writer, status int, raw []byte) error {
-	if status != http.StatusCreated && status != http.StatusUnprocessableEntity {
-		return apiError(status, raw)
-	}
-	var resp struct {
-		Written bool `json:"written"`
-		Created []struct {
-			Row         int         `json:"row"`
-			OverlayEdge overlayEdge `json:"overlay_edge"`
-		} `json:"created"`
-		Rejected []struct {
-			Row    int    `json:"row"`
-			Line   int    `json:"line"`
-			Code   string `json:"code"`
-			Reason string `json:"reason"`
-		} `json:"rejected"`
-	}
-	if err := json.Unmarshal(raw, &resp); err != nil {
-		return fmt.Errorf("decode response: %w", err)
-	}
-	for _, c := range resp.Created {
-		_, _ = fmt.Fprintf(out, "row %d: added %s: %s -> %s\n", c.Row, printable(c.OverlayEdge.ID),
-			overlayRequirement(c.OverlayEdge), overlayAnchor(c.OverlayEdge))
-	}
-	for _, rj := range resp.Rejected {
-		_, _ = fmt.Fprintf(out, "row %d (line %d): rejected: %s: %s\n", rj.Row, rj.Line, printable(rj.Code), printable(rj.Reason))
-	}
-	if !resp.Written {
-		return fmt.Errorf("nothing imported: %d row(s) rejected", len(resp.Rejected))
-	}
-	_, _ = fmt.Fprintf(out, "imported %d overlay edge(s), %d row(s) rejected\n", len(resp.Created), len(resp.Rejected))
-	return nil
 }

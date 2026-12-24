@@ -14,97 +14,11 @@ import (
 	"github.com/mgoodric/security-atlas/internal/controlimport"
 )
 
-// newControlsImportApproveCmd registers `controls import approve <batch>
-// <row>` (#1782): approve a staged row with one of its candidates
-// (--candidate) or any anchor of the batch's SCF release (--scf-id),
-// creating a control in the credential's tenant. A row is named by its ID
-// or its sheet row number. The credential must belong to a person.
+// newControlsImportApproveCmd registers `controls import approve`, which
+// moved to the web app (#3329).
 func newControlsImportApproveCmd() *cobra.Command {
-	var (
-		candidate  int
-		scfID      string
-		expectID   string
-		notMapped  bool
-		fit        string
-		fitNote    string
-		implType   string
-		applExpr   string
-		jsonOutput bool
-	)
-	cmd := &cobra.Command{
-		Use:   "approve <batch> <row>",
-		Short: "approve a staged control, creating a real control in the organisation",
-		Long: "Approve one staged control of an import batch. --candidate N picks the row's " +
-			"candidate of rank N (see `controls import show`); --scf-id picks any anchor of the " +
-			"batch's SCF release; --not-mapped approves it as not mapped yet, with no SCF anchor " +
-			"and no framework credit. With --candidate or --scf-id, say how well the anchor fits: " +
-			"--fit exact, or --fit partial with --fit-note saying what it misses. With --candidate also " +
-			"give --expect-scf-id, the code that candidate showed; a changed candidate is refused. " +
-			"From the release that includes #3329 (3.0.0), approving needs a web sign-in, and this " +
-			"command is refused with an API key or CLI token. The control is created with the row's title and description, " +
-			"the organisation control ID and tested-under criteria as external references, and " +
-			"--implementation-type / --applicability-expr when given (otherwise the row's, then " +
-			"manual_attested and applicable everywhere). <row> is the row's ID or its sheet row " +
-			"number. The credential must belong to a person: a machine credential cannot approve.",
-		Args: cobra.ExactArgs(2),
-		PreRunE: func(_ *cobra.Command, _ []string) error {
-			choices := 0
-			for _, chosen := range []bool{candidate > 0, strings.TrimSpace(scfID) != "", notMapped} {
-				if chosen {
-					choices++
-				}
-			}
-			if choices != 1 {
-				return fmt.Errorf("give exactly one of --candidate, --scf-id or --not-mapped")
-			}
-			if (candidate > 0) != (strings.TrimSpace(expectID) != "") {
-				return fmt.Errorf("--candidate and --expect-scf-id go together: give the SCF code the candidate showed")
-			}
-			if !notMapped && fit == "" {
-				return fmt.Errorf("--fit is required: exact, or partial with --fit-note saying what the anchor misses")
-			}
-			return resolveHTTP()
-		},
-		RunE: func(cmd *cobra.Command, args []string) error {
-			body := map[string]any{}
-			switch {
-			case notMapped:
-				body["not_mapped"] = true
-			case candidate > 0:
-				body["candidate_rank"] = candidate
-				body["expected_scf_id"] = strings.TrimSpace(expectID)
-			default:
-				body["scf_id"] = strings.TrimSpace(scfID)
-			}
-			if fit != "" {
-				body["anchor_fit"] = fit
-			}
-			if fitNote != "" {
-				body["anchor_fit_note"] = fitNote
-			}
-			if implType != "" {
-				body["implementation_type"] = implType
-			}
-			if applExpr != "" {
-				var expr map[string]any
-				if err := json.Unmarshal([]byte(applExpr), &expr); err != nil {
-					return fmt.Errorf("--applicability-expr must be a JSON object: %w", err)
-				}
-				body["applicability_expr"] = expr
-			}
-			return decideImportRow(cmd.OutOrStdout(), args[0], args[1], "approve", body, jsonOutput)
-		},
-	}
-	cmd.Flags().IntVar(&candidate, "candidate", 0, "approve with the row's candidate of this rank")
-	cmd.Flags().StringVar(&expectID, "expect-scf-id", "", "the SCF code the --candidate showed (required with it)")
-	cmd.Flags().StringVar(&scfID, "scf-id", "", "approve with this SCF anchor code from the batch's SCF release")
-	cmd.Flags().BoolVar(&notMapped, "not-mapped", false, "approve as not mapped yet, with no SCF anchor")
-	cmd.Flags().StringVar(&fit, "fit", "", "how well the anchor covers the control: exact or partial (no default)")
-	cmd.Flags().StringVar(&fitNote, "fit-note", "", "what the anchor misses, with --fit partial")
-	cmd.Flags().StringVar(&implType, "implementation-type", "", "automated, semi_automated, manual_attested or manual_periodic")
-	cmd.Flags().StringVar(&applExpr, "applicability-expr", "", "applicability expression as JSON (default: applies everywhere)")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the API response as JSON")
-	return cmd
+	return webAppOnly("approve", "Approving a staged control",
+		"open the import under Controls > Imports (/controls/imports)")
 }
 
 // newControlsImportRejectCmd registers `controls import reject <batch> <row>
