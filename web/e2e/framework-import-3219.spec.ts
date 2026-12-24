@@ -325,6 +325,75 @@ test("a stale carry-over says so and keeps the person's ticks", async ({
   }
 });
 
+// #3349 — the picker must not strand the person on a source that can't be
+// read, or that has no mappings left.
+test("the carry-over source can always be chosen again", async ({
+  authedPage: page,
+}) => {
+  await signInToTenant(page, {
+    tenantId: TENANT,
+    userId: ADMIN,
+    roles: ["admin"],
+  });
+  const v1 = { id: "v1", version: "1", mappings: 1 };
+  const v0 = { id: "v0", version: "0", mappings: 1 };
+  const plan = (from: string, sources: (typeof v1)[]) => ({
+    carry_over: {
+      from,
+      from_version: from === "v1" ? "1" : "0",
+      to: "v2",
+      to_version: "2",
+      unchanged: [],
+      changed: [],
+      gone: [],
+      already_mapped: [],
+      sources,
+      digest: from,
+    },
+  });
+  let v0Reads = false;
+  await page.route("**/api/mapping-overlays/carry-over**", async (route) => {
+    const from = new URL(route.request().url()).searchParams.get("from");
+    if (from !== "v0") {
+      await route.fulfill({ json: plan("v1", [v1, v0]) });
+    } else if (v0Reads) {
+      // Its last mapping was retired meanwhile.
+      await route.fulfill({ json: plan("v0", [v1]) });
+    } else {
+      v0Reads = true;
+      await route.fulfill({ status: 404, json: { error: "no such version" } });
+    }
+  });
+  await page.route("**/api/frameworks/versions/*/requirements", (route) =>
+    route.fulfill({
+      json: {
+        framework: {
+          name: "Shaped",
+          slug: "org-shaped",
+          organisation_owned: true,
+        },
+        version: { id: "v2", version: "2", status: "current" },
+        requirements: [],
+        scf_release: null,
+      },
+    }),
+  );
+  await page.goto("/catalog/frameworks/00000000-0000-4000-8000-000000003349");
+
+  const picker = page.getByLabel("Carry mappings from");
+  await picker.selectOption("v0");
+  await expect(page.getByTestId("framework-version-page")).toContainText(
+    "no such version",
+  );
+  await expect(picker).toHaveValue("v0");
+  await picker.selectOption("v1");
+  await picker.selectOption("v0");
+  await expect(picker).toContainText("0 (0 mappings)");
+  await expect(picker).toHaveValue("v0");
+  await picker.selectOption("v1");
+  await expect(picker).toHaveValue("v1");
+});
+
 // The notice and the loading messages depend on states that are slow or
 // expensive to set up for real, so these two shape the platform's answers.
 test("needs remapping shows on your own frameworks only", async ({

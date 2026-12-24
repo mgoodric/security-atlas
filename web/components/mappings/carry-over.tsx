@@ -38,6 +38,8 @@ import {
   olderRelease,
 } from "@/lib/carry-over";
 
+type Source = CarryPlan["sources"][number];
+
 export function CarryOver({
   versionId,
   release,
@@ -48,7 +50,9 @@ export function CarryOver({
   const qc = useQueryClient();
   const ids = useId();
   const status = useRef<HTMLDivElement>(null);
-  const [from, setFrom] = useState("");
+  // The version the person chose; null takes the platform's default.
+  const [chosenFrom, setChosenFrom] = useState<Source | null>(null);
+  const from = chosenFrom?.id ?? "";
   const q = useQuery({
     queryKey: ["framework-version", versionId, "carry-over", from],
     queryFn: () => fetchCarryOver(versionId, from),
@@ -67,10 +71,22 @@ export function CarryOver({
     },
     onError: () => void q.refetch(),
   });
+  // Remembered, so the picker stays when the chosen version can't be read.
+  const [sources, setSources] = useState<Source[]>([]);
+  const latest = q.data?.carry_over?.sources;
+  if (latest && latest !== sources) setSources(latest);
   // Only an admin or GRC engineer may carry mappings over.
   if ((q.error as { status?: number } | null)?.status === 403) return null;
 
   const plan = q.data?.carry_over;
+  const current =
+    chosenFrom ??
+    (plan ? { id: plan.from, version: plan.from_version, mappings: 0 } : null);
+  // A chosen version with no mappings left is not among the sources.
+  const options =
+    current && !sources.some((s) => s.id === current.id)
+      ? [current, ...sources]
+      : sources;
   const message = q.isLoading
     ? "Checking for mappings to carry over…"
     : carry.data
@@ -98,20 +114,22 @@ export function CarryOver({
           <AlertDescription>{q.error.message}</AlertDescription>
         </Alert>
       ) : null}
-      {plan && plan.sources.length > 1 ? (
+      {current && options.length > 1 ? (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <label htmlFor={`${ids}-from`}>Carry mappings from</label>
           <Select
             id={`${ids}-from`}
-            value={plan.from}
+            value={current.id}
             onChange={(e) => {
               carry.reset();
-              setFrom(e.target.value);
+              const next = options.find((o) => o.id === e.target.value);
+              setChosenFrom(next ?? null);
             }}
           >
-            {plan.sources.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.version} ({s.mappings} mappings)
+            {options.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.version} ({sources.find((s) => s.id === o.id)?.mappings ?? 0}{" "}
+                mappings)
               </option>
             ))}
           </Select>
