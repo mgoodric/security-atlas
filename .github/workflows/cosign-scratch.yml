@@ -1,17 +1,21 @@
 name: cosign-scratch
 
 # #3371: a hand-started try-out of release and image signing with the pinned
-# cosign, on files and an image that are thrown away. Run it before a release
-# that changes the cosign pin: docs/RELEASE_READINESS.md section 11.0.
+# cosign, on files and an image that are thrown away. #3398: it also attests a
+# throwaway file and verifies that, as release.yml does for release archives.
+# Run it before a release that changes the cosign or attest pin:
+# docs/RELEASE_READINESS.md section 11.0.
 #
-# Each run writes permanent entries to the public Rekor log. Nothing but the
+# Each run writes permanent entries to the public Rekor log, the attestation
+# included, and stores that attestation on the repository. Nothing but the
 # maintainer's `gh workflow run cosign-scratch.yml --ref main` starts it.
 #
-# The cosign commands are the ones release signing (.goreleaser.yaml,
-# release.yml) and container-publish.yml run; internal/oscal/cosign's
-# workflows_test.go keeps them the same. The image goes to a package of its
-# own, `security-atlas-cosign-scratch`, so no release tag, `latest` included,
-# can be touched.
+# The cosign, attest and image push and tagging commands are the ones release
+# signing (.goreleaser.yaml, release.yml) and container-publish.yml run;
+# internal/oscal/cosign's workflows_test.go keeps them the same.
+# The image goes to a package of its own, `security-atlas-cosign-scratch`.
+# `packages: write` cannot be limited to one package: that image name, and the
+# test that checks it, are what keep release tags, `latest` included, safe.
 
 on:
   workflow_dispatch:
@@ -54,6 +58,42 @@ jobs:
             --bundle "${bundle}" \
             "${artifact}"
           echo "SCRATCH OK: sign-blob and verify-blob"
+
+  attest:
+    name: attest + verify a throwaway file
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - name: Write a throwaway file
+        run: |
+          set -euo pipefail
+          echo "security-atlas attest scratch run ${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}, not a release" > attest-scratch.txt
+
+      - name: Attest build provenance (SLSA) for release artifacts
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: attest-scratch.txt
+
+      - name: Self-verify SLSA provenance (round-trip)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          subject=attest-scratch.txt
+          gh attestation verify "${subject}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --cert-identity-regex "https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/cosign-scratch\.yml@refs/heads/main" \
+            --cert-oidc-issuer https://token.actions.githubusercontent.com
+          echo "SCRATCH OK: attest and verify provenance"
 
   image:
     name: sign + verify a throwaway image
@@ -103,11 +143,13 @@ jobs:
               --metadata-file build.json context
             sources+=("${IMAGE}@$(jq -er '."containerimage.digest"' build.json)")
           done
+          target="${IMAGE}"
           index=$(docker buildx imagetools create --dry-run "${sources[@]}")
           expected="sha256:$(printf '%s' "${index}" | sha256sum | cut -d' ' -f1)"
-          docker buildx imagetools create --metadata-file index.json \
-            -t "${IMAGE}@${expected}" "${sources[@]}"
-          digest=$(jq -er '."containerimage.descriptor".digest' index.json)
+          docker buildx imagetools create \
+            --metadata-file "${RUNNER_TEMP}/index.json" \
+            -t "${target}@${expected}" "${sources[@]}"
+          digest=$(jq -er '."containerimage.descriptor".digest' "${RUNNER_TEMP}/index.json")
           echo "value=${digest}" >> "$GITHUB_OUTPUT"
 
       - name: Sign the digest
@@ -128,11 +170,21 @@ jobs:
         run: |
           set -euo pipefail
           digest='${{ steps.digest.outputs.value }}'
-          tag="${IMAGE}:scratch-not-a-release-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          docker buildx imagetools create -t "${tag}" "${IMAGE}@${digest}"
-          got=$(docker buildx imagetools inspect "${tag}" --format '{{json .Manifest.Digest}}' | tr -d '"')
-          if [ "${got}" != "${digest}" ]; then
-            echo "::error::${tag} resolves to ${got}, not the signed ${digest}"
-            exit 1
-          fi
-          echo "SCRATCH OK: signed, verified and tagged ${tag} (${digest})"
+          tags=("${IMAGE}:scratch-not-a-release-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")
+          args=()
+          for tag in "${tags[@]}"; do args+=(-t "${tag}"); done
+          docker buildx imagetools create "${args[@]}" \
+            "${IMAGE}@${digest}"
+          # Every tag must resolve to the digest that was signed.
+          for tag in "${tags[@]}"; do
+            got=$(docker buildx imagetools inspect "${tag}" --format '{{json .Manifest.Digest}}' | tr -d '"')
+            if [ "${got}" != "${digest}" ]; then
+              echo "::error::${tag} resolves to ${got}, not the signed ${digest}"
+              exit 1
+            fi
+            echo "${tag} -> ${got}"
+          done
+
+      - name: Report
+        run: |
+          echo "SCRATCH OK: signed, verified and tagged (${{ steps.digest.outputs.value }})"

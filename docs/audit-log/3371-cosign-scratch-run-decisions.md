@@ -16,7 +16,7 @@ before signing. No test tier can run keyless signing.
 | The scratch image uses its own GHCR package, not a local registry | How GHCR stores a cosign v3 signature is part of what is tried. A separate package cannot move a release tag.                                                                                                                     |
 | Scratch jobs split; only the image job has `packages: write`      | The blob job needs `id-token: write` alone.                                                                                                                                                                                       |
 | A dropped flag fails CI; it does not only warn                    | A dropped flag breaks signing or verifying, and a warning in a green log goes unread. The ticket says "warn".                                                                                                                     |
-| The flag test lives in `internal/oscal/cosign` integration tests  | They already run with the pinned cosign on every workflow change, so `ci.yml` is untouched.                                                                                                                                       |
+| The flag test lives in `internal/oscal/cosign` integration tests  | They already run with the pinned cosign on every workflow change, so they need no new job. #3394 does change `ci.yml`: the `.goreleaser.yaml` path filter and `ATLAS_REQUIRE_COSIGN` in two jobs.                                 |
 
 ## What the guarantee does not cover
 
