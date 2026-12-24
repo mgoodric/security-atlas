@@ -97,6 +97,8 @@ export const HINTS_USER_ID = "44444444-4444-4444-4444-444444442145";
 // corpus because that spec mocks the endpoint; this is its unmocked
 // twin.
 export type FixtureName =
+  // #3327 — only the shared walkthrough seed, for route-sweep.spec.ts.
+  | "route-sweep"
   | "dashboard"
   // #3329 — a bundled framework with one unmapped requirement, for the
   // mapping load and retire test.
