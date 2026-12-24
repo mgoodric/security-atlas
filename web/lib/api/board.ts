@@ -277,8 +277,6 @@ export function boardPackPdfURL(id: string): string {
 
 export type SessionMe = {
   is_admin: boolean;
-  /** Super-admin, or the tenant admin role: who the API lets decide a board pack. */
-  is_tenant_admin?: boolean;
 };
 
 export async function getSessionMe(): Promise<SessionMe> {
@@ -290,10 +288,6 @@ export async function getSessionMe(): Promise<SessionMe> {
     // Don't throw — degrade to "not approver" so the UI stays usable.
     return { is_admin: false };
   }
-  const body = (await res.json()) as { is_admin?: boolean; roles?: string[] };
-  const isAdmin = body.is_admin === true;
-  return {
-    is_admin: isAdmin,
-    is_tenant_admin: isAdmin || Boolean(body.roles?.includes("admin")),
-  };
+  const body = (await res.json()) as { is_admin?: boolean };
+  return { is_admin: body.is_admin === true };
 }

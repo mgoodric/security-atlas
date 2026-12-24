@@ -77,10 +77,14 @@ export function MappingRemaps() {
   const canApprove = Boolean(meQ.data?.is_approver);
   // The number the reviewer confirms; null while no dialog is open.
   const [confirming, setConfirming] = useState<number | null>(null);
-  const bulk = useMutation({
+  const bulk = useMutation<
+    Awaited<ReturnType<typeof bulkApproveUnchangedEdges>>,
+    Error,
+    number
+  >({
     // The platform takes no ids (#3437), so it approves what is open and
     // unchanged when the call arrives; `shown` is only to report against.
-    mutationFn: (_shown: number) => bulkApproveUnchangedEdges(),
+    mutationFn: () => bulkApproveUnchangedEdges(),
     onSettled: () => qc.invalidateQueries({ queryKey: ["remap-proposals"] }),
   });
 

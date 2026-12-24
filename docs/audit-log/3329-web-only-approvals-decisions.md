@@ -21,16 +21,16 @@ routes. The OAuth device approval is its own browser flow.
 
 ## D3: Related writes left open
 
-Not approvals, so not gated. What a tenant admin's key can still do:
+Not approvals, so not gated. What an assistant holding a tenant admin's API key can still do:
 
-| Route group                                                                                                    | What a key can still do                                                                                    |
-| -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Reject (AI answers, SCF mapping suggestions, AI proposals, import rows, remaps, risk acceptance, OSCAL claims) | Turn down a pending item, so a person's queue can be emptied without them.                                 |
-| Keep legacy (control and overlay remaps)                                                                       | Close a remap for good, keeping the old mapping. The crosswalk-edge one needs a super-admin.               |
-| Staging and close (control and risk imports, risk import values, closing risks and incidents)                  | Stage rows, set their values, close a batch or record. Nothing staged becomes real without a web approval. |
-| Crosswalk edge tier                                                                                            | Nothing: super-admin only.                                                                                 |
-| Framework-version migration decision                                                                           | Nothing: super-admin only.                                                                                 |
-| Direct control anchor (`POST /v1/controls/{id}/anchor`)                                                        | Set a control's SCF anchor and fit directly, which is the effect an approval would have.                   |
+| Route group                                                                                                    | What a key can still do                                                                                                   |
+| -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Reject (AI answers, SCF mapping suggestions, AI proposals, import rows, remaps, risk acceptance, OSCAL claims) | Turn down a pending item, so a person's queue can be emptied without them.                                                |
+| Keep legacy (control and overlay remaps)                                                                       | Close a remap for good, keeping the old mapping. The crosswalk-edge one needs a super-admin.                              |
+| Staging and close (control and risk imports, risk import values, closing risks and incidents)                  | Stage rows, set their values, close a batch or record. Nothing staged becomes real without a web approval.                |
+| Crosswalk edge tier                                                                                            | Nothing: super-admin only, and a key exchange never carries that claim. A super-admin's command-line login does carry it. |
+| Framework-version migration decision                                                                           | The same as the edge tier: nothing with a key, open to a super-admin's command-line login.                                |
+| Direct control anchor (`POST /v1/controls/{id}/anchor`)                                                        | Set a control's SCF anchor and fit directly, which is the effect an approval would have.                                  |
 
 ## D4: CLI commands stay as messages
 
