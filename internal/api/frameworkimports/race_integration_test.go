@@ -48,14 +48,14 @@ func TestFrameworkManage_CreatedWhileBeingRemoved(t *testing.T) {
 	}{
 		{
 			name: "scope", path: "/v1/framework-scopes", table: "framework_scopes",
-			status: http.StatusConflict, says: "framework version",
+			status: http.StatusConflict, says: "this framework was removed meanwhile",
 			body: func(_, versionID string) map[string]any {
 				return map[string]any{"framework_version_id": versionID, "name": "s", "predicate": map[string]any{"op": "true"}}
 			},
 		},
 		{
 			name: "audit period", path: "/v1/audit-periods", table: "audit_periods",
-			status: http.StatusConflict, says: "framework version",
+			status: http.StatusConflict, says: "this framework was removed meanwhile",
 			body: func(_, versionID string) map[string]any {
 				return map[string]any{
 					"framework_version_id": versionID, "name": "p",
@@ -65,7 +65,7 @@ func TestFrameworkManage_CreatedWhileBeingRemoved(t *testing.T) {
 		},
 		{
 			name: "mapping", path: overlayPath, table: "fw_to_scf_overlay_edges",
-			status: http.StatusConflict, says: "framework version",
+			status: http.StatusConflict, says: "this framework was removed meanwhile",
 			body: func(slug, _ string) map[string]any {
 				return mapping(slug, "A.1", scfreleasetest.ReleaseB, "IAC-06")
 			},

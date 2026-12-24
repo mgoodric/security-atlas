@@ -25,8 +25,7 @@ with `strings.ToLower`, not `\p{Ll}`, which would refuse caseless scripts.
 
 `frameworkimport.VersionGone` matches SQLSTATE 23503 on exactly three foreign
 keys; any other violation stays a 500. A read before the write would not close
-the race. An id that never existed violates the same keys, so the message
-covers both. No migration and no new lock.
+the race. No migration and no new lock.
 
 ## D3. The preview is asked again on each open
 

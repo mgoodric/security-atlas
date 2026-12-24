@@ -14,13 +14,16 @@ var versionRefs = map[string]bool{
 	"fw_to_scf_overlay_edges_framework_requirement_id_fkey": true,
 }
 
-// VersionGone reports the refusal the database makes when what is being
-// created names a framework version that isn't there: it never was, or it
-// was removed while the write waited for it. Nothing is written (#3435).
+// Gone is what the caller is told.
+const Gone = "this framework was removed meanwhile"
+
+// VersionGone reports the refusal the database makes when the framework
+// version a new row names is removed while the write waits for it. Nothing is
+// written (#3435).
 func VersionGone(err error) (string, bool) {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23503" && versionRefs[pgErr.ConstraintName] {
-		return "this framework version doesn't exist or was just removed; reload and choose again", true
+		return Gone, true
 	}
 	return "", false
 }
