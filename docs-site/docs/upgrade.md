@@ -317,6 +317,9 @@ list again:
 kubectl -n security-atlas exec atlas-dbtool -- atlas-cli users duplicate-emails
 ```
 
+The pod stops after an hour. If it has, delete it and create it again with the
+commands above, then run the list.
+
 Continue when it prints `no duplicate email addresses`. If a duplicate slips
 through, migration `20261357000000` stops and changes no account,
 `helm upgrade` fails, and the old pods keep serving.
