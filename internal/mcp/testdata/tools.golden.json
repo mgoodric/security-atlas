@@ -396,7 +396,7 @@
         "additionalProperties": false,
         "properties": {
           "control_id": {
-            "description": "Control the override record names. Only a record is added.",
+            "description": "UUID of the control the override record names. Only a record is added.",
             "type": "string"
           },
           "rationale": {

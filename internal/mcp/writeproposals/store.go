@@ -601,8 +601,8 @@ func (s *Store) ConfirmAs(ctx context.Context, id uuid.UUID, approver string, by
 			return Proposal{}, err
 		}
 	}
-	// As a review does: load before the transaction, so the applier never
-	// needs a second connection while holding one.
+	// As a review does: load the evidence kind before the transaction, so it
+	// is not looked up on a second connection while this holds one.
 	if warm, ok := s.warm[p.ToolName]; ok {
 		warm(ctx, p)
 	}

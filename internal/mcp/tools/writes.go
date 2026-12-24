@@ -168,7 +168,7 @@ const updateControlStateInputSchema = `{
   "properties": {
     "control_id": {
       "type": "string",
-      "description": "Control the override record names. Only a record is added."
+      "description": "UUID of the control the override record names. Only a record is added."
     },
     "state": {
       "type": "string",

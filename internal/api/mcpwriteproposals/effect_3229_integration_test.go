@@ -451,8 +451,8 @@ func (f filing) evidence(admin, tool, input string) (review3229, map[string]stri
 		f.t.Fatalf("payload: %v", err)
 	}
 	for k, v := range payload {
-		if !strings.Contains(page, fmt.Sprintf("%q: %s", k, v)) {
-			f.t.Errorf("%s: stored payload %s=%s is not on the page:\n%s", input, k, v, page)
+		if !strings.Contains(got.line("Payload"), fmt.Sprintf("%q: %s", k, v)) {
+			f.t.Errorf("%s: stored payload %s=%s is not on its line: %q", input, k, v, got.line("Payload"))
 		}
 	}
 	if v := row["control_id"]; v != "" && !strings.Contains(got.line("Control"), v[:8]) {

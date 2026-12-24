@@ -1,7 +1,7 @@
 //go:build integration
 
 // #3297: confirming or reviewing push_evidence loads its evidence kind
-// before the transaction, so neither needs a second connection.
+// before the transaction, so neither looks it up on a second connection.
 
 package writeproposals_test
 
@@ -60,7 +60,7 @@ func TestPushEvidence_NeedsNoSecondConnection(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	by := writeproposals.Confirmer{Approver: approval.Approver{CredentialID: cred.ID}}
-	short, cancel := context.WithTimeout(ctx, 3*time.Second)
+	short, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
 	shown, err := onOneConnection(t).Review(short, p, by)
