@@ -167,6 +167,9 @@ export function RemoveFramework({
     queryFn: () => previewRemoval(target),
     enabled: open,
     gcTime: 0,
+    // Ask again each time the dialog opens: the query stays mounted while it
+    // is closed, so gcTime alone would keep the last answer.
+    staleTime: 0,
   });
   const remove = useMutation({
     mutationFn: (shown: FrameworkRemoval) => removeFramework(target, shown),
@@ -211,7 +214,6 @@ export function RemoveFramework({
           <div className="mt-4 space-y-3 text-sm">
             {preview.isLoading ? <p>Checking what uses it…</p> : null}
             {preview.error ? <ChangeError error={preview.error} /> : null}
-            {what && inUse && !remove.error ? <InUse removal={what} /> : null}
             {what && !inUse ? (
               <>
                 <p>This removes:</p>
@@ -226,6 +228,11 @@ export function RemoveFramework({
               </>
             ) : null}
             <ChangeError error={remove.error} />
+            {/* A refusal that names no uses (the list changed) is followed by
+                a fresh preview; one that does has already listed them. */}
+            {what && inUse && !(remove.error instanceof FrameworkInUseError) ? (
+              <InUse removal={what} />
+            ) : null}
           </div>
           <DialogFooter>
             <DialogCancelButton />

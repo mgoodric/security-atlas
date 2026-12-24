@@ -33,6 +33,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
+	"github.com/mgoodric/security-atlas/internal/frameworkimport"
 	"github.com/mgoodric/security-atlas/internal/scfrelease"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
@@ -56,6 +57,9 @@ var (
 	ErrDuplicateOverlay = errors.New("mapping overlay: an active overlay edge already joins this requirement and anchor")
 	// ErrNotFound: the caller's tenant has no overlay edge with that id.
 	ErrNotFound = errors.New("mapping overlay: overlay edge not found")
+	// ErrVersionGone: the framework version was removed while the edge was
+	// being written (#3435).
+	ErrVersionGone = errors.New("mapping overlay: this framework version doesn't exist or was just removed; reload and choose again")
 	// ErrAlreadyRetired: the edge is already retired.
 	ErrAlreadyRetired = errors.New("mapping overlay: overlay edge is already retired")
 	// ErrBusy: the database aborted this write to break a deadlock with
@@ -252,6 +256,10 @@ func create(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID, in NewEdge,
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			return Edge{}, ErrDuplicateOverlay
+		}
+		// The requirement went after it was read: its framework was removed.
+		if _, gone := frameworkimport.VersionGone(err); gone {
+			return Edge{}, ErrVersionGone
 		}
 		return Edge{}, fmt.Errorf("mapping overlay: insert: %w", err)
 	}

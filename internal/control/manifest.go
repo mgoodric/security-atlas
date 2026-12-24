@@ -165,9 +165,12 @@ var allowedQueryLanguages = map[string]struct{}{
 var (
 	bundleIDPattern = regexp.MustCompile(`^[a-z][a-z0-9_.-]{2,63}$`)
 	queryIDPattern  = regexp.MustCompile(`^[a-z][a-z0-9_-]{2,63}$`)
-	// refSystemPattern admits framework slugs ("soc2", "iso27001") and short
-	// organisation labels ("internal", "acme-audit").
-	refSystemPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
+	// refSystemPattern admits framework slugs ("soc2", "iso27001"), short
+	// organisation labels ("internal", "acme-audit") and every slug an
+	// uploaded framework can get: "org-" plus a name of up to 200 runes,
+	// letters and digits of any script (#3435). validRefSystem adds the
+	// lower-case rule.
+	refSystemPattern = regexp.MustCompile(`^[\p{L}\p{Nd}][\p{L}\p{Nd}_.-]{0,203}$`)
 )
 
 // Caps on external_refs. Lengths count characters (runes), not bytes.
@@ -176,6 +179,12 @@ const (
 	maxExternalRefIDLen   = 200
 	maxExternalRefNoteLen = 500
 )
+
+// validRefSystem reports whether s can name an external_refs system.
+// strings.ToLower rather than \p{Ll}: caseless scripts have no lower-case class.
+func validRefSystem(s string) bool {
+	return refSystemPattern.MatchString(s) && strings.ToLower(s) == s
+}
 
 // ValidateStructural runs every check that does not require a database call:
 // shape, required fields, enum membership, applicability_expr well-formedness.
@@ -297,8 +306,8 @@ func (m *Manifest) validateExternalRefs() error {
 		if r.System == "" {
 			return fmt.Errorf("control bundle: external_refs[%d].system is required", i)
 		}
-		if !refSystemPattern.MatchString(r.System) {
-			return fmt.Errorf("control bundle: external_refs[%d].system %q must match %s", i, r.System, refSystemPattern.String())
+		if !validRefSystem(r.System) {
+			return fmt.Errorf("control bundle: external_refs[%d].system %q must be up to 204 lower-case letters, digits, \"_\", \".\" or \"-\", starting with a letter or digit", i, r.System)
 		}
 		if r.Kind == "" {
 			r.Kind = ExternalRefKindReference
