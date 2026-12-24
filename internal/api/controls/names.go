@@ -74,3 +74,5 @@ func (h *NamesHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	httpresp.WriteJSON(w, http.StatusOK, controlNamesResp{Controls: out})
 }
+
+// TEST ONLY (atlas#3380 measurement); never merged.
