@@ -284,6 +284,37 @@ func (q *Queries) GetAuditPeriodIDsForUser(ctx context.Context, arg GetAuditPeri
 	return items, nil
 }
 
+const insertFindingEvent = `-- name: InsertFindingEvent :exec
+
+INSERT INTO audit_finding_events (id, tenant_id, note_id, kind, severity, reason, actor)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+`
+
+type InsertFindingEventParams struct {
+	ID       pgtype.UUID `json:"id"`
+	TenantID pgtype.UUID `json:"tenant_id"`
+	NoteID   pgtype.UUID `json:"note_id"`
+	Kind     string      `json:"kind"`
+	Severity *string     `json:"severity"`
+	Reason   *string     `json:"reason"`
+	Actor    string      `json:"actor"`
+}
+
+// ===== audit_finding_events (#3385) =====
+// created_at is left to its default: atlas_app holds no INSERT on it.
+func (q *Queries) InsertFindingEvent(ctx context.Context, arg InsertFindingEventParams) error {
+	_, err := q.db.Exec(ctx, insertFindingEvent,
+		arg.ID,
+		arg.TenantID,
+		arg.NoteID,
+		arg.Kind,
+		arg.Severity,
+		arg.Reason,
+		arg.Actor,
+	)
+	return err
+}
+
 const isActiveTenantAuditor = `-- name: IsActiveTenantAuditor :one
 SELECT EXISTS (
     SELECT 1
@@ -540,6 +571,56 @@ func (q *Queries) ListAuditorsForPeriod(ctx context.Context, arg ListAuditorsFor
 			&i.Email,
 			&i.GrantedAt,
 			&i.GrantedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFindingEvents = `-- name: ListFindingEvents :many
+SELECT note_id, kind, severity, reason, actor, created_at
+FROM audit_finding_events
+WHERE tenant_id = $1
+  AND note_id = ANY($2::uuid[])
+ORDER BY seq ASC
+`
+
+type ListFindingEventsParams struct {
+	TenantID pgtype.UUID   `json:"tenant_id"`
+	NoteIds  []pgtype.UUID `json:"note_ids"`
+}
+
+type ListFindingEventsRow struct {
+	NoteID    pgtype.UUID        `json:"note_id"`
+	Kind      string             `json:"kind"`
+	Severity  *string            `json:"severity"`
+	Reason    *string            `json:"reason"`
+	Actor     string             `json:"actor"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+// Oldest first, so the last severity row of a note is its current rating.
+func (q *Queries) ListFindingEvents(ctx context.Context, arg ListFindingEventsParams) ([]ListFindingEventsRow, error) {
+	rows, err := q.db.Query(ctx, listFindingEvents, arg.TenantID, arg.NoteIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFindingEventsRow
+	for rows.Next() {
+		var i ListFindingEventsRow
+		if err := rows.Scan(
+			&i.NoteID,
+			&i.Kind,
+			&i.Severity,
+			&i.Reason,
+			&i.Actor,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

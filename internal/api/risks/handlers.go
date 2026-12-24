@@ -832,15 +832,15 @@ func (h *Handler) PatchRisk(w http.ResponseWriter, r *http.Request) {
 // the residual the update itself wrote (a FAIR risk's inherent exposure, or
 // pending) stays as it is. The update has committed:
 // a failed recompute is logged and the PATCH still succeeds, and the next
-// control event retries it. On success the risk is re-read, because the
-// residual write moves updated_at and the ETag must match it.
+// control event retries it. The risk is then re-read, because a residual
+// write moves updated_at and the ETag must match it.
 func (h *Handler) recomputeResidual(ctx context.Context, rk risk.Risk) risk.Risk {
 	if h.deriver == nil || len(rk.LinkedControlIDs) == 0 {
 		return rk
 	}
 	if _, err := h.deriver.DeriveAndPersist(ctx, rk.ID, false); err != nil {
+		// Fall through to the re-read: the error can follow a write (#3393).
 		slog.WarnContext(ctx, "patch risk: recompute residual", "risk_id", rk.ID.String(), "err", err)
-		return rk
 	}
 	fresh, err := h.store.Get(ctx, rk.ID)
 	if err != nil {

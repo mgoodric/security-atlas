@@ -11,6 +11,8 @@ DELETE /v1/admin/super-admins/{user_id} 11
 DELETE /v1/audit-periods/{id}/auditors/{userID} 11
 DELETE /v1/csf/profiles/{kind}/selections/{requirement_id} 11
 DELETE /v1/decisions/{id}/links/{kind}/{targetID} 11
+DELETE /v1/frameworks/versions/{id} 11
+DELETE /v1/frameworks/{id} 11
 DELETE /v1/me/api-keys/{id} 11
 DELETE /v1/me/sessions 11
 DELETE /v1/me/sessions/{id} 11
@@ -103,6 +105,7 @@ GET /v1/controls/imports/settings 11
 GET /v1/controls/imports/{id} 11
 GET /v1/controls/imports/{id}/export 11
 GET /v1/controls/imports/{id}/rows 11
+GET /v1/controls/names 11
 GET /v1/controls/needs-reanchoring 11
 GET /v1/controls/remap-proposals 11
 GET /v1/controls/unmapped 11
@@ -250,6 +253,7 @@ PATCH /v1/framework-scopes/{id} 11
 PATCH /v1/framework-scopes/{id}/activate 11
 PATCH /v1/framework-scopes/{id}/approve 11
 PATCH /v1/framework-scopes/{id}/submit 11
+PATCH /v1/frameworks/{id} 11
 PATCH /v1/incidents/{id}/transition 11
 PATCH /v1/me 11
 PATCH /v1/me/notifications/{id}/read 11
@@ -322,6 +326,7 @@ POST /v1/aggregation-rules 11
 POST /v1/aggregation-rules/evaluate 11
 POST /v1/artifacts:upload 11
 POST /v1/audit-notes 11
+POST /v1/audit-notes/{id}/finding-events 11
 POST /v1/audit-periods 11
 POST /v1/audit-periods/{id}/auditors 11
 POST /v1/audit-periods/{id}/freeze 11
@@ -367,6 +372,8 @@ POST /v1/framework-scopes/{id}/applicability/import 11
 POST /v1/framework-scopes/{id}/applicability:carry-over 11
 POST /v1/frameworks/imports 11
 POST /v1/frameworks/imports/preview 11
+POST /v1/frameworks/versions/{id}/removal 11
+POST /v1/frameworks/{id}/removal 11
 POST /v1/incidents 11
 POST /v1/incidents/{id}/close 11
 POST /v1/install/mark-first-signin 11

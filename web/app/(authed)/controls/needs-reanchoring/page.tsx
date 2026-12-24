@@ -25,8 +25,11 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { fetchControlsNeedingReanchoring } from "@/lib/api/reanchoring";
+import { useOwnControlNames } from "@/lib/use-own-control-names";
 
 export default function NeedsReanchoringPage() {
+  // #3344: a control with its own ID is named by it.
+  const { ownLabel } = useOwnControlNames();
   const q = useQuery({
     queryKey: ["controls", "needs-reanchoring"],
     queryFn: fetchControlsNeedingReanchoring,
@@ -84,7 +87,7 @@ export default function NeedsReanchoringPage() {
                       href={`/controls/${encodeURIComponent(c.id)}`}
                       className="underline underline-offset-3"
                     >
-                      {c.title}
+                      {ownLabel(c.id) ?? c.title}
                     </Link>
                   </TableCell>
                   <TableCell className="font-mono text-xs">

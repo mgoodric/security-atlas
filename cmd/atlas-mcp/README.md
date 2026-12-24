@@ -73,7 +73,7 @@ Defaults: list tools return up to 100 results; pass `limit=N`
 | Tool                    | Wraps endpoint                               | Effect                                                               |
 | ----------------------- | -------------------------------------------- | -------------------------------------------------------------------- |
 | `create_risk`           | `POST /v1/mcp/write-proposals`               | Files a draft risk; state=`ai_proposed`                              |
-| `update_control_state`  | `POST /v1/mcp/write-proposals`               | Files a draft control-state override (synthesised as evidence)       |
+| `update_control_state`  | `POST /v1/mcp/write-proposals`               | Files a draft override record (evidence); only a record is added     |
 | `push_evidence`         | `POST /v1/mcp/write-proposals`               | Files a draft evidence record append                                 |
 | `update_risk_treatment` | `POST /v1/mcp/write-proposals`               | Files a draft treatment + owner change                               |
 | `link_child_risks`      | `POST /v1/mcp/write-proposals`               | Files a draft attach of existing risks under an existing parent risk |

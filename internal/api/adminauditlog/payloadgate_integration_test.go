@@ -109,6 +109,7 @@ func newGateRouter(t *testing.T, tenantID uuid.UUID, userID string, role authz.R
 	r.Get("/v1/activity/unified", h.ActivityList)
 	r.Get("/v1/admin/audit-log/unified", h.UnifiedList)
 	r.Get("/v1/admin/audit-log/export", h.ExportUnified)
+	r.Get("/v1/activity/actors", h.ActivityActors)
 	return r
 }
 

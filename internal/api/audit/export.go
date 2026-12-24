@@ -73,6 +73,7 @@ type sampleExportRow struct {
 	PopulationID       uuid.UUID
 	AuditPeriodID      string // empty when populations.audit_period_id is NULL
 	ControlID          uuid.UUID
+	OrgControlID       string // the control's own ID, "" when it has none
 	N                  int32
 	Seed               string
 	CreatedBy          string
@@ -268,6 +269,8 @@ func samplesExportHeader() []string {
 		"population_frozen_at",
 		"population_row_count",
 		"demo_evidence_count",
+		// #3344: appended, so earlier columns keep their position.
+		"org_control_id",
 	}
 }
 
@@ -288,6 +291,7 @@ func samplesToRowIter(rows []sampleExportRow) iter.Seq[[]string] {
 				r.PopulationFrozenAt,
 				fmt.Sprintf("%d", r.PopulationRowCount),
 				strconv.Itoa(r.DemoEvidenceCount),
+				r.OrgControlID,
 			}
 			if !yield(row) {
 				return
@@ -341,7 +345,11 @@ func (h *SamplesExportHandler) listSamplesDirect(ctx context.Context, limit int)
 			p.time_window_start,
 			p.time_window_end,
 			p.frozen_at,
-			p.row_count
+			p.row_count,
+			COALESCE((
+				SELECT control_own_id(c.external_refs) FROM controls c
+				WHERE c.tenant_id = p.tenant_id AND c.id = p.control_id
+			), '') AS org_control_id
 		FROM samples s
 		JOIN populations p
 			ON p.tenant_id = s.tenant_id
@@ -370,11 +378,12 @@ func (h *SamplesExportHandler) listSamplesDirect(ctx context.Context, limit int)
 			windowEnd    time.Time
 			frozenAt     pgtype.Timestamptz
 			rowCount     int64
+			orgControlID string
 		)
 		if err := rs.Scan(
 			&id, &populationID, &auditPeriod, &controlID,
 			&n, &seed, &createdBy, &createdAt,
-			&windowStart, &windowEnd, &frozenAt, &rowCount,
+			&windowStart, &windowEnd, &frozenAt, &rowCount, &orgControlID,
 		); err != nil {
 			return nil, false, fmt.Errorf("scan sample row: %w", err)
 		}
@@ -382,6 +391,7 @@ func (h *SamplesExportHandler) listSamplesDirect(ctx context.Context, limit int)
 			ID:                 id,
 			PopulationID:       populationID,
 			ControlID:          controlID,
+			OrgControlID:       orgControlID,
 			N:                  n,
 			Seed:               seed,
 			CreatedBy:          createdBy,

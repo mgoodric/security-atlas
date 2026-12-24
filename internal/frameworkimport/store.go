@@ -36,6 +36,7 @@ var (
 	ErrBundledName   = errors.New("a bundled framework already has this name; choose another")
 	ErrVersionExists = errors.New("this framework already has that version; a version is never edited, upload the correction as a new one")
 	ErrNothingToAdd  = errors.New("no row was accepted, so there is nothing to add")
+	ErrStalePreview  = errors.New("this framework changed since the preview; preview again before confirming")
 )
 
 // Target says where an upload would land.
@@ -48,8 +49,12 @@ type Target struct {
 	Exists         bool   `json:"exists"`
 	CurrentVersion string `json:"current_version,omitempty"`
 
-	frameworkID uuid.UUID
+	frameworkID, currentVersionID uuid.UUID
 }
+
+// Basis identifies what an upload would land on: the framework and its
+// current version, by id. A preview is stale once it changes.
+func (t Target) Basis() string { return t.frameworkID.String() + "/" + t.currentVersionID.String() }
 
 // Added is the version a confirmed upload created.
 type Added struct {
@@ -66,6 +71,8 @@ type Upload struct {
 	Actor    string
 	FileName string
 	SHA256   string
+	// Basis is the previewed Target.Basis().
+	Basis string
 }
 
 // Digest is the hex sha256 the preview reports and the confirm restates.
@@ -178,13 +185,18 @@ func resolveTarget(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, name, ver
 	}
 	t.Exists = true
 	var taken bool
+	var currentID *uuid.UUID
 	if err := tx.QueryRow(ctx, `
 		SELECT coalesce(bool_or(version = $3), false),
-		       coalesce(max(version) FILTER (WHERE status = 'current'), '')
+		       coalesce(max(version) FILTER (WHERE status = 'current'), ''),
+		       (array_agg(id) FILTER (WHERE status = 'current'))[1]
 		  FROM framework_versions
 		 WHERE tenant_id = $1 AND framework_id = $2`,
-		tenantID, t.frameworkID, t.Version).Scan(&taken, &t.CurrentVersion); err != nil {
+		tenantID, t.frameworkID, t.Version).Scan(&taken, &t.CurrentVersion, &currentID); err != nil {
 		return t, fmt.Errorf("frameworkimport: read versions: %w", err)
+	}
+	if currentID != nil {
+		t.currentVersionID = *currentID
 	}
 	if taken {
 		return t, ErrVersionExists
@@ -205,6 +217,9 @@ func (s *Store) Add(ctx context.Context, name, version string, parsed *Parsed, u
 		t, err := resolveTarget(ctx, tx, tenantID, name, version, true)
 		if err != nil {
 			return err
+		}
+		if up.Basis != "" && up.Basis != t.Basis() {
+			return ErrStalePreview
 		}
 		action := "add_version"
 		if !t.Exists {

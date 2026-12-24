@@ -39,3 +39,10 @@ func SetStuckAfter(b *Backuper, d time.Duration) { b.stuckAfter = d }
 
 // SetVerifyStuckAfter is SetStuckAfter for the restore check.
 func SetVerifyStuckAfter(v *Verifier, d time.Duration) { v.stuckAfter = d }
+
+// SetWaitClock and SetVerifyWaitClock replace the clock a wait for the lock is
+// timed by.
+func SetWaitClock(b *Backuper, now func() time.Time) { b.waitClock = now }
+
+// SetVerifyWaitClock is SetWaitClock for the restore check.
+func SetVerifyWaitClock(v *Verifier, now func() time.Time) { v.waitClock = now }

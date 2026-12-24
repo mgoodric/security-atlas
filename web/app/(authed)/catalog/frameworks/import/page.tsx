@@ -80,6 +80,9 @@ export default function FrameworkImportPage() {
 
   const rematch = (field: ImportField, header: string) => {
     const next = { ...preview?.mapping, ...mapping, [field]: header };
+    // Only the description can be matched to no column; for code and title
+    // an empty choice just drops the match.
+    if (header === "" && field !== "description") delete next[field];
     setMapping(next);
     addM.reset();
     previewM.mutate(next);

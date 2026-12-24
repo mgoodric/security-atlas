@@ -17,6 +17,7 @@ SELECT
     c.id               AS control_id,
     c.bundle_id        AS control_bundle_id,
     c.title            AS control_title,
+    control_own_id(c.external_refs) AS control_org_id,
     c.anchor_fit,
     c.anchor_fit_note,
     c.scf_anchor_id,
@@ -67,6 +68,7 @@ type ListAuditedUnderGapsRow struct {
 	ControlID        pgtype.UUID `json:"control_id"`
 	ControlBundleID  string      `json:"control_bundle_id"`
 	ControlTitle     string      `json:"control_title"`
+	ControlOrgID     string      `json:"control_org_id"`
 	AnchorFit        string      `json:"anchor_fit"`
 	AnchorFitNote    *string     `json:"anchor_fit_note"`
 	ScfAnchorID      pgtype.UUID `json:"scf_anchor_id"`
@@ -118,6 +120,7 @@ func (q *Queries) ListAuditedUnderGaps(ctx context.Context, arg ListAuditedUnder
 			&i.ControlID,
 			&i.ControlBundleID,
 			&i.ControlTitle,
+			&i.ControlOrgID,
 			&i.AnchorFit,
 			&i.AnchorFitNote,
 			&i.ScfAnchorID,
@@ -209,6 +212,7 @@ SELECT
     c.id               AS control_id,
     c.bundle_id        AS control_bundle_id,
     c.title            AS control_title,
+    control_own_id(c.external_refs) AS control_org_id,
     coalesce(ref->>'system', '')::text AS ref_system,
     coalesce(ref->>'id', '')::text     AS ref_code,
     coalesce(string_agg(DISTINCT nullif(ref->>'note', ''), '; ' ORDER BY nullif(ref->>'note', '')), '')::text AS tested_under_note,
@@ -246,6 +250,7 @@ type ListUnresolvedTestedUnderRefsRow struct {
 	ControlID       pgtype.UUID `json:"control_id"`
 	ControlBundleID string      `json:"control_bundle_id"`
 	ControlTitle    string      `json:"control_title"`
+	ControlOrgID    string      `json:"control_org_id"`
 	RefSystem       string      `json:"ref_system"`
 	RefCode         string      `json:"ref_code"`
 	TestedUnderNote string      `json:"tested_under_note"`
@@ -272,6 +277,7 @@ func (q *Queries) ListUnresolvedTestedUnderRefs(ctx context.Context, arg ListUnr
 			&i.ControlID,
 			&i.ControlBundleID,
 			&i.ControlTitle,
+			&i.ControlOrgID,
 			&i.RefSystem,
 			&i.RefCode,
 			&i.TestedUnderNote,

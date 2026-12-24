@@ -90,6 +90,7 @@ import {
   unrecognisedAudiences,
 } from "../lifecycle";
 import { ManagedBySyncBadge, SyncedPolicyPanel } from "../synced-policy-panel";
+import { useOwnControlNames } from "@/lib/use-own-control-names";
 
 const CONTROL_KINDS: readonly EntityKind[] = ["control"];
 
@@ -111,6 +112,8 @@ export default function PolicyDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
+  // #3344: a control with its own ID is named by it.
+  const { ownLabel } = useOwnControlNames();
   const { id } = use(params);
   const router = useRouter();
   const qc = useQueryClient();
@@ -493,7 +496,7 @@ export default function PolicyDetailPage({
                   href={`/controls/${encodeURIComponent(cid)}`}
                   className="font-mono text-xs text-primary hover:underline"
                 >
-                  {cid}
+                  {ownLabel(cid) ?? cid}
                 </Link>
               </span>
             ))}

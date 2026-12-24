@@ -79,6 +79,9 @@ type Walkthrough struct {
 	TenantID      uuid.UUID
 	AuditPeriodID *uuid.UUID
 	ControlID     uuid.UUID
+	// OrgControlID is the organisation's own ID of that control, "" when
+	// it has none (#3344). Read for display on Get; never hashed.
+	OrgControlID  string
 	Narrative     string
 	Transcript    string
 	CanonicalHash []byte
@@ -259,6 +262,14 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID) (Walkthrough, error) {
 		// through the value copy and flags the local-var write as
 		// useless.)
 		out = wt
+		name, err := q.GetControlName(ctx, dbx.GetControlNameParams{
+			TenantID: pgUUID(tenantID),
+			ID:       row.ControlID,
+		})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("get walkthrough control: %w", err)
+		}
+		out.OrgControlID = name.OrgControlID
 		if tampered {
 			out.TamperDetected = true
 			// Best-effort: log the detection. A failure here does NOT

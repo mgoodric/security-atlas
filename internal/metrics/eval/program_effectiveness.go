@@ -21,7 +21,8 @@ func (e *programEffectivenessEvaluator) Compute(ctx context.Context) (Result, er
 	// describe the program. Only the cells of a control's latest run count,
 	// because a run writes one row per cell the control applies to then, so a
 	// cell that stopped applying has no row in it (#2688). A replay of an
-	// earlier instant (evaluated_as_of set) is not live state (#3071).
+	// earlier instant (evaluated_as_of set) is not live state (#3071). A cell
+	// the control does not apply to ('na') is in neither count (#3385).
 	const query = `
 		WITH latest_run AS (
 			SELECT DISTINCT ON (ce.control_id) ce.control_id, ce.eval_run_id
@@ -40,7 +41,7 @@ func (e *programEffectivenessEvaluator) Compute(ctx context.Context) (Result, er
 			ORDER BY ce.control_id, ce.scope_cell_id, ce.evaluated_at DESC, ce.created_at DESC
 		)
 		SELECT
-			COUNT(*)                                    AS total,
+			COUNT(*) FILTER (WHERE result <> 'na')      AS total,
 			COUNT(*) FILTER (WHERE result = 'pass')     AS passing
 		FROM latest
 	`
@@ -53,7 +54,7 @@ func (e *programEffectivenessEvaluator) Compute(ctx context.Context) (Result, er
 
 func programEffectivenessResult(total, passing int) Result {
 	if total == 0 {
-		return noData("No control evaluations recorded", nil)
+		return noData("No applicable control evaluations recorded", nil)
 	}
 	return Result{
 		Value:      float64(passing) / float64(total),

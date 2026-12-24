@@ -177,12 +177,49 @@ type backupOutcome struct {
 	err error
 }
 
-func goBackup(run func() (backup.RunResult, error)) <-chan backupOutcome {
+// workers runs a test's goroutines, so that none outlives it.
+type workers struct {
+	ctx     context.Context
+	running sync.WaitGroup
+}
+
+// newWorkers cancels, releases and waits for the goroutines however the test
+// ends. Call it after SetLockTimings and newReplica: cleanups run last first,
+// and theirs close the pools and put the lock timings back.
+func newWorkers(t *testing.T, releases ...func()) *workers {
+	ctx, cancel := context.WithCancel(context.Background())
+	w := &workers{ctx: ctx}
+	t.Cleanup(func() {
+		cancel()
+		for _, release := range releases {
+			release()
+		}
+		// Not a panic here: testing runs the remaining cleanups as one
+		// unwinds, which puts the timings back and closes the pools under the
+		// goroutine still running. A panic on another goroutine ends the
+		// process first.
+		name := t.Name()
+		stuck := time.AfterFunc(60*time.Second, func() {
+			panic(name + ": goroutines still running 60s after the test ended")
+		})
+		defer stuck.Stop()
+		w.running.Wait()
+	})
+	return w
+}
+
+func (w *workers) goBackup(run func(context.Context) (backup.RunResult, error)) <-chan backupOutcome {
 	out := make(chan backupOutcome, 1)
-	go func() {
-		res, err := run()
+	w.running.Go(func() {
+		res, err := run(w.ctx)
 		out <- backupOutcome{res, err}
-	}()
+	})
+	return out
+}
+
+func (w *workers) goErr(run func(context.Context) error) <-chan error {
+	out := make(chan error, 1)
+	w.running.Go(func() { out <- run(w.ctx) })
 	return out
 }
 
@@ -193,11 +230,11 @@ func TestReplicasSharingATargetMakeOneBackup(t *testing.T) {
 	ctx := context.Background()
 
 	hook, inPut, release := pauseFirst()
-	defer release()
+	w := newWorkers(t, release)
 	a.target.onPut = func(context.Context) { hook() }
-	aDone := goBackup(func() (backup.RunResult, error) { return a.bk.BackupIfDue(ctx, time.Hour) })
+	aDone := w.goBackup(func(ctx context.Context) (backup.RunResult, error) { return a.bk.BackupIfDue(ctx, time.Hour) })
 	await(t, inPut, "A's backup to start")
-	bDone := goBackup(func() (backup.RunResult, error) { return b.bk.BackupIfDue(ctx, time.Hour) })
+	bDone := w.goBackup(func(ctx context.Context) (backup.RunResult, error) { return b.bk.BackupIfDue(ctx, time.Hour) })
 	await(t, b.waiting, "B to wait for A")
 	release()
 
@@ -246,20 +283,19 @@ func TestRotationWaitsForAnotherReplicasRestoreCheck(t *testing.T) {
 	first := a.backUp(t)
 
 	hook, inGet, release := pauseFirst()
-	defer release()
+	w := newWorkers(t, release)
 	a.target.onGet = func(context.Context) { hook() }
-	verified := make(chan error, 1)
-	go func() {
-		_, err := a.vf.VerifyOnce(context.Background())
-		verified <- err
-	}()
+	verified := w.goErr(func(ctx context.Context) error {
+		_, err := a.vf.VerifyOnce(ctx)
+		return err
+	})
 	await(t, inGet, "A's restore check to open the artifact")
-	bDone := goBackup(func() (backup.RunResult, error) { return b.bk.BackupOnce(context.Background()) })
+	bDone := w.goBackup(b.bk.BackupOnce)
 	select {
 	case <-b.waiting:
 	case got := <-bDone:
 		t.Errorf("B backed up and rotated %v during A's restore check", got.res.Rotated)
-		bDone = goBackup(func() (backup.RunResult, error) { return got.res, got.err })
+		bDone = w.goBackup(func(context.Context) (backup.RunResult, error) { return got.res, got.err })
 	}
 	release()
 
@@ -317,14 +353,15 @@ func TestReplicaThatLosesTheLockStops(t *testing.T) {
 	dir := t.TempDir()
 	a, b := newReplica(t, dir), newReplica(t, dir)
 
+	w := newWorkers(t)
 	inPut := make(chan struct{})
 	a.target.onPut = func(ctx context.Context) {
 		close(inPut)
 		<-ctx.Done()
 	}
-	aDone := goBackup(func() (backup.RunResult, error) { return a.bk.BackupOnce(context.Background()) })
+	aDone := w.goBackup(a.bk.BackupOnce)
 	await(t, inPut, "A's backup to start")
-	bDone := goBackup(func() (backup.RunResult, error) { return b.bk.BackupOnce(context.Background()) })
+	bDone := w.goBackup(b.bk.BackupOnce)
 	await(t, b.waiting, "B to wait for A")
 
 	var killed bool
@@ -486,20 +523,25 @@ func TestStuckHolderIsReported(t *testing.T) {
 	backup.SetVerifyStuckAfter(c.vf, 200*time.Millisecond)
 
 	hook, inPut, release := pauseFirst()
-	defer release()
+	w := newWorkers(t, release)
 	a.target.onPut = func(context.Context) { hook() } // ignores its context
-	aDone := goBackup(func() (backup.RunResult, error) { return a.bk.BackupOnce(context.Background()) })
+	aDone := w.goBackup(a.bk.BackupOnce)
 	await(t, inPut, "A's backup to start")
 
 	reported := make(chan string, 8)
-	b.bk.SetAlertHook(func(_ context.Context, summary string) { reported <- summary })
-	c.vf.SetAlertHook(func(_ context.Context, summary string) { reported <- summary })
-	bDone := goBackup(func() (backup.RunResult, error) { return b.bk.BackupOnce(context.Background()) })
-	verified := make(chan error, 1)
-	go func() {
-		_, err := c.vf.VerifyOnce(context.Background())
-		verified <- err
-	}()
+	report := func(ctx context.Context, summary string) {
+		select {
+		case reported <- summary:
+		case <-ctx.Done():
+		}
+	}
+	b.bk.SetAlertHook(report)
+	c.vf.SetAlertHook(report)
+	bDone := w.goBackup(b.bk.BackupOnce)
+	verified := w.goErr(func(ctx context.Context) error {
+		_, err := c.vf.VerifyOnce(ctx)
+		return err
+	})
 	got := []string{await(t, reported, "the first report"), await(t, reported, "the second report")}
 	sort.Strings(got)
 	if !strings.HasPrefix(got[0], "backup failed: the backup lock has been held") ||
@@ -574,41 +616,74 @@ func TestNotDueSaysWhenToLookAgain(t *testing.T) {
 }
 
 // A stuck lock that was reported is reported again, once per interval, while it
-// stays stuck.
+// stays stuck. Each waiter is timed by a clock that moves one step each time the
+// wait reads it, so the reports fall where they should however slow the machine.
 func TestStuckHolderIsReportedEveryInterval(t *testing.T) {
 	t.Cleanup(backup.SetLockTimings(20*time.Millisecond, time.Second))
 	a, b, c := newReplica(t, t.TempDir()), newReplica(t, t.TempDir()), newReplica(t, t.TempDir())
-	backup.SetStuckAfter(b.bk, 100*time.Millisecond)
-	backup.SetVerifyStuckAfter(c.vf, 100*time.Millisecond)
+	const (
+		step     = 100 * time.Millisecond
+		after    = 2 * step
+		interval = 3 * step
+		reports  = 4
+	)
+	backup.SetStuckAfter(b.bk, after)
+	backup.SetVerifyStuckAfter(c.vf, after)
+
+	// The fake time of each report, taken in the goroutine that reads the clock.
+	// Reports past the ones read below are dropped, so no waiter blocks here.
+	timed := func() (func() time.Time, func(context.Context, string), chan time.Duration) {
+		start := time.Now()
+		var elapsed time.Duration
+		raised := make(chan time.Duration, reports)
+		clock := func() time.Time {
+			elapsed += step
+			return start.Add(elapsed)
+		}
+		hook := func(context.Context, string) {
+			select {
+			case raised <- elapsed:
+			default:
+			}
+		}
+		return clock, hook, raised
+	}
+	bClock, bHook, backups := timed()
+	backup.SetWaitClock(b.bk, bClock)
+	b.bk.SetAlertHook(bHook)
+	cClock, cHook, checks := timed()
+	backup.SetVerifyWaitClock(c.vf, cClock)
+	c.vf.SetAlertHook(cHook)
 
 	hook, inPut, release := pauseFirst()
-	defer release()
 	a.target.onPut = func(context.Context) { hook() }
-	aDone := goBackup(func() (backup.RunResult, error) { return a.bk.BackupOnce(context.Background()) })
-	await(t, inPut, "A's backup to start")
 
-	// When each was raised, not when it is read below.
-	backups, checks := make(chan time.Time, 64), make(chan time.Time, 64)
-	b.bk.SetAlertHook(func(context.Context, string) { backups <- time.Now() })
-	c.vf.SetAlertHook(func(context.Context, string) { checks <- time.Now() })
-	const interval = 300 * time.Millisecond
-	bDone := goBackup(func() (backup.RunResult, error) { return b.bk.BackupIfDue(context.Background(), interval) })
-	verified := make(chan error, 1)
-	go func() {
-		_, err := c.vf.VerifyIfDue(context.Background(), interval)
-		verified <- err
-	}()
-	for _, reports := range []chan time.Time{backups, checks} {
-		first := await(t, reports, "the first report")
-		second := await(t, reports, "the second report")
-		if gap := second.Sub(first); gap < interval/2 {
-			t.Fatalf("reported again after %s, want one per %s", gap, interval)
+	w := newWorkers(t, release)
+
+	aDone := w.goErr(func(ctx context.Context) error { _, err := a.bk.BackupOnce(ctx); return err })
+	await(t, inPut, "A's backup to start")
+	bDone := w.goErr(func(ctx context.Context) error { _, err := b.bk.BackupIfDue(ctx, interval); return err })
+	cDone := w.goErr(func(ctx context.Context) error { _, err := c.vf.VerifyIfDue(ctx, interval); return err })
+
+	for _, waiter := range []struct {
+		name   string
+		raised chan time.Duration
+	}{{"the backup", backups}, {"the restore check", checks}} {
+		// The first read of the clock is when the holder was first seen.
+		want := step + after
+		for n := 1; n <= reports; n++ {
+			if got := await(t, waiter.raised, waiter.name+"'s next report"); got != want {
+				t.Fatalf("%s: report %d at %s, want %s", waiter.name, n, got, want)
+			}
+			want += interval
 		}
 	}
 	release()
-	await(t, aDone, "A")
-	await(t, bDone, "B")
-	await(t, verified, "C")
+	for name, done := range map[string]<-chan error{"A": aDone, "B": bDone, "C": cDone} {
+		if err := await(t, done, name); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 }
 
 // A check whose time runs out while it is still reaching the target is recorded

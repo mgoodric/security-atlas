@@ -173,6 +173,39 @@ allow if {
 
 framework_import_paths := {"/v1/frameworks/imports", "/v1/frameworks/imports/preview"}
 
+# #3327: and renames or removes it: PATCH and DELETE /v1/frameworks/{id},
+# DELETE /v1/frameworks/versions/{id}, and the POST .../removal preview of
+# each. The handler admits only the caller's own organisation's framework.
+allow if {
+    has_role("grc_engineer")
+    input.action == "write"
+    input.resource.type == "frameworks"
+    input.request.method in {"PATCH", "DELETE"}
+    framework_item_path(split(input.request.path, "/"))
+}
+
+allow if {
+    has_role("grc_engineer")
+    input.action == "write"
+    input.resource.type == "frameworks"
+    input.request.method == "POST"
+    parts := split(input.request.path, "/")
+    parts[count(parts) - 1] == "removal"
+    framework_item_path(array.slice(parts, 0, count(parts) - 1))
+}
+
+framework_item_path(parts) if {
+    count(parts) == 4
+    parts[3] != ""
+    parts[3] != "imports"
+}
+
+framework_item_path(parts) if {
+    count(parts) == 5
+    parts[3] == "versions"
+    parts[4] != ""
+}
+
 # #2572: grc_engineer sets a metric's target (PUT /v1/metrics/{id}/target),
 # as it sets a framework posture target (#2136); the handler gate is the
 # same IsTenantApprover. Bound to that one path: "metrics" is not in

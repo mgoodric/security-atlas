@@ -89,6 +89,9 @@ var kindSourcePath = map[unifiedlog.Kind]string{
 	unifiedlog.KindControlCarryForward: "/v1/controls/00000000-0000-0000-0000-000000000001/carry-forward",
 	unifiedlog.KindControlAnchorChoice: "/v1/controls/00000000-0000-0000-0000-000000000001/anchor",
 	unifiedlog.KindFrameworkImport:     "/v1/frameworks",
+	// Both are identity-provider changes to users; tenant admin only.
+	unifiedlog.KindSCIM:      "/v1/admin/users",
+	unifiedlog.KindGroupRole: "/v1/admin/users",
 }
 
 type grcRoles struct{}
@@ -132,10 +135,10 @@ func TestKindSourceResource_CoversEveryKind(t *testing.T) {
 			t.Errorf("kind %q: mapped to %q but its source route %s resolves to %q", kind, resource, path, in.Resource.Type)
 		}
 		d, err := engine.Decide(r.Context(), in)
-		if kind == unifiedlog.KindModuleAccess {
+		if kind == unifiedlog.KindModuleAccess || kind == unifiedlog.KindSCIM || kind == unifiedlog.KindGroupRole {
 			// #2503 D5a (Matt, 2026-11-18): Users is org-admin only, so
 			// grc_engineer no longer reads /v1/admin/users, and with it the
-			// module-access payloads.
+			// module-access, SCIM and group-mapping payloads.
 			if err != nil || d.Allow {
 				t.Errorf("kind %q: grc_engineer read of %q allowed (%v); Users is org-admin only", kind, resource, err)
 			}

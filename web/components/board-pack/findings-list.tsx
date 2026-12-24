@@ -10,6 +10,8 @@ import { TONE_CHIP } from "./tone";
 export type FindingRow = {
   evaluation_id: string;
   control_id: string;
+  /** #3344: stamped at generation; absent when the control had none. */
+  org_control_id?: string;
   scope_cell_id: string;
   evaluated_at: string;
   freshness_status: string;
@@ -49,7 +51,16 @@ export function FindingsList({
         {findings.map((f) => (
           <li key={f.evaluation_id} className="flex items-center gap-3 p-3">
             <span className="flex-1 truncate font-mono text-xs text-foreground">
-              {f.control_id}
+              {f.org_control_id ? (
+                <>
+                  {f.org_control_id}{" "}
+                  <span className="text-muted-foreground">
+                    record {f.control_id}
+                  </span>
+                </>
+              ) : (
+                f.control_id
+              )}
             </span>
             <span
               className={cn(

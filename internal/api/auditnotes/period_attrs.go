@@ -34,13 +34,17 @@ type periodGetter interface {
 // in the caller's tenant (tenancymw put the tenant on the request context,
 // and periods.Get reads under RLS); a malformed body, a non-UUID id, or an
 // unknown or other-tenant period leaves the attribute unset, and the rule
-// denies. Every other request gets no attributes.
+// denies. POST /v1/audit-notes/{id}/finding-events takes the stored note's
+// period (findingNoteAttrs). Every other request gets no attributes.
 //
 // The body is read up to maxPeriodPeekBytes and then put back in front of
 // the unread remainder, so the handler decodes the same bytes.
-func PeriodResourceAttrs(periods periodGetter) func(*http.Request) (map[string]any, error) {
+func PeriodResourceAttrs(periods periodGetter, noteStore noteGetter) func(*http.Request) (map[string]any, error) {
 	return func(r *http.Request) (map[string]any, error) {
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/audit-notes" || r.Body == nil {
+		if r.URL.Path != "/v1/audit-notes" {
+			return findingNoteAttrs(r, noteStore)
+		}
+		if r.Method != http.MethodPost || r.Body == nil {
 			return nil, nil
 		}
 		// No tenant means no credential: the decision default-denies, and

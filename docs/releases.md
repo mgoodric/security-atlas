@@ -6,7 +6,9 @@ Slice 039 wires the pipeline. This doc is the operator-facing reference.
 
 ## Before anything is published
 
-The tagged commit needs a green full CI run, or the release is refused. See
+The tagged commit needs a green full CI run, or the release is refused.
+`release.yml` starts that run itself. Every release is a prerelease, out of
+`latest`, until its binaries and images are published and signed. See
 [`ci/NIGHTLY.md`](ci/NIGHTLY.md#releases).
 
 ## Distribution channels
@@ -72,10 +74,10 @@ loudly rather than shipping silently-broken artifacts.
 
 ### Verify a published image
 
-Stable release images are also signed with Sigstore keyless OIDC after
-the multi-arch manifest list is published. Edge images (`:edge` and
-`:main-<sha7>`) remain deliberately unsigned; verify their provenance
-instead.
+Stable release images are also signed with Sigstore keyless OIDC, by
+digest, before the version tags and `latest` are moved to them. Edge images
+(`:edge` and `:main-<sha7>`) remain deliberately unsigned; verify their
+provenance instead.
 
 ```sh
 REPO=mgoodric/security-atlas
@@ -115,17 +117,28 @@ curl -sSL https://get.security-atlas.io | sh
 # Pin a version.
 curl -sSL https://get.security-atlas.io | VERSION=v0.1.0 sh
 
-# Cosign-verify in addition to sha256 (requires cosign on PATH).
+# Cosign-verify in addition to sha256 (requires cosign v3.x on PATH).
 curl -sSL https://get.security-atlas.io | VERIFY=cosign sh
 ```
 
 The script always verifies SHA-256. Cosign verification is opt-in (we
 don't want to silently require cosign on every install).
 
+`VERIFY=cosign` downloads the release's
+`security-atlas_<version>_checksums.txt.sigstore.json` bundle and runs
+`cosign verify-blob --bundle` on the checksums file, requiring a certificate
+issued to `release.yml`. It needs cosign v3.x. If the bundle cannot be
+downloaded or the check fails, the script stops and installs nothing.
+Releases that predate the bundle (see the note under "Verify a downloaded release")
+cannot be installed this way: verify them by hand, or use the default
+`VERIFY=checksum`, which does not check any signature.
+
 ## Versioning
 
-Semver. Tags are `vMAJOR.MINOR.PATCH`. Pre-release suffixes (`-rc.1`,
-`-beta.2`) are honored — GoReleaser flags those as prereleases on GitHub.
+Semver. Tags are `vMAJOR.MINOR.PATCH`. A version with a suffix (`-rc.1`,
+`-beta.2`) stays a prerelease on GitHub after it is published; the others
+become a normal release and `latest` then. A suffixed tag still moves the
+container images' `latest` tag.
 
 ## Release notes (AC-6)
 

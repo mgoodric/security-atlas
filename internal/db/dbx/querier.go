@@ -324,6 +324,11 @@ type Querier interface {
 	// authoritative marker (payload->>'checklist_id' is set by the store), so a
 	// re-run of the sweep never double-notifies (decision-overdue P0 pattern).
 	CountPersonnelOverdueNotificationsForChecklist(ctx context.Context, arg CountPersonnelOverdueNotificationsForChecklistParams) (int64, error)
+	// #3385: ListPoliciesWithAckRate's two cells summed over the published
+	// versions, without loading any policy text, for the policy_attestation_rate
+	// metric. The two subqueries MUST stay in sync with the ones above, so the
+	// metric and the policies list agree.
+	CountPolicyAcknowledgments(ctx context.Context, arg CountPolicyAcknowledgmentsParams) (CountPolicyAcknowledgmentsRow, error)
 	// AC-1 + AC-5: count evidence records that match the population's filter.
 	// AC-5 forward-compat: `observed_at <= COALESCE(frozen_at, 'infinity')`
 	// is a no-op until slice 028 sets frozen_at. The COALESCE-to-infinity is
@@ -1539,6 +1544,9 @@ type Querier interface {
 	// precision and truncates sub-us nanos), so the verify walk reconstructs the
 	// exact nanosecond timestamp the hash covered.
 	InsertEvidenceRecord(ctx context.Context, arg InsertEvidenceRecordParams) (EvidenceRecord, error)
+	// ===== audit_finding_events (#3385) =====
+	// created_at is left to its default: atlas_app holds no INSERT on it.
+	InsertFindingEvent(ctx context.Context, arg InsertFindingEventParams) error
 	InsertFrameworkPostureTargetAudit(ctx context.Context, arg InsertFrameworkPostureTargetAuditParams) error
 	// #2406: the audit row of a carried target. before is NULL: the version
 	// had no target.
@@ -2412,6 +2420,11 @@ type Querier interface {
 	// recorded in audit_period_frozen_controls and every replay reads that
 	// (#3066), never the live catalog.
 	ListControlIDsForPeriodHash(ctx context.Context, tenantID pgtype.UUID) ([]pgtype.UUID, error)
+	// #3344: GetControlName for every version the tenant holds that has an own ID,
+	// so a screen that has only a control id can name a superseded version too.
+	// Controls without one are left out: callers show those as before, and the
+	// response stays small for a tenant that uses no own IDs.
+	ListControlNames(ctx context.Context, tenantID pgtype.UUID) ([]ListControlNamesRow, error)
 	// Newest first. Includes superseded rows so callers see the supersession chain.
 	ListControlVersionsByBundle(ctx context.Context, arg ListControlVersionsByBundleParams) ([]ListControlVersionsByBundleRow, error)
 	// AC-1 (controls arm). Given a list of SCF anchor ids, return every
@@ -2576,6 +2589,12 @@ type Querier interface {
 	// replay of T sees only the rows that were in the ledger at T, so a record
 	// backdated to before T but written after it is not counted.
 	// This is a pure SELECT — the engine never mutates the ledger.
+	// length(control_ref) <= 36 changes no result, since the ref passed is the
+	// control's UUID text; it lets idx_evidence_records_tenant_control_ref serve
+	// that arm, without which every read walks the tenant's whole ledger (#3393).
+	// The declared-kinds array likewise changes no result beside the EXISTS: it
+	// lets the kind index bound the unbound arm, which otherwise fetches every
+	// control-free record of the tenant for every control.
 	// observed_since, ingested_by and max_rows (#3263) narrow the read for an
 	// explanation; NULL, as evaluation passes, reads everything.
 	ListEvidenceForControlAsOf(ctx context.Context, arg ListEvidenceForControlAsOfParams) ([]ListEvidenceForControlAsOfRow, error)
@@ -2810,6 +2829,7 @@ type Querier interface {
 	// writes one row per scope cell the control applies to at that moment, so
 	// a cell that stopped applying has no row in the latest run, and its older
 	// failing row is not an open finding.
+	// #3344: the pack stamps the control's own ID as it reads at generation.
 	ListFailingEvaluationsForPack(ctx context.Context, arg ListFailingEvaluationsForPackParams) ([]ListFailingEvaluationsForPackRow, error)
 	// AC-10 read accessor. Returns every audit-log row for the tenant, newest
 	// first. The application paginates in-memory when needed (audit-log
@@ -2821,6 +2841,8 @@ type Querier interface {
 	// application merges this against the seed defaults so the response
 	// shape includes never-toggled flags too.
 	ListFeatureFlags(ctx context.Context, tenantID pgtype.UUID) ([]FeatureFlag, error)
+	// Oldest first, so the last severity row of a note is its current rating.
+	ListFindingEvents(ctx context.Context, arg ListFindingEventsParams) ([]ListFindingEventsRow, error)
 	// #2136: posture targets per framework version. Every query runs under
 	// tenancy.ApplyTenant as atlas_app; the explicit tenant_id predicate is the
 	// primary guarantee and RLS the second leg.
@@ -3672,7 +3694,7 @@ type Querier interface {
 	ListThreadForScope(ctx context.Context, arg ListThreadForScopeParams) ([]ListThreadForScopeRow, error)
 	// Slice 124 — unified audit-log aggregation query.
 	//
-	// One SQL statement: UNION ALL across the nine per-domain audit-log tables,
+	// One SQL statement: UNION ALL across the per-domain audit-log tables,
 	// each projected to the canonical Entry shape
 	// (occurred_at, actor_id, tenant_id, kind, target_type, target_id, action,
 	//  payload_json, subject_module),
@@ -3761,7 +3783,7 @@ type Querier interface {
 	// for the Activity page's actor picker. A person or API key is listed
 	// from /v1/people instead, so only these shapes are returned.
 	//
-	// The branches mirror ListUnifiedAuditLog's seventeen sources, projected to
+	// The branches mirror ListUnifiedAuditLog's sources, projected to
 	// what the visibility rules read: the same window, the slice 270
 	// non-privileged predicate and the slice 669 read-telemetry predicate.
 	// `TestMachineActorsQueryMirrorsUnifiedLog` fails when a source is added

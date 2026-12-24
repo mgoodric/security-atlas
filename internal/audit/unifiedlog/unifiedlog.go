@@ -1,9 +1,7 @@
 // Package unifiedlog is the read-only aggregator for the slice-124 unified
-// audit-log endpoint. It UNION-ALLs across the nine per-domain audit-log tables
-// (`decision_audit_log`, `evidence_audit_log`, `exception_audit_log`,
-// `sample_audit_log`, `audit_period_audit_log`, `aggregation_rule_audit_log`,
-// `feature_flag_audit_log`, `me_audit_log`, `walkthrough_audit_log`) and
-// projects each row to the canonical [Entry] shape.
+// audit-log endpoint. It UNION-ALLs across the per-domain audit-log tables,
+// one per [Kind] in [AllKinds], and projects each row to the canonical
+// [Entry] shape.
 //
 // # Read-only contract
 //
@@ -55,8 +53,8 @@ import (
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 )
 
-// Kind is the canonical kind enum. Each value maps 1:1 to one of the nine
-// underlying audit-log tables.
+// Kind is the canonical kind enum. Each value maps 1:1 to one
+// underlying audit-log table.
 type Kind string
 
 const (
@@ -99,6 +97,12 @@ const (
 	// KindControlAnchorChoice is control_anchor_choice_audit_log (#3215):
 	// a person mapped an unanchored control, or confirmed nothing fits.
 	KindControlAnchorChoice Kind = "control_anchor_choice"
+	// KindSCIM is scim_audit_log (#3412): a user changed by the identity
+	// provider over SCIM.
+	KindSCIM Kind = "scim"
+	// KindGroupRole is group_role_audit_log (#3412): a role granted or
+	// revoked by an IdP group mapping.
+	KindGroupRole Kind = "group_role"
 )
 
 // SubjectModule constants (slice 180). The module identifier tagged onto
@@ -138,6 +142,8 @@ var AllKinds = []Kind{
 	KindControlCarryForward,
 	KindControlAnchorChoice,
 	KindFrameworkImport,
+	KindSCIM,
+	KindGroupRole,
 }
 
 // IsCanonical reports whether k is one of the canonical kinds in [AllKinds].
@@ -210,7 +216,7 @@ type QueryParams struct {
 	ActorFilter string
 
 	// KindFilter, if non-empty, restricts the result to rows whose kind
-	// is one of the supplied values. Empty means "all nine kinds".
+	// is one of the supplied values. Empty means "all kinds".
 	KindFilter []Kind
 
 	// Cursor, if non-nil, resumes from the given position. The cursor's
@@ -254,7 +260,7 @@ type QueryParams struct {
 	ExcludeReadTelemetry bool
 }
 
-// Query executes the unified UNION ALL against the nine audit-log tables.
+// Query executes the unified UNION ALL against the audit-log tables.
 // The caller MUST have applied the tenant context on q's underlying
 // transaction (via `tenancy.ApplyTenant`) before calling Query; this
 // function does NOT thread the tenant id explicitly (slice-124 anti-criterion

@@ -257,3 +257,68 @@ test.describe("failed rotate and revoke (#3391)", () => {
     );
   });
 });
+
+// #3410: the message after a rotation names the earlier of the old key's own
+// expiry and the end of its grace period.
+test.describe("rotation message (#3410)", () => {
+  const GRACE_END = "2099-01-09T00:00:00Z";
+  const CASES = [
+    ["expires first", "2099-01-02T03:04:00Z", "works until 2099-01-02 03:04"],
+    ["expires later", "2099-03-01T00:00:00Z", "works until 2099-01-09 00:00"],
+    ["no expiry", undefined, "works until 2099-01-09 00:00"],
+    ["expired", "2020-01-02T03:04:00Z", "stopped working at 2020-01-02 03:04"],
+  ] as const;
+
+  async function mockRotation(page: Page, expiresAt: string | undefined) {
+    await page.route("**/api/admin/credentials", (route) =>
+      route.fulfill({
+        json: {
+          items: [{ ...cred("key_one", "one1", []), expires_at: expiresAt }],
+        },
+      }),
+    );
+    await page.route("**/api/admin/credentials/key_one/rotate", (route) =>
+      route.fulfill({
+        json: {
+          id: "key_new",
+          bearer_token: "not-a-real-token",
+          last4: "new4",
+          predecessor_expires_at: GRACE_END,
+        },
+      }),
+    );
+  }
+
+  for (const [name, expiresAt, text] of CASES) {
+    test(`settings API tokens: ${name}`, async ({ authedPage: page }) => {
+      await mockRotation(page, expiresAt);
+      await page.goto("/settings");
+      await page
+        .getByTestId("settings-token-row")
+        .filter({ hasText: "one1" })
+        .getByTestId("settings-token-actions")
+        .click();
+      await page.getByTestId("settings-token-rotate-button").click();
+      const modal = page.getByTestId("settings-token-rotate-modal");
+      await expect(modal).toContainText(
+        name === "expired"
+          ? "The predecessor has already expired"
+          : "The predecessor keeps working",
+      );
+      await modal.getByRole("button", { name: "Rotate now" }).click();
+      await expect(
+        page.getByTestId("settings-fresh-token-rotated-meta"),
+      ).toContainText(`Predecessor ${text} UTC`);
+    });
+
+    test(`admin API keys: ${name}`, async ({ authedPage: page }) => {
+      await mockRotation(page, expiresAt);
+      await page.goto("/admin/api-keys");
+      await page.getByTestId("cred-actions-key_one").click();
+      await page.getByTestId("cred-rotate-key_one").click();
+      await expect(page.getByTestId("cred-rotated-note")).toContainText(
+        `Predecessor ${text} UTC`,
+      );
+    });
+  }
+});

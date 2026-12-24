@@ -5,6 +5,7 @@
 //
 //	POST /v1/audit-notes                          create a note (auditor private OR shared)
 //	GET  /v1/audit-notes?audit_period_id=...      list author's private notes in a period (slice 025 legacy)
+//	POST /v1/audit-notes/{id}/finding-events      rate or close a finding (findings.go)
 //	GET  /v1/audit-notes/thread?audit_period_id=&scope_type=&scope_id=
 //	                                              return the visible thread (slice 029 Audit Hub)
 //
@@ -78,6 +79,13 @@ type Handler struct {
 	notifications *notifications.Store
 	logger        *slog.Logger
 	reader        threadReader
+	assignments   assignmentLister
+	findings      findingReader // nil on the contract recorder
+}
+
+// findingReader is the thread's read of finding severity and close (#3385).
+type findingReader interface {
+	FindingStates(ctx context.Context, noteIDs []uuid.UUID) (map[uuid.UUID]notes.FindingState, error)
 }
 
 // New constructs a Handler. notifs may be nil during early bring-up;
@@ -88,7 +96,7 @@ func New(store *notes.Store, notifs *notifications.Store, logger *slog.Logger) *
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Handler{store: store, notifications: notifs, logger: logger, reader: store}
+	return &Handler{store: store, notifications: notifs, logger: logger, reader: store, findings: store}
 }
 
 // newHandlerWithReader constructs a Handler whose Thread path reads through an
@@ -122,6 +130,8 @@ type noteWire struct {
 	Depth         int     `json:"depth,omitempty"`
 	CreatedAt     string  `json:"created_at"`
 	UpdatedAt     string  `json:"updated_at"`
+	// Finding is set by the thread read on a finding note (#3385).
+	Finding *findingWire `json:"finding,omitempty"`
 }
 
 func noteWireFrom(n notes.Note) noteWire {
@@ -332,6 +342,10 @@ func (h *Handler) Thread(w http.ResponseWriter, r *http.Request) {
 	out := make([]noteWire, len(rows))
 	for i, n := range rows {
 		out[i] = noteWireFrom(n)
+	}
+	if err := h.attachFindings(ctx, cred, rows, out); err != nil {
+		httperr.WriteInternal(w, r, "list audit-note thread", err)
+		return
 	}
 	httpresp.WriteJSON(w, http.StatusOK, map[string]any{
 		"audit_notes": out,
