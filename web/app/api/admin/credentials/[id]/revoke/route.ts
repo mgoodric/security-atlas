@@ -27,8 +27,13 @@ export async function POST(
     return new NextResponse(null, { status: 204 });
   } catch (err) {
     const e = err as { status?: number; message?: string };
+    // #3391: no status means no readable answer came from the platform, so
+    // the key may or may not have been revoked.
     return NextResponse.json(
-      { error: e.message ?? "upstream error" },
+      {
+        error: e.message ?? "upstream error",
+        ...(e.status === undefined && { unconfirmed: true }),
+      },
       { status: e.status ?? 500 },
     );
   }

@@ -185,7 +185,7 @@ test.describe("row actions with inline confirm", () => {
     await page.getByTestId("settings-token-revoke-button").click();
     await row.getByTestId("settings-token-actions-confirm-ok").click();
     await expect(page.getByTestId("settings-token-revoke-error")).toContainText(
-      "revoke credential: 500",
+      "The server could not revoke this key. Try again.",
     );
     await expect(row).toBeVisible();
   });
