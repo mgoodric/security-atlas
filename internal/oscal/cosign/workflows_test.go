@@ -1,6 +1,7 @@
 package cosign
 
 import (
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -21,10 +22,11 @@ type workflowStep struct {
 }
 
 type workflowJob struct {
-	If          string            `yaml:"if"`
-	Env         map[string]any    `yaml:"env"`
-	Permissions map[string]string `yaml:"permissions"`
-	Steps       []workflowStep    `yaml:"steps"`
+	If              string            `yaml:"if"`
+	ContinueOnError bool              `yaml:"continue-on-error"`
+	Env             map[string]any    `yaml:"env"`
+	Permissions     map[string]string `yaml:"permissions"`
+	Steps           []workflowStep    `yaml:"steps"`
 }
 
 type workflow struct {
@@ -115,6 +117,27 @@ func TestScratchWorkflowIsHandStartedAndSeparate(t *testing.T) {
 	}
 	if images == 0 || strings.Contains(text, "latest\"") || strings.Contains(text, ":latest") {
 		t.Errorf("want the scratch package and no latest tag (images seen: %d)", images)
+	}
+}
+
+// A green scratch run has to mean every step ran and passed. A step that
+// really needs an `if` gets listed here by name, with the reason.
+func TestScratchStepsCannotSkipOrSwallowAFailure(t *testing.T) {
+	for name, job := range readWorkflow(t, "cosign-scratch.yml").Jobs {
+		if job.ContinueOnError {
+			t.Errorf("job %s continues on error", name)
+		}
+		for _, s := range job.Steps {
+			if s.If != "" {
+				t.Errorf("job %s step %q has if %q", name, s.Name, s.If)
+			}
+			if s.ContinueOnError {
+				t.Errorf("job %s step %q continues on error", name, s.Name)
+			}
+			if strings.Contains(script(s), "||") {
+				t.Errorf("job %s step %q uses `||`, which can swallow a failure", name, s.Name)
+			}
+		}
 	}
 }
 
@@ -250,7 +273,19 @@ func TestScratchAttestsAsTheReleaseDoes(t *testing.T) {
 	if got.Uses != want.Uses || !strings.HasPrefix(want.Uses, "actions/attest") {
 		t.Errorf("scratch attests with %q, release with %q", got.Uses, want.Uses)
 	}
-	if g, w := slices.Sorted(maps.Keys(got.With)), slices.Sorted(maps.Keys(want.With)); !slices.Equal(g, w) {
+	// The file attested differs; every other input, name and value, may not.
+	inputs := func(s workflowStep) map[string]string {
+		out := map[string]string{}
+		for k, v := range s.With {
+			out[k] = fmt.Sprint(v)
+		}
+		if out["subject-path"] == "" {
+			t.Fatalf("attest step %q has no subject-path", s.Name)
+		}
+		delete(out, "subject-path")
+		return out
+	}
+	if g, w := inputs(got), inputs(want); !maps.Equal(g, w) {
 		t.Errorf("scratch attest inputs %v, release %v", g, w)
 	}
 

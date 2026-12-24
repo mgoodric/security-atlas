@@ -13,8 +13,9 @@ name: cosign-scratch
 # The cosign, attest and image push and tagging commands are the ones release
 # signing (.goreleaser.yaml, release.yml) and container-publish.yml run;
 # internal/oscal/cosign's workflows_test.go keeps them the same.
-# The image goes to a package of its own, `security-atlas-cosign-scratch`, so
-# no release tag, `latest` included, can be touched.
+# The image goes to a package of its own, `security-atlas-cosign-scratch`.
+# `packages: write` cannot be limited to one package: that image name, and the
+# test that checks it, are what keep release tags, `latest` included, safe.
 
 on:
   workflow_dispatch:

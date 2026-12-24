@@ -17,5 +17,12 @@ detection_tier_target: none
 
 - The release attests a glob of several files and picks up to four to verify; the
   scratch run attests and verifies one.
+- The scratch identity is `refs/heads/main`; a release signs under a tag ref.
+- The per-arch images are built with the buildx CLI, without `sbom: true`.
+- No image digest gets both a signature and a registry attestation, as a
+  release image does. Edge builds cover the SBOM and the image attestation, not
+  that combination.
+- `packages: write` cannot be limited to one package. The image name and its
+  test are what protect the release images.
 - Keyless signing and the attestation run only when the maintainer starts the
   workflow.

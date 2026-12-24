@@ -428,7 +428,8 @@ and verify provenance`, `The following checks were performed on each of these
 signatures` and `SCRATCH OK: signed, verified and tagged ...`. Anything red: do not merge the
 release PR.
 
-Then remove the throwaway image. The package
+Clean up after every run, red ones included. First remove the throwaway image.
+The package
 `ghcr.io/mgoodric/security-atlas-cosign-scratch` holds nothing but scratch runs,
 so delete the whole package (its signatures go with it). The token needs
 `read:packages` and `delete:packages`:
@@ -438,6 +439,9 @@ gh auth refresh -h github.com -s read:packages,delete:packages
 gh api --method DELETE /user/packages/container/security-atlas-cosign-scratch
 ```
 
+A 404 from the `DELETE` means there is no package: the `image` job failed before
+its first push.
+
 Last, take the delete right away from your token again. It covers every package
 you own, release images included:
 
@@ -445,11 +449,12 @@ you own, release images included:
 gh auth refresh -h github.com -r delete:packages
 ```
 
-The run also stores one attestation on the repository. To delete it, open the
-repository's Actions tab, pick **Attestations** under "Management", select the
-`attest-scratch.txt` entry and press **Delete**
+Each run of the `attest` job, re-runs included, stores one more attestation on
+the repository. To delete them, open the repository's Actions tab, pick
+**Attestations** under "Management", select every `attest-scratch.txt` entry and
+press **Delete**
 ([GitHub's docs](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/manage-attestations)).
-Deleting it does not remove its Rekor entry.
+Deleting does not remove the Rekor entries.
 
 The Rekor entries stay. They name the `cosign-scratch.yml` identity, which the
 release verification commands below do not accept.
