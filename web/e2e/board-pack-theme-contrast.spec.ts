@@ -7,7 +7,7 @@
 // each one against WCAG 2.x AA contrast (4.5:1, or 3:1 for large text).
 //
 // Hermetic mock pattern (slice 594 / slice 662): the BFF responses for the
-// pack list, the pack, and the /api/admin/me approver probe are fulfilled
+// pack list, the pack, and the /api/me approver probe are fulfilled
 // by route mocks, so the assertions do not depend on seeded data. The
 // `authedPage` fixture only supplies the session cookie.
 //
@@ -157,11 +157,11 @@ function buildPack(id: string, status: "draft" | "published") {
 async function mockBoardPacks(page: Page): Promise<void> {
   const draft = buildPack(DRAFT_ID, "draft");
   const published = buildPack(PUBLISHED_ID, "published");
-  await page.route("**/api/admin/me", (route) =>
+  await page.route("**/api/me", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ is_admin: true }),
+      body: JSON.stringify({ is_tenant_admin: true, roles: [] }),
     }),
   );
   await page.route("**/api/board-packs", (route) =>

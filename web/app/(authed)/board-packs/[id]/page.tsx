@@ -32,17 +32,17 @@ import {
   BoardPack,
   BoardPackSection,
   getBoardPack,
-  getSessionMe,
   packSectionKeys,
   sectionLabel,
 } from "@/lib/api/board";
+import { getMe } from "@/lib/api/me";
 
 // Slice 043 — quarterly board pack preview/export view.
 //
 // The detail page walks the FIXED section keys in canonical order and
 // composes a polished, mockup-faithful view (Plans/_archive/mockups/board-pack.html).
 // For a DRAFT pack each section is editable + per-section approvable
-// (role-gated by the slice-060 is_admin probe — decision D3). Publish is
+// (role-gated on /v1/me is_tenant_admin, #3329). Publish is
 // enabled only once every section is approved (slice 032 decision D6).
 // A PUBLISHED pack renders read-only — every edit / approve / publish
 // control is hidden (AC-7).
@@ -69,11 +69,13 @@ export default function BoardPackDetailPage({
   // Approver gate (AC-3). The platform always enforces its own publish
   // gate; this UI gate is defense-in-depth + a clearer affordance.
   const meQuery = useQuery({
-    queryKey: ["session-me"],
-    queryFn: getSessionMe,
+    queryKey: ["me"],
+    queryFn: getMe,
     staleTime: 60_000,
   });
-  const canApprove = meQuery.data?.is_admin === true;
+  // The API admits a tenant admin, not only a super-admin, and a web sign-in
+  // is the only way to approve (#3329).
+  const canApprove = meQuery.data?.is_tenant_admin === true;
 
   if (packQuery.isLoading) {
     return (

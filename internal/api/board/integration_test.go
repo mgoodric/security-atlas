@@ -216,7 +216,9 @@ func testServer(t *testing.T, app *pgxpool.Pool, tenant string) testEnv {
 	srv.AttachDB(app)
 
 	// Slice 197: JWT bearer via slice 190 path (owner roles).
-	bearer := srv.IssueTestJWT(t, testjwt.OwnerFor(uuid.MustParse(tenant), []string{"owner"}))
+	claims := testjwt.OwnerFor(uuid.MustParse(tenant), []string{"owner"})
+	claims.WebSignIn = true
+	bearer := srv.IssueTestJWT(t, claims)
 
 	h := srv.HTTPHandlerForTests()
 	if h == nil {

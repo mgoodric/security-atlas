@@ -48,8 +48,14 @@ func decisionServer(t *testing.T, app *pgxpool.Pool, tenant string) decisionEnv 
 	user := uuid.New()
 	person := testjwt.AdminFor(tenantID)
 	person.Subject = "user:" + user.String()
+	person.WebSignIn = true
+	nouser := testjwt.AdminFor(tenantID)
+	nouser.WebSignIn = true
 	machine := testjwt.AdminFor(tenantID)
 	machine.Subject = "oauth_client:ci-runner"
+	// A real machine token never passes the web sign-in gate (#3329); marked
+	// so the handler's own people-only check behind it is still tested.
+	machine.WebSignIn = true
 	// Issue the tokens first: the first one attaches the JWT validator the
 	// router is built with.
 	env := decisionEnv{
@@ -59,7 +65,7 @@ func decisionServer(t *testing.T, app *pgxpool.Pool, tenant string) decisionEnv 
 		},
 		user:    user,
 		machine: srv.IssueTestJWT(t, machine),
-		nouser:  srv.IssueTestJWT(t, testjwt.AdminFor(tenantID)),
+		nouser:  srv.IssueTestJWT(t, nouser),
 		srv:     srv,
 	}
 	env.server = httptest.NewServer(srv.HTTPHandlerForTests())

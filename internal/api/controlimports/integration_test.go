@@ -99,6 +99,7 @@ func personBearer(t *testing.T, admin *pgxpool.Pool, srv *api.Server, tenant str
 	}
 	claims := testjwt.OwnerFor(uuid.MustParse(tenant), []string{string(role)})
 	claims.Subject = "user:" + id.String()
+	claims.WebSignIn = true
 	return srv.IssueTestJWT(t, claims)
 }
 

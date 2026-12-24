@@ -558,6 +558,7 @@ func writerBearer(t *testing.T, srv *api.Server, roles *writerRoles, tenant uuid
 	t.Helper()
 	c := testjwt.AdminFor(tenant)
 	c.SuperAdmin = false
+	c.WebSignIn = true
 	c.Subject = uuid.NewString()
 	roles.mu.Lock()
 	roles.roles[[2]string{tenant.String(), c.Subject}] = []authz.Role{authz.RoleAdmin}

@@ -199,7 +199,7 @@ func (s *Server) buildRouter() *chi.Mux {
 			"/v1/calendar.ics", "/.well-known/", "/oauth/token",
 			"/oauth/authorize", "/oauth/revoke", "/oauth/introspect",
 			"/oauth/device_authorization", "/v1/test/issue-jwt", "/scim/")
-		// #3230: confirming an AI proposal takes a web sign-in. Composed
+		// #3230, #3329: approvals and mapping writes take a web sign-in. Composed
 		// inside the credential gate, so an anonymous request is still a 401.
 		root.Use(func(next http.Handler) http.Handler {
 			return signedIn(requireWebSignIn(next))

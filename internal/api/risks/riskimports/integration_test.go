@@ -110,6 +110,7 @@ func newEnvFor(t *testing.T, admin, app *pgxpool.Pool, tenant string) env {
 		}
 		claims := testjwt.OwnerFor(tenantID, []string{role})
 		claims.Subject = "user:" + id.String()
+		claims.WebSignIn = true
 		return id, srv.IssueTestJWT(t, claims)
 	}
 	e := env{admin: admin, app: app, tenant: tenant, srv: srv}
@@ -118,6 +119,9 @@ func newEnvFor(t *testing.T, admin, app *pgxpool.Pool, tenant string) env {
 	_, e.viewJWT = person("viewer", "viewer")
 	machine := testjwt.AdminFor(tenantID)
 	machine.Subject = "oauth_client:ci-runner"
+	// A real machine token never passes the web sign-in gate (#3329); marked
+	// so the handler's own people-only check behind it is still tested.
+	machine.WebSignIn = true
 	e.machine = srv.IssueTestJWT(t, machine)
 
 	h := srv.HTTPHandlerForTests()
@@ -555,7 +559,10 @@ func TestRiskImport_Access(t *testing.T) {
 
 	// grc_engineer carried only as a JWT role claim, with no live grant, is
 	// not a tenant approver (#2381).
-	claimOnly := e.issue(t, testjwt.OwnerFor(uuid.MustParse(e.tenant), []string{"grc_engineer"}))
+	// Marked as a web sign-in (#3329), so the role check is what refuses it.
+	claims := testjwt.OwnerFor(uuid.MustParse(e.tenant), []string{"grc_engineer"})
+	claims.WebSignIn = true
+	claimOnly := e.issue(t, claims)
 	for name, bearer := range map[string]string{"viewer": e.viewJWT, "machine": e.machine, "grc_engineer claim only": claimOnly} {
 		if status, raw := approve(t, e, bearer, b.ID); status != http.StatusForbidden {
 			t.Errorf("%s approve = %d, want 403; body=%s", name, status, raw)

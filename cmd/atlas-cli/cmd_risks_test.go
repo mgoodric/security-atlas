@@ -86,7 +86,7 @@ func TestRisksImport_PrintsSummaryFromAPI(t *testing.T) {
 		"unmapped columns (kept on the staged rows): Risk Owner, Target Date",
 		"row 4  R-3  missing_required_field: missing title",
 		"row 5  r-1  duplicate_external_ref:",
-		"/v1/risks/imports/batch-1/approve",
+		"approves it in the web app, at /risks/imports/batch-1",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)

@@ -199,6 +199,8 @@ becomes legacy (`deploy/docker/bootstrap/bootstrap.sh`). Then:
    `GET /v1/controls/needs-reanchoring`, and are queued in
    `GET /v1/controls/remap-proposals`. Decide each with
    `POST /v1/controls/remap-proposals/{id}/approve | approve-unchanged | keep-legacy | reject`.
+   From 3.0.0 the two approve routes take a web sign-in: approve on
+   `/controls/remap` (#3329).
 3. Crosswalk-edge remaps are at `GET /v1/admin/crosswalk-edge-remap-proposals`
    (super admin) and overlay-edge remaps at `/v1/mapping-overlays/remap-proposals`.
 4. Your own (non-stock) bundles are untouched at boot.
