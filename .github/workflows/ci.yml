@@ -2707,7 +2707,11 @@ jobs:
   # list (P0-A1). Newly-published CVEs would otherwise flake the merge
   # queue on PRs that didn't touch the affected dep. Promotion-to-
   # required is a future slice once the maintainer has observed
-  # cadence + false-positive rate. See
+  # cadence + false-positive rate. govulncheck is nevertheless in the
+  # `CI · merge-gate` job's `needs:`, so its findings do block. A red npm
+  # audit does not block a merge, but it fails the full run that a release
+  # requires. A finding can be accepted until a set date in
+  # scripts/scan-allowlist.txt. See
   # docs/audit-log/089-dependency-vulnerability-scanning-decisions.md
   # for the threshold + suppression rationale.
   # ====================================================================
@@ -2748,15 +2752,25 @@ jobs:
         id: vulncheck
         run: |
           set +e
+          # The step's shell has no pipefail; without it $? is tee's status.
+          set -o pipefail
           govulncheck -format text ./... | tee govulncheck.txt
           rc_text=$?
           govulncheck -format sarif ./... > govulncheck.sarif || true
           set -e
           echo "exit_code=$rc_text" >> "$GITHUB_OUTPUT"
-          if [ "$rc_text" -ne 0 ]; then
-            echo "::warning::govulncheck reported reachable vulnerabilities (see uploaded artifact)"
+          allowlist="${GITHUB_WORKSPACE}/scripts/scan-allowlist.sh"
+          # Exit 3 is "findings"; -format json exits 0 with or without them.
+          if [ "$rc_text" -eq 0 ]; then
+            bash "$allowlist" govulncheck
+          elif [ "$rc_text" -eq 3 ] &&
+            govulncheck -format json ./... > govulncheck.json &&
+            bash "$allowlist" govulncheck govulncheck.json; then
+            echo "::notice::every govulncheck finding is in the allowlist"
+          else
+            echo "::warning::govulncheck found vulnerabilities or could not run (see uploaded artifact)"
+            exit "$rc_text"
           fi
-          exit "$rc_text"
       - name: Upload govulncheck report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -2766,6 +2780,7 @@ jobs:
           path: |
             govulncheck.txt
             govulncheck.sarif
+            govulncheck.json
           if-no-files-found: warn
 
   govulncheck-stub:
@@ -3158,15 +3173,22 @@ jobs:
         id: audit
         run: |
           set +e
+          # The step's shell has no pipefail; without it $? is tee's status.
+          set -o pipefail
           npm audit --omit=dev --audit-level=high --workspace web | tee npm-audit.txt
           rc=$?
           npm audit --omit=dev --audit-level=high --workspace web --json > npm-audit.json || true
           set -e
           echo "exit_code=$rc" >> "$GITHUB_OUTPUT"
-          if [ "$rc" -ne 0 ]; then
-            echo "::warning::npm audit reported HIGH/CRITICAL vulnerabilities in the runtime tree (see uploaded artifact)"
+          allowlist="${GITHUB_WORKSPACE}/scripts/scan-allowlist.sh"
+          if [ "$rc" -eq 0 ]; then
+            bash "$allowlist" npm
+          elif bash "$allowlist" npm npm-audit.json; then
+            echo "::notice::every HIGH/CRITICAL npm advisory is in the allowlist"
+          else
+            echo "::warning::npm audit found HIGH/CRITICAL vulnerabilities in the runtime tree or could not run (see uploaded artifact)"
+            exit "$rc"
           fi
-          exit "$rc"
       - name: Upload npm-audit report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

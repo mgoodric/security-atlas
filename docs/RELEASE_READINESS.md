@@ -465,6 +465,7 @@ Set `TAG` to the just-shipped tag.
 
 ```sh
 TAG=vX.Y.Z
+TAG_RE=$(printf '%s' "$TAG" | sed 's/\./\\./g')
 REPO=mgoodric/security-atlas
 ```
 
@@ -514,7 +515,7 @@ for asset in "" .sigstore.json; do
   curl -fsSL -O "https://github.com/${REPO}/releases/download/${TAG}/security-atlas_${VERSION}_checksums.txt${asset}"
 done
 cosign verify-blob \
-  --certificate-identity-regexp "https://github.com/${REPO}/\\.github/workflows/release\\.yml@.*" \
+  --certificate-identity-regexp "^https://github\.com/${REPO}/\.github/workflows/release\.yml@refs/tags/${TAG_RE}$" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --bundle "security-atlas_${VERSION}_checksums.txt.sigstore.json" \
   "security-atlas_${VERSION}_checksums.txt"
@@ -574,13 +575,15 @@ Every security-atlas release artifact carries, at minimum:
 | Binary archives             | cosign on `checksums.txt`²    | `attest-build-provenance` (slice 451) | per-archive `*.spdx.sbom.json` (slice 451) |
 | OSCAL evidence bundles      | cosign on the bundle³         | n/a (runtime artifact, not CI-built)  | n/a                                        |
 
-¹ Edge / `:main-<sha7>` images are unsigned by design — the keyless guarantee is bound to release-cut tag identity (slice 207 D1, re-confirmed slice 451). They still carry provenance + SBOM; verify those instead.
+¹ Edge / `:main-<sha7>` images are unsigned by design — the keyless guarantee is bound to release-cut tag identity (slice 207 D1, re-confirmed slice 451). They still carry provenance + SBOM; verify those instead. Edge provenance is signed on `main`, so end the identity pattern in 12.1 with `@refs/heads/main$` in place of the tag ref.
 ² cosign signs the aggregate `checksums.txt`; the **per-artifact** integrity binding is the SLSA provenance (which attests each archive digest individually). Verify both.
 ³ The OSCAL-bundle signing path is a distinct **runtime** surface (`internal/oscal/sign.go`, ADR-0010 row 2) — out of scope for the release pipeline; documented here only so a verifier has the full picture.
 
 Replace `vX.Y.Z` / `X.Y.Z` with the release you are verifying throughout.
 
 ### 12.1 Containers
+
+Images are signed from v2.1.0 on: an earlier release has no image signature.
 
 `container-publish.yml` publishes five images. Run the commands below once for
 each, changing `IMAGE`:
@@ -597,6 +600,7 @@ v2.1.0 and earlier releases have no `-oscal-bridge` image.
 REPO=mgoodric/security-atlas
 IMAGE=ghcr.io/mgoodric/security-atlas
 TAG=vX.Y.Z
+TAG_RE=$(printf '%s' "$TAG" | sed 's/\./\\./g')
 ```
 
 Resolve the image to its immutable digest:
@@ -611,15 +615,15 @@ DIGEST=$(docker buildx imagetools inspect "${IMAGE}:${TAG}" \
 ```sh
 gh attestation verify "oci://${IMAGE}@${DIGEST}" \
   --repo "${REPO}" \
-  --cert-identity-regex "https://github.com/${REPO}/\.github/workflows/container-publish\.yml@.*" \
+  --cert-identity-regex "^https://github\.com/${REPO}/\.github/workflows/container-publish\.yml@refs/tags/${TAG_RE}$" \
   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 2. cosign signature. Stable tags only: `:edge` is deliberately unsigned.
 
 ```sh
-cosign verify "${IMAGE}:${TAG}" \
-  --certificate-identity-regexp "https://github.com/${REPO}/\.github/workflows/container-publish\.yml@.*" \
+cosign verify "${IMAGE}@${DIGEST}" \
+  --certificate-identity-regexp "^https://github\.com/${REPO}/\.github/workflows/container-publish\.yml@refs/tags/${TAG_RE}$" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
@@ -640,6 +644,7 @@ Set `TAG` to the release, and `ASSET` to any released archive.
 ```sh
 REPO=mgoodric/security-atlas
 TAG=vX.Y.Z
+TAG_RE=$(printf '%s' "$TAG" | sed 's/\./\\./g')
 VERSION="${TAG#v}"
 ASSET="security-atlas_${VERSION}_linux_amd64.tar.gz"
 ```
@@ -659,7 +664,7 @@ curl -fsSL -O "${base}/security-atlas_${VERSION}_checksums.txt.sigstore.json"
 
 ```sh
 cosign verify-blob \
-  --certificate-identity-regexp "https://github.com/${REPO}/\.github/workflows/release\.yml@.*" \
+  --certificate-identity-regexp "^https://github\.com/${REPO}/\.github/workflows/release\.yml@refs/tags/${TAG_RE}$" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --bundle "security-atlas_${VERSION}_checksums.txt.sigstore.json" \
   "security-atlas_${VERSION}_checksums.txt"
@@ -679,7 +684,7 @@ sha256sum --ignore-missing -c "security-atlas_${VERSION}_checksums.txt"
 ```sh
 gh attestation verify "${ASSET}" \
   --repo "${REPO}" \
-  --cert-identity-regex "https://github.com/${REPO}/\.github/workflows/release\.yml@.*" \
+  --cert-identity-regex "^https://github\.com/${REPO}/\.github/workflows/release\.yml@refs/tags/${TAG_RE}$" \
   --cert-oidc-issuer https://token.actions.githubusercontent.com
 ```
 

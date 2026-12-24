@@ -220,7 +220,7 @@ func TestIntegration_InstallScriptCosignVerify(t *testing.T) {
 			}
 			argv := strings.Split(strings.TrimSpace(string(logged)), "\n")
 			for _, want := range [][]string{
-				{"--certificate-identity-regexp", `https://github.com/mgoodric/security-atlas/\.github/workflows/release\.yml@.*`},
+				{"--certificate-identity-regexp", `^https://github\.com/mgoodric/security-atlas/\.github/workflows/release\.yml@refs/tags/v[0-9].*$`},
 				{"--certificate-oidc-issuer", "https://token.actions.githubusercontent.com"},
 			} {
 				if i := slices.Index(argv, want[0]); i < 0 || i+1 >= len(argv) || argv[i+1] != want[1] {

@@ -10,7 +10,7 @@
 #
 # Verify a published checksum file post-release:
 #   cosign verify-blob \
-#     --certificate-identity-regexp 'https://github.com/mgoodric/security-atlas/\.github/workflows/release\.yml@.*' \
+#     --certificate-identity-regexp '^https://github\.com/mgoodric/security-atlas/\.github/workflows/release\.yml@refs/tags/v[0-9].*$' \
 #     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
 #     --bundle    security-atlas_<version>_checksums.txt.sigstore.json \
 #     security-atlas_<version>_checksums.txt
@@ -337,7 +337,7 @@ jobs:
             echo "Verifying provenance for ${subject}"
             gh attestation verify "${subject}" \
               --repo "${GITHUB_REPOSITORY}" \
-              --cert-identity-regex "https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/release\.yml@.*" \
+              --cert-identity-regex "^https://github\.com/${GITHUB_REPOSITORY}/\.github/workflows/release\.yml@refs/tags/v[0-9].*$" \
               --cert-oidc-issuer https://token.actions.githubusercontent.com
             echo "provenance OK for ${subject}"
           done
@@ -363,7 +363,7 @@ jobs:
           curl -fSL "${base}/${checksums}" -o "${checksums}"
           curl -fSL "${base}/${bundle}"    -o "${bundle}"
           cosign verify-blob \
-            --certificate-identity-regexp "https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/release\.yml@.*" \
+            --certificate-identity-regexp "^https://github\.com/${GITHUB_REPOSITORY}/\.github/workflows/release\.yml@refs/tags/v[0-9].*$" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --bundle "${bundle}" \
             "${checksums}"

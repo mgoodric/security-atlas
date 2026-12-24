@@ -149,10 +149,14 @@ NOT block the merge button.
 | `codecov/patch`, `codecov/project` | Codecov is a noisy signal — useful as feedback, lethal as a gate.                                                                   |
 | `Go · sqlc generate diff`          | Reports what `sqlc-generate` would produce against the current schema. Adds info without forcing the engineer to regenerate mid-PR. |
 | `branch-protection-drift-live`     | Reports whether live GitHub config has drifted from the JSON. Engineering knob, not a per-PR knob.                                  |
-| `npm-audit`                        | Reports npm advisories. False-positive-prone; tracked separately.                                                                   |
-| `govulncheck`                      | Reports Go module vulnerabilities. Same FP concern as npm-audit.                                                                    |
+| `npm-audit`                        | Reports npm advisories. Does not block a merge, but a red run fails the full run that a release requires.                           |
 | `trivy-image`                      | Container vulnerability scan. Reported on the artifact, not the source.                                                             |
 | `phantom-deps`                     | Detects implicit (un-declared) dependencies. Informational because the noise floor is higher than the signal floor today.           |
+
+`govulncheck` does block a merge: `CI · merge-gate` waits on it. A finding
+from it or from `npm-audit` can be accepted until a set date in
+`scripts/scan-allowlist.txt` (ID, last day, reason); an expired entry fails the
+scan whose ID it carries.
 
 ## The three CI hardening slices
 

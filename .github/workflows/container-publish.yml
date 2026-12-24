@@ -5,7 +5,10 @@ name: container-publish
 #   1. Stable channel — any run on a `refs/tags/v*` ref. release.yml,
 #      which runs on every `v*.*.*` tag push, dispatches this workflow
 #      on the tag (`workflow_dispatch --ref vX.Y.Z`). Builds multi-arch
-#      images tagged `vX.Y.Z`, `X.Y`, `X`, and `latest`.
+#      images tagged `vX.Y.Z`. A plain tag also moves `X.Y` if no release of
+#      that minor line is higher, `X` likewise for its major line, and
+#      `latest` if no release at all is higher. None of the three moves for a
+#      suffixed tag or when releases cannot be listed.
 #
 #      #3114: this used to key on `release: [published]`. v2.0.0's
 #      release was published by GoReleaser under GITHUB_TOKEN after
@@ -99,11 +102,6 @@ on:
   # push), this is the stable channel. By hand, a missed stable build is
   # `gh workflow run container-publish.yml --ref vX.Y.Z`.
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "VERSION build-arg on a non-tag ref (a tag ref uses the tag)"
-        required: false
-        type: string
 
 permissions:
   contents: read
@@ -150,6 +148,18 @@ jobs:
         with:
           egress-policy: audit
           disable-sudo: true
+
+      # Only a `v<number>` tag is signed, so no other tag may publish, and a
+      # hand-started run on a branch has no channel tag. Stop before the build.
+      - name: Refuse a ref that publishes nothing
+        run: |
+          case "${GITHUB_EVENT_NAME} ${GITHUB_REF}" in
+            *" refs/tags/v"[0-9]* | "push refs/heads/main") ;;
+            *)
+              echo "::error::${GITHUB_REF} is not a v<number> tag: nothing is published from it"
+              exit 1
+              ;;
+          esac
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -262,16 +272,16 @@ jobs:
         id: buildtime
         run: echo "value=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
-      - name: Resolve VERSION (release tag, dispatch input, or 'edge')
+      - name: Resolve VERSION (release tag or 'edge')
         id: version
+        # Through env, so the tag name is never read as shell.
+        env:
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [ "${{ startsWith(github.ref, 'refs/tags/v') }}" = "true" ]; then
-            v="${{ github.ref_name }}"
-          elif [ -n "${{ github.event.inputs.tag }}" ]; then
-            v="${{ github.event.inputs.tag }}"
-          else
-            v="edge"
-          fi
+          case "${GITHUB_REF}" in
+            refs/tags/v*) v="${REF_NAME}" ;;
+            *) v=edge ;;
+          esac
           echo "value=${v}" >> "$GITHUB_OUTPUT"
 
       - name: Build + push by digest
@@ -377,6 +387,37 @@ jobs:
         with:
           cosign-release: "v3.1.7"
 
+      # A plain vX.Y.Z tag moves each of these only if no higher plain release is
+      # published in its range: X.Y among X.Y.*, X among X.*, `latest` among all.
+      # If releases cannot be listed all three stay put.
+      - name: Decide which moving tags move
+        id: moving
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          latest=false major=false minor=false
+          if releases=$(gh api --paginate "repos/${REPO}/releases?per_page=100") &&
+            answer=$(jq -rs --arg tag "${TAG}" '
+              def version: capture("^v(?<a>[0-9]+)\\.(?<b>[0-9]+)\\.(?<c>[0-9]+)$")
+                | [.a, .b, .c | tonumber];
+              if length == 0 or any(.[]; type != "array") then error("not a release list") else . end
+              | [add[] | select(.draft | not) | .tag_name | version] as $released
+              | [$tag | version] as $own
+              # Whether none of the releases sharing the first $n numbers is higher.
+              | def newest($n): ($own | length) == 1
+                  and all($released[] | select(.[:$n] == $own[0][:$n]); . <= $own[0]);
+                "\(newest(0)) \(newest(1)) \(newest(2))"
+            ' <<< "${releases}"); then
+            read -r latest major minor <<< "${answer}"
+          else
+            echo "::warning::cannot list releases: latest, X.Y and X stay where they are"
+          fi
+          printf '%s\n' "latest=${latest}" "major=${major}" "minor=${minor}" >> "$GITHUB_OUTPUT"
+
       - name: Extract metadata
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
@@ -388,20 +429,20 @@ jobs:
           # key on `refs/tags/` in github.ref, not on the event name, so
           # they apply to the dispatched run on the tag.
           #
-          # On a tag ref: `vX.Y.Z` + `X.Y` + `X` + `latest`.
-          # On push-to-main: `edge` + `main-<sha7>`.
+          # On a tag ref: `vX.Y.Z`, plus each of `X.Y`, `X` and `latest` that
+          # the `moving` step allows. On push-to-main: `edge` + `main-<sha7>`.
+          # latest=false: by default the action adds `latest` on its own.
+          flavor: latest=false
           tags: |
             type=ref,event=tag
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.moving.outputs.minor == 'true' }}
+            type=semver,pattern={{major}},enable=${{ steps.moving.outputs.major == 'true' }}
+            type=raw,value=latest,enable=${{ steps.moving.outputs.latest == 'true' }}
             type=raw,value=edge,enable=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=sha,prefix=main-,format=short,enable=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
-      # A run started by hand on a branch, `main` included (`edge` needs a push
-      # event), has no channel tag. The per-arch images are already pushed by
-      # digest; stop before the index is pushed or attested.
+      # A run with no channel tag stops before the index is tagged or attested.
       - name: Stop when there is no tag to apply
         run: |
           set -euo pipefail
@@ -457,7 +498,7 @@ jobs:
           set -euo pipefail
           image_ref="${{ matrix.image.target }}@${{ steps.digest.outputs.value }}"
           cosign verify "${image_ref}" \
-            --certificate-identity-regexp "https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/container-publish\.yml@.*" \
+            --certificate-identity-regexp "^https://github\.com/${GITHUB_REPOSITORY}/\.github/workflows/container-publish\.yml@refs/tags/v[0-9].*$" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
           echo "cosign verify OK for ${image_ref}"
 

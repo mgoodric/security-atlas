@@ -46,6 +46,7 @@ public transparency log.
 
 ```sh
 TAG=v1.17.0   # set to the release you downloaded
+TAG_RE=$(printf '%s' "$TAG" | sed 's/\./\\./g')
 VERSION="${TAG#v}"
 BASE="https://github.com/mgoodric/security-atlas/releases/download/${TAG}"
 
@@ -54,7 +55,7 @@ curl -fSL "${BASE}/security-atlas_${VERSION}_checksums.txt.sigstore.json" -o che
 
 # Requires cosign v3.x (brew install cosign, or the release binaries).
 cosign verify-blob \
-  --certificate-identity-regexp 'https://github.com/mgoodric/security-atlas/\.github/workflows/release\.yml@.*' \
+  --certificate-identity-regexp "^https://github\.com/mgoodric/security-atlas/\.github/workflows/release\.yml@refs/tags/${TAG_RE}$" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --bundle checksums.txt.sigstore.json \
   checksums.txt
@@ -77,19 +78,29 @@ loudly rather than shipping silently-broken artifacts.
 ### Verify a published image
 
 Stable release images are also signed with Sigstore keyless OIDC, by
-digest, before the version tags and `latest` are moved to them. Edge images
+digest, before any tag is moved to them. Images are signed from v2.1.0 on:
+an earlier release has no image signature to verify. The moving tags follow plain
+`vX.Y.Z` releases only: `X.Y` the highest of its minor line, `X` the highest of
+its major line, `latest` the highest of all. Edge images
 (`:edge` and `:main-<sha7>`) remain deliberately unsigned; verify their
 provenance instead.
 
 ```sh
 REPO=mgoodric/security-atlas
 IMAGE=ghcr.io/${REPO}   # or ${IMAGE}-cli / ${IMAGE}-web / ${IMAGE}-bootstrap
-TAG=v1.17.0             # set to the release you will run
+TAG=v2.1.0              # set to the release you will run
+TAG_RE=$(printf '%s' "$TAG" | sed 's/\./\\./g')
 
-cosign verify "${IMAGE}:${TAG}" \
-  --certificate-identity-regexp "https://github.com/${REPO}/\.github/workflows/container-publish\.yml@.*" \
+DIGEST=$(docker buildx imagetools inspect "${IMAGE}:${TAG}" \
+  --format '{{json .Manifest.Digest}}' | tr -d '"')
+
+cosign verify "${IMAGE}@${DIGEST}" \
+  --certificate-identity-regexp "^https://github\.com/${REPO}/\.github/workflows/container-publish\.yml@refs/tags/${TAG_RE}$" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
+
+Then pull or deploy `${IMAGE}@${DIGEST}`, not the tag: a tag can be moved after
+you checked it.
 
 The container publish workflow self-verifies the signature for every
 stable release image before the job can pass.
@@ -139,8 +150,8 @@ cannot be installed this way: verify them by hand, or use the default
 
 Semver. Tags are `vMAJOR.MINOR.PATCH`. A version with a suffix (`-rc.1`,
 `-beta.2`) stays a prerelease on GitHub after it is published; the others
-become a normal release and `latest` then. A suffixed tag still moves the
-container images' `latest` tag.
+become a normal release and `latest` then. A suffixed tag does not move the
+container images' `latest`, `X` or `X.Y` tags.
 
 ## Release notes (AC-6)
 
@@ -167,6 +178,9 @@ Groups (see `.goreleaser.yaml` → `changelog`):
    only the brew push is skipped. Re-run after fixing.
 
 **Do not retag.** Roll forward with the next patch.
+
+An abandoned higher release still counts: it holds the image `latest`, and the
+`X` and `X.Y` it belongs to, until a release above it is published.
 
 ## Local validation
 

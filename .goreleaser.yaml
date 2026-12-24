@@ -163,7 +163,7 @@ signs:
   # Keyless OIDC signing via Sigstore/Fulcio. No private key in secrets.
   # The workflow grants id-token: write so cosign can mint a short-lived
   # certificate. Verifiers use cosign verify-blob with:
-  #   --certificate-identity-regexp 'https://github.com/mgoodric/security-atlas/.github/workflows/release.yml@.*'
+  #   --certificate-identity-regexp '^https://github\.com/mgoodric/security-atlas/\.github/workflows/release\.yml@refs/tags/v[0-9].*$'
   #   --certificate-oidc-issuer https://token.actions.githubusercontent.com
   #   --bundle security-atlas_<version>_checksums.txt.sigstore.json
   #
@@ -221,7 +221,7 @@ release:
 
     ```sh
     cosign verify-blob \
-      --certificate-identity-regexp 'https://github.com/mgoodric/security-atlas/\.github/workflows/release\.yml@.*' \
+      --certificate-identity-regexp '^https://github\.com/mgoodric/security-atlas/\.github/workflows/release\.yml@refs/tags/v[0-9].*$' \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com \
       --bundle {{ .ProjectName }}_{{ .Version }}_checksums.txt.sigstore.json \
       {{ .ProjectName }}_{{ .Version }}_checksums.txt
@@ -236,11 +236,18 @@ release:
     ```sh
     IMAGE=ghcr.io/mgoodric/security-atlas
     TAG=v{{ .Version }}
+    TAG_RE=$(printf '%s' "$TAG" | sed 's/\./\\./g')
 
-    cosign verify "${IMAGE}:${TAG}" \
-      --certificate-identity-regexp 'https://github.com/mgoodric/security-atlas/\.github/workflows/container-publish\.yml@.*' \
+    DIGEST=$(docker buildx imagetools inspect "${IMAGE}:${TAG}" \
+      --format '{{ "{{json .Manifest.Digest}}" }}' | tr -d '"')
+
+    cosign verify "${IMAGE}@${DIGEST}" \
+      --certificate-identity-regexp "^https://github\.com/mgoodric/security-atlas/\.github/workflows/container-publish\.yml@refs/tags/${TAG_RE}$" \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com
     ```
+
+    Then pull or deploy `${IMAGE}@${DIGEST}`, not the tag: a tag can be moved after
+    you checked it.
   footer: |
     ---
     Full changelog: https://github.com/mgoodric/security-atlas/compare/{{ .PreviousTag }}...{{ .Tag }}
