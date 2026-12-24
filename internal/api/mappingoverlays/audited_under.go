@@ -3,7 +3,8 @@ package mappingoverlays
 // The "audited under" report (#1801):
 //
 //	GET /v1/mapping-overlays/audited-under         JSON (?framework=<slug>&limit=<n>)
-//	GET /v1/mapping-overlays/audited-under/export  the same rows as CSV
+//	GET /v1/mapping-overlays/audited-under/export  the same as CSV: gap rows,
+//	    then unresolved references, told apart by the row_type column
 //
 // Read-only and tenant-scoped like the overlay list: any credential of the
 // tenant may read it, and RLS binds every row.

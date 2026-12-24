@@ -372,6 +372,12 @@ page. Add a single one on the audited-under page, which offers it for a
 criterion it lists as a gap; for any other, load a one-row file. These
 actions are for admins and GRC engineers; everyone else reads the lists.
 
+The audited-under report and its CSV export look up each tested-under
+reference in the framework's current version, yours included. If your
+framework and a bundled one share a slug, yours wins. In the CSV the last
+column, `row_type`, says `gap`, or `unresolved` for a reference that names no
+requirement.
+
 ## Where SOC 2 v2017 came from
 
 The crosswalk at `data/crosswalks/soc2-tsc-2017.yaml` is a

@@ -20,21 +20,11 @@ import (
 	"github.com/mgoodric/security-atlas/internal/scfrelease/scfreleasetest"
 )
 
-// uploadSheet previews and confirms csvText as name at version, and returns
-// the new version's id and the framework's slug.
-func (e env) uploadSheet(t *testing.T, tn tenantEnv, name, version, csvText string) (versionID, slug string) {
+// uploadSheet adds rows ("Code,Title" without the header) as name at version,
+// and returns the new version's id and the framework's slug.
+func (e env) uploadSheet(t *testing.T, tn tenantEnv, name, version, rows string) (versionID, slug string) {
 	t.Helper()
-	fields := map[string]string{"name": name, "version": version}
-	p := e.upload(t, previewPath, tn.admin, "r.csv", []byte(csvText), fields)
-	if p.status != http.StatusOK {
-		t.Fatalf("preview: %d %s", p.status, p.raw)
-	}
-	fields["preview_sha256"], _ = p.body["preview_sha256"].(string)
-	added := e.upload(t, confirmPath, tn.admin, "r.csv", []byte(csvText), fields)
-	if added.status != http.StatusCreated {
-		t.Fatalf("add: %d %s", added.status, added.raw)
-	}
-	versionID = added.body["framework_version_id"].(string)
+	versionID = e.addSheet(t, tn, name, version, rows)
 	r := e.get(t, "/v1/frameworks/versions/"+versionID+"/requirements", tn.admin)
 	return versionID, r.body["framework"].(map[string]any)["slug"].(string)
 }
@@ -129,13 +119,13 @@ func TestOwnFramework_AuditedUnderKeepsTenantsApart(t *testing.T) {
 
 	// The same name, slug and codes in both, told apart by their titles.
 	name := "Shared Rules " + uuid.NewString()[:8]
-	aVersion, slug := e.uploadSheet(t, a, name, "1", "Requirement ID,Name\nA.1,Alpha one\n")
-	bVersion, bSlug := e.uploadSheet(t, b, name, "1", "Requirement ID,Name\nA.1,Bravo one\n")
+	aVersion, slug := e.uploadSheet(t, a, name, "1", "A.1,Alpha one\n")
+	bVersion, bSlug := e.uploadSheet(t, b, name, "1", "A.1,Bravo one\n")
 	if slug != bSlug {
 		t.Fatalf("slugs differ: %q, %q; the test needs one slug", slug, bSlug)
 	}
 	// Only B has this one, and A's control names it.
-	_, onlyB := e.uploadSheet(t, b, "Bravo Only "+uuid.NewString()[:8], "1", "Requirement ID,Name\nZ.1,Bravo secret\n")
+	_, onlyB := e.uploadSheet(t, b, "Bravo Only "+uuid.NewString()[:8], "1", "Z.1,Bravo secret\n")
 	e.setTestedUnder(t, a.id, [2]string{slug, "A.1"}, [2]string{onlyB, "Z.1"})
 	e.setTestedUnder(t, b.id, [2]string{slug, "A.1"}, [2]string{onlyB, "Z.1"})
 
@@ -179,7 +169,7 @@ func TestOwnFramework_AuditedUnderResolvesTheCurrentVersion(t *testing.T) {
 	e.control(t, a.id)
 
 	name := "Versioned Rules " + uuid.NewString()[:8]
-	v1, slug := e.uploadSheet(t, a, name, "1", "Requirement ID,Name\nA.1,One\nA.3,Three\n")
+	v1, slug := e.uploadSheet(t, a, name, "1", "A.1,One\nA.3,Three\n")
 	t.Cleanup(func() {
 		if _, err := e.migrate.Exec(context.Background(),
 			`DELETE FROM fw_to_scf_overlay_edges WHERE tenant_id = $1`, a.id); err != nil {
@@ -196,7 +186,7 @@ func TestOwnFramework_AuditedUnderResolvesTheCurrentVersion(t *testing.T) {
 	}
 
 	// Version 2 drops A.3, and the mapping stays on version 1.
-	v2, _ := e.uploadSheet(t, a, name, "2", "Requirement ID,Name\nA.1,One again\n")
+	v2, _ := e.uploadSheet(t, a, name, "2", "A.1,One again\n")
 	old, cur := e.browse(t, v1, a.admin)["A.1"].id, e.browse(t, v2, a.admin)["A.1"].id
 	after := e.audited(t, a.admin, "?framework="+slug)
 	if len(after.Rows) != 1 || after.Rows[0].FrameworkVersion != "2" || after.Rows[0].RequirementID != cur || cur == old {
@@ -219,7 +209,7 @@ func TestOwnFramework_AuditedUnderCSVListsUnresolvedAndNeutralises(t *testing.T)
 	scfreleasetest.LoadAB(t, e.migrate)
 	a := e.tenant(t)
 	e.control(t, a.id)
-	_, slug := e.uploadSheet(t, a, "Formula Rules "+uuid.NewString()[:8], "1", "Requirement ID,Name\nA.1,=1+1\n")
+	_, slug := e.uploadSheet(t, a, "Formula Rules "+uuid.NewString()[:8], "1", "A.1,=1+1\n")
 
 	e.setTestedUnder(t, a.id, [2]string{"=cmd|x", "+A.9"})
 	recs, _ := e.auditedCSV(t, a.admin, "")

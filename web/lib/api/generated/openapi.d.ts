@@ -3988,7 +3988,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/mapping-overlays/audited-under/export — the audited-under report as CSV, streamed; X-Atlas-Truncated and X-Atlas-Unresolved-References headers; ?framework, ?limit */
+        /** GET /v1/mapping-overlays/audited-under/export — the audited-under report as CSV, streamed: its gap rows, then one row per unresolved tested-under reference, told apart by the last column, row_type (gap or unresolved); X-Atlas-Truncated and X-Atlas-Unresolved-References headers; ?framework, ?limit */
         get: operations["get-v1-mapping-overlays-audited-under-export"];
         put?: never;
         post?: never;
