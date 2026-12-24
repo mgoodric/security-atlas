@@ -15,7 +15,7 @@ metrics:
       Sum of the residual severity scores (0 to 25 each) of open risks that
       are not accepted, or whose acceptance is not yet approved. A score, not
       a dollar amount: FAIR risks are left out.
-    unit: dollars_ale
+    unit: count
     cadence: weekly
     compute_strategy: computed
     compute_evaluator: open_risk_financial_exposure

@@ -91,6 +91,10 @@ for fp in files:
         file_section.append(
             f"| `{m['id']}` | {m['level']} | {m['cadence']} | {compute} | {m['unit']} | {notes_short} |"
         )
+    # Optional one-line notes the 80-character Notes cell cannot hold.
+    for m in metrics:
+        if m.get("reference_note"):
+            file_section.append(f"\n`{m['id']}`: {m['reference_note'].strip()}")
     per_file_sections.append("\n".join(file_section))
 
 # Overview table.

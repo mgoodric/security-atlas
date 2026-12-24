@@ -139,7 +139,8 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Note, error) {
 		return Note{}, err
 	}
 	var out Note
-	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) error {
+		q := dbx.New(tx)
 		params := dbx.CreateAuditNoteParams{
 			ID:            pgUUID(uuid.New()),
 			TenantID:      pgUUID(tenantID),
@@ -178,7 +179,8 @@ func (s *Store) CreateV2(ctx context.Context, in CreateInput) (CreatedWithThread
 		return CreatedWithThread{}, err
 	}
 	var out CreatedWithThread
-	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) error {
+		q := dbx.New(tx)
 		// Parent-match guard: when ParentNoteID is set, the parent row
 		// must exist in the same tenant + audit_period + scope_type +
 		// scope_id. We reuse GetAuditNoteByIDForReader with the caller
@@ -270,7 +272,8 @@ func (s *Store) Get(ctx context.Context, id uuid.UUID, authorUserID string) (Not
 		return Note{}, fmt.Errorf("auditnotes: author_user_id must be non-empty")
 	}
 	var out Note
-	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) error {
+		q := dbx.New(tx)
 		row, err := q.GetAuditNoteByID(ctx, dbx.GetAuditNoteByIDParams{
 			TenantID:     pgUUID(tenantID),
 			ID:           pgUUID(id),
@@ -297,7 +300,8 @@ func (s *Store) GetForReader(ctx context.Context, id uuid.UUID, callerUserID str
 		return Note{}, fmt.Errorf("auditnotes: caller user_id must be non-empty")
 	}
 	var out Note
-	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) error {
+		q := dbx.New(tx)
 		row, err := q.GetAuditNoteByIDForReader(ctx, dbx.GetAuditNoteByIDForReaderParams{
 			TenantID:     pgUUID(tenantID),
 			ID:           pgUUID(id),
@@ -323,7 +327,8 @@ func (s *Store) ListForAuthorAndPeriod(ctx context.Context, periodID uuid.UUID, 
 		return nil, fmt.Errorf("auditnotes: author_user_id must be non-empty")
 	}
 	var out []Note
-	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) error {
+		q := dbx.New(tx)
 		rows, err := q.ListAuditNotesForAuthorAndPeriod(ctx, dbx.ListAuditNotesForAuthorAndPeriodParams{
 			TenantID:      pgUUID(tenantID),
 			AuditPeriodID: pgUUID(periodID),
@@ -356,7 +361,8 @@ func (s *Store) ListThreadForScope(ctx context.Context, periodID uuid.UUID, scop
 		return nil, fmt.Errorf("auditnotes: caller user_id must be non-empty")
 	}
 	var out []Note
-	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) error {
+		q := dbx.New(tx)
 		rows, err := q.ListThreadForScope(ctx, dbx.ListThreadForScopeParams{
 			TenantID:      pgUUID(tenantID),
 			AuditPeriodID: pgUUID(periodID),
@@ -399,7 +405,7 @@ func (s *Store) validate(in CreateInput, requireVisibility bool) error {
 }
 
 // inTx mirrors the slice-028 period.Store.inTx pattern.
-func (s *Store) inTx(ctx context.Context, fn func(context.Context, *dbx.Queries, uuid.UUID) error) error {
+func (s *Store) inTx(ctx context.Context, fn func(context.Context, pgx.Tx, uuid.UUID) error) error {
 	tenantStr, err := tenancy.TenantFromContext(ctx)
 	if err != nil {
 		return err
@@ -417,8 +423,7 @@ func (s *Store) inTx(ctx context.Context, fn func(context.Context, *dbx.Queries,
 	if err := tenancy.ApplyTenant(ctx, tx); err != nil {
 		return err
 	}
-	q := dbx.New(tx)
-	if err := fn(ctx, q, tenantID); err != nil {
+	if err := fn(ctx, tx, tenantID); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

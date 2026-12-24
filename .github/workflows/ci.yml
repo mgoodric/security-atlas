@@ -1478,6 +1478,10 @@ jobs:
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      # The Python of deploy/docker/oscal-bridge.Dockerfile; change them
+      # together. Without it uv takes a newer interpreter (#3411).
+      UV_PYTHON: "3.11"
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -1501,16 +1505,21 @@ jobs:
         run: |
           uv tool run ruff@0.7.0 check oscal-bridge
           uv tool run ruff@0.7.0 format --check oscal-bridge
-      - name: Test (pytest — unit + in-process gRPC server)
+      - name: Test on Python 3.11 (pytest — unit + in-process gRPC server)
         working-directory: oscal-bridge
-        run: PYTHONPATH=. uv run --extra test python -m pytest tests/ -q
+        run: |
+          uv run --extra test python -c 'import sys; print(sys.version); assert sys.version_info[:2] == (3, 11)'
+          PYTHONPATH=. uv run --extra test python -m pytest tests/ -q
       # Issue #1875: the bridge declares requires-python >=3.11; also run the
       # suite on 3.12, in its own environment so the 3.11 one is untouched.
+      # --python overrides the job's UV_PYTHON.
       - name: Test on Python 3.12 (pytest)
         working-directory: oscal-bridge
         env:
           UV_PROJECT_ENVIRONMENT: ${{ github.workspace }}/.venv-py312
-        run: PYTHONPATH=. uv run --python 3.12 --extra test python -m pytest tests/ -q
+        run: |
+          uv run --python 3.12 --extra test python -c 'import sys; print(sys.version); assert sys.version_info[:2] == (3, 12)'
+          PYTHONPATH=. uv run --python 3.12 --extra test python -m pytest tests/ -q
 
   oscal-bridge-stub:
     name: OSCAL bridge · Python (ruff + pytest)

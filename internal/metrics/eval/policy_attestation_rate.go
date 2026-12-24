@@ -16,7 +16,7 @@ import (
 
 // policyAttestationRateEvaluator computes acknowledgments received over
 // acknowledgments required, across the published policy versions: the
-// policies list's own rule and query, so the two pages agree. A version
+// policies list's own rule, so the two pages agree. A version
 // requires one from each distinct active user holding a role its audience
 // names, and one counts when that user acknowledged the version inside
 // policy.AcknowledgmentFreshness.
@@ -43,27 +43,18 @@ func (e *policyAttestationRateEvaluator) Compute(ctx context.Context) (Result, e
 	if e.asOf != nil {
 		now = *e.asOf
 	}
-	var expected, got int
+	var counts dbx.CountPolicyAcknowledgmentsRow
 	if err := e.db.read(ctx, func(tx pgx.Tx) error {
-		rows, err := dbx.New(tx).ListPoliciesWithAckRate(ctx, dbx.ListPoliciesWithAckRateParams{
+		var err error
+		counts, err = dbx.New(tx).CountPolicyAcknowledgments(ctx, dbx.CountPolicyAcknowledgmentsParams{
 			TenantID:        pgtype.UUID{Bytes: tenantID, Valid: true},
 			FreshnessCutoff: pgtype.Timestamptz{Time: now.Add(-policy.AcknowledgmentFreshness), Valid: true},
 		})
-		if err != nil {
-			return err
-		}
-		for _, r := range rows {
-			// nil on a version that is not published.
-			if r.AckDenominator != nil && r.AckNumerator != nil {
-				expected += int(*r.AckDenominator)
-				got += int(*r.AckNumerator)
-			}
-		}
-		return nil
+		return err
 	}); err != nil {
 		return Result{}, fmt.Errorf("policy_attestation_rate: query: %w", err)
 	}
-	return policyAttestationRateResult(expected, got), nil
+	return policyAttestationRateResult(int(counts.Expected), int(counts.Got)), nil
 }
 
 func policyAttestationRateResult(expected, got int) Result {
