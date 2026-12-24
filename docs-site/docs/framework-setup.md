@@ -356,6 +356,10 @@ anchor, SCF release, relationship, strength, rationale and source, and gets
 its own entry in the audit log, naming you and the mapping it was copied
 from. The earlier version's mappings stay as they are.
 
+Carrying over writes your mappings, so it takes a sign-in to the web app
+([#3329](https://github.com/mgoodric/security-atlas/issues/3329)): a
+command-line or API-key token is refused with 403 `web_sign_in_required`.
+
 When a new SCF release is imported, a mapping whose anchor kept its code and
 title is carried over. Any other stays on the old release, stops counting,
 and the requirement reads **Needs remapping**: map it again and retire the
