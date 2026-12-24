@@ -67,6 +67,7 @@ it("offers a retry, not a manual write, for a withheld draft", () => {
   expect(
     withheldMessage(
       "The AI draft had no citations and was withheld. Write the section manually.",
+      true,
     ),
   ).toBe(
     "The AI draft had no citations and was withheld. Try generating again.",
@@ -74,10 +75,16 @@ it("offers a retry, not a manual write, for a withheld draft", () => {
   expect(
     withheldMessage(
       "Board-narrative AI is temporarily unavailable. Write the section manually or try again.",
+      true,
     ),
   ).toBe(
     "Board-narrative AI is temporarily unavailable. Try generating again.",
   );
+});
+
+it("shows a server refusal as it is", () => {
+  const refusal = "no program posture data to summarize for this period";
+  expect(withheldMessage(refusal, false)).toBe(refusal);
 });
 
 it("warns about exactly what regenerating loses", () => {

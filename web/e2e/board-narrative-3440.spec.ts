@@ -260,6 +260,31 @@ test("regenerating asks before discarding edits or a newer approval", async ({
   expect(sent).toHaveLength(0);
 });
 
+test("a changed record closes an open confirmation", async ({
+  authedPage: page,
+}) => {
+  const sections = [
+    record("control_coverage_summary"),
+    record("risk_posture_summary"),
+  ];
+  const sent = await open(page, sections);
+  const coverage = card(page, "control_coverage_summary");
+
+  await coverage.getByTestId("narrative-reject").click();
+  await expect(coverage.getByTestId("narrative-confirm")).toBeVisible();
+
+  // A newer draft arrives with the refetch another section's action causes.
+  Object.assign(sections[0], {
+    content_hash: "hash-newer",
+    updated_at: "2026-07-03T00:00:00Z",
+  });
+  await card(page, "risk_posture_summary")
+    .getByTestId("narrative-approve")
+    .click();
+  await expect(coverage.getByTestId("narrative-confirm")).toHaveCount(0);
+  expect(sent.map((s) => s.path)).toEqual(["approve"]);
+});
+
 test("a failed permission check is reported", async ({ authedPage: page }) => {
   await open(page, [record("control_coverage_summary")], { meFails: true });
   await expect(page.getByTestId("narrative-me-error")).toBeVisible();

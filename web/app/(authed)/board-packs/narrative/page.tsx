@@ -61,19 +61,21 @@ function Section({
   onChanged: () => Promise<unknown>;
 }) {
   const [text, setText] = useState(stored ? storedText(stored) : "");
-  // A changed record starts the editor again from the server. The section
-  // stays mounted, so focus can be put on its heading after an action.
-  const version = `${stored?.record_id ?? ""}:${stored?.updated_at ?? ""}`;
-  const [loaded, setLoaded] = useState(version);
-  if (loaded !== version) {
-    setLoaded(version);
-    setText(stored ? storedText(stored) : "");
-  }
   // What the open confirmation says would be lost, or null when none is open.
   const [confirming, setConfirming] = useState<{
     action: "regenerate" | "reject";
     prompt: string;
   } | null>(null);
+  // A changed record starts the editor again from the server and closes an
+  // open confirmation, whose prompt was about the old one. The section stays
+  // mounted, so focus can be put on its heading after an action.
+  const version = `${stored?.record_id ?? ""}:${stored?.updated_at ?? ""}`;
+  const [loaded, setLoaded] = useState(version);
+  if (loaded !== version) {
+    setLoaded(version);
+    setText(stored ? storedText(stored) : "");
+    setConfirming(null);
+  }
   const [withheld, setWithheld] = useState<NarrativeViewModel | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const rejectRef = useRef<HTMLButtonElement>(null);
@@ -241,7 +243,10 @@ function Section({
           <Alert variant="destructive" data-testid="narrative-withheld">
             <AlertTitle>No new draft</AlertTitle>
             <AlertDescription>
-              {withheldMessage(withheld.message)}
+              {withheldMessage(
+                withheld.message,
+                withheld.status === "suppressed",
+              )}
               {stored ? " The stored text is unchanged." : null}
             </AlertDescription>
           </Alert>

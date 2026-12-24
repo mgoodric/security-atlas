@@ -75,12 +75,11 @@ export function approvalBlocker(
 }
 
 // The withheld-draft copy says to write the section by hand. This page has no
-// editor for a section with nothing stored, so it offers a retry instead.
-export function withheldMessage(message: string): string {
-  return `${message.replace(
-    / Write the section manually[^.]*\./,
-    "",
-  )} Try generating again.`;
+// editor for a section with nothing stored, so that sentence is dropped, and a
+// withheld draft offers a retry instead. Other messages are shown as they are.
+export function withheldMessage(message: string, suppressed: boolean): string {
+  const text = message.replace(/ Write the section manually[^.]*\./, "");
+  return suppressed ? `${text} Try generating again.` : text;
 }
 
 // What regenerating would destroy, or "" when there is nothing to lose.
