@@ -141,4 +141,28 @@ func TestCoverage_RejectedEdgeEarnsNoCredit(t *testing.T) {
 	if f, r, c := covered(); !f || !r || !c {
 		t.Fatalf("restored edge: want covered on every traversal, got forward=%v reverse=%v control=%v", f, r, c)
 	}
+
+	// #3344: both reads carry the control's own ID.
+	if _, err := pool.Exec(ctx, `UPDATE controls SET external_refs = $2::jsonb WHERE id = $1`,
+		cid, `[{"system":"organisation","kind":"reference","id":"ACME-21"}]`); err != nil {
+		t.Fatalf("set own ID: %v", err)
+	}
+	type named struct {
+		ID           string `json:"id"`
+		OrgControlID string `json:"org_control_id"`
+	}
+	var byRequirement struct {
+		Controls []named `json:"controls"`
+	}
+	decode("/v1/requirements/"+reqID.String()+"/coverage", &byRequirement)
+	if len(byRequirement.Controls) != 1 || byRequirement.Controls[0].OrgControlID != "ACME-21" {
+		t.Errorf("requirement coverage controls = %+v", byRequirement.Controls)
+	}
+	var byControl struct {
+		Control named `json:"control"`
+	}
+	decode("/v1/controls/"+cid.String()+"/coverage", &byControl)
+	if byControl.Control.OrgControlID != "ACME-21" {
+		t.Errorf("control coverage control = %+v", byControl.Control)
+	}
 }

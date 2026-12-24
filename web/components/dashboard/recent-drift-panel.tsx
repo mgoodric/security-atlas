@@ -17,6 +17,7 @@ import {
   summarizeDrift,
 } from "@/components/dashboard/recent-drift-summary";
 import type { DriftReport } from "@/lib/api/dashboard";
+import { useOwnControlNames } from "@/lib/use-own-control-names";
 
 export function RecentDriftPanel({
   report,
@@ -25,6 +26,8 @@ export function RecentDriftPanel({
   report: DriftReport | undefined;
   state: PanelState;
 }) {
+  // #3344: a control with its own ID is named by it.
+  const { ownId } = useOwnControlNames();
   const summary = report ? summarizeDrift(report) : null;
   const gains = report?.started_passing ?? [];
   const losses = report?.flipped_out ?? [];
@@ -84,7 +87,7 @@ export function RecentDriftPanel({
                       href={`/controls/${encodeURIComponent(row.control_id)}`}
                       className="font-medium hover:underline"
                     >
-                      {row.control_id.slice(0, 8)}
+                      {ownId(row.control_id) ?? row.control_id.slice(0, 8)}
                     </Link>
                     <span className="font-mono text-xs text-destructive">
                       {row.current_result}
@@ -114,7 +117,7 @@ export function RecentDriftPanel({
                     href={`/controls/${encodeURIComponent(row.control_id)}`}
                     className="font-medium hover:underline"
                   >
-                    {row.control_id.slice(0, 8)}
+                    {ownId(row.control_id) ?? row.control_id.slice(0, 8)}
                   </Link>
                   <span className="font-mono text-xs text-muted-foreground">
                     started passing

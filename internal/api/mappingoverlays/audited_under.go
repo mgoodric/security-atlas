@@ -33,6 +33,7 @@ type gapWire struct {
 	ControlID        string          `json:"control_id"`
 	ControlBundleID  string          `json:"control_bundle_id"`
 	ControlTitle     string          `json:"control_title"`
+	OrgControlID     string          `json:"org_control_id"`
 	AnchorID         *string         `json:"anchor_id"`
 	AnchorCode       string          `json:"anchor_code,omitempty"`
 	AnchorSCFRelease string          `json:"anchor_scf_release,omitempty"`
@@ -52,6 +53,7 @@ func gapWireFrom(g mappingoverlay.Gap) gapWire {
 		ControlID:        g.ControlID.String(),
 		ControlBundleID:  g.ControlBundleID,
 		ControlTitle:     g.ControlTitle,
+		OrgControlID:     g.OrgControlID,
 		AnchorCode:       g.AnchorCode,
 		AnchorSCFRelease: g.AnchorSCFRelease,
 		AnchorFit:        g.AnchorFit,
@@ -84,6 +86,7 @@ type unresolvedWire struct {
 	ControlID       string `json:"control_id"`
 	ControlBundleID string `json:"control_bundle_id"`
 	ControlTitle    string `json:"control_title"`
+	OrgControlID    string `json:"org_control_id"`
 	System          string `json:"system"`
 	Code            string `json:"code"`
 	TestedUnderNote string `json:"tested_under_note,omitempty"`
@@ -145,6 +148,7 @@ func (h *Handler) AuditedUnder(w http.ResponseWriter, r *http.Request) {
 			ControlID:       u.ControlID.String(),
 			ControlBundleID: u.ControlBundleID,
 			ControlTitle:    u.ControlTitle,
+			OrgControlID:    u.OrgControlID,
 			System:          u.System,
 			Code:            u.Code,
 			TestedUnderNote: u.TestedUnderNote,

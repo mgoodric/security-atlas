@@ -30,9 +30,9 @@ func quoteString(s string) string {
 // sqlLiteralForType renders a pgx-decoded value as a Postgres SQL literal,
 // disambiguated by the column's declared type. A decoded value alone does not
 // always say which SQL type it came from; the column type does. The dump reads
-// json and jsonb columns as text, so they arrive here as strings. Array columns (type ending in "[]") render as a
-// Postgres array literal cast to the column type; everything else falls
-// through to the value-shape renderer.
+// json and jsonb columns as text, so they arrive here as strings. Array
+// columns (type ending in "[]") render as a Postgres array literal cast to the
+// column type; everything else falls through to the value-shape renderer.
 func sqlLiteralForType(v any, dataType string) string {
 	if v == nil {
 		return "NULL"

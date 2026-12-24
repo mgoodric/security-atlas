@@ -1,0 +1,190 @@
+name: cosign-scratch
+
+# #3371: a hand-started try-out of release and image signing with the pinned
+# cosign, on files and an image that are thrown away. #3398: it also attests a
+# throwaway file and verifies that, as release.yml does for release archives.
+# Run it before a release that changes the cosign or attest pin:
+# docs/RELEASE_READINESS.md section 11.0.
+#
+# Each run writes permanent entries to the public Rekor log, the attestation
+# included, and stores that attestation on the repository. Nothing but the
+# maintainer's `gh workflow run cosign-scratch.yml --ref main` starts it.
+#
+# The cosign, attest and image push and tagging commands are the ones release
+# signing (.goreleaser.yaml, release.yml) and container-publish.yml run;
+# internal/oscal/cosign's workflows_test.go keeps them the same.
+# The image goes to a package of its own, `security-atlas-cosign-scratch`.
+# `packages: write` cannot be limited to one package: that image name, and the
+# test that checks it, are what keep release tags, `latest` included, safe.
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: cosign-scratch
+  cancel-in-progress: false
+
+jobs:
+  blob:
+    name: sign-blob + verify-blob
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          cosign-release: "v3.1.7"
+
+      - name: Sign and verify a throwaway file
+        run: |
+          set -euo pipefail
+          artifact=cosign-scratch.txt
+          bundle="${artifact}.sigstore.json"
+          echo "security-atlas cosign scratch run ${GITHUB_RUN_ID}, not a release" > "${artifact}"
+          cosign sign-blob --yes --bundle="${bundle}" "${artifact}"
+          cosign verify-blob \
+            --certificate-identity-regexp "https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/cosign-scratch\.yml@refs/heads/main" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --bundle "${bundle}" \
+            "${artifact}"
+          echo "SCRATCH OK: sign-blob and verify-blob"
+
+  attest:
+    name: attest + verify a throwaway file
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - name: Write a throwaway file
+        run: |
+          set -euo pipefail
+          echo "security-atlas attest scratch run ${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}, not a release" > attest-scratch.txt
+
+      - name: Attest build provenance (SLSA) for release artifacts
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: attest-scratch.txt
+
+      - name: Self-verify SLSA provenance (round-trip)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          subject=attest-scratch.txt
+          gh attestation verify "${subject}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --cert-identity-regex "https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/cosign-scratch\.yml@refs/heads/main" \
+            --cert-oidc-issuer https://token.actions.githubusercontent.com
+          echo "SCRATCH OK: attest and verify provenance"
+
+  image:
+    name: sign + verify a throwaway image
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      packages: write
+    env:
+      IMAGE: ghcr.io/mgoodric/security-atlas-cosign-scratch
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          cosign-release: "v3.1.7"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # FROM scratch with a COPY only, so the arm64 half needs no emulation.
+      - name: Push a throwaway multi-arch index by digest
+        id: digest
+        run: |
+          set -euo pipefail
+          mkdir context
+          echo "security-atlas cosign scratch run ${GITHUB_RUN_ID}, not a release" > context/NOT-A-RELEASE
+          printf 'FROM scratch\nCOPY NOT-A-RELEASE /\n' > context/Dockerfile
+          sources=()
+          for platform in linux/amd64 linux/arm64; do
+            docker buildx build --platform "${platform}" --provenance=true \
+              --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+              --label "org.opencontainers.image.description=Throwaway cosign test image, not a release" \
+              --output "type=image,name=${IMAGE},push-by-digest=true,name-canonical=true,push=true" \
+              --metadata-file build.json context
+            sources+=("${IMAGE}@$(jq -er '."containerimage.digest"' build.json)")
+          done
+          target="${IMAGE}"
+          index=$(docker buildx imagetools create --dry-run "${sources[@]}")
+          expected="sha256:$(printf '%s' "${index}" | sha256sum | cut -d' ' -f1)"
+          docker buildx imagetools create \
+            --metadata-file "${RUNNER_TEMP}/index.json" \
+            -t "${target}@${expected}" "${sources[@]}"
+          digest=$(jq -er '."containerimage.descriptor".digest' "${RUNNER_TEMP}/index.json")
+          echo "value=${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Sign the digest
+        run: |
+          set -euo pipefail
+          image_ref="${IMAGE}@${{ steps.digest.outputs.value }}"
+          cosign sign --yes "${image_ref}"
+
+      - name: Verify the signature
+        run: |
+          set -euo pipefail
+          image_ref="${IMAGE}@${{ steps.digest.outputs.value }}"
+          cosign verify "${image_ref}" \
+            --certificate-identity-regexp "https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/cosign-scratch\.yml@refs/heads/main" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+      - name: Tag the signed index
+        run: |
+          set -euo pipefail
+          digest='${{ steps.digest.outputs.value }}'
+          tags=("${IMAGE}:scratch-not-a-release-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")
+          args=()
+          for tag in "${tags[@]}"; do args+=(-t "${tag}"); done
+          docker buildx imagetools create "${args[@]}" \
+            "${IMAGE}@${digest}"
+          # Every tag must resolve to the digest that was signed.
+          for tag in "${tags[@]}"; do
+            got=$(docker buildx imagetools inspect "${tag}" --format '{{json .Manifest.Digest}}' | tr -d '"')
+            if [ "${got}" != "${digest}" ]; then
+              echo "::error::${tag} resolves to ${got}, not the signed ${digest}"
+              exit 1
+            fi
+            echo "${tag} -> ${got}"
+          done
+
+      - name: Report
+        run: |
+          echo "SCRATCH OK: signed, verified and tagged (${{ steps.digest.outputs.value }})"

@@ -26,6 +26,7 @@ SELECT
     c.applicability_expr,
     c.scf_id,
     c.control_family,
+    control_own_id(c.external_refs) AS org_control_id,
     EXISTS (
         SELECT 1 FROM evidence_records e
         WHERE e.tenant_id = c.tenant_id

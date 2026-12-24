@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -869,6 +870,21 @@ func (s *Store) ListFamilies(ctx context.Context) ([]string, error) {
 	return out, err
 }
 
+// ListNames returns what names each of the tenant's controls, superseded
+// versions included (#3344).
+func (s *Store) ListNames(ctx context.Context) ([]dbx.ListControlNamesRow, error) {
+	var rows []dbx.ListControlNamesRow
+	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+		var err error
+		rows, err = q.ListControlNames(ctx, pgUUID(tenantID))
+		if err != nil {
+			return fmt.Errorf("list control names: %w", err)
+		}
+		return nil
+	})
+	return rows, err
+}
+
 // ListOnLegacySCFAnchors returns the active tenant's active controls still
 // bound to an anchor of an SCF release that is no longer current (#2176).
 // The query is filtered by the explicit tenant id as well as by RLS. The
@@ -1144,4 +1160,16 @@ func (s *Store) BundleManifest(ctx context.Context, id uuid.UUID) (bundleID stri
 		return nil
 	})
 	return bundleID, manifestYAML, err
+}
+
+// FrameworkChanged reports the refusal the database makes when a control
+// names, in tested_under, a framework that was renamed or removed while the
+// control was being saved (#3327, migration 20261354000000). The message is
+// for the caller.
+func FrameworkChanged(err error) (string, bool) {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.ConstraintName == "controls_tested_under_framework" {
+		return pgErr.Message, true
+	}
+	return "", false
 }

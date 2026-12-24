@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -104,15 +105,13 @@ func TestSlice138_SamplesToRowIter(t *testing.T) {
 	}
 }
 
-// #2153: the demo column is appended last, so every earlier column keeps
-// the position consumers already read it from.
-func TestSamplesExportHeader_DemoEvidenceCountIsLast(t *testing.T) {
+// #2153, #3344: new columns are appended, so every earlier column keeps the
+// position consumers already read it from.
+func TestSamplesExportHeader_AppendedColumnsKeepTheirOrder(t *testing.T) {
 	got := samplesExportHeader()
-	if got[len(got)-1] != "demo_evidence_count" {
-		t.Errorf("last column = %q; want demo_evidence_count", got[len(got)-1])
-	}
-	if got[len(got)-2] != "population_row_count" {
-		t.Errorf("column before demo_evidence_count = %q; want population_row_count", got[len(got)-2])
+	want := []string{"population_row_count", "demo_evidence_count", "org_control_id"}
+	if tail := got[len(got)-len(want):]; !slices.Equal(tail, want) {
+		t.Errorf("last columns = %q; want %q", tail, want)
 	}
 }
 

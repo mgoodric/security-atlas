@@ -244,7 +244,12 @@ func normalizeColumnMap(m map[string]string) (map[string]string, error) {
 		}
 		n := normalizeHeader(header)
 		if n == "" {
-			out[field] = "" // the user says the file has no column for it
+			// The user says the file has no description column. Code and
+			// title are required, so "no column" for them means nothing
+			// was matched by hand.
+			if field == FieldDescription {
+				out[field] = ""
+			}
 			continue
 		}
 		if other, dup := used[n]; dup {

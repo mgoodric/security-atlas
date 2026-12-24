@@ -35,9 +35,10 @@ func (q *Queries) CountActiveTenantAdmins(ctx context.Context, tenantID pgtype.U
 	return admin_count, err
 }
 
-const deleteUserRoles = `-- name: DeleteUserRoles :exec
+const deleteUserRoles = `-- name: DeleteUserRoles :many
 DELETE FROM user_roles
 WHERE tenant_id = $1 AND user_id = $2
+RETURNING role
 `
 
 type DeleteUserRolesParams struct {
@@ -47,10 +48,26 @@ type DeleteUserRolesParams struct {
 
 // Clears every role assignment for a (tenant, user). Paired with one or
 // more InsertUserRole calls in the same transaction to implement
-// "replace the role set" semantics for PATCH .../roles.
-func (q *Queries) DeleteUserRoles(ctx context.Context, arg DeleteUserRolesParams) error {
-	_, err := q.db.Exec(ctx, deleteUserRoles, arg.TenantID, arg.UserID)
-	return err
+// "replace the role set" semantics for PATCH .../roles. Returns the roles
+// removed, which the audit row records as "before" (#3311).
+func (q *Queries) DeleteUserRoles(ctx context.Context, arg DeleteUserRolesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, deleteUserRoles, arg.TenantID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var role string
+		if err := rows.Scan(&role); err != nil {
+			return nil, err
+		}
+		items = append(items, role)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getAdminUser = `-- name: GetAdminUser :one

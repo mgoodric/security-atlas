@@ -27,9 +27,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 
 	"github.com/jackc/pgx/v5"
@@ -38,6 +36,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/scfimport"
 	"github.com/mgoodric/security-atlas/internal/api/soc2import"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
+	"github.com/mgoodric/security-atlas/internal/reporoot"
 )
 
 // SentinelAnchor is the SCF code the completeness guard probes for. GOV-02
@@ -53,9 +52,8 @@ import (
 // mode of a stale sentinel is a redundant reseed, never a false "complete".
 const SentinelAnchor = "GOV-02"
 
-// fixturePaths are resolved once, lazily, relative to THIS source file via
-// runtime.Caller, so callers at any directory depth resolve the same files
-// independent of the test's working directory.
+// fixturePaths are resolved once, lazily, against the module root, so callers
+// at any directory depth resolve the same files.
 var (
 	pathOnce      sync.Once
 	scfSamplePath string
@@ -65,25 +63,10 @@ var (
 
 func resolvePaths() {
 	pathOnce.Do(func() {
-		_, thisFile, _, ok := runtime.Caller(0)
-		if !ok {
-			pathErr = fmt.Errorf("scfseed: runtime.Caller failed; cannot locate fixtures")
+		dir, err := reporoot.Find()
+		if err != nil {
+			pathErr = fmt.Errorf("scfseed: cannot locate fixtures: %w", err)
 			return
-		}
-		// Walk up from this file's directory until we find the repo root
-		// (the directory that holds go.mod). The fixtures live at known
-		// paths beneath it.
-		dir := filepath.Dir(thisFile)
-		for {
-			if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-				break
-			}
-			parent := filepath.Dir(dir)
-			if parent == dir {
-				pathErr = fmt.Errorf("scfseed: walked to filesystem root without finding go.mod")
-				return
-			}
-			dir = parent
 		}
 		scfSamplePath = filepath.Join(dir, "migrations", "fixtures", "scf-sample.json")
 		soc2CWPath = filepath.Join(dir, "data", "crosswalks", "soc2-tsc-2017.yaml")

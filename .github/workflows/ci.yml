@@ -199,6 +199,9 @@ jobs:
               - 'deploy/**'
               - '.github/workflows/**'
               - '.github/actions/**'
+              # #3371 — release signing's cosign arguments, read by the
+              # internal/oscal/cosign unit tests.
+              - '.goreleaser.yaml'
               - 'justfile'
               - '.golangci.yml'
               - 'pyproject.toml'
@@ -713,6 +716,8 @@ jobs:
       # 200 %PDF- body here; a 503 fails them instead of passing as
       # graceful degradation. See pdfrender.RequireRealPDF.
       ATLAS_REQUIRE_PDF: "1"
+      # #3371: a missing cosign fails its tests here instead of skipping them.
+      ATLAS_REQUIRE_COSIGN: "1"
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -1508,6 +1513,10 @@ jobs:
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      # The Python of deploy/docker/oscal-bridge.Dockerfile; change them
+      # together. Without it uv takes a newer interpreter (#3411).
+      UV_PYTHON: "3.11"
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -1531,16 +1540,21 @@ jobs:
         run: |
           uv tool run ruff@0.7.0 check oscal-bridge
           uv tool run ruff@0.7.0 format --check oscal-bridge
-      - name: Test (pytest — unit + in-process gRPC server)
+      - name: Test on Python 3.11 (pytest — unit + in-process gRPC server)
         working-directory: oscal-bridge
-        run: PYTHONPATH=. uv run --extra test python -m pytest tests/ -q
+        run: |
+          uv run --extra test python -c 'import sys; print(sys.version); assert sys.version_info[:2] == (3, 11)'
+          PYTHONPATH=. uv run --extra test python -m pytest tests/ -q
       # Issue #1875: the bridge declares requires-python >=3.11; also run the
       # suite on 3.12, in its own environment so the 3.11 one is untouched.
+      # --python overrides the job's UV_PYTHON.
       - name: Test on Python 3.12 (pytest)
         working-directory: oscal-bridge
         env:
           UV_PROJECT_ENVIRONMENT: ${{ github.workspace }}/.venv-py312
-        run: PYTHONPATH=. uv run --python 3.12 --extra test python -m pytest tests/ -q
+        run: |
+          uv run --python 3.12 --extra test python -c 'import sys; print(sys.version); assert sys.version_info[:2] == (3, 12)'
+          PYTHONPATH=. uv run --python 3.12 --extra test python -m pytest tests/ -q
 
   oscal-bridge-stub:
     name: OSCAL bridge · Python (ruff + pytest)
@@ -1628,7 +1642,7 @@ jobs:
         run: bash scripts/crosswalks_test.sh
       # #2033: the scratch-cluster script must refuse a Postgres it did not
       # start. The runner image ships PostgreSQL server binaries off PATH;
-      # the test skips (exit 0) if none are found. One matrix leg is enough.
+      # its cluster cases skip if none are found. One matrix leg is enough.
       - name: Run scratch-pg self-test
         if: matrix.mode == 'bundled'
         run: |
@@ -3764,6 +3778,10 @@ jobs:
       - name: Run require-full-run self-test
         run: bash scripts/require-full-run_test.sh
 
+      # #3397: what release.yml runs to hold a release out of latest.
+      - name: Run release-latest self-test
+        run: bash scripts/release-latest_test.sh
+
   # ====================================================================
   # ISA probes (security-atlas#1690) — the runner that replaced the retired
   # engine for isa/probes/. Ported from tend's isa-probes job.
@@ -4818,6 +4836,8 @@ jobs:
       MINIO_ACCESS_KEY: minioadmin
       MINIO_SECRET_KEY: minioadmin
       NATS_URL: nats://localhost:4222
+      # #3371: a missing cosign fails its tests here instead of skipping them.
+      ATLAS_REQUIRE_COSIGN: "1"
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0

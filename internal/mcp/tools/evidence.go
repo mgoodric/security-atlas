@@ -198,6 +198,8 @@ type namedControl struct {
 	Title    string `json:"title"`
 	SCFID    string `json:"scf_id"`
 	BundleID string `json:"bundle_id"`
+	// OrgControlID is the organisation's own ID, "" when it has none.
+	OrgControlID string `json:"org_control_id"`
 }
 
 // scrubEvidenceRows returns the input slice unchanged after re-marshal /

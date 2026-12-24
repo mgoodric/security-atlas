@@ -18,10 +18,13 @@ import { Person } from "@/components/ui/person";
 import { Timestamp } from "@/components/ui/timestamp";
 import { describeEvent } from "@/lib/activity-sentences";
 import type { UnifiedEntry, UnifiedListResponse } from "@/lib/api/audit-log";
+import { useOwnControlNames } from "@/lib/use-own-control-names";
 
 function ActivityRow({ entry }: { entry: UnifiedEntry }) {
+  // #3344: a control with its own ID is named by it.
+  const { ownId } = useOwnControlNames();
   const s = describeEvent(entry);
-  const target = s.targetId ? s.targetId.slice(0, 8) : "";
+  const target = s.targetId ? ownId(s.targetId) ?? s.targetId.slice(0, 8) : "";
   return (
     <li
       data-testid="activity-feed-row"

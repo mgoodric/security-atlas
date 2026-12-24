@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -733,5 +734,39 @@ func TestCalendar_UngrantedPersonRefusedByAuthz(t *testing.T) {
 	resp, body := get(t, env, "/v1/calendar")
 	if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), `"error":"forbidden"`) {
 		t.Fatalf("ungranted GET /v1/calendar: status %d body=%s; want 403 forbidden", resp.StatusCode, body)
+	}
+}
+
+// #3344: exception and control-review titles lead with the own ID; a
+// control without one reads as before.
+func TestCalendar_TitlesNameControlByOwnID(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, admin)
+	own := seedControlWithSCF(t, admin, tenant, "MON-04", "Own control")
+	seedControlWithSCF(t, admin, tenant, "MON-05", "Plain control")
+	if _, err := admin.Exec(context.Background(), `UPDATE controls SET external_refs = $2::jsonb WHERE id = $1`,
+		own, `[{"system":"organisation","kind":"reference","id":"ACME-21"}]`); err != nil {
+		t.Fatalf("set own ID: %v", err)
+	}
+	seedException(t, admin, tenant, own, time.Now().UTC().Add(10*24*time.Hour))
+
+	env := testServer(t, app, tenant)
+	resp, body := get(t, env, "/v1/calendar?types=exception,control")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("calendar GET: status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var titles []string
+	for _, e := range decodeJSON(t, body)["events"].([]any) {
+		titles = append(titles, e.(map[string]any)["title"].(string))
+	}
+	for _, want := range []string{
+		"Exception on ACME-21 — Own control",
+		"Control review: ACME-21 — Own control",
+		"Control review: Plain control",
+	} {
+		if !slices.Contains(titles, want) {
+			t.Errorf("title %q missing from %q", want, titles)
+		}
 	}
 }

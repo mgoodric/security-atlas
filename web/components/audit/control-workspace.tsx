@@ -1,7 +1,7 @@
 // Slice 042 — per-control workspace (AC-3, AC-4, AC-5, AC-7).
 //
 // A single-page tabbed layout for one control: Sampling | Walkthrough |
-// Comments. The tabs are the three first-class auditor activities on a
+// Findings | Comments. The tabs are the first-class auditor activities on a
 // control from canvas §8.3.
 //
 // AC-7 / P0-3 — "tab between controls without losing in-progress sample
@@ -23,16 +23,16 @@ import type { AuditPeriod } from "@/lib/api/audit";
 import { SamplePanel } from "@/components/audit/sample-panel";
 import { WalkthroughRecorder } from "@/components/audit/walkthrough-recorder";
 import { CommentThread } from "@/components/audit/comment-thread";
+import { FindingsPanel } from "@/components/audit/findings-panel";
 import { PeriodEvidenceSummaryCard } from "@/components/audit/period-evidence-summary";
-import { useQuery } from "@tanstack/react-query";
-import { fetchTenantControlsList } from "@/lib/api/controls-list";
-import { ownControlLabel } from "@/lib/control-label";
+import { useOwnControlNames } from "@/lib/use-own-control-names";
 
-type TabKey = "sampling" | "walkthrough" | "comments";
+type TabKey = "sampling" | "walkthrough" | "findings" | "comments";
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: "sampling", label: "Sampling" },
   { key: "walkthrough", label: "Walkthrough" },
+  { key: "findings", label: "Findings" },
   { key: "comments", label: "Comments" },
 ];
 
@@ -47,11 +47,7 @@ export function ControlWorkspace({
 }) {
   const [tab, setTab] = useState<TabKey>("sampling");
   // #3216: a control with its own ID is named by it, not by UUID.
-  const controls = useQuery({
-    queryKey: ["controls-list", "tenant"],
-    queryFn: fetchTenantControlsList,
-    staleTime: 30_000,
-  });
+  const { ownLabel } = useOwnControlNames();
 
   return (
     <div data-testid="control-workspace" className="grid gap-4">
@@ -60,8 +56,7 @@ export function ControlWorkspace({
           Control workspace
         </h1>
         <code className="text-xs text-muted-foreground">
-          {ownControlLabel(controls.data?.find((c) => c.id === controlId)) ??
-            controlId}
+          {ownLabel(controlId) ?? controlId}
         </code>
       </div>
 
@@ -107,7 +102,7 @@ export function ControlWorkspace({
       </div>
 
       {/*
-        All three panels stay MOUNTED — visibility is toggled with the
+        All four panels stay MOUNTED — visibility is toggled with the
         `hidden` class. This is the in-control half of the AC-7
         guarantee: flipping tabs never unmounts the SampleAnnotation
         inputs, so an in-progress annotation is never discarded.
@@ -129,6 +124,17 @@ export function ControlWorkspace({
         <WalkthroughRecorder
           controlId={controlId}
           auditPeriodId={period.audit_period_id}
+        />
+      </div>
+      <div
+        role="tabpanel"
+        data-testid="panel-findings"
+        hidden={tab !== "findings"}
+        className={cn(tab !== "findings" && "hidden")}
+      >
+        <FindingsPanel
+          auditPeriodId={period.audit_period_id}
+          controlId={controlId}
         />
       </div>
       <div

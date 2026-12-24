@@ -150,7 +150,7 @@ WITH control_latest_run AS (
       AND evaluated_as_of IS NULL
     ORDER BY control_id, evaluated_at DESC, created_at DESC
 )
-SELECT id, tenant_id, control_id, scope_cell_id, eval_run_id, evaluated_at, result, freshness_status, last_observed_at FROM (
+SELECT latest.id, latest.tenant_id, latest.control_id, latest.scope_cell_id, latest.eval_run_id, latest.evaluated_at, latest.result, latest.freshness_status, latest.last_observed_at, COALESCE(control_own_id(c.external_refs), '')::text AS org_control_id FROM (
     SELECT DISTINCT ON (ce.control_id, ce.scope_cell_id)
         ce.id, ce.tenant_id, ce.control_id, ce.scope_cell_id, ce.eval_run_id,
         ce.evaluated_at, ce.result, ce.freshness_status, ce.last_observed_at
@@ -162,6 +162,7 @@ SELECT id, tenant_id, control_id, scope_cell_id, eval_run_id, evaluated_at, resu
       AND ce.evaluated_at <= $2
     ORDER BY ce.control_id, ce.scope_cell_id, ce.evaluated_at DESC, ce.created_at DESC
 ) latest
+LEFT JOIN controls c ON c.tenant_id = latest.tenant_id AND c.id = latest.control_id
 WHERE latest.result = 'fail'
 ORDER BY latest.control_id ASC, latest.scope_cell_id ASC
 `
@@ -181,6 +182,7 @@ type ListFailingEvaluationsForPackRow struct {
 	Result          EvidenceResult     `json:"result"`
 	FreshnessStatus string             `json:"freshness_status"`
 	LastObservedAt  pgtype.Timestamptz `json:"last_observed_at"`
+	OrgControlID    string             `json:"org_control_id"`
 }
 
 // Open-findings source for the quarterly board pack (decision D4). The
@@ -202,6 +204,7 @@ type ListFailingEvaluationsForPackRow struct {
 // writes one row per scope cell the control applies to at that moment, so
 // a cell that stopped applying has no row in the latest run, and its older
 // failing row is not an open finding.
+// #3344: the pack stamps the control's own ID as it reads at generation.
 func (q *Queries) ListFailingEvaluationsForPack(ctx context.Context, arg ListFailingEvaluationsForPackParams) ([]ListFailingEvaluationsForPackRow, error) {
 	rows, err := q.db.Query(ctx, listFailingEvaluationsForPack, arg.TenantID, arg.EvaluatedAt)
 	if err != nil {
@@ -221,6 +224,7 @@ func (q *Queries) ListFailingEvaluationsForPack(ctx context.Context, arg ListFai
 			&i.Result,
 			&i.FreshnessStatus,
 			&i.LastObservedAt,
+			&i.OrgControlID,
 		); err != nil {
 			return nil, err
 		}

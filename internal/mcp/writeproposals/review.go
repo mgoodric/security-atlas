@@ -271,7 +271,7 @@ func effect(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, p Proposal, appl
 	subject, err := apply(ctx, tx, p)
 	if err != nil {
 		// A value the database refused is named, not quoted.
-		err = refusedValue(err)
+		err = refusedValue(ctx, p.ToolInput, err)
 		if fault(err) {
 			return outcome{}, err
 		}
@@ -473,7 +473,10 @@ func (d *describer) riskName(id string) string {
 }
 
 func (d *describer) controlName(id string) string {
-	title, ok := d.lookup(`SELECT title FROM controls WHERE tenant_id = $1 AND id = $2`, id)
+	// #3344: the control's own ID leads its title.
+	title, ok := d.lookup(`SELECT CASE WHEN control_own_id(external_refs) <> ''
+		THEN control_own_id(external_refs) || ' ' || title ELSE title END
+		FROM controls WHERE tenant_id = $1 AND id = $2`, id)
 	return named(title, ok, id)
 }
 
@@ -674,7 +677,7 @@ func (d *describer) evidenceRow(t target, existing bool, row map[string]json.Raw
 		// apart. The state is that of the control the record is stored on.
 		d.add("Control's state now", nil, d.controlResults(linked))
 		d.add("Override recorded", nil, words(text(row["result"])))
-		d.add("State afterwards", nil, "The state is recalculated from all evidence and may not change.")
+		d.add("State afterwards", nil, "The state is recalculated from the evidence this control's evaluation reads and may not change.")
 		if rationale := text(payload["rationale"]); rationale != "" {
 			d.add("Rationale", nil, rationale)
 		}

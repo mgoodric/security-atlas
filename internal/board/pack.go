@@ -300,6 +300,9 @@ type Finding struct {
 	EvaluationID string `json:"evaluation_id"`
 	// ControlID is the failing control's UUID.
 	ControlID string `json:"control_id"`
+	// OrgControlID is the control's own ID when the pack was generated,
+	// absent when it had none (#3344).
+	OrgControlID string `json:"org_control_id,omitempty"`
 	// ScopeCellID is the scope cell the evaluation was for (may be the
 	// nil UUID for a whole-tenant evaluation).
 	ScopeCellID string `json:"scope_cell_id"`

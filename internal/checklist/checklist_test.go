@@ -441,3 +441,20 @@ func reqValidate(req llm.GenerateRequest) error {
 	_, err := stub.Generate(context.Background(), req)
 	return err
 }
+
+// #3344: the task written for an unassigned control leads with its own ID.
+func TestGenerate_UnassignedTaskNamesOwnID(t *testing.T) {
+	t.Parallel()
+	cid := uuid.New()
+	c := ctrl(cid.String(), "unassigned", "", true)
+	c.OrgControlID = "ACME-21"
+	svc := newStubSvc(fakeReader{[]ControlInput{c}}, fakeResolver{controls: map[uuid.UUID]bool{cid: true}}, &recordingStore{}, &nopAudit{}, "")
+	out, err := svc.Generate(context.Background())
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	want := "Assign an owning team for control ACME-21 — " + c.Title + " ("
+	if got := out.Sections[0].Items[0].Task; !strings.HasPrefix(got, want) {
+		t.Errorf("task = %q; want prefix %q", got, want)
+	}
+}

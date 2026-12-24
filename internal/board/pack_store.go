@@ -122,6 +122,7 @@ func (s *PackStore) ListFailingEvaluations(ctx context.Context, periodEnd time.T
 				ControlID:       uuid.UUID(r.ControlID.Bytes).String(),
 				ScopeCellID:     uuid.UUID(r.ScopeCellID.Bytes).String(),
 				FreshnessStatus: r.FreshnessStatus,
+				OrgControlID:    r.OrgControlID,
 			}
 			if r.EvaluatedAt.Valid {
 				f.EvaluatedAt = r.EvaluatedAt.Time.UTC().Format(time.RFC3339)

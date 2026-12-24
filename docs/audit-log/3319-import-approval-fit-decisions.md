@@ -18,9 +18,20 @@
 
 ## Defects found
 
-| Defect                                                                                       | Caught by   | Should have been caught by |
-| -------------------------------------------------------------------------------------------- | ----------- | -------------------------- |
-| The fit check ran before the implementation-type check, changing which 400 a bad request got | integration | integration                |
+| Defect                                                                                                                   | Caught by     | Should have been caught by |
+| ------------------------------------------------------------------------------------------------------------------------ | ------------- | -------------------------- |
+| The fit check ran before the implementation-type check, changing which 400 a bad request got                             | integration   | integration                |
+| The upgrade note told script owners to use a form that #3329 refuses in the same release                                 | manual_review | manual_review              |
+| The page hid why a row was skipped, dropped its answer, and counted unanswered rows as not approved                      | manual_review | playwright                 |
+| `urn:`, braced and unhyphenated row IDs passed the up-front check and failed later, one with a 500                       | manual_review | unit                       |
+| The clear-rows panel kept saying no row was clear after the suggestions arrived                                          | manual_review | playwright                 |
+| Approval by `candidate_rank` did not name the anchor that was judged                                                     | manual_review | integration                |
+| Focus was not returned on Cancel in Safari, and not moved on a repeat pick                                               | manual_review | playwright                 |
+| The CLI downloaded the whole row list once per answer                                                                    | manual_review | unit                       |
+| The answer count limit did not fit inside the body size limit                                                            | manual_review | integration                |
+| The answer limit was applied only after the whole body was decoded                                                       | manual_review | unit                       |
+| The 413 message on single approve and reject told the caller to send fewer answers                                       | manual_review | integration                |
+| No test covered `answers` given twice, a `null` element or text after the body; the first and last were accepted (#3396) | manual_review | unit                       |
 
-detection_tier_actual: integration
-detection_tier_target: integration
+detection_tier_actual: manual_review
+detection_tier_target: unit

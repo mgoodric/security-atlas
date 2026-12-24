@@ -254,6 +254,8 @@ export const ENUM_LABELS = {
     vendor: "Vendor",
     control_carry_forward: "Control carry-forward",
     control_anchor_choice: "Control mapping",
+    scim: "Identity provider",
+    group_role: "Group mapping",
   },
   // Checklist citation kinds: the CitationKind constants in
   // internal/checklist/checklist.go, which the coverage test reads.

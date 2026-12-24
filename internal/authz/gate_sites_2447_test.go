@@ -75,6 +75,11 @@ var gateSites2447 = func() map[string]gateSite2447 {
 	}
 	const preRoute = "tenant-admin gate that predates #2428 and is not in routes2428"
 	return map[string]gateSite2447{
+		// #3385: not route gates. Both sit behind the audit-notes OPA rules:
+		// one filters which finding notes carry their rating, the other is
+		// the per-record "admin, author or assigned auditor" rule.
+		"auditnotes/findings.go seesFindingState":     notRoute(apr, "filters the rating out of a thread response"),
+		"auditnotes/findings.go Handler.findingActor": notRoute(adm, "one arm of the per-finding rate/close rule"),
 		// #2507: the last `len(OwnerRoles) > 0` read gates.
 		"actionplans/authz.go requireProgramRead": site(apr,
 			r2447(get, "/v1/action-plans"),
@@ -203,6 +208,12 @@ var gateSites2447 = func() map[string]gateSite2447 {
 		"frameworkimports/handlers.go Handler.read": site(apr,
 			r2447(post, "/v1/frameworks/imports"),
 			r2447(post, "/v1/frameworks/imports/preview")),
+		"frameworkimports/manage.go Handler.gate": site(apr,
+			r2447("POST", "/v1/frameworks/"+id+"/removal"),
+			r2447("POST", "/v1/frameworks/versions/"+id+"/removal"),
+			r2447("PATCH", "/v1/frameworks/"+id),
+			r2447("DELETE", "/v1/frameworks/"+id),
+			r2447("DELETE", "/v1/frameworks/versions/"+id)),
 		"controls/handlers.go Handler.UploadBundle":          site(adm, r2447(post, "/v1/controls:upload-bundle")),
 		"controls/heldback.go HeldBackHandler.List":          site(adm, r2447(get, "/v1/admin/controls/held-back")),
 		"controls/carryforward.go CarryForwardHandler.Carry": site(adm, r2447(post, "/v1/controls/"+id+"/carry-forward")),

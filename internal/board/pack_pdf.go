@@ -194,7 +194,7 @@ func writeSectionData(w *strings.Builder, key string, d SectionData) {
 		for i, f := range d.Findings {
 			fmt.Fprintf(w,
 				`<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`,
-				i+1, html.EscapeString(f.ControlID), html.EscapeString(f.ScopeCellID),
+				i+1, html.EscapeString(findingControl(f)), html.EscapeString(f.ScopeCellID),
 				html.EscapeString(f.EvaluatedAt), html.EscapeString(f.FreshnessStatus))
 		}
 		w.WriteString(`</tbody></table>`)
@@ -249,4 +249,13 @@ func writeOptIntRow(w *strings.Builder, label string, v *int) {
 		val = fmt.Sprintf("%d", *v)
 	}
 	fmt.Fprintf(w, `<tr><td>%s</td><td>%s</td></tr>`, html.EscapeString(label), html.EscapeString(val))
+}
+
+// findingControl names a finding's control: its own ID with the record UUID
+// beside it, since two controls can share an own ID; else the UUID (#3344).
+func findingControl(f Finding) string {
+	if f.OrgControlID != "" {
+		return f.OrgControlID + " (record " + f.ControlID + ")"
+	}
+	return f.ControlID
 }

@@ -52,6 +52,8 @@ type programListTool struct {
 	desc     string
 	endpoint string
 	listKey  string
+	// annotate, when set, adds to the capped rows before they are returned.
+	annotate func(context.Context, *mcp.Client, []json.RawMessage) ([]json.RawMessage, error)
 }
 
 // Definition implements mcp.Tool.
@@ -93,13 +95,21 @@ func (t *programListTool) Handle(ctx context.Context, args json.RawMessage) (any
 		rows = rows[:limit]
 		capped = true
 	}
+	var annotateErr error
+	if t.annotate != nil {
+		rows, annotateErr = t.annotate(ctx, t.client, rows)
+	}
 
-	return map[string]any{
+	out := map[string]any{
 		t.listKey: rows,
 		"count":   len(rows),
 		"limit":   limit,
 		"capped":  capped,
-	}, nil
+	}
+	if annotateErr != nil {
+		out[ownIDsMissingKey] = ownIDsMissingNote
+	}
+	return out, nil
 }
 
 // NewListPolicies wraps GET /v1/policies.
@@ -110,6 +120,7 @@ func NewListPolicies(c *mcp.Client) mcp.Tool {
 		desc:     "List the bearer tenant's policies (the policy library with acknowledgment state). Returns canonical policy rows.",
 		endpoint: "/v1/policies",
 		listKey:  "policies",
+		annotate: withLinkedControlOrgIDs,
 	}
 }
 
@@ -132,6 +143,7 @@ func NewListExceptions(c *mcp.Client) mcp.Tool {
 		desc:     "List the bearer tenant's exceptions (accepted non-compliance with compensating controls and an expiry). Returns canonical exception rows.",
 		endpoint: "/v1/exceptions",
 		listKey:  "exceptions",
+		annotate: withOwnControlID,
 	}
 }
 

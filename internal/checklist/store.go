@@ -105,13 +105,14 @@ func (s *Store) InScopeControls(ctx context.Context) ([]ControlInput, error) {
 			}
 
 			out = append(out, ControlInput{
-				ID:          controlID.String(),
-				Title:       r.Title,
-				Description: r.Description,
-				Role:        role,
-				SCFID:       scf,
-				PolicyIDs:   polIDs,
-				HasEvidence: r.HasEvidence,
+				ID:           controlID.String(),
+				Title:        r.Title,
+				Description:  r.Description,
+				Role:         role,
+				SCFID:        scf,
+				OrgControlID: r.OrgControlID,
+				PolicyIDs:    polIDs,
+				HasEvidence:  r.HasEvidence,
 			})
 		}
 		return nil
@@ -279,6 +280,15 @@ func (s *Store) LoadGeneration(ctx context.Context, generationID uuid.UUID) ([]S
 		if err != nil {
 			return fmt.Errorf("checklist: list sections: %w", err)
 		}
+		// Own IDs as they are now; the stored task text is left as approved.
+		names, err := q.ListControlNames(ctx, pgUUID(tenantID))
+		if err != nil {
+			return fmt.Errorf("checklist: list control names: %w", err)
+		}
+		ownIDs := make(map[uuid.UUID]string, len(names))
+		for _, n := range names {
+			ownIDs[uuid.UUID(n.ID.Bytes)] = n.OrgControlID
+		}
 		for _, sr := range secRows {
 			secID := uuid.UUID(sr.ID.Bytes)
 			itemRows, ierr := q.ListChecklistItemsBySection(ctx, dbx.ListChecklistItemsBySectionParams{
@@ -295,11 +305,12 @@ func (s *Store) LoadGeneration(ctx context.Context, generationID uuid.UUID) ([]S
 					_ = json.Unmarshal(ir.Citations, &cites)
 				}
 				items = append(items, Item{
-					ItemID:     uuid.UUID(ir.ID.Bytes).String(),
-					ControlID:  uuid.UUID(ir.ControlID.Bytes).String(),
-					Task:       ir.TaskText,
-					Citations:  cites,
-					NoEvidence: ir.NoEvidence,
+					ItemID:       uuid.UUID(ir.ID.Bytes).String(),
+					ControlID:    uuid.UUID(ir.ControlID.Bytes).String(),
+					Task:         ir.TaskText,
+					Citations:    cites,
+					NoEvidence:   ir.NoEvidence,
+					OrgControlID: ownIDs[uuid.UUID(ir.ControlID.Bytes)],
 				})
 			}
 			approver := ""

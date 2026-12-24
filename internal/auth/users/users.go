@@ -237,6 +237,20 @@ func (s *Store) UpsertOIDC(ctx context.Context, in UpsertOIDCInput) (User, error
 	if in.Issuer == "" || in.Subject == "" {
 		return User{}, fmt.Errorf("users: UpsertOIDC requires non-empty issuer + subject")
 	}
+	user, err := s.upsertOIDC(ctx, in)
+	if IsEmailTaken(err) {
+		// An account for this address was committed between the checks and
+		// the insert. A new transaction sees it, and links it or refuses (#3312).
+		user, err = s.upsertOIDC(ctx, in)
+	}
+	if IsEmailTaken(err) {
+		return User{}, ErrIdentityConflict
+	}
+	return user, err
+}
+
+// upsertOIDC is one attempt of UpsertOIDC, in its own transaction.
+func (s *Store) upsertOIDC(ctx context.Context, in UpsertOIDCInput) (User, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return User{}, err
@@ -283,9 +297,6 @@ func (s *Store) UpsertOIDC(ctx context.Context, in UpsertOIDCInput) (User, error
 		IdpSubject:  in.Subject,
 	})
 	if err != nil {
-		if isUniqueViolationOn(err, "users_email_per_tenant_unique") {
-			return User{}, ErrIdentityConflict
-		}
 		return User{}, fmt.Errorf("users: upsert OIDC: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

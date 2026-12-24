@@ -47,6 +47,7 @@ import { useToast } from "@/components/ui/toast";
 import { invalidateApprovals } from "@/lib/api/approvals";
 import { APIError } from "@/lib/api/base";
 import { fetchTenantControlsList } from "@/lib/api/controls-list";
+import { useOwnControlNames } from "@/lib/use-own-control-names";
 import {
   fetchException,
   fetchExceptionAuditLog,
@@ -100,6 +101,9 @@ export default function ExceptionDetailPage({
     queryFn: fetchTenantControlsList,
     staleTime: 30_000,
   });
+
+  // #3344: by its own ID, a superseded version included.
+  const { ownLabel } = useOwnControlNames();
 
   const approve = useMutation({
     mutationFn: () => transitionException(id, "approve"),
@@ -157,7 +161,9 @@ export default function ExceptionDetailPage({
   const ex = exQ.data?.exception;
   if (!ex) return null;
   const control = controlsQ.data?.find((c) => c.id === ex.control_id);
-  const controlName = control ? controlLabel(control) : ex.control_id;
+  const controlName =
+    ownLabel(ex.control_id) ??
+    (control ? controlLabel(control) : ex.control_id);
   const next = nextAction(ex.status);
   const base = `/exceptions/${encodeURIComponent(ex.id)}`;
 

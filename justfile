@@ -3,6 +3,13 @@
 
 set shell := ["bash", "-cu"]
 
+# -trimpath for every Go command a recipe, or a script it calls, runs (#3389).
+# Without it Go puts the checkout path into compiled packages, so each worktree
+# fills the build cache with its own copy. Set here rather than on each command
+# so a new recipe cannot forget it. The GOFLAGS environment variable is kept; a
+# value set with `go env -w GOFLAGS=...` is overridden.
+export GOFLAGS := trim(env_var_or_default("GOFLAGS", "") + " -trimpath")
+
 default: list
 
 # List all recipes
@@ -29,9 +36,12 @@ test: test-go test-frontend
 test-go:
     go test ./...
 
-# Run integration tests (require Postgres reachable via DATABASE_URL_APP)
-test-integration:
-    go test -tags=integration -race ./internal/db/...
+# Run integration tests. Fails without DATABASE_URL and DATABASE_URL_APP rather
+# than skipping (#3433). Optional packages; default ./internal/db/...
+# -count=1: with -trimpath worktrees build identical test binaries, so a cached
+# pass could come from a worktree with other migrations (#3389).
+test-integration *pkgs:
+    bash scripts/integration-test.sh {{pkgs}}
 
 # Run frontend tests
 test-frontend:
@@ -187,7 +197,8 @@ db-up:
 db-down:
     docker rm -f security-atlas-pg
 
-# No Docker; needs initdb/pg_ctl on PATH. Safe beside other worktrees'
+# No Docker; needs initdb/pg_ctl/psql, on PATH or from Homebrew's keg-only
+# postgresql@16. Safe beside other worktrees'
 # clusters: it refuses to run SQL against a server whose data_directory is
 # not its own (#2033). Load the URLs with: eval "$(scripts/scratch-pg.sh env)"
 # Per-worktree scratch Postgres on a free port, migrated

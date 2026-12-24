@@ -34,6 +34,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,6 +47,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/approval"
+	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/evidence/ingest"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
@@ -100,6 +104,7 @@ var (
 	ErrInvalidInput       = errors.New("invalid mcp write proposal input")
 	ErrReviewChanged      = errors.New("this changed since you opened it")
 	ErrNotOwner           = errors.New("only the person who filed a proposal can withdraw it")
+	ErrEvidenceRecorded   = errors.New("the evidence this proposal wrote is already recorded")
 )
 
 // Proposal is the canonical row shape. Mirrors the DB column set 1:1.
@@ -263,7 +268,7 @@ type Store struct {
 	// what it would store (#3229). Unlike the applier, a trial has no
 	// effect outside that transaction.
 	trials map[string]Applier
-	// warm loads what a trial would otherwise look up on a second
+	// warm loads what a trial or a confirm would otherwise look up on a second
 	// connection while it holds its own.
 	warm       map[string]func(context.Context, Proposal)
 	checks     map[string]Check
@@ -354,12 +359,15 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Proposal, error) {
 
 	var out Proposal
 	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantUUID uuid.UUID) error {
-		// Pending-cap check inside the transaction so we get a stable
-		// view of the count across the INSERT. The cap is per
-		// (tenant_id, person), so a renewed token does not reset it
-		// (#3228) — one operator hammering a tenant can't drown the
-		// approval queue. P0-A5.
+		// The cap is per (tenant_id, person), so a renewed token does
+		// not reset it (#3228): one operator hammering a tenant can't
+		// drown the approval queue. P0-A5. The lock is held to commit,
+		// so one person's filings count and insert one at a time.
 		if s.pendingCap > 0 {
+			if err := advisorylock.LockText(ctx, tx, advisorylock.MCPProposalCap,
+				tenantUUID.String()+":"+principal); err != nil {
+				return fmt.Errorf("lock pending cap: %w", err)
+			}
 			var count int
 			if err := tx.QueryRow(ctx, `
 				SELECT COUNT(*) FROM mcp_write_proposals
@@ -386,7 +394,7 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Proposal, error) {
 		return scanProposal(row, &out)
 	})
 	if err != nil {
-		return Proposal{}, refusedValue(err)
+		return Proposal{}, refusedValue(ctx, in.ToolInput, err)
 	}
 	return out, nil
 }
@@ -413,22 +421,75 @@ func (s *Store) check(ctx context.Context, in CreateInput) error {
 	if errors.Is(err, rollback) {
 		return nil
 	}
-	return refusedValue(err)
+	return refusedValue(ctx, in.ToolInput, err)
 }
 
 // refusedValue reports a value the database refused (SQLSTATE class 22,
 // data exception, or 23, integrity constraint) as bad input rather than a
-// server fault. The database's message is not passed on.
-func refusedValue(err error) error {
+// server fault. The database's own message goes to the log, not to the
+// caller, who is told the tool_input field where it is known.
+func refusedValue(ctx context.Context, input json.RawMessage, err error) error {
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || (!strings.HasPrefix(pgErr.Code, "22") && !strings.HasPrefix(pgErr.Code, "23")) {
 		return err
 	}
+	slog.WarnContext(ctx, "mcp proposal: the database refused a value",
+		"sqlstate", pgErr.Code, "constraint", pgErr.ConstraintName, "column", pgErr.ColumnName,
+		"error", err.Error())
 	what := pgErr.ConstraintName
 	if what == "" {
 		what = "SQLSTATE " + pgErr.Code
 	}
-	return fmt.Errorf("%w: the database refused a value in tool_input (%s)", ErrInvalidInput, what)
+	where := "tool_input"
+	if field := refusedField(pgErr, input); field != "" {
+		where += "." + field
+	}
+	return fmt.Errorf("%w: the database refused a value in %s (%s)", ErrInvalidInput, where, what)
+}
+
+// refusedField is the tool_input field pgErr is about, "" when unknown. The
+// database names a column only for some refusals, and none for text holding
+// a NUL character, which it cannot store (22021 in a text column, 22P05 in
+// jsonb).
+func refusedField(pgErr *pgconn.PgError, input json.RawMessage) string {
+	var v any
+	if err := json.Unmarshal(input, &v); err != nil {
+		return ""
+	}
+	if fields, ok := v.(map[string]any); ok {
+		if _, named := fields[pgErr.ColumnName]; named {
+			return pgErr.ColumnName
+		}
+	}
+	if pgErr.Code != "22021" && pgErr.Code != "22P05" {
+		return ""
+	}
+	return nulField(v)
+}
+
+// nulField is the dotted path of the first string in v holding a NUL.
+func nulField(v any) string {
+	switch t := v.(type) {
+	case map[string]any:
+		for _, k := range slices.Sorted(maps.Keys(t)) {
+			if s, ok := t[k].(string); ok && strings.ContainsRune(s, 0) {
+				return k
+			}
+			if inner := nulField(t[k]); inner != "" {
+				return k + "." + inner
+			}
+		}
+	case []any:
+		for _, e := range t {
+			if s, ok := e.(string); ok && strings.ContainsRune(s, 0) {
+				return "[]"
+			}
+			if inner := nulField(e); inner != "" {
+				return inner
+			}
+		}
+	}
+	return ""
 }
 
 // Get fetches one proposal by id. RLS scopes the lookup to the caller's
@@ -530,20 +591,26 @@ func (s *Store) ConfirmAs(ctx context.Context, id uuid.UUID, approver string, by
 	if approver == "" {
 		return Proposal{}, fmt.Errorf("%w: approver is required", ErrInvalidInput)
 	}
+	p, err := s.Get(ctx, id)
+	if err != nil {
+		return Proposal{}, err
+	}
 	// A proposal into a switched-off module stays pending (#2175).
 	if s.switches != nil {
-		p, err := s.Get(ctx, id)
-		if err != nil {
-			return Proposal{}, err
-		}
 		if err := s.moduleOff(ctx, p); err != nil {
 			return Proposal{}, err
 		}
 	}
+	// As a review does: load the evidence kind before the transaction. When
+	// the load succeeds, looking it up needs no second connection while this
+	// holds one.
+	if warm, ok := s.warm[p.ToolName]; ok {
+		warm(ctx, p)
+	}
 	var out Proposal
 	// Evidence events wait here until the record is committed.
 	ctx, evidence := ingest.WithAuditOutbox(ctx)
-	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantUUID uuid.UUID) error {
+	err = s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantUUID uuid.UUID) error {
 		// Lock the row for update so concurrent confirms don't both
 		// claim the apply slot. The state machine + Applier idempotency
 		// guarantee final consistency, but locking eliminates the
@@ -593,7 +660,7 @@ func (s *Store) ConfirmAs(ctx context.Context, id uuid.UUID, approver string, by
 			subject, applyErr = got.subject, got.refused
 		}
 		if applyErr != nil {
-			return fmt.Errorf("apply: %w", refusedValue(applyErr))
+			return fmt.Errorf("apply: %w", refusedValue(ctx, current.ToolInput, applyErr))
 		}
 		row = tx.QueryRow(ctx, `
 			UPDATE mcp_write_proposals
@@ -625,7 +692,8 @@ func (s *Store) Reject(ctx context.Context, id uuid.UUID, reason string) (Propos
 
 // RejectAs flips a proposal from ai_proposed to rejected and writes by's
 // me_audit_log row in the same transaction. Terminal; the LLM must file a
-// fresh proposal to retry.
+// fresh proposal to retry. ErrEvidenceRecorded when the ledger holds the
+// evidence this proposal wrote.
 func (s *Store) RejectAs(ctx context.Context, id uuid.UUID, reason string, by Owner) (Proposal, error) {
 	var out Proposal
 	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantUUID uuid.UUID) error {
@@ -644,6 +712,9 @@ func (s *Store) RejectAs(ctx context.Context, id uuid.UUID, reason string, by Ow
 		}
 		if current.State != StateAIProposed {
 			return wrongState(current.State)
+		}
+		if err := refuseRecorded(ctx, tx, current); err != nil {
+			return err
 		}
 		now := time.Now().UTC()
 		row = tx.QueryRow(ctx, `
@@ -673,7 +744,8 @@ const (
 
 // Withdraw flips the caller's own pending proposal to withdrawn and writes
 // the me_audit_log row in the same transaction. ErrNotOwner for someone
-// else's proposal, ErrWrongState for one no longer pending.
+// else's proposal, ErrWrongState for one no longer pending,
+// ErrEvidenceRecorded when the ledger holds the evidence this proposal wrote.
 func (s *Store) Withdraw(ctx context.Context, id uuid.UUID, by Owner) (Proposal, error) {
 	var out Proposal
 	err := s.inTx(ctx, func(ctx context.Context, tx pgx.Tx, tenantUUID uuid.UUID) error {
@@ -695,6 +767,9 @@ func (s *Store) Withdraw(ctx context.Context, id uuid.UUID, by Owner) (Proposal,
 		}
 		if current.State != StateAIProposed {
 			return wrongState(current.State)
+		}
+		if err := refuseRecorded(ctx, tx, current); err != nil {
+			return err
 		}
 		row = tx.QueryRow(ctx, `
 			UPDATE mcp_write_proposals
