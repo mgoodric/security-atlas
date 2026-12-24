@@ -37,6 +37,7 @@ import {
   pendingByClass,
 } from "@/lib/remap-review";
 
+import { getMe } from "@/lib/api/me";
 import { MappingRemaps } from "./mapping-remaps";
 import { ProposalCard } from "./proposal-card";
 import { useOwnControlNames } from "@/lib/use-own-control-names";
@@ -62,6 +63,10 @@ export default function RemapReviewPage() {
   const edgesFailed =
     edgesQ.isError &&
     !(edgesQ.error instanceof APIError && edgesQ.error.status === 403);
+
+  // The platform admits admin and grc_engineer to these decisions.
+  const meQ = useQuery({ queryKey: ["me"], queryFn: getMe });
+  const canDecide = Boolean(meQ.data?.is_approver);
 
   const bulk = useMutation({
     mutationFn: bulkApproveUnchanged,
@@ -137,7 +142,7 @@ export default function RemapReviewPage() {
           ) : null}
 
           <div role="tabpanel" className="space-y-4">
-            {tab === "unchanged" && active.length > 0 ? (
+            {canDecide && tab === "unchanged" && active.length > 0 ? (
               <div className="flex items-center gap-3">
                 <Button
                   data-testid="remap-bulk-approve"
@@ -184,6 +189,7 @@ export default function RemapReviewPage() {
             ) : (
               active.map((p) => (
                 <ProposalCard
+                  canDecide={canDecide}
                   key={p.id}
                   proposal={p}
                   edges={edges ? edgesFor(p, edges) : null}

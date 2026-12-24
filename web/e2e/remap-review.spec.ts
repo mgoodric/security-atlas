@@ -568,7 +568,7 @@ test.describe("mapping remap approvals", () => {
     await page.goto("/controls/remap");
     await page.getByTestId("edge-remap-bulk-approve").click();
     const dialog = page.getByRole("dialog");
-    await expect(dialog).toContainText("Approve 1 unchanged crosswalk edges?");
+    await expect(dialog).toContainText("Approve 1 unchanged crosswalk edge?");
     await expect(dialog).toContainText("applies to every organisation");
     await dialog.getByRole("button", { name: "Cancel" }).click();
     expect(calls).toBe(0);
@@ -651,5 +651,16 @@ test.describe("mapping remap approvals", () => {
     const own = page.getByTestId("overlay-remaps");
     await expect(own.getByTestId("mapping-remap")).toContainText("CC1.1");
     await expect(own.getByTestId("mapping-remap-approve")).toHaveCount(0);
+    // The control cards and their bulk button, the same.
+    await expect(page.getByTestId("remap-tab-unchanged")).toBeVisible();
+    await expect(page.getByTestId("remap-proposal").first()).toBeVisible();
+    for (const id of [
+      "remap-bulk-approve",
+      "remap-approve",
+      "remap-reject",
+      "remap-keep-legacy",
+    ]) {
+      await expect(page.getByTestId(id)).toHaveCount(0);
+    }
   });
 });
