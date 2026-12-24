@@ -1258,3 +1258,20 @@ func TestAttest_ClientKeyRepeatAfterNewer_StillDedupes(t *testing.T) {
 		t.Fatalf("client-key repeat: control result %q, want pass", got)
 	}
 }
+
+// A caller's own idempotency_key may not use the reserved prefix.
+func TestAttest_ReservedKeyRefused(t *testing.T) {
+	s := setupHTTP(t)
+	controlID := uploadBundle(t, s, "attest_reserved")
+	status, raw := httpJSON(t, s, http.MethodPost,
+		"/v1/controls/"+controlID+"/attestations", s.ownerBear, map[string]any{
+			"statement":       "Sample attestation.",
+			"idempotency_key": "mcp-proposal:" + uuid.NewString(),
+			"attestation_data": map[string]any{
+				"reviewer": "sample-user@example.com",
+			},
+		})
+	if status != http.StatusBadRequest {
+		t.Fatalf("status = %d body = %s, want 400", status, raw)
+	}
+}

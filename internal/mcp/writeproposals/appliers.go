@@ -40,6 +40,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -493,7 +494,7 @@ func pushEvidenceRecord(p Proposal) (*evidencev1.EvidenceRecord, error) {
 }
 
 // idempotencyKey is the ledger key of the record proposal id writes.
-func idempotencyKey(id uuid.UUID) string { return "mcp-proposal:" + id.String() }
+func idempotencyKey(id uuid.UUID) string { return ingest.ProposalKeyPrefix + id.String() }
 
 // proposalRecord builds the wire record for an approved proposal.
 //
@@ -539,9 +540,11 @@ func proposalRecord(p Proposal, tool, kind, version string, controlID uuid.UUID,
 //
 // The record is written in the confirm transaction, so it commits with the
 // proposal's state or not at all (#3229); ctx carries the AuditOutbox. A
-// record already there for this proposal is returned as is: its observed_at
-// may have defaulted to the earlier run's time, so writing it again would
-// hash differently and trip ingest's idempotency-mismatch reject.
+// record already there under this proposal's key is returned, not written
+// again, when it holds what the proposal writes (wroteRecord): its
+// observed_at may have defaulted to the earlier run's time, so writing it
+// again would hash differently. Any other record there is
+// ingest.ErrIdempotencyMismatch.
 func ingestProposalRecord(ctx context.Context, ing EvidenceProcessor, tx pgx.Tx, p Proposal, rec *evidencev1.EvidenceRecord) (string, error) {
 	if ing == nil {
 		return "", ErrIngestUnavailable
@@ -550,23 +553,34 @@ func ingestProposalRecord(ctx context.Context, ing EvidenceProcessor, tx pgx.Tx,
 	if !ok || cred.TenantID != p.TenantID.String() {
 		return "", fmt.Errorf("%w: approver credential missing or outside the proposal's tenant", ErrInvalidInput)
 	}
-	var existing uuid.UUID
-	err := tx.QueryRow(ctx, `
-		SELECT id FROM evidence_records
-		WHERE tenant_id = $1 AND idempotency_key = $2
-	`, p.TenantID, rec.IdempotencyKey).Scan(&existing)
+	row, err := dbx.New(tx).GetEvidenceRecordByIdempotency(ctx, dbx.GetEvidenceRecordByIdempotencyParams{
+		TenantID:       pgtype.UUID{Bytes: p.TenantID, Valid: true},
+		IdempotencyKey: &rec.IdempotencyKey,
+	})
+	taken := false
 	switch {
 	case err == nil:
-		return existing.String(), nil
+		wrote, cerr := recordedAs(ctx, ing, p, rec, row)
+		if cerr != nil {
+			return "", cerr
+		}
+		if wrote {
+			return ingest.RowID(row), nil
+		}
+		// ingest refuses the key below, and audits the refusal.
+		taken = true
 	case !errors.Is(err, pgx.ErrNoRows):
 		return "", fmt.Errorf("look up prior ingest: %w", err)
 	}
 	if err := checkControl(ctx, tx, p.TenantID, rec); err != nil {
 		return "", err
 	}
-	receipt, _, err := ing.ProcessInTx(ctx, tx, rec, cred, ingest.LedgerOptions{})
+	receipt, _, err := ing.ProcessInTx(ctx, tx, rec, cred, ingest.LedgerOptions{ProposalKey: true})
 	if err != nil {
 		return "", err
+	}
+	if taken {
+		return "", ingest.ErrIdempotencyMismatch
 	}
 	return receipt.RecordID, nil
 }
@@ -784,6 +798,7 @@ func RegisterDefaultAppliers(s *Store, ing *ingest.Service) *Store {
 		push = ing.WithPath("push")
 		manual = ing.WithPath("manual_upload")
 	}
+	s.recorded = push
 	for tool, apply := range map[string]Applier{
 		ToolCreateRisk:          ApplyCreateRisk,
 		ToolUpdateRiskTreatment: ApplyUpdateRiskTreatment,

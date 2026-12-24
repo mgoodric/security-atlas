@@ -278,6 +278,9 @@ func (h *HTTPHandler) dispatch(ctx context.Context, rec *evidencev1.EvidenceReco
 		if err := h.svc.RefuseOwnedKind(ctx, rec, cred); err != nil {
 			return ingest.Receipt{}, ingest.DecisionRejectedScopeViolation, err
 		}
+		if err := h.svc.RefuseReservedKey(ctx, rec, cred); err != nil {
+			return ingest.Receipt{}, ingest.DecisionRejectedValidation, err
+		}
 		return h.pub.Publish(ctx, rec, cred)
 	}
 	return h.svc.Process(ctx, rec, cred)
@@ -297,6 +300,9 @@ func writeBatchError(w http.ResponseWriter, index int, decision ingest.Decision,
 	case errors.Is(err, ingest.ErrUnknownKind):
 		statusCode = http.StatusPreconditionFailed
 		code = "unknown_evidence_kind"
+	case errors.Is(err, ingest.ErrReservedKey):
+		statusCode = http.StatusBadRequest
+		code = "reserved_idempotency_key"
 	case errors.Is(err, ingest.ErrValidation):
 		statusCode = http.StatusBadRequest
 		code = "schema_validation_failed"

@@ -270,7 +270,8 @@ func (s *Service) IsRegisteredForTenant(ctx context.Context, tenantID, kind, ver
 
 // RedactionRulesFor implements ingest.RedactionLookup (slice 015). Returns
 // the JSONPath rule list for (tenantID, kind, semver) — tenant-private
-// rows shadow global rows. Empty slice + nil error means "no rules".
+// rows shadow global rows. Empty slice + nil error means "no rules". A
+// lookup that fails, or does not find the kind, is an error.
 func (s *Service) RedactionRulesFor(ctx context.Context, tenantID, kind, version string) ([]string, error) {
 	if tenantID != "" {
 		s.mu.RLock()
@@ -286,25 +287,22 @@ func (s *Service) RedactionRulesFor(ctx context.Context, tenantID, kind, version
 	s.mu.RLock()
 	rules, ok := s.redaction[cacheKey(kind, version)]
 	s.mu.RUnlock()
-	if !ok {
-		// Tenant-private kinds might exist that haven't been hydrated
-		// into the tenant cache yet. Defer to lookupCompiled to load
-		// the row, then re-check the tenant cache. We re-use the
-		// existing slow path rather than duplicating it.
-		if tenantID != "" {
-			if _, err := s.lookupCompiled(ctx, tenantID, kind, version); err == nil {
-				s.mu.RLock()
-				defer s.mu.RUnlock()
-				if m, ok := s.tenantSch[tenantID]; ok {
-					if row, ok := m[cacheKey(kind, version)]; ok {
-						return append([]string(nil), row.redaction...), nil
-					}
-				}
-			}
-		}
-		return nil, nil
+	if ok {
+		return append([]string(nil), rules...), nil
 	}
-	return append([]string(nil), rules...), nil
+	// Tenant-private kinds might exist that haven't been hydrated into the
+	// tenant cache yet. Defer to lookupCompiled to load the row, then
+	// re-check the tenant cache. We re-use the existing slow path rather
+	// than duplicating it.
+	if _, err := s.lookupCompiled(ctx, tenantID, kind, version); err != nil {
+		return nil, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if row, ok := s.tenantSch[tenantID][cacheKey(kind, version)]; ok {
+		return append([]string(nil), row.redaction...), nil
+	}
+	return nil, nil
 }
 
 // ValidatePayload checks `payload` (the raw JSON bytes of an evidence
@@ -631,6 +629,9 @@ func (s *Service) lookupCompiled(ctx context.Context, tenantID, kind, version st
 	// no pool and stops here.
 	if tenantID != "" && s.pool != nil {
 		row, err := s.Get(ctx, tenantID, kind, version)
+		if err != nil && !errors.Is(err, ErrUnknownKind) {
+			return nil, err
+		}
 		if err == nil && row.TenantID == tenantID {
 			compiled, err := compileSchema(row.SchemaJSON)
 			if err != nil {

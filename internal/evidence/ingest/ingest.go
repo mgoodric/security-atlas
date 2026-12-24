@@ -369,6 +369,8 @@ type Service struct {
 	// ownedKind is the one owner-only kind (OwnedKind) this copy may
 	// write; "" on every Service except the owning handler's (#2873).
 	ownedKind string
+	// proposalKey accepts ProposalKeyPrefix; see LedgerOptions.ProposalKey.
+	proposalKey bool
 	// importBatch is set only on the copy ForHistoricalImport returns. It
 	// lifts the past observed_at skew limit and stamps the batch on the
 	// record and its audit rows (#1742). No transport handler holds such a
@@ -568,6 +570,33 @@ func (s *Service) refuseOwnedKind(ctx context.Context, rec *evidencev1.EvidenceR
 	return fmt.Errorf("%w: %s", ErrOwnedKind, kind)
 }
 
+// ProposalKeyPrefix starts the idempotency_key of the record a confirmed
+// MCP write proposal writes. No pushed record may use it.
+const ProposalKeyPrefix = "mcp-proposal:"
+
+// ErrReservedKey refuses a record whose idempotency_key starts with
+// ProposalKeyPrefix. It wraps ErrValidation.
+var ErrReservedKey = fmt.Errorf("%w: idempotency_key prefix %q is reserved", ErrValidation, ProposalKeyPrefix)
+
+// RefuseReservedKey refuses, and audits, a pushed record that uses
+// ProposalKeyPrefix. Process makes the same check; the publish path calls
+// this so the pusher hears the refusal.
+func (s *Service) RefuseReservedKey(ctx context.Context, rec *evidencev1.EvidenceRecord, cred credstore.Credential) error {
+	return s.refuseReservedKey(ctx, rec, cred, pgtype.UUID{})
+}
+
+func (s *Service) refuseReservedKey(ctx context.Context, rec *evidencev1.EvidenceRecord, cred credstore.Credential, recordID pgtype.UUID) error {
+	if !strings.HasPrefix(rec.GetIdempotencyKey(), ProposalKeyPrefix) || (s != nil && s.proposalKey) {
+		return nil
+	}
+	// A nil Service still refuses; it has no pool to audit with.
+	if s != nil {
+		s.writeAudit(ctx, cred, rec.GetIdempotencyKey(), rec.GetEvidenceKind(), DecisionRejectedValidation,
+			"idempotency_key uses a reserved prefix", recordID)
+	}
+	return ErrReservedKey
+}
+
 // Process runs the ingestion stage for one EvidenceRecord:
 //
 //  1. Validate every required proto field (AC-2)
@@ -648,6 +677,9 @@ func (s *Service) ProcessWithRecordID(ctx context.Context, rec *evidencev1.Evide
 type LedgerOptions struct {
 	FreshnessClass dbx.EvidenceFreshnessClass
 	ValidUntil     time.Time
+	// ProposalKey lets the record use ProposalKeyPrefix. Only the MCP
+	// proposal appliers set it.
+	ProposalKey bool
 }
 
 // ProcessInTx is the in-transaction variant of Process, for domain
@@ -707,7 +739,13 @@ func (s *Service) ProcessInTx(ctx context.Context, tx pgx.Tx, rec *evidencev1.Ev
 	if tenant, terr := tenancy.TenantFromContext(ctx); terr != nil || !strings.EqualFold(tenant, cred.TenantID) {
 		return Receipt{}, DecisionRejectedUnauthenticated, errors.New("ingest: context tenant does not match credential tenant")
 	}
-	p, decision, err := s.prepare(ctx, rec, cred, pgtype.UUID{})
+	pre := s
+	if opts.ProposalKey {
+		cp := *s
+		cp.proposalKey = true
+		pre = &cp
+	}
+	p, decision, err := pre.prepare(ctx, rec, cred, pgtype.UUID{})
 	if err != nil {
 		return Receipt{}, decision, err
 	}
@@ -736,13 +774,38 @@ func (s *Service) ProcessInTx(ctx context.Context, tx pgx.Tx, rec *evidencev1.Ev
 // and writes nothing, not even a rejected_* audit row. It applies no
 // credential kind scope or scope predicate: those bind whoever later pushes
 // the record. The MCP proposal store uses it to refuse, when a proposal is
-// filed, a record that could never be ingested (#3228). rec may be changed
+// filed, a record that could never be ingested (#3228), so it accepts
+// ProposalKeyPrefix. rec may be changed
 // by redaction, so pass one built for the check.
 func (s *Service) Check(ctx context.Context, tenantID string, rec *evidencev1.EvidenceRecord) error {
 	quiet := *s
 	quiet.noAudit = true
+	quiet.proposalKey = true
 	_, _, err := quiet.prepare(ctx, rec, credstore.Credential{TenantID: tenantID}, pgtype.UUID{})
 	return err
+}
+
+// Redact replaces rec's payload with the form a write would store under
+// the redaction rules of rec's kind, so a record can be compared with a
+// stored one. It checks and writes nothing.
+func (s *Service) Redact(ctx context.Context, tenantID string, rec *evidencev1.EvidenceRecord) error {
+	lookup, ok := s.valid.(RedactionLookup)
+	if !ok {
+		return nil
+	}
+	rules, err := lookup.RedactionRulesFor(ctx, tenantID, rec.GetEvidenceKind(), rec.GetSchemaVersion())
+	if err != nil {
+		return fmt.Errorf("ingest: redaction lookup: %w", err)
+	}
+	if len(rules) == 0 {
+		return nil
+	}
+	redacted, err := redact.Apply(rec.GetPayload(), rules)
+	if err != nil {
+		return fmt.Errorf("ingest: redaction apply: %w", err)
+	}
+	rec.Payload = redacted
+	return nil
 }
 
 // Trial returns a copy of s that writes no audit row of its own, for a
@@ -797,6 +860,9 @@ func (s *Service) prepare(ctx context.Context, rec *evidencev1.EvidenceRecord, c
 	// #2873: an owner-only kind comes only from its platform handler.
 	if err := s.refuseOwnedKind(ctx, rec, cred, recordID); err != nil {
 		return nil, DecisionRejectedScopeViolation, err
+	}
+	if err := s.refuseReservedKey(ctx, rec, cred, recordID); err != nil {
+		return nil, DecisionRejectedValidation, err
 	}
 
 	// AC-8: observed_at skew check (replay protection).

@@ -3,6 +3,8 @@
 
 import type { EvidenceResultEnum } from "@/lib/api/evidence";
 
+import { prettyJSON } from "../format";
+
 export type ResultBadgeVariant = "pass" | "critical" | "warning" | "secondary";
 
 // Evidence results are pass | fail | na | inconclusive (DB CHECK); there is
@@ -87,4 +89,13 @@ export function attestationFields(payload: unknown): Attestation {
     statement: str(p.statement),
     supportingUri: str(p.supporting_uri),
   };
+}
+
+// payloadText is what the payload card shows. A withheld payload shows the
+// platform's note, so it does not read as an empty one.
+export function payloadText(ev: {
+  payload: unknown;
+  payload_withheld?: string;
+}): string {
+  return ev.payload_withheld ?? prettyJSON(ev.payload);
 }

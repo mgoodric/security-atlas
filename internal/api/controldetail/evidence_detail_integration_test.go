@@ -125,6 +125,7 @@ func TestEvidenceDetail_NamesSupersededControlByOwnID(t *testing.T) {
 	app := dbtest.NewAppPool(t)
 	tenant := detailTenant(t, admin)
 	old := seedControl(t, admin, tenant)
+	seedRedactingSchema(t, admin, tenant)
 	id := seedAttestation(t, admin, tenant, old)
 	next := seedControl(t, admin, tenant)
 	if _, err := admin.Exec(context.Background(), `UPDATE controls
@@ -188,5 +189,22 @@ func TestEvidenceDetail_SameTenantWithoutAccessIsNotFound(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "Quarterly") {
 		t.Fatalf("payload leaked: %s", rec.Body.String())
+	}
+}
+
+func TestEvidenceDetail_UnregisteredKindWithholdsPayload(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := detailTenant(t, admin)
+	// No schema is seeded for the record's kind.
+	id := seedAttestation(t, admin, tenant, seedControl(t, admin, tenant))
+
+	resp, body := get(t, detailServer(t, app, admin, tenant), "/v1/evidence/"+id.String())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d; body %v", resp.StatusCode, body)
+	}
+	ev, _ := body["evidence"].(map[string]any)
+	if ev["payload"] != nil || ev["payload_withheld"] != "payload withheld: its schema isn't available" || ev["evidence_id"] != id.String() {
+		t.Fatalf("evidence = %v", ev)
 	}
 }

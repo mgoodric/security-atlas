@@ -907,6 +907,63 @@ SELECT u.tenant_id, f.user_id, u.email, f.finding
 A row is something to check, not necessarily a fault: you may have removed a
 grant from the default account yourself.
 
+### Reserved `idempotency_key` prefix
+
+Evidence pushes, imports and attestations whose `idempotency_key` starts with
+`mcp-proposal:` are now refused (400 over REST, with code
+`reserved_idempotency_key` on push and import; `InvalidArgument` over gRPC). The prefix belongs to records written by
+confirmed MCP proposals. No bundled connector or SDK generates it. A record
+with this prefix still queued in the push stream at upgrade is dropped with a
+warning in the server log. A refusal row in `evidence_audit_log` is also
+written on a best-effort basis.
+
+Stored records are not changed. A pending evidence proposal confirms as
+before. If a record already exists under its key, confirm adopts it only when
+it holds what the proposal writes, after the kind's redaction rules; otherwise
+confirm is refused (409 `idempotency_mismatch`, or an earlier check such as
+`observed_at_skew`). Reject that proposal and file it again. When the proposal
+names no `observed_at`, a record that otherwise matches is adopted whatever its
+`observed_at`.
+
+To review records already stored under the prefix, run as the database owner:
+
+```sql
+SELECT r.tenant_id, r.id, r.idempotency_key, r.ingested_at,
+       r.provenance->>'credential_id' AS written_by, p.state AS proposal_state,
+       p.human_approver, p.applied_subject
+FROM evidence_records r
+LEFT JOIN mcp_write_proposals p
+  ON p.tenant_id = r.tenant_id
+ AND r.idempotency_key = 'mcp-proposal:' || p.id::text
+WHERE r.idempotency_key LIKE 'mcp-proposal:%'
+ORDER BY r.tenant_id, r.ingested_at;
+```
+
+The query lists every record under the prefix, including the legitimate record
+of each confirmed evidence proposal. Such a record usually has
+`proposal_state` `applied`, `applied_subject` equal to its `id`, and
+`written_by` equal to `human_approver`. Look into a row where any of these
+differs, where `proposal_state` is empty (no such proposal), or where the
+proposal was rejected or withdrawn. A pending proposal can have a record left
+by an interrupted confirm; confirm now checks its content.
+
+The upgrade does not re-check past confirmations, and a row that looks usual
+does not show that its content is what was approved. To verify one, compare the
+record in `evidence_records` with the proposal's `tool_input` in
+`mcp_write_proposals`. Fields covered by the kind's redaction rules are stored
+as `<<REDACTED>>`; look into that marker in any other field.
+
+### Withheld evidence payloads
+
+`GET /v1/evidence/{id}` and the evidence detail page apply the kind's current
+redaction rules before showing a payload. When the rules are not available,
+for example because the record names no kind or schema version, they are not
+registered, or the lookup fails, the record is returned with `payload: null` and
+`payload_withheld: "payload withheld: its schema isn't available"`. The stored
+record is not changed. The server log line `controldetail: evidence payload
+withheld` gives the cause. Registering the kind and version, or fixing the
+lookup, shows the payload again.
+
 ### Bootstrap token
 
 Releases v1.0.0 to v2.1.0 wrote bootstrap credentials to the log, from v1.6.0
