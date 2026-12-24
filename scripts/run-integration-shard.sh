@@ -64,13 +64,25 @@ if [[ "${#PKGS[@]}" -eq 0 ]]; then
   exit 2
 fi
 
+COVERAGE=(-covermode=atomic -coverprofile="$COVERPROFILE" -coverpkg=./...)
+# #3380: a review run tests only what the change can affect, without coverage.
+# The full run before the merge does both. A selector failure keeps the whole leg.
+if [[ "${CI_MODE:-full}" == "review" ]]; then
+  COVERAGE=()
+  if picked="$(python3 -I "$SCRIPT_DIR/ci-affected.py" --leg "$LEG" --manifest "$MANIFEST" --root "$REPO_ROOT")"; then
+    if [[ -z "$picked" ]]; then
+      echo "run-integration-shard: leg ${LEG} — nothing affected"
+      exit 0
+    fi
+    mapfile -t PKGS <<<"$picked"
+  fi
+fi
+
 echo "run-integration-shard: leg ${LEG} — ${#PKGS[@]} package(s), -p 1 (serial within leg)"
 printf '  %s\n' "${PKGS[@]}"
 
 # shellcheck disable=SC2086  # GO_TEST_EXTRA is intentionally word-split.
 go test -tags=integration -count=1 -p 1 -v \
-  -covermode=atomic \
-  -coverprofile="$COVERPROFILE" \
-  -coverpkg=./... \
+  ${COVERAGE[@]+"${COVERAGE[@]}"} \
   ${GO_TEST_EXTRA:-} \
   "${PKGS[@]}"

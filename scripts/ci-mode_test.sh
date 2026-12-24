@@ -27,21 +27,22 @@ check() {
 
 review="review true true false false false false"
 all="full true true true true true true"
+goonly="full true true false true true false"
 check "ordinary push" "$review"
 check "PR opened" "$review" ACTION=opened
 check "push to a PR that already carries full-ci" "$review" HAS_FULL_CI=true
 check "label event without full-ci" "$review" ACTION=labeled HAS_FULL_CI=false
-check "label event with full-ci" "$all" ACTION=labeled HAS_FULL_CI=true
+check "label event with full-ci" "$all" WEB=true ACTION=labeled HAS_FULL_CI=true
 check "full-ci label on docs only" "full false false false false false false" \
   ACTION=labeled HAS_FULL_CI=true CODE=false GO=false WEB=false
-check "label event on a Dependabot PR" "$all" \
+check "label event on a Dependabot PR" "$goonly" \
   ACTION=labeled HAS_FULL_CI=false PR_AUTHOR='dependabot[bot]'
-check "label event on a release-please PR" "$all" \
+check "label event on a release-please PR" "$goonly" \
   ACTION=labeled HAS_FULL_CI=false HEAD_REF=release-please--branches--main
 check "label event on an always-full PR" "$all" \
   ACTION=labeled HAS_FULL_CI=false ALWAYS_FULL=true
-check "Dependabot" "$all" PR_AUTHOR='dependabot[bot]'
-check "release-please" "$all" HEAD_REF=release-please--branches--main
+check "Dependabot" "$goonly" PR_AUTHOR='dependabot[bot]'
+check "release-please" "$goonly" HEAD_REF=release-please--branches--main
 check "fork naming its branch like release-please" "$review" \
   HEAD_REF=release-please--branches--main HEAD_REPO=fork/r
 check "always-full path" "$all" ALWAYS_FULL=true

@@ -52,15 +52,14 @@ fi
 
 code="${CODE:-true}" go="${GO:-true}" web="${WEB:-true}"
 if [[ -n "$everything" ]]; then
-  code=true
-fi
-# A full run on a pull request that changes code runs both tiers.
-if [[ "$mode" == "full" && "${EVENT_NAME:-}" == "pull_request" && "$code" == "true" ]]; then
-  go=true web=true
+  code=true go=true web=true
 fi
 
 heavy() { if [[ "$mode" == "full" && "$1" == "true" ]]; then echo true; else echo false; fi; }
 
+if [[ -n "$everything" ]]; then
+  reason="$reason; every job runs"
+fi
 echo "mode=$mode ($reason)"
 {
   echo "mode=$mode"
