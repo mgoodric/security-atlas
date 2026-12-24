@@ -4,8 +4,9 @@
 # scripts/release-notes-overflow.sh.
 #
 # Exercises truncation on synthetic input and on this tree's own v2.0.0
-# CHANGELOG.md section (the 142,349-byte notes GitHub rejected), and the
-# `run` path against a fake `gh` that records every call.
+# CHANGELOG.md section (the 142,349-byte notes GitHub rejected), the 3.0.0
+# section of release PR #3120 (#3468), and the `run` path against a fake `gh`
+# that records every call.
 
 set -euo pipefail
 export LC_ALL=C
@@ -79,6 +80,119 @@ bash "$SCRIPT" truncate 125000 https://github.com/mgoodric/security-atlas/blob/v
 v2_out_len="$(wc -c <"$tmp/v2.out" | tr -d ' ')"
 assert_le "$v2_out_len" 125000 "truncated v2.0.0 notes fit GitHub's limit"
 echo "v2.0.0 notes: $v2_len bytes -> $v2_out_len bytes"
+
+# --- the short form (#3468) ------------------------------------------------
+# The 3.0.0 section as release PR #3120 carried it, a fixed copy.
+REAL="$SCRIPT_DIR/testdata/release-notes-3.0.0.txt"
+URL=https://x/blob/v3.0.0/CHANGELOG.md
+
+shorten() { # <limit> <in> <out>: exit code in $rc, stderr in $tmp/err
+  rc=0
+  bash "$SCRIPT" truncate "$1" "$URL" <"$2" >"$3" 2>"$tmp/err" || rc=$?
+}
+chars() { LC_ALL=C tr -d '\200-\277' <"$1" | wc -c | tr -d ' '; }
+# One line per entry: `<heading>\t<entry, newlines and blank lines dropped>`.
+entries() {
+  awk '
+    function flush() { if (e != "") print h "\t" e; e = "" }
+    /^---$/ { exit }
+    /^## / { flush(); next }
+    /^### / { flush(); h = substr($0, 5); next }
+    /^[ \t]*$/ { next }
+    /^[-*] / { flush() }
+    { e = e $0 "|" }
+    END { flush() }
+  ' "$1"
+}
+breaking_section() {
+  awk '/^### / { on = /BREAKING CHANGES/ } on' "$1" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
+}
+# Every kept entry is a whole input entry, and kept + left out = input, per
+# heading.
+assert_whole_and_counted() { # <in> <out> <label>
+  entries "$1" >"$tmp/in.entries"
+  entries "$2" >"$tmp/out.entries"
+  assert_eq "$(grep -cvxF -f "$tmp/in.entries" "$tmp/out.entries" || true)" "0" \
+    "$3: every entry in the output is a whole input entry"
+  local h total kept left
+  while IFS= read -r h; do
+    total="$(grep -c "^$h"$'\t' "$tmp/in.entries" || true)"
+    kept="$(grep -c "^$h"$'\t' "$tmp/out.entries" || true)"
+    left="$(sed -n '/^Left out of these notes:/,$p' "$2" | sed -n "s|^- $h: ||p")"
+    assert_eq "$((kept + ${left:-0}))" "$total" "$3: $h: kept + left out = all"
+  done < <(cut -f1 "$tmp/in.entries" | sort -u)
+}
+
+assert_contains "$(cat "$REAL")" "### ⚠ BREAKING CHANGES" "the real section has breaking changes"
+shorten 124000 "$REAL" "$tmp/real.out"
+if cmp -s "$REAL" "$tmp/real.out"; then ok; else bad "real 3.0.0 section under the limit changed"; fi
+
+# The same section once fragments are assembled above it, well over the limit.
+filler="$(printf '%0900d' 0 | tr 0 x)"
+{
+  head -n 1 "$REAL"
+  printf '\n### Added\n\n'
+  for i in $(seq 1 150); do
+    printf -- '- added %s %s\nunindented second line of %s\n\n- added %s, part two %s\n\n' "$i" "$filler" "$i" "$i" "$filler"
+  done
+  printf '### Changed\n\n'
+  for i in $(seq 1 20); do printf -- '- changed %s %s\n\n' "$i" "$filler"; done
+  printf -- '- **Breaking: marked at the start.** %s\n\n' "$filler"
+  printf -- '- **fix(x)!: marked in the title.** %s\n\n' "$filler"
+  printf -- '- **marked in the text.** %s\n\n  **BREAKING.** In a second paragraph.\n\n' "$filler"
+  printf '### Security\n\n'
+  for i in $(seq 1 5); do printf -- '- security %s %s\n\n' "$i" "$filler"; done
+  tail -n +2 "$REAL"
+} >"$tmp/full.md"
+shorten 124000 "$tmp/full.md" "$tmp/full.out"
+assert_eq "$rc" "0" "assembled section is shortened"
+out="$(cat "$tmp/full.out")"
+assert_le "$(chars "$tmp/full.out")" 124000 "short form fits"
+assert_le 122000 "$(chars "$tmp/full.out")" "short form uses the room"
+assert_eq "$(head -n 1 "$tmp/full.out")" "### ⚠ BREAKING CHANGES" "short form starts with breaking changes"
+assert_eq "$(breaking_section "$tmp/full.out")" "$(breaking_section "$REAL")" \
+  "the BREAKING CHANGES section is complete and unchanged"
+assert_eq "$(grep '^### ' "$tmp/full.out" | sed -n 2p)" "### Security" "Security comes before the others"
+assert_eq "$(grep -c '^- security ' "$tmp/full.out")" "5" "every Security entry is kept"
+assert_contains "$out" "marked at the start" "an entry marked Breaking is kept"
+assert_contains "$out" "marked in the title" "an entry with !: in its title is kept"
+assert_contains "$out" "**BREAKING.** In a second paragraph." "an entry marked in its text is kept whole"
+assert_contains "$out" "Left out of these notes:" "short form says what was left out"
+assert_contains "$out" "- Added: " "left out count for Added"
+assert_contains "$out" "[CHANGELOG.md]($URL)" "short form links the full changelog"
+assert_whole_and_counted "$tmp/full.md" "$tmp/full.out" "assembled"
+
+# A made-up section with no BREAKING CHANGES and a heading that appears twice.
+{
+  printf '## [9.0.0]\n\n### Performance\n\n- p1 %s\n\n- p2 %s\n\n' "$filler" "$filler"
+  printf '### Security\n\n- s1\n\n### Performance\n\n* p3 %s\n* p4\n' "$filler"
+} >"$tmp/made.md"
+shorten 2400 "$tmp/made.md" "$tmp/made.out"
+assert_eq "$rc" "0" "made-up section is shortened"
+assert_eq "$(head -n 1 "$tmp/made.out")" "### Security" "no BREAKING CHANGES: Security is first"
+assert_eq "$(grep -c '^### Performance' "$tmp/made.out")" "1" "a repeated heading is merged"
+assert_contains "$(cat "$tmp/made.out")" "* p4" "a later entry that fits is still added"
+assert_whole_and_counted "$tmp/made.md" "$tmp/made.out" "made-up"
+
+# What may not be left out does not fit: fail, and write nothing.
+shorten 1500 "$REAL" "$tmp/no.out"
+assert_eq "$rc" "1" "BREAKING CHANGES over the limit fails"
+assert_eq "$(wc -c <"$tmp/no.out" | tr -d ' ')" "0" "BREAKING CHANGES over the limit writes nothing"
+assert_contains "$(cat "$tmp/err")" "never cut" "the failure says why"
+printf -- '### Changed\n\n- **Breaking: a.** %s\n\n- **Breaking: b.** %s\n' "$filler" "$filler" >"$tmp/marked.md"
+shorten 1500 "$tmp/marked.md" "$tmp/no.out"
+assert_eq "$rc" "1" "marked entries over the limit fail"
+assert_eq "$(wc -c <"$tmp/no.out" | tr -d ' ')" "0" "marked entries over the limit write nothing"
+
+# The limit counts characters, not bytes; beyond the BMP counts twice.
+e_acute="$(printf '\xc3\xa9%.0s' $(seq 1 600))"
+printf -- '- %s\n' "$e_acute" >"$tmp/chars.md" # 603 characters, 1203 bytes
+shorten 603 "$tmp/chars.md" "$tmp/chars.out"
+if cmp -s "$tmp/chars.md" "$tmp/chars.out"; then ok; else bad "600 two-byte characters were counted as bytes"; fi
+emoji="$(printf '\xf0\x9f\x98\x80%.0s' $(seq 1 600))"
+printf -- '- %s\n' "$emoji" >"$tmp/emoji.md" # 603 code points, 1203 UTF-16 units
+shorten 1202 "$tmp/emoji.md" "$tmp/emoji.out"
+if cmp -s "$tmp/emoji.md" "$tmp/emoji.out"; then bad "a four-byte character was counted once"; else ok; fi
 
 # --- run: fake gh ----------------------------------------------------------
 fakebin="$tmp/bin"
@@ -161,6 +275,17 @@ cp "$c1/prs.txt" "$c1/CHANGELOG.md" "$c5/"
 DRY_RUN=1 run_case "$c5"
 assert_not_contains "$(cat "$c5/log")" "release create" "dry run: gh release create not called"
 assert_contains "$(cat "$c5/stdout")" "DRY_RUN: gh release create v2.0.0" "dry run: release create is printed"
+
+# What may not be cut is too long: no release, no relabel, no comment.
+c7="$tmp/c7"
+mkdir -p "$c7"
+cp "$c1/prs.txt" "$c1/CHANGELOG.md" "$c7/"
+if RELEASE_NOTES_LIMIT=500 run_case "$c7"; then bad "too long to cut: run should fail"; else ok; fi
+log7="$(cat "$c7/log")"
+assert_not_contains "$log7" "release create" "too long to cut: no release"
+assert_not_contains "$log7" "pr edit" "too long to cut: PR stays pending"
+assert_not_contains "$log7" "pr comment" "too long to cut: no comment"
+assert_contains "$(cat "$c7/stdout")" "They are never cut" "too long to cut: says why"
 
 # Missing section fails loudly.
 c6="$tmp/c6"

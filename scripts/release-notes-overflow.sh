@@ -13,13 +13,24 @@
 # release-please.yml runs this BEFORE release-please. For each merged
 # release PR still labelled `autorelease: pending` whose CHANGELOG.md section
 # is over the limit, it:
-#   1. creates the release (tag at the merge commit) with the section cut at
-#      a line boundary and a link to the full CHANGELOG.md at the tag, unless
-#      a release for the tag already exists;
+#   1. creates the release (tag at the merge commit) with the short form
+#      below, unless a release for the tag already exists;
 #   2. moves the PR from `autorelease: pending` to `autorelease: tagged`, the
 #      labels release-please itself sets after a release.
 # release-please then finds no pending PR and does not call the API. Under
 # the limit, this script does nothing and release-please releases as usual.
+#
+# The short form (#3468), made of whole entries only:
+#   - the complete `BREAKING CHANGES` section;
+#   - every other entry marked breaking: `Breaking` or `BREAKING` in it, or
+#     `!:` in its bold title;
+#   - as many more entries as fit, `Security` first, then document order;
+#   - how many were left out per heading;
+#   - a link to the full CHANGELOG.md at the tag.
+# An entry starts with `- ` or `* ` at the start of a line and runs to the
+# next one or the next `### ` heading. If the first two do not fit, the script
+# fails before it writes anything: no release and no tag are created, and the
+# job stops before release-please, so the PR stays `autorelease: pending`.
 #
 # Usage:
 #   release-notes-overflow.sh run                    # needs GH_TOKEN, GITHUB_REPOSITORY
@@ -27,16 +38,18 @@
 #   release-notes-overflow.sh section <version>      # CHANGELOG on stdin -> section
 #
 # DRY_RUN=1 prints the writes (release create, label edit, comment) instead
-# of making them. RELEASE_NOTES_LIMIT overrides the limit (default 125000).
+# of making them. RELEASE_NOTES_LIMIT overrides the limit (default 124000).
 #
-# Lengths are counted in bytes (LC_ALL=C). A byte count is never smaller than
-# GitHub's character count, so a body under the byte limit is under the
-# character limit too.
+# Length is counted in characters, with one outside the Basic Multilingual
+# Plane (most emoji) counted twice, so the count is never below either the
+# code points or the UTF-16 units. GitHub's error says "maximum is 125000
+# characters" (#3114); how it counts them is NOT verified, hence the default
+# limit 1,000 under it.
 
 set -euo pipefail
 export LC_ALL=C
 
-LIMIT="${RELEASE_NOTES_LIMIT:-125000}"
+LIMIT="${RELEASE_NOTES_LIMIT:-124000}"
 PENDING_LABEL="autorelease: pending"
 TAGGED_LABEL="autorelease: tagged"
 
@@ -55,32 +68,163 @@ section() {
   '
 }
 
-# truncate <limit> <full_url>: copy stdin to stdout unchanged if it fits in
-# <limit> bytes; otherwise keep whole lines while they fit and end with a
-# note pointing at <full_url>. The result is always <= <limit> bytes.
-truncate_notes() {
-  local limit="$1" url="$2" body
+# count: the length of stdin in the characters described above. LC_ALL=C
+# makes every tool work on bytes: drop UTF-8 continuation bytes, and count
+# each four-byte lead byte a second time.
+count() {
+  local body chars wide
   body="$(cat; printf x)"
   body="${body%x}"
-  if [ "${#body}" -le "$limit" ]; then
+  chars="$(printf '%s' "$body" | tr -d '\200-\277' | wc -c)"
+  wide="$(printf '%s' "$body" | tr -cd '\360-\367' | wc -c)"
+  echo $((chars + wide))
+}
+
+# The short form of a section, on stdin. Needs -v limit and -v url. Exits 3,
+# printing the length, if what may not be left out does not fit.
+# shellcheck disable=SC2016 # awk's variables, not the shell's
+SHORTEN_AWK='
+function units(s,    t, wide) {
+  t = s
+  gsub(/[\200-\277]/, "", t)
+  wide = gsub(/[\360-\367]/, "&", s)
+  return length(t) + wide
+}
+function close_entry(    t, title) {
+  if (!open) return
+  open = 0
+  t = text[n]
+  title = ""
+  if (match(t, /^[-*] \*\*[^*]*/)) title = substr(t, RSTART, RLENGTH)
+  must[n] = (t ~ /BREAKING|Breaking/ || index(title, "!:") > 0)
+}
+function group(h) {
+  if (!(h in seen)) { seen[h] = 1; order[++groups] = h }
+}
+function label(h) { return h == "" ? "Other" : substr(h, 5) }
+function footer(counts,    out, i, h, listed) {
+  out = "\n---\n\nThese notes are cut to fit GitHub" q "s release limit."
+  out = out " The full list is in [CHANGELOG.md](" url ").\n"
+  for (i = 1; i <= groups; i++) {
+    h = order[i]
+    if (counts[h] > 0) {
+      if (!listed++) out = out "\nLeft out of these notes:\n\n"
+      out = out "- " label(h) ": " counts[h] "\n"
+    }
+  }
+  return out
+}
+# What entry i adds to the length, with the heading its group still needs.
+function cost(i,    h, c) {
+  h = of[i]
+  c = units(text[i]) + 2
+  if (!(h in opened) && h != "") c += units(h) + 3
+  return c
+}
+function take(i) {
+  used += cost(i)
+  opened[of[i]] = 1
+  keep[i] = 1
+}
+BEGIN { q = sprintf("%c", 39) }
+/^## / { close_entry(); in_breaking = 0; next }
+/^### / {
+  close_entry()
+  head = $0
+  blank = 0
+  in_breaking = (head ~ /BREAKING CHANGES/)
+  if (in_breaking) {
+    breaking = breaking (breaking == "" ? "" : "\n") head "\n\n"
+    gap = 0
+  }
+  next
+}
+/^[ \t\r]*$/ { blank++; next }
+in_breaking {
+  # Copied as it is, so that nothing in the section can be left out.
+  if (gap) while (blank-- > 0) breaking = breaking "\n"
+  breaking = breaking $0 "\n"
+  gap = 1
+  blank = 0
+  next
+}
+{
+  if (!open || /^[-*] /) {
+    close_entry()
+    open = 1
+    of[++n] = head
+    group(head)
+    text[n] = $0
+  } else {
+    while (blank-- > 0) text[n] = text[n] "\n"
+    text[n] = text[n] "\n" $0
+  }
+  blank = 0
+}
+END {
+  close_entry()
+  # Security first, the rest in the order they appear.
+  m = 0
+  for (i = 1; i <= groups; i++) if (order[i] == "### Security") sorted[++m] = order[i]
+  for (i = 1; i <= groups; i++) if (order[i] != "### Security") sorted[++m] = order[i]
+  for (i = 1; i <= groups; i++) order[i] = sorted[i]
+
+  # Room for the closing note is set aside as if every optional entry were
+  # left out.
+  for (i = 1; i <= n; i++) if (!must[i]) total[of[i]]++
+  used = units(breaking) + units(footer(total))
+  for (i = 1; i <= n; i++) if (must[i]) take(i)
+  if (used > limit) { print used; exit 3 }
+  for (g = 1; g <= groups; g++)
+    for (i = 1; i <= n; i++)
+      if (of[i] == order[g] && !keep[i] && used + cost(i) <= limit) take(i)
+
+  printf "%s", breaking
+  sep = breaking == "" ? "" : "\n"
+  for (g = 1; g <= groups; g++) {
+    h = order[g]
+    first = 1
+    for (i = 1; i <= n; i++) {
+      if (of[i] != h) continue
+      if (!keep[i]) { left[h]++; continue }
+      printf "%s", sep
+      if (first && h != "") printf "%s\n\n", h
+      first = 0
+      printf "%s\n", text[i]
+      sep = "\n"
+    }
+  }
+  printf "%s", footer(left)
+}
+'
+
+# truncate <limit> <full_url>: copy stdin to stdout unchanged if it fits in
+# <limit> characters; otherwise write the short form. Returns non-zero, with
+# nothing on stdout, if it cannot be made to fit.
+truncate_notes() {
+  local limit="$1" url="$2" body out rc=0 len
+  body="$(cat; printf x)"
+  body="${body%x}"
+  len="$(printf '%s' "$body" | count)"
+  if [ "$len" -le "$limit" ]; then
     printf '%s' "$body"
     return 0
   fi
-  local note
-  note="$(printf '\n\n---\n\nThese notes are cut to fit GitHub'"'"'s %s-character release limit. The full list is in [CHANGELOG.md](%s).\n' "$limit" "$url")"
-  local budget=$((limit - ${#note}))
-  if [ "$budget" -lt 0 ]; then
-    echo "release-notes-overflow: limit $limit is smaller than the truncation note" >&2
-    return 2
+  out="$(printf '%s' "$body" | awk -v limit="$limit" -v url="$url" "$SHORTEN_AWK")" || rc=$?
+  if [ "$rc" -eq 3 ]; then
+    echo "::error::release-notes-overflow: the BREAKING CHANGES section, the entries marked breaking and the closing note are $out characters, over the limit of $limit. They are never cut, so no release was created. See changelog.d/README.md." >&2
+    return 1
   fi
-  local out="" line
-  while IFS= read -r line || [ -n "$line" ]; do
-    if [ $(( ${#out} + ${#line} + 1 )) -gt "$budget" ]; then
-      break
-    fi
-    out+="$line"$'\n'
-  done <<<"$body"
-  printf '%s%s' "$out" "$note"
+  if [ "$rc" -ne 0 ]; then
+    echo "release-notes-overflow: awk failed ($rc); nothing written" >&2
+    return 1
+  fi
+  len="$(printf '%s\n' "$out" | count)"
+  if [ -z "$out" ] || [ "$len" -gt "$limit" ]; then
+    echo "release-notes-overflow: the short form is $len characters, limit $limit; nothing written" >&2
+    return 1
+  fi
+  printf '%s\n' "$out"
 }
 
 write() {
@@ -123,13 +267,13 @@ run() {
       echo "release-notes-overflow: #$number: CHANGELOG.md at $sha has no [$version] section" >&2
       return 1
     fi
-    notes_len="$(wc -c <"$tmp/notes.md" | tr -d ' ')"
+    notes_len="$(count <"$tmp/notes.md")"
     if [ "$notes_len" -le "$LIMIT" ]; then
-      echo "release-notes-overflow: #$number $tag: notes are $notes_len bytes, within $LIMIT; release-please releases it"
+      echo "release-notes-overflow: #$number $tag: notes are $notes_len characters, within $LIMIT; release-please releases it"
       continue
     fi
 
-    echo "::warning::release-notes-overflow: #$number $tag notes are $notes_len bytes, over GitHub's $LIMIT limit; publishing them cut, with a link to CHANGELOG.md"
+    echo "::warning::release-notes-overflow: #$number $tag notes are $notes_len characters, over the limit of $LIMIT; publishing the short form, with a link to CHANGELOG.md"
     if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
       echo "release-notes-overflow: release $tag already exists; leaving it as is"
     else
@@ -141,7 +285,7 @@ run() {
     write gh pr edit "$number" --repo "$repo" \
       --remove-label "$PENDING_LABEL" --add-label "$TAGGED_LABEL"
     write gh pr comment "$number" --repo "$repo" --body \
-      "Released [$tag](https://github.com/$repo/releases/tag/$tag). Its notes were $notes_len bytes, over GitHub's $LIMIT-character limit, so the release carries them cut, with a link to the full CHANGELOG.md (#3114)."
+      "Released [$tag](https://github.com/$repo/releases/tag/$tag). Its notes were $notes_len characters, over the limit of $LIMIT, so the release carries the breaking changes and as many whole entries as fit, with a link to the full CHANGELOG.md (#3114, #3468)."
   done <<<"$prs"
 }
 

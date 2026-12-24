@@ -307,6 +307,11 @@ for at in 1 2 5; do
   assert_eq "$(listing "$dir")" "$before" "failing find $at deletes nothing"
 done
 
+# `check` on its own has no later scan to catch a partial list (#3468).
+: >"$FIND_COUNT"
+FIND_FAILS_AT=1 PATH="$shim/find:$PATH" run "$good" check
+assert_eq "$rc" "1" "check fails when its find fails: $out"
+
 # The version heading only mid-line: nothing to insert under, nothing deleted.
 mid="$tmp/mid"
 cp -R "$good" "$mid"
