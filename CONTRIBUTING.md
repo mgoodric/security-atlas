@@ -14,7 +14,7 @@ Thanks for your interest in contributing. This document covers the local dev set
 - [`just`](https://just.systems) — `brew install just`
 - [`pre-commit`](https://pre-commit.com) — `pip install pre-commit`
 - [`golangci-lint`](https://golangci-lint.run) — `brew install golangci-lint`
-- [`uv`](https://docs.astral.sh/uv/) (optional, for the Python workspace) — `brew install uv`
+- [`uv`](https://docs.astral.sh/uv/) (optional, for the Python workspace) — `brew install uv`. The version must be in the range of `[tool.uv] required-version` in [`pyproject.toml`](pyproject.toml); Homebrew can be ahead of that range, and uv then refuses to run.
 
 ---
 
