@@ -54,7 +54,7 @@ import { pageTitle } from "@/lib/page-titles";
 import { Term } from "@/components/help/term";
 
 // #2151 — the header names the page's key terms, so each definition is one
-// hover away. Shared by the Suspense fallback, so it shows while loading.
+// hover away. The header sits outside Suspense, so it shows while loading.
 const HIERARCHY_SUBTITLE = (
   <>
     Navigate risks by <Term id="org-unit">org unit</Term> and level, watch{" "}
@@ -161,24 +161,7 @@ function HierarchyView() {
   }, [firstError, router]);
 
   return (
-    <PageShell
-      data-testid="risk-hierarchy-dashboard"
-      title={pageTitle("/risks/hierarchy")}
-      subtitle={HIERARCHY_SUBTITLE}
-      actions={
-        // Slice 100 AC-8: reciprocal page-header link to the flat list. The
-        // hierarchy was lifted out of the sidebar in slice 100 to close
-        // audit F-3; this link is how a user pivots back to the flat
-        // register without re-entering through the sidebar.
-        <Link
-          href="/risks"
-          data-testid="risk-hierarchy-list-view-link"
-          className={buttonVariants({ variant: "outline", size: "sm" })}
-        >
-          List view →
-        </Link>
-      }
-    >
+    <>
       {/* Three-panel layout: tree | heatmap | timeline. Stacks to a
           single column below the lg breakpoint (AC-1; #2213 moved it from md, where a 768px tablet clipped the org-tree names). The heatmap gets
           the widest column on xl. #2080: `min-w-0` on each column, so
@@ -239,29 +222,45 @@ function HierarchyView() {
           />
         </div>
       </div>
-    </PageShell>
+    </>
   );
 }
 
 export default function RiskHierarchyPage() {
-  // useSearchParams requires a Suspense boundary in the App Router.
+  // useSearchParams requires a Suspense boundary in the App Router. Only the
+  // body goes inside it: React streams the fallback and the content into the
+  // document together, so a header in both is in the DOM twice (#3459).
   return (
-    <Suspense
-      fallback={
-        <PageShell
-          title={pageTitle("/risks/hierarchy")}
-          subtitle={HIERARCHY_SUBTITLE}
+    <PageShell
+      data-testid="risk-hierarchy-dashboard"
+      title={pageTitle("/risks/hierarchy")}
+      subtitle={HIERARCHY_SUBTITLE}
+      actions={
+        // Slice 100 AC-8: reciprocal page-header link to the flat list. The
+        // hierarchy was lifted out of the sidebar in slice 100 to close
+        // audit F-3; this link is how a user pivots back to the flat
+        // register without re-entering through the sidebar.
+        <Link
+          href="/risks"
+          data-testid="risk-hierarchy-list-view-link"
+          className={buttonVariants({ variant: "outline", size: "sm" })}
         >
+          List view →
+        </Link>
+      }
+    >
+      <Suspense
+        fallback={
           <div
             className="text-sm text-muted-foreground"
             data-testid="risk-hierarchy-loading"
           >
             Loading risk hierarchy…
           </div>
-        </PageShell>
-      }
-    >
-      <HierarchyView />
-    </Suspense>
+        }
+      >
+        <HierarchyView />
+      </Suspense>
+    </PageShell>
   );
 }
