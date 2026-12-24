@@ -138,7 +138,9 @@ jobs:
   full-run:
     name: Require a green full CI run
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # #3397: waits for a run that is still going (the nightly can start on the
+    # release commit after release.yml passed). It never starts one.
+    timeout-minutes: 120
     permissions:
       contents: read
       actions: read
@@ -157,6 +159,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+          WAIT: "1"
+          WAIT_SECONDS: "6000"
         run: bash scripts/require-full-run.sh
 
   build:

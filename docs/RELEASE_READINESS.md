@@ -368,9 +368,9 @@ If `gh release view v0.0.0-slice080-test --repo mgoodric/security-atlas` returns
 
 ## 11. Verifying a release shipped (post-tag checklist)
 
-> Added by slice 080 after the diagnosis that v1.4.0 / v1.5.0 / v1.5.1 all tagged without releasing binaries or docs deploys. This subsection is a runbook for the maintainer to confirm — after a release-please PR merges and the full run and re-run are done — that the release-tag CI actually delivered the artifacts and docs-site update.
+> Added by slice 080 after the diagnosis that v1.4.0 / v1.5.0 / v1.5.1 all tagged without releasing binaries or docs deploys. This subsection is a runbook for the maintainer to confirm — after a release-please PR merges and its `Release` run is green — that the release-tag CI actually delivered the artifacts and docs-site update.
 
-**First, the release is refused until the tagged commit has a green full CI run.** Start it and re-run the refused release as in [`ci/NIGHTLY.md`](ci/NIGHTLY.md#releases); the checks from 11.1 on apply after that. 11.0 comes before the merge.
+**The release stays a prerelease until it is complete.** `release.yml` starts the full CI run on the tagged commit, waits for it, publishes, and only then marks the release latest ([`ci/NIGHTLY.md`](ci/NIGHTLY.md#releases)). Expect well over 40 minutes; the checks from 11.1 on apply once the `Release` run is green. 11.0 comes before the merge.
 
 After release-please merges a `chore(main): release X.Y.Z` PR to main, the tag `vX.Y.Z` is created and two tag-triggered workflows run:
 
