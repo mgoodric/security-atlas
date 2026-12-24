@@ -462,6 +462,8 @@ func (a *AuthorizeEndpoint) generateCode() (string, error) {
 // NewTokenEndpoint.
 func (t *TokenEndpoint) AttachAuthCodeStore(codes *oauthcode.Store) {
 	t.codes = codes
+	// Half the pool, so code lookups cannot take every connection.
+	t.codeGate = newCodeGate(int(codes.MaxConns() / 2))
 }
 
 // handleAuthorizationCode redeems an oauth_auth_codes row, validates
@@ -482,9 +484,24 @@ func (t *TokenEndpoint) handleAuthorizationCode(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// The same answer as for an unknown code.
+	if !wellFormedSecret(code, AuthCodeByteLen) {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_grant",
+			"authorization code is invalid")
+		return
+	}
+
 	// AC-30 / P0-189-3: one-shot consume. ConsumeOnce returns the row
 	// with consumed_at set OR an error.
-	ac, err := t.codes.ConsumeOnce(r.Context(), code)
+	var ac oauthcode.AuthCode
+	err := t.codeGate.run(r.Context(), func(ctx context.Context) (err error) {
+		ac, err = t.codes.ConsumeOnce(ctx, code)
+		return err
+	})
+	if errors.Is(err, errCodeLookupBusy) {
+		writeCodeBusy(w)
+		return
+	}
 	if err != nil {
 		// AC-25 / AC-26 / AC-27: collapse to invalid_grant per RFC
 		// 6749 §5.2 — no oracle.

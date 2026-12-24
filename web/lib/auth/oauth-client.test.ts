@@ -286,4 +286,34 @@ describe("initLoginFlow + completeLoginFlow sessionStorage discipline", () => {
   it("completeLoginFlow defaults a missing returnTo to /dashboard", async () => {
     expect(await completeWithStoredReturnTo(null)).toBe("/dashboard");
   });
+
+  it("completeLoginFlow asks for a retry when sign-in is busy", async () => {
+    sessionStore.setItem("atlas:oauth_code_verifier", "verifier-1");
+    sessionStore.setItem("atlas:oauth_state", "state-1");
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response('{"error":"temporarily_unavailable"}', { status: 503 }),
+        ),
+    );
+    try {
+      const { completeLoginFlow } = await import("./oauth-client");
+      await expect(
+        completeLoginFlow({
+          issuer: "https://atlas.example.test",
+          clientId: "client-busy",
+          redirectUri: "https://atlas.example.test/oauth/callback",
+          code: "code-1",
+          state: "state-1",
+        }),
+      ).rejects.toThrow("Sign-in is busy. Reload this page to try again.");
+      expect(sessionStore.getItem("atlas:oauth_code_verifier")).toBe(
+        "verifier-1",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

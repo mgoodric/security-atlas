@@ -215,10 +215,15 @@ func buildDeviceCodeClaims(issuer string, row *DeviceCodeRow, now time.Time) (jw
 // wellFormedDeviceCode reports whether code has the length and alphabet of
 // generateDeviceCode's output.
 func wellFormedDeviceCode(code string) bool {
-	if len(code) != base64.RawURLEncoding.EncodedLen(DeviceCodeByteLen) {
+	return wellFormedSecret(code, DeviceCodeByteLen)
+}
+
+// wellFormedSecret reports whether s is the unpadded base64url form of n bytes.
+func wellFormedSecret(s string, n int) bool {
+	if len(s) != base64.RawURLEncoding.EncodedLen(n) {
 		return false
 	}
-	_, err := base64.RawURLEncoding.Strict().DecodeString(code)
+	_, err := base64.RawURLEncoding.Strict().DecodeString(s)
 	return err == nil
 }
 
