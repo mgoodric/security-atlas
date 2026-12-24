@@ -6,9 +6,10 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/mgoodric/security-atlas/internal/reporoot"
 )
 
 // TestProductionFreezeCallersPassZeroAt pins #3053 N-I: every production
@@ -19,12 +20,7 @@ import (
 // a selector named Freeze with four arguments (Handler.Freeze takes two).
 func TestProductionFreezeCallersPassZeroAt(t *testing.T) {
 	t.Parallel()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	// internal/audit/period/<file> -> repo root
-	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
+	root := reporoot.Dir(t)
 	var calls int
 	var offenders []string
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
