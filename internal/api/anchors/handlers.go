@@ -547,6 +547,8 @@ func (h *Handler) versionRequirements(w http.ResponseWriter, r *http.Request) {
 	var (
 		head dbx.GetFrameworkVersionWithFrameworkRow
 		rows []dbx.ListVersionRequirementsRow
+		// release is the current SCF release, null when none is current.
+		release *string
 	)
 	err = h.inTenantTx(r.Context(), func(ctx context.Context, q *dbx.Queries, tenantID pgtype.UUID) error {
 		var err error
@@ -555,9 +557,16 @@ func (h *Handler) versionRequirements(w http.ResponseWriter, r *http.Request) {
 		}); err != nil {
 			return err
 		}
-		rows, err = q.ListVersionRequirements(ctx, dbx.ListVersionRequirementsParams{
+		if rows, err = q.ListVersionRequirements(ctx, dbx.ListVersionRequirementsParams{
 			VersionID: versionID, TenantID: tenantID,
-		})
+		}); err != nil {
+			return err
+		}
+		rel, err := scfrelease.Lookup(ctx, q, "")
+		if errors.Is(err, scfrelease.ErrNoCurrentRelease) {
+			return nil
+		}
+		release = &rel.Version
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -571,7 +580,8 @@ func (h *Handler) versionRequirements(w http.ResponseWriter, r *http.Request) {
 	reqs := make([]versionRequirementWire, 0, len(rows))
 	for _, row := range rows {
 		reqs = append(reqs, versionRequirementWire{
-			ID: uuidStr(row.ID), Code: row.Code, Title: row.Title, Body: row.Body, Mapped: row.Mapped,
+			ID: uuidStr(row.ID), Code: row.Code, Title: row.Title, Body: row.Body,
+			Mapped: row.Mapped, NeedsRemap: row.NeedsRemap,
 		})
 	}
 	httpresp.WriteJSON(w, http.StatusOK, map[string]any{
@@ -583,6 +593,7 @@ func (h *Handler) versionRequirements(w http.ResponseWriter, r *http.Request) {
 			ID: uuidStr(head.ID), Version: head.Version, Status: string(head.Status),
 		},
 		"requirements": reqs,
+		"scf_release":  release,
 	})
 }
 
@@ -591,8 +602,12 @@ type versionRequirementWire struct {
 	Code  string `json:"code"`
 	Title string `json:"title"`
 	Body  string `json:"body"`
-	// Mapped is false for a requirement no edge ties to an SCF control.
+	// Mapped is false for a requirement no edge ties to an SCF control of
+	// the current release.
 	Mapped bool `json:"mapped"`
+	// NeedsRemap is true when an org mapping was not carried over to the
+	// current SCF release (#3220).
+	NeedsRemap bool `json:"needs_remap"`
 }
 
 // lookupRequirement resolves the {id} path segment to a framework_requirement

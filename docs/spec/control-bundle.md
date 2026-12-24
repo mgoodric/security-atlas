@@ -132,12 +132,12 @@ AC-5: a bundle whose `applicability_expr` references an undeclared scope dimensi
 
 `external_refs` keeps the trace from a control to the identifiers auditors and GRC teams work from: the organisation's own control number, an auditor's reference, or the framework requirement the control was tested under. A unified control merged from several audited activities lists one entry per activity instead of burying them in `description`.
 
-| Field    | Type   | Notes                                                                                                                                        |
-| -------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `system` | string | Required. Where the id comes from: a framework slug (`soc2`) or an organisation label (`acme-audit`). Pattern `^[a-z0-9][a-z0-9_.-]{0,63}$`. |
-| `kind`   | enum   | `reference` (default) or `tested_under`. For `tested_under`, `system` is the framework slug and `id` the requirement code.                   |
-| `id`     | string | Required, at most 200 characters. The identifier as the other system writes it (`RA-03`, `CC3.1`).                                           |
-| `note`   | string | Optional, at most 500 characters. E.g. `"FY25 report, section 4"`.                                                                           |
+| Field    | Type   | Notes                                                                                                                                                                                                      |
+| -------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `system` | string | Required. Where the id comes from: a framework slug (`soc2`) or an organisation label (`acme-audit`). Up to 204 lower-case letters (any script), digits, `_`, `.` or `-`, starting with a letter or digit. |
+| `kind`   | enum   | `reference` (default) or `tested_under`. For `tested_under`, `system` is the framework slug and `id` the requirement code.                                                                                 |
+| `id`     | string | Required, at most 200 characters. The identifier as the other system writes it (`RA-03`, `CC3.1`).                                                                                                         |
+| `note`   | string | Optional, at most 500 characters. E.g. `"FY25 report, section 4"`.                                                                                                                                         |
 
 A bundle may carry at most 100 entries, and no two may share the same `system` + `kind` + `id`. Length caps count characters, not bytes. The refs are stored per control version, shown in the control detail header, and matched by `/v1/search` (system, id and note).
 
@@ -328,7 +328,7 @@ security-atlas-cli controls upload   ./my-control.tar.gz
 
 `validate` is local-only: no network call, no auth required, exits non-zero with a printed field path on the first schema error.
 
-`upload` posts to `POST /v1/controls:upload-bundle` and prints the resulting `control_id`, `version`, and `superseded_id` (if this upload replaced a prior version).
+`upload` posts to `POST /v1/controls:upload-bundle` and prints the resulting `control_id`, `version`, and, if this upload replaced a prior version, `superseded_id` and `links_left_behind`.
 
 ### HTTP
 
@@ -345,23 +345,27 @@ Body either:
 
 Responses:
 
-| Status | Meaning                                                                                                            |
-| ------ | ------------------------------------------------------------------------------------------------------------------ |
-| 201    | New control row created (initial upload, body has `control_id`, `bundle_id`, `version=1`).                         |
-| 200    | New version row created and prior superseded (body has `control_id`, `bundle_id`, `version=N+1`, `superseded_id`). |
-| 400    | Bundle malformed (missing field, bad applicability_expr, tar slip, unknown evidence_kind, too large).              |
-| 403    | Calling credential is not admin.                                                                                   |
-| 404    | `scf_anchor_id` does not resolve to an `scf_anchors` row.                                                          |
-| 413    | Tarball over the size limit.                                                                                       |
+| Status | Meaning                                                                                                                                 |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| 201    | New control row created (initial upload, body has `control_id`, `bundle_id`, `version=1`).                                              |
+| 200    | New version row created and prior superseded (body has `control_id`, `bundle_id`, `version=N+1`, `superseded_id`, `links_left_behind`). |
+| 400    | Bundle malformed (missing field, bad applicability_expr, tar slip, unknown evidence_kind, too large).                                   |
+| 403    | Calling credential is not admin.                                                                                                        |
+| 404    | `scf_anchor_id` does not resolve to an `scf_anchors` row.                                                                               |
+| 413    | Tarball over the size limit.                                                                                                            |
 
 A successful response carries `anchor_warning` when the `scf_anchor_id` reaches no requirement in an enabled framework, so the control earns no framework credit (#1738). Enabled means the tenant's activated FrameworkScopes, or every current framework version when none is activated. The warning names the parent anchor (`NET-26.5` -> `NET-26`) when that one is mapped. It is non-fatal: the control is persisted, and `atlas-cli controls upload` repeats it on stderr. `validate` does not check it, because it is local-only and has no catalog.
+
+`links_left_behind` is set with `superseded_id` (#3254, #3373): `owners`, `risks` and `exceptions` count the links carry-forward would still move off **any** superseded version of the bundle, not only the one just replaced. `versions` lists each version still holding some, newest first, with its `control_id`, `version`, counts and `carry_forward_path` (the `POST /v1/controls/{id}/carry-forward` route, tenant admin). The top-level `carry_forward_path` is the newest listed version's, or the replaced version's when nothing is left. Each owner or risk counts once, on the newest superseded version holding it, and not at all when the active version already has one. Carry the listed versions forward in order, newest first: the newer owner then reaches the active version and the older one can no longer move. Carrying an older version first moves its older owner instead, and the newer one stays behind.
+
+The same object is on `GET /v1/controls/{id}/versions`, on the responses to `POST /v1/controls/{id}/anchor` and `/no-fit`, and on each SCF remap approval.
 
 ### Versioning + supersession
 
 - Re-upload with the same `bundle_id` creates a **new row** and sets the prior row's `superseded_by` to the new row's id in the same transaction (AC-6). Two exceptions:
   - A byte-identical `control.yaml` is a no-op: the active row is returned unchanged (slice 068).
   - A `control.yaml` that differs from the active version's **only in the top-level `description`, `external_refs` and/or `anchor_fit_note`, and/or in the `description` of one or more `evidence_queries[]` entries** (rewording, reflow, adding, editing or removing any of them) updates the active row in place. The control id and version stay the same, so owners, evidence, exceptions and links stay attached. The response is `200` with the existing `control_id` and `version` and no `superseded_id`. Query entries are compared in order: a query's `id`, `language`, `expression`, `evidence_kind` or any other key, and adding, removing, renaming or reordering a query, still creates a new version. So does any other change, including `title`, `freshness_class` or `anchor_fit` (a fit change alters what the SCF mapping means, #2023). See `docs/audit-log/1908-control-description-in-place-decisions.md` and `docs/audit-log/1958-control-external-refs-in-place-decisions.md`.
-  - The stock bundles under `controls/` are re-uploaded on every start of an existing deployment, so a superseding change to one orphans tenant data on upgrade. CI's `stock-supersede-check` (#2891) compares each one with the PR base using the same comparison as the upload, and fails unless the PR carries the `supersedes-stock` label and a changed `docs/audit-log/*.md` names the bundle with its upgrade note.
+  - The stock bundles under `controls/` are re-uploaded on every start of an existing deployment, so a superseding change to one orphans tenant data on upgrade. CI's `stock-supersede-check` step in `Repo checks` (#2891) compares each one with the PR base using the same comparison as the upload, and fails unless the PR carries the `supersedes-stock` label and a changed `docs/audit-log/*.md` names the bundle with its upgrade note.
 - The partial unique index `controls_one_active_version_per_bundle` guarantees only one active version per `(tenant_id, bundle_id)`.
 - The full manifest YAML is stored verbatim on every version (`bundle_manifest_yaml`) plus its sha256 hex (`bundle_manifest_hash`) so auditors can prove byte-exact reproducibility. An in-place update overwrites both on the active row, so the prior manifest, its hash, uploader and upload time are first copied, in the same transaction, to the append-only `control_manifest_revisions` table. That table is where a control's prose and refs history lives. An upload locks the active row (`SELECT … FOR UPDATE`) before deciding, so concurrent uploads of one bundle run one after another and each in-place update records the manifest the previous one wrote. A concurrent upload that supersedes the row mid-update returns `409`.
 

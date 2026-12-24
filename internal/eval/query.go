@@ -88,6 +88,10 @@ func (e *Engine) ControlState(ctx context.Context, controlID uuid.UUID, scopePre
 			}
 			out = append(out, st)
 		}
+		// #3263: a stored 'fresh' is only as new as its evaluation.
+		if now := time.Now(); !asOf.Before(now) {
+			expireFreshness(out, now)
+		}
 		return attachInconclusiveSince(ctx, q, tenantID, controlID, asOf, out)
 	})
 	if err != nil {

@@ -5,7 +5,7 @@
 # on any violation with an actionable message.
 #
 # Slice 458 — this is BOTH the pre-commit local hook worker (AC-1) and the
-# `cache-path-guard` CI job worker (AC-2). Both surfaces invoke this same
+# `cache-path-guard` CI step worker (in `Repo checks`, AC-2). Both surfaces invoke this same
 # script so a contributor can reproduce a CI finding locally.
 #
 # Why it exists:

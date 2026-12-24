@@ -103,34 +103,35 @@ See [Tenant membership](tenant-membership.md) for opting in to multi-tenant.
 
 ## Command tree
 
-| Command                                  | What it does                                                                       |
-| ---------------------------------------- | ---------------------------------------------------------------------------------- |
-| `evidence push`                          | Push one evidence record to the ledger                                             |
-| `evidence verify`                        | Walk the ledger and re-check each record's stored hash                             |
-| `credentials issue`                      | Issue an API key (bearer returned once)                                            |
-| `credentials rotate` / `revoke` / `list` | API-key lifecycle                                                                  |
-| `catalog import-scf <path>`              | Import the SCF catalog (JSON or SCF `.xlsx`) into Postgres                         |
-| `catalog import-crosswalk <path>`        | Import a framework→SCF crosswalk YAML (alias: `import-soc2`)                       |
-| `catalog crosswalk-release <path>`       | Print the SCF release a crosswalk file declares (reads the file only; no database) |
-| `catalog converge-crosswalks <dir>`      | Re-import each crosswalk YAML in `<dir>` already imported                          |
-| `controls validate <path>`               | Validate a control bundle, or a folder of them, locally (no network call)          |
-| `controls pin-scf-release <dir>`         | Add `scf_release` to bundles that name an SCF code without one (local)             |
-| `controls test <bundle-dir>`             | Run a bundle's test cases against fixture evidence                                 |
-| `controls upload <path>`                 | Upload a control bundle, or a folder of bundles, to the platform                   |
-| `policy seed-stock`                      | Seed the 5 stock policies as draft rows for a tenant                               |
-| `oscal-export`                           | Export the OSCAL audit-handoff bundle for a **frozen** period                      |
-| `oscal sign` / `verify` / `config-check` | Sign, verify, and inspect OSCAL bundle signing config                              |
-| `features list` / `set <key> <on\|off>`  | Per-tenant feature-flag toggles (admin only)                                       |
-| `bootstrap hash-password`                | Read a password from stdin, print its argon2id hash                                |
-| `oauth issue-client <name>`              | Issue an OAuth `client_credentials` identity bound to a tenant                     |
-| `oauth bind-client <client_id>`          | Bind an existing OAuth client to a tenant                                          |
-| `oauth unbound-rows [--purge]`           | List (or purge) rows left in the all-zeros tenant                                  |
-| `oauth add-redirect-uri <id> <uri>`      | Register a redirect URI for an OAuth client                                        |
-| `oauth migrate-api-key <api_key>`        | Issue an OAuth client mirroring a legacy API key                                   |
-| `keys list` / `rotate` / `prune`         | JWT signing-key lifecycle                                                          |
-| `login`                                  | Authenticate via OAuth device code (RFC 8628)                                      |
-| `demo seed` / `teardown`                 | Demo-dataset management (requires `ATLAS_ENABLE_DEMO_SEED=true`)                   |
-| `version`                                | Print version, commit, and build metadata                                          |
+| Command                                   | What it does                                                                       |
+| ----------------------------------------- | ---------------------------------------------------------------------------------- |
+| `evidence push`                           | Push one evidence record to the ledger                                             |
+| `evidence verify`                         | Walk the ledger and re-check each record's stored hash                             |
+| `credentials issue`                       | Issue an API key (bearer returned once)                                            |
+| `credentials rotate` / `revoke` / `list`  | API-key lifecycle                                                                  |
+| `catalog import-scf <path>`               | Import the SCF catalog (JSON or SCF `.xlsx`) into Postgres                         |
+| `catalog import-crosswalk <path>`         | Import a framework→SCF crosswalk YAML (alias: `import-soc2`)                       |
+| `catalog crosswalk-release <path>`        | Print the SCF release a crosswalk file declares (reads the file only; no database) |
+| `catalog converge-crosswalks <dir>`       | Re-import each crosswalk YAML in `<dir>` already imported                          |
+| `catalog refresh-freshness --tenant <id>` | Recompute one tenant's evidence freshness now                                      |
+| `controls validate <path>`                | Validate a control bundle, or a folder of them, locally (no network call)          |
+| `controls pin-scf-release <dir>`          | Add `scf_release` to bundles that name an SCF code without one (local)             |
+| `controls test <bundle-dir>`              | Run a bundle's test cases against fixture evidence                                 |
+| `controls upload <path>`                  | Upload a control bundle, or a folder of bundles, to the platform                   |
+| `policy seed-stock`                       | Seed the 5 stock policies as draft rows for a tenant                               |
+| `oscal-export`                            | Export the OSCAL audit-handoff bundle for a **frozen** period                      |
+| `oscal sign` / `verify` / `config-check`  | Sign, verify, and inspect OSCAL bundle signing config                              |
+| `features list` / `set <key> <on\|off>`   | Per-tenant feature-flag toggles (admin only)                                       |
+| `bootstrap hash-password`                 | Read a password from stdin, print its argon2id hash                                |
+| `oauth issue-client <name>`               | Issue an OAuth `client_credentials` identity bound to a tenant                     |
+| `oauth bind-client <client_id>`           | Bind an existing OAuth client to a tenant                                          |
+| `oauth unbound-rows [--purge]`            | List (or purge) rows left in the all-zeros tenant                                  |
+| `oauth add-redirect-uri <id> <uri>`       | Register a redirect URI for an OAuth client                                        |
+| `oauth migrate-api-key <api_key>`         | Issue an OAuth client mirroring a legacy API key                                   |
+| `keys list` / `rotate` / `prune`          | JWT signing-key lifecycle                                                          |
+| `login`                                   | Authenticate via OAuth device code (RFC 8628)                                      |
+| `demo seed` / `teardown`                  | Demo-dataset management (requires `ATLAS_ENABLE_DEMO_SEED=true`)                   |
+| `version`                                 | Print version, commit, and build metadata                                          |
 
 Run `security-atlas-cli <command> --help` for the authoritative flag set —
 the tables below cover the flags operators reach for most often.
@@ -289,8 +290,24 @@ These commands need an admin `--token`, and they act only in that
 credential's tenant: a `--tenant` naming another tenant is refused, and
 `rotate` or `revoke` of another tenant's key reports it as unknown.
 
-`credentials issue --reset-bootstrap --force` is the first-login recovery
-path — see [First-time login](troubleshooting/first-login.md). It mints a tenant admin key that expires (24h by default, `--ttl` up to `168h`) and refuses `--scope` and `--kinds`; revoke the key once you have signed in another way. An admin API key `--token` (such as `ATLAS_BOOTSTRAP_TOKEN`, single-tenant installs only) resets over gRPC at `--endpoint`; a super_admin JWT resets over HTTP at `--http-endpoint`.
+`credentials rotate` refuses some keys, all of which `credentials revoke`
+still accepts:
+
+| Key                            | What to do instead                                                               |
+| ------------------------------ | -------------------------------------------------------------------------------- |
+| A calendar feed token          | Revoke it; its owner then chooses **Subscribe in calendar** on the Calendar page |
+| A key owned by another user    | Revoke it and have a new key issued                                              |
+| A personal API key, even yours | Revoke it and create another                                                     |
+
+A rotate returns the new bearer, so rotating another user's key would let you
+act as that user.
+
+`credentials issue --reset-bootstrap --force` mints an admin key for API key
+administration over gRPC. It does not sign in to the web app, and the HTTP API
+refuses the key; a locked-out local account uses
+[`users reset-password`](install.md#change-reset-or-recover-a-password) (from
+release 3.0.0). See [First-time login](troubleshooting/first-login.md). The
+command mints a tenant admin key that expires (24h by default, `--ttl` up to `168h`) and refuses `--scope` and `--kinds`; revoke the key once you have signed in another way. An admin API key `--token` (such as `ATLAS_BOOTSTRAP_TOKEN`, single-tenant installs only) resets over gRPC at `--endpoint`; a super_admin JWT resets over HTTP at `--http-endpoint`.
 
 ## catalog
 
@@ -404,7 +421,12 @@ security-atlas-cli controls carry-forward <old-control-id>
 ```
 
 Calls `POST /v1/controls/{id}/carry-forward`; the credential must be a tenant
-admin's. `<old-control-id>` is a superseded control. In one transaction it
+admin's. `<old-control-id>` is a superseded control. Every replacement (an
+upload, choosing an anchor or "no fit", approving an SCF remap) reports
+`links_left_behind`: the owner, risk and exception links still on any earlier
+version, listed per version with the id to pass here. The control page shows the
+same until they are carried forward. When more than one version is listed, run
+them newest first, so the newest owner is the one kept. In one transaction it
 re-points the control's owner, exception, risk, decision, action-plan, change
 and personnel-checklist links to the bundle's current
 version, copies its incident links (that table is insert-only, so the old rows
@@ -485,6 +507,11 @@ reset link. It reads the new password from the first line of stdin and
 connects to Postgres directly (`--dsn` or `DATABASE_URL`, `atlas_migrate`
 role). `--tenant-id` is needed only when the install has several tenants. See
 [Change, reset or recover a password](install.md#change-reset-or-recover-a-password).
+
+`users duplicate-emails` lists, per tenant, the accounts whose email addresses
+differ only in letter case. It changes nothing and needs the same
+`atlas_migrate` connection. See
+[Duplicate email addresses](upgrade.md#duplicate-email-addresses).
 
 ## oscal
 

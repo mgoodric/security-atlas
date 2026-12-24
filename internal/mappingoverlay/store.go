@@ -13,8 +13,9 @@
 // Every create and retire writes one fw_to_scf_overlay_edge_audit_log row in
 // the same transaction, so a refused or rolled-back change leaves no trail.
 //
-// Coverage does not read overlay edges yet; that is #1735's coverage-union
-// step, a change to effective_fw_to_scf_edges.
+// Coverage counts active overlay edges through effective_fw_to_scf_edges.
+// A requirement of the organisation's own framework is mapped this way too
+// (#3220), so those mappings are never catalog edges.
 package mappingoverlay
 
 import (
@@ -32,6 +33,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
+	"github.com/mgoodric/security-atlas/internal/frameworkimport"
 	"github.com/mgoodric/security-atlas/internal/scfrelease"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
@@ -44,8 +46,8 @@ const (
 
 // Overlay edge errors. The HTTP layer maps each to a status and message.
 var (
-	// ErrUnknownFrameworkVersion: no catalog framework has that slug and
-	// version (or, with no version named, no current version).
+	// ErrUnknownFrameworkVersion: no catalog or own framework has that slug
+	// and version (or, with no version named, no current version).
 	ErrUnknownFrameworkVersion = errors.New("mapping overlay: unknown framework version")
 	// ErrUnknownRequirement: the framework version has no requirement with
 	// that code.
@@ -55,8 +57,14 @@ var (
 	ErrDuplicateOverlay = errors.New("mapping overlay: an active overlay edge already joins this requirement and anchor")
 	// ErrNotFound: the caller's tenant has no overlay edge with that id.
 	ErrNotFound = errors.New("mapping overlay: overlay edge not found")
+	// ErrVersionGone: the framework version was removed while the edge was
+	// being written (#3435).
+	ErrVersionGone = errors.New("mapping overlay: this framework version no longer exists; reload and choose another")
 	// ErrAlreadyRetired: the edge is already retired.
 	ErrAlreadyRetired = errors.New("mapping overlay: overlay edge is already retired")
+	// ErrBusy: the database aborted this write to break a deadlock with
+	// another one. Nothing was written.
+	ErrBusy = errors.New("mapping overlay: the mappings were being changed at the same time; try again")
 )
 
 // InvalidEdgeError is a request that fails the shape rules: a missing
@@ -116,6 +124,10 @@ type NewEdge struct {
 	Strength         float64
 	Rationale        string
 	SourceRef        string
+	// CarriedFrom is the edge this one copies (#3349). It makes the audit row
+	// a carry_over naming it, as a catalog version's carry does (#1803 D4).
+	// No request field sets it.
+	CarriedFrom string
 }
 
 // Edge is an overlay edge with the codes it was named by.
@@ -138,6 +150,9 @@ type Edge struct {
 	CreatedAt              time.Time
 	RetiredBy              string
 	RetiredAt              *time.Time
+	// CarriedFrom is set on the edge a carry-over just wrote, for its audit
+	// row; it is not stored on the edge.
+	CarriedFrom string
 }
 
 // Filter narrows List. Every field is optional.
@@ -216,7 +231,7 @@ func create(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID, in NewEdge,
 	if err := in.Validate(); err != nil {
 		return Edge{}, err
 	}
-	req, err := resolveRequirement(ctx, q, in.Framework, in.FrameworkVersion, in.RequirementCode)
+	req, err := resolveRequirement(ctx, q, tenantID, in.Framework, in.FrameworkVersion, in.RequirementCode)
 	if err != nil {
 		return Edge{}, err
 	}
@@ -242,13 +257,22 @@ func create(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID, in NewEdge,
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			return Edge{}, ErrDuplicateOverlay
 		}
+		// The requirement went after it was read: its framework was removed.
+		if _, gone := frameworkimport.VersionGone(err); gone {
+			return Edge{}, ErrVersionGone
+		}
 		return Edge{}, fmt.Errorf("mapping overlay: insert: %w", err)
 	}
 	out, err := getView(ctx, q, tenantID, row.ID)
 	if err != nil {
 		return Edge{}, err
 	}
-	return out, writeAudit(ctx, q, tenantID, "create", nil, &out, actor)
+	out.CarriedFrom = in.CarriedFrom
+	action := "create"
+	if in.CarriedFrom != "" {
+		action = "carry_over"
+	}
+	return out, writeAudit(ctx, q, tenantID, action, nil, &out, actor)
 }
 
 // List returns the caller's overlay edges, newest first.
@@ -319,9 +343,12 @@ func (s *Store) Retire(ctx context.Context, id uuid.UUID, reason, actor string) 
 }
 
 // resolveRequirement finds the requirement by framework slug, version label
-// (empty: the current version) and code, in the global catalog.
-func resolveRequirement(ctx context.Context, q *dbx.Queries, framework, version, code string) (dbx.FrameworkRequirement, error) {
-	versions, err := q.ListFrameworkVersionsBySlug(ctx, framework)
+// (empty: the current version) and code, in the global catalog or the
+// caller's own frameworks (#3220).
+func resolveRequirement(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID, framework, version, code string) (dbx.FrameworkRequirement, error) {
+	versions, err := q.ListVisibleFrameworkVersionsBySlug(ctx, dbx.ListVisibleFrameworkVersionsBySlugParams{
+		Slug: framework, TenantID: pgUUID(tenantID),
+	})
 	if err != nil {
 		return dbx.FrameworkRequirement{}, fmt.Errorf("mapping overlay: list framework versions: %w", err)
 	}
@@ -430,6 +457,7 @@ type auditState struct {
 	SourceRef        string  `json:"source_ref"`
 	Status           string  `json:"status"`
 	RetirementReason string  `json:"retirement_reason,omitempty"`
+	CarriedFrom      string  `json:"carried_from_edge_id,omitempty"`
 }
 
 func auditJSON(e *Edge) ([]byte, error) {
@@ -440,7 +468,7 @@ func auditJSON(e *Edge) ([]byte, error) {
 		Framework: e.Framework, FrameworkVersion: e.FrameworkVersion, RequirementCode: e.RequirementCode,
 		SCFRelease: e.SCFRelease, AnchorCode: e.AnchorCode, RelationshipType: e.RelationshipType,
 		Strength: e.Strength, Rationale: e.Rationale, SourceRef: e.SourceRef, Status: e.Status,
-		RetirementReason: e.RetirementReason,
+		RetirementReason: e.RetirementReason, CarriedFrom: e.CarriedFrom,
 	})
 }
 
@@ -492,12 +520,21 @@ func (s *Store) inRawTx(ctx context.Context, fn func(context.Context, pgx.Tx, uu
 		return err
 	}
 	if err := fn(ctx, tx, tenantID); err != nil {
-		return err
+		return busy(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("mapping overlay: commit: %w", err)
+		return busy(fmt.Errorf("mapping overlay: commit: %w", err))
 	}
 	return nil
+}
+
+// busy names the database's own abort of one side of a deadlock.
+func busy(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01") {
+		return ErrBusy
+	}
+	return err
 }
 
 func pgUUID(u uuid.UUID) pgtype.UUID { return pgtype.UUID{Bytes: u, Valid: true} }

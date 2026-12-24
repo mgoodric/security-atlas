@@ -560,6 +560,15 @@ func (s *Store) Rotate(id string) (successor Credential, bearer string, predeces
 // ErrPersonalKeyNotRotatable is the refusal to rotate a personal key.
 var ErrPersonalKeyNotRotatable = errors.New("credstore: a personal API key cannot be rotated")
 
+// ErrCalendarTokenNotRotatable is the refusal to rotate, in api_keys, a key
+// that may read the calendar feed: the feed reads only this store's memory,
+// which such a successor does not reach (#3336). CalendarTokenNotRotatableMsg
+// is what both admin APIs tell the caller.
+var ErrCalendarTokenNotRotatable = errors.New("credstore: a calendar feed token cannot be rotated")
+
+// CalendarTokenNotRotatableMsg is the caller-facing text of that refusal.
+const CalendarTokenNotRotatableMsg = "a calendar feed token cannot be rotated; revoke it and subscribe to the calendar again"
+
 // rotateLocked builds the successor of id and, when a Persister is
 // attached, hands it to persist before either key changes in memory.
 // Caller must hold s.mu.

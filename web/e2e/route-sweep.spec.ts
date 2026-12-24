@@ -21,7 +21,7 @@
 //   * no serious or critical axe violation (#2097; the gate lives in
 //     `axe-gate.ts` and is self-tested by `axe-gate.spec.ts`). Each
 //     route also writes `axe-report/<route>.json` (uploaded by CI as the
-//     `route-sweep-axe-report` artifact) and attaches the same JSON to
+//     `route-sweep-axe-report-<shard>` artifact) and attaches the same JSON to
 //     the test, pass or fail.
 //
 // ENFORCED once, statically: every route has a help module, or an
@@ -43,6 +43,7 @@ import {
 } from "../lib/help/coverage";
 import { expectNoSeriousAxe, seriousAxeViolations } from "./axe-gate";
 import { expect, seeded, test } from "./fixtures";
+import { seedFromFixture } from "./seed";
 
 const APP_DIR = path.join(__dirname, "..", "app");
 const HELP_DIR = path.join(__dirname, "..", "help", "modules");
@@ -217,6 +218,12 @@ function reportSlug(pattern: string): string {
 const AXE_REPORT_DIR = path.join(__dirname, "..", "axe-report");
 
 test.describe("route sweep (#2080)", () => {
+  // The seeded framework version and its requirements (#3327): without them
+  // the version page renders an error, which passes every layout check.
+  test.beforeAll(() => {
+    seedFromFixture("route-sweep");
+  });
+
   test("every authenticated tree is discovered", () => {
     const patterns = ROUTES.map((r) => r.pattern);
     for (const expected of [
@@ -271,6 +278,11 @@ test.describe("route sweep (#2080)", () => {
         await expect(page.locator("main#main-content")).toBeVisible();
         await expect(page.getByTestId("sidebar-desktop")).toBeVisible();
         await page.waitForLoadState("networkidle");
+        if (route.pattern === "/catalog/frameworks/[versionId]") {
+          await expect(
+            page.getByTestId("framework-requirement").first(),
+          ).toBeVisible();
+        }
 
         // Title: "<Page> · security-atlas", never the bare default.
         await expect(page).toHaveTitle(/^\S.* · security-atlas$/);

@@ -254,6 +254,10 @@ type ListItem struct {
 	// Purpose is why the key exists when it is not an ordinary key
 	// (#2849): "policy-sync" or "bootstrap-recovery". Absent otherwise.
 	Purpose string `json:"purpose,omitempty"`
+	// RetiresAt is set on a rotated-out key: the end of its grace period.
+	// The key stops working then, or at ExpiresAt if that comes first. Such
+	// a key cannot be rotated again (#3391).
+	RetiresAt *time.Time `json:"retires_at,omitempty"`
 }
 
 // ListResponse is the GET /v1/admin/credentials shape.
@@ -339,6 +343,10 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		if exp := c.ExpiresAt(); !exp.IsZero() {
 			item.ExpiresAt = &exp
 		}
+		if !c.RetiresAt.IsZero() {
+			ra := c.RetiresAt
+			item.RetiresAt = &ra
+		}
 		items = append(items, item)
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -380,6 +388,10 @@ func (h *Handler) Rotate(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, apikeystore.ErrUnknownKey) {
 			httpresp.WriteError(w, http.StatusNotFound, "unknown credential id")
+			return
+		}
+		if errors.Is(err, apikeystore.ErrCalendarTokenNotRotatable) {
+			httpresp.WriteError(w, http.StatusForbidden, credstore.CalendarTokenNotRotatableMsg)
 			return
 		}
 		if errors.Is(err, apikeystore.ErrPersonalKeyNotRotatable) {

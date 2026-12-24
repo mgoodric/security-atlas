@@ -1,1 +1,0 @@
-- test(dbtest): migrate internal evidence-streambuf + frameworkscope + mcp-writeproposals + platform-status integration suites to the slice-435 dbtest harness (742 drain batch 18).

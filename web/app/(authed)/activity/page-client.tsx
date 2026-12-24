@@ -82,6 +82,7 @@ import {
   type AuditLogExportFormat,
   buildAuditLogExportURL,
 } from "@/lib/api/audit-log";
+import { useOwnControlNames } from "@/lib/use-own-control-names";
 
 // AUTO_LOAD_PAGE_LIMIT — after this many auto-loaded pages, switch to
 // a manual "Load more" button so the operator must explicitly opt
@@ -822,6 +823,8 @@ function SentenceList({
 }
 
 function SentenceRow({ row }: { row: ActivityEntry }) {
+  // #3344: a control with its own ID is named by it.
+  const { ownId } = useOwnControlNames();
   const [open, setOpen] = useState(false);
   const s = describeEvent(row);
   const payloadId = `activity-payload-${rowKey(row)}`;
@@ -850,7 +853,7 @@ function SentenceRow({ row }: { row: ActivityEntry }) {
                   className="font-mono text-xs underline underline-offset-2"
                   data-testid="activity-sentence-target"
                 >
-                  {shortId(s.targetId)}
+                  {ownId(s.targetId) ?? shortId(s.targetId)}
                 </Link>
               ) : (
                 <span
@@ -858,7 +861,7 @@ function SentenceRow({ row }: { row: ActivityEntry }) {
                   title={s.targetId}
                   data-testid="activity-sentence-target"
                 >
-                  {shortId(s.targetId)}
+                  {ownId(s.targetId) ?? shortId(s.targetId)}
                 </span>
               )}
             </>
@@ -927,6 +930,8 @@ function LedgerTable({
 }
 
 function LedgerRow({ row }: { row: ActivityEntry }) {
+  // #3344: a control with its own ID is named by it.
+  const { ownLabel } = useOwnControlNames();
   const [open, setOpen] = useState(false);
   const payloadId = `activity-ledger-payload-${rowKey(row)}`;
   return (
@@ -969,7 +974,7 @@ function LedgerRow({ row }: { row: ActivityEntry }) {
         </TableCell>
         <TableCell>
           <span className="font-mono text-xs" title={row.target_id}>
-            {row.target_id}
+            {ownLabel(row.target_id) ?? row.target_id}
           </span>
         </TableCell>
         <TableCell>

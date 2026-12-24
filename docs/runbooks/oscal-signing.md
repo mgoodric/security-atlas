@@ -51,8 +51,8 @@ is signed** differs.
 | Mode               | Runtime dependency                 | Network                   | Identity anchor                  | Air-gap | Auditor verifies with                |
 | ------------------ | ---------------------------------- | ------------------------- | -------------------------------- | ------- | ------------------------------------ |
 | `embedded-ed25519` | none (Go binary only)              | none                      | raw public key in manifest       | YES     | `atlas oscal verify` (bespoke)       |
-| `cosign-kms`       | `cosign` binary + a KMS            | KMS endpoint only         | the KMS key + its IAM policy     | no      | stock `cosign verify-blob`           |
-| `cosign-keyless`   | `cosign` + your own Fulcio + Rekor | your Sigstore (and Rekor) | an OIDC identity in a short cert | no      | `atlas oscal verify` (runs `cosign`) |
+| `cosign-kms`       | `cosign` v3.1.7+ and a KMS         | KMS endpoint only         | the KMS key + its IAM policy     | no      | stock `cosign verify-blob`           |
+| `cosign-keyless`   | `cosign` v3.1.7+, own Fulcio/Rekor | your Sigstore (and Rekor) | an OIDC identity in a short cert | no      | `atlas oscal verify` (runs `cosign`) |
 
 `embedded-ed25519` and `cosign-kms` use no Fulcio, Rekor or OIDC identity, and
 never upload to a transparency log. `cosign-keyless` uses all three, and only
@@ -124,22 +124,35 @@ stay verifiable but are not anchored to a long-lived identity.
 
 ### `cosign-kms` setup
 
-1. **Install cosign** (Apache-2.0; bundle-clean per ADR-0010). Pin v3.x
-   (the project tracks v3.0.6). On a host: `brew install cosign` or the
-   `sigstore/cosign-installer` action in CI.
+1. **Install cosign** (Apache-2.0; bundle-clean per ADR-0010). Signing needs
+   v3.1.7 or later, and atlas refuses to sign with an older release.
+   On a host, download it from the
+   [v3.1.7 release](https://github.com/sigstore/cosign/releases/tag/v3.1.7) and
+   check its SHA-256, as
+   [the export guide](../../docs-site/docs/audit/verify-export.md) describes;
+   `brew install cosign` installs whatever is latest. In CI, use the
+   `sigstore/cosign-installer` action with `cosign-release: "v3.1.7"`.
+   cosign v3.0.6 is for verifying old bundles only. Check your key against
+   [Keys that cannot sign](#keys-that-cannot-sign).
 2. **Create a KMS key** in your cloud and grant the atlas runtime
    identity `sign` + `verify` permission. cosign KMS references:
    - AWS: `awskms:///arn:aws:kms:<region>:<acct>:key/<id>` or `awskms:///alias/<name>`
    - GCP: `gcpkms://projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>`
-   - Azure: `azurekms://<vault>.vault.azure.net/keys/<key>`
-   - Vault: `hashivault://<transit-key>`
+   - Azure: `azurekms://<vault>.vault.azure.net/<key>`, or
+     `azurekms://<vault>.vault.azure.net/<key>/<version>` to name a version.
+     Leave out the `/keys/` of the key's Key Vault URL: cosign would read
+     `keys` as the key name, or reject the reference.
+   - Vault: `hashivault://<transit-key>`. After a key rotation, set
+     `VAULT_KEY_PREFIX=vault:v<n>:` to verify a bundle that version `<n>`
+     signed; see
+     [the export guide](../../docs-site/docs/audit/verify-export.md).
 3. **Configure atlas:**
 
    ```bash
    export ATLAS_OSCAL_SIGNING_MODE=cosign-kms
    export ATLAS_COSIGN_KMS_REF="awskms:///alias/atlas-oscal"
-   # plus the cloud-SDK credential vars your provider needs (AWS_*, GOOGLE_*,
-   # AZURE_*, VAULT_*) — see the env allowlist note below.
+   # plus the credential variables your provider needs; see the env
+   # allowlist note below.
    ```
 
 4. **Verify the config:**
@@ -154,11 +167,26 @@ stay verifiable but are not anchored to a long-lived identity.
 > **Credential env allowlist (security note).** The cosign subprocess
 > does **not** inherit the atlas process's full environment. Only a
 > curated allowlist is forwarded: `PATH`, `HOME`, and the cloud-KMS
-> credential variables (`AWS_*`, `GOOGLE_*`/`CLOUDSDK_*`, `AZURE_*`,
-> `VAULT_*`). Anything else — your database DSN, OAuth signing keys — is
-> withheld from cosign. If your deployment uses a non-standard credential
-> variable, it can be added to the allowlist in code
-> (`internal/oscal/cosign/cosign.go`, `WithExtraEnvKeys`).
+> variables named in `envAllowlist` in `internal/oscal/cosign/cosign.go`.
+> These are exact names, not prefixes. For Vault they are `VAULT_ADDR`,
+> `VAULT_TOKEN` and `VAULT_KEY_PREFIX`, so `VAULT_NAMESPACE`, `BAO_*` and
+> `TRANSIT_SECRET_ENGINE_PATH` do not reach cosign. Anything else — your
+> database DSN, OAuth signing keys — is withheld. A variable that is not on
+> the list has to be added in code (`WithExtraEnvKeys`).
+
+#### Keys that cannot sign
+
+From the cosign v3.1.7 source code, not tried against either service: cosign
+hands the key service a SHA-256 digest that these keys do not accept.
+
+| Key that cannot sign   | Use instead                            |
+| ---------------------- | -------------------------------------- |
+| Azure RSA-3072 or 4096 | Azure EC P-256                         |
+| GCP RSA-4096 SHA-512   | GCP EC P-256 or RSA-2048 (PKCS#1 v1.5) |
+
+Keep the old key so that earlier bundles can still be checked. Then run
+`atlas oscal config-check --probe`. If you are upgrading, follow the order in
+[the upgrade guide](../../docs-site/docs/upgrade.md#export-signing-with-cosign-v31).
 
 ### `cosign-keyless` setup
 
@@ -261,7 +289,7 @@ docker run -d --name localstack -p 4566:4566 \
 # 3. Opt in via the env gate and run the cosign integration tests.
 export ATLAS_COSIGN_KMS_LOCALSTACK=1
 export ATLAS_COSIGN_KMS_LOCALSTACK_ENDPOINT=http://localhost:4566   # default
-go test -tags=integration -run TestIntegration_LocalStackKMS -v \
+go test -count=1 -tags=integration -run TestIntegration_LocalStackKMS -v \
   ./internal/oscal/cosign/...
 ```
 

@@ -631,7 +631,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged — approve every open unchanged edge remap (super_admin; #1777) */
+        /** POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged — approve the named edge remaps that are still open and unchanged, skipping and reporting the rest (super_admin; #1777, #3437) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-admin-crosswalk-edge-remap-proposals-approve-unchanged"];
         delete?: never;
         options?: never;
@@ -648,7 +648,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve — copy the edge onto its successor anchor (super_admin; #1777) */
+        /** POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve — copy the edge onto its successor anchor, restating its content_digest, 409 when the mapping changed since (super_admin; #1777, #3437) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-admin-crosswalk-edge-remap-proposals-id-approve"];
         delete?: never;
         options?: never;
@@ -1602,6 +1602,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/audit-notes/{id}/finding-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /v1/audit-notes/{id}/finding-events */
+        post: operations["post-v1-audit-notes-id-finding-events"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/audit-periods": {
         parameters: {
             query?: never;
@@ -1955,8 +1972,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/board-packs/{id}/sections/{key}/approve */
+        /** POST /v1/board-packs/{id}/sections/{key}/approve (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-board-packs-id-sections-key-approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/board/narrative": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /v1/board/narrative — the stored narrative sections of period_end (YYYY-MM-DD), without generating; a tenant admin sees every section, any other reader the approved ones without the model draft */
+        get: operations["get-v1-board-narrative"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1972,7 +2006,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/board/narrative/approve */
+        /** POST /v1/board/narrative/approve (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-board-narrative-approve"];
         delete?: never;
         options?: never;
@@ -2008,6 +2042,23 @@ export interface paths {
         put?: never;
         /** POST /v1/board/narrative/generate-all — draft the full multi-section narrative */
         post: operations["post-v1-board-narrative-generate-all"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/board/narrative/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /v1/board/narrative/reject — tenant admin: delete an unapproved section draft and record it in the audit log; takes record_id and the content_hash from the read; 409 for an approved section or one changed since that read; the draft text stays in the AI generation record */
+        post: operations["post-v1-board-narrative-reject"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2091,7 +2142,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/controls/checklist/sections/{id}:approve */
+        /** POST /v1/controls/checklist/sections/{id}:approve (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-controls-checklist-sections-id_approve"];
         delete?: never;
         options?: never;
@@ -2279,7 +2330,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/controls/imports/{id}/approve-clear — approve every pending row whose top candidate is crosswalk-derived and reaches all of its tested criteria, with that candidate; a person must approve (#1783) */
+        /** POST /v1/controls/imports/{id}/approve-clear — approve the answered rows among those whose top candidate is crosswalk-derived and reaches all of its tested criteria, each with the fit the person states for that candidate; a person must approve (#1783, #3319) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-controls-imports-id-approve-clear"];
         delete?: never;
         options?: never;
@@ -2330,7 +2381,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/controls/imports/{id}/rows/{row}/approve — approve a staged row with a candidate (candidate_rank), any anchor of the batch's SCF release (scf_id) or as not mapped yet with no anchor (not_mapped), exactly one of the three, creating a control; a person must approve (#1782, #3214) */
+        /** POST /v1/controls/imports/{id}/rows/{row}/approve — approve a staged row with a candidate (candidate_rank), any anchor of the batch's SCF release (scf_id) or as not mapped yet with no anchor (not_mapped), exactly one of the three, creating a control; an anchor needs its fit (anchor_fit exact, or partial with anchor_fit_note); a person must approve (#1782, #3214, #3319) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-controls-imports-id-rows-row-approve"];
         delete?: never;
         options?: never;
@@ -2349,6 +2400,23 @@ export interface paths {
         put?: never;
         /** POST /v1/controls/imports/{id}/rows/{row}/reject — reject a staged row with a reason (#1782) */
         post: operations["post-v1-controls-imports-id-rows-row-reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/controls/names": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /v1/controls/names — id, title, SCF code, bundle id and the organisation's own control ID of every control version that has one, superseded ones included (#3344) */
+        get: operations["get-v1-controls-names"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2398,7 +2466,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/controls/remap-proposals/approve-unchanged — approve every open unchanged SCF remap proposal with its single successor, re-anchoring each control as a new revision; a person must approve (#1776) */
+        /** POST /v1/controls/remap-proposals/approve-unchanged — approve the named SCF remap proposals that are still open and unchanged, each with its single successor, re-anchoring the control as a new revision, skipping and reporting the rest; a person must approve (#1776, #3437) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-controls-remap-proposals-approve-unchanged"];
         delete?: never;
         options?: never;
@@ -2415,7 +2483,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/controls/remap-proposals/{id}/approve — re-anchor the control on a successor (scf_id required for split and no_successor) as a superseding revision and record the anchor history; a person must approve (#1776) */
+        /** POST /v1/controls/remap-proposals/{id}/approve — re-anchor the control on a successor (scf_id required for split and no_successor) as a superseding revision and record the anchor history; a person must approve (#1776) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-controls-remap-proposals-id-approve"];
         delete?: never;
         options?: never;
@@ -2500,7 +2568,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/controls/{id}/anchor — anchor an unanchored control on an SCF code of the named release, as a new revision; a person with the approver role (#3215) */
+        /** POST /v1/controls/{id}/anchor — anchor an unanchored control on an SCF code of the named release, as a new revision, stating how well it fits; a person with the approver role (#3215) */
         post: operations["post-v1-controls-id-anchor"];
         delete?: never;
         options?: never;
@@ -2821,7 +2889,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/controls/{id}/state — the control's latest state per scope cell; ?scope, ?as-of, and ?include=explanation (why: each query's outcome, missing evidence kinds and, for a role that reads evidence, the record ids; 429 past 2 concurrent per caller; #3227) */
+        /** GET /v1/controls/{id}/state — the control's latest state per scope cell, with evaluation_failure while the latest evaluation failed or timed out; ?scope, ?as-of, and ?include=explanation (why: each query's outcome, missing evidence kinds and, for a role that reads evidence, the record ids; 429 past half the database pool in all, or past 2 concurrent per caller (1 with a small pool); #3227, #3263) */
         get: operations["get-v1-controls-id-state"];
         put?: never;
         post?: never;
@@ -2838,7 +2906,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/controls/{id}/versions — every revision of the control's bundle with its anchor, fit, note, who uploaded it and when, newest first (#3215) */
+        /** GET /v1/controls/{id}/versions — every revision of the control's bundle with its anchor, fit, note, who uploaded it and when, newest first, and links_left_behind; ?note_authors=false leaves note_by and note_at null (#3215, #3373) */
         get: operations["get-v1-controls-id-versions"];
         put?: never;
         post?: never;
@@ -3689,6 +3757,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/frameworks/versions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** DELETE /v1/frameworks/versions/{id} — remove one version of your own framework while nothing uses it; ?confirm= and ?digest= (#3327) */
+        delete: operations["delete-v1-frameworks-versions-id"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/frameworks/versions/{id}/removal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /v1/frameworks/versions/{id}/removal — what removing one version would remove and what uses it; writes nothing (#3327) */
+        post: operations["post-v1-frameworks-versions-id-removal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/frameworks/versions/{id}/requirements": {
         parameters: {
             query?: never;
@@ -3696,10 +3798,45 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/frameworks/versions/{id}/requirements — one framework version's requirements, each marked mapped or not (#3219) */
+        /** GET /v1/frameworks/versions/{id}/requirements — one framework version's requirements, each marked mapped or not on the current SCF release and needs_remap, with scf_release (#3219, #3220) */
         get: operations["get-v1-frameworks-versions-id-requirements"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/frameworks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** DELETE /v1/frameworks/{id} — remove your organisation's own framework while nothing uses it; ?confirm= restates its name and ?digest= what the preview listed (#3327) */
+        delete: operations["delete-v1-frameworks-id"];
+        options?: never;
+        head?: never;
+        /** PATCH /v1/frameworks/{id} — rename your organisation's own framework while nothing uses it; admin or GRC engineer (#3327) */
+        patch: operations["patch-v1-frameworks-id"];
+        trace?: never;
+    };
+    "/v1/frameworks/{id}/removal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /v1/frameworks/{id}/removal — what removing your framework would remove and what uses it; writes nothing (#3327) */
+        post: operations["post-v1-frameworks-id-removal"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3819,7 +3956,7 @@ export interface paths {
         /** GET /v1/mapping-overlays — the organisation's overlay edges (requirement -> SCF anchor); ?framework, ?requirement, ?anchor, ?status=active|retired */
         get: operations["get-v1-mapping-overlays"];
         put?: never;
-        /** POST /v1/mapping-overlays — add an overlay edge; body {framework, framework_version?, requirement_code, scf_release, anchor_code, relationship_type, strength, rationale, source_ref}; 400 without scf_release (#1774) */
+        /** POST /v1/mapping-overlays — add an overlay edge; body {framework, framework_version?, requirement_code, scf_release, anchor_code, relationship_type, strength, rationale, source_ref}; 400 without scf_release (#1774) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-mapping-overlays"];
         delete?: never;
         options?: never;
@@ -3851,10 +3988,28 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/mapping-overlays/audited-under/export — the audited-under report as CSV, streamed; X-Atlas-Truncated and X-Atlas-Unresolved-References headers; ?framework, ?limit */
+        /** GET /v1/mapping-overlays/audited-under/export — the audited-under report as CSV, streamed: its gap rows, then one row per unresolved tested-under reference, told apart by the last column, row_type (gap or unresolved); X-Atlas-Truncated and X-Atlas-Unresolved-References headers; ?framework, ?limit */
         get: operations["get-v1-mapping-overlays-audited-under-export"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/mapping-overlays/carry-over": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /v1/mapping-overlays/carry-over?to={version id} — what carrying mappings to that version of your own framework would add: unchanged, changed, gone and already mapped; writes nothing; admin or GRC engineer (#3349) */
+        get: operations["get-v1-mapping-overlays-carry-over"];
+        put?: never;
+        /** POST /v1/mapping-overlays/carry-over — copy the chosen mappings (from, to, digest, mapping_ids) onto the current version of your own framework, all or none; admin or GRC engineer (#3349) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
+        post: operations["post-v1-mapping-overlays-carry-over"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3887,7 +4042,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/mapping-overlays/import — import overlay edges from a CSV or YAML body (?format=csv|yaml or Content-Type); every row names its scf_release (a CSV needs the column, #1774); all or nothing unless ?partial=true; bad rows reported by row and reason */
+        /** POST /v1/mapping-overlays/import — import overlay edges from a CSV or YAML body (?format=csv|yaml or Content-Type); every row names its scf_release (a CSV needs the column, #1774); all or nothing unless ?partial=true; bad rows reported by row and reason; at most 5000 rows and 4 MiB; a CSV export loads as it is, its retired and already-held rows listed in skipped, and 200 when nothing is new (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-mapping-overlays-import"];
         delete?: never;
         options?: never;
@@ -3921,7 +4076,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/mapping-overlays/remap-proposals/{id}/approve — create the overlay edge on the successor anchor and retire the legacy one as remapped; body {scf_id?, reason?} (#1804) */
+        /** POST /v1/mapping-overlays/remap-proposals/{id}/approve — create the overlay edge on the successor anchor and retire the legacy one as remapped; body {scf_id?, reason?} (#1804) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-mapping-overlays-remap-proposals-id-approve"];
         delete?: never;
         options?: never;
@@ -3972,7 +4127,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/mapping-overlays/{id}/retire — retire an overlay edge; body {reason}; the edge keeps its history */
+        /** POST /v1/mapping-overlays/{id}/retire — retire an overlay edge; body {reason}; the edge keeps its history (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-mapping-overlays-id-retire"];
         delete?: never;
         options?: never;
@@ -4024,7 +4179,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/mcp/write-proposals/{id}/confirm */
+        /** POST /v1/mcp/write-proposals/{id}/confirm (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-mcp-write-proposals-id-confirm"];
         delete?: never;
         options?: never;
@@ -4489,7 +4644,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/needs-attention — the ranked needs-attention list (failing controls, approvals, synced policies whose source page is missing, synced policies whose source page the latest sync carried unreadable, controls inconclusive for 7 days or more, overdue, due within 14 days, ownership gaps); for=me or for=all (admins and GRC leads), owner=<user id> narrows the all view (#3231), an owned control that never had evidence is listed at once, paged (#2134) */
+        /** GET /v1/needs-attention — the ranked needs-attention list (failing controls, controls whose latest evaluation failed or timed out, approvals, synced policies whose source page is missing, synced policies whose source page the latest sync carried unreadable, controls inconclusive for 7 days or more, overdue, due within 14 days, ownership gaps); for=me or for=all (admins and GRC leads), owner=<user id> narrows the all view (#3231), an owned control that never had evidence is listed at once, paged (#2134) */
         get: operations["get-v1-needs-attention"];
         put?: never;
         post?: never;
@@ -4549,7 +4704,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** PATCH /v1/oscal/component-claims/{id}/scf-anchor — operator maps an unmapped vendor claim to a canonical SCF anchor; body {scf_anchor_id, scf_release}; 422 without scf_release (#1774) */
+        /** PATCH /v1/oscal/component-claims/{id}/scf-anchor — operator maps an unmapped vendor claim to a canonical SCF anchor; body {scf_anchor_id, scf_release}; 422 without scf_release (#1774) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         patch: operations["patch-v1-oscal-component-claims-id-scf-anchor"];
         trace?: never;
     };
@@ -4562,7 +4717,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/oscal/component-claims/{id}:accept — operator credits a vendor claim */
+        /** POST /v1/oscal/component-claims/{id}:accept — operator credits a vendor claim (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-oscal-component-claims-id_accept"];
         delete?: never;
         options?: never;
@@ -5060,7 +5215,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/questionnaires/{id}/answers/{qid}/ai-approve */
+        /** POST /v1/questionnaires/{id}/answers/{qid}/ai-approve (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-questionnaires-id-answers-qid-ai-approve"];
         delete?: never;
         options?: never;
@@ -5162,7 +5317,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/questionnaires/{id}/questions/{qid}/scf-mapping/{proposalID}/approve */
+        /** POST /v1/questionnaires/{id}/questions/{qid}/scf-mapping/{proposalID}/approve (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-questionnaires-id-questions-qid-scf-mapping-proposalID-approve"];
         delete?: never;
         options?: never;
@@ -5228,7 +5383,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/requirements/{id}/coverage */
+        /** GET /v1/requirements/{id}/coverage — the requirement, its framework (organisation_owned for your own), anchors and coverage (#3220) */
         get: operations["get-v1-requirements-id-coverage"];
         put?: never;
         post?: never;
@@ -5455,7 +5610,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/risks/imports/{id}/approve — approve every pending row, creating each as a risk through the risk store; a row whose organisation risk ID is already on a risk of the tenant is marked duplicate and nothing is created; a row takes the category and themes its values map to, and a row with an unmapped category or theme value is rejected with those values as the reason (#2844); a person who is a tenant admin or holds the approver flag must approve, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); each decision is audit-logged (#2839) */
+        /** POST /v1/risks/imports/{id}/approve — approve every pending row, creating each as a risk through the risk store; a row whose organisation risk ID is already on a risk of the tenant is marked duplicate and nothing is created; a row takes the category and themes its values map to, and a row with an unmapped category or theme value is rejected with those values as the reason (#2844); a person who is a tenant admin or holds the approver flag must approve, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); each decision is audit-logged (#2839) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-risks-imports-id-approve"];
         delete?: never;
         options?: never;
@@ -5489,7 +5644,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/risks/imports/{id}/rows/{row}/approve — approve one staged row, creating it as a risk through the risk store or marking it duplicate; no body; a person who is a tenant admin or holds the approver flag must approve, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); 409 when already decided, 422 when the risk store refuses the row's values; audit-logged (#2847) */
+        /** POST /v1/risks/imports/{id}/rows/{row}/approve — approve one staged row, creating it as a risk through the risk store or marking it duplicate; no body; a person who is a tenant admin or holds the approver flag must approve, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); 409 when already decided, 422 when the risk store refuses the row's values; audit-logged (#2847) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-risks-imports-id-rows-row-approve"];
         delete?: never;
         options?: never;
@@ -6415,7 +6570,7 @@ export interface components {
         /**
          * @description A fresh admin credential for the caller's tenant, marked
          *     bootstrap-recovery. The first sign-in by a different credential
-         *     revokes it; a sign-in with the key itself keeps it until it expires.
+         *     revokes it. The key itself cannot sign in over HTTP.
          */
         ResetBootstrapResponse: {
             /** @description The bearer was written to the bootstrap-token file. False when the server has no file path configured. */
@@ -6495,6 +6650,33 @@ export interface components {
             control_id: string;
             versions: components["schemas"]["ControlVersion"][];
             count: number;
+            links_left_behind: components["schemas"]["LinksLeftBehind"];
+        };
+        EdgeRemapBulkResult: {
+            approved_count: number;
+            approved: components["schemas"]["EdgeRemapDecision"][];
+            skipped: components["schemas"]["EdgeRemapBulkSkip"][];
+        };
+        EdgeRemapBulkSkip: {
+            proposal_id: string;
+            reason: string;
+        };
+        EdgeRemapDecision: {
+            id: string;
+            proposal_id: string;
+            decision: string;
+            bulk: boolean;
+            legacy_edge_id: string;
+            legacy_anchor_id: string;
+            legacy_scf_id: string;
+            legacy_release: string;
+            new_edge_id?: string;
+            new_anchor_id?: string;
+            new_scf_id?: string;
+            new_release?: string;
+            reason?: string;
+            decided_by: string;
+            decided_at: string;
         };
         EdgeRemapProposal: {
             id: string;
@@ -6519,9 +6701,17 @@ export interface components {
             target_anchor_id?: string;
             new_edge_id?: string;
             created_at: string;
+            content_digest: string;
         };
         EdgeRemapProposalsResponse: {
             proposals: components["schemas"]["EdgeRemapProposal"][];
+        };
+        LinksLeftBehind: {
+            owners: number;
+            risks: number;
+            exceptions: number;
+            carry_forward_path?: string;
+            versions: components["schemas"]["SupersededVersionLinks"][];
         };
         RemapBulkResult: {
             approved_count: number;
@@ -6550,6 +6740,7 @@ export interface components {
             reason?: string;
             decided_by: string;
             decided_at: string;
+            links_left_behind?: null | components["schemas"]["LinksLeftBehind"];
         };
         RemapProposal: {
             id: string;
@@ -6585,6 +6776,16 @@ export interface components {
             anchor_fit: string;
             scf_id?: string;
             scf_release?: string;
+            links_left_behind: components["schemas"]["LinksLeftBehind"];
+        };
+        SupersededVersionLinks: {
+            /** Format: uuid */
+            control_id: string;
+            version: number;
+            owners: number;
+            risks: number;
+            exceptions: number;
+            carry_forward_path: string;
         };
         TenantResponse: {
             tenant: components["schemas"]["TenantSettings"];
@@ -7547,15 +7748,36 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The proposals the person was shown. No others are approved; one that is not found, already decided, not unchanged, or whose edge changed since is reported in skipped. More than 500 is refused whole, so send the rest in another request. */
+                    proposals: {
+                        /** Format: uuid */
+                        proposal_id: string;
+                        /** @description The list's content_digest for this proposal, as shown to the person. */
+                        content_digest: string;
+                    }[];
+                };
+            };
+        };
         responses: {
-            /** @description Default response envelope. */
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EdgeRemapBulkResult"];
+                };
+            };
+            /** @description Error. */
             default: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Ack"];
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
@@ -7569,7 +7791,16 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The list's content_digest for this proposal. A mapping that changed since is a 409. */
+                    content_digest: string;
+                    scf_id?: string;
+                    reason?: string;
+                };
+            };
+        };
         responses: {
             /** @description Default response envelope. */
             default: {
@@ -9004,6 +9235,28 @@ export interface operations {
             };
         };
     };
+    "post-v1-audit-notes-id-finding-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
     "get-v1-audit-periods": {
         parameters: {
             query?: never;
@@ -9605,6 +9858,26 @@ export interface operations {
             };
         };
     };
+    "get-v1-board-narrative": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
     "post-v1-board-narrative-approve": {
         parameters: {
             query?: never;
@@ -9646,6 +9919,26 @@ export interface operations {
         };
     };
     "post-v1-board-narrative-generate-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "post-v1-board-narrative-reject": {
         parameters: {
             query?: never;
             header?: never;
@@ -10002,7 +10295,21 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    answers: {
+                        row_id: string;
+                        /** @description The row's top candidate, as shown to the person. */
+                        scf_id: string;
+                        /** @enum {string} */
+                        anchor_fit: "exact" | "partial";
+                        /** @description What the anchor misses. Required with partial, refused with exact. */
+                        anchor_fit_note?: string;
+                    }[];
+                };
+            };
+        };
         responses: {
             /** @description Default response envelope. */
             default: {
@@ -10069,7 +10376,27 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    candidate_rank?: number;
+                    /** @description The SCF code the candidate at candidate_rank showed. Required with it; a mismatch is a 409. */
+                    expected_scf_id?: string;
+                    scf_id?: string;
+                    not_mapped?: boolean;
+                    /**
+                     * @description Required with candidate_rank or scf_id, refused with not_mapped. No default.
+                     * @enum {string}
+                     */
+                    anchor_fit?: "exact" | "partial";
+                    /** @description What the anchor misses. Required with partial, refused with exact. */
+                    anchor_fit_note?: string;
+                    /** @enum {string} */
+                    implementation_type?: "automated" | "semi_automated" | "manual_attested" | "manual_periodic";
+                    applicability_expr?: Record<string, never>;
+                };
+            };
+        };
         responses: {
             /** @description Default response envelope. */
             default: {
@@ -10090,6 +10417,26 @@ export interface operations {
                 id: string;
                 row: string;
             };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "get-v1-controls-names": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -10161,7 +10508,14 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The proposals the person was shown. No others are approved; one that is not found, already decided, not unchanged, or whose control or edge changed is reported in skipped. More than 500 is refused whole, so send the rest in another request. */
+                    proposal_ids: string[];
+                };
+            };
+        };
         responses: {
             /** @description OK. */
             200: {
@@ -10336,7 +10690,22 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description An SCF code of the current release. */
+                    scf_id: string;
+                    scf_release: string;
+                    /**
+                     * @description How well the anchor covers the control. No default.
+                     * @enum {string}
+                     */
+                    anchor_fit: "exact" | "partial";
+                    /** @description What the anchor misses. Required with partial, refused with exact. */
+                    anchor_fit_note?: string;
+                };
+            };
+        };
         responses: {
             /** @description OK. */
             200: {
@@ -12069,7 +12438,117 @@ export interface operations {
             };
         };
     };
+    "delete-v1-frameworks-versions-id": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "post-v1-frameworks-versions-id-removal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
     "get-v1-frameworks-versions-id-requirements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "delete-v1-frameworks-id": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "patch-v1-frameworks-id": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "post-v1-frameworks-id-removal": {
         parameters: {
             query?: never;
             header?: never;
@@ -12298,6 +12777,46 @@ export interface operations {
         };
     };
     "get-v1-mapping-overlays-audited-under-export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "get-v1-mapping-overlays-carry-over": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "post-v1-mapping-overlays-carry-over": {
         parameters: {
             query?: never;
             header?: never;

@@ -37,6 +37,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -113,6 +114,10 @@ type Client struct {
 	// only; values are read from os.Getenv at call time so secrets never
 	// live on the Client.
 	extraEnvKeys []string
+	// onDirect is told when the direct check, not cosign, verified.
+	onDirect func(hash string)
+
+	signVersionOK atomic.Bool
 }
 
 // Option configures a Client.
@@ -178,7 +183,8 @@ func New(opts ...Option) *Client {
 //     credentials file + active project/config).
 //   - AZURE_*: Azure Key Vault provider (service-principal client/tenant
 //     /secret and the federated-token path used by workload identity).
-//   - VAULT_*: HashiCorp Vault transit provider (addr + token).
+//   - VAULT_*: HashiCorp Vault transit provider (addr + token, and the
+//     key-version prefix that verify needs after a key rotation).
 //
 // Anything not on this list (and not added via WithExtraEnvKeys) is
 // withheld from the subprocess — the wrapper does not leak the atlas
@@ -214,6 +220,7 @@ var envAllowlist = []string{
 	// HashiCorp Vault transit
 	"VAULT_ADDR",
 	"VAULT_TOKEN",
+	"VAULT_KEY_PREFIX",
 }
 
 // buildEnv constructs the curated subprocess environment from the
@@ -276,7 +283,7 @@ func classifyRunErr(ctx context.Context, base error, runErr error, stderr []byte
 //	awskms:///arn:aws:kms:us-east-1:111122223333:key/abcd-...
 //	awskms:///alias/atlas-oscal
 //	gcpkms://projects/p/locations/l/keyRings/r/cryptoKeys/k
-//	azurekms://vault-name.vault.azure.net/keys/key-name
+//	azurekms://vault-name.vault.azure.net/key-name
 //	hashivault://transit-key
 func validateKMSRef(ref string) error {
 	ref = strings.TrimSpace(ref)

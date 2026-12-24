@@ -35,7 +35,7 @@ increase.
 | Surface           | Entry point                                                       |
 | ----------------- | ----------------------------------------------------------------- |
 | What it covers    | RLS coverage, migrations, Postgres-backed handlers, NATS + MinIO. |
-| Reproduce locally | `just test-integration`                                           |
+| Reproduce locally | `just test-integration ./internal/...`, with both database URLs   |
 | Floor             | Presence-of-tests is the gate — CI fails on test failure.         |
 
 Integration tests live under `internal/<pkg>/*_test.go` with a
@@ -198,7 +198,8 @@ Before pushing, run every required check:
 ```sh
 just lint           # all three: Go, frontend, Python
 just test-go        # Go unit
-just test-integration  # Go integration (Postgres + NATS + MinIO via docker compose)
+just scratch-pg-up && eval "$(scripts/scratch-pg.sh env)"
+just test-integration ./internal/...  # fails without the URLs; NATS + MinIO tests need those services running
 cd web && npm run test && npm run test:e2e && npm run lint && npm run build && cd ..
 just openapi-drift-check
 just proto-ci

@@ -47,11 +47,13 @@ flowchart TB
   open_findings_severity["Open findings by severity"]
 ```
 
-| ID                       | Level   | Cadence | Compute                            | Unit    | Notes                                                            |
-| ------------------------ | ------- | ------- | ---------------------------------- | ------- | ---------------------------------------------------------------- |
-| `critical_findings_sla`  | board   | weekly  | computed (`critical_findings_sla`) | percent | Composes from audit_notes where severity='finding' AND           |
-| `mttr_critical_findings` | program | weekly  | manual_input                       | days    | Manual until the audit_notes close-time aggregation query lands. |
-| `open_findings_severity` | program | daily   | manual_input                       | count   | Manual roll-up; the v1 persona reads this off the audit hub      |
+| ID                       | Level   | Cadence | Compute                            | Unit    | Notes                                                                         |
+| ------------------------ | ------- | ------- | ---------------------------------- | ------- | ----------------------------------------------------------------------------- |
+| `critical_findings_sla`  | board   | weekly  | computed (`critical_findings_sla`) | percent | P0 in 7 days, P1 in 30, from raising; an open P0 rated after day 7 is missed. |
+| `mttr_critical_findings` | program | weekly  | manual_input                       | days    | Manual until the audit_notes close-time aggregation query lands.              |
+| `open_findings_severity` | program | daily   | manual_input                       | count   | Manual roll-up; the v1 persona reads this off the audit hub                   |
+
+`critical_findings_sla`: The metric's API details include `closed_by_author`, the number of findings closed by their own author.
 
 ## Evidence Freshness
 
@@ -147,13 +149,13 @@ flowchart TB
   offboarding_completion["Offboarding completion rate"]
 ```
 
-| ID                           | Level | Cadence   | Compute                              | Unit    | Notes                                                             |
-| ---------------------------- | ----- | --------- | ------------------------------------ | ------- | ----------------------------------------------------------------- |
-| `policy_attestation_rate`    | board | monthly   | computed (`policy_attestation_rate`) | percent | Denominator is "required acknowledgments outstanding now";        |
-| `training_completion_rate`   | team  | quarterly | external_integration                 | percent | External integration placeholder; v1 treats it like manual_input. |
-| `phishing_simulation_ctr`    | team  | monthly   | external_integration                 | percent | External integration placeholder; v1 takes manual export from the |
-| `hire_onboarding_completion` | team  | monthly   | external_integration                 | percent | External integration placeholder (HRIS connector — Rippling /     |
-| `offboarding_completion`     | team  | monthly   | external_integration                 | percent | Lower-window cadence than onboarding because a slow offboarding   |
+| ID                           | Level | Cadence   | Compute                               | Unit    | Notes                                                             |
+| ---------------------------- | ----- | --------- | ------------------------------------- | ------- | ----------------------------------------------------------------- |
+| `policy_attestation_rate`    | board | monthly   | computed (`policy_attestation_rate`)  | percent | Summed over published policy versions, by the policies list's own |
+| `training_completion_rate`   | board | quarterly | computed (`training_completion_rate`) | percent | Reads security_training_assignments. Manual and CSV completion    |
+| `phishing_simulation_ctr`    | team  | monthly   | external_integration                  | percent | External integration placeholder; v1 takes manual export from the |
+| `hire_onboarding_completion` | team  | monthly   | external_integration                  | percent | External integration placeholder (HRIS connector — Rippling /     |
+| `offboarding_completion`     | team  | monthly   | external_integration                  | percent | Lower-window cadence than onboarding because a slow offboarding   |
 
 ## Program Effectiveness
 
@@ -170,12 +172,12 @@ flowchart TB
   open_findings_team["Open findings by control owner"]
 ```
 
-| ID                        | Level   | Cadence | Compute                            | Unit    | Notes                                                             |
-| ------------------------- | ------- | ------- | ---------------------------------- | ------- | ----------------------------------------------------------------- |
-| `program_effectiveness`   | board   | weekly  | computed (`program_effectiveness`) | percent | The weighting is what keeps this honest: a 95% pass rate across   |
-| `control_pass_rate`       | program | daily   | manual_input                       | percent | Auto-promoted to computed when the eval engine's bulk-summarize   |
-| `risk_weighted_pass_rate` | program | weekly  | manual_input                       | percent | Manual input until the cross-aggregate is wired (likely the       |
-| `open_findings_team`      | team    | daily   | manual_input                       | count   | Manual roll-up until the audit_notes aggregation query lands as a |
+| ID                        | Level   | Cadence | Compute                            | Unit    | Notes                                                                |
+| ------------------------- | ------- | ------- | ---------------------------------- | ------- | -------------------------------------------------------------------- |
+| `program_effectiveness`   | board   | weekly  | computed (`program_effectiveness`) | percent | Weighting by the residual risk of each control's linked risks is not |
+| `control_pass_rate`       | program | daily   | manual_input                       | percent | Auto-promoted to computed when the eval engine's bulk-summarize      |
+| `risk_weighted_pass_rate` | program | weekly  | manual_input                       | percent | Manual input until the cross-aggregate is wired (likely the          |
+| `open_findings_team`      | team    | daily   | manual_input                       | count   | Manual roll-up until the audit_notes aggregation query lands as a    |
 
 ## Risk Financial Exposure
 
@@ -192,12 +194,12 @@ flowchart TB
   risk_treatment_plan_completeness["Risk-treatment plan completeness rate"]
 ```
 
-| ID                                 | Level   | Cadence   | Compute                                   | Unit        | Notes                                                            |
-| ---------------------------------- | ------- | --------- | ----------------------------------------- | ----------- | ---------------------------------------------------------------- |
-| `open_risk_financial_exposure`     | board   | weekly    | computed (`open_risk_financial_exposure`) | dollars_ale | ALE assumes the risk's annualized_loss field is set; risks with  |
-| `risk_treatment_progress`          | program | monthly   | manual_input                              | percent     | Manual roll-up until the decision_audit_log query for "treatment |
-| `top_risks_residual`               | program | weekly    | manual_input                              | count       | Dimensions['risk_ids'] holds the top-5 list; the numeric_value   |
-| `risk_treatment_plan_completeness` | team    | quarterly | manual_input                              | percent     | The v1 persona reviews this each quarter as part of the risk     |
+| ID                                 | Level   | Cadence   | Compute                                   | Unit    | Notes                                                                 |
+| ---------------------------------- | ------- | --------- | ----------------------------------------- | ------- | --------------------------------------------------------------------- |
+| `open_risk_financial_exposure`     | board   | weekly    | computed (`open_risk_financial_exposure`) | count   | v1 proxy for annualized loss expectancy. Aggregated parent risks with |
+| `risk_treatment_progress`          | program | monthly   | manual_input                              | percent | Manual roll-up until the decision_audit_log query for "treatment      |
+| `top_risks_residual`               | program | weekly    | manual_input                              | count   | Dimensions['risk_ids'] holds the top-5 list; the numeric_value        |
+| `risk_treatment_plan_completeness` | team    | quarterly | manual_input                              | percent | The v1 persona reviews this each quarter as part of the risk          |
 
 ## Vendor Risk
 

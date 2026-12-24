@@ -28,6 +28,7 @@ import (
 	walkthroughsapi "github.com/mgoodric/security-atlas/internal/api/walkthroughs"
 	"github.com/mgoodric/security-atlas/internal/artifact"
 	atlasaudit "github.com/mgoodric/security-atlas/internal/audit"
+	"github.com/mgoodric/security-atlas/internal/audit/notes"
 	auditperiod "github.com/mgoodric/security-atlas/internal/audit/period"
 	"github.com/mgoodric/security-atlas/internal/auth/apikeystore"
 	"github.com/mgoodric/security-atlas/internal/auth/grouprole"
@@ -198,7 +199,7 @@ func (s *Server) buildRouter() *chi.Mux {
 			"/v1/calendar.ics", "/.well-known/", "/oauth/token",
 			"/oauth/authorize", "/oauth/revoke", "/oauth/introspect",
 			"/oauth/device_authorization", "/v1/test/issue-jwt", "/scim/")
-		// #3230: confirming an AI proposal takes a web sign-in. Composed
+		// #3230, #3329: approvals and mapping writes take a web sign-in. Composed
 		// inside the credential gate, so an anonymous request is still a 401.
 		root.Use(func(next http.Handler) http.Handler {
 			return signedIn(requireWebSignIn(next))
@@ -276,7 +277,7 @@ func (s *Server) buildRouter() *chi.Mux {
 		var resourceAttrs authzmw.ResourceAttrsFunc
 		if s.dbPool != nil {
 			resourceAttrs = authzmw.ChainResourceAttrs(
-				auditnotesapi.PeriodResourceAttrs(auditperiod.NewStore(s.dbPool)),
+				auditnotesapi.PeriodResourceAttrs(auditperiod.NewStore(s.dbPool), notes.NewStore(s.dbPool)),
 				auditapi.ResourceAttrs(atlasaudit.NewStore(s.dbPool)),
 			)
 		}

@@ -317,3 +317,33 @@ func seedTenant(t *testing.T, name string) uuid.UUID {
 	})
 	return id
 }
+
+// #3312: a create or a replace naming another user's address in another letter
+// case is a uniqueness conflict, not a second account or a 500.
+func TestHTTP_AddressInAnotherCaseIsAConflict(t *testing.T) {
+	h := newHarness(t, "scim-http-3312")
+	create := func(userName string, want int) scim.User {
+		t.Helper()
+		resp := h.do(t, http.MethodPost, "/scim/v2/Users", h.bearer,
+			`{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"`+userName+`"}`)
+		defer resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("create %s = %d, want %d", userName, resp.StatusCode, want)
+		}
+		var u scim.User
+		if err := json.NewDecoder(resp.Body).Decode(&u); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		return u
+	}
+	create("Frank@example.com", http.StatusCreated)
+	create("frank@example.com", http.StatusConflict)
+	other := create("grace@example.com", http.StatusCreated)
+
+	resp := h.do(t, http.MethodPut, "/scim/v2/Users/"+other.ID, h.bearer,
+		`{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"FRANK@example.com","active":true}`)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Errorf("replace = %d, want 409", resp.StatusCode)
+	}
+}

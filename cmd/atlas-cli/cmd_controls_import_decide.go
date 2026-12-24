@@ -14,74 +14,10 @@ import (
 	"github.com/mgoodric/security-atlas/internal/controlimport"
 )
 
-// newControlsImportApproveCmd registers `controls import approve <batch>
-// <row>` (#1782): approve a staged row with one of its candidates
-// (--candidate) or any anchor of the batch's SCF release (--scf-id),
-// creating a control in the credential's tenant. A row is named by its ID
-// or its sheet row number. The credential must belong to a person.
+// newControlsImportApproveCmd registers `controls import approve`, which
+// moved to the web app (#3329).
 func newControlsImportApproveCmd() *cobra.Command {
-	var (
-		candidate  int
-		scfID      string
-		notMapped  bool
-		implType   string
-		applExpr   string
-		jsonOutput bool
-	)
-	cmd := &cobra.Command{
-		Use:   "approve <batch> <row>",
-		Short: "approve a staged control, creating a real control in the organisation",
-		Long: "Approve one staged control of an import batch. --candidate N picks the row's " +
-			"candidate of rank N (see `controls import show`); --scf-id picks any anchor of the " +
-			"batch's SCF release; --not-mapped approves it as not mapped yet, with no SCF anchor " +
-			"and no framework credit. The control is created with the row's title and description, " +
-			"the organisation control ID and tested-under criteria as external references, and " +
-			"--implementation-type / --applicability-expr when given (otherwise the row's, then " +
-			"manual_attested and applicable everywhere). <row> is the row's ID or its sheet row " +
-			"number. The credential must belong to a person: a machine credential cannot approve.",
-		Args: cobra.ExactArgs(2),
-		PreRunE: func(_ *cobra.Command, _ []string) error {
-			choices := 0
-			for _, chosen := range []bool{candidate > 0, strings.TrimSpace(scfID) != "", notMapped} {
-				if chosen {
-					choices++
-				}
-			}
-			if choices != 1 {
-				return fmt.Errorf("give exactly one of --candidate, --scf-id or --not-mapped")
-			}
-			return resolveHTTP()
-		},
-		RunE: func(cmd *cobra.Command, args []string) error {
-			body := map[string]any{}
-			switch {
-			case notMapped:
-				body["not_mapped"] = true
-			case candidate > 0:
-				body["candidate_rank"] = candidate
-			default:
-				body["scf_id"] = strings.TrimSpace(scfID)
-			}
-			if implType != "" {
-				body["implementation_type"] = implType
-			}
-			if applExpr != "" {
-				var expr map[string]any
-				if err := json.Unmarshal([]byte(applExpr), &expr); err != nil {
-					return fmt.Errorf("--applicability-expr must be a JSON object: %w", err)
-				}
-				body["applicability_expr"] = expr
-			}
-			return decideImportRow(cmd.OutOrStdout(), args[0], args[1], "approve", body, jsonOutput)
-		},
-	}
-	cmd.Flags().IntVar(&candidate, "candidate", 0, "approve with the row's candidate of this rank")
-	cmd.Flags().StringVar(&scfID, "scf-id", "", "approve with this SCF anchor code from the batch's SCF release")
-	cmd.Flags().BoolVar(&notMapped, "not-mapped", false, "approve as not mapped yet, with no SCF anchor")
-	cmd.Flags().StringVar(&implType, "implementation-type", "", "automated, semi_automated, manual_attested or manual_periodic")
-	cmd.Flags().StringVar(&applExpr, "applicability-expr", "", "applicability expression as JSON (default: applies everywhere)")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "print the API response as JSON")
-	return cmd
+	return webAppOnlyAt("approve", "Approving a staged control", controlImportPage)
 }
 
 // newControlsImportRejectCmd registers `controls import reject <batch> <row>
@@ -147,24 +83,45 @@ func decideImportRow(out io.Writer, batch, row, verb string, body map[string]any
 // resolveImportRowID returns row as given when it is not a number, and
 // otherwise looks up the staged row with that sheet row number.
 func resolveImportRowID(batch, row string) (string, error) {
-	n, err := strconv.Atoi(row)
-	if err != nil {
-		return row, nil
-	}
-	raw, err := getControlImport("/v1/controls/imports/" + url.PathEscape(batch) + "/rows")
+	ids, err := resolveImportRowIDs(batch, []string{row})
 	if err != nil {
 		return "", err
 	}
-	var list controlimport.RowList
-	if err := json.Unmarshal(raw, &list); err != nil {
-		return "", fmt.Errorf("decode rows: %w", err)
-	}
-	for _, r := range list.Rows {
-		if r.RowNumber == n {
-			return r.ID, nil
+	return ids[0], nil
+}
+
+// resolveImportRowIDs resolves several rows, reading the batch's row list
+// once, and only when one of them is a sheet row number.
+func resolveImportRowIDs(batch string, rows []string) ([]string, error) {
+	out := make([]string, len(rows))
+	var byNumber map[int]string
+	for i, row := range rows {
+		n, err := strconv.Atoi(row)
+		if err != nil {
+			out[i] = row
+			continue
 		}
+		if byNumber == nil {
+			raw, err := getControlImport("/v1/controls/imports/" + url.PathEscape(batch) + "/rows")
+			if err != nil {
+				return nil, err
+			}
+			var list controlimport.RowList
+			if err := json.Unmarshal(raw, &list); err != nil {
+				return nil, fmt.Errorf("decode rows: %w", err)
+			}
+			byNumber = make(map[int]string, len(list.Rows))
+			for _, r := range list.Rows {
+				byNumber[r.RowNumber] = r.ID
+			}
+		}
+		id, ok := byNumber[n]
+		if !ok {
+			return nil, fmt.Errorf("import batch %s has no staged row %d", batch, n)
+		}
+		out[i] = id
 	}
-	return "", fmt.Errorf("import batch %s has no staged row %d", batch, n)
+	return out, nil
 }
 
 func renderRowDecision(out io.Writer, d controlimport.RowDecision) {

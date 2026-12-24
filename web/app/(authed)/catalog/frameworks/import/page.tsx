@@ -80,6 +80,9 @@ export default function FrameworkImportPage() {
 
   const rematch = (field: ImportField, header: string) => {
     const next = { ...preview?.mapping, ...mapping, [field]: header };
+    // Only the description can be matched to no column; for code and title
+    // an empty choice just drops the match.
+    if (header === "" && field !== "description") delete next[field];
     setMapping(next);
     addM.reset();
     previewM.mutate(next);
@@ -224,7 +227,7 @@ export default function FrameworkImportPage() {
                     )}.`
                   : ""}
                 {preview.framework.exists
-                  ? ` You already have ${preview.framework.name}: ${preview.framework.version} becomes its current version, replacing ${preview.framework.current_version}.`
+                  ? ` You already have ${preview.framework.name}: ${preview.framework.version} becomes its current version, replacing ${preview.framework.current_version}. After adding it, you can review the mappings on earlier versions and carry them over.`
                   : ""}
               </p>
               {addM.error ? (

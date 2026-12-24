@@ -218,6 +218,10 @@ sql:
       # #3216: the organisation's own control ID.
       - "migrations/sql/20261345000000_control_own_id.sql"
       - "migrations/sql/20261346000000_session_versions.sql"
+      - "migrations/sql/20261347000000_backup_runs_location.sql"
+      - "migrations/sql/20261349000000_control_evaluation_failures.sql"
+      - "migrations/sql/20261353000000_audit_finding_events.sql"
+      - "migrations/sql/20261354000000_tenant_framework_rename_remove.sql"
     queries: "internal/db/queries"
     gen:
       go:

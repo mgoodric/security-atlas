@@ -330,6 +330,7 @@ SELECT
     c.applicability_expr,
     c.scf_id,
     c.control_family,
+    control_own_id(c.external_refs) AS org_control_id,
     EXISTS (
         SELECT 1 FROM evidence_records e
         WHERE e.tenant_id = c.tenant_id
@@ -359,6 +360,7 @@ type ListInScopeControlsForChecklistRow struct {
 	ApplicabilityExpr string      `json:"applicability_expr"`
 	ScfID             *string     `json:"scf_id"`
 	ControlFamily     string      `json:"control_family"`
+	OrgControlID      string      `json:"org_control_id"`
 	HasEvidence       bool        `json:"has_evidence"`
 }
 
@@ -397,6 +399,7 @@ func (q *Queries) ListInScopeControlsForChecklist(ctx context.Context, arg ListI
 			&i.ApplicabilityExpr,
 			&i.ScfID,
 			&i.ControlFamily,
+			&i.OrgControlID,
 			&i.HasEvidence,
 		); err != nil {
 			return nil, err

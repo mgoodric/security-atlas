@@ -70,8 +70,12 @@ fragments() {
   find "$DIR" -maxdepth 1 -type f ! -name README.md | sort
 }
 
+# Callers take the list with $(fragments), never `< <(fragments)`, which
+# would lose a failing `find`.
+
 cmd_check() {
-  local bad=0 f base first
+  local bad=0 f base first list
+  list="$(fragments)" || return 1
   while IFS= read -r f; do
     [[ -n "$f" ]] || continue
     base="$(basename "$f")"
@@ -85,14 +89,20 @@ cmd_check() {
       echo "changelog: $f: must start with a Markdown bullet ('- ')" >&2
       bad=1
     fi
-  done < <(fragments)
+    # A `## ` line would end the release section early.
+    if grep -q '^## ' "$f"; then
+      echo "changelog: $f: no line may start with '## '" >&2
+      bad=1
+    fi
+  done <<<"$list"
   return "$bad"
 }
 
 # Fragments of one type, newest first: a leading number sorts
 # descending, names without one sort after, alphabetically.
 of_type() {
-  local type="$1" f base name num
+  local type="$1" f base name num list
+  list="$(fragments)" || return 1
   while IFS= read -r f; do
     [[ -n "$f" ]] || continue
     base="$(basename "$f")"
@@ -100,32 +110,84 @@ of_type() {
     name="${base%".$type.md"}"
     num="$(sed -n 's/^\([0-9][0-9]*\).*/\1/p' <<<"$name")"
     printf '%s\t%s\t%s\n' "${num:-0}" "$name" "$f"
-  done < <(fragments) | sort -t "$(printf '\t')" -k1,1nr -k2,2 | cut -f3
+  done <<<"$list" | sort -t "$(printf '\t')" -k1,1nr -k2,2 | cut -f3
 }
 
 # Every fragment render would print, in render order.
 rendered_files() {
   local type
   for type in $TYPES; do
-    of_type "$type"
+    of_type "$type" || return 1
+  done
+}
+
+# Strip trailing blank lines so entries are separated by exactly one.
+entry() {
+  sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' "$1"
+}
+
+# Print the sections for the fragment paths in $1, which are in render order,
+# leaving out the newline-terminated paths in SKIP. errexit is off in here
+# when the caller tests the status, so every write is checked: a fragment
+# that failed to render must not be deleted.
+render_files() {
+  local list="$1" type f first=1 titled
+  for type in $TYPES; do
+    titled=0
+    while IFS= read -r f; do
+      [[ "$f" == *".$type.md" ]] || continue
+      [[ $'\n'"${SKIP:-}" != *$'\n'"$f"$'\n'* ]] || continue
+      if [[ $titled -eq 0 ]]; then
+        [[ $first -eq 1 ]] || echo || return 1
+        printf '### %s\n' "$(heading "$type")" || return 1
+        first=0
+        titled=1
+      fi
+      echo || return 1
+      entry "$f" || return 1
+    done <<<"$list"
   done
 }
 
 cmd_render() {
   cmd_check || return 1
-  local type f files first=1
-  for type in $TYPES; do
-    files="$(of_type "$type")"
-    [[ -n "$files" ]] || continue
-    [[ $first -eq 1 ]] || echo
-    first=0
-    printf '### %s\n' "$(heading "$type")"
-    while IFS= read -r f; do
-      echo
-      # Strip trailing blank lines so entries are separated by exactly one.
-      sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' "$f"
-    done <<<"$files"
-  done
+  local files
+  files="$(rendered_files)" || return 1
+  render_files "$files"
+}
+
+# The text under the first heading line that starts with $1, up to the next
+# `## ` heading.
+section() {
+  TARGET="$1" awk '
+    on && /^## / { exit }
+    on { print }
+    !on && index($0, ENVIRON["TARGET"]) == 1 { on = 1 }
+  ' "$FILE"
+}
+
+# True when the lines of file $1 stand in file $2 as a whole entry.
+has_entry() {
+  awk '
+    NR == FNR { want[++n] = $0; next }
+    { have[++m] = $0 }
+    END {
+      for (i = 1; n > 0 && i + n - 1 <= m; i++) {
+        for (j = 1; j <= n && have[i + j - 1] == want[j]; j++) {}
+        next_line = have[i + n]
+        if (j > n && (next_line == "" || next_line ~ /^(- |#)/)) exit 0
+      }
+      exit 1
+    }
+  ' "$1" "$2"
+}
+
+# Scratch files of assemble, removed on any exit.
+WORK=""
+OUT=""
+cleanup() {
+  [[ -z "$WORK" ]] || rm -rf "$WORK"
+  [[ -z "$OUT" ]] || rm -f "$OUT"
 }
 
 cmd_assemble() {
@@ -142,23 +204,74 @@ cmd_assemble() {
   # Fail closed: an invalid fragment stops assemble before CHANGELOG.md
   # is touched or anything is deleted.
   cmd_check || return 1
-  local body tmp files
+  local files f rc SKIP="" body
   files="$(rendered_files)" || return 1
-  body="$(cmd_render)" || return 1
-  if [[ -z "$body" ]]; then
+  if [[ -z "$files" ]]; then
     echo "changelog: no fragments to assemble" >&2
     return 0
   fi
-  tmp="$(mktemp)"
-  # Insert after the heading line and the blank line that follows it.
-  BODY="$body" TARGET="$target" awk '
-    done == 0 && index($0, ENVIRON["TARGET"]) == 1 { print; print ""; print ENVIRON["BODY"]; done = 1; next }
-    { print }
-  ' "$FILE" >"$tmp"
-  mv "$tmp" "$FILE"
-  # Delete exactly the files that were rendered, nothing else.
+
+  trap cleanup EXIT
+  WORK="$(mktemp -d)" || return 1
+
+  # A run that stopped while deleting leaves fragments whose text is already
+  # in the section. Delete those without entering them a second time.
+  section "$target" >"$WORK/section" || return 1
   while IFS= read -r f; do
-    [[ -z "$f" ]] || rm -- "$f"
+    entry "$f" >"$WORK/entry" || return 1
+    rc=0
+    has_entry "$WORK/entry" "$WORK/section" || rc=$?
+    [[ $rc -le 1 ]] || return 1
+    [[ $rc -eq 0 ]] || continue
+    echo "changelog: $f is already in the section; not entering it again" >&2
+    SKIP+="$f"$'\n'
+  done <<<"$files"
+
+  # Rendered from the list that is deleted below, not from a second scan.
+  body="$(render_files "$files")" || return 1
+  if [[ -n "$body" ]]; then
+    # The body can be larger than one argument or environment string may be,
+    # so awk reads it from a file.
+    printf '%s\n' "$body" >"$WORK/body" || return 1
+    # Write beside CHANGELOG.md, so the rename is atomic; cp -p keeps its mode.
+    OUT="$(mktemp "$FILE.XXXXXX")" || return 1
+    cp -p "$FILE" "$OUT" || return 1
+    # Insert after the heading line, with a blank line between.
+    if ! TARGET="$target" BODY_FILE="$WORK/body" awk '
+      !done && index($0, ENVIRON["TARGET"]) == 1 {
+        print
+        print ""
+        while ((r = (getline line < ENVIRON["BODY_FILE"])) > 0) print line
+        if (r < 0) { failed = 1; exit 1 }
+        done = 1
+        next
+      }
+      { print }
+      END { if (failed || !done) exit 1 }
+    ' "$FILE" >"$OUT"; then
+      echo "changelog: could not insert under a line starting '$target'; nothing changed" >&2
+      return 1
+    fi
+    # The result must hold every byte of both files, plus the blank line
+    # (and the newline awk adds to a last line that has none).
+    local want got
+    want=$(($(wc -c <"$FILE") + $(wc -c <"$WORK/body") + 1))
+    [[ -z "$(tail -c 1 "$FILE")" ]] || want=$((want + 1))
+    got=$(($(wc -c <"$OUT")))
+    if [[ $got -ne $want ]]; then
+      echo "changelog: wrote $got bytes, expected $want; nothing changed" >&2
+      return 1
+    fi
+    mv "$OUT" "$FILE" || return 1
+    OUT=""
+  fi
+
+  # Delete exactly the files that are now in CHANGELOG.md, nothing else.
+  while IFS= read -r f; do
+    if ! rm -- "$f"; then
+      echo "changelog: could not delete $f; run assemble again to finish" >&2
+      return 1
+    fi
   done <<<"$files"
   echo "changelog: assembled into $target"
 }

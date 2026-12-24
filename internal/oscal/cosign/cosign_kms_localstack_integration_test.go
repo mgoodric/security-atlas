@@ -285,8 +285,7 @@ func TestIntegration_LocalStackKMS_VerifyFailsOnTamper(t *testing.T) {
 func assertNoCredentialLeak(t *testing.T, captured string) {
 	t.Helper()
 	// Guard the assertion against vacuity: the capturing runner always
-	// records at least the argv line (and cosign emits a stderr
-	// deprecation warning on sign), so an empty buffer means the runner
+	// records at least the argv line, so an empty buffer means the runner
 	// was never exercised and the no-leak check would be meaningless.
 	if strings.TrimSpace(captured) == "" {
 		t.Fatal("AC-6 no-leak: captured cosign output is empty — the no-leak check would be vacuous")

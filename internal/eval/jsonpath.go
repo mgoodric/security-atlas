@@ -10,7 +10,7 @@
 //
 // SEMANTICS (the result→state mapping; see decisions log 495 D-JP-1):
 //
-//   - The expression is a Goessner-dialect JSON-path (PaesslerAG/jsonpath),
+//   - The expression is a Goessner-dialect JSON-path (PaesslerAG/jsonpath, copied to internal/jsonpath),
 //     evaluated against ONE record payload at a time.
 //   - A record "passes" the query when the path resolves to a non-empty,
 //     truthy match against that payload; it "fails" when the path resolves to
@@ -36,7 +36,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/PaesslerAG/jsonpath"
+	"github.com/mgoodric/security-atlas/internal/jsonpath"
 )
 
 // ErrJSONPathQuery wraps any failure evaluating a JSON-path evidence query: a
@@ -80,10 +80,8 @@ func evalJSONPathQuery(ctx context.Context, expr string, records []inWindowRecor
 
 	perRecord := make([]inWindowRecord, 0, len(records))
 	for _, r := range records {
-		select {
-		case <-ctx.Done():
-			return "", fmt.Errorf("%w: timed out after %s", ErrJSONPathQuery, jsonPathEvalTimeout)
-		default:
+		if err := jsonPathCut(ctx); err != nil {
+			return "", err
 		}
 
 		var doc interface{}
@@ -101,6 +99,11 @@ func evalJSONPathQuery(ctx context.Context, expr string, records []inWindowRecor
 		}
 
 		match, err := eval(ctx, doc)
+		// The limit may have run out inside this record, leaving a match that
+		// is only part of the answer.
+		if err := jsonPathCut(ctx); err != nil {
+			return "", err
+		}
 		if err != nil {
 			// PaesslerAG returns an error when the path resolves to nothing.
 			// That is a NON-MATCH (the expected condition is absent), not a
@@ -116,6 +119,19 @@ func evalJSONPathQuery(ctx context.Context, expr string, records []inWindowRecor
 	}
 
 	return computeResult(perRecord), nil
+}
+
+// jsonPathCut is the query's error once ctx is done: a timeout for a spent
+// deadline, and a failed query for a caller that gave up.
+func jsonPathCut(ctx context.Context) error {
+	switch err := ctx.Err(); {
+	case err == nil:
+		return nil
+	case errors.Is(err, context.DeadlineExceeded):
+		return timedOut(fmt.Errorf("%w: timed out after %s", ErrJSONPathQuery, jsonPathEvalTimeout))
+	default:
+		return fmt.Errorf("%w: %w", ErrJSONPathQuery, err)
+	}
 }
 
 // jsonPathMatchIsTruthy classifies a JSON-path match value as pass-worthy.

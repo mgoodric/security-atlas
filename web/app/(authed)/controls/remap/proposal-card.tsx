@@ -11,22 +11,23 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 
+import { AnchorSearch } from "@/components/mappings/anchor-search";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Timestamp } from "@/components/ui/timestamp";
 import {
   decideRemap,
   lookupAnchors,
-  searchAnchors,
   type EdgeRemapProposal,
   type RemapAction,
+  type RemapDecision,
   type RemapProposal,
   type SCFAnchor,
 } from "@/lib/api/remap";
 import { REMAP_CLASS_LABELS, needsExplicitAnchor } from "@/lib/remap-review";
+import { useOwnControlNames } from "@/lib/use-own-control-names";
 
 // A lookup entry is undefined while loading and null when the release has
 // no anchor with that code; the two must not read the same.
@@ -75,16 +76,22 @@ function AnchorText({
 export function ProposalCard({
   proposal: p,
   edges,
+  canDecide,
+  onApproved,
 }: {
+  canDecide: boolean;
+  // #3373: the card leaves the list once decided, so the page shows what
+  // the approval left behind.
+  onApproved: (d: RemapDecision) => void;
   proposal: RemapProposal;
   // null: the caller is not a super-admin, so edges are not shown at all.
   edges: EdgeRemapProposal[] | null;
 }) {
+  // #3344: a control with its own ID is named by it.
+  const { ownLabel } = useOwnControlNames();
   const qc = useQueryClient();
   const explicit = needsExplicitAnchor(p.class);
   const [chosen, setChosen] = useState<string>("");
-  const [q, setQ] = useState("");
-  const [submittedQ, setSubmittedQ] = useState("");
 
   const legacyQ = useQuery({
     queryKey: ["scf-anchors", p.legacy_release, [p.legacy_scf_id]],
@@ -104,12 +111,6 @@ export function ProposalCard({
     enabled: targetCodes.length > 0,
     staleTime: Infinity,
   });
-  const searchQ = useQuery({
-    queryKey: ["scf-anchor-search", p.target_release, submittedQ],
-    queryFn: () => searchAnchors(p.target_release, submittedQ),
-    enabled: explicit && submittedQ.length >= 2,
-  });
-
   const decide = useMutation({
     mutationFn: (action: RemapAction) =>
       decideRemap(
@@ -117,7 +118,10 @@ export function ProposalCard({
         action,
         action === "approve" && explicit ? { scf_id: chosen } : {},
       ),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["remap-proposals"] }),
+    onSuccess: (d, action) => {
+      if (action === "approve") onApproved(d);
+      return qc.invalidateQueries({ queryKey: ["remap-proposals"] });
+    },
   });
 
   const legacy = legacyQ.data?.anchors[p.legacy_scf_id];
@@ -133,7 +137,7 @@ export function ProposalCard({
             className="underline underline-offset-3"
             data-testid="remap-proposal-control"
           >
-            {p.title}
+            {ownLabel(p.control_id) ?? p.title}
           </Link>
           <span className="font-mono text-xs text-muted-foreground">
             {p.bundle_id}
@@ -228,65 +232,12 @@ export function ProposalCard({
           </Alert>
         ) : null}
 
-        {explicit ? (
-          <div className="space-y-2">
-            <form
-              className="flex gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                setSubmittedQ(q.trim());
-              }}
-            >
-              <Input
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                placeholder={`Search ${p.target_release} by code or title`}
-                aria-label="Search anchors"
-                data-testid="remap-anchor-search"
-              />
-              <Button type="submit" variant="outline" size="sm">
-                Search
-              </Button>
-            </form>
-            {searchQ.isError ? (
-              <p className="text-xs text-destructive">
-                {(searchQ.error as Error).message}
-              </p>
-            ) : null}
-            {searchQ.data ? (
-              <ul className="space-y-1" data-testid="remap-anchor-results">
-                {searchQ.data.anchors.length === 0 ? (
-                  <li className="text-xs text-muted-foreground">No matches.</li>
-                ) : (
-                  searchQ.data.anchors.map((a) => (
-                    <li key={a.scf_id}>
-                      <button
-                        type="button"
-                        className="text-left text-sm hover:underline"
-                        data-testid="remap-anchor-result"
-                        onClick={() => setChosen(a.scf_id)}
-                      >
-                        <span className="font-mono text-xs font-semibold">
-                          {a.scf_id}
-                        </span>{" "}
-                        {a.name}
-                      </button>
-                    </li>
-                  ))
-                )}
-              </ul>
-            ) : null}
-            <p className="text-sm" data-testid="remap-chosen">
-              {chosen ? (
-                <>
-                  Re-anchor on{" "}
-                  <span className="font-mono font-semibold">{chosen}</span>
-                </>
-              ) : (
-                <span className="text-muted-foreground">No anchor chosen.</span>
-              )}
-            </p>
-          </div>
+        {explicit && canDecide ? (
+          <AnchorSearch
+            release={p.target_release}
+            chosen={chosen}
+            onChoose={setChosen}
+          />
         ) : null}
 
         {edges !== null ? (
@@ -322,36 +273,38 @@ export function ProposalCard({
           </Alert>
         ) : null}
 
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            data-testid="remap-approve"
-            disabled={decide.isPending || (explicit && !chosen)}
-            onClick={() => decide.mutate("approve")}
-          >
-            Approve
-          </Button>
-          {p.status === "open" ? (
+        {canDecide ? (
+          <div className="flex flex-wrap gap-2">
             <Button
               size="sm"
-              variant="outline"
-              data-testid="remap-reject"
-              disabled={decide.isPending}
-              onClick={() => decide.mutate("reject")}
+              data-testid="remap-approve"
+              disabled={decide.isPending || (explicit && !chosen)}
+              onClick={() => decide.mutate("approve")}
             >
-              Reject
+              Approve
             </Button>
-          ) : null}
-          <Button
-            size="sm"
-            variant="ghost"
-            data-testid="remap-keep-legacy"
-            disabled={decide.isPending}
-            onClick={() => decide.mutate("keep-legacy")}
-          >
-            Keep legacy anchor
-          </Button>
-        </div>
+            {p.status === "open" ? (
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="remap-reject"
+                disabled={decide.isPending}
+                onClick={() => decide.mutate("reject")}
+              >
+                Reject
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="remap-keep-legacy"
+              disabled={decide.isPending}
+              onClick={() => decide.mutate("keep-legacy")}
+            >
+              Keep legacy anchor
+            </Button>
+          </div>
+        ) : null}
       </CardContent>
     </Card>
   );

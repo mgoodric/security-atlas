@@ -26,7 +26,7 @@ func (s stubEngine) ControlState(context.Context, uuid.UUID, string, time.Time) 
 	return []eval.State{{Result: eval.ResultPass}}, s.stateErr
 }
 
-func (s stubEngine) EvaluateControl(context.Context, uuid.UUID, string, time.Time) (int, error) {
+func (s stubEngine) EvaluateOnIngest(context.Context, uuid.UUID) (int, error) {
 	return 1, s.evalErr
 }
 
@@ -43,6 +43,7 @@ func TestControlBreakdown_ErrorClassification(t *testing.T) {
 		wantUnderivable bool
 	}{
 		{name: "recompute unevaluable reads the rows it has", engine: stubEngine{evalErr: unevaluable}},
+		{name: "recompute timed out reads the rows it has", engine: stubEngine{evalErr: fmt.Errorf("control: %w", eval.ErrTimeout)}},
 		{name: "recompute transient stays transient", engine: stubEngine{evalErr: transient}, wantErr: true},
 		{name: "effectiveness unevaluable is underivable", engine: stubEngine{effErr: unevaluable}, wantErr: true, wantUnderivable: true},
 		{name: "coverage unevaluable is underivable", engine: stubEngine{stateErr: unevaluable}, wantErr: true, wantUnderivable: true},

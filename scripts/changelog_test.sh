@@ -79,6 +79,15 @@ printf '%s\n' '- x' >"$bad/Upper.fixed.md"
 run "$bad" check
 assert_eq "$rc" "1" "check fails on an uppercase name"
 
+rm "$bad/Upper.fixed.md"
+printf '%s\n' '- x' '' '## [1.0.0]' >"$bad/12.fixed.md"
+run "$bad" check
+assert_eq "$rc" "1" "check fails on a line starting '## '"
+assert_contains "$out" "12.fixed.md" "check names the file with the '## ' line"
+printf '%s\n' '- x, see ## this' '  ## indented' '### sub' >"$bad/12.fixed.md"
+run "$bad" check
+assert_eq "$rc" "0" "check allows '## ' that does not start a line, and '### '"
+
 # --- render ----------------------------------------------------------------
 
 run "$good" render
@@ -181,6 +190,163 @@ run "$exact" assemble 1.2.0
 assert_eq "$rc" "0" "assemble with a subdirectory file exits 0"
 assert_eq "$(cd "$exact" && find . -type f | sort | tr '\n' ' ')" "./README.md ./notes/9.fixed.md " \
   "assemble deletes only the rendered fragments"
+
+# --- assemble at size, and fail closed (#3463) -------------------------------
+
+heading_only() { printf '%s\n' '# Changelog' '' '## [1.2.0](x) (date)' '' '* kept' >"$1"; }
+listing() { (cd "$1" && find . -type f | sort | tr '\n' ' '); }
+same() { cmp "$1" "$2" >/dev/null 2>&1 && echo same; }
+
+# A body over 2 MB: more than one argument or environment string may hold.
+big="$tmp/big"
+mkdir -p "$big"
+filler="$(head -c 110000 /dev/zero | tr '\0' x)"
+for i in $(seq 100 119); do
+  printf -- '- entry %s %s\n' "$i" "$filler" >"$big/$i.fixed.md"
+done
+heading_only "$tmp/CHANGELOG.md"
+{
+  printf '%s\n' '# Changelog' '' '## [1.2.0](x) (date)' '' '### Fixed'
+  for i in $(seq 119 -1 100); do
+    echo
+    cat "$big/$i.fixed.md"
+  done
+  printf '%s\n' '' '* kept'
+} >"$tmp/want.md"
+run "$big" assemble 1.2.0
+assert_eq "$rc" "0" "assemble takes a body over 2 MB: ${out:0:300}"
+assert_eq "$(($(wc -c <"$tmp/want.md") > 2097152))" "1" "the large body really is over 2 MB"
+assert_eq "$(same "$tmp/want.md" "$tmp/CHANGELOG.md")" "same" "the large body is written byte for byte"
+assert_eq "$(listing "$big")" "" "the large fragments are deleted"
+
+# Failing tools, put first on PATH.
+shim="$tmp/shim"
+mkdir -p "$shim/awk" "$shim/short" "$shim/mv" "$shim/sed" "$shim/rm" "$shim/find"
+# A write that fails: awk emits part of the file, then exits non-zero.
+cat >"$shim/awk/awk" <<'EOF'
+#!/usr/bin/env bash
+if [[ -n "${BODY_FILE:-}" ]]; then
+  echo partial
+  exit 2
+fi
+exec "$REAL_AWK" "$@"
+EOF
+# A short write that still reports success.
+cat >"$shim/short/awk" <<'EOF'
+#!/usr/bin/env bash
+if [[ -n "${BODY_FILE:-}" ]]; then
+  echo partial
+  exit 0
+fi
+exec "$REAL_AWK" "$@"
+EOF
+printf '%s\n' '#!/usr/bin/env bash' 'exit 1' >"$shim/mv/mv"
+# A fragment that fails to render. The first sed on it is the "already in the
+# section" check, so that one works and the second, the render, fails.
+cat >"$shim/sed/sed" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${*: -1}" == */5.added.md ]]; then
+  echo x >>"$SED_COUNT"
+  [[ $(wc -l <"$SED_COUNT") -lt 2 ]] || exit 4
+fi
+exec "$REAL_SED" "$@"
+EOF
+# A scan that lists one file and fails, from call $FIND_FAILS_AT on.
+cat >"$shim/find/find" <<'EOF'
+#!/usr/bin/env bash
+echo x >>"$FIND_COUNT"
+if [[ $(wc -l <"$FIND_COUNT") -ge $FIND_FAILS_AT ]]; then
+  "$REAL_FIND" "$@" | head -n 1
+  exit 1
+fi
+exec "$REAL_FIND" "$@"
+EOF
+# Deleting stops after the second fragment.
+cat >"$shim/rm/rm" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${*: -1}" == *.md ]]; then
+  echo x >>"$RM_COUNT"
+  [[ $(wc -l <"$RM_COUNT") -le 2 ]] || exit 1
+fi
+exec "$REAL_RM" "$@"
+EOF
+chmod +x "$shim"/*/*
+REAL_AWK="$(command -v awk)"
+REAL_SED="$(command -v sed)"
+REAL_RM="$(command -v rm)"
+REAL_FIND="$(command -v find)"
+export REAL_AWK REAL_SED REAL_RM REAL_FIND
+export RM_COUNT="$tmp/rm-count" SED_COUNT="$tmp/sed-count" FIND_COUNT="$tmp/find-count"
+
+for tool in awk short mv sed; do
+  dir="$tmp/fail-$tool"
+  cp -R "$good" "$dir"
+  heading_only "$tmp/CHANGELOG.md"
+  cp "$tmp/CHANGELOG.md" "$tmp/before.md"
+  before="$(listing "$dir")"
+  PATH="$shim/$tool:$PATH" run "$dir" assemble 1.2.0
+  assert_eq "$rc" "1" "assemble fails when $tool fails: $out"
+  assert_eq "$(same "$tmp/before.md" "$tmp/CHANGELOG.md")" "same" "a failing $tool leaves CHANGELOG.md untouched"
+  assert_eq "$(listing "$dir")" "$before" "a failing $tool deletes nothing"
+  assert_eq "$(find "$tmp" -maxdepth 1 -name 'CHANGELOG.md.*')" "" "a failing $tool leaves no scratch file"
+done
+
+assert_eq "$(($(wc -l <"$SED_COUNT")))" "2" "the sed failure was in the render, not before it"
+
+# A failing find, at the check (call 1) and at a later scan.
+for at in 1 2 5; do
+  dir="$tmp/fail-find-$at"
+  cp -R "$good" "$dir"
+  heading_only "$tmp/CHANGELOG.md"
+  cp "$tmp/CHANGELOG.md" "$tmp/before.md"
+  before="$(listing "$dir")"
+  : >"$FIND_COUNT"
+  FIND_FAILS_AT=$at PATH="$shim/find:$PATH" run "$dir" assemble 1.2.0
+  assert_eq "$rc" "1" "assemble fails when find call $at fails: $out"
+  assert_eq "$(same "$tmp/before.md" "$tmp/CHANGELOG.md")" "same" "failing find $at leaves CHANGELOG.md untouched"
+  assert_eq "$(listing "$dir")" "$before" "failing find $at deletes nothing"
+done
+
+# The version heading only mid-line: nothing to insert under, nothing deleted.
+mid="$tmp/mid"
+cp -R "$good" "$mid"
+printf '%s\n' '# Changelog' '' 'See ## [1.2.0] below.' >"$tmp/CHANGELOG.md"
+cp "$tmp/CHANGELOG.md" "$tmp/before.md"
+before="$(listing "$mid")"
+run "$mid" assemble 1.2.0
+assert_eq "$rc" "1" "assemble fails when no line starts with the heading"
+assert_eq "$(same "$tmp/before.md" "$tmp/CHANGELOG.md")" "same" "no heading line: CHANGELOG.md untouched"
+assert_eq "$(listing "$mid")" "$before" "no heading line: nothing deleted"
+
+# Deleting stops halfway; the second run finishes without a second copy.
+half="$tmp/half"
+cp -R "$good" "$half"
+heading_only "$tmp/CHANGELOG.md"
+PATH="$shim/rm:$PATH" run "$half" assemble 1.2.0
+assert_eq "$rc" "1" "assemble fails when a delete fails"
+assert_contains "$out" "run assemble again" "the delete failure says what to do"
+cp "$tmp/CHANGELOG.md" "$tmp/once.md"
+run "$half" assemble 1.2.0
+assert_eq "$rc" "0" "the second run exits 0: $out"
+assert_eq "$(same "$tmp/once.md" "$tmp/CHANGELOG.md")" "same" "the second run enters nothing twice"
+assert_eq "$(listing "$half")" "./README.md " "the second run deletes the leftovers"
+
+# A new fragment beside a leftover is entered; the leftover is not repeated.
+printf '%s\n' '- newer fix (#1200).' >"$half/1200.fixed.md"
+printf '%s\n' '- newer' >"$half/1300.fixed.md"
+run "$half" assemble 1.2.0
+assert_eq "$rc" "0" "assemble with a leftover and a new fragment exits 0"
+assert_eq "$(grep -cxF -- '- newer fix (#1200).' "$tmp/CHANGELOG.md")" "1" "the leftover appears once"
+# '- newer' is only a prefix of another entry, so it is not a leftover.
+assert_eq "$(grep -cxF -- '- newer' "$tmp/CHANGELOG.md")" "1" "the new fragment is entered"
+
+# The same text under an older release does not count as entered.
+oldrel="$tmp/oldrel"
+mkdir -p "$oldrel"
+printf '%s\n' '- repeated.' >"$oldrel/1.fixed.md"
+printf '%s\n' '## [1.2.0](x)' '' '## [1.1.0](y)' '' '- repeated.' >"$tmp/CHANGELOG.md"
+run "$oldrel" assemble 1.2.0
+assert_eq "$(grep -cxF -- '- repeated.' "$tmp/CHANGELOG.md")" "2" "an older release's entry is not a match"
 
 # --- require ---------------------------------------------------------------
 

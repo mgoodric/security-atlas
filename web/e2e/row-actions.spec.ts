@@ -16,6 +16,7 @@
 //   admin-users.spec.ts and super-admins.spec.ts.)
 
 import { expect, test } from "./fixtures";
+import { seedFromFixture } from "./seed";
 
 const FLAG = {
   key: "vendors",
@@ -185,7 +186,7 @@ test.describe("row actions with inline confirm", () => {
     await page.getByTestId("settings-token-revoke-button").click();
     await row.getByTestId("settings-token-actions-confirm-ok").click();
     await expect(page.getByTestId("settings-token-revoke-error")).toContainText(
-      "revoke credential: 500",
+      "The server could not revoke this key. Try again.",
     );
     await expect(row).toBeVisible();
   });
@@ -250,6 +251,12 @@ test.describe("row actions with inline confirm", () => {
 });
 
 test.describe("neutral treatment tones", () => {
+  // #3380 — the pill is the dashboard fixture's mitigate risk; this file's
+  // shard may run before the dashboard specs seed it.
+  test.beforeAll(() => {
+    seedFromFixture("dashboard");
+  });
+
   test("the dashboard's mitigate treatment pill is not destructive", async ({
     authedPage: page,
   }) => {

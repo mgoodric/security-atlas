@@ -67,9 +67,10 @@ BEGIN;
 
 SET LOCAL app.current_tenant = '00000000-0000-0000-0000-000000002157';
 
+-- No conflict target: a concurrent insert can trip the unique name first.
 INSERT INTO tenants (id, name, is_bootstrap_tenant)
 VALUES ('00000000-0000-0000-0000-000000002157', 'Audit Workspace E2E', FALSE)
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO frameworks (id, tenant_id, slug, name, issuer, description)
 VALUES (

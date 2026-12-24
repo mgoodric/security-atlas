@@ -163,12 +163,17 @@ func seedFailingEvaluation(t *testing.T, admin *pgxpool.Pool, tenant string, ctr
 // ----- in-test fakes for upstream-read interfaces -----
 
 // fixedFreshness implements board's freshness-lister contract with a static
-// roster — the Generator is a PURE READER of this surface, so an in-test
+// roster — the Generator only refreshes and lists this surface, so an in-test
 // implementation is sufficient (the real freshness.Store is exercised by its
 // own integration test). Lets the assemble path cover its read of the
 // freshness slice WITHOUT seeding `evidence_freshness` rows.
 type fixedFreshness struct {
-	rows []freshness.ControlFreshness
+	rows       []freshness.ControlFreshness
+	refreshErr error
+}
+
+func (f fixedFreshness) Refresh(_ context.Context) (int, error) {
+	return len(f.rows), f.refreshErr
 }
 
 func (f fixedFreshness) List(_ context.Context) ([]freshness.ControlFreshness, error) {

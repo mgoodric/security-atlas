@@ -13,6 +13,10 @@ pinned to the `v2.0.0` tag. Nothing here was run against a live v2 server:
 the claims come from reading the source, the migrations and the OpenAPI
 diff, and anything not confirmed in code is marked **unverified**.
 
+The `changelog.d/` files cited below that shipped by v2.1.0 are no longer on
+`main`; read them in
+[`changelog.d/` at the `v2.0.0` tag](https://github.com/mgoodric/security-atlas/tree/v2.0.0/changelog.d).
+
 <!-- prettier-ignore-start -->
 !!! note "Scope of the diff"
     The baseline is **v1.21.0**. If you run an earlier v1.x, migrations
@@ -199,8 +203,13 @@ becomes legacy (`deploy/docker/bootstrap/bootstrap.sh`). Then:
    `GET /v1/controls/needs-reanchoring`, and are queued in
    `GET /v1/controls/remap-proposals`. Decide each with
    `POST /v1/controls/remap-proposals/{id}/approve | approve-unchanged | keep-legacy | reject`.
+   From 3.0.0 the two approve routes take a web sign-in: approve on
+   `/controls/remap` (#3329). `approve-unchanged` also needs the
+   `proposal_ids` to approve, at most 500 a call (#3437).
 3. Crosswalk-edge remaps are at `GET /v1/admin/crosswalk-edge-remap-proposals`
    (super admin) and overlay-edge remaps at `/v1/mapping-overlays/remap-proposals`.
+   Crosswalk-edge approvals restate each proposal's `content_digest`, and their
+   `approve-unchanged` takes `proposals` (#3437).
 4. Your own (non-stock) bundles are untouched at boot.
 
 If you load your own catalog by setting `SCF_CATALOG`, v2 (#3061) also loads

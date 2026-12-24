@@ -156,6 +156,15 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'merge_group' }}
 ```
 
+That is `codeql.yml`. `ci.yml` also has `schedule` and `workflow_dispatch`
+full runs ([`NIGHTLY.md`](NIGHTLY.md)):
+
+```yaml
+concurrency:
+  group: ci-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+```
+
 `github.ref` on `merge_group` is the unique per-entry gh-readonly-queue ref,
 so a queue run never shares a group with a PR run or a `main` push run.
 `cancel-in-progress` is nonetheless forced off for `merge_group`: a

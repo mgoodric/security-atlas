@@ -18,7 +18,6 @@
 package oscal
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -26,41 +25,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mgoodric/security-atlas/internal/oscal/cosign"
 )
 
-// localKeyCosign is a test adapter satisfying oscal.CosignSigner +
-// oscal.CosignVerifier by shelling out to the real cosign binary with a
-// local key file (the KMS stand-in). It uses the SAME offline argv the
-// production cosign.Client emits.
+// localKeyCosign is the production cosign.Client with a local key file as the
+// KMS stand-in.
 type localKeyCosign struct {
-	privPath string
-	pubPath  string
-}
-
-func (l *localKeyCosign) SignBlob(ctx context.Context, _ string, blob []byte) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "cosign", "sign-blob",
-		"--key", l.privPath, "--yes",
-		"--use-signing-config=false", "--tlog-upload=false", "-")
-	cmd.Env = append(os.Environ(), "COSIGN_PASSWORD=")
-	cmd.Stdin = bytes.NewReader(blob)
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, err
-	}
-	return bytes.TrimSpace(out), nil
-}
-
-func (l *localKeyCosign) VerifyBlob(ctx context.Context, _ string, blob, signature []byte) error {
-	sigPath := filepath.Join(os.TempDir(), "atlas-oscal-it-sig")
-	if err := os.WriteFile(sigPath, signature, 0o600); err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(sigPath) }()
-	cmd := exec.CommandContext(ctx, "cosign", "verify-blob",
-		"--key", l.pubPath, "--signature", sigPath,
-		"--insecure-ignore-tlog=true", "-")
-	cmd.Stdin = bytes.NewReader(blob)
-	return cmd.Run()
+	*cosign.Client
+	pubPath string
 }
 
 func newLocalKeyCosign(t *testing.T) *localKeyCosign {
@@ -72,10 +45,8 @@ func newLocalKeyCosign(t *testing.T) *localKeyCosign {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("cosign generate-key-pair: %v\n%s", err, out)
 	}
-	return &localKeyCosign{
-		privPath: filepath.Join(dir, "cosign.key"),
-		pubPath:  filepath.Join(dir, "cosign.pub"),
-	}
+	priv, pub := filepath.Join(dir, "cosign.key"), filepath.Join(dir, "cosign.pub")
+	return &localKeyCosign{Client: cosignFor(t, priv, pub), pubPath: pub}
 }
 
 func requireCosignBinary(t *testing.T) {
@@ -122,7 +93,7 @@ func TestIntegration_CosignKMSMode_BundleRoundTrip(t *testing.T) {
 	// resolves the actual key from the local file, so the ref value is
 	// only recorded in the manifest (and is what a real verifier would
 	// pass to cosign).
-	signer, err := NewKMSSigner(adapter, "awskms:///alias/atlas-oscal-integration-test")
+	signer, err := NewKMSSigner(adapter, shimRef)
 	if err != nil {
 		t.Fatalf("NewKMSSigner: %v", err)
 	}
@@ -162,7 +133,7 @@ func TestIntegration_VerifyExportScript_RealCosign(t *testing.T) {
 	defer cancel()
 
 	operator, other := newLocalKeyCosign(t), newLocalKeyCosign(t)
-	signer, err := NewKMSSigner(operator, "awskms:///alias/atlas-oscal-integration-test")
+	signer, err := NewKMSSigner(operator, shimRef)
 	if err != nil {
 		t.Fatalf("NewKMSSigner: %v", err)
 	}

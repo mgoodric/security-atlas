@@ -4,27 +4,24 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/mgoodric/security-atlas/internal/freshness"
 )
 
-// evidenceFreshnessPctEvaluator computes the fraction of evidence_freshness
-// rows (one per (tenant, control)) that are NOT stale. A tenant with no
-// evidence_freshness rows yet returns the empty marker (see noData).
-type evidenceFreshnessPctEvaluator struct{ pool *pgxpool.Pool }
+// evidenceFreshnessPctEvaluator computes the fraction of active control
+// versions that are NOT stale, from freshness.Store.List (the dashboard's
+// population: superseded versions are left out, a version with no read-model
+// row is stale). A tenant whose read model has no rows yet returns the empty
+// marker (see noData).
+type evidenceFreshnessPctEvaluator struct{ freshness *freshness.Store }
 
 func (e *evidenceFreshnessPctEvaluator) Name() string { return "evidence_freshness_pct" }
 
 func (e *evidenceFreshnessPctEvaluator) Compute(ctx context.Context) (Result, error) {
-	const query = `
-		SELECT
-			COUNT(*)                                  AS total,
-			COUNT(*) FILTER (WHERE is_stale = FALSE)  AS fresh
-		FROM evidence_freshness
-	`
-	var total, fresh int
-	if err := e.pool.QueryRow(ctx, query).Scan(&total, &fresh); err != nil {
-		return Result{}, fmt.Errorf("evidence_freshness_pct: query: %w", err)
+	rows, err := e.freshness.List(ctx)
+	if err != nil {
+		return Result{}, fmt.Errorf("evidence_freshness_pct: %w", err)
 	}
+	total, fresh := freshness.Counts(rows)
 	return evidenceFreshnessPctResult(total, fresh), nil
 }
 

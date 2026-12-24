@@ -23,6 +23,7 @@ import {
   OrgMappingBadge,
   OrgMappingDetails,
 } from "@/components/mappings/org-mapping";
+import { RequirementMapping } from "@/components/mappings/requirement-mapping";
 import { Term } from "@/components/help/term";
 import { PageShell } from "@/components/shell/page-shell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -110,6 +111,10 @@ function RequirementDetailView({ detail }: { detail: RequirementCoverage }) {
     orgAnchorIDs.has(anchorID!) &&
     !catalogAnchorIDs.has(anchorID!);
 
+  // #3220 — the organisation maps its own frameworks' requirements here.
+  const own = detail.framework.organisation_owned;
+  const unmapped = detail.anchors.length === 0;
+
   return (
     <div className="space-y-6">
       <Card>
@@ -122,15 +127,26 @@ function RequirementDetailView({ detail }: { detail: RequirementCoverage }) {
           </CardDescription>
         </CardHeader>
         <CardContent className="flex items-center gap-3">
-          <span
-            className="font-mono text-lg font-semibold"
-            data-testid="requirement-coverage-strength"
-          >
-            {detail.coverage_strength.toFixed(2)}
-          </span>
-          <Badge variant="secondary" data-testid="requirement-confidence-band">
-            {detail.confidence_band}
-          </Badge>
+          {unmapped && !detail.exclusion ? (
+            <Badge variant="outline" data-testid="requirement-not-mapped">
+              Not mapped
+            </Badge>
+          ) : (
+            <>
+              <span
+                className="font-mono text-lg font-semibold"
+                data-testid="requirement-coverage-strength"
+              >
+                {detail.coverage_strength.toFixed(2)}
+              </span>
+              <Badge
+                variant="secondary"
+                data-testid="requirement-confidence-band"
+              >
+                {detail.confidence_band}
+              </Badge>
+            </>
+          )}
           {detail.exclusion ? (
             <span className="text-sm text-muted-foreground">
               Excluded by your framework scope: {detail.exclusion.justification}
@@ -139,23 +155,29 @@ function RequirementDetailView({ detail }: { detail: RequirementCoverage }) {
         </CardContent>
       </Card>
 
-      <Card data-testid="requirement-catalog-mappings">
-        <CardHeader>
-          <CardTitle>Catalog mappings</CardTitle>
-          <CardDescription>
-            The published crosswalk from this requirement to SCF anchors.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {catalog.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              The catalog maps this requirement to no SCF anchor.
-            </p>
-          ) : (
-            <AnchorTable anchors={catalog} />
-          )}
-        </CardContent>
-      </Card>
+      {/* #3329 — a bundled framework's mappings are added on the audited-under
+          page, and retired here. */}
+      <RequirementMapping detail={detail} retireOnly={!own} />
+
+      {own && catalog.length === 0 ? null : (
+        <Card data-testid="requirement-catalog-mappings">
+          <CardHeader>
+            <CardTitle>Catalog mappings</CardTitle>
+            <CardDescription>
+              The published crosswalk from this requirement to SCF anchors.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {catalog.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                The catalog maps this requirement to no SCF anchor.
+              </p>
+            ) : (
+              <AnchorTable anchors={catalog} />
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {org.length > 0 ? (
         <Card data-testid="requirement-org-mappings">

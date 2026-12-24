@@ -12,6 +12,7 @@
 // Client-safe: the page imports it. The BFF routes live under
 // app/api/mapping-overlays.
 
+import { ownControlLabel } from "../control-label";
 import { APIError } from "./base";
 import { bffControlFetch, upstreamErrorMessage } from "./_shared";
 
@@ -27,6 +28,8 @@ export interface AuditedUnderRow {
   control_id: string;
   control_bundle_id: string;
   control_title: string;
+  /** #3344: the organisation's own control ID, "" when it has none. */
+  org_control_id?: string;
   anchor_id: string | null;
   anchor_code?: string;
   anchor_scf_release?: string;
@@ -48,6 +51,7 @@ export interface UnresolvedReference {
   control_id: string;
   control_bundle_id: string;
   control_title: string;
+  org_control_id?: string;
   system: string;
   code: string;
   tested_under_note?: string;
@@ -113,10 +117,15 @@ export function fetchAuditedUnder(): Promise<AuditedUnderReport> {
 
 const FRAMEWORK_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
-/** isFrameworkSlug reports whether `v` is shaped like a framework slug
- *  ("soc2", "iso27001", "nist-csf"). The BFFs refuse any other value
- *  rather than forward it upstream. */
+// An uploaded framework's slug is "org-" plus its name of up to 200
+// characters, letters and digits of any script (internal/frameworkimport).
+const MAX_UPLOADED_SLUG_CHARS = 204;
+
+/** isFrameworkSlug reports whether `v` is shaped like a bundled framework
+ *  slug ("soc2", "nist-csf") or could be an uploaded one ("org-…", any
+ *  script). The BFFs refuse any other value rather than forward it. */
 export function isFrameworkSlug(v: string): boolean {
+  if (v.startsWith("org-")) return [...v].length <= MAX_UPLOADED_SLUG_CHARS;
   return FRAMEWORK_SLUG_RE.test(v);
 }
 
@@ -159,6 +168,19 @@ export interface RowGroup {
   rows: AuditedUnderRow[];
 }
 
+/** The control as the report names it: its own ID first (#3344). */
+export function auditedUnderControlName(r: {
+  control_title: string;
+  org_control_id?: string;
+}): string {
+  return (
+    ownControlLabel({
+      title: r.control_title,
+      org_control_id: r.org_control_id,
+    }) ?? r.control_title
+  );
+}
+
 /** groupRows splits rows by control or by framework version, keeping the
  *  report's order within and between groups. */
 export function groupRows(rows: AuditedUnderRow[], by: GroupBy): RowGroup[] {
@@ -172,7 +194,7 @@ export function groupRows(rows: AuditedUnderRow[], by: GroupBy): RowGroup[] {
         by === "control"
           ? {
               key,
-              label: r.control_title,
+              label: auditedUnderControlName(r),
               detail: r.control_bundle_id,
               rows: [],
             }

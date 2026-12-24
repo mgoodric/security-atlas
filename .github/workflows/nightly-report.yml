@@ -1,0 +1,51 @@
+# #3380 — when the nightly full CI run on `main` is not green, open or update
+# one issue naming the commits since the last green night.
+#
+# A separate workflow on `workflow_run` so that it sees the conclusion of the
+# whole run, without a `needs:` list that could fall behind ci.yml.
+# docs/ci/NIGHTLY.md.
+
+name: Nightly report
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    name: Nightly report
+    if: github.event.workflow_run.event == 'schedule' && github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # On the job, so that a skipped run never takes the group's one pending
+    # slot from a waiting report.
+    concurrency:
+      group: nightly-report
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Open or update the nightly issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: bash scripts/nightly-report.sh

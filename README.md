@@ -146,7 +146,7 @@ git clone https://github.com/mgoodric/security-atlas.git
 cd security-atlas
 
 # bring up local Postgres + apply migrations
-# (a container from an older checkout: run `just db-down && just db-up` once)
+# (a container from an older checkout: run `just db-down` once first)
 just db-up
 export DATABASE_URL="postgres://atlas_migrate:atlas_migrate@localhost:5432/security_atlas?sslmode=disable"
 ATLAS_APP_PASSWORD=atlas_app just migrate-up
@@ -161,13 +161,9 @@ Detailed local dev setup, prerequisites, and the full `just` recipe surface live
 
 ### Your first sign-in (self-host)
 
-The platform mints a one-time bootstrap admin token at startup. The `/login` page detects fresh-install state and shows three orthogonal ways to find it:
+Sign in at `/login` with `ATLAS_DEFAULT_USER_EMAIL` and `ATLAS_DEFAULT_USER_PASSWORD` (docker-compose: your `.env`; Helm: the password is in the chart's Secret, the email is `bootstrap.defaultUserEmail`). The bootstrap admin token is an API key for gRPC and CLI use; it does not sign in to the web app. If you are locked out, run `atlas-cli users reset-password` on the server (from release 3.0.0); see the [first-time login troubleshooting page](./docs-site/docs/troubleshooting/first-login.md).
 
-- **docker-compose:** `docker compose logs atlas 2>&1 | grep BOOTSTRAP_TOKEN`
-- **Helm:** `kubectl logs deploy/atlas --tail=200 2>&1 | grep BOOTSTRAP_TOKEN`
-- **Filesystem:** `cat ${ATLAS_DATA_DIR:-/var/lib/atlas}/bootstrap-token` (mode 0600)
-
-The bootstrap-token file is **deleted atomically on first successful sign-in**. If you get stuck (token rolled out of the log buffer; the file was already consumed but no session was established), see the [first-time login troubleshooting page](./docs-site/docs/troubleshooting/first-login.md); it documents the `atlas-cli credentials issue --reset-bootstrap --force` recovery path.
+The bootstrap-token file is **deleted atomically on first successful sign-in**.
 
 ---
 

@@ -8,6 +8,10 @@
 //   POST /api/controls/remap-proposals/{id}/{approve|reject|keep-legacy}
 //   GET  /api/controls/remap-proposals/anchors      -> GET /v1/anchors (global catalog, read-only)
 //   GET  /api/admin/crosswalk-edge-remap-proposals  -> super-admin only upstream
+//   POST /api/admin/crosswalk-edge-remap-proposals/{id}/approve      (#3329)
+//   POST /api/admin/crosswalk-edge-remap-proposals/approve-unchanged (#3329)
+//   GET  /api/mapping-overlays/remap-proposals                       (#3329)
+//   POST /api/mapping-overlays/remap-proposals/{id}/approve          (#3329)
 //
 // The platform is the gate on every one: control remap decisions are
 // admin / grc_engineer, edge proposals are super-admin (a tenant admin
@@ -26,6 +30,7 @@ export type RemapProposal = Schemas["RemapProposal"];
 export type RemapProposalsResponse = Schemas["RemapProposalsResponse"];
 export type RemapDecision = Schemas["RemapDecision"];
 export type RemapBulkResult = Schemas["RemapBulkResult"];
+export type EdgeRemapBulkResult = Schemas["EdgeRemapBulkResult"];
 export type EdgeRemapProposal = Schemas["EdgeRemapProposal"];
 export type EdgeRemapProposalsResponse = Schemas["EdgeRemapProposalsResponse"];
 
@@ -137,9 +142,73 @@ export function decideRemap(
   );
 }
 
-/** bulkApproveUnchanged calls the platform's bulk endpoint once. */
-export function bulkApproveUnchanged(): Promise<RemapBulkResult> {
+// The most proposal ids one bulk approval takes; the platform refuses more.
+export const BULK_APPROVE_LIMIT = 500;
+
+/**
+ * bulkApproveUnchanged calls the platform's bulk endpoint once, naming the
+ * proposals the person was shown (#3437). No others are approved.
+ */
+export function bulkApproveUnchanged(
+  proposalIds: string[],
+): Promise<RemapBulkResult> {
   return bffPostJSON<RemapBulkResult>(
     "/api/controls/remap-proposals/approve-unchanged",
+    { proposal_ids: proposalIds },
+  );
+}
+
+// #3329 — the crosswalk edges (super-admin) and the organisation's own
+// mappings that a new SCF release left behind.
+
+/** The fields of GET /v1/mapping-overlays/remap-proposals the page reads. */
+export interface OverlayRemapProposal {
+  id: string;
+  framework: string;
+  framework_version: string;
+  requirement_code: string;
+  relationship_type: string;
+  legacy_scf_id: string;
+  legacy_release: string;
+  target_release: string;
+  class: RemapClass;
+  status: RemapStatus;
+  successor_scf_ids: string[];
+}
+
+export function fetchOverlayRemapProposals(): Promise<{
+  proposals: OverlayRemapProposal[];
+}> {
+  return bffControlFetch("/api/mapping-overlays/remap-proposals");
+}
+
+export function approveEdgeRemap(
+  id: string,
+  body: { scf_id?: string; content_digest?: string },
+) {
+  return bffPostJSON(
+    `/api/admin/crosswalk-edge-remap-proposals/${encodeURIComponent(
+      id,
+    )}/approve`,
+    body,
+  );
+}
+
+/** The edges the person was shown: each id with the list's digest of it. */
+export type ShownEdge = { proposal_id: string; content_digest: string };
+
+export function bulkApproveUnchangedEdges(
+  proposals: ShownEdge[],
+): Promise<EdgeRemapBulkResult> {
+  return bffPostJSON<EdgeRemapBulkResult>(
+    "/api/admin/crosswalk-edge-remap-proposals/approve-unchanged",
+    { proposals },
+  );
+}
+
+export function approveOverlayRemap(id: string, body: { scf_id?: string }) {
+  return bffPostJSON(
+    `/api/mapping-overlays/remap-proposals/${encodeURIComponent(id)}/approve`,
+    body,
   );
 }

@@ -3,7 +3,9 @@ package cosign
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,37 +19,69 @@ type fakeRunner struct {
 	wantStderr []byte
 	wantErr    error
 
+	// bundle is what sign-blob writes to --bundle; empty means a signature.
+	bundle string
+
 	gotBin   string
 	gotEnv   []string
 	gotStdin []byte
 	gotArgs  []string
+	all      [][]string
 	calls    int
 }
 
+// flagValue is the argument after name, or "".
+func flagValue(args []string, name string) string {
+	if i := slices.Index(args, name); i >= 0 && i+1 < len(args) {
+		return args[i+1]
+	}
+	return ""
+}
+
 func (f *fakeRunner) run(_ context.Context, bin string, env []string, stdin []byte, args ...string) ([]byte, []byte, error) {
+	if args[0] == "version" { // see version_test.go
+		return nil, nil, nil
+	}
 	f.calls++
 	f.gotBin = bin
 	f.gotEnv = env
 	f.gotStdin = stdin
 	f.gotArgs = args
+	f.all = append(f.all, args)
+	if args[0] == "sign-blob" && f.wantErr == nil {
+		bundle := f.bundle
+		if bundle == "" {
+			bundle = `{"messageSignature":{"signature":"BASE64SIG=="}}`
+		}
+		if err := os.WriteFile(flagValue(args, "--bundle"), []byte(bundle), 0o600); err != nil {
+			return nil, nil, err
+		}
+	}
 	return f.wantStdout, f.wantStderr, f.wantErr
 }
 
 func TestSignBlob_HappyPath(t *testing.T) {
 	t.Parallel()
-	fr := &fakeRunner{wantStdout: []byte("BASE64SIG==\n")}
+	fr := &fakeRunner{}
 	c := New(withRunner(fr))
 	sig, err := c.SignBlob(context.Background(), "awskms:///alias/atlas-oscal", []byte("digest-bytes"))
 	if err != nil {
 		t.Fatalf("SignBlob: %v", err)
 	}
 	if string(sig) != "BASE64SIG==" {
-		t.Errorf("signature = %q, want trimmed BASE64SIG==", sig)
+		t.Errorf("signature = %q, want BASE64SIG==", sig)
+	}
+	if len(fr.all) != 2 || !slices.Equal(fr.all[0][:3], []string{"signing-config", "create", "--out"}) {
+		t.Fatalf("cosign runs = %q, want a signing config then sign-blob", fr.all)
+	}
+	// The config names no service, so nothing is uploaded or fetched.
+	if len(fr.all[0]) != 4 || flagValue(fr.all[1], "--signing-config") != fr.all[0][3] {
+		t.Errorf("sign-blob must take the empty config just made: %q", fr.all)
 	}
 	// argv must be the fixed, non-shell form with the KMS ref as a
 	// discrete element and the blob on stdin.
 	joined := strings.Join(fr.gotArgs, " ")
-	for _, want := range []string{"sign-blob", "--key", "awskms:///alias/atlas-oscal", "--use-signing-config=false", "--tlog-upload=false"} {
+	for _, want := range []string{"sign-blob", "--key awskms:///alias/atlas-oscal", "--yes", "--signing-config", "--bundle"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("argv %q missing %q", joined, want)
 		}
@@ -91,11 +125,11 @@ func TestSignBlob_AcceptsAllKnownSchemes(t *testing.T) {
 	refs := []string{
 		"awskms:///arn:aws:kms:us-east-1:111122223333:key/abcd",
 		"gcpkms://projects/p/locations/l/keyRings/r/cryptoKeys/k",
-		"azurekms://vault.vault.azure.net/keys/key",
+		"azurekms://vault.vault.azure.net/key",
 		"hashivault://transit-key",
 	}
 	for _, ref := range refs {
-		fr := &fakeRunner{wantStdout: []byte("SIG==")}
+		fr := &fakeRunner{}
 		c := New(withRunner(fr))
 		if _, err := c.SignBlob(context.Background(), ref, []byte("b")); err != nil {
 			t.Errorf("ref %q: unexpected err %v", ref, err)
@@ -105,7 +139,7 @@ func TestSignBlob_AcceptsAllKnownSchemes(t *testing.T) {
 
 func TestSignBlob_EmptySignatureOutput(t *testing.T) {
 	t.Parallel()
-	fr := &fakeRunner{wantStdout: []byte("   \n")}
+	fr := &fakeRunner{bundle: `{"messageSignature":{}}`}
 	c := New(withRunner(fr))
 	_, err := c.SignBlob(context.Background(), "awskms:///alias/k", []byte("b"))
 	if !errors.Is(err, ErrSignFailed) {
@@ -154,14 +188,19 @@ func TestVerifyBlob_HappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VerifyBlob: %v", err)
 	}
-	joined := strings.Join(fr.gotArgs, " ")
-	for _, want := range []string{"verify-blob", "--key", "--signature", "--insecure-ignore-tlog=true"} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("argv %q missing %q", joined, want)
+	if len(fr.all) != 2 {
+		t.Fatalf("cosign runs = %q, want bundle create then verify-blob", fr.all)
+	}
+	create, verify := strings.Join(fr.all[0], " "), strings.Join(fr.all[1], " ")
+	for _, want := range []string{"bundle create --artifact", "--signature", "--key awskms:///alias/k", "--ignore-tlog", "--out"} {
+		if !strings.Contains(create, want) {
+			t.Errorf("argv %q missing %q", create, want)
 		}
 	}
-	if string(fr.gotStdin) != "blob" {
-		t.Errorf("blob must be on stdin, got %q", fr.gotStdin)
+	for _, want := range []string{"verify-blob --key awskms:///alias/k --bundle " + flagValue(fr.all[0], "--out"), "--rekor-threshold=0"} {
+		if !strings.Contains(verify, want) {
+			t.Errorf("argv %q missing %q", verify, want)
+		}
 	}
 }
 
@@ -221,6 +260,20 @@ func TestBuildEnv_AllowlistOnly(t *testing.T) {
 		if strings.Contains(joined, leak) {
 			t.Errorf("env LEAKED non-allowlisted %q; got:\n%s", leak, joined)
 		}
+	}
+}
+
+// #3356: after a Vault key rotation, cosign verifies against key version 1
+// unless VAULT_KEY_PREFIX names the version, so it has to reach cosign.
+func TestVerifyBlob_ForwardsVaultKeyPrefix(t *testing.T) {
+	t.Setenv("VAULT_KEY_PREFIX", "vault:v2:")
+	fr := &fakeRunner{}
+	c := New(withRunner(fr))
+	if err := c.VerifyBlob(context.Background(), "hashivault://k", []byte("b"), []byte("s")); err != nil {
+		t.Fatalf("VerifyBlob: %v", err)
+	}
+	if !slices.Contains(fr.gotEnv, "VAULT_KEY_PREFIX=vault:v2:") {
+		t.Errorf("cosign env lacks VAULT_KEY_PREFIX; got %d entries", len(fr.gotEnv))
 	}
 }
 

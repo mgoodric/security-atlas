@@ -37,7 +37,10 @@ import { acceptInvite, resetPassword, signIn, signOut } from "./actions";
 
 type FetchCall = { url: string; init?: RequestInit };
 
-function stubFetch(installState: Response | Error): FetchCall[] {
+function stubFetch(
+  installState: Response | Error,
+  markStatus: number | Error = 204,
+): FetchCall[] {
   const calls: FetchCall[] = [];
   vi.stubGlobal(
     "fetch",
@@ -46,6 +49,10 @@ function stubFetch(installState: Response | Error): FetchCall[] {
       if (url.endsWith("/v1/install-state")) {
         if (installState instanceof Error) throw installState;
         return installState.clone();
+      }
+      if (url.endsWith("/v1/install/mark-first-signin")) {
+        if (markStatus instanceof Error) throw markStatus;
+        return new Response(null, { status: markStatus });
       }
       return new Response(null, { status: 204 });
     }),
@@ -87,10 +94,52 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+// #3375 — a key the API refuses gets a message, not a dead session.
+describe("signIn with a refused token (#3375)", () => {
+  const refused = async (token: string, status: number) => {
+    stubFetch(json({ first_install: true }), status);
+    const target = await redirectOf(signIn(form(token)));
+    expect(target.startsWith("/login?error=")).toBe(true);
+    expect(setCookie).not.toHaveBeenCalled();
+    return new URL(target, "http://web.test").searchParams.get("error");
+  };
+
+  test.each([401, 403])("names the way back for an API key (%i)", async (s) => {
+    const error = await refused("FAKE_opaque_key", s);
+    expect(error).toContain("atlas-cli users reset-password");
+    expect(error).toContain("SSO");
+    expect(error).toContain("Change, reset or recover a password");
+    expect(error).toContain("3.0.0");
+  });
+
+  test("names the way back when the token card is off", async () => {
+    stubFetch(json({ first_install: false }));
+    const target = await redirectOf(signIn(form("FAKE_opaque_key")));
+    expect(decodeURIComponent(target)).toContain("users reset-password");
+    expect(setCookie).not.toHaveBeenCalled();
+  });
+
+  test("calls a refused JWT invalid or expired", async () => {
+    expect(await refused("eyJfake.jwt.sig", 401)).toBe(
+      "that token is invalid or has expired",
+    );
+  });
+
+  test.each([
+    ["a non-admin JWT", "eyJfake.jwt.sig", 403],
+    ["a server error", "FAKE_opaque_key", 503],
+    ["a network failure", "FAKE_opaque_key", new Error("down")],
+  ])("still signs in on %s", async (_name, token, status) => {
+    stubFetch(json({ first_install: true }), status);
+    expect(await redirectOf(signIn(form(token)))).toBe("/risks");
+    expect(setCookie).toHaveBeenCalledOnce();
+  });
+});
+
 describe("signIn gate (#2062)", () => {
   test("refuses after first install with the flag off; sets no cookie", async () => {
     stubFetch(json({ first_install: false }));
-    const target = await redirectOf(signIn(form("tok")));
+    const target = await redirectOf(signIn(form("eyJfake.jwt.sig")));
     expect(target.startsWith("/login?error=")).toBe(true);
     expect(decodeURIComponent(target)).toContain(
       "token sign-in is not enabled",
@@ -112,7 +161,7 @@ describe("signIn gate (#2062)", () => {
     expect(setCookie).not.toHaveBeenCalled();
   });
 
-  test("allows the bootstrap/recovery token during first install", async () => {
+  test("allows a token the API takes during first install", async () => {
     const calls = stubFetch(json({ first_install: true }));
     const target = await redirectOf(signIn(form("tok")));
     expect(target).toBe("/risks");

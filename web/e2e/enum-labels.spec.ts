@@ -88,6 +88,12 @@ const MOCK_RISKS = [
 ];
 
 test.describe("enum display labels (#2083)", () => {
+  // #3380 — the dashboard and Controls tests need the fixture's data, and this
+  // file's shard may run before any other spec has seeded it.
+  test.beforeAll(() => {
+    seedFromFixture("dashboard");
+  });
+
   test("Dashboard: posture tiles show name plus version, top risks show labels", async ({
     authedPage: page,
     baseURL,

@@ -48,8 +48,14 @@ func decisionServer(t *testing.T, app *pgxpool.Pool, tenant string) decisionEnv 
 	user := uuid.New()
 	person := testjwt.AdminFor(tenantID)
 	person.Subject = "user:" + user.String()
+	person.WebSignIn = true
+	nouser := testjwt.AdminFor(tenantID)
+	nouser.WebSignIn = true
 	machine := testjwt.AdminFor(tenantID)
 	machine.Subject = "oauth_client:ci-runner"
+	// A real machine token never passes the web sign-in gate (#3329); marked
+	// so the handler's own people-only check behind it is still tested.
+	machine.WebSignIn = true
 	// Issue the tokens first: the first one attaches the JWT validator the
 	// router is built with.
 	env := decisionEnv{
@@ -59,7 +65,7 @@ func decisionServer(t *testing.T, app *pgxpool.Pool, tenant string) decisionEnv 
 		},
 		user:    user,
 		machine: srv.IssueTestJWT(t, machine),
-		nouser:  srv.IssueTestJWT(t, testjwt.AdminFor(tenantID)),
+		nouser:  srv.IssueTestJWT(t, nouser),
 		srv:     srv,
 	}
 	env.server = httptest.NewServer(srv.HTTPHandlerForTests())
@@ -106,6 +112,11 @@ func rowByOrgID(t *testing.T, b controlimport.Batch, orgID string) controlimport
 	}
 	t.Fatalf("batch has no staged row %s", orgID)
 	return controlimport.BatchControl{}
+}
+
+// byRank1 approves row's first candidate as exact, naming the code it showed.
+func byRank1(row controlimport.BatchControl) map[string]any {
+	return map[string]any{"candidate_rank": 1, "expected_scf_id": row.Candidates[0].SCFID, "anchor_fit": "exact"}
 }
 
 func decisionPath(batch, row, verb string) string {
@@ -176,7 +187,7 @@ func TestApproveCreatesControlInCallersTenant(t *testing.T) {
 		t.Fatalf("ORG-AC-01 candidates = %+v, want the mfa anchor first", row.Candidates)
 	}
 
-	status, raw := doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, row.ID, "approve"), map[string]any{"candidate_rank": 1})
+	status, raw := doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, row.ID, "approve"), byRank1(row))
 	if status != http.StatusOK {
 		t.Fatalf("approve = %d; body=%s", status, raw)
 	}
@@ -246,7 +257,7 @@ func TestApproveCreatesControlInCallersTenant(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(string(raw), d.ControlID) {
 		t.Errorf("approved rows = %d %s, want the row with its control", status, raw)
 	}
-	status, raw = doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, row.ID, "approve"), map[string]any{"candidate_rank": 1})
+	status, raw = doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, row.ID, "approve"), byRank1(row))
 	if status != http.StatusConflict || !strings.Contains(string(raw), "already decided") {
 		t.Errorf("second approve = %d %s, want 409", status, raw)
 	}
@@ -266,7 +277,7 @@ func TestApproveCreatesControlInCallersTenant(t *testing.T) {
 		}
 	}
 	status, _ = doPost(t, otherEnv.testEnv, otherEnv.bearer, decisionPath(b.ID, rowByOrgID(t, b, "ORG-AC-02").ID, "approve"),
-		map[string]any{"candidate_rank": 1})
+		byRank1(rowByOrgID(t, b, "ORG-AC-02")))
 	if status != http.StatusNotFound {
 		t.Errorf("tenant B approving tenant A's row = %d, want 404", status)
 	}
@@ -295,8 +306,8 @@ func TestApproveWithSearchedAnchor(t *testing.T) {
 		body map[string]any
 		want string
 	}{
-		{map[string]any{"scf_id": "NOPE-99"}, "not in SCF release"},
-		{map[string]any{"candidate_rank": 99}, "no candidate with that rank"},
+		{map[string]any{"scf_id": "NOPE-99", "anchor_fit": "exact"}, "not in SCF release"},
+		{map[string]any{"candidate_rank": 99, "expected_scf_id": searched, "anchor_fit": "exact"}, "no candidate with that rank"},
 		{map[string]any{"candidate_rank": 1, "scf_id": searched}, "exactly one of"},
 		{map[string]any{"scf_id": searched, "implementation_type": "manual"}, "implementation_type"},
 	} {
@@ -308,6 +319,7 @@ func TestApproveWithSearchedAnchor(t *testing.T) {
 
 	status, raw := doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, row.ID, "approve"), map[string]any{
 		"scf_id":              searched,
+		"anchor_fit":          "exact",
 		"implementation_type": "manual_periodic",
 		"applicability_expr":  map[string]any{"op": "eq", "dim": "env", "value": "prod"},
 	})
@@ -346,7 +358,7 @@ func TestDecisionRefusesViewer(t *testing.T) {
 	row := rowByOrgID(t, b, "ORG-AC-02")
 
 	for verb, body := range map[string]map[string]any{
-		"approve": {"candidate_rank": 1},
+		"approve": {"candidate_rank": 1, "anchor_fit": "exact"},
 		"reject":  {"reason": "x"},
 	} {
 		status, raw := doPost(t, env.testEnv, env.viewer, decisionPath(b.ID, row.ID, verb), body)
@@ -354,7 +366,7 @@ func TestDecisionRefusesViewer(t *testing.T) {
 			t.Errorf("viewer %s = %d %s, want 403 forbidden", verb, status, raw)
 		}
 	}
-	status, raw := doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, row.ID, "approve"), map[string]any{"candidate_rank": 1})
+	status, raw := doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, row.ID, "approve"), byRank1(row))
 	if status != http.StatusOK {
 		t.Fatalf("approve after refusals = %d; body=%s", status, raw)
 	}
@@ -378,7 +390,7 @@ func TestApprovalNeedsAPersonAndRejectKeepsReason(t *testing.T) {
 	for name, bearer := range map[string]string{"machine token": env.machine, "credential naming no user": env.nouser} {
 		for _, verb := range []string{"approve", "reject"} {
 			status, raw := doPost(t, env.testEnv, bearer, decisionPath(b.ID, row.ID, verb),
-				map[string]any{"candidate_rank": 1, "reason": "x"})
+				map[string]any{"candidate_rank": 1, "anchor_fit": "exact", "reason": "x"})
 			if status != http.StatusForbidden || !strings.Contains(string(raw), "a person must approve") {
 				t.Errorf("%s %s = %d %s, want 403", name, verb, status, raw)
 			}
@@ -414,7 +426,7 @@ func TestApprovalNeedsAPersonAndRejectKeepsReason(t *testing.T) {
 	if len(list.Rows) != 1 || list.Rows[0].RejectionReason != "covered by ORG-AC-01" || list.Rows[0].DecidedBy != env.user.String() {
 		t.Errorf("rejected rows = %+v", list.Rows)
 	}
-	status, _ = doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, row.ID, "approve"), map[string]any{"candidate_rank": 1})
+	status, _ = doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, row.ID, "approve"), byRank1(row))
 	if status != http.StatusConflict {
 		t.Errorf("approve after reject = %d, want 409", status)
 	}
@@ -431,7 +443,7 @@ func TestApproveDuplicateOrgIDMarksDuplicate(t *testing.T) {
 
 	first := stageFixture(t, env.testEnv, cat.framework)
 	status, raw := doPost(t, env.testEnv, env.bearer, decisionPath(first.ID, rowByOrgID(t, first, "ORG-AC-01").ID, "approve"),
-		map[string]any{"candidate_rank": 1})
+		byRank1(rowByOrgID(t, first, "ORG-AC-01")))
 	if status != http.StatusOK {
 		t.Fatalf("first approve = %d; body=%s", status, raw)
 	}
@@ -440,7 +452,7 @@ func TestApproveDuplicateOrgIDMarksDuplicate(t *testing.T) {
 	// The same sheet again: ORG-AC-01 is now an existing control's reference.
 	second := stageFixture(t, env.testEnv, cat.framework)
 	dup := rowByOrgID(t, second, "ORG-AC-01")
-	status, raw = doPost(t, env.testEnv, env.bearer, decisionPath(second.ID, dup.ID, "approve"), map[string]any{"candidate_rank": 1})
+	status, raw = doPost(t, env.testEnv, env.bearer, decisionPath(second.ID, dup.ID, "approve"), byRank1(dup))
 	if status != http.StatusConflict {
 		t.Fatalf("duplicate approve = %d, want 409; body=%s", status, raw)
 	}
@@ -474,7 +486,7 @@ func TestDecisionsAppearInAuditLog(t *testing.T) {
 	b := stageFixture(t, env.testEnv, cat.framework)
 	approved := rowByOrgID(t, b, "ORG-AC-01")
 	rejected := rowByOrgID(t, b, "ORG-OP-01")
-	status, raw := doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, approved.ID, "approve"), map[string]any{"candidate_rank": 1})
+	status, raw := doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, approved.ID, "approve"), byRank1(approved))
 	if status != http.StatusOK {
 		t.Fatalf("approve = %d %s", status, raw)
 	}
@@ -593,7 +605,7 @@ func TestApproveBundleIDCollisionAndReleaseBinding(t *testing.T) {
 	// An anchor of another SCF release is refused by code and by id: never
 	// re-bound into the batch's release.
 	for _, ref := range []string{legacyCode, legacyID} {
-		status, raw = doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, first.ID, "approve"), map[string]any{"scf_id": ref})
+		status, raw = doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, first.ID, "approve"), map[string]any{"scf_id": ref, "anchor_fit": "exact"})
 		if status != http.StatusBadRequest || !strings.Contains(string(raw), "not in") {
 			t.Errorf("approve with legacy anchor %s = %d %s, want 400", ref, status, raw)
 		}
@@ -601,7 +613,7 @@ func TestApproveBundleIDCollisionAndReleaseBinding(t *testing.T) {
 
 	// An anchor id of the batch's release binds, and is reported by code.
 	mfaID := anchorIDOf(t, admin, cat.anchors["mfa"])
-	status, raw = doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, first.ID, "approve"), map[string]any{"scf_id": mfaID})
+	status, raw = doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, first.ID, "approve"), map[string]any{"scf_id": mfaID, "anchor_fit": "exact"})
 	if status != http.StatusOK {
 		t.Fatalf("approve by anchor id = %d %s", status, raw)
 	}
@@ -619,7 +631,7 @@ func TestApproveBundleIDCollisionAndReleaseBinding(t *testing.T) {
 
 	// The second slug collides: 409, no new version of the first's control,
 	// and the row stays pending.
-	status, raw = doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, second.ID, "approve"), map[string]any{"scf_id": cat.anchors["review"]})
+	status, raw = doPost(t, env.testEnv, env.bearer, decisionPath(b.ID, second.ID, "approve"), map[string]any{"scf_id": cat.anchors["review"], "anchor_fit": "exact"})
 	if status != http.StatusConflict || !strings.Contains(string(raw), "bundle ID") {
 		t.Errorf("colliding approve = %d %s, want 409 naming the bundle ID", status, raw)
 	}

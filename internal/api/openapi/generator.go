@@ -328,7 +328,7 @@ components:
       description: |
         A fresh admin credential for the caller's tenant, marked
         bootstrap-recovery. The first sign-in by a different credential
-        revokes it; a sign-in with the key itself keeps it until it expires.
+        revokes it. The key itself cannot sign in over HTTP.
     SearchHit:
       type: object
       required: [id, type, title, snippet, relevance_score]
@@ -506,6 +506,12 @@ func writeOperation(w io.Writer, r RouteSpec) error {
 		_, err := io.WriteString(w, details)
 		return err
 	}
+	// A documented request body; the responses follow as for any operation.
+	if body, ok := requestBodies[r.Method+" "+r.Path]; ok {
+		if _, err := io.WriteString(w, body); err != nil {
+			return err
+		}
+	}
 	// Responses — single `default` ref to the Ack envelope. v1 spec
 	// does not commit to per-operation response schemas; follow-on
 	// slice will refine. Operations that genuinely return bodies (most
@@ -566,6 +572,168 @@ func isSearchOperation(r RouteSpec) bool {
 
 func isResetBootstrapOperation(r RouteSpec) bool {
 	return r.Method == "POST" && r.Path == "/v1/admin/install/reset-bootstrap"
+}
+
+// bulkRemapRequestBody is the body of both bulk remap approvals (#3437).
+const bulkRemapRequestBody = `      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [proposal_ids]
+              additionalProperties: false
+              properties:
+                proposal_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items:
+                    type: string
+                    format: uuid
+                  description: The proposals the person was shown. No others are approved; one that is not found, already decided, not unchanged, or whose control or edge changed is reported in skipped. More than 500 is refused whole, so send the rest in another request.
+`
+
+// bulkEdgeRemapRequestBody also restates, per edge, the content shown.
+const bulkEdgeRemapRequestBody = `      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [proposals]
+              additionalProperties: false
+              properties:
+                proposals:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items:
+                    type: object
+                    required: [proposal_id, content_digest]
+                    additionalProperties: false
+                    properties:
+                      proposal_id:
+                        type: string
+                        format: uuid
+                      content_digest:
+                        type: string
+                        description: The list's content_digest for this proposal, as shown to the person.
+                  description: The proposals the person was shown. No others are approved; one that is not found, already decided, not unchanged, or whose edge changed since is reported in skipped. More than 500 is refused whole, so send the rest in another request.
+`
+
+const edgeRemapApproveRequestBody = `      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content_digest]
+              additionalProperties: false
+              properties:
+                content_digest:
+                  type: string
+                  description: The list's content_digest for this proposal. A mapping that changed since is a 409.
+                scf_id:
+                  type: string
+                reason:
+                  type: string
+                  maxLength: 2000
+`
+
+// requestBodies documents the bodies that carry the fit a person states for
+// an SCF anchor (#3215, #3319).
+var requestBodies = map[string]string{
+	"POST /v1/controls/remap-proposals/approve-unchanged":             bulkRemapRequestBody,
+	"POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged": bulkEdgeRemapRequestBody,
+	"POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve":      edgeRemapApproveRequestBody,
+	"POST /v1/controls/{id}/anchor": `      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scf_id, scf_release, anchor_fit]
+              properties:
+                scf_id:
+                  type: string
+                  description: An SCF code of the current release.
+                scf_release:
+                  type: string
+                anchor_fit:
+                  type: string
+                  enum: [exact, partial]
+                  description: How well the anchor covers the control. No default.
+                anchor_fit_note:
+                  type: string
+                  maxLength: 2000
+                  description: What the anchor misses. Required with partial, refused with exact.
+`,
+	"POST /v1/controls/imports/{id}/rows/{row}/approve": `      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Exactly one of candidate_rank, scf_id or not_mapped.
+              properties:
+                candidate_rank:
+                  type: integer
+                  minimum: 1
+                expected_scf_id:
+                  type: string
+                  description: The SCF code the candidate at candidate_rank showed. Required with it; a mismatch is a 409.
+                scf_id:
+                  type: string
+                not_mapped:
+                  type: boolean
+                anchor_fit:
+                  type: string
+                  enum: [exact, partial]
+                  description: Required with candidate_rank or scf_id, refused with not_mapped. No default.
+                anchor_fit_note:
+                  type: string
+                  maxLength: 2000
+                  description: What the anchor misses. Required with partial, refused with exact.
+                implementation_type:
+                  type: string
+                  enum:
+                    - automated
+                    - semi_automated
+                    - manual_attested
+                    - manual_periodic
+                applicability_expr:
+                  type: object
+`,
+	"POST /v1/controls/imports/{id}/approve-clear": `      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answers]
+              properties:
+                answers:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items:
+                    type: object
+                    required: [row_id, scf_id, anchor_fit]
+                    properties:
+                      row_id:
+                        type: string
+                      scf_id:
+                        type: string
+                        description: The row's top candidate, as shown to the person.
+                      anchor_fit:
+                        type: string
+                        enum: [exact, partial]
+                      anchor_fit_note:
+                        type: string
+                        maxLength: 2000
+                        description: What the anchor misses. Required with partial, refused with exact.
+`,
 }
 
 // apiKeyIssueOperationDetails documents personal key creation (#3223).

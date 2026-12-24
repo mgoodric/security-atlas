@@ -3,7 +3,7 @@
 //
 // Hermetic mock pattern (per the feedback_e2e_shared_db_hermetic_mock
 // lesson, slice 594): this spec route-mocks the BFF GET for the pack and
-// the /api/admin/me approver probe, so the assertions do not depend on the
+// the /api/me approver probe, so the assertions do not depend on the
 // slice-205 demo seed being present in the shared docker-compose DB. The
 // `authedPage` fixture supplies the session cookie that gets past the
 // (authed) layout proxy; every DATA response is fulfilled by the mock.
@@ -89,11 +89,11 @@ function buildPack(opts: { omit?: string[]; approvedAll?: boolean }) {
 }
 
 async function mockApprover(page: Page, isAdmin: boolean): Promise<void> {
-  await page.route("**/api/admin/me", (route) =>
+  await page.route("**/api/me", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ is_admin: isAdmin }),
+      body: JSON.stringify({ is_tenant_admin: isAdmin, roles: [] }),
     }),
   );
 }

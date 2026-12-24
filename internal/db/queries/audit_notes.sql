@@ -261,3 +261,18 @@ WHERE n.tenant_id        = $1
   AND n.audit_period_id  = $2
   AND n.scope_type       = $3
   AND COALESCE(n.scope_id, '') = $4::text;
+
+-- ===== audit_finding_events (#3385) =====
+
+-- name: InsertFindingEvent :exec
+-- created_at is left to its default: atlas_app holds no INSERT on it.
+INSERT INTO audit_finding_events (id, tenant_id, note_id, kind, severity, reason, actor)
+VALUES ($1, $2, $3, $4, $5, $6, $7);
+
+-- name: ListFindingEvents :many
+-- Oldest first, so the last severity row of a note is its current rating.
+SELECT note_id, kind, severity, reason, actor, created_at
+FROM audit_finding_events
+WHERE tenant_id = $1
+  AND note_id = ANY(sqlc.arg('note_ids')::uuid[])
+ORDER BY seq ASC;

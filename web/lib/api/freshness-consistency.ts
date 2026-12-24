@@ -21,11 +21,13 @@
 // but the two surfaces can no longer disagree on the current number
 // because they read one source through one definition.
 //
-// Definition: fraction of (tenant, control) freshness rows whose latest
+// Definition: fraction of the tenant's active control versions whose latest
 // evidence is inside the control's freshness window, expressed as an
-// integer 0-100. `fresh = total - stale`, so `100 * (1 - stale/total)` is
-// the same definition the slice-076 evaluator uses (`fresh / total`),
-// scaled to a percentage. A tenant with no freshness rows yet (total 0)
+// integer 0-100. A superseded version is not counted; a version with no
+// read-model row is stale. `fresh = total - stale`, so
+// `100 * (1 - stale/total)` is the same definition the slice-076 evaluator
+// uses (`fresh / total`, over the same query, #3360), scaled to a
+// percentage. A tenant whose read model has no rows yet (total 0)
 // returns null — the caller renders an honest empty state, never the
 // meaningless "100% of 0".
 

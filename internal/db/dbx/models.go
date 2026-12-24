@@ -1763,6 +1763,18 @@ type ArtifactAccessLog struct {
 	OccurredAt pgtype.Timestamptz `json:"occurred_at"`
 }
 
+type AuditFindingEvent struct {
+	Seq       *int64             `json:"seq"`
+	ID        pgtype.UUID        `json:"id"`
+	TenantID  pgtype.UUID        `json:"tenant_id"`
+	NoteID    pgtype.UUID        `json:"note_id"`
+	Kind      string             `json:"kind"`
+	Severity  *string            `json:"severity"`
+	Reason    *string            `json:"reason"`
+	Actor     string             `json:"actor"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
 type AuditNote struct {
 	ID            pgtype.UUID        `json:"id"`
 	TenantID      pgtype.UUID        `json:"tenant_id"`
@@ -1859,6 +1871,7 @@ type BackupRun struct {
 	Detail       string             `json:"detail"`
 	StartedAt    pgtype.Timestamptz `json:"started_at"`
 	FinishedAt   pgtype.Timestamptz `json:"finished_at"`
+	Location     *string            `json:"location"`
 }
 
 type BoardBrief struct {
@@ -2072,6 +2085,15 @@ type ControlEvaluation struct {
 	CreatedAt             pgtype.Timestamptz `json:"created_at"`
 	TriggeredBy           *string            `json:"triggered_by"`
 	EvaluatedAsOf         pgtype.Timestamptz `json:"evaluated_as_of"`
+}
+
+type ControlEvaluationFailure struct {
+	TenantID      pgtype.UUID        `json:"tenant_id"`
+	ControlID     pgtype.UUID        `json:"control_id"`
+	Reason        string             `json:"reason"`
+	Trigger       string             `json:"trigger"`
+	FailedAt      pgtype.Timestamptz `json:"failed_at"`
+	FirstFailedAt pgtype.Timestamptz `json:"first_failed_at"`
 }
 
 type ControlImportAuditLog struct {
@@ -2538,15 +2560,16 @@ type FrameworkImportAuditLog struct {
 	FrameworkID        pgtype.UUID        `json:"framework_id"`
 	FrameworkVersionID pgtype.UUID        `json:"framework_version_id"`
 	FrameworkName      string             `json:"framework_name"`
-	Version            string             `json:"version"`
+	Version            *string            `json:"version"`
 	Action             string             `json:"action"`
 	Actor              string             `json:"actor"`
-	FileName           string             `json:"file_name"`
-	FileSha256         string             `json:"file_sha256"`
+	FileName           *string            `json:"file_name"`
+	FileSha256         *string            `json:"file_sha256"`
 	RequirementCount   int32              `json:"requirement_count"`
 	RejectedCount      int32              `json:"rejected_count"`
 	OccurredAt         pgtype.Timestamptz `json:"occurred_at"`
 	SubjectModule      string             `json:"subject_module"`
+	PreviousName       *string            `json:"previous_name"`
 }
 
 type FrameworkPostureTarget struct {

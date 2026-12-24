@@ -140,10 +140,19 @@ func (h *EvaluateHandler) Evaluate(w http.ResponseWriter, r *http.Request) {
 		if _, err := h.runner.EvaluateControlBy(ctx, controlID, eval.TriggerManual, actor, eval.FarFuture); err != nil {
 			return nil, err
 		}
-		return h.runner.ControlState(ctx, controlID, "", eval.FarFuture)
+		// The evaluation succeeded. Its recovery work (the linked risks'
+		// residuals) can outlast ctx, so the read has its own limit (#3393).
+		readCtx, cancelRead := context.WithTimeout(runCtx, h.timeout)
+		defer cancelRead()
+		states, err := h.runner.ControlState(readCtx, controlID, "", eval.FarFuture)
+		if err != nil {
+			// Not wrapped: a slow read is not the evaluation timing out.
+			return nil, fmt.Errorf("read state after evaluation: %v", err)
+		}
+		return states, nil
 	})
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, eval.ErrTimeout) {
 			httpresp.WriteError(w, http.StatusGatewayTimeout, "evaluation timed out")
 			return
 		}

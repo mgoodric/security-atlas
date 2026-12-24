@@ -231,6 +231,43 @@ func TestRotateGivesSuccessor(t *testing.T) {
 	}
 }
 
+// #3391: the list marks a rotated-out key, so the UI can withhold Rotate from
+// it even when its successor is no longer listed.
+func TestList_RetiresAtOnRotatedKeyOnly(t *testing.T) {
+	tenantID := uuid.New()
+	_, _, handler := newHandler(t, tenantID)
+	defer cleanupTenant(tenantID)
+	do := func(method, path, body string) []byte {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		if w.Code >= http.StatusMultipleChoices {
+			t.Fatalf("%s %s = %d: %s", method, path, w.Code, w.Body)
+		}
+		return w.Body.Bytes()
+	}
+	var orig admincreds.IssueResponse
+	if err := json.Unmarshal(do(http.MethodPost, "/v1/admin/credentials", `{"ttl_seconds":3600}`), &orig); err != nil {
+		t.Fatalf("decode issue: %v", err)
+	}
+	var successor admincreds.RotateResponse
+	if err := json.Unmarshal(do(http.MethodPost, "/v1/admin/credentials/"+orig.ID+"/rotate", ""), &successor); err != nil {
+		t.Fatalf("decode rotate: %v", err)
+	}
+	do(http.MethodPost, "/v1/admin/credentials/"+successor.ID+"/revoke", "")
+
+	var list admincreds.ListResponse
+	if err := json.Unmarshal(do(http.MethodGet, "/v1/admin/credentials", ""), &list); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if len(list.Items) != 1 || list.Items[0].ID != orig.ID {
+		t.Fatalf("items = %+v; want only the predecessor", list.Items)
+	}
+	if list.Items[0].RetiresAt == nil || !list.Items[0].RetiresAt.After(time.Now()) {
+		t.Fatalf("retires_at = %v; want a time in the grace window", list.Items[0].RetiresAt)
+	}
+}
+
 // #2384: a label given at mint is trimmed, stored, listed back and kept by
 // the rotate successor; a key minted without one lists none.
 func TestIssue_LabelListsAndSurvivesRotate(t *testing.T) {
@@ -583,5 +620,53 @@ func TestKeyCallerMintBound2656(t *testing.T) {
 	}
 	if w := do("/v1/admin/credentials/"+wide.ID+"/revoke", nil); w.Code != http.StatusNoContent {
 		t.Errorf("revoke an unbounded key: want 204, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// The calendar feed reads only the credstore's memory, which a rotate through
+// api_keys does not reach, so HTTP refuses it with the gRPC message (#3336).
+func TestRotateRefusesCalendarToken(t *testing.T) {
+	tenantID := uuid.New()
+	_, store, handler := newHandler(t, tenantID)
+	defer cleanupTenant(tenantID)
+	ctx, err := tenancy.WithTenant(context.Background(), tenantID.String())
+	if err != nil {
+		t.Fatalf("tenant ctx: %v", err)
+	}
+
+	do := func(id, verb string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/admin/credentials/"+id+"/"+verb, nil))
+		return w
+	}
+	for _, kinds := range [][]string{
+		{credstore.KindCalendarRead},
+		{credstore.KindCalendarRead, "sast.scan_result.v1"},
+	} {
+		c, _, err := store.Issue(ctx, tenantID.String(), apikeystore.IssueInput{AllowedKinds: kinds}, apikeystore.Actor{})
+		if err != nil {
+			t.Fatalf("issue: %v", err)
+		}
+		w := do(c.ID, "rotate")
+		var body struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &body)
+		const want = "a calendar feed token cannot be rotated; revoke it and subscribe to the calendar again"
+		if w.Code != http.StatusForbidden || body.Error != want {
+			t.Fatalf("rotate kinds %v = %d %s; want 403 %q", kinds, w.Code, w.Body.String(), want)
+		}
+		var changed int
+		if err := adminPool.QueryRow(context.Background(),
+			`SELECT count(*) FROM api_keys WHERE tenant_id = $1 AND (rotated_from IS NOT NULL OR retires_at IS NOT NULL)`,
+			tenantID).Scan(&changed); err != nil {
+			t.Fatalf("read api_keys: %v", err)
+		}
+		if changed != 0 {
+			t.Errorf("refused rotate of kinds %v changed %d rows", kinds, changed)
+		}
+		if w := do(c.ID, "revoke"); w.Code != http.StatusNoContent {
+			t.Errorf("revoke a calendar token: want 204, got %d: %s", w.Code, w.Body.String())
+		}
 	}
 }

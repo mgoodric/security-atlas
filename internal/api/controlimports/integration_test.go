@@ -52,6 +52,7 @@ import (
 func freshTenant(t *testing.T, admin *pgxpool.Pool) string {
 	t.Helper()
 	return dbtest.SeedTenant(t, admin,
+		"evidence_freshness",
 		"control_import_candidates",
 		"control_import_rejected_rows",
 		"control_import_rows",
@@ -98,6 +99,7 @@ func personBearer(t *testing.T, admin *pgxpool.Pool, srv *api.Server, tenant str
 	}
 	claims := testjwt.OwnerFor(uuid.MustParse(tenant), []string{string(role)})
 	claims.Subject = "user:" + id.String()
+	claims.WebSignIn = true
 	return srv.IssueTestJWT(t, claims)
 }
 

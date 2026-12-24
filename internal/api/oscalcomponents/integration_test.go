@@ -229,6 +229,7 @@ func newServer(t *testing.T, app *pgxpool.Pool, claims jwt.AtlasClaims) testEnv 
 	t.Helper()
 	srv := api.New(api.Config{})
 	srv.AttachDB(app)
+	claims.WebSignIn = true // accept and scf-anchor take one (#3329)
 	bearer := srv.IssueTestJWT(t, claims)
 	h := srv.HTTPHandlerForTests()
 	if h == nil {

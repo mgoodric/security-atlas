@@ -17,9 +17,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// maxAnchorFitNote caps an anchor fit note, in characters.
-const maxAnchorFitNote = 2000
-
 var (
 	// ErrAlreadyMapped: the control has an anchor already.
 	ErrAlreadyMapped = errors.New("control: the control is already mapped to an SCF anchor")
@@ -29,15 +26,11 @@ var (
 	// ErrAnchorChoiceRequired: an SCF code and its release were not both
 	// given.
 	ErrAnchorChoiceRequired = errors.New("control: scf_id (an SCF code) and scf_release are both required")
-	// ErrFitRequired: a picked anchor came without saying how well it fits.
-	ErrFitRequired = errors.New("control: anchor_fit is required: exact, or partial with a note saying what the anchor misses")
 	// ErrFitNoteRequired: nothing-fits needs a note.
 	ErrFitNoteRequired = errors.New("control: a note saying why no SCF control fits is required")
 	// ErrSCFReleaseNotCurrent: the anchor was picked from a release that is
 	// not the current one, so it would earn no framework credit.
 	ErrSCFReleaseNotCurrent = errors.New("control: that SCF release is no longer current; reload and pick again")
-	// ErrFitNoteTooLong: the note exceeds maxAnchorFitNote.
-	ErrFitNoteTooLong = fmt.Errorf("control: the note exceeds %d characters", maxAnchorFitNote)
 	// ErrNoStoredBundle: the row was never uploaded as a bundle, so there is
 	// no control.yaml to revise.
 	ErrNoStoredBundle = errors.New("control: the control has no stored bundle to revise")
@@ -51,6 +44,8 @@ type SettleResult struct {
 	AnchorFit    string    `json:"anchor_fit"`
 	SCFID        string    `json:"scf_id,omitempty"`
 	SCFRelease   string    `json:"scf_release,omitempty"`
+	// LinksLeftBehind is what is still on the replaced versions (#3373).
+	LinksLeftBehind LinksLeftBehind `json:"links_left_behind"`
 }
 
 // MapToAnchor anchors an unanchored control on the SCF code scfID of the
@@ -59,19 +54,16 @@ type SettleResult struct {
 // recorded as the revision's uploader.
 func (s *Store) MapToAnchor(ctx context.Context, id uuid.UUID, scfID, scfRelease, fit, note, decidedBy string) (SettleResult, error) {
 	scfID, scfRelease = strings.TrimSpace(scfID), strings.TrimSpace(scfRelease)
-	note = strings.TrimSpace(note)
 	if _, err := uuid.Parse(scfID); err == nil || scfID == "" || scfRelease == "" {
 		return SettleResult{}, ErrAnchorChoiceRequired
 	}
+	note, err := StatedFit(fit, note)
+	if err != nil {
+		return SettleResult{}, err
+	}
 	set := map[string]string{"scf_anchor_id": scfID, "scf_release": scfRelease, "anchor_fit": fit}
 	drop := []string{"anchor_fit_note"}
-	switch {
-	case fit != AnchorFitExact && fit != AnchorFitPartial:
-		return SettleResult{}, ErrFitRequired
-	case len([]rune(note)) > maxAnchorFitNote:
-		return SettleResult{}, ErrFitNoteTooLong
-	case fit == AnchorFitPartial:
-		// The manifest validation requires the note.
+	if fit == AnchorFitPartial {
 		set["anchor_fit_note"], drop = note, nil
 	}
 	return s.settle(ctx, id, decidedBy, func(string) error { return nil }, set, drop)
@@ -162,6 +154,7 @@ func (s *Store) settle(ctx context.Context, id uuid.UUID, decidedBy string,
 			ControlID: res.ControlID, SupersededID: res.SupersededID, Version: res.Version,
 			AnchorFit: bundle.Manifest.AnchorFitOrDefault(),
 			SCFID:     bundle.Manifest.SCFAnchorID, SCFRelease: res.SCFRelease,
+			LinksLeftBehind: *res.LinksLeftBehind,
 		}
 		return insertAnchorChoiceAudit(ctx, tx, tenantID, decidedBy, bundle.Manifest.AnchorFitNote, out)
 	})
@@ -169,7 +162,9 @@ func (s *Store) settle(ctx context.Context, id uuid.UUID, decidedBy string,
 }
 
 // requireCurrentSCFRelease refuses a release other than the newest current one,
-// the release the suggestions are drawn from.
+// the release the suggestions are drawn from. It locks that release's row
+// until the transaction ends: an import that makes a newer release current
+// first updates this one's status, so it waits for the write (#3319).
 func requireCurrentSCFRelease(ctx context.Context, tx pgx.Tx, release string) error {
 	var current string
 	err := tx.QueryRow(ctx, `
@@ -178,7 +173,8 @@ func requireCurrentSCFRelease(ctx context.Context, tx pgx.Tx, release string) er
 		JOIN frameworks f ON f.id = fv.framework_id
 		WHERE f.slug = 'scf' AND f.tenant_id IS NULL AND fv.status = 'current'
 		ORDER BY fv.created_at DESC
-		LIMIT 1`).Scan(&current)
+		LIMIT 1
+		FOR SHARE OF fv`).Scan(&current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrSCFReleaseNotCurrent
 	}

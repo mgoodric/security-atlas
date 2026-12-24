@@ -297,6 +297,35 @@ func TestOscalCLI_ConfigCheckKeylessOptIn(t *testing.T) {
 	}
 }
 
+// Both cosign modes report the version and fail on one atlas will not sign
+// with, with no --probe (#3420).
+func TestOscalCLI_ConfigCheckCosignVersion(t *testing.T) {
+	for _, mode := range []string{"cosign-kms", "cosign-keyless"} {
+		for version, ok := range map[string]bool{"v3.1.7": true, "v3.0.6": false} {
+			bin := filepath.Join(t.TempDir(), "cosign")
+			stub := "#!/bin/sh\necho '{\"gitVersion\":\"" + version + "\"}'\n"
+			if err := os.WriteFile(bin, []byte(stub), 0o700); err != nil { //nolint:gosec // test stub
+				t.Fatal(err)
+			}
+			t.Setenv("ATLAS_OSCAL_SIGNING_MODE", mode)
+			t.Setenv("ATLAS_COSIGN_KMS_REF", "awskms:///alias/atlas-oscal")
+			t.Setenv("ATLAS_COSIGN_FULCIO_URL", "https://fulcio.atlas.internal")
+			t.Setenv("ATLAS_COSIGN_REKOR_URL", "https://rekor.atlas.internal")
+			t.Setenv("ATLAS_COSIGN_BINARY", bin)
+			out, err := runOscalSignCmd(t, "config-check")
+			if ok {
+				if err != nil || !strings.Contains(out, version) || !strings.Contains(out, "config-check: OK") {
+					t.Errorf("%s %s: err = %v, out:\n%s", mode, version, err, out)
+				}
+				continue
+			}
+			if err == nil || !strings.Contains(err.Error(), "too old to sign") || strings.Contains(out, "config-check: OK") {
+				t.Errorf("%s %s: err = %v, want a refusal, out:\n%s", mode, version, err, out)
+			}
+		}
+	}
+}
+
 func TestOscalCLI_SignMissingBundle(t *testing.T) {
 	t.Setenv("ATLAS_OSCAL_SIGNING_MODE", "embedded-ed25519")
 	if _, err := runOscalSignCmd(t, "sign", t.TempDir()); err == nil {

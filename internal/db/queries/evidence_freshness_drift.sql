@@ -108,13 +108,15 @@ WHERE tenant_id = $1
 -- The inner DISTINCT ON collapses the append-only control_evaluations ledger
 -- to the latest row per (control_id, scope_cell_id). The outer aggregate
 -- keeps a control only when NO cell is non-(pass+fresh): bool_and over the
--- per-cell pass+fresh predicate.
+-- per-cell pass+fresh predicate. The capture is a live read, so a stored
+-- 'fresh' past its window counts as stale (#3263). Stored snapshots are not
+-- rewritten.
 WITH latest_per_cell AS (
     SELECT DISTINCT ON (control_id, scope_cell_id)
         control_id,
         scope_cell_id,
         result,
-        freshness_status
+        control_current_freshness(freshness_status, freshness_class, last_observed_at) AS freshness_status
     FROM control_evaluations
     WHERE tenant_id = $1
       AND evaluated_at <= $2

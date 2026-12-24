@@ -14,13 +14,15 @@
 //	POST /v1/controls/imports/{id}/rows/{row}/approve
 //	                                 approve a staged row with a candidate
 //	                                 or any anchor of the batch's SCF
-//	                                 release; creates a control (#1782)
+//	                                 release, saying how well it fits;
+//	                                 creates a control (#1782, #3319)
 //	POST /v1/controls/imports/{id}/rows/{row}/reject
 //	                                 reject a staged row with a reason
 //	POST /v1/controls/imports/{id}/approve-clear
-//	                                 approve every pending row whose top
-//	                                 candidate is crosswalk-derived and
-//	                                 reaches all its tested criteria (#1783)
+//	                                 approve the answered rows among those
+//	                                 whose top candidate is crosswalk-derived
+//	                                 and reaches all its tested criteria,
+//	                                 each with its own fit (#1783, #3319)
 //	GET  /v1/controls/imports/{id}/export
 //	                                 the approved rows' controls as a
 //	                                 gzip-tar of <bundle_id>/control.yaml
@@ -56,6 +58,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
 	"github.com/mgoodric/security-atlas/internal/controlimport"
+	"github.com/mgoodric/security-atlas/internal/frameworkimport"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
@@ -69,6 +72,7 @@ type Handler struct {
 	settings  SettingsStore
 	decisions controlimport.DecisionStore
 	exporter  BundleExporter
+	freshness FreshnessRefresher
 }
 
 func New(stager *controlimport.Stager) *Handler { return &Handler{stager: stager} }
@@ -269,6 +273,10 @@ func writeStageError(w http.ResponseWriter, r *http.Request, err error) {
 		errors.Is(err, controlimport.ErrMappedColumnAbsent):
 		httpresp.WriteError(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), "controlimport: "))
 	default:
+		if msg, ok := frameworkimport.VersionGone(err); ok {
+			httpresp.WriteError(w, http.StatusConflict, msg)
+			return
+		}
 		httperr.WriteInternal(w, r, "controlimports", err)
 	}
 }

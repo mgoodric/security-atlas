@@ -77,7 +77,10 @@ type uploadResp struct {
 	BundleID     string `json:"bundle_id"`
 	Version      int32  `json:"version"`
 	SupersededID string `json:"superseded_id,omitempty"`
-	IsNewBundle  bool   `json:"is_new_bundle"`
+	// LinksLeftBehind is set with SupersededID (#3254): what is still on the
+	// replaced versions, and where to carry it forward.
+	LinksLeftBehind *control.LinksLeftBehind `json:"links_left_behind,omitempty"`
+	IsNewBundle     bool                     `json:"is_new_bundle"`
 	// GateWarning carries a non-fatal note from the slice-574 upload test-gate
 	// — e.g. "the bundle declares no tests". Empty (dropped) when the gate had
 	// nothing to say.
@@ -245,11 +248,18 @@ func (h *Handler) UploadBundle(w http.ResponseWriter, r *http.Request) {
 			// #1770 — the declared scf_release is not loaded, or lacks the
 			// code. The messages name which.
 			httpresp.WriteError(w, http.StatusNotFound, err.Error())
+		case errors.As(err, new(control.ErrBundleMalformed)):
+			// #3319 — a new anchor_fit_note past the length cap.
+			httpresp.WriteError(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, control.ErrControlChangedConcurrently):
 			// Issue #1908 — a concurrent upload superseded the version a
 			// description-only edit was updating in place.
 			httpresp.WriteError(w, http.StatusConflict, err.Error())
 		default:
+			if msg, ok := control.FrameworkChanged(err); ok {
+				httpresp.WriteError(w, http.StatusConflict, msg)
+				return
+			}
 			httperr.WriteInternal(w, r, "persist", err)
 		}
 		return
@@ -294,6 +304,7 @@ func (h *Handler) UploadBundle(w http.ResponseWriter, r *http.Request) {
 	// cases leave the field empty so `omitempty` drops it.
 	if result.SupersededID != (uuid.UUID{}) {
 		resp.SupersededID = result.SupersededID.String()
+		resp.LinksLeftBehind = result.LinksLeftBehind
 	}
 	httpresp.WriteJSON(w, status, resp)
 }

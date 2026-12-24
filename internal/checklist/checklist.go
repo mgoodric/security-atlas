@@ -68,9 +68,12 @@ type ControlInput struct {
 	Title       string
 	Description string
 	Role        Role
-	SCFID       string   // empty when the control links no SCF anchor
-	PolicyIDs   []string // tenant-owned policy ids linked to this control
-	HasEvidence bool
+	SCFID       string // empty when the control links no SCF anchor
+	// OrgControlID is the control's own ID, "" when it has none (#3344).
+	// It names the control in task text written here, never in the prompt.
+	OrgControlID string
+	PolicyIDs    []string // tenant-owned policy ids linked to this control
+	HasEvidence  bool
 }
 
 // Item is one generated, cited task statement in a role section.
@@ -81,6 +84,9 @@ type Item struct {
 	Citations   []Citation `json:"citations"`
 	NoEvidence  bool       `json:"no_evidence"`
 	ControlText string     `json:"control_title,omitempty"`
+	// OrgControlID is the control's own ID, read when the item is rendered
+	// (#3344). It is not stored and is not part of the task text.
+	OrgControlID string `json:"org_control_id,omitempty"`
 }
 
 // Section is one role's slice of a generation: the role, its (persisted) id,

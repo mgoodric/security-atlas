@@ -68,3 +68,44 @@ WHERE tenant_id = $1
   AND period_end = $2
   AND human_approved = TRUE
 ORDER BY section_key ASC;
+
+-- ListBoardNarrativeSections returns a period's stored sections for the
+-- narrative page (#3440). With approved_only the unapproved ones are left out.
+-- name: ListBoardNarrativeSections :many
+SELECT * FROM board_narrative_sections
+WHERE tenant_id = $1
+  AND period_end = $2
+  AND (human_approved OR NOT sqlc.arg(approved_only)::boolean);
+
+-- LockBoardNarrativeSection reads one section and holds its row until the
+-- transaction ends, so a reject decides on the state it deletes (#3440).
+-- name: LockBoardNarrativeSection :one
+SELECT * FROM board_narrative_sections
+WHERE tenant_id = $1 AND id = $2
+FOR UPDATE;
+
+-- DeleteBoardNarrativeSection removes a rejected draft. Its text stays in
+-- ai_generations (#3440).
+-- name: DeleteBoardNarrativeSection :exec
+DELETE FROM board_narrative_sections
+WHERE tenant_id = $1 AND id = $2;
+
+-- FindBoardNarrativeGeneration names the newest generation record that holds a
+-- draft's text (#3440).
+-- name: FindBoardNarrativeGeneration :one
+SELECT id FROM ai_generations
+WHERE tenant_id = $1
+  AND surface = $2
+  AND surface_subject = $3
+  AND raw_draft = $4
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
+-- InsertBoardNarrativeRejectAudit records a rejected draft in the decision
+-- audit log, on the reject's own transaction (#3440).
+-- name: InsertBoardNarrativeRejectAudit :exec
+INSERT INTO decision_audit_log (
+    tenant_id, user_id, action, resource_type, resource_id, result, reason, subject_module
+) VALUES (
+    $1, $2, $3, 'board_narrative_section', $4, 'allow', $5, 'core'
+);

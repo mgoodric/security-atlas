@@ -82,10 +82,16 @@ atlas:
   nodeSelector: {}
   tolerations: []
   affinity: {}
+  backup:
+    # -- Name of a PersistentVolumeClaim you created, for the in-process
+    #    backup. The chart mounts it at /var/lib/atlas/backups. It does not turn
+    #    the backup on (see extraEnv). With several replicas, or a claim kept on
+    #    one node, see README "Backups".
+    existingClaim: ""
   # -- Extra environment variables (list of core-v1 EnvVar). A DATABASE_URL
   #    here replaces the chart's. ATLAS_BACKUP_ENABLED=true turns the
-  #    in-process backup on; mount storage for it or use its s3 target. Turn it
-  #    on only with replicaCount 1 (README "Replicas").
+  #    in-process backup on; give it a volume (backup.existingClaim above) or
+  #    use its s3 target. Replicas take turns (README "Replicas").
   extraEnv: []
 
 # ---------------------------------------------------------------------------
@@ -184,8 +190,9 @@ postgres:
   appUser: atlas_app
   # -- The migration role (BYPASSRLS CREATEROLE — slice 065). Both Jobs
   #    and the boot-time schema import connect as this. On a shared cluster the
-  #    operator must pre-create this role with BYPASSRLS CREATEROLE and own
-  #    schema public — see README "External Postgres". Password comes from
+  #    operator must pre-create this role with BYPASSRLS CREATEROLE CREATEDB
+  #    (CREATEDB for the backup restore check) and own schema public — see
+  #    README "External Postgres". Password comes from
   #    secrets.postgresMigratePassword (may be empty for trust auth).
   migrateUser: atlas_migrate
 

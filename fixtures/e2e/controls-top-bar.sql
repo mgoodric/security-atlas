@@ -39,12 +39,13 @@ SET LOCAL app.current_tenant = '00000000-0000-0000-0000-00000000d3a0';
 -- canonical UUID (000-0000-4000-8000-0001). The e2e harness mints a
 -- JWT for d3a0 (web/e2e/seed.ts DEMO_TENANT_ID); seeding the row
 -- under THAT UUID is what closes the breadcrumb's data dependency.
+-- No conflict target: a concurrent insert can trip the unique name first.
 INSERT INTO tenants (id, name, is_bootstrap_tenant)
 VALUES (
     '00000000-0000-0000-0000-00000000d3a0',
     'Demo Tenant',
     FALSE
 )
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 COMMIT;

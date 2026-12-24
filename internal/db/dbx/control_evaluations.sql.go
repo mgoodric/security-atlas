@@ -11,6 +11,48 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearControlEvaluationFailure = `-- name: ClearControlEvaluationFailure :execrows
+DELETE FROM control_evaluation_failures
+WHERE tenant_id = $1 AND control_id = $2
+`
+
+type ClearControlEvaluationFailureParams struct {
+	TenantID  pgtype.UUID `json:"tenant_id"`
+	ControlID pgtype.UUID `json:"control_id"`
+}
+
+func (q *Queries) ClearControlEvaluationFailure(ctx context.Context, arg ClearControlEvaluationFailureParams) (int64, error) {
+	result, err := q.db.Exec(ctx, clearControlEvaluationFailure, arg.TenantID, arg.ControlID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const getControlEvaluationFailure = `-- name: GetControlEvaluationFailure :one
+SELECT tenant_id, control_id, reason, trigger, failed_at, first_failed_at FROM control_evaluation_failures
+WHERE tenant_id = $1 AND control_id = $2
+`
+
+type GetControlEvaluationFailureParams struct {
+	TenantID  pgtype.UUID `json:"tenant_id"`
+	ControlID pgtype.UUID `json:"control_id"`
+}
+
+func (q *Queries) GetControlEvaluationFailure(ctx context.Context, arg GetControlEvaluationFailureParams) (ControlEvaluationFailure, error) {
+	row := q.db.QueryRow(ctx, getControlEvaluationFailure, arg.TenantID, arg.ControlID)
+	var i ControlEvaluationFailure
+	err := row.Scan(
+		&i.TenantID,
+		&i.ControlID,
+		&i.Reason,
+		&i.Trigger,
+		&i.FailedAt,
+		&i.FirstFailedAt,
+	)
+	return i, err
+}
+
 const insertControlEvaluation = `-- name: InsertControlEvaluation :one
 
 INSERT INTO control_evaluations (
@@ -58,7 +100,7 @@ type InsertControlEvaluationParams struct {
 // guarantee (canvas invariant #6). Every timestamp cutoff is computed in Go
 // and passed as an explicit parameter — never a single-placeholder
 // expression that would trip pgx type inference (SQLSTATE 42P08).
-// Append one evaluation row. The ONLY write this slice performs. Note the
+// Append one evaluation row. The only write of results. Note the
 // absence of any INSERT into evidence_records — the engine has no
 // evidence-write surface (constitutional invariant #2).
 func (q *Queries) InsertControlEvaluation(ctx context.Context, arg InsertControlEvaluationParams) (ControlEvaluation, error) {
@@ -154,35 +196,40 @@ func (q *Queries) ListControlEvaluationsForEffectiveness(ctx context.Context, ar
 
 const listEvidenceForControlAsOf = `-- name: ListEvidenceForControlAsOf :many
 SELECT id, tenant_id, control_id, control_ref, scope_id,
-       observed_at, result, freshness_class, hash,
-       -- #3227: a row observed before payload_since comes back without its
-       -- payload, which no query over a later window can see. NULL keeps all.
-       (CASE WHEN observed_at < $1::timestamptz
-             THEN NULL ELSE payload END)::jsonb AS payload,
+       observed_at, result, freshness_class, hash, payload,
        evidence_kind, ingested_at
 FROM evidence_records
-WHERE evidence_records.tenant_id = $2
-  AND (control_id = $3
-       OR (control_ref = $4 AND (evidence_kind IS NULL OR evidence_kind <> ALL($5::text[])))
+WHERE evidence_records.tenant_id = $1
+  AND (control_id = $2
+       OR (control_ref = $3 AND length(control_ref) <= 36 AND (evidence_kind IS NULL OR evidence_kind <> ALL($4::text[])))
        OR (control_id IS NULL
-           AND evidence_kind = ANY($6::text[])
+           AND evidence_kind = ANY($5::text[])
+           AND evidence_kind = ANY(ARRAY(
+                 SELECT jsonb_array_elements_text(jsonb_path_query_array(dk.evidence_queries, '$[*].evidence_kind'))
+                 FROM controls dk
+                 WHERE dk.tenant_id = $1 AND dk.id = $2))
            AND EXISTS (SELECT 1 FROM controls uc
-                       WHERE uc.tenant_id = evidence_records.tenant_id AND uc.id = $3
+                       WHERE uc.tenant_id = evidence_records.tenant_id AND uc.id = $2
                          AND uc.evidence_queries @> jsonb_build_array(
                                jsonb_build_object('evidence_kind', evidence_records.evidence_kind)))))
-  AND observed_at <= $7
-  AND ingested_at <= $7
+  AND observed_at <= $6
+  AND ingested_at <= $6
+  AND observed_at >= COALESCE($7::timestamptz, '-infinity')
+  AND ingested_at <= COALESCE($8::timestamptz, 'infinity')
 ORDER BY observed_at DESC, ingested_at DESC, id DESC
+LIMIT $9::int
 `
 
 type ListEvidenceForControlAsOfParams struct {
-	PayloadSince pgtype.Timestamptz `json:"payload_since"`
-	TenantID     pgtype.UUID        `json:"tenant_id"`
-	ControlID    pgtype.UUID        `json:"control_id"`
-	ControlRef   string             `json:"control_ref"`
-	RoutedKinds  []string           `json:"routed_kinds"`
-	UnboundKinds []string           `json:"unbound_kinds"`
-	ObservedAt   pgtype.Timestamptz `json:"observed_at"`
+	TenantID      pgtype.UUID        `json:"tenant_id"`
+	ControlID     pgtype.UUID        `json:"control_id"`
+	ControlRef    string             `json:"control_ref"`
+	RoutedKinds   []string           `json:"routed_kinds"`
+	UnboundKinds  []string           `json:"unbound_kinds"`
+	ObservedAt    pgtype.Timestamptz `json:"observed_at"`
+	ObservedSince pgtype.Timestamptz `json:"observed_since"`
+	IngestedBy    pgtype.Timestamptz `json:"ingested_by"`
+	MaxRows       *int32             `json:"max_rows"`
 }
 
 type ListEvidenceForControlAsOfRow struct {
@@ -216,15 +263,25 @@ type ListEvidenceForControlAsOfRow struct {
 // replay of T sees only the rows that were in the ledger at T, so a record
 // backdated to before T but written after it is not counted.
 // This is a pure SELECT — the engine never mutates the ledger.
+// length(control_ref) <= 36 changes no result, since the ref passed is the
+// control's UUID text; it lets idx_evidence_records_tenant_control_ref serve
+// that arm, without which every read walks the tenant's whole ledger (#3393).
+// The declared-kinds array likewise changes no result beside the EXISTS: it
+// lets the kind index bound the unbound arm, which otherwise fetches every
+// control-free record of the tenant for every control.
+// observed_since, ingested_by and max_rows (#3263) narrow the read for an
+// explanation; NULL, as evaluation passes, reads everything.
 func (q *Queries) ListEvidenceForControlAsOf(ctx context.Context, arg ListEvidenceForControlAsOfParams) ([]ListEvidenceForControlAsOfRow, error) {
 	rows, err := q.db.Query(ctx, listEvidenceForControlAsOf,
-		arg.PayloadSince,
 		arg.TenantID,
 		arg.ControlID,
 		arg.ControlRef,
 		arg.RoutedKinds,
 		arg.UnboundKinds,
 		arg.ObservedAt,
+		arg.ObservedSince,
+		arg.IngestedBy,
+		arg.MaxRows,
 	)
 	if err != nil {
 		return nil, err
@@ -471,4 +528,45 @@ func (q *Queries) ListTenantsWithActiveControls(ctx context.Context) ([]pgtype.U
 		return nil, err
 	}
 	return items, nil
+}
+
+const recordControlEvaluationFailure = `-- name: RecordControlEvaluationFailure :exec
+INSERT INTO control_evaluation_failures AS f (
+    tenant_id, control_id, reason, trigger, failed_at, first_failed_at
+) SELECT
+    $1, $2, $3, $4,
+    clock_timestamp(), clock_timestamp()
+WHERE NOT EXISTS (
+    SELECT 1 FROM control_evaluations ce
+    WHERE ce.tenant_id = $1
+      AND ce.control_id = $2
+      AND ce.evaluated_as_of IS NULL
+      AND ce.evaluated_at >= clock_timestamp() - $5::double precision * INTERVAL '1 second'
+)
+ON CONFLICT (tenant_id, control_id) DO UPDATE
+SET reason = EXCLUDED.reason, trigger = EXCLUDED.trigger, failed_at = EXCLUDED.failed_at
+`
+
+type RecordControlEvaluationFailureParams struct {
+	TenantID   pgtype.UUID `json:"tenant_id"`
+	ControlID  pgtype.UUID `json:"control_id"`
+	Reason     string      `json:"reason"`
+	Trigger    string      `json:"trigger"`
+	RunSeconds float64     `json:"run_seconds"`
+}
+
+// #3263: the control's latest live evaluation failed. first_failed_at keeps
+// the start of the run of failures; a success deletes the row. Nothing is
+// written when a live evaluation is newer than the failed run's start
+// (database clock less the run's duration): a slow failure does not overwrite
+// a success that landed meanwhile.
+func (q *Queries) RecordControlEvaluationFailure(ctx context.Context, arg RecordControlEvaluationFailureParams) error {
+	_, err := q.db.Exec(ctx, recordControlEvaluationFailure,
+		arg.TenantID,
+		arg.ControlID,
+		arg.Reason,
+		arg.Trigger,
+		arg.RunSeconds,
+	)
+	return err
 }

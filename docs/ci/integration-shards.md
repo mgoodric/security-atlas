@@ -30,25 +30,27 @@ monoliths that were the critical-path floors and adding two parallel legs
 (profileimport ~122s + oscal ~83s + componentimport ~81s + catalogimport
 ~61s ≈ ~347s). See "Re-balancing" below for the methodology.
 
-| Leg    | What                                                                                                                                                                                                                     | Serial? | Own DB? |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- | ------- |
-| **A**  | Shared-seed / platform-layer cluster: the SCF global-catalog seeders + the eval/control consumers coupled to the freshly-seeded catalog. (Slice 747 moved `api/controls` — a self-seeding, non-pinned consumer — off A.) | `-p 1`  | yes     |
-| **B1** | Auth + admin handler families (OAuth AS, OIDC, users, tenants, super-admins, creds, SSO).                                                                                                                                | `-p 1`  | yes     |
-| **B2** | Audit-workflow + board + metrics + policy + risk + vendor.                                                                                                                                                               | `-p 1`  | yes     |
-| **B3** | Heavy OSCAL imports (profileimport + catalogimport) + cosign + questionnaire + dashboard/artifact read handlers.                                                                                                         | `-p 1`  | yes     |
-| **B4** | `api/controls` (the ~228s monolith moved off A) + cross-cutting read handlers (mcp, llm, freshness, drift, staleness, exception, observability, platform).                                                               | `-p 1`  | yes     |
-| **B5** | The other half of the OSCAL import cluster (`oscal` + componentimport) + scope/feature read handlers.                                                                                                                    | `-p 1`  | yes     |
+| Leg    | What                                                                                                                                                                                  | Serial? | Own DB? |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | ------- |
+| **A**  | Shared-seed / platform-layer cluster: the SCF global-catalog seeders + the platform layer. (Slice 747 moved `api/controls` off A; #3380 moved `eval`, `control` and four more to B5.) | `-p 1`  | yes     |
+| **B1** | Auth + admin handler families (OAuth AS, OIDC, users, tenants, super-admins, creds, SSO).                                                                                             | `-p 1`  | yes     |
+| **B2** | Audit-workflow + board + metrics + policy + risk + vendor.                                                                                                                            | `-p 1`  | yes     |
+| **B3** | Heavy OSCAL imports (profileimport + catalogimport) + cosign + questionnaire + dashboard/artifact read handlers.                                                                      | `-p 1`  | yes     |
+| **B4** | `api/controls` (the ~228s monolith moved off A) + cross-cutting read handlers (mcp, llm, freshness, drift, staleness, exception, observability, platform).                            | `-p 1`  | yes     |
+| **B5** | The other half of the OSCAL import cluster (`oscal` + componentimport) + scope/feature read handlers.                                                                                 | `-p 1`  | yes     |
 
 ## The assignment rule
 
 - **Leg A** = packages that seed or import the **global SCF catalog**
   (`scf_anchors`, which has **no `tenant_id`**) and/or the catalog rows of
-  `evidence_kind_schemas`, plus the eval/control consumers tightly coupled
-  to that freshly-seeded catalog. These genuinely collide cross-binary on
-  the platform layer, so they stay on one serial leg (P0-2). Leg A is also
-  where the migration round-trip (slice 297), the slice-461
-  order-independence guard, the slice-417 shard-coverage guard, and the
-  slice-393 wall-clock watermark run — **once**, not per shard.
+  `evidence_kind_schemas`, plus the platform layer. The P0-2 pinned
+  seeders stay together on one serial leg. A package that only consumes
+  the catalog may run on another leg if it passes on a database nothing
+  else has seeded, with no new skips (#3380). Leg A is also
+  where the migration round-trip (slice 297), the slice-417
+  shard-coverage guard, and the slice-393 wall-clock watermark run —
+  **once**, not per shard. The slice-461 order-independence guard reseeds
+  the catalog itself and runs on B3 (#3380).
 - **Leg B1/B2/B3/B4/B5** = the **tenant-scoped** handler families (plus the
   self-seeding, non-pinned OSCAL-import + `api/controls` packages, which
   create their own `scf_anchors` fixtures and never truncate/globally reseed
@@ -148,7 +150,8 @@ import packages summed to ~347s of test time. Slice 747:
    [`docs/audit-log/703-ci-main-canary-docs-only-single-leg-decisions.md`](../audit-log/703-ci-main-canary-docs-only-single-leg-decisions.md).
 
 A floor caveat: a leg cannot go below its irreducible overhead — for Leg A
-that is the ~47s seed/migration setup + the ~128s order-independence guard
+that is the ~47s seed/migration setup (the order-independence guard moved to
+B3 in #3380)
 
 - the SCF-coupled packages that P0-2 pins there. There is no point driving
   the parallel B legs below A's floor; balance them **to** it.
@@ -166,3 +169,11 @@ addresses the top-level package as the non-recursive `./internal/oscal`
 tree across legs, prefer explicit non-recursive args and verify with:
 `comm -12 <(xargs go list -tags=integration <legX args>) <(... legY ...)`
 returns empty.
+
+## #3380: Leg A lightened by measured time
+
+Leg A ran 15 to 21 minutes where no other leg passed 12. The 3-minute
+order-independence guard moved to B3, and `eval`, `control`,
+`control/bundletest`, `api/controlimports`, `api/mappingoverlays` and
+`api/frameworkimports` moved to B5. Each of those passed with no skips on a
+database no other package had seeded.

@@ -33,8 +33,8 @@ each release archive.
 
 ## Verify a Container Image
 
-Stable release images are signed after the multi-arch manifest list is
-published. Verify the tag you intend to run:
+Stable release images are signed by digest, before the version tags and
+`latest` are moved to them. Verify the tag you intend to run:
 
 ```sh
 REPO=mgoodric/security-atlas
@@ -58,6 +58,11 @@ ghcr.io/mgoodric/security-atlas-oscal-bridge:vX.Y.Z
 Edge images (`:edge` and `:main-<sha7>`) are deliberately unsigned. They
 carry build provenance and SBOM attestations, but cosign signatures are
 reserved for promoted release tags.
+
+The SBOMs, for release archives and container images alike, are built from Go
+module data and so do not list code copied into this repository:
+`internal/jsonpath` is a modified copy of `github.com/PaesslerAG/jsonpath`
+v0.1.1 (BSD 3-clause), in the server and CLI binaries.
 
 ## Verify Provenance
 

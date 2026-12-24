@@ -18,7 +18,10 @@ vi.mock("next/headers", () => ({
 
 import { GET as exportReport } from "./audited-under/export/route";
 import { GET as getReport } from "./audited-under/route";
-import { POST as addEdge } from "./route";
+import { POST as retireEdge } from "./[id]/retire/route";
+import { GET as carryPlan, POST as carry } from "./carry-over/route";
+import { POST as importFile } from "./import/route";
+import { POST as addEdge, GET as listEdges } from "./route";
 
 function upstream(status: number, body: string, headers = {}) {
   return vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
@@ -53,6 +56,37 @@ describe("mapping overlay BFF routes", () => {
     expect((await getReport(req)).status).toBe(401);
     expect((await exportReport(req)).status).toBe(401);
     expect((await addEdge(jsonReq("{}"))).status).toBe(401);
+  });
+
+  test("the carry-over plan forwards only the two versions", async () => {
+    const spy = upstream(200, '{"carry_over":null}');
+    const res = await carryPlan(new Request("http://t/?to=v2&from=v1&evil=1"));
+    expect(res.status).toBe(200);
+    expect(call(spy).url).toBe(
+      "http://atlas:8080/v1/mapping-overlays/carry-over?to=v2&from=v1",
+    );
+    expect((await carryPlan(new Request("http://t/"))).status).toBe(400);
+  });
+
+  test("carry-over forwards the chosen ids and passes a refusal through", async () => {
+    const spy = upstream(
+      409,
+      '{"error":"changed","code":"carry_over_changed"}',
+    );
+    const res = await carry(
+      jsonReq(
+        '{"from":"a","to":"b","digest":"d","mapping_ids":["m"],"tenant_id":"x"}',
+      ),
+    );
+    expect(res.status).toBe(409);
+    const { url, init } = call(spy);
+    expect(url).toBe("http://atlas:8080/v1/mapping-overlays/carry-over");
+    expect(JSON.parse(String(init.body))).toEqual({
+      from: "a",
+      to: "b",
+      digest: "d",
+      mapping_ids: ["m"],
+    });
   });
 
   test("the report forwards only the framework filter, uncached", async () => {
@@ -174,5 +208,129 @@ describe("mapping overlay BFF routes", () => {
     const res = await addEdge(jsonReq(JSON.stringify({ framework: "x" })));
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ error: "forbidden" });
+  });
+});
+
+// #3220 — the list, retire and file-import routes.
+describe("mapping overlay BFF routes for a framework page", () => {
+  const ID = "6f1f5a4e-1111-4222-8333-944455556666";
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    mockCookieGet.mockReset();
+    mockCookieGet.mockReturnValue({ value: TEST_BEARER_DEFAULT });
+    process.env.ATLAS_HTTP_URL = "http://atlas:8080";
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  function retireReq(id: string, body: string) {
+    return retireEdge(jsonReq(body), { params: Promise.resolve({ id }) });
+  }
+
+  // The upload gate needs a declared length, which a hand-built Request
+  // does not set on its own.
+  async function upload(name: string, text: string) {
+    const form = new FormData();
+    form.set("file", new File([text], name));
+    const encoded = new Response(form);
+    const body = await encoded.arrayBuffer();
+    return new Request("http://t/", {
+      method: "POST",
+      headers: {
+        "content-type": encoded.headers.get("content-type")!,
+        "content-length": String(body.byteLength),
+      },
+      body,
+    }) as never;
+  }
+
+  test("the list asks for one requirement's active edges", async () => {
+    const spy = upstream(200, JSON.stringify({ overlay_edges: [] }));
+    const res = await listEdges(
+      new Request("http://t/?framework=house&requirement=A.1&status=retired"),
+    );
+    expect(res.status).toBe(200);
+    expect(call(spy).url).toBe(
+      "http://atlas:8080/v1/mapping-overlays?framework=house&requirement=A.1&status=active",
+    );
+  });
+
+  test("the list refuses a missing filter", async () => {
+    const res = await listEdges(new Request("http://t/?framework=house"));
+    expect(res.status).toBe(400);
+  });
+
+  test.each([
+    ["a name of 200 characters", `org-${"a".repeat(200)}`],
+    ["a non-ASCII name", "org-exigences-de-sécurité"],
+    ["200 non-ASCII characters", `org-${"é".repeat(200)}`],
+  ])("the list accepts the slug of %s", async (_, slug) => {
+    const spy = upstream(200, JSON.stringify({ overlay_edges: [] }));
+    const qs = new URLSearchParams({ framework: slug, requirement: "A.1" });
+    const res = await listEdges(new Request(`http://t/?${qs}`));
+    expect(res.status).toBe(200);
+    expect(new URL(call(spy).url).searchParams.get("framework")).toBe(slug);
+  });
+
+  test.each([`org-${"a".repeat(200)}`, "org-exigences-de-sécurité"])(
+    "the report and its export accept the uploaded slug %s",
+    async (slug) => {
+      const qs = new URLSearchParams({ framework: slug });
+      for (const route of [getReport, exportReport]) {
+        const spy = upstream(200, "{}");
+        expect((await route(new Request(`http://t/?${qs}`))).status).toBe(200);
+        expect(new URL(call(spy).url).searchParams.get("framework")).toBe(slug);
+        vi.restoreAllMocks();
+      }
+    },
+  );
+
+  test("the list refuses a slug longer than any framework has", async () => {
+    const res = await listEdges(
+      new Request(`http://t/?framework=${"a".repeat(205)}&requirement=A.1`),
+    );
+    expect(res.status).toBe(400);
+  });
+
+  test("retire forwards only the reason and passes a refusal on", async () => {
+    const spy = upstream(409, JSON.stringify({ error: "already retired" }));
+    const res = await retireReq(ID, '{"reason":"wrong","extra":1}');
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "already retired" });
+    const { url, init } = call(spy);
+    expect(url).toBe(`http://atlas:8080/v1/mapping-overlays/${ID}/retire`);
+    expect(JSON.parse(init.body as string)).toEqual({ reason: "wrong" });
+  });
+
+  test("retire refuses an id that is not a UUID", async () => {
+    const spy = vi.spyOn(globalThis, "fetch");
+    expect((await retireReq("../x", "{}")).status).toBe(400);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["m.csv", "csv", "text/csv"],
+    ["m.yml", "yaml", "application/yaml"],
+  ])("import sends %s as the body", async (name, format, type) => {
+    const spy = upstream(422, JSON.stringify({ written: false, rejected: [] }));
+    const res = await importFile(await upload(name, "a,b"));
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({ written: false, rejected: [] });
+    const { url, init } = call(spy);
+    expect(url).toBe(
+      `http://atlas:8080/v1/mapping-overlays/import?format=${format}`,
+    );
+    expect((init.headers as Record<string, string>)["Content-Type"]).toBe(type);
+    expect(new TextDecoder().decode(init.body as ArrayBuffer)).toBe("a,b");
+  });
+
+  test("import refuses a request without a file", async () => {
+    const res = await importFile(
+      new Request("http://t/", {
+        method: "POST",
+        headers: { "content-length": "1" },
+        body: "x",
+      }) as never,
+    );
+    expect(res.status).toBe(400);
   });
 });

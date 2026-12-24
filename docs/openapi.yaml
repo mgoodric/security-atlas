@@ -793,21 +793,52 @@ paths:
                 $ref: "#/components/schemas/Error"
   /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged:
     post:
-      summary: "POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged — approve every open unchanged edge remap (super_admin; #1777)"
+      summary: "POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged — approve the named edge remaps that are still open and unchanged, skipping and reporting the rest (super_admin; #1777, #3437) (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [admin-crosswalk-remap]
       operationId: post-v1-admin-crosswalk-edge-remap-proposals-approve-unchanged
       security:
         - adminBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [proposals]
+              additionalProperties: false
+              properties:
+                proposals:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items:
+                    type: object
+                    required: [proposal_id, content_digest]
+                    additionalProperties: false
+                    properties:
+                      proposal_id:
+                        type: string
+                        format: uuid
+                      content_digest:
+                        type: string
+                        description: The list's content_digest for this proposal, as shown to the person.
+                  description: The proposals the person was shown. No others are approved; one that is not found, already decided, not unchanged, or whose edge changed since is reported in skipped. More than 500 is refused whole, so send the rest in another request.
       responses:
-        default:
-          description: Default response envelope.
+        "200":
+          description: OK.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Ack"
+                $ref: "#/components/schemas/EdgeRemapBulkResult"
+        default:
+          description: Error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /v1/admin/crosswalk-edge-remap-proposals/{id}/approve:
     post:
-      summary: "POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve — copy the edge onto its successor anchor (super_admin; #1777)"
+      summary: "POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve — copy the edge onto its successor anchor, restating its content_digest, 409 when the mapping changed since (super_admin; #1777, #3437) (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [admin-crosswalk-remap]
       operationId: post-v1-admin-crosswalk-edge-remap-proposals-id-approve
       security:
@@ -818,6 +849,23 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content_digest]
+              additionalProperties: false
+              properties:
+                content_digest:
+                  type: string
+                  description: The list's content_digest for this proposal. A mapping that changed since is a 409.
+                scf_id:
+                  type: string
+                reason:
+                  type: string
+                  maxLength: 2000
       responses:
         default:
           description: Default response envelope.
@@ -1912,6 +1960,26 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Ack"
+  /v1/audit-notes/{id}/finding-events:
+    post:
+      summary: POST /v1/audit-notes/{id}/finding-events
+      tags: [audit-notes]
+      operationId: post-v1-audit-notes-id-finding-events
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
   /v1/audit-periods:
     get:
       summary: GET /v1/audit-periods
@@ -2426,7 +2494,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/board-packs/{id}/sections/{key}/approve:
     post:
-      summary: POST /v1/board-packs/{id}/sections/{key}/approve
+      summary: "POST /v1/board-packs/{id}/sections/{key}/approve (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [board]
       operationId: post-v1-board-packs-id-sections-key-approve
       security:
@@ -2449,9 +2517,23 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Ack"
+  /v1/board/narrative:
+    get:
+      summary: GET /v1/board/narrative — the stored narrative sections of period_end (YYYY-MM-DD), without generating; a tenant admin sees every section, any other reader the approved ones without the model draft
+      tags: [board]
+      operationId: get-v1-board-narrative
+      security:
+        - bearer: []
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
   /v1/board/narrative/approve:
     post:
-      summary: POST /v1/board/narrative/approve
+      summary: "POST /v1/board/narrative/approve (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [board]
       operationId: post-v1-board-narrative-approve
       security:
@@ -2482,6 +2564,20 @@ paths:
       summary: POST /v1/board/narrative/generate-all — draft the full multi-section narrative
       tags: [board]
       operationId: post-v1-board-narrative-generate-all
+      security:
+        - bearer: []
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+  /v1/board/narrative/reject:
+    post:
+      summary: "POST /v1/board/narrative/reject — tenant admin: delete an unapproved section draft and record it in the audit log; takes record_id and the content_hash from the read; 409 for an approved section or one changed since that read; the draft text stays in the AI generation record"
+      tags: [board]
+      operationId: post-v1-board-narrative-reject
       security:
         - bearer: []
       responses:
@@ -2547,7 +2643,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/controls/checklist/sections/{id}:approve:
     post:
-      summary: POST /v1/controls/checklist/sections/{id}:approve
+      summary: "POST /v1/controls/checklist/sections/{id}:approve (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [controls]
       operationId: post-v1-controls-checklist-sections-id_approve
       security:
@@ -2738,7 +2834,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/controls/imports/{id}/approve-clear:
     post:
-      summary: POST /v1/controls/imports/{id}/approve-clear — approve every pending row whose top candidate is crosswalk-derived and reaches all of its tested criteria, with that candidate; a person must approve (#1783)
+      summary: "POST /v1/controls/imports/{id}/approve-clear — approve the answered rows among those whose top candidate is crosswalk-derived and reaches all of its tested criteria, each with the fit the person states for that candidate; a person must approve (#1783, #3319) (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [controls]
       operationId: post-v1-controls-imports-id-approve-clear
       security:
@@ -2749,6 +2845,34 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answers]
+              properties:
+                answers:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items:
+                    type: object
+                    required: [row_id, scf_id, anchor_fit]
+                    properties:
+                      row_id:
+                        type: string
+                      scf_id:
+                        type: string
+                        description: The row's top candidate, as shown to the person.
+                      anchor_fit:
+                        type: string
+                        enum: [exact, partial]
+                      anchor_fit_note:
+                        type: string
+                        maxLength: 2000
+                        description: What the anchor misses. Required with partial, refused with exact.
       responses:
         default:
           description: Default response envelope.
@@ -2798,7 +2922,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/controls/imports/{id}/rows/{row}/approve:
     post:
-      summary: "POST /v1/controls/imports/{id}/rows/{row}/approve — approve a staged row with a candidate (candidate_rank), any anchor of the batch's SCF release (scf_id) or as not mapped yet with no anchor (not_mapped), exactly one of the three, creating a control; a person must approve (#1782, #3214)"
+      summary: "POST /v1/controls/imports/{id}/rows/{row}/approve — approve a staged row with a candidate (candidate_rank), any anchor of the batch's SCF release (scf_id) or as not mapped yet with no anchor (not_mapped), exactly one of the three, creating a control; an anchor needs its fit (anchor_fit exact, or partial with anchor_fit_note); a person must approve (#1782, #3214, #3319) (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [controls]
       operationId: post-v1-controls-imports-id-rows-row-approve
       security:
@@ -2814,6 +2938,41 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Exactly one of candidate_rank, scf_id or not_mapped.
+              properties:
+                candidate_rank:
+                  type: integer
+                  minimum: 1
+                expected_scf_id:
+                  type: string
+                  description: The SCF code the candidate at candidate_rank showed. Required with it; a mismatch is a 409.
+                scf_id:
+                  type: string
+                not_mapped:
+                  type: boolean
+                anchor_fit:
+                  type: string
+                  enum: [exact, partial]
+                  description: Required with candidate_rank or scf_id, refused with not_mapped. No default.
+                anchor_fit_note:
+                  type: string
+                  maxLength: 2000
+                  description: What the anchor misses. Required with partial, refused with exact.
+                implementation_type:
+                  type: string
+                  enum:
+                    - automated
+                    - semi_automated
+                    - manual_attested
+                    - manual_periodic
+                applicability_expr:
+                  type: object
       responses:
         default:
           description: Default response envelope.
@@ -2839,6 +2998,20 @@ paths:
           required: true
           schema:
             type: string
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+  /v1/controls/names:
+    get:
+      summary: GET /v1/controls/names — id, title, SCF code, bundle id and the organisation's own control ID of every control version that has one, superseded ones included (#3344)
+      tags: [controls]
+      operationId: get-v1-controls-names
+      security:
+        - bearer: []
       responses:
         default:
           description: Default response envelope.
@@ -2882,11 +3055,28 @@ paths:
                 $ref: "#/components/schemas/Error"
   /v1/controls/remap-proposals/approve-unchanged:
     post:
-      summary: POST /v1/controls/remap-proposals/approve-unchanged — approve every open unchanged SCF remap proposal with its single successor, re-anchoring each control as a new revision; a person must approve (#1776)
+      summary: "POST /v1/controls/remap-proposals/approve-unchanged — approve the named SCF remap proposals that are still open and unchanged, each with its single successor, re-anchoring the control as a new revision, skipping and reporting the rest; a person must approve (#1776, #3437) (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [controls]
       operationId: post-v1-controls-remap-proposals-approve-unchanged
       security:
         - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [proposal_ids]
+              additionalProperties: false
+              properties:
+                proposal_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items:
+                    type: string
+                    format: uuid
+                  description: The proposals the person was shown. No others are approved; one that is not found, already decided, not unchanged, or whose control or edge changed is reported in skipped. More than 500 is refused whole, so send the rest in another request.
       responses:
         "200":
           description: OK.
@@ -2902,7 +3092,7 @@ paths:
                 $ref: "#/components/schemas/Error"
   /v1/controls/remap-proposals/{id}/approve:
     post:
-      summary: POST /v1/controls/remap-proposals/{id}/approve — re-anchor the control on a successor (scf_id required for split and no_successor) as a superseding revision and record the anchor history; a person must approve (#1776)
+      summary: "POST /v1/controls/remap-proposals/{id}/approve — re-anchor the control on a successor (scf_id required for split and no_successor) as a superseding revision and record the anchor history; a person must approve (#1776) (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [controls]
       operationId: post-v1-controls-remap-proposals-id-approve
       security:
@@ -3020,7 +3210,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/controls/{id}/anchor:
     post:
-      summary: POST /v1/controls/{id}/anchor — anchor an unanchored control on an SCF code of the named release, as a new revision; a person with the approver role (#3215)
+      summary: POST /v1/controls/{id}/anchor — anchor an unanchored control on an SCF code of the named release, as a new revision, stating how well it fits; a person with the approver role (#3215)
       tags: [controls]
       operationId: post-v1-controls-id-anchor
       security:
@@ -3031,6 +3221,27 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scf_id, scf_release, anchor_fit]
+              properties:
+                scf_id:
+                  type: string
+                  description: An SCF code of the current release.
+                scf_release:
+                  type: string
+                anchor_fit:
+                  type: string
+                  enum: [exact, partial]
+                  description: How well the anchor covers the control. No default.
+                anchor_fit_note:
+                  type: string
+                  maxLength: 2000
+                  description: What the anchor misses. Required with partial, refused with exact.
       responses:
         "200":
           description: OK.
@@ -3418,7 +3629,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/controls/{id}/state:
     get:
-      summary: "GET /v1/controls/{id}/state — the control's latest state per scope cell; ?scope, ?as-of, and ?include=explanation (why: each query's outcome, missing evidence kinds and, for a role that reads evidence, the record ids; 429 past 2 concurrent per caller; #3227)"
+      summary: "GET /v1/controls/{id}/state — the control's latest state per scope cell, with evaluation_failure while the latest evaluation failed or timed out; ?scope, ?as-of, and ?include=explanation (why: each query's outcome, missing evidence kinds and, for a role that reads evidence, the record ids; 429 past half the database pool in all, or past 2 concurrent per caller (1 with a small pool); #3227, #3263)"
       tags: [controls]
       operationId: get-v1-controls-id-state
       security:
@@ -3438,7 +3649,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/controls/{id}/versions:
     get:
-      summary: GET /v1/controls/{id}/versions — every revision of the control's bundle with its anchor, fit, note, who uploaded it and when, newest first (#3215)
+      summary: "GET /v1/controls/{id}/versions — every revision of the control's bundle with its anchor, fit, note, who uploaded it and when, newest first, and links_left_behind; ?note_authors=false leaves note_by and note_at null (#3215, #3373)"
       tags: [controls]
       operationId: get-v1-controls-id-versions
       security:
@@ -4519,11 +4730,110 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Ack"
+  /v1/frameworks/versions/{id}:
+    delete:
+      summary: DELETE /v1/frameworks/versions/{id} — remove one version of your own framework while nothing uses it; ?confirm= and ?digest= (#3327)
+      tags: [frameworks]
+      operationId: delete-v1-frameworks-versions-id
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+  /v1/frameworks/versions/{id}/removal:
+    post:
+      summary: POST /v1/frameworks/versions/{id}/removal — what removing one version would remove and what uses it; writes nothing (#3327)
+      tags: [frameworks]
+      operationId: post-v1-frameworks-versions-id-removal
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
   /v1/frameworks/versions/{id}/requirements:
     get:
-      summary: GET /v1/frameworks/versions/{id}/requirements — one framework version's requirements, each marked mapped or not (#3219)
+      summary: "GET /v1/frameworks/versions/{id}/requirements — one framework version's requirements, each marked mapped or not on the current SCF release and needs_remap, with scf_release (#3219, #3220)"
       tags: [frameworks]
       operationId: get-v1-frameworks-versions-id-requirements
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+  /v1/frameworks/{id}:
+    delete:
+      summary: DELETE /v1/frameworks/{id} — remove your organisation's own framework while nothing uses it; ?confirm= restates its name and ?digest= what the preview listed (#3327)
+      tags: [frameworks]
+      operationId: delete-v1-frameworks-id
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+    patch:
+      summary: PATCH /v1/frameworks/{id} — rename your organisation's own framework while nothing uses it; admin or GRC engineer (#3327)
+      tags: [frameworks]
+      operationId: patch-v1-frameworks-id
+      security:
+        - bearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+  /v1/frameworks/{id}/removal:
+    post:
+      summary: POST /v1/frameworks/{id}/removal — what removing your framework would remove and what uses it; writes nothing (#3327)
+      tags: [frameworks]
+      operationId: post-v1-frameworks-id-removal
       security:
         - bearer: []
       parameters:
@@ -4668,7 +4978,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Ack"
     post:
-      summary: POST /v1/mapping-overlays — add an overlay edge; body {framework, framework_version?, requirement_code, scf_release, anchor_code, relationship_type, strength, rationale, source_ref}; 400 without scf_release (#1774)
+      summary: "POST /v1/mapping-overlays — add an overlay edge; body {framework, framework_version?, requirement_code, scf_release, anchor_code, relationship_type, strength, rationale, source_ref}; 400 without scf_release (#1774) (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [mapping-overlays]
       operationId: post-v1-mapping-overlays
       security:
@@ -4696,9 +5006,36 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/mapping-overlays/audited-under/export:
     get:
-      summary: GET /v1/mapping-overlays/audited-under/export — the audited-under report as CSV, streamed; X-Atlas-Truncated and X-Atlas-Unresolved-References headers; ?framework, ?limit
+      summary: "GET /v1/mapping-overlays/audited-under/export — the audited-under report as CSV, streamed: its gap rows, then one row per unresolved tested-under reference, told apart by the last column, row_type (gap or unresolved); X-Atlas-Truncated and X-Atlas-Unresolved-References headers; ?framework, ?limit"
       tags: [mapping-overlays]
       operationId: get-v1-mapping-overlays-audited-under-export
+      security:
+        - bearer: []
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+  /v1/mapping-overlays/carry-over:
+    get:
+      summary: "GET /v1/mapping-overlays/carry-over?to={version id} — what carrying mappings to that version of your own framework would add: unchanged, changed, gone and already mapped; writes nothing; admin or GRC engineer (#3349)"
+      tags: [mapping-overlays]
+      operationId: get-v1-mapping-overlays-carry-over
+      security:
+        - bearer: []
+      responses:
+        default:
+          description: Default response envelope.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ack"
+    post:
+      summary: "POST /v1/mapping-overlays/carry-over — copy the chosen mappings (from, to, digest, mapping_ids) onto the current version of your own framework, all or none; admin or GRC engineer (#3349) (web-app sign-in only, else 403 web_sign_in_required, #3329)"
+      tags: [mapping-overlays]
+      operationId: post-v1-mapping-overlays-carry-over
       security:
         - bearer: []
       responses:
@@ -4724,7 +5061,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/mapping-overlays/import:
     post:
-      summary: "POST /v1/mapping-overlays/import — import overlay edges from a CSV or YAML body (?format=csv|yaml or Content-Type); every row names its scf_release (a CSV needs the column, #1774); all or nothing unless ?partial=true; bad rows reported by row and reason"
+      summary: "POST /v1/mapping-overlays/import — import overlay edges from a CSV or YAML body (?format=csv|yaml or Content-Type); every row names its scf_release (a CSV needs the column, #1774); all or nothing unless ?partial=true; bad rows reported by row and reason; at most 5000 rows and 4 MiB; a CSV export loads as it is, its retired and already-held rows listed in skipped, and 200 when nothing is new (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [mapping-overlays]
       operationId: post-v1-mapping-overlays-import
       security:
@@ -4752,7 +5089,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/mapping-overlays/remap-proposals/{id}/approve:
     post:
-      summary: POST /v1/mapping-overlays/remap-proposals/{id}/approve — create the overlay edge on the successor anchor and retire the legacy one as remapped; body {scf_id?, reason?} (#1804)
+      summary: "POST /v1/mapping-overlays/remap-proposals/{id}/approve — create the overlay edge on the successor anchor and retire the legacy one as remapped; body {scf_id?, reason?} (#1804) (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [mapping-overlays]
       operationId: post-v1-mapping-overlays-remap-proposals-id-approve
       security:
@@ -4812,7 +5149,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/mapping-overlays/{id}/retire:
     post:
-      summary: POST /v1/mapping-overlays/{id}/retire — retire an overlay edge; body {reason}; the edge keeps its history
+      summary: "POST /v1/mapping-overlays/{id}/retire — retire an overlay edge; body {reason}; the edge keeps its history (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [mapping-overlays]
       operationId: post-v1-mapping-overlays-id-retire
       security:
@@ -4879,7 +5216,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/mcp/write-proposals/{id}/confirm:
     post:
-      summary: POST /v1/mcp/write-proposals/{id}/confirm
+      summary: "POST /v1/mcp/write-proposals/{id}/confirm (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [mcp]
       operationId: post-v1-mcp-write-proposals-id-confirm
       security:
@@ -5471,7 +5808,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/needs-attention:
     get:
-      summary: GET /v1/needs-attention — the ranked needs-attention list (failing controls, approvals, synced policies whose source page is missing, synced policies whose source page the latest sync carried unreadable, controls inconclusive for 7 days or more, overdue, due within 14 days, ownership gaps); for=me or for=all (admins and GRC leads), owner=<user id> narrows the all view (#3231), an owned control that never had evidence is listed at once, paged (#2134)
+      summary: GET /v1/needs-attention — the ranked needs-attention list (failing controls, controls whose latest evaluation failed or timed out, approvals, synced policies whose source page is missing, synced policies whose source page the latest sync carried unreadable, controls inconclusive for 7 days or more, overdue, due within 14 days, ownership gaps); for=me or for=all (admins and GRC leads), owner=<user id> narrows the all view (#3231), an owned control that never had evidence is listed at once, paged (#2134)
       tags: [dashboard]
       operationId: get-v1-needs-attention
       security:
@@ -5570,7 +5907,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/oscal/component-claims/{id}/scf-anchor:
     patch:
-      summary: PATCH /v1/oscal/component-claims/{id}/scf-anchor — operator maps an unmapped vendor claim to a canonical SCF anchor; body {scf_anchor_id, scf_release}; 422 without scf_release (#1774)
+      summary: "PATCH /v1/oscal/component-claims/{id}/scf-anchor — operator maps an unmapped vendor claim to a canonical SCF anchor; body {scf_anchor_id, scf_release}; 422 without scf_release (#1774) (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [oscal]
       operationId: patch-v1-oscal-component-claims-id-scf-anchor
       security:
@@ -5590,7 +5927,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/oscal/component-claims/{id}:accept:
     post:
-      summary: POST /v1/oscal/component-claims/{id}:accept — operator credits a vendor claim
+      summary: "POST /v1/oscal/component-claims/{id}:accept — operator credits a vendor claim (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [oscal]
       operationId: post-v1-oscal-component-claims-id_accept
       security:
@@ -6246,7 +6583,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/questionnaires/{id}/answers/{qid}/ai-approve:
     post:
-      summary: POST /v1/questionnaires/{id}/answers/{qid}/ai-approve
+      summary: "POST /v1/questionnaires/{id}/answers/{qid}/ai-approve (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [questionnaires]
       operationId: post-v1-questionnaires-id-answers-qid-ai-approve
       security:
@@ -6412,7 +6749,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/questionnaires/{id}/questions/{qid}/scf-mapping/{proposalID}/approve:
     post:
-      summary: POST /v1/questionnaires/{id}/questions/{qid}/scf-mapping/{proposalID}/approve
+      summary: "POST /v1/questionnaires/{id}/questions/{qid}/scf-mapping/{proposalID}/approve (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [questionnaires]
       operationId: post-v1-questionnaires-id-questions-qid-scf-mapping-proposalID-approve
       security:
@@ -6512,7 +6849,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/requirements/{id}/coverage:
     get:
-      summary: GET /v1/requirements/{id}/coverage
+      summary: GET /v1/requirements/{id}/coverage — the requirement, its framework (organisation_owned for your own), anchors and coverage (#3220)
       tags: [ucf]
       operationId: get-v1-requirements-id-coverage
       security:
@@ -6788,7 +7125,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/risks/imports/{id}/approve:
     post:
-      summary: "POST /v1/risks/imports/{id}/approve — approve every pending row, creating each as a risk through the risk store; a row whose organisation risk ID is already on a risk of the tenant is marked duplicate and nothing is created; a row takes the category and themes its values map to, and a row with an unmapped category or theme value is rejected with those values as the reason (#2844); a person who is a tenant admin or holds the approver flag must approve, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); each decision is audit-logged (#2839)"
+      summary: "POST /v1/risks/imports/{id}/approve — approve every pending row, creating each as a risk through the risk store; a row whose organisation risk ID is already on a risk of the tenant is marked duplicate and nothing is created; a row takes the category and themes its values map to, and a row with an unmapped category or theme value is rejected with those values as the reason (#2844); a person who is a tenant admin or holds the approver flag must approve, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); each decision is audit-logged (#2839) (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [risks]
       operationId: post-v1-risks-imports-id-approve
       security:
@@ -6828,7 +7165,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/risks/imports/{id}/rows/{row}/approve:
     post:
-      summary: "POST /v1/risks/imports/{id}/rows/{row}/approve — approve one staged row, creating it as a risk through the risk store or marking it duplicate; no body; a person who is a tenant admin or holds the approver flag must approve, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); 409 when already decided, 422 when the risk store refuses the row's values; audit-logged (#2847)"
+      summary: "POST /v1/risks/imports/{id}/rows/{row}/approve — approve one staged row, creating it as a risk through the risk store or marking it duplicate; no body; a person who is a tenant admin or holds the approver flag must approve, never a grc_engineer and never the batch's uploader (403 otherwise, #2881); 409 when already decided, 422 when the risk store refuses the row's values; audit-logged (#2847) (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [risks]
       operationId: post-v1-risks-imports-id-rows-row-approve
       security:
@@ -8249,7 +8586,7 @@ components:
       description: |
         A fresh admin credential for the caller's tenant, marked
         bootstrap-recovery. The first sign-in by a different credential
-        revokes it; a sign-in with the key itself keeps it until it expires.
+        revokes it. The key itself cannot sign in over HTTP.
     SearchHit:
       type: object
       required: [id, type, title, snippet, relevance_score]
@@ -8398,6 +8735,7 @@ components:
         - control_id
         - versions
         - count
+        - links_left_behind
       additionalProperties: false
       properties:
         control_id:
@@ -8408,6 +8746,82 @@ components:
             $ref: "#/components/schemas/ControlVersion"
         count:
           type: integer
+        links_left_behind:
+          $ref: "#/components/schemas/LinksLeftBehind"
+    EdgeRemapBulkResult:
+      type: object
+      required:
+        - approved_count
+        - approved
+        - skipped
+      additionalProperties: false
+      properties:
+        approved_count:
+          type: integer
+        approved:
+          type: array
+          items:
+            $ref: "#/components/schemas/EdgeRemapDecision"
+        skipped:
+          type: array
+          items:
+            $ref: "#/components/schemas/EdgeRemapBulkSkip"
+    EdgeRemapBulkSkip:
+      type: object
+      required:
+        - proposal_id
+        - reason
+      additionalProperties: false
+      properties:
+        proposal_id:
+          type: string
+        reason:
+          type: string
+    EdgeRemapDecision:
+      type: object
+      required:
+        - id
+        - proposal_id
+        - decision
+        - bulk
+        - legacy_edge_id
+        - legacy_anchor_id
+        - legacy_scf_id
+        - legacy_release
+        - decided_by
+        - decided_at
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        proposal_id:
+          type: string
+        decision:
+          type: string
+        bulk:
+          type: boolean
+        legacy_edge_id:
+          type: string
+        legacy_anchor_id:
+          type: string
+        legacy_scf_id:
+          type: string
+        legacy_release:
+          type: string
+        new_edge_id:
+          type: string
+        new_anchor_id:
+          type: string
+        new_scf_id:
+          type: string
+        new_release:
+          type: string
+        reason:
+          type: string
+        decided_by:
+          type: string
+        decided_at:
+          type: string
     EdgeRemapProposal:
       type: object
       required:
@@ -8429,6 +8843,7 @@ components:
         - status
         - successor_scf_ids
         - created_at
+        - content_digest
       additionalProperties: false
       properties:
         id:
@@ -8484,6 +8899,8 @@ components:
           type: string
         created_at:
           type: string
+        content_digest:
+          type: string
     EdgeRemapProposalsResponse:
       type: object
       required:
@@ -8494,6 +8911,27 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/EdgeRemapProposal"
+    LinksLeftBehind:
+      type: object
+      required:
+        - owners
+        - risks
+        - exceptions
+        - versions
+      additionalProperties: false
+      properties:
+        owners:
+          type: integer
+        risks:
+          type: integer
+        exceptions:
+          type: integer
+        carry_forward_path:
+          type: string
+        versions:
+          type: array
+          items:
+            $ref: "#/components/schemas/SupersededVersionLinks"
     RemapBulkResult:
       type: object
       required:
@@ -8573,6 +9011,10 @@ components:
           type: string
         decided_at:
           type: string
+        links_left_behind:
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/LinksLeftBehind"
     RemapProposal:
       type: object
       required:
@@ -8661,6 +9103,7 @@ components:
         - superseded_id
         - version
         - anchor_fit
+        - links_left_behind
       additionalProperties: false
       properties:
         control_id:
@@ -8676,6 +9119,32 @@ components:
         scf_id:
           type: string
         scf_release:
+          type: string
+        links_left_behind:
+          $ref: "#/components/schemas/LinksLeftBehind"
+    SupersededVersionLinks:
+      type: object
+      required:
+        - control_id
+        - version
+        - owners
+        - risks
+        - exceptions
+        - carry_forward_path
+      additionalProperties: false
+      properties:
+        control_id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+        owners:
+          type: integer
+        risks:
+          type: integer
+        exceptions:
+          type: integer
+        carry_forward_path:
           type: string
     TenantResponse:
       type: object

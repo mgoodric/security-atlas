@@ -14,7 +14,7 @@
 -- expression that would trip pgx type inference (SQLSTATE 42P08).
 
 -- name: InsertControlEvaluation :one
--- Append one evaluation row. The ONLY write this slice performs. Note the
+-- Append one evaluation row. The only write of results. Note the
 -- absence of any INSERT into evidence_records — the engine has no
 -- evidence-write surface (constitutional invariant #2).
 INSERT INTO control_evaluations (
@@ -47,26 +47,37 @@ RETURNING *;
 -- replay of T sees only the rows that were in the ledger at T, so a record
 -- backdated to before T but written after it is not counted.
 -- This is a pure SELECT — the engine never mutates the ledger.
+-- length(control_ref) <= 36 changes no result, since the ref passed is the
+-- control's UUID text; it lets idx_evidence_records_tenant_control_ref serve
+-- that arm, without which every read walks the tenant's whole ledger (#3393).
+-- The declared-kinds array likewise changes no result beside the EXISTS: it
+-- lets the kind index bound the unbound arm, which otherwise fetches every
+-- control-free record of the tenant for every control.
+-- observed_since, ingested_by and max_rows (#3263) narrow the read for an
+-- explanation; NULL, as evaluation passes, reads everything.
 SELECT id, tenant_id, control_id, control_ref, scope_id,
-       observed_at, result, freshness_class, hash,
-       -- #3227: a row observed before payload_since comes back without its
-       -- payload, which no query over a later window can see. NULL keeps all.
-       (CASE WHEN observed_at < sqlc.narg(payload_since)::timestamptz
-             THEN NULL ELSE payload END)::jsonb AS payload,
+       observed_at, result, freshness_class, hash, payload,
        evidence_kind, ingested_at
 FROM evidence_records
 WHERE evidence_records.tenant_id = sqlc.arg(tenant_id)
   AND (control_id = sqlc.arg(control_id)
-       OR (control_ref = sqlc.arg(control_ref) AND (evidence_kind IS NULL OR evidence_kind <> ALL(sqlc.arg(routed_kinds)::text[])))
+       OR (control_ref = sqlc.arg(control_ref) AND length(control_ref) <= 36 AND (evidence_kind IS NULL OR evidence_kind <> ALL(sqlc.arg(routed_kinds)::text[])))
        OR (control_id IS NULL
            AND evidence_kind = ANY(sqlc.arg(unbound_kinds)::text[])
+           AND evidence_kind = ANY(ARRAY(
+                 SELECT jsonb_array_elements_text(jsonb_path_query_array(dk.evidence_queries, '$[*].evidence_kind'))
+                 FROM controls dk
+                 WHERE dk.tenant_id = sqlc.arg(tenant_id) AND dk.id = sqlc.arg(control_id)))
            AND EXISTS (SELECT 1 FROM controls uc
                        WHERE uc.tenant_id = evidence_records.tenant_id AND uc.id = sqlc.arg(control_id)
                          AND uc.evidence_queries @> jsonb_build_array(
                                jsonb_build_object('evidence_kind', evidence_records.evidence_kind)))))
   AND observed_at <= sqlc.arg(observed_at)
   AND ingested_at <= sqlc.arg(observed_at)
-ORDER BY observed_at DESC, ingested_at DESC, id DESC;
+  AND observed_at >= COALESCE(sqlc.narg(observed_since)::timestamptz, '-infinity')
+  AND ingested_at <= COALESCE(sqlc.narg(ingested_by)::timestamptz, 'infinity')
+ORDER BY observed_at DESC, ingested_at DESC, id DESC
+LIMIT sqlc.narg(max_rows)::int;
 
 -- name: ListLatestControlEvaluations :many
 -- Every (control, scope_cell)'s latest state for one control. DISTINCT ON
@@ -200,3 +211,32 @@ CROSS JOIN LATERAL (
     ORDER BY ce.scope_cell_id DESC, ce.evaluated_at
     LIMIT 1
 ) s;
+
+-- name: RecordControlEvaluationFailure :exec
+-- #3263: the control's latest live evaluation failed. first_failed_at keeps
+-- the start of the run of failures; a success deletes the row. Nothing is
+-- written when a live evaluation is newer than the failed run's start
+-- (database clock less the run's duration): a slow failure does not overwrite
+-- a success that landed meanwhile.
+INSERT INTO control_evaluation_failures AS f (
+    tenant_id, control_id, reason, trigger, failed_at, first_failed_at
+) SELECT
+    sqlc.arg(tenant_id), sqlc.arg(control_id), sqlc.arg(reason), sqlc.arg(trigger),
+    clock_timestamp(), clock_timestamp()
+WHERE NOT EXISTS (
+    SELECT 1 FROM control_evaluations ce
+    WHERE ce.tenant_id = sqlc.arg(tenant_id)
+      AND ce.control_id = sqlc.arg(control_id)
+      AND ce.evaluated_as_of IS NULL
+      AND ce.evaluated_at >= clock_timestamp() - sqlc.arg(run_seconds)::double precision * INTERVAL '1 second'
+)
+ON CONFLICT (tenant_id, control_id) DO UPDATE
+SET reason = EXCLUDED.reason, trigger = EXCLUDED.trigger, failed_at = EXCLUDED.failed_at;
+
+-- name: ClearControlEvaluationFailure :execrows
+DELETE FROM control_evaluation_failures
+WHERE tenant_id = $1 AND control_id = $2;
+
+-- name: GetControlEvaluationFailure :one
+SELECT * FROM control_evaluation_failures
+WHERE tenant_id = $1 AND control_id = $2;

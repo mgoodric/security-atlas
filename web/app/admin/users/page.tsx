@@ -84,6 +84,7 @@ import type {
   AdminUserRow,
   AdminUserListResult,
   AssignUserResponse,
+  RevokeUserResult,
   FeatureFlag,
   TenantRow,
 } from "@/lib/api/admin";
@@ -120,6 +121,9 @@ export default function UsersPage() {
   // Revoke confirm state.
   const [revokeTarget, setRevokeTarget] = useState<AdminUserRow | null>(null);
   const [revokeError, setRevokeError] = useState<string | null>(null);
+  const [removeMembership, setRemoveMembership] = useState(false);
+  // #3288: what the last removal or restore did to a super admin grant.
+  const [grantNotice, setGrantNotice] = useState<string | null>(null);
 
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ["admin", "users"],
@@ -196,10 +200,15 @@ export default function UsersPage() {
     singleTenant,
     tenantIds: tenantOpts.map((o) => o.value),
   });
-  // The tenant the assignment posts: the sole tenant when there is one,
-  // otherwise the dialog's (chosen or pinned) field.
+  // The tenant the assignment posts. Only the chooser has state; a sole or
+  // pinned tenant is read from the mode at render time, because the session
+  // tenant can resolve after the dialog opens (#3458).
   const assignTenant =
-    tenantMode.kind === "sole" ? tenantMode.tenantId : assignTenantID.trim();
+    tenantMode.kind === "chooser"
+      ? assignTenantID.trim()
+      : tenantMode.kind === "unresolved"
+        ? ""
+        : tenantMode.tenantId;
 
   // resolveRevokeTenant picks the row's tenant_id (cross-tenant shape) or
   // falls back to the session tenant (within-tenant shape).
@@ -237,6 +246,15 @@ export default function UsersPage() {
       if (vars.self_assign) {
         setReauthNotice(out);
       }
+      setGrantNotice(
+        out.super_admin_grant === "restored"
+          ? "This account holds a super admin grant. Re-adding it made the grant active again."
+          : out.super_admin_grant === "held_no_sign_in"
+            ? "This account holds a super admin grant. It was re-added, but it still can\u2019t sign in."
+            : out.super_admin_grant === "not_restored"
+              ? "Removing this account\u2019s membership had ended its super admin grant. Re-adding it did not bring the grant back."
+              : null,
+      );
     },
     onError: (err: Error) => {
       setAssignError(err.message);
@@ -244,7 +262,11 @@ export default function UsersPage() {
   });
 
   const revokeMutation = useMutation({
-    mutationFn: async (req: { user_id: string; tenant_id: string }) => {
+    mutationFn: async (req: {
+      user_id: string;
+      tenant_id: string;
+      remove_membership: boolean;
+    }) => {
       const res = await fetch("/api/admin/users/revoke", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -253,9 +275,14 @@ export default function UsersPage() {
       if (!res.ok) {
         throw new Error(await upstreamErrorMessage(res));
       }
-      return (await res.json()) as { ok?: boolean };
+      return (await res.json()) as RevokeUserResult;
     },
-    onSuccess: async () => {
+    onSuccess: async (out) => {
+      setGrantNotice(
+        out.super_admin_grant === "ended"
+          ? "This account held a super admin grant. Removing the membership ended it; re-adding the account does not bring it back."
+          : null,
+      );
       setRevokeTarget(null);
       setRevokeError(null);
       await queryClient.invalidateQueries({ queryKey: ["admin", "users"] });
@@ -268,10 +295,7 @@ export default function UsersPage() {
   function openAssign(opts: { self?: boolean; userID?: string }) {
     setSelfAssign(opts.self === true);
     setAssignUserID(opts.userID ?? "");
-    // AC-3: a tenant-admin's tenant is pinned to their session tenant — seed
-    // the field so the (read-only) value posts on submit. A super_admin
-    // starts with an empty chooser.
-    setAssignTenantID(tenantMode.kind === "pinned" ? tenantMode.tenantId : "");
+    setAssignTenantID("");
     setAssignRoles([]);
     setAssignError(null);
     setAssignOpen(true);
@@ -333,6 +357,13 @@ export default function UsersPage() {
         </>
       }
     >
+      {grantNotice ? (
+        <Alert data-testid="super-admin-grant-notice" aria-live="polite">
+          <AlertTitle>Super admin grant</AlertTitle>
+          <AlertDescription>{grantNotice}</AlertDescription>
+        </Alert>
+      ) : null}
+
       {singleTenant ? null : (
         <Alert data-testid="users-tenancy-banner">
           <AlertTitle>
@@ -489,6 +520,7 @@ export default function UsersPage() {
                             ),
                             onSelect: () => {
                               setRevokeError(null);
+                              setRemoveMembership(false);
                               setRevokeTarget(u);
                             },
                             "data-testid": `revoke-user-${u.id}`,
@@ -849,11 +881,14 @@ export default function UsersPage() {
         <DialogPortal>
           <DialogContent data-testid="revoke-confirm-dialog">
             <DialogHeader>
-              <DialogTitle>Revoke roles</DialogTitle>
+              <DialogTitle>
+                {removeMembership ? "Remove membership" : "Revoke roles"}
+              </DialogTitle>
               <DialogDescription>
-                Remove all of this user&rsquo;s roles in this tenant. The
-                membership row is kept (the user can be re-assigned). This
-                action is audit-logged server-side.
+                {removeMembership
+                  ? "Remove all of this user\u2019s roles and disable their account in this tenant. Their sessions and personal API keys here are revoked, and a super admin grant on this account ends. Only a super admin can grant it again."
+                  : "Remove all of this user\u2019s roles in this tenant. The membership row is kept (the user can be re-assigned)."}{" "}
+                This action is audit-logged server-side.
               </DialogDescription>
             </DialogHeader>
             {revokeTarget ? (
@@ -873,6 +908,17 @@ export default function UsersPage() {
                     </code>
                   </div>
                 ) : null}
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="revoke-remove-membership"
+                    data-testid="revoke-remove-membership"
+                    checked={removeMembership}
+                    onCheckedChange={(c) => setRemoveMembership(c === true)}
+                  />
+                  <label htmlFor="revoke-remove-membership">
+                    Also remove their membership
+                  </label>
+                </div>
                 {/* #1953: the user's still-live minted keys. Informational;
                     revoking roles never revokes them. */}
                 <MintedKeysWarning
@@ -924,10 +970,15 @@ export default function UsersPage() {
                   revokeMutation.mutate({
                     user_id: revokeTarget.id,
                     tenant_id: tenant,
+                    remove_membership: removeMembership,
                   });
                 }}
               >
-                {revokeMutation.isPending ? "Revoking…" : "Revoke roles"}
+                {revokeMutation.isPending
+                  ? "Revoking…"
+                  : removeMembership
+                    ? "Remove membership"
+                    : "Revoke roles"}
               </Button>
             </DialogFooter>
           </DialogContent>

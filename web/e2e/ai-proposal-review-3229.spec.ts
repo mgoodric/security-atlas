@@ -143,3 +143,21 @@ test("input that cannot be applied offers only rejection", async ({
   await expect(page.getByTestId("proposal-approve")).toHaveCount(0);
   await expect(page.getByTestId("proposal-reject")).toBeVisible();
 });
+
+// #3329 — the platform refuses a sign-in it cannot tell is a web one (a
+// session from before the upgrade): the page says what to do.
+test("a web_sign_in_required refusal tells the person to sign in again", async ({
+  authedPage: page,
+}) => {
+  const message =
+    "Do this in the web app. If you are already in the web app, sign out and sign in again.";
+  await mock(page, {
+    status: 403,
+    body: { error: message, message, code: "web_sign_in_required" },
+  });
+  await page.getByTestId("proposal-approve").click();
+  await expect(page.getByTestId("proposal-failure")).toContainText(
+    "sign out and sign in again",
+  );
+  await expect(page.getByTestId("proposal-reject")).toBeVisible();
+});

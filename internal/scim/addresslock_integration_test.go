@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mgoodric/security-atlas/internal/auth/users"
 	"github.com/mgoodric/security-atlas/internal/scim"
 )
 
@@ -25,51 +26,71 @@ func TestReplaceDoesNotDeadlockWithASignInCarryingTheSameAddress(t *testing.T) {
 		t.Fatalf("provision: %v", err)
 	}
 	const next = "new-3262@example.com"
+	verified := true
+	signIn := func(email string) error {
+		_, err := users.NewStore(appPool).UpsertOIDC(tenantCtx(t, tenant), users.UpsertOIDCInput{
+			TenantID: tenant, Email: email, DisplayName: "U",
+			Issuer: "https://idp.example.test", Subject: "sub-3262", EmailVerified: &verified,
+		})
+		return err
+	}
+	// Binds the sign-in to the SCIM row.
+	if err := signIn("old-3262@example.com"); err != nil {
+		t.Fatalf("first sign-in: %v", err)
+	}
 
+	// Hold the user row so both writes are under way at once, the replace
+	// first: without its address lock it would queue on the row, the sign-in
+	// would take the address, and each would then wait for the other.
 	ctx := context.Background()
-	signIn, err := adminPool.BeginTx(ctx, pgx.TxOptions{})
+	holder, err := adminPool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = signIn.Rollback(ctx) }()
+	defer func() { _ = holder.Rollback(ctx) }()
 	var pid int
-	if err := signIn.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+	if err := holder.QueryRow(ctx, `SELECT pg_backend_pid() FROM users WHERE id = $1 FOR UPDATE`, u.ID).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
-	// The upsert's two steps, apart so the replace can run between them: its
-	// insert trigger takes the address lock, then ON CONFLICT DO UPDATE locks
-	// the user row.
-	if _, err := signIn.Exec(ctx, `SELECT lock_user_email($1, $2)`, tenant, next); err != nil {
-		t.Fatal(err)
+	// waitQueued waits until n backends wait on the holder, directly or
+	// behind one another.
+	waitQueued := func(n int) {
+		t.Helper()
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			var got int
+			if err := adminPool.QueryRow(ctx, `WITH RECURSIVE q(pid) AS (
+				SELECT pid FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))
+				UNION
+				SELECT a.pid FROM pg_stat_activity a JOIN q ON q.pid = ANY(pg_blocking_pids(a.pid)))
+				SELECT count(*) FROM q`, pid).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got >= n {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%d of %d writes queued", got, n)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
 	}
-	done := make(chan error, 1)
+	replaced, signedIn := make(chan error, 1), make(chan error, 1)
 	go func() {
 		_, err := store.Replace(tenantCtx(t, tenant), uuid.New(), tenant.String(), u.ID,
 			scim.ReplaceInput{UserName: next, DisplayName: "U", Active: true})
-		done <- err
+		replaced <- err
 	}()
-	deadline := time.After(30 * time.Second)
-	for blocked := false; !blocked; {
-		if err := adminPool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-			WHERE $1::int = ANY(pg_blocking_pids(pid)))`, pid).Scan(&blocked); err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case err := <-done:
-			t.Fatalf("replace returned %v without waiting for the sign-in", err)
-		case <-deadline:
-			t.Fatal("replace never blocked on the sign-in")
-		case <-time.After(20 * time.Millisecond):
-		}
+	waitQueued(1)
+	go func() { signedIn <- signIn(next) }()
+	waitQueued(2)
+	if err := holder.Rollback(ctx); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := signIn.Exec(ctx, `UPDATE users SET email = $3 WHERE tenant_id = $1 AND id = $2`,
-		tenant, u.ID, next); err != nil {
-		t.Fatalf("sign-in update: %v", err)
-	}
-	if err := signIn.Commit(ctx); err != nil {
-		t.Fatalf("sign-in commit: %v", err)
-	}
-	if err := <-done; err != nil {
+	if err := <-replaced; err != nil {
 		t.Errorf("replace: %v", err)
+	}
+	if err := <-signedIn; err != nil {
+		t.Errorf("sign-in: %v", err)
 	}
 }

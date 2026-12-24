@@ -332,16 +332,21 @@ atlas-cli controls import controls.csv --framework soc2 --endpoint "$ATLAS" --to
 atlas-cli controls import show <batch id> --endpoint "$ATLAS" --token "$TOKEN"
 ```
 
-Then approve each staged row into a real control, on the import review
-page or from the CLI. Choose one of a candidate, any other SCF anchor, or
-[not mapped yet](framework-setup.md#controls-not-mapped-yet):
+Then approve each staged row into a real control on the batch's review
+page in the web app, `/controls/imports/<batch id>` (`controls import`
+prints the address). Choose one of a candidate, any other SCF anchor, or
+[not mapped yet](framework-setup.md#controls-not-mapped-yet). Approving takes
+a web sign-in
+([#3329](https://github.com/mgoodric/security-atlas/issues/3329)): an API key
+or CLI token is refused, and `atlas-cli controls import approve` only says so.
 
-```sh
-atlas-cli controls import approve <batch id> <row> --candidate 1 --endpoint "$ATLAS" --token "$TOKEN"
-# or: --scf-id <SCF code>, or: --not-mapped
-```
+With an anchor, say how well it fits: **exact**, or **partial** with a note
+saying what the anchor misses. There is no default, on the page or in the API
+(`anchor_fit`, `anchor_fit_note`).
 
-The credential must belong to a person.
+To answer several rows at once, use **Approve clear rows** on the review page.
+It takes rows whose top candidate comes from the SCF crosswalk and reaches
+every tested criterion; a row you do not answer stays pending.
 
 **Check** that the control reaches the criteria it was audited under.
 Take its `control_id` from the upload output:
@@ -359,8 +364,8 @@ One control, anchored once, reaches both frameworks.
 If a criterion your auditor tested the control under is missing, the
 anchor does not map to it. Choose a closer anchor, or record the gap
 with `anchor_fit`. To map the criterion to the anchor for your
-organisation only, add a tenant overlay edge
-(`atlas-cli mappings overlay add`). Coverage counts it, and coverage
+organisation only, add a tenant overlay edge in the web app
+([how](framework-setup.md#controls-not-mapped-yet)). Coverage counts it, and coverage
 responses mark that path `"origin": "overlay"`.
 
 ## 7. Evidence

@@ -68,8 +68,8 @@ export default async function LoginPage({
   // decides whether it sends a hidden tenant, none, or asks for one.
   const installState = await fetchInstallState();
   const tenantMode = loginTenantMode(installState);
-  // #2062 — the token card is for the bootstrap/recovery token and for
-  // deployments that opt in; the signIn action re-checks the same rule.
+  // #2062 — the token card shows during first install and for deployments
+  // that opt in; the signIn action re-checks the same rule.
   const showDevTokenSignIn = devTokenSignInAllowed(
     devTokenFlagEnabled(process.env),
     installState,
@@ -194,9 +194,8 @@ export default async function LoginPage({
             <CardHeader>
               <CardTitle>Developer sign-in</CardTitle>
               <CardDescription>
-                Paste a bearer token issued by{" "}
-                <code>atlas-cli credentials issue</code> or printed to stderr at
-                server startup.
+                Paste an atlas access token (a JWT). API keys, the bootstrap
+                token and recovery keys cannot sign in here.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -210,7 +209,7 @@ export default async function LoginPage({
                     id="token"
                     name="token"
                     type="password"
-                    placeholder="long opaque string"
+                    placeholder="eyJ..."
                     required
                     autoComplete="off"
                     aria-describedby={signinLocalErrorId}

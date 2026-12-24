@@ -15,7 +15,9 @@ import {
   patchAdminSSO,
   postAdminDemoSeed,
   postAdminDemoTeardown,
+  revokeAdminCredential,
   revokeAdminUser,
+  rotateAdminCredential,
 } from "./admin";
 import { fetchApprovals } from "./approvals";
 import { fetchAuditPeriods } from "./audit-periods";
@@ -29,7 +31,7 @@ import { fetchEvidenceDetail, fetchEvidenceList } from "./evidence";
 import { fetchExceptionsList } from "./exceptions";
 import { patchMe, patchMyPreferences, setEmailChannelOptIn } from "./me";
 import { fetchMetric } from "./metrics";
-import { mapClaimScfAnchor } from "./oscal-components";
+import { dispositionClaim, mapClaimScfAnchor } from "./oscal-components";
 import { fetchPersonnelChecklists } from "./personnel-security";
 import { fetchPoliciesList, fetchPolicyDetail } from "./policies";
 import { setPostureTarget } from "./posture-targets";
@@ -45,6 +47,8 @@ const LEAK = "pq: relation tenants does not exist";
 const REFUSAL = "reason is required";
 
 const SITES: [string, () => Promise<unknown>][] = [
+  ["admin rotateAdminCredential", () => rotateAdminCredential("b", "k1")],
+  ["admin revokeAdminCredential", () => revokeAdminCredential("b", "k1")],
   ["admin grantSuperAdmin", () => grantSuperAdmin("b", "u1")],
   ["admin demoteSuperAdmin", () => demoteSuperAdmin("b", "u1")],
   [
@@ -87,6 +91,10 @@ const SITES: [string, () => Promise<unknown>][] = [
   ["evidence detail", () => fetchEvidenceDetail("e1")],
   ["exceptions", () => fetchExceptionsList()],
   ["metrics", () => fetchMetric("m1")],
+  [
+    "oscal-components disposition",
+    () => dispositionClaim("b", "c1", "accept", ""),
+  ],
   [
     "oscal-components",
     () => mapClaimScfAnchor("b", "c1", "IAC-06", "test-2026.3"),

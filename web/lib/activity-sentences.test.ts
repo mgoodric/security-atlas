@@ -56,6 +56,20 @@ describe("describeEvent", () => {
     );
   });
 
+  it("reads a renamed and a removed framework (#3327)", () => {
+    for (const [action, phrase] of [
+      ["rename_framework", "renamed"],
+      ["remove_version", "removed a version of"],
+      ["remove_framework", "removed"],
+    ]) {
+      expect(describeEvent(row("framework_import", action))).toMatchObject({
+        phrase,
+        noun: "framework",
+        href: null,
+      });
+    }
+  });
+
   it("reads an added framework and a new version of one (#3219)", () => {
     expect(
       describeEvent(row("framework_import", "add_framework")),
@@ -93,6 +107,31 @@ describe("describeEvent", () => {
       person: true,
     });
     expect(describeEvent(row("risk", "update")).person).toBeFalsy();
+  });
+
+  it("names the person whose roles changed (#3311)", () => {
+    const actor = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+    const other = "6f1c2d3e-4b5a-4c6d-8e7f-901234567890";
+    const cases = [
+      ["user_tenant_assign", "assigned roles to"],
+      ["user_tenant_revoke", "removed the roles of"],
+      ["user_roles_replace", "changed the roles of"],
+    ];
+    for (const [action, phrase] of cases) {
+      const base = row("me", action, "user", actor);
+      expect(
+        describeEvent({
+          ...base,
+          payload_json: { after: { target_user_id: other } },
+        }),
+      ).toMatchObject({ phrase, noun: "", targetId: other, person: true });
+      const withheld = describeEvent({ ...base, payload_json: null });
+      expect(withheld).toMatchObject({
+        phrase: `${phrase} a user`,
+        targetId: "",
+      });
+      expect(withheld.person).toBeFalsy();
+    }
   });
 
   it("names a vendor owner change (#2450)", () => {
@@ -178,7 +217,7 @@ describe("describeEvent", () => {
     });
   });
 
-  it("never reads the payload", () => {
+  it("does not need the payload", () => {
     const withPayload = {
       ...row("risk", "fields_changed"),
       payload_json: null,
@@ -232,5 +271,94 @@ describe("groupByDay", () => {
   it("puts an unparsable timestamp in its own group", () => {
     const groups = groupByDay([{ occurred_at: "nope" }], now);
     expect(groups[0].label).toBe("Unknown date");
+  });
+});
+
+describe("identity provider and group mapping rows (#3412)", () => {
+  const user = "6f1c2d3e-4b5a-4c6d-8e7f-901234567890";
+  const idp = "via the identity provider";
+  const mapping = "via a group mapping";
+
+  it("gives each SCIM action its own sentence about the person", () => {
+    const want: Record<string, string> = {
+      "user.provision": "added the account of",
+      "user.replace": "replaced the account details of",
+      "user.patch": "updated the account of",
+      "user.deprovision": "deactivated the account of",
+      "user.reprovision": "reactivated the account of",
+      "user.delete": "deactivated, on a delete request, the account of",
+      tenant_last_admin_deprovisioned: "left no active admin by deactivating",
+    };
+    for (const [action, phrase] of Object.entries(want)) {
+      expect(describeEvent(row("scim", action, "user", user))).toMatchObject({
+        phrase,
+        noun: "",
+        targetId: user,
+        person: true,
+        suffix: idp,
+      });
+    }
+    expect(new Set(Object.values(want)).size).toBe(7);
+  });
+
+  const groupPhrase = (action: string, payload_json?: unknown) =>
+    describeEvent({
+      ...row("group_role", action, "user", user),
+      payload_json,
+    }).phrase;
+
+  it("says a mapping started granting, which holds if the role was held", () => {
+    expect(
+      describeEvent(row("group_role", "grant", "user", user)),
+    ).toMatchObject({
+      phrase: "started granting a role to",
+      suffix: mapping,
+      person: true,
+    });
+    expect(groupPhrase("grant", { role: "grc_engineer" })).toBe(
+      "started granting the grc engineer role to",
+    );
+  });
+
+  it("says a mapping stopped granting when the role may be kept", () => {
+    expect(groupPhrase("revoke")).toBe("stopped granting a role to");
+    expect(groupPhrase("revoke", { role: "auditor", detail: {} })).toBe(
+      "stopped granting the auditor role to",
+    );
+    expect(
+      groupPhrase("revoke", {
+        role: "auditor",
+        detail: { role_removed: false },
+      }),
+    ).toBe("stopped granting the auditor role to");
+  });
+
+  it("says removed only when the row says the role was lost", () => {
+    expect(
+      groupPhrase("revoke", {
+        role: "auditor",
+        detail: { role_removed: true },
+      }),
+    ).toBe("removed the auditor role from");
+  });
+
+  it("reads an unknown action as a neutral text", () => {
+    expect(describeEvent(row("scim", "user.x", "user", user))).toMatchObject({
+      phrase: "recorded an event for",
+      suffix: idp,
+    });
+    expect(describeEvent(row("group_role", "x", "user", user))).toMatchObject({
+      phrase: "recorded a role change for",
+      suffix: mapping,
+    });
+  });
+
+  it("says 'a user' when the row names none", () => {
+    const s = describeEvent(row("scim", "user.delete", "user", ""));
+    expect(s.phrase).toBe(
+      "deactivated, on a delete request, the account of a user",
+    );
+    expect(s.suffix).toBe(idp);
+    expect(s.person).toBeUndefined();
   });
 });

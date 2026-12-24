@@ -576,7 +576,7 @@ WITH latest_eval AS (
         ce.control_id,
         ce.scope_cell_id,
         ce.result,
-        ce.freshness_status,
+        control_current_freshness(ce.freshness_status, ce.freshness_class, ce.last_observed_at)::text AS freshness_status,
         ce.last_observed_at,
         ce.evaluated_at
     FROM control_evaluations ce
@@ -643,7 +643,8 @@ anchor_frameworks AS (
     JOIN frameworks af             ON af.id = afv.framework_id
     WHERE e.relationship_type <> 'no_relationship'
       AND e.mapping_tier <> 'rejected'
-      AND af.tenant_id IS NULL
+      AND (af.tenant_id IS NULL
+           OR (af.tenant_id = $4 AND afv.status = 'current'))
       AND af.slug <> 'scf'
     GROUP BY e.scf_anchor_id
 )
@@ -817,7 +818,7 @@ WITH latest_eval AS (
         ce.control_id,
         ce.scope_cell_id,
         ce.result,
-        ce.freshness_status,
+        control_current_freshness(ce.freshness_status, ce.freshness_class, ce.last_observed_at)::text AS freshness_status,
         ce.last_observed_at,
         ce.evaluated_at
     FROM control_evaluations ce
@@ -884,7 +885,8 @@ anchor_frameworks AS (
     JOIN frameworks af             ON af.id = afv.framework_id
     WHERE e.relationship_type <> 'no_relationship'
       AND e.mapping_tier <> 'rejected'
-      AND af.tenant_id IS NULL
+      AND (af.tenant_id IS NULL
+           OR (af.tenant_id = $4 AND afv.status = 'current'))
       AND af.slug <> 'scf'
     GROUP BY e.scf_anchor_id
 ),
@@ -1080,6 +1082,53 @@ func (q *Queries) ListSCFAnchorsLatestWithState(ctx context.Context, arg ListSCF
 			&i.FrameworkSlugs,
 			&i.ControlID,
 			&i.ControlCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listVisibleFrameworkVersionsBySlug = `-- name: ListVisibleFrameworkVersionsBySlug :many
+SELECT fv.id, fv.tenant_id, fv.framework_id, fv.version, fv.effective_from, fv.effective_to, fv.status, fv.requirement_count, fv.oscal_catalog_uri, fv.created_at
+FROM framework_versions fv
+JOIN frameworks f ON f.id = fv.framework_id
+WHERE f.slug = $1 AND (fv.tenant_id IS NULL OR fv.tenant_id = $2)
+ORDER BY (fv.tenant_id IS NOT NULL), fv.effective_from DESC NULLS LAST, fv.version DESC
+`
+
+type ListVisibleFrameworkVersionsBySlugParams struct {
+	Slug     string      `json:"slug"`
+	TenantID pgtype.UUID `json:"tenant_id"`
+}
+
+// #3220: a slug's catalog versions plus the caller's own, for overlay edges.
+// Catalog rows sort first, so a bundled framework wins a shared slug. RLS is
+// the boundary; the tenant predicate is the ADR 0026 second leg.
+func (q *Queries) ListVisibleFrameworkVersionsBySlug(ctx context.Context, arg ListVisibleFrameworkVersionsBySlugParams) ([]FrameworkVersion, error) {
+	rows, err := q.db.Query(ctx, listVisibleFrameworkVersionsBySlug, arg.Slug, arg.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FrameworkVersion
+	for rows.Next() {
+		var i FrameworkVersion
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.FrameworkID,
+			&i.Version,
+			&i.EffectiveFrom,
+			&i.EffectiveTo,
+			&i.Status,
+			&i.RequirementCount,
+			&i.OscalCatalogUri,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

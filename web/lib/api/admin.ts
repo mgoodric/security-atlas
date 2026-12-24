@@ -7,6 +7,7 @@
 
 import { apiBaseURL, APIError } from "./base";
 import { apiFetch, upstreamErrorMessage } from "./_shared";
+import { keyActionRefused } from "./key-actions";
 
 // ===== Slice 060 — Admin settings (API keys + features) =====
 //
@@ -42,6 +43,9 @@ export type AdminCredential = {
   // Why the key exists when it is not an ordinary key (#2849):
   // "policy-sync" (may only sync policies) or "bootstrap-recovery".
   purpose?: string | null;
+  // Set on a rotated-out key (#3391): the end of its grace period. The key
+  // stops working then, or at expires_at if that comes first.
+  retires_at?: string | null;
 };
 
 export type AdminCredentialListResponse = { items: AdminCredential[] };
@@ -120,7 +124,11 @@ export async function rotateAdminCredential(
     },
   );
   if (!res.ok) {
-    throw new APIError(res.status, `${res.status} ${res.statusText}`);
+    // A refused rotate says what to do instead, so the text reaches the page.
+    throw new APIError(
+      res.status,
+      await upstreamErrorMessage(res, keyActionRefused("rotate")),
+    );
   }
   return (await res.json()) as AdminCredentialRotateResponse;
 }
@@ -137,7 +145,10 @@ export async function revokeAdminCredential(
     },
   );
   if (!res.ok) {
-    throw new APIError(res.status, `${res.status} ${res.statusText}`);
+    throw new APIError(
+      res.status,
+      await upstreamErrorMessage(res, keyActionRefused("revoke")),
+    );
   }
 }
 
@@ -386,6 +397,8 @@ export type AssignUserResponse = {
   idp_issuer: string;
   idp_subject: string;
   membership_created: boolean;
+  // #3288: what re-adding this account did about a super admin grant.
+  super_admin_grant?: "restored" | "held_no_sign_in" | "not_restored";
 };
 
 export type RevokeUserRequest = {
@@ -393,6 +406,10 @@ export type RevokeUserRequest = {
   tenant_id: string;
   remove_membership?: boolean;
 };
+
+// #3288: removing a membership ended the account's super admin grant. Any
+// other revoke is a 204, which reads as {}.
+export type RevokeUserResult = { super_admin_grant?: "ended" };
 
 // deriveCrossTenant reports whether the upstream list response is the
 // super_admin cross-tenant shape. The cross-tenant shape tags every row
@@ -450,7 +467,7 @@ export async function assignAdminUser(
 export async function revokeAdminUser(
   bearer: string,
   req: RevokeUserRequest,
-): Promise<void> {
+): Promise<RevokeUserResult> {
   const res = await fetch(`${apiBaseURL()}/v1/admin/users/revoke`, {
     method: "POST",
     headers: {
@@ -463,6 +480,7 @@ export async function revokeAdminUser(
     const msg = await upstreamErrorMessage(res);
     throw new APIError(res.status, msg);
   }
+  return res.status === 204 ? {} : ((await res.json()) as RevokeUserResult);
 }
 
 // ===== Slice 278 — Admin demo-seed UI (binds to internal/api/admindemo) =====

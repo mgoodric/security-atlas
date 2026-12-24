@@ -15,9 +15,8 @@
 //     an ILLEGAL skip (draft -> verified) is rejected 422 with neither the tier
 //     nor an audit row written (P0-483-1 / P0-483-2 / P0-483-4).
 //
-// fw_to_scf_edges + fw_to_scf_edge_tier_transitions are CATALOG tables (no
-// tenant_id, no RLS), so the handler runs WITHOUT tenancymw — the gate is the
-// admin-role authz check, exercised here through the real authctx credential
+// The route acts on bundled edges, which are visible with no tenant set, so the
+// handler runs WITHOUT tenancymw — the gate is the admin-role authz check, exercised here through the real authctx credential
 // the production /v1 chain injects.
 package admincrosswalktier_test
 
@@ -158,7 +157,7 @@ func seedEdge(t *testing.T, tag string) (edgeID, requirementID uuid.UUID) {
 }
 
 // newRouter wires the handler behind a credential-injecting middleware exactly
-// like the production /v1 chain (minus tenancymw — catalog tables, no RLS).
+// like the production /v1 chain (minus tenancymw — the route acts on bundled edges).
 // reviewerID is the acting admin's user id (the JWT subject form "user:<uuid>").
 // superAdmin attaches verified JWT claims carrying atlas:super_admin, the
 // authority the route requires (#1757); without it the caller is a tenant

@@ -27,6 +27,36 @@ LEFT JOIN controls a
  AND a.superseded_by IS NULL
 WHERE c.tenant_id = $1 AND c.id = $2 AND c.superseded_by IS NOT NULL;
 
+-- name: ListSupersededControlLinks :many
+-- Issues #3254, #3373: what CarryForward would still move off each superseded
+-- version of control_id's bundle, newest first. An owner or a risk link that a
+-- newer version already holds cannot move, so it is not counted: each owner or
+-- risk counts once, on the newest version holding it, and a count clears once
+-- it is carried forward. Exceptions never collide and count in every status.
+-- control_id may be any version of the bundle.
+SELECT c.id, c.version,
+    (SELECT count(*) FROM control_owner_assignments o
+      WHERE o.tenant_id = c.tenant_id AND o.control_id = c.id
+        AND NOT EXISTS (
+            SELECT 1 FROM control_owner_assignments n
+            JOIN controls h ON h.tenant_id = n.tenant_id AND h.id = n.control_id
+            WHERE n.tenant_id = c.tenant_id AND h.bundle_id = c.bundle_id AND h.version > c.version))::bigint AS owners,
+    (SELECT count(*) FROM risk_control_links r
+      WHERE r.tenant_id = c.tenant_id AND r.control_id = c.id
+        AND NOT EXISTS (
+            SELECT 1 FROM risk_control_links n
+            JOIN controls h ON h.tenant_id = n.tenant_id AND h.id = n.control_id
+            WHERE n.tenant_id = c.tenant_id AND n.risk_id = r.risk_id
+              AND h.bundle_id = c.bundle_id AND h.version > c.version))::bigint AS risks,
+    (SELECT count(*) FROM exceptions e
+      WHERE e.tenant_id = c.tenant_id AND e.control_id = c.id)::bigint AS exceptions
+FROM controls c
+WHERE c.tenant_id = @tenant_id
+  AND c.bundle_id = (SELECT m.bundle_id FROM controls m
+                      WHERE m.tenant_id = @tenant_id AND m.id = @control_id)
+  AND c.superseded_by IS NOT NULL
+ORDER BY c.version DESC;
+
 -- name: LockActiveControlByBundleID :one
 -- Issue #1958: GetActiveControlByBundleID plus a row lock, for the upload
 -- path. Two concurrent uploads of one bundle serialise on the active row,
@@ -62,6 +92,16 @@ WHERE tenant_id = $1 AND id = $2;
 SELECT id, title, scf_id, bundle_id, control_own_id(external_refs) AS org_control_id
 FROM controls
 WHERE tenant_id = $1 AND id = $2;
+
+-- name: ListControlNames :many
+-- #3344: GetControlName for every version the tenant holds that has an own ID,
+-- so a screen that has only a control id can name a superseded version too.
+-- Controls without one are left out: callers show those as before, and the
+-- response stays small for a tenant that uses no own IDs.
+SELECT id, title, scf_id, bundle_id, control_own_id(external_refs) AS org_control_id
+FROM controls
+WHERE tenant_id = $1 AND control_own_id(external_refs) <> ''
+ORDER BY bundle_id, id;
 
 -- name: TenantHasOwnControlID :one
 -- #3216: whether any active control has an own ID, so the list names its
@@ -522,7 +562,7 @@ latest_eval AS (
     CROSS JOIN LATERAL (
         SELECT
         ce.result,
-        ce.freshness_status,
+        control_current_freshness(ce.freshness_status, ce.freshness_class, ce.last_observed_at)::text AS freshness_status,
         ce.last_observed_at,
         ce.evaluated_at
         FROM control_evaluations ce
@@ -540,7 +580,7 @@ latest_eval AS (
     CROSS JOIN LATERAL (
         SELECT
         ce.result,
-        ce.freshness_status,
+        control_current_freshness(ce.freshness_status, ce.freshness_class, ce.last_observed_at)::text AS freshness_status,
         ce.last_observed_at,
         ce.evaluated_at
         FROM control_evaluations ce
@@ -613,7 +653,8 @@ anchor_frameworks AS (
     JOIN frameworks af             ON af.id = afv.framework_id
     WHERE e.relationship_type <> 'no_relationship'
       AND e.mapping_tier <> 'rejected'
-      AND af.tenant_id IS NULL
+      AND (af.tenant_id IS NULL
+           OR (af.tenant_id = sqlc.arg(tenant_id) AND afv.status = 'current'))
       AND af.slug <> 'scf'
     GROUP BY e.scf_anchor_id
 )
@@ -634,7 +675,11 @@ SELECT
     -- pending proposal names; a proposal on a superseded row is stale.
     EXISTS (SELECT 1 FROM scf_remap_proposals rp
             WHERE rp.tenant_id = c.tenant_id AND rp.control_id = c.id
-              AND rp.status IN ('open', 'rejected')) AS legacy_anchor
+              AND rp.status IN ('open', 'rejected')) AS legacy_anchor,
+    -- #3263: set while the latest live evaluation failed.
+    ef.reason                         AS failure_reason,
+    ef.failed_at                      AS failure_at,
+    ef.first_failed_at                AS failure_since
 FROM controls c
 LEFT JOIN worst_per_control wpc ON wpc.control_id = c.id
 LEFT JOIN anchor_frameworks af  ON af.anchor_id = c.scf_anchor_id
@@ -644,6 +689,8 @@ LEFT JOIN control_owner_assignments coa
 -- #2131: the owner's name, read by the owner sort only.
 LEFT JOIN users ou
        ON ou.tenant_id = c.tenant_id AND ou.id = coa.owner_user_id
+LEFT JOIN control_evaluation_failures ef
+       ON ef.tenant_id = c.tenant_id AND ef.control_id = c.id
 WHERE c.tenant_id = sqlc.arg(tenant_id) AND c.superseded_by IS NULL
   AND (sqlc.narg('anchor_fit')::text IS NULL OR c.anchor_fit = sqlc.narg('anchor_fit')::text)
   AND (sqlc.narg('owner_user_id')::uuid IS NULL OR coa.owner_user_id = sqlc.narg('owner_user_id')::uuid)
@@ -737,7 +784,7 @@ latest_eval AS (
     CROSS JOIN LATERAL (
         SELECT
         ce.result,
-        ce.freshness_status,
+        control_current_freshness(ce.freshness_status, ce.freshness_class, ce.last_observed_at)::text AS freshness_status,
         ce.last_observed_at,
         ce.evaluated_at
         FROM control_evaluations ce
@@ -755,7 +802,7 @@ latest_eval AS (
     CROSS JOIN LATERAL (
         SELECT
         ce.result,
-        ce.freshness_status,
+        control_current_freshness(ce.freshness_status, ce.freshness_class, ce.last_observed_at)::text AS freshness_status,
         ce.last_observed_at,
         ce.evaluated_at
         FROM control_evaluations ce
@@ -813,7 +860,8 @@ anchor_frameworks AS (
     JOIN frameworks af             ON af.id = afv.framework_id
     WHERE e.relationship_type <> 'no_relationship'
       AND e.mapping_tier <> 'rejected'
-      AND af.tenant_id IS NULL
+      AND (af.tenant_id IS NULL
+           OR (af.tenant_id = sqlc.arg(tenant_id) AND afv.status = 'current'))
       AND af.slug <> 'scf'
     GROUP BY e.scf_anchor_id
 )

@@ -35,7 +35,8 @@ fallback for a version uploaded between the refresh and the rollup: the digest
 counts it, but it is not alerted until a sweep finds its row. So the ticket's
 "still appears in the alerts" holds at the next sweep, not in the one that
 could not see its evidence. A recipient's first run claims it silently, because
-that run's digest already lists it.
+that run's digest lists it. The exception: when that week's digest went out
+before the upgrade, no digest follows and nothing lists it.
 
 If the refresh fails, the tenant is skipped for that sweep: no alert and no
 digest from rows that may be wrong. Nothing is claimed, so the digest is still
@@ -43,6 +44,9 @@ owed. A refresh that keeps failing therefore stops that tenant's notifications;
 it is logged each sweep and counted as a tenant failure.
 
 ## D4 - Upload and import do not refresh
+
+Partly superseded by #3360: approve-clear and the docker bootstrap now refresh
+once at the end of their run. A single upload still does not.
 
 `Refresh` recomputes every active control of the tenant. Bootstrap uploads 65
 stock bundles one request at a time, so a refresh per upload would be 65 full
@@ -53,6 +57,9 @@ version as stale; D3 bounds that at about 6 hours, and the next evidence push
 ends it sooner.
 
 ## Not changed
+
+Superseded by #3360: both evaluators now count only active control versions.
+The paragraph below records the state after #3321.
 
 `internal/metrics/eval/evidence_freshness_pct.go` and
 `audit_readiness_score.go` read `evidence_freshness` with their own SQL and

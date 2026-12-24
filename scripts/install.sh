@@ -11,8 +11,9 @@
 #              otherwise $HOME/.local/bin.
 #   OS, ARCH   Override detection (rare; useful for cross-platform packaging).
 #   VERIFY     "checksum" (default) | "cosign" | "none". When "cosign" the
-#              installer additionally verifies the cosign signature of the
-#              checksums file (recommended for supply-chain-conscious users).
+#              installer additionally verifies the checksums file against the
+#              release's Sigstore bundle (*.sigstore.json). Needs cosign v3.x.
+#              A missing bundle or a failed check installs nothing.
 #   DRY_RUN    Non-empty to print intent without writing anything.
 #
 # Constitutional invariants honored:
@@ -95,12 +96,14 @@ pick_prefix() {
 }
 
 # verify_sha256 checks one file against the published checksums file.
+# POSIX sh has no local variables, so these names must not collide with
+# main's: reusing `checksums` here broke the URLs main built afterwards.
 verify_sha256() {
     file="$1"
-    checksums="$2"
+    sums_file="$2"
     base=$(basename "${file}")
-    want=$(grep "  ${base}\$" "${checksums}" | awk '{print $1}')
-    [ -n "${want}" ] || fatal "no checksum entry for ${base} in ${checksums}"
+    want=$(grep "  ${base}\$" "${sums_file}" | awk '{print $1}')
+    [ -n "${want}" ] || fatal "no checksum entry for ${base} in ${sums_file}"
     if command -v sha256sum >/dev/null 2>&1; then
         got=$(sha256sum "${file}" | awk '{print $1}')
     elif command -v shasum >/dev/null 2>&1; then
@@ -113,21 +116,20 @@ verify_sha256() {
     fi
 }
 
-# verify_cosign optionally verifies the cosign signature on the checksums
-# file. Requires the cosign binary on PATH.
+# verify_cosign optionally verifies the checksums file against the release's
+# Sigstore bundle, which holds the certificate, signature and log proof.
+# Requires cosign v3.x on PATH.
 verify_cosign() {
-    checksums="$1"
-    sig="$2"
-    cert="$3"
     if ! command -v cosign >/dev/null 2>&1; then
         fatal "VERIFY=cosign requested but cosign is not on PATH"
     fi
-    cosign verify-blob \
+    if ! cosign verify-blob \
         --certificate-identity-regexp "https://github.com/${REPO}/\.github/workflows/release\.yml@.*" \
         --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-        --certificate "${cert}" \
-        --signature  "${sig}" \
-        "${checksums}" >&2
+        --bundle "$2" \
+        "$1" >&2; then
+        fatal "cosign verification failed; nothing was installed (this check needs cosign v3)"
+    fi
 }
 
 main() {
@@ -161,9 +163,10 @@ main() {
     verify_sha256 "${tmp}/${archive}" "${tmp}/${checksums}"
 
     if [ "${VERIFY}" = "cosign" ]; then
-        curl -fSL "${base_url}/${checksums}.sig" -o "${tmp}/${checksums}.sig"
-        curl -fSL "${base_url}/${checksums}.pem" -o "${tmp}/${checksums}.pem"
-        verify_cosign "${tmp}/${checksums}" "${tmp}/${checksums}.sig" "${tmp}/${checksums}.pem"
+        bundle="${checksums}.sigstore.json"
+        curl -fSL "${base_url}/${bundle}" -o "${tmp}/${bundle}" ||
+            fatal "could not download the signature bundle ${bundle}; nothing was installed (older releases have none, see docs/releases.md)"
+        verify_cosign "${tmp}/${checksums}" "${tmp}/${bundle}"
     elif [ "${VERIFY}" != "checksum" ] && [ "${VERIFY}" != "none" ]; then
         fatal "VERIFY must be one of: checksum, cosign, none (got '${VERIFY}')"
     fi

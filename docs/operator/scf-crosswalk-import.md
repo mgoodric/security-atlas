@@ -318,27 +318,36 @@ current. The import carries them forward instead:
   the same as before.
 
 The import prints `crosswalk_edges carried_forward=<n>`, and
-`private_left_out=<n>` for edges of an organisation's private requirements
-that are still on an older release and are not carried. Re-running it carries
+`private_left_out=<n>` for crosswalk edges of an organisation's private
+requirements that are still on an older release and are not carried. It counts
+every such edge on every older release, including one whose requirement
+already maps on the current release, so the number repeats on each run.
+An organisation's own mappings made in the app or by file are org mappings,
+not crosswalk edges: they are carried or queued as described under
+"Overlay edges left on an older release" below. Re-running the import carries
 nothing twice. Re-importing a crosswalk that still declares the old release
 leaves the carried edges alone, so you do not need to re-import each crosswalk
 after an SCF upgrade.
 
 ### Edges left on an older release (#1777)
 
-`atlas-cli catalog import-scf` queues every live edge still on an anchor of an
-older SCF release for review, and prints the counts as
+`atlas-cli catalog import-scf` queues every live catalog edge still on an anchor
+of an older SCF release for review (a private framework's edges are not
+queued), and prints the counts as
 `edge_remap_proposals unchanged=… renamed=… split=… reused_id=… no_successor=…`.
 The classes are the same as for controls. Queueing changes no existing edge.
 In the same transaction, each proposal whose anchor kept its code and title
 is approved by the import itself (`decided_by` `system:scf-import`; see "SCF
 release" above). That leaves the rest open.
 
-Edges are global, so only a super-admin reviews them, through
-`/v1/admin/crosswalk-edge-remap-proposals`:
+Edges are global, so only a super-admin reviews them. Approve on the remap
+page (`/controls/remap`), under **Crosswalk edges**; reject and keep legacy
+are API only. Both approve routes take a web sign-in (#3329): a command-line
+login or a token exchanged from an API key is refused with 403
+`web_sign_in_required`, and a raw API key with 401. The API is `/v1/admin/crosswalk-edge-remap-proposals`:
 
 - **List:** `GET /v1/admin/crosswalk-edge-remap-proposals?class=&status=`.
-- **Approve:** `POST …/{id}/approve` with `{"scf_id"?, "reason"?}`. A split or
+- **Approve:** `POST …/{id}/approve` with `{"content_digest", "scf_id"?, "reason"?}`. A split or
   no-successor proposal needs `scf_id`. Approval creates a copy of the edge on
   that anchor in the new release, keeping its relationship, strength,
   rationale, source attribution and tier. The tier is copied as it is: a
@@ -346,8 +355,18 @@ Edges are global, so only a super-admin reviews them, through
   choice before approving.
 - **Reject:** `POST …/{id}/reject`. The proposal can be revisited later.
 - **Keep legacy:** `POST …/{id}/keep-legacy`. This is final.
-- **Bulk-approve:** `POST …/approve-unchanged` approves every open `unchanged`
-  proposal.
+- **Bulk-approve:** `POST …/approve-unchanged` with
+  `{"proposals": [{"proposal_id", "content_digest"}]}` approves the named
+  proposals that are still open and `unchanged`, and no others (#3437). The
+  rest come back in `skipped`, each with why: not found, already decided, not
+  `unchanged`, the legacy edge changed, or the mapping changed since you looked.
+  A call with no proposals, or with more than 500, is refused with 400 and
+  approves nothing. The remap page sends the edges it showed you, the first 500
+  when there are more.
+- **Content digest:** the list gives each proposal a `content_digest` of what
+  an approval copies. `…/{id}/approve` restates it too. If a re-import has
+  changed the edge's relationship, strength, rationale, attribution or tier
+  since, the single approval answers 409 and bulk skips it. Read the list again.
 
 Approval leaves the legacy edge untouched. Default coverage reads the current
 release, so it counts the new edge. `?scf_release=<old>` still reads the old
@@ -364,7 +383,9 @@ queueing changes no edge.
 Overlay edges belong to a tenant, so each tenant's own writers (admin,
 grc_engineer) review them under `/v1/mapping-overlays/remap-proposals`. No
 super-admin is involved, and a tenant never sees or decides another tenant's
-proposals:
+proposals. Approve on the remap page, under **Your organisation's mappings**;
+reject and keep legacy are API only. The approve route takes a web sign-in
+(#3329):
 
 - **List:** `GET /v1/mapping-overlays/remap-proposals?class=&status=`.
 - **Approve:** `POST …/{id}/approve` with `{"scf_id"?, "reason"?}`. A split or

@@ -1,0 +1,43 @@
+{
+  "schema_version": "oscal-export-bundle/v1",
+  "audit_period_id": "00000000-0000-0000-0000-000000000000",
+  "frozen_at": "",
+  "oscal_version": "",
+  "generated_at": "",
+  "requested_by": "",
+  "freeze_revision": 1,
+  "revision_hash": "abababababababababababababababababababababababababababababababab",
+  "members": [
+    {
+      "filename": "ssp.json",
+      "model_type": "system-security-plan",
+      "sha256": "53619bdcda4b899d6d35663ed1e1190277f1381aa9388c2aa7c3815c854f21c9",
+      "size_bytes": 9
+    },
+    {
+      "filename": "assessment-plan.json",
+      "model_type": "assessment-plan",
+      "sha256": "1e105d93683c8e996fb4347dda43aa22c46be58aa232b4a567a1a259c87e4627",
+      "size_bytes": 8
+    },
+    {
+      "filename": "assessment-results.json",
+      "model_type": "assessment-results",
+      "sha256": "5a1102088d01dfbbe29978c9e851104df61c79cc1a6b985dc7032581ad06b1c9",
+      "size_bytes": 8
+    },
+    {
+      "filename": "poam.json",
+      "model_type": "plan-of-action-and-milestones",
+      "sha256": "4affd194264287e78999a53b52d24c85d163ed891612c7e3b704805e8fa6903f",
+      "size_bytes": 10
+    }
+  ],
+  "signature": {
+    "mode": "cosign-kms",
+    "algorithm": "cosign-kms",
+    "key_ref": "hashivault://atlas-test",
+    "digest": "0ceac4bb61e600d36773dd29a5105257d04935fd1708df348d6ad6667f9cfebd",
+    "signature": "NAK0+fI76CI/X6bV3y+x41+Dih+VRd1zS2VJNsdQusfM8Zcq19n5Xcbba7x9KDV6bVf8aVTXRCzzx23zn/MfX9kXKJlv5ePa+DUWkikQ8LkLs2idKg3z7btoU37iSDivmn2xk/hnPNY04dFbcb3VLaXPY5MtoAaLqbdlShwDk9r59ouIFH9ajuLqoSOTUAmyCAIUMzK+oPNNogJ1IxhTQRtupW4VqlZDa+Ica3iq4j/IsyRQLjLYdKNALAVI8STipC6/Czd82Cj8ZMLcXm4C1hhoQd5xGHP1wiDs6sG7SJ3KcnxSAR83cdy24AT7k12beCJOaU10YCdI73UFUvwxfHM6R2RlYhmNSe19MO2QX4PgC8AA90Ar5yg6uHuC1TZxVyVVA3XwqSNweHOoW3CpxTZuh4NbBt5iB3pCvVrV0BQ+4LaQuGJZZbW7DqVgLUq09cnEad5i1mkRZx9B6sejJdhR3j8L7kYLLsVPHp9U21zUAQd3oahI7aUR7l2yxnka"
+  }
+}

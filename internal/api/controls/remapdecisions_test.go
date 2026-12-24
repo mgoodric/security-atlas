@@ -2,13 +2,16 @@ package controls
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
@@ -22,6 +25,7 @@ type fakeRemapDecider struct {
 	approve  control.RemapApproveInput
 	closeIn  control.RemapCloseInput
 	bulkBy   string
+	bulkIDs  []string
 	calledBy string
 }
 
@@ -40,8 +44,8 @@ func (f *fakeRemapDecider) KeepLegacyRemap(_ context.Context, in control.RemapCl
 	return control.RemapDecision{ProposalID: in.ProposalID, Decision: "kept_legacy"}, f.err
 }
 
-func (f *fakeRemapDecider) BulkApproveUnchangedRemaps(_ context.Context, by string) (control.RemapBulkResult, error) {
-	f.bulkBy, f.calledBy = by, "approve-unchanged"
+func (f *fakeRemapDecider) BulkApproveUnchangedRemaps(_ context.Context, ids []string, by string) (control.RemapBulkResult, error) {
+	f.bulkIDs, f.bulkBy, f.calledBy = ids, by, "approve-unchanged"
 	return control.RemapBulkResult{Approved: []control.RemapDecision{}, Skipped: []control.RemapBulkSkip{}}, f.err
 }
 
@@ -107,8 +111,8 @@ func TestRemapDecisions_RoutesAndErrorMapping(t *testing.T) {
 		}
 	}
 	f := &fakeRemapDecider{}
-	if rr := serveRemap(t, f, &person, "/v1/controls/remap-proposals/approve-unchanged", ""); rr.Code != http.StatusOK || f.bulkBy != person.UserID {
-		t.Errorf("approve-unchanged: %d by %q", rr.Code, f.bulkBy)
+	if rr := serveRemap(t, f, &person, "/v1/controls/remap-proposals/approve-unchanged", `{"proposal_ids":["p3","p4"]}`); rr.Code != http.StatusOK || f.bulkBy != person.UserID || !slices.Equal(f.bulkIDs, []string{"p3", "p4"}) {
+		t.Errorf("approve-unchanged: %d by %q ids %v", rr.Code, f.bulkBy, f.bulkIDs)
 	}
 	for _, body := range []string{`{"bogus":1}`, `{"scf_id":"IAC-60"} {"scf_id":"X"}`, `{} []`, `[1]`} {
 		f := &fakeRemapDecider{}
@@ -138,5 +142,47 @@ func TestRemapDecisions_RoutesAndErrorMapping(t *testing.T) {
 		if c.code == http.StatusInternalServerError && strings.Contains(rr.Body.String(), "boom") {
 			t.Errorf("internal error leaked: %s", rr.Body.String())
 		}
+	}
+}
+
+// #3437: a bulk call without a usable id list is a 400 that says what to
+// send. The real store checks the list before it opens a transaction, so a
+// nil pool proves nothing was approved.
+func TestRemapDecisions_BulkNeedsTheShownIDs(t *testing.T) {
+	t.Parallel()
+	person := credstore.Credential{ID: "key_p", TenantID: remapTestTenant, UserID: "11111111-1111-1111-1111-111111111111"}
+	const path = "/v1/controls/remap-proposals/approve-unchanged"
+	list := func(n int) string {
+		ids := make([]string, n)
+		for i := range ids {
+			ids[i] = uuid.NewString()
+		}
+		raw, err := json.Marshal(map[string][]string{"proposal_ids": ids})
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		return string(raw)
+	}
+	r := chi.NewRouter()
+	NewRemapDecisionsHandler(control.NewStore(nil)).RegisterRoutes(r)
+	for name, body := range map[string]string{
+		"no body": "", "no list": `{}`, "empty list": `{"proposal_ids":[]}`,
+		"not an id": `{"proposal_ids":["x"]}`, "over the limit": list(control.MaxBulkRemapProposals + 1),
+	} {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		ctx, err := tenancy.WithTenant(authctx.WithCredential(req.Context(), person), remapTestTenant)
+		if err != nil {
+			t.Fatalf("WithTenant: %v", err)
+		}
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, req.WithContext(ctx))
+		if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "send proposal_ids, the 1 to 500 ids") {
+			t.Errorf("%s: %d %s; want 400 saying what to send", name, rr.Code, rr.Body.String())
+		}
+	}
+	// A list at the limit is read whole, not cut short by the body cap.
+	f := &fakeRemapDecider{}
+	if rr := serveRemap(t, f, &person, path, list(control.MaxBulkRemapProposals)); rr.Code != http.StatusOK || len(f.bulkIDs) != control.MaxBulkRemapProposals {
+		t.Errorf("at the limit: %d, %d ids", rr.Code, len(f.bulkIDs))
 	}
 }

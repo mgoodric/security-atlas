@@ -9,19 +9,26 @@ metrics:
     category: audit
     name: Critical-findings SLA
     description: |
-      Fraction of P0/P1 audit findings closed within the
-      target time window (P0: 7 days, P1: 30 days by default).
+      Fraction of P0/P1 audit findings closed within 7 days (P0) or 30 days
+      (P1) of being raised. Covers findings still open or closed in the last
+      90 days; one that is open and not yet due counts neither way.
     unit: percent
     cadence: weekly
     compute_strategy: computed
     compute_evaluator: critical_findings_sla
     source_slices: ["027"]
+    reference_note: >-
+      The metric's API details include `closed_by_author`, the number of
+      findings closed by their own author.
     notes: |
-      Composes from audit_notes where severity='finding' AND
-      severity_band IN ('p0','p1'). Findings without a close-by
-      target inherit the default 7d/30d. The evaluator returns 1.0
-      (100% compliant) when zero P0/P1 findings exist in the window —
-      "no findings" is the desired board state.
+      P0 in 7 days, P1 in 30, from raising; an open P0 rated after day 7 is missed.
+      The deadline runs from when the finding was created, also when it is
+      rated later. A finding
+      is a shared top-level audit note of type finding; it uses its current
+      severity. Missed means closed late, or open past the deadline. Unrated
+      findings and replies are not counted. With nothing closed or past due
+      the metric shows no data and the reason. The closed_by_author detail
+      counts the findings that their own author closed.
 
   - id: mttr_critical_findings
     level: program

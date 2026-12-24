@@ -96,7 +96,8 @@ an exception is active (the state is `excepted`; `list_exceptions` shows which),
 the control bundle changed since it was evaluated, or a record dated before the
 evaluation was committed after it. A query that cannot be evaluated, or runs out
 of time, has the result `error`. Each query has 5 seconds and the whole
-explanation 10; one caller may run 2 explanations at once.
+explanation 10. One caller may run 2 explanations at once, or 1 when the
+server's database pool is small; all callers together may use half the pool.
 
 The records are listed only for admins, GRC engineers, approvers and control
 owners. Viewers and auditors get the rest with `records_withheld: true`, as they
@@ -144,7 +145,7 @@ refused with an error naming the field, and nothing is stored.
    model name and version, and when it was filed.
 3. A tenant admin decides: **Approve** or **Reject** (with a reason) on that
    page. The assistant's reply links to it (`approval_url`). Approving needs a
-   web sign-in (local password or SSO); if you signed in before this rule
+   web sign-in (local password); if you signed in before this rule
    shipped, sign out and in again. Only on
    approval does the platform apply the change, inside a single transaction. If
    applying fails, the reason is shown and the proposal stays pending. The

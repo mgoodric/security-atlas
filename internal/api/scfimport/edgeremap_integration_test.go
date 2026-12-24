@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/api"
@@ -269,6 +270,32 @@ func TestEdgeRemapQueue_ImportingReleaseBQueuesEachEdgeWithItsClass(t *testing.T
 	}
 }
 
+// digestOf is the content_digest the list gives for one proposal.
+func digestOf(t *testing.T, app *pgxpool.Pool, id string) string {
+	t.Helper()
+	list, err := crosswalkremap.NewStore(app).List(context.Background(), "", "")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	for _, p := range list {
+		if p.ID == id {
+			return p.ContentDigest
+		}
+	}
+	t.Fatalf("proposal %s is not listed", id)
+	return ""
+}
+
+// shownNow names proposals with the content each holds now.
+func shownNow(t *testing.T, app *pgxpool.Pool, ids ...string) []crosswalkremap.Shown {
+	t.Helper()
+	out := make([]crosswalkremap.Shown, len(ids))
+	for i, id := range ids {
+		out[i] = crosswalkremap.Shown{ProposalID: id, ContentDigest: digestOf(t, app, id)}
+	}
+	return out
+}
+
 func TestEdgeRemapDecide_ApproveCopiesTheEdgeAndLeavesTheLegacyOne(t *testing.T) {
 	admin, app := setupEdgeRemap(t, func(admin *pgxpool.Pool) {
 		// A non-default tier, so the copy has to carry it.
@@ -286,6 +313,7 @@ func TestEdgeRemapDecide_ApproveCopiesTheEdgeAndLeavesTheLegacyOne(t *testing.T)
 
 	d, err := store.Decide(ctx, crosswalkremap.DecideInput{
 		ProposalID: props["R-02"].id, Decision: crosswalkremap.StatusApproved, DecidedBy: approver, Reason: "cosmetic rename",
+		ContentDigest: digestOf(t, app, props["R-02"].id),
 	})
 	if err != nil {
 		t.Fatalf("approve: %v", err)
@@ -339,7 +367,8 @@ func TestEdgeRemapDecide_SplitNeedsAnAnchorInTheTargetRelease(t *testing.T) {
 	props := edgeProposals(t, admin)
 	who := uuid.NewString()
 	approve := func(code, scf string) (crosswalkremap.Decision, error) {
-		return store.Decide(ctx, crosswalkremap.DecideInput{ProposalID: props[code].id, Decision: crosswalkremap.StatusApproved, SCFID: scf, DecidedBy: who})
+		return store.Decide(ctx, crosswalkremap.DecideInput{ProposalID: props[code].id, Decision: crosswalkremap.StatusApproved, SCFID: scf, DecidedBy: who,
+			ContentDigest: digestOf(t, app, props[code].id)})
 	}
 
 	if _, err := approve("R-03", ""); !errors.Is(err, crosswalkremap.ErrAnchorRequired) {
@@ -386,8 +415,9 @@ func TestEdgeRemapDecide_RejectIsRevisitableKeepLegacyIsFinal(t *testing.T) {
 	id := edgeProposals(t, admin)["R-02"].id
 	legacy := legacyEdge(t, admin, "R-02")
 	who := uuid.NewString()
+	digest := digestOf(t, app, id)
 	decide := func(decision string) error {
-		_, err := store.Decide(ctx, crosswalkremap.DecideInput{ProposalID: id, Decision: decision, DecidedBy: who, Reason: "not yet"})
+		_, err := store.Decide(ctx, crosswalkremap.DecideInput{ProposalID: id, ContentDigest: digest, Decision: decision, DecidedBy: who, Reason: "not yet"})
 		return err
 	}
 	if err := decide(crosswalkremap.StatusRejected); err != nil {
@@ -440,7 +470,8 @@ func TestEdgeRemapDecide_BulkApprovesUnchangedOnly(t *testing.T) {
 		edgeProposals(t, admin)["R-02"].id); err != nil {
 		t.Fatalf("reclass R-02: %v", err)
 	}
-	res, err := store.BulkApproveUnchanged(ctx, uuid.NewString())
+	shown := shownNow(t, app, edgeProposals(t, admin)["R-02"].id)
+	res, err := store.BulkApproveUnchanged(ctx, shown, uuid.NewString())
 	if err != nil {
 		t.Fatalf("bulk: %v", err)
 	}
@@ -461,9 +492,178 @@ func TestEdgeRemapDecide_BulkApprovesUnchangedOnly(t *testing.T) {
 		requirementID(t, admin, "R-02"), anchorID(t, admin, edgeReleaseB, "TRM-20")); !ok {
 		t.Fatalf("bulk approval created no edge on TRM-20 in B")
 	}
-	again, err := store.BulkApproveUnchanged(ctx, uuid.NewString())
+	again, err := store.BulkApproveUnchanged(ctx, shown, uuid.NewString())
 	if err != nil || again.ApprovedCount != 0 {
 		t.Fatalf("re-run: %+v, %v; want nothing to do", again, err)
+	}
+}
+
+// #3437: bulk approval takes the ids the reviewer was shown, and checks each
+// again when it runs.
+func TestEdgeRemapDecide_BulkApprovesOnlyTheShownProposals(t *testing.T) {
+	admin, app := setupEdgeRemap(t, nil)
+	ctx := context.Background()
+	store := crosswalkremap.NewStore(app)
+	who := uuid.NewString()
+	props := edgeProposals(t, admin)
+	digests := map[string]string{} // as listed when the page was read
+	reclass := func(code string) {
+		t.Helper()
+		if _, err := admin.Exec(ctx, `UPDATE scf_edge_remap_proposals SET class = 'unchanged' WHERE id = $1`, props[code].id); err != nil {
+			t.Fatalf("reclass %s: %v", code, err)
+		}
+	}
+	approve := func(ids ...string) (crosswalkremap.BulkResult, map[string]string) {
+		t.Helper()
+		list := make([]crosswalkremap.Shown, len(ids))
+		for i, id := range ids {
+			list[i] = crosswalkremap.Shown{ProposalID: id, ContentDigest: digests[id]}
+			if list[i].ContentDigest == "" {
+				list[i].ContentDigest = "not-a-listed-one"
+			}
+		}
+		res, err := store.BulkApproveUnchanged(ctx, list, who)
+		if err != nil {
+			t.Fatalf("bulk: %v", err)
+		}
+		why := map[string]string{}
+		for _, s := range res.Skipped {
+			why[s.ProposalID] = s.Reason
+		}
+		return res, why
+	}
+	status := func(code, want string) {
+		t.Helper()
+		if got := edgeProposals(t, admin)[code].status; got != want {
+			t.Errorf("%s: status %s; want %s", code, got, want)
+		}
+	}
+	reclass("R-02")
+	for _, code := range []string{"R-02", "R-05"} {
+		digests[props[code].id] = digestOf(t, app, props[code].id)
+	}
+	shown := []string{props["R-02"].id}
+	// R-04 becomes approvable after the page was read.
+	reclass("R-04")
+
+	// The legacy edge is retired after R-02 was shown.
+	edge := legacyEdge(t, admin, "R-02")
+	if _, err := admin.Exec(ctx, `UPDATE fw_to_scf_edges SET retired_at = now() WHERE id = $1`, edge.ID); err != nil {
+		t.Fatalf("retire R-02: %v", err)
+	}
+	res, why := approve(shown...)
+	if res.ApprovedCount != 0 || len(res.Skipped) != 1 || !strings.HasPrefix(why[props["R-02"].id], "the legacy edge changed") {
+		t.Errorf("changed edge: %+v", res)
+	}
+	status("R-02", "open")
+	status("R-04", "open")
+
+	// Rejected after it was shown, a class that was never unchanged, and an
+	// unknown id.
+	if _, err := store.Decide(ctx, crosswalkremap.DecideInput{ProposalID: props["R-02"].id, Decision: crosswalkremap.StatusRejected, DecidedBy: who}); err != nil {
+		t.Fatalf("reject R-02: %v", err)
+	}
+	unknown := uuid.NewString()
+	res, why = approve(props["R-02"].id, props["R-05"].id, unknown)
+	if res.ApprovedCount != 0 || why[props["R-02"].id] != "proposal already decided (status rejected)" ||
+		why[props["R-05"].id] != "proposal is not unchanged (class no_successor)" || why[unknown] != "proposal not found" {
+		t.Errorf("skips: %+v", res)
+	}
+	status("R-02", "rejected")
+	status("R-04", "open")
+	status("R-05", "open")
+
+	for name, ids := range map[string][]crosswalkremap.Shown{
+		"none": nil, "not an id": {{ProposalID: "x", ContentDigest: "d"}},
+		"no digest": {{ProposalID: unknown}},
+		"too many":  make([]crosswalkremap.Shown, crosswalkremap.MaxBulkProposals+1),
+	} {
+		if _, err := store.BulkApproveUnchanged(ctx, ids, who); !errors.Is(err, crosswalkremap.ErrBulkIDs) {
+			t.Errorf("%s: err = %v; want ErrBulkIDs", name, err)
+		}
+	}
+}
+
+// #3437: an edge approval is final for every organisation, so it covers the
+// content that was shown. A crosswalk re-import rewrites an edge in place,
+// under the same proposal, so bulk and single approval compare a digest.
+func TestEdgeRemapDecide_ApprovalCoversTheContentShown(t *testing.T) {
+	admin, app := setupEdgeRemap(t, nil)
+	ctx := context.Background()
+	store := crosswalkremap.NewStore(app)
+	who := uuid.NewString()
+	id := edgeProposals(t, admin)["R-02"].id
+	if _, err := admin.Exec(ctx, `UPDATE scf_edge_remap_proposals SET class = 'unchanged' WHERE id = $1`, id); err != nil {
+		t.Fatalf("reclass R-02: %v", err)
+	}
+	legacy := legacyEdge(t, admin, "R-02")
+	edges := func() int {
+		t.Helper()
+		return countRowsOf(t, admin, `SELECT count(*) FROM fw_to_scf_edges WHERE framework_requirement_id = $1`, legacy.RequirementID)
+	}
+	for name, change := range map[string]string{
+		"relationship": `relationship_type = 'equal'`, // R-02 starts as intersects_with
+		"strength":     `strength = 0.3`,
+		"rationale":    `rationale = 'corrected'`,
+		"tier":         `mapping_tier = 'under_review'`,
+		"attribution":  `source_attribution = 'org_internal'`,
+	} {
+		shown := shownNow(t, app, id)
+		if _, err := admin.Exec(ctx, `UPDATE fw_to_scf_edges SET `+change+` WHERE id = $1`, legacy.ID); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		res, err := store.BulkApproveUnchanged(ctx, shown, who)
+		if err != nil || res.ApprovedCount != 0 || len(res.Skipped) != 1 || res.Skipped[0].Reason != "the mapping changed since you looked" {
+			t.Errorf("%s: bulk = %+v, %v; want it skipped", name, res, err)
+		}
+		if _, err := store.Decide(ctx, crosswalkremap.DecideInput{
+			ProposalID: id, Decision: crosswalkremap.StatusApproved, DecidedBy: who, ContentDigest: shown[0].ContentDigest,
+		}); !errors.Is(err, crosswalkremap.ErrContentChanged) {
+			t.Errorf("%s: single err = %v; want ErrContentChanged", name, err)
+		}
+		if got := edgeProposals(t, admin)["R-02"].status; got != "open" || edges() != 1 {
+			t.Fatalf("%s: proposal %s with %d edges; want open and only the legacy one", name, got, edges())
+		}
+	}
+	res, err := store.BulkApproveUnchanged(ctx, shownNow(t, app, id), who)
+	if err != nil || res.ApprovedCount != 1 || edges() != 2 {
+		t.Fatalf("approve what is shown now: %+v, %v", res, err)
+	}
+}
+
+// #3437: bulk approval locks only what it names, so a decision on another
+// edge does not refuse it.
+func TestEdgeRemapDecide_BulkLocksOnlyTheNamedProposals(t *testing.T) {
+	admin, app := setupEdgeRemap(t, nil)
+	ctx := context.Background()
+	store := crosswalkremap.NewStore(app)
+	props := edgeProposals(t, admin)
+	named, other := props["R-02"].id, props["R-04"].id
+	if _, err := admin.Exec(ctx, `UPDATE scf_edge_remap_proposals SET class = 'unchanged' WHERE id IN ($1, $2)`, named, other); err != nil {
+		t.Fatalf("reclass: %v", err)
+	}
+	shown := shownNow(t, app, named)
+	lock := func(id string) pgx.Tx {
+		t.Helper()
+		tx, err := admin.Begin(ctx)
+		if err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		t.Cleanup(func() { _ = tx.Rollback(ctx) })
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM scf_edge_remap_proposals WHERE id = $1 FOR UPDATE`, id); err != nil {
+			t.Fatalf("lock: %v", err)
+		}
+		return tx
+	}
+	held := lock(named)
+	if _, err := store.BulkApproveUnchanged(ctx, shown, uuid.NewString()); !errors.Is(err, crosswalkremap.ErrBulkRunning) {
+		t.Errorf("named one locked: err = %v; want ErrBulkRunning", err)
+	}
+	_ = held.Rollback(ctx)
+	lock(other)
+	res, err := store.BulkApproveUnchanged(ctx, shown, uuid.NewString())
+	if err != nil || res.ApprovedCount != 1 {
+		t.Fatalf("another one locked: %+v, %v; want R-02 approved", res, err)
 	}
 }
 
@@ -500,7 +700,7 @@ func TestEdgeRemap_FunctionsRefuseATenantContext(t *testing.T) {
 	id := edgeProposals(t, admin)["R-02"].id
 	for name, call := range map[string]string{
 		"scf_edge_remap_decide":              `SELECT 1 FROM scf_edge_remap_decide($1::uuid, 'approved', '', '', 'someone', false)`,
-		"scf_edge_remap_lock_open_unchanged": `SELECT 1 FROM scf_edge_remap_lock_open_unchanged() WHERE $1::uuid IS NOT NULL`,
+		"scf_edge_remap_lock_open_unchanged": `SELECT 1 FROM scf_edge_remap_lock_open_unchanged(ARRAY[$1::uuid])`,
 	} {
 		tx, err := app.Begin(ctx)
 		if err != nil {
@@ -521,6 +721,7 @@ func TestEdgeRemap_FunctionsRefuseATenantContext(t *testing.T) {
 	// Without a tenant context the same call goes through.
 	if _, err := crosswalkremap.NewStore(app).Decide(ctx, crosswalkremap.DecideInput{
 		ProposalID: id, Decision: crosswalkremap.StatusApproved, DecidedBy: uuid.NewString(),
+		ContentDigest: digestOf(t, app, id),
 	}); err != nil {
 		t.Fatalf("approve without a tenant context: %v", err)
 	}
@@ -563,6 +764,7 @@ func superAdminBearer(t *testing.T, srv *api.Server, tenant uuid.UUID) string {
 	user, _ := liveroletest.Person(t, srv, tenant.String(), "admin")
 	c := testjwt.AdminFor(tenant)
 	c.Subject = "user:" + user.String()
+	c.WebSignIn = true
 	return srv.IssueTestJWT(t, c)
 }
 
@@ -585,9 +787,9 @@ func TestEdgeRemapAPI_TenantAdminForbiddenSuperAdminSucceeds(t *testing.T) {
 	props := edgeProposals(t, admin)
 	base := "/v1/admin/crosswalk-edge-remap-proposals"
 	writes := []struct{ path, body string }{
-		{base + "/approve-unchanged", ""},
-		{base + "/" + props["R-02"].id + "/approve", `{}`},
-		{base + "/" + props["R-03"].id + "/approve", `{"scf_id":"TRM-30"}`},
+		{base + "/approve-unchanged", `{"proposals":[{"proposal_id":"` + props["R-02"].id + `","content_digest":"` + digestOf(t, app, props["R-02"].id) + `"}]}`},
+		{base + "/" + props["R-02"].id + "/approve", `{"content_digest":"` + digestOf(t, app, props["R-02"].id) + `"}`},
+		{base + "/" + props["R-03"].id + "/approve", `{"scf_id":"TRM-30","content_digest":"` + digestOf(t, app, props["R-03"].id) + `"}`},
 		{base + "/" + props["R-04"].id + "/reject", `{"reason":"no"}`},
 		{base + "/" + props["R-05"].id + "/keep-legacy", `{}`},
 	}
@@ -722,7 +924,7 @@ implementation_type: manual_attested
 	if mid := read(""); len(mid.Controls) != 0 {
 		t.Fatalf("with only the control remapped, coverage = %v; want none", bundles(mid))
 	}
-	if code, body := do(t, ts, http.MethodPost, "/v1/admin/crosswalk-edge-remap-proposals/"+edgeProposals(t, admin)["R-02"].id+"/approve", bearer, `{}`); code != http.StatusOK {
+	if code, body := do(t, ts, http.MethodPost, "/v1/admin/crosswalk-edge-remap-proposals/"+edgeProposals(t, admin)["R-02"].id+"/approve", bearer, `{"content_digest":"`+digestOf(t, app, edgeProposals(t, admin)["R-02"].id)+`"}`); code != http.StatusOK {
 		t.Fatalf("approve edge remap: %d %s", code, body)
 	}
 

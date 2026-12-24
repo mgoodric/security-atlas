@@ -315,6 +315,136 @@ test.describe("admin users management page", () => {
     await expect(authedPage.getByTestId("revoke-confirm-dialog")).toBeHidden();
   });
 
+  test("removing a membership says a super admin grant ended (#3288)", async ({
+    authedPage,
+  }) => {
+    await mockMe(authedPage, TENANT_A);
+    await authedPage.route("**/api/admin/users", async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            items: [SUPER_ROW_1, SUPER_ROW_2],
+            cross_tenant: true,
+          }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+    await authedPage.route("**/api/admin/users/revoke", async (route) => {
+      expect(route.request().postDataJSON()).toMatchObject({
+        remove_membership: true,
+      });
+      await route.fulfill({
+        json: { ok: true, super_admin_grant: "ended" },
+      });
+    });
+
+    await authedPage.goto("/admin/users");
+    await authedPage.getByTestId(`user-actions-${USER_2}`).click();
+    await authedPage.getByTestId(`revoke-user-${USER_2}`).click();
+
+    // The confirm dialog appears before any network call.
+    await expect(authedPage.getByTestId("revoke-confirm-dialog")).toBeVisible();
+    await authedPage.getByTestId("revoke-remove-membership").click();
+    await authedPage.getByTestId("revoke-confirm-submit").click();
+    // After success the dialog closes.
+    await expect(authedPage.getByTestId("revoke-confirm-dialog")).toBeHidden();
+    await expect(
+      authedPage.getByTestId("super-admin-grant-notice"),
+    ).toContainText("Removing the membership ended it");
+  });
+
+  for (const [outcome, notice] of [
+    ["not_restored", "did not bring the grant back"],
+    ["restored", "made the grant active again"],
+    ["held_no_sign_in", "but it still can\u2019t sign in"],
+  ]) {
+    test(`re-adding an account reports super_admin_grant ${outcome} (#3288)`, async ({
+      authedPage,
+    }) => {
+      await mockMe(authedPage, TENANT_A);
+      await authedPage.route("**/api/admin/tenants", async (route) => {
+        await route.fulfill({
+          json: { items: [{ id: TENANT_A, name: "Tenant A" }] },
+        });
+      });
+      await authedPage.route("**/api/admin/users", async (route) => {
+        if (route.request().method() === "GET") {
+          await route.fulfill({
+            json: { items: [WITHIN_ROW], cross_tenant: false },
+          });
+          return;
+        }
+        await route.fulfill({
+          json: {
+            user_id: USER_1,
+            tenant_id: TENANT_A,
+            roles: ["viewer"],
+            membership_created: false,
+            super_admin_grant: outcome,
+          },
+        });
+      });
+
+      await authedPage.goto("/admin/users");
+      await authedPage.getByTestId("open-assign-user").click();
+      await authedPage.getByTestId("assign-user-select").selectOption(USER_1);
+      await authedPage.getByTestId("assign-role-viewer").click();
+      await authedPage.getByTestId("assign-user-submit").click();
+      await expect(
+        authedPage.getByTestId("super-admin-grant-notice"),
+      ).toContainText(notice);
+    });
+  }
+
+  // #3458: the dialog can open before the session tenant has resolved. The
+  // pinned tenant it then shows must be the one it posts.
+  test("assign dialog opened before the session tenant resolves posts the pinned tenant (#3458)", async ({
+    authedPage,
+  }) => {
+    let resolveMe!: () => void;
+    const meHeld = new Promise<void>((resolve) => (resolveMe = resolve));
+    await authedPage.route("**/api/me", async (route) => {
+      await meHeld;
+      await route.fulfill({ json: { tenant_id: TENANT_A } });
+    });
+    await authedPage.route("**/api/admin/users", async (route) => {
+      if (route.request().method() === "GET") {
+        await route.fulfill({
+          json: { items: [WITHIN_ROW], cross_tenant: false },
+        });
+        return;
+      }
+      await route.fulfill({
+        json: { user_id: USER_1, tenant_id: TENANT_A, roles: ["viewer"] },
+      });
+    });
+
+    await authedPage.goto("/admin/users");
+    await authedPage.getByTestId("open-assign-user").click();
+    await expect(
+      authedPage.getByTestId("assign-tenant-unresolved"),
+    ).toBeVisible();
+    resolveMe();
+    await expect(authedPage.getByTestId("assign-tenant-pinned")).toHaveValue(
+      TENANT_A,
+    );
+
+    await authedPage.getByTestId("assign-user-select").selectOption(USER_1);
+    await authedPage.getByTestId("assign-role-viewer").click();
+    const posted = authedPage.waitForRequest(
+      (req) =>
+        req.method() === "POST" && req.url().endsWith("/api/admin/users"),
+    );
+    await authedPage.getByTestId("assign-user-submit").click();
+    expect((await posted).postDataJSON()).toMatchObject({
+      tenant_id: TENANT_A,
+    });
+  });
+
   // #1953: the revoke dialog lists the user's still-live minted keys. It
   // never revokes them on its own: a key goes only on a confirmed click.
   test("revoke dialog lists the user's live minted keys and never auto-revokes", async ({

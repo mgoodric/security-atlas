@@ -81,6 +81,7 @@ func (e env) tenant(t *testing.T) tenantEnv {
 		}
 		claims := testjwt.OwnerFor(uuid.MustParse(id), []string{string(role)})
 		claims.Subject = "user:" + uid.String()
+		claims.WebSignIn = true
 		return e.srv.IssueTestJWT(t, claims)
 	}
 	return tenantEnv{

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mgoodric/security-atlas/internal/control"
 	"github.com/mgoodric/security-atlas/internal/controlimport"
 )
 
@@ -47,80 +46,7 @@ func (a *decideAPI) server(t *testing.T) *httptest.Server {
 	return srv
 }
 
-func TestControlsImportApprove_WithCandidate(t *testing.T) {
-	resetControlsAuth(t)
-	api := &decideAPI{status: http.StatusOK, response: controlimport.RowDecision{
-		BatchID: "batch-1", RowID: "row-uuid-2", RowNumber: 2, ExternalID: "ORG-AC-01",
-		Status: controlimport.RowStatusApproved, DecidedBy: "user-1",
-		ControlID: "ctl-1", BundleID: "org-ac-01", SCFID: "IAC-06", SCFRelease: "2025.2",
-		ExternalRefs: []control.ExternalRef{
-			{System: "organisation", Kind: "reference", ID: "ORG-AC-01"},
-			{System: "soc2", Kind: "tested_under", ID: "CC6.1"},
-		},
-	}}
-	srv := api.server(t)
-
-	out, err := runImportCmd(t, "--endpoint", srv.URL, "--token", "tok-123",
-		"controls", "import", "approve", "batch-1", "2", "--candidate", "1", "--implementation-type", "automated")
-	if err != nil {
-		t.Fatalf("approve: %v\n%s", err, out)
-	}
-	if api.gotPath != "/v1/controls/imports/batch-1/rows/row-uuid-2/approve" || api.gotAuth != "Bearer tok-123" {
-		t.Errorf("request path=%q auth=%q", api.gotPath, api.gotAuth)
-	}
-	if api.gotBody["candidate_rank"] != float64(1) || api.gotBody["implementation_type"] != "automated" || api.gotBody["scf_id"] != nil {
-		t.Errorf("body = %v", api.gotBody)
-	}
-	for _, want := range []string{
-		"row 2  ORG-AC-01  approved",
-		"control: ctl-1 (bundle org-ac-01)",
-		"anchor:  IAC-06 in SCF release 2025.2",
-		"ref:     organisation reference ORG-AC-01",
-		"ref:     soc2 tested_under CC6.1",
-		"decided by user-1",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("output missing %q:\n%s", want, out)
-		}
-	}
-}
-
-func TestControlsImportApprove_WithSearchedAnchorAndRowID(t *testing.T) {
-	resetControlsAuth(t)
-	api := &decideAPI{status: http.StatusOK, response: controlimport.RowDecision{Status: controlimport.RowStatusApproved}}
-	srv := api.server(t)
-
-	out, err := runImportCmd(t, "--endpoint", srv.URL, "--token", "tok",
-		"controls", "import", "approve", "batch-1", "row-uuid-3", "--scf-id", "MON-02",
-		"--applicability-expr", `{"op":"eq","dim":"env","value":"prod"}`)
-	if err != nil {
-		t.Fatalf("approve: %v\n%s", err, out)
-	}
-	if api.gotPath != "/v1/controls/imports/batch-1/rows/row-uuid-3/approve" {
-		t.Errorf("path = %q", api.gotPath)
-	}
-	if api.gotBody["scf_id"] != "MON-02" || api.gotBody["candidate_rank"] != nil {
-		t.Errorf("body = %v", api.gotBody)
-	}
-	if appl, ok := api.gotBody["applicability_expr"].(map[string]any); !ok || appl["dim"] != "env" {
-		t.Errorf("applicability_expr = %v", api.gotBody["applicability_expr"])
-	}
-}
-
-func TestControlsImportApprove_NeedsExactlyOneAnchorChoice(t *testing.T) {
-	for _, args := range [][]string{
-		{"controls", "import", "approve", "batch-1", "2"},
-		{"controls", "import", "approve", "batch-1", "2", "--candidate", "1", "--scf-id", "IAC-06"},
-	} {
-		resetControlsAuth(t)
-		_, err := runImportCmd(t, append([]string{"--endpoint", "http://127.0.0.1:1", "--token", "tok"}, args...)...)
-		if err == nil || !strings.Contains(err.Error(), "exactly one of --candidate, --scf-id or --not-mapped") {
-			t.Errorf("%v: err = %v", args, err)
-		}
-	}
-}
-
-func TestControlsImportApprove_SurfacesRefusal(t *testing.T) {
+func TestControlsImportReject_SurfacesRefusal(t *testing.T) {
 	resetControlsAuth(t)
 	api := &decideAPI{status: http.StatusForbidden, response: map[string]string{
 		"error": "a person must approve or reject: sign in as a user",
@@ -128,24 +54,24 @@ func TestControlsImportApprove_SurfacesRefusal(t *testing.T) {
 	srv := api.server(t)
 
 	_, err := runImportCmd(t, "--endpoint", srv.URL, "--token", "machine",
-		"controls", "import", "approve", "batch-1", "row-uuid-2", "--candidate", "1")
+		"controls", "import", "reject", "batch-1", "row-uuid-2", "--reason", "no")
 	if err == nil || !strings.Contains(err.Error(), "HTTP 403") || !strings.Contains(err.Error(), "a person must approve") {
 		t.Fatalf("err = %v, want the API's 403", err)
 	}
 }
 
-func TestControlsImportApprove_UnknownRowNumber(t *testing.T) {
+func TestControlsImportReject_UnknownRowNumber(t *testing.T) {
 	resetControlsAuth(t)
 	api := &decideAPI{status: http.StatusOK}
 	srv := api.server(t)
 
 	_, err := runImportCmd(t, "--endpoint", srv.URL, "--token", "tok",
-		"controls", "import", "approve", "batch-1", "9", "--candidate", "1")
+		"controls", "import", "reject", "batch-1", "9", "--reason", "no")
 	if err == nil || !strings.Contains(err.Error(), "no staged row 9") {
 		t.Fatalf("err = %v", err)
 	}
 	if api.gotPath != "" {
-		t.Errorf("approve was sent to %q", api.gotPath)
+		t.Errorf("reject was sent to %q", api.gotPath)
 	}
 }
 
@@ -204,42 +130,6 @@ func TestControlsImportShow_PrintsDecisions(t *testing.T) {
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
-		}
-	}
-}
-
-func TestControlsImportApprove_NotMapped(t *testing.T) {
-	resetControlsAuth(t)
-	api := &decideAPI{status: http.StatusOK, response: controlimport.RowDecision{
-		BatchID: "batch-1", RowID: "row-uuid-2", RowNumber: 2, ExternalID: "ORG-AC-01",
-		Status: controlimport.RowStatusApproved, DecidedBy: "user-1",
-		ControlID: "ctl-1", BundleID: "org-ac-01", NotMapped: true,
-	}}
-	srv := api.server(t)
-
-	out, err := runImportCmd(t, "--endpoint", srv.URL, "--token", "tok-123",
-		"controls", "import", "approve", "batch-1", "2", "--not-mapped")
-	if err != nil {
-		t.Fatalf("approve: %v\n%s", err, out)
-	}
-	if len(api.gotBody) != 1 || api.gotBody["not_mapped"] != true {
-		t.Errorf("body = %v, want only not_mapped", api.gotBody)
-	}
-	if !strings.Contains(out, "anchor:  not mapped yet") {
-		t.Errorf("output:\n%s", out)
-	}
-}
-
-func TestControlsImportApprove_NeedsExactlyOneChoice(t *testing.T) {
-	for _, extra := range [][]string{nil, {"--not-mapped", "--candidate", "1"}, {"--not-mapped", "--scf-id", "IAC-06"}} {
-		resetControlsAuth(t)
-		api := &decideAPI{status: http.StatusOK}
-		srv := api.server(t)
-		args := append([]string{"--endpoint", srv.URL, "--token", "tok-123",
-			"controls", "import", "approve", "batch-1", "2"}, extra...)
-		out, err := runImportCmd(t, args...)
-		if err == nil || !strings.Contains(err.Error(), "exactly one of") || api.gotPath != "" {
-			t.Errorf("%v: err = %v path = %q\n%s", extra, err, api.gotPath, out)
 		}
 	}
 }

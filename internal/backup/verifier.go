@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
@@ -20,10 +21,10 @@ import (
 // smoke check, then DROPs the ephemeral database — even on failure (P0-510-2 /
 // D6: no standing second copy). It records a backup_runs (kind=verify) row.
 //
-// migratorDSN MUST be the BYPASSRLS migrator DSN; the role needs CREATE
-// DATABASE on the cluster. maintenanceDB is the cluster database the verifier
-// connects to in order to CREATE/DROP the ephemeral DB (it cannot do that from
-// within the DB being created).
+// migratorDSN MUST be the BYPASSRLS migrator DSN; the role needs CREATEDB.
+// maintenanceDB is the cluster database the verifier connects to in order to
+// CREATE/DROP the ephemeral DB (it cannot do that from within the DB being
+// created).
 type Verifier struct {
 	pool          *pgxpool.Pool
 	target        Target
@@ -32,6 +33,12 @@ type Verifier struct {
 	logger        *slog.Logger
 	now           func() time.Time
 	alert         func(ctx context.Context, summary string)
+	// limit bounds one restore check, which holds the backup lock.
+	limit time.Duration
+	// stuckAfter is as on Backuper. Zero derives it from limit.
+	stuckAfter time.Duration
+	// waitClock times the wait for the lock. Nil is time.Now.
+	waitClock func() time.Time
 }
 
 // NewVerifier constructs a Verifier.
@@ -49,6 +56,19 @@ func NewVerifier(pool *pgxpool.Pool, target Target, migratorDSN, maintenanceDB s
 		maintenanceDB: maintenanceDB,
 		logger:        logger,
 		now:           time.Now,
+		limit:         verifyLimitFactor * DefaultMaxDuration,
+	}
+}
+
+// verifyLimitFactor is how many times longer than a backup a restore check may
+// take: it replays every row and reads the artifact twice.
+const verifyLimitFactor = 4
+
+// SetBackupLimit derives the restore check's time limit from the limit on one
+// backup (Config.MaxDuration). Zero keeps the default.
+func (v *Verifier) SetBackupLimit(backup time.Duration) {
+	if backup > 0 {
+		v.limit = verifyLimitFactor * backup
 	}
 }
 
@@ -61,14 +81,83 @@ type VerifyResult struct {
 	Name    string
 	Tables  int
 	Outcome string
+	// NextIn, on a check that was not due, is when to look again.
+	NextIn time.Duration
 }
 
-// VerifyOnce restores + smoke-checks the latest successful backup. It always
-// records a backup_runs (verify) row; on failure records outcome=failed and
-// fires the alert hook. Exposed for the scheduler tick AND the integration
-// test.
+// VerifyOnce waits for the backup lock, then restores + smoke-checks the
+// latest successful backup at this replica's target. It records a backup_runs
+// (verify) row; on failure records outcome=failed and fires the alert hook.
+//
+// Outcome is "skipped", with no row and no alert, when the only successful
+// backups are at other targets: they belong to other replicas.
 func (v *Verifier) VerifyOnce(ctx context.Context) (VerifyResult, error) {
-	startRow, err := dbx.New(v.pool).StartBackupRun(ctx, dbx.StartBackupRunParams{Kind: "verify"})
+	return v.verify(ctx, 0)
+}
+
+// VerifyIfDue is the scheduled form: it also does nothing when this target was
+// verified recently enough for the interval.
+func (v *Verifier) VerifyIfDue(ctx context.Context, interval time.Duration) (VerifyResult, error) {
+	return v.verify(ctx, interval)
+}
+
+func (v *Verifier) verify(ctx context.Context, interval time.Duration) (res VerifyResult, err error) {
+	waiter := lockWaiter{after: v.stuckAfter, every: reportEvery(interval), report: v.reportStuck, now: v.waitClock}
+	if waiter.after <= 0 {
+		waiter.after = stuckAfter(v.limit)
+	}
+	err = withBackupLock(ctx, v.pool, v.logger, waiter, func(ctx context.Context, _ *lockHold) error {
+		var werr error
+		res, werr = v.verifyLocked(ctx, interval)
+		return werr
+	})
+	return res, err
+}
+
+// reportStuck is Backuper.reportStuck for a restore check.
+func (v *Verifier) reportStuck(ctx context.Context, summary string) {
+	recordStuck(ctx, v.pool, v.logger, dbx.StartBackupRunParams{Kind: "verify"}, summary)
+	if v.alert != nil {
+		v.alert(ctx, "restore-verification failed: "+summary)
+	}
+}
+
+func (v *Verifier) verifyLocked(parent context.Context, interval time.Duration) (VerifyResult, error) {
+	ctx, cancel := context.WithTimeout(parent, v.limit)
+	defer cancel()
+	q := dbx.New(v.pool)
+
+	var latest dbx.BackupRun
+	var at *string
+	location, lookupErr := v.target.Location(ctx)
+	lookupReason := "reach the backup target"
+	if lookupErr == nil {
+		at = &location
+		if interval > 0 {
+			wait, due, err := nextDue(parent, q, "verify", location, interval)
+			if err != nil {
+				return VerifyResult{}, fmt.Errorf("verify: look for a recent check: %w", err)
+			}
+			if !due {
+				v.logger.Info("restore-verification not due: this target was checked recently", "next_in", wait.Round(time.Second).String())
+				return VerifyResult{Outcome: "skipped", NextIn: wait}, nil
+			}
+		}
+		latest, lookupErr = q.LatestSucceededBackupAt(parent, location)
+		lookupReason = "lookup latest backup"
+		if errors.Is(lookupErr, pgx.ErrNoRows) {
+			lookupReason = "no backup to verify"
+			switch _, err := q.LatestSucceededBackup(parent); {
+			case err == nil:
+				v.logger.Warn("restore-verification skipped: no successful backup at this target yet", "location", location)
+				return VerifyResult{Outcome: "skipped"}, nil
+			case !errors.Is(err, pgx.ErrNoRows):
+				lookupReason, lookupErr = "lookup latest backup", err
+			}
+		}
+	}
+
+	startRow, err := q.StartBackupRun(parent, dbx.StartBackupRunParams{Kind: "verify", Location: at})
 	if err != nil {
 		return VerifyResult{}, fmt.Errorf("verify: start run: %w", err)
 	}
@@ -76,24 +165,30 @@ func (v *Verifier) VerifyOnce(ctx context.Context) (VerifyResult, error) {
 	res := VerifyResult{RunID: runID, Outcome: "running"}
 
 	fail := func(reason string, cause error) (VerifyResult, error) {
+		if parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			reason = fmt.Sprintf("exceeded the %s time limit (%d times %s)", v.limit, verifyLimitFactor, envMaxDuration)
+		}
 		v.logger.Error("restore-verification failed", "run", runID, "reason", reason, "err", errString(cause))
-		_, _ = dbx.New(v.pool).FinishBackupRunFailed(ctx, dbx.FinishBackupRunFailedParams{
+		rctx, done := recordContext(parent)
+		defer done()
+		_, _ = q.FinishBackupRunFailed(rctx, dbx.FinishBackupRunFailedParams{
 			ID:     startRow.ID,
 			Detail: boundDetail(reason),
 		})
 		res.Outcome = "failed"
 		if v.alert != nil {
-			v.alert(ctx, "restore-verification failed: "+reason)
+			actx, adone := alertContext(parent)
+			defer adone()
+			v.alert(actx, "restore-verification failed: "+reason)
 		}
 		return res, fmt.Errorf("verify: %s: %w", reason, cause)
 	}
 
-	latest, err := dbx.New(v.pool).LatestSucceededBackup(ctx)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return fail("no backup to verify", errors.New("no successful backup exists"))
+	if errors.Is(lookupErr, pgx.ErrNoRows) {
+		return fail(lookupReason, errors.New("no successful backup exists"))
 	}
-	if err != nil {
-		return fail("lookup latest backup", err)
+	if lookupErr != nil {
+		return fail(lookupReason, lookupErr)
 	}
 	if latest.ArtifactName == nil {
 		return fail("latest backup has no artifact", errors.New("nil artifact name"))
@@ -115,11 +210,18 @@ func (v *Verifier) VerifyOnce(ctx context.Context) (VerifyResult, error) {
 	// Restore into an ephemeral DB, smoke-check, then DROP — even on failure.
 	tables, err := v.restoreAndSmoke(ctx, name, latest.ContentHash)
 	if err != nil {
-		return fail("restore+smoke", err)
+		reason := "restore+smoke"
+		var denied *noCreateDBError
+		if errors.As(err, &denied) {
+			reason += ": " + denied.Error()
+		}
+		return fail(reason, err)
 	}
 	res.Tables = tables
 
-	if _, err := dbx.New(v.pool).FinishBackupRunSucceeded(ctx, dbx.FinishBackupRunSucceededParams{
+	rctx, done := recordContext(parent)
+	defer done()
+	if _, err := q.FinishBackupRunSucceeded(rctx, dbx.FinishBackupRunSucceededParams{
 		ID:           startRow.ID,
 		ArtifactName: &name,
 		SizeBytes:    size,
@@ -160,6 +262,10 @@ func (v *Verifier) restoreAndSmoke(ctx context.Context, name, wantHash string) (
 	defer func() { _ = admin.Close(ctx) }()
 
 	if _, err := admin.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s", quoteIdent(ephemeralName))); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == insufficientPrivilege {
+			err = &noCreateDBError{role: admin.Config().User, cause: err}
+		}
 		return 0, fmt.Errorf("create ephemeral db: %w", err)
 	}
 	// P0-510-2: ALWAYS drop the ephemeral DB, even if the smoke check fails
@@ -186,6 +292,23 @@ func (v *Verifier) restoreAndSmoke(ctx context.Context, name, wantHash string) (
 
 	return smokeCheck(ctx, eph)
 }
+
+// insufficientPrivilege is the SQLSTATE of a refused CREATE DATABASE.
+const insufficientPrivilege = "42501"
+
+// noCreateDBError is a restore check refused its scratch database. Its text is
+// recorded on the run and alerted, so it says how to put it right (#3362).
+type noCreateDBError struct {
+	role  string
+	cause error
+}
+
+func (e *noCreateDBError) Error() string {
+	return fmt.Sprintf("role %s may not create the scratch database; as a superuser, or an admin role with CREATEDB that may alter %s, run: ALTER ROLE %s CREATEDB;",
+		e.role, e.role, quoteIdent(e.role))
+}
+
+func (e *noCreateDBError) Unwrap() error { return e.cause }
 
 // replayBatchBytes is how much SQL is gathered before it is sent to the
 // server, to save a round trip per row.

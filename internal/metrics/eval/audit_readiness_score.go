@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/mgoodric/security-atlas/internal/freshness"
 )
 
 // auditReadinessScoreEvaluator computes a composite "are we ready?" score.
@@ -16,8 +16,9 @@ import (
 // = the product of "has the period been opened for every framework" and
 // "is the evidence fresh". Either factor missing knocks the score down.
 //
-// A tenant with zero activated framework_scopes, or zero evidence_freshness
-// rows, returns the empty marker (see noData).
+// The freshness factor counts active control versions as freshness.Store.List
+// does (#3360). A tenant with zero activated framework_scopes, or no freshness
+// read-model rows, returns the empty marker (see noData).
 //
 // Schema note: `framework_scopes` carries `framework_version_id`, not
 // `framework_id` — the framework id lives one hop away on
@@ -32,7 +33,10 @@ import (
 // audit_readiness value alongside the frozen-period snapshot's own
 // dedicated read; mixing the two would conflate "ready now" with "was
 // ready at frozen_at". Documented in the slice's decisions log (D5).
-type auditReadinessScoreEvaluator struct{ pool *pgxpool.Pool }
+type auditReadinessScoreEvaluator struct {
+	db        tenantDB
+	freshness *freshness.Store
+}
 
 func (e *auditReadinessScoreEvaluator) Name() string { return "audit_readiness_score" }
 
@@ -49,23 +53,20 @@ func (e *auditReadinessScoreEvaluator) Compute(ctx context.Context) (Result, err
 			FROM audit_periods ap
 			JOIN framework_versions fv ON fv.id = ap.framework_version_id
 			WHERE ap.status IN ('open', 'fieldwork')
-		),
-		freshness AS (
-			SELECT
-				COUNT(*)                                  AS total,
-				COUNT(*) FILTER (WHERE is_stale = FALSE)  AS fresh
-			FROM evidence_freshness
 		)
 		SELECT
 			(SELECT COUNT(*) FROM frameworks)                                                    AS frameworks_total,
-			(SELECT COUNT(*) FROM frameworks f WHERE EXISTS (SELECT 1 FROM periods p WHERE p.framework_id = f.framework_id)) AS frameworks_with_period,
-			(SELECT total   FROM freshness)                                                      AS freshness_total,
-			(SELECT fresh   FROM freshness)                                                      AS freshness_fresh
+			(SELECT COUNT(*) FROM frameworks f WHERE EXISTS (SELECT 1 FROM periods p WHERE p.framework_id = f.framework_id)) AS frameworks_with_period
 	`
-	var fwTotal, fwWithPeriod, frTotal, frFresh int
-	if err := e.pool.QueryRow(ctx, query).Scan(&fwTotal, &fwWithPeriod, &frTotal, &frFresh); err != nil {
+	var fwTotal, fwWithPeriod int
+	if err := e.db.scanRow(ctx, []any{&fwTotal, &fwWithPeriod}, query); err != nil {
 		return Result{}, fmt.Errorf("audit_readiness_score: query: %w", err)
 	}
+	rows, err := e.freshness.List(ctx)
+	if err != nil {
+		return Result{}, fmt.Errorf("audit_readiness_score: %w", err)
+	}
+	frTotal, frFresh := freshness.Counts(rows)
 	return auditReadinessScoreResult(fwTotal, fwWithPeriod, frTotal, frFresh), nil
 }
 

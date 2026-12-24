@@ -1,6 +1,6 @@
 -- Slice 124 — unified audit-log aggregation query.
 --
--- One SQL statement: UNION ALL across the nine per-domain audit-log tables,
+-- One SQL statement: UNION ALL across the per-domain audit-log tables,
 -- each projected to the canonical Entry shape
 -- (occurred_at, actor_id, tenant_id, kind, target_type, target_id, action,
 --  payload_json, subject_module),
@@ -426,20 +426,60 @@ WITH unified AS (
     UNION ALL
 
     -- 20. framework_import_audit_log (#3219): an organisation's own
-    -- framework or version added from a file.
+    -- framework or version added from a file, renamed or removed (#3327).
     SELECT
         occurred_at,
         actor          AS actor_id,
         tenant_id,
         'framework_import'::text AS kind,
-        'framework_version'::text AS target_type,
-        framework_version_id::text AS target_id,
+        CASE WHEN framework_version_id IS NULL THEN 'framework' ELSE 'framework_version' END::text AS target_type,
+        COALESCE(framework_version_id, framework_id)::text AS target_id,
         action,
         id             AS row_id,
         subject_module,
         (to_jsonb(fi) - 'tenant_id' - 'occurred_at' - 'actor'
             - 'action' - 'framework_version_id' - 'subject_module')::jsonb AS payload_json
     FROM framework_import_audit_log fi
+
+    UNION ALL
+
+    -- 21. scim_audit_log (#3412): a user changed by the identity provider
+    -- over SCIM. The writer is a SCIM credential, neither a user nor an
+    -- API key, so the actor is the machine actor `system:scim` and the
+    -- credential id stays in the payload.
+    SELECT
+        occurred_at,
+        'system:scim'::text AS actor_id,
+        tenant_id,
+        'scim'::text   AS kind,
+        'user'::text   AS target_type,
+        COALESCE(target_user_id::text, '') AS target_id,
+        action,
+        id             AS row_id,
+        subject_module,
+        (to_jsonb(sc) - 'tenant_id' - 'occurred_at'
+            - 'action' - 'target_user_id' - 'subject_module')::jsonb AS payload_json
+    FROM scim_audit_log sc
+
+    UNION ALL
+
+    -- 22. group_role_audit_log (#3412): a role granted or revoked by an
+    -- IdP group mapping. The table records no person, so the actor is the
+    -- machine actor `system:group-mapping`; role, source and group are in
+    -- the payload.
+    SELECT
+        occurred_at,
+        'system:group-mapping'::text AS actor_id,
+        tenant_id,
+        'group_role'::text AS kind,
+        'user'::text   AS target_type,
+        user_id        AS target_id,
+        change         AS action,
+        id             AS row_id,
+        subject_module,
+        (to_jsonb(gr) - 'tenant_id' - 'occurred_at'
+            - 'change' - 'user_id' - 'subject_module')::jsonb AS payload_json
+    FROM group_role_audit_log gr
 )
 -- Slice 129 — LEFT JOIN onto users to resolve human-readable actor_name.
 --
@@ -506,6 +546,9 @@ WHERE unified.occurred_at >= sqlc.arg('from_ts')::timestamptz
           -- #2172: a member's module access, like a module switch, is
           -- tenant administration.
           AND unified.kind <> 'module_access'
+          -- #3412: provisioning and group-derived roles are tenant
+          -- administration too.
+          AND unified.kind NOT IN ('scim', 'group_role')
           AND (unified.kind <> 'me' OR unified.actor_id = sqlc.arg('caller_user_id')::text)
       )
   )
@@ -538,7 +581,7 @@ LIMIT sqlc.arg('limit_n')::integer;
 -- for the Activity page's actor picker. A person or API key is listed
 -- from /v1/people instead, so only these shapes are returned.
 --
--- The branches mirror ListUnifiedAuditLog's seventeen sources, projected to
+-- The branches mirror ListUnifiedAuditLog's sources, projected to
 -- what the visibility rules read: the same window, the slice 270
 -- non-privileged predicate and the slice 669 read-telemetry predicate.
 -- `TestMachineActorsQueryMirrorsUnifiedLog` fails when a source is added
@@ -635,6 +678,12 @@ WITH unified AS (
     UNION ALL
     SELECT occurred_at, actor, 'framework_import', action, '', ''
     FROM framework_import_audit_log
+    UNION ALL
+    SELECT occurred_at, 'system:scim', 'scim', action, '', ''
+    FROM scim_audit_log
+    UNION ALL
+    SELECT occurred_at, 'system:group-mapping', 'group_role', change, '', ''
+    FROM group_role_audit_log
 ),
 tuples AS (
     SELECT DISTINCT
@@ -653,6 +702,7 @@ tuples AS (
           OR (
               unified.kind <> 'feature_flag'
               AND unified.kind <> 'module_access'
+              AND unified.kind NOT IN ('scim', 'group_role')
               AND unified.kind <> 'me'
           )
       )

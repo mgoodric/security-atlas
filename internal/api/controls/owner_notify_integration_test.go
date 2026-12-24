@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -24,6 +25,7 @@ type ownedNote struct {
 		Link     string `json:"link"`
 		Controls []struct {
 			ControlID string `json:"control_id"`
+			Title     string `json:"title"`
 			Action    string `json:"action"`
 			Link      string `json:"link"`
 		} `json:"controls"`
@@ -261,5 +263,24 @@ func TestOwnerAssigned_BulkSelfAndMute(t *testing.T) {
 	assignOwner(t, s, admin, ids[0], mutedID)
 	if got := ownerNotes(t, s, muted); len(got) != 0 {
 		t.Fatalf("muted kind was written: %+v", got)
+	}
+}
+
+// #3344: the notification names the control by its own ID.
+func TestOwnerAssigned_NamesControlByOwnID(t *testing.T) {
+	s := setupHTTP(t)
+	cleanupOwnerRows(t, s)
+	_, admin := s.session("admin")
+	ownerID, owner := s.session("control_owner")
+	controlID := activeControl(t, s, "owner_3344_named")
+	if _, err := s.admin.Exec(t.Context(), `UPDATE controls SET external_refs = $2::jsonb WHERE id = $1`,
+		controlID, `[{"system":"organisation","kind":"reference","id":"ACME-21"}]`); err != nil {
+		t.Fatalf("set own ID: %v", err)
+	}
+	assignOwner(t, s, admin, controlID, ownerID)
+	notes := ownerNotes(t, s, owner)
+	if len(notes) != 1 || len(notes[0].Payload.Controls) != 1 ||
+		!strings.HasPrefix(notes[0].Payload.Controls[0].Title, "ACME-21 — ") {
+		t.Fatalf("notifications = %+v", notes)
 	}
 }

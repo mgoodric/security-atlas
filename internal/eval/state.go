@@ -7,8 +7,9 @@
 // migration _027).
 //
 // Constitutional invariant #2 — ingestion and evaluation are separated
-// stages — is enforced structurally: this package's only writer
-// (Store.appendEvaluation) has exactly one INSERT target, control_evaluations.
+// stages — is enforced structurally: this package's only writes are its own
+// control_evaluations (Store.appendEvaluation) and
+// control_evaluation_failures (#3263), neither of which is the evidence ledger.
 // It imports no ingestion-side write path. The evidence ledger is also
 // append-only at the RLS layer (slice 013: no UPDATE/DELETE policy under
 // FORCE), so even a bug here cannot mutate the source-of-truth record.

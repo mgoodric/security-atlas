@@ -32,6 +32,7 @@ export const PAGE_TITLES = {
   "/audits": "Audit periods",
   "/framework-scopes": "Framework scopes",
   "/board-packs": "Board packs",
+  "/board-packs/narrative": "Board narrative",
   "/csf": "CSF assessment",
   "/oscal/component-definitions": "Vendor claims",
   "/policies": "Policies",

@@ -66,6 +66,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState, type ReactNode } from "react";
 
+import { ControlEvaluationFailureNote } from "@/components/control/evaluation-failure";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -89,6 +90,8 @@ import {
   inconclusiveSince,
   rollupResult,
 } from "@/lib/attest-evaluation";
+import { LeftBehindNotice } from "@/components/control/left-behind-notice";
+import { fetchControlVersions } from "@/lib/api/unmapped";
 import { enumLabel } from "@/lib/labels/enum-labels";
 import { relativeTimeOrNever } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
@@ -246,6 +249,18 @@ export function ControlHeaderActions({
         predicate: (q) => q.queryKey[2] !== "state",
       });
     },
+    // #3263: a failed run is recorded on the control; read it back.
+    onError: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["control", controlID] });
+    },
+  });
+
+  // #3373: what earlier versions still hold, read from the server so it
+  // survives a reload. Without the note authors, which only the History tab
+  // shows.
+  const versions = useQuery({
+    queryKey: ["control", controlID, "versions", "links"],
+    queryFn: () => fetchControlVersions(controlID, { noteAuthors: false }),
   });
 
   const upload = useMutation({
@@ -352,6 +367,17 @@ export function ControlHeaderActions({
             {upload.isPending ? "Uploading…" : "Upload"}
           </Button>
         </form>
+      )}
+
+      <LeftBehindNotice links={versions.data?.links_left_behind} />
+      {versions.isError && (
+        <p
+          role="alert"
+          className="text-xs text-destructive"
+          data-testid="control-left-behind-error"
+        >
+          Could not check for links left on earlier versions.
+        </p>
       )}
 
       {evaluate.isError && (
@@ -468,6 +494,12 @@ export function ControlStateStrip({
           </StripCell>
           {children}
         </dl>
+        {state?.evaluation_failure ? (
+          <ControlEvaluationFailureNote
+            failure={state.evaluation_failure}
+            hasStates={state.states.length > 0}
+          />
+        ) : null}
         {attestation.timedOut && (
           <p
             role="alert"

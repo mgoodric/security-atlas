@@ -71,6 +71,9 @@ func (s *Server) registerGraph(root *chi.Mux) {
 	root.Get("/v1/mapping-overlays", overlaysH.List)
 	root.Post("/v1/mapping-overlays/{id}/retire", overlaysH.Retire)
 	root.Post("/v1/mapping-overlays/import", overlaysH.Import)
+	// #3349: carry mappings to a corrected version of your own framework.
+	root.Get("/v1/mapping-overlays/carry-over", overlaysH.CarryOverPlan)
+	root.Post("/v1/mapping-overlays/carry-over", overlaysH.CarryOver)
 	root.Get("/v1/mapping-overlays/export", overlaysH.Export)
 	// #1801: the "audited under" report.
 	root.Get("/v1/mapping-overlays/audited-under", overlaysH.AuditedUnder)

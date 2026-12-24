@@ -17,6 +17,7 @@ SELECT
     c.id               AS control_id,
     c.bundle_id        AS control_bundle_id,
     c.title            AS control_title,
+    control_own_id(c.external_refs) AS control_org_id,
     c.anchor_fit,
     c.anchor_fit_note,
     c.scf_anchor_id,
@@ -31,8 +32,12 @@ SELECT
     count(*) OVER ()::int AS total
 FROM controls c
 CROSS JOIN LATERAL jsonb_array_elements(c.external_refs) ref
-JOIN frameworks f             ON f.slug = ref->>'system' AND f.tenant_id IS NULL
-JOIN framework_versions fv    ON fv.framework_id = f.id AND fv.tenant_id IS NULL AND fv.status = 'current'
+JOIN frameworks f             ON f.slug = ref->>'system'
+    AND (f.tenant_id = $1 OR (f.tenant_id IS NULL AND NOT EXISTS (
+          SELECT 1 FROM frameworks own
+          JOIN framework_versions ov ON ov.framework_id = own.id AND ov.status = 'current'
+          WHERE own.tenant_id = $1 AND own.slug = f.slug)))
+JOIN framework_versions fv    ON fv.framework_id = f.id AND fv.tenant_id IS NOT DISTINCT FROM f.tenant_id AND fv.status = 'current'
 JOIN framework_requirements r ON r.framework_version_id = fv.id AND r.code = ref->>'id'
 LEFT JOIN scf_anchors a         ON a.id = c.scf_anchor_id
 LEFT JOIN framework_versions av ON av.id = a.framework_version_id
@@ -63,6 +68,7 @@ type ListAuditedUnderGapsRow struct {
 	ControlID        pgtype.UUID `json:"control_id"`
 	ControlBundleID  string      `json:"control_bundle_id"`
 	ControlTitle     string      `json:"control_title"`
+	ControlOrgID     string      `json:"control_org_id"`
 	AnchorFit        string      `json:"anchor_fit"`
 	AnchorFitNote    *string     `json:"anchor_fit_note"`
 	ScfAnchorID      pgtype.UUID `json:"scf_anchor_id"`
@@ -85,8 +91,8 @@ type ListAuditedUnderGapsRow struct {
 // One row per (active control, tested-under criterion) pair the control's
 // anchor does not reach. A tested-under reference is an external_refs
 // element with kind 'tested_under': system is the framework slug, id the
-// requirement code, resolved in the framework's CURRENT version of the
-// global catalog. A reference that resolves to no requirement there is not
+// requirement code, resolved in the framework's CURRENT version, bundled
+// or the organisation's own (#3221). A reference that resolves to no requirement there is not
 // a row (it names no criterion the report could close).
 //
 // "Reaches" is coverage's rule: a live edge in effective_fw_to_scf_edges
@@ -99,6 +105,8 @@ type ListAuditedUnderGapsRow struct {
 // (#2324); their distinct non-empty notes join with "; ". row_limit caps
 // the rows; total counts every row before the cap, so the caller knows
 // whether the report was truncated.
+// #3221: the organisation's own framework wins over a bundled one with the
+// same slug, as control import resolves it.
 func (q *Queries) ListAuditedUnderGaps(ctx context.Context, arg ListAuditedUnderGapsParams) ([]ListAuditedUnderGapsRow, error) {
 	rows, err := q.db.Query(ctx, listAuditedUnderGaps, arg.TenantID, arg.FrameworkSlug, arg.RowLimit)
 	if err != nil {
@@ -112,6 +120,7 @@ func (q *Queries) ListAuditedUnderGaps(ctx context.Context, arg ListAuditedUnder
 			&i.ControlID,
 			&i.ControlBundleID,
 			&i.ControlTitle,
+			&i.ControlOrgID,
 			&i.AnchorFit,
 			&i.AnchorFitNote,
 			&i.ScfAnchorID,
@@ -203,6 +212,7 @@ SELECT
     c.id               AS control_id,
     c.bundle_id        AS control_bundle_id,
     c.title            AS control_title,
+    control_own_id(c.external_refs) AS control_org_id,
     coalesce(ref->>'system', '')::text AS ref_system,
     coalesce(ref->>'id', '')::text     AS ref_code,
     coalesce(string_agg(DISTINCT nullif(ref->>'note', ''), '; ' ORDER BY nullif(ref->>'note', '')), '')::text AS tested_under_note,
@@ -216,9 +226,14 @@ WHERE c.tenant_id = $1
   AND NOT EXISTS (
       SELECT 1
       FROM frameworks f
-      JOIN framework_versions fv    ON fv.framework_id = f.id AND fv.tenant_id IS NULL AND fv.status = 'current'
+      JOIN framework_versions fv    ON fv.framework_id = f.id AND fv.tenant_id IS NOT DISTINCT FROM f.tenant_id AND fv.status = 'current'
       JOIN framework_requirements r ON r.framework_version_id = fv.id AND r.code = ref->>'id'
-      WHERE f.slug = ref->>'system' AND f.tenant_id IS NULL
+      WHERE f.slug = ref->>'system'
+        -- Same own-wins rule as the gaps query (#3221).
+        AND (f.tenant_id = $1 OR (f.tenant_id IS NULL AND NOT EXISTS (
+              SELECT 1 FROM frameworks own
+              JOIN framework_versions ov ON ov.framework_id = own.id AND ov.status = 'current'
+              WHERE own.tenant_id = $1 AND own.slug = f.slug)))
   )
 GROUP BY c.id, ref->>'system', ref->>'id'
 ORDER BY 4, 5, c.bundle_id, c.id
@@ -235,6 +250,7 @@ type ListUnresolvedTestedUnderRefsRow struct {
 	ControlID       pgtype.UUID `json:"control_id"`
 	ControlBundleID string      `json:"control_bundle_id"`
 	ControlTitle    string      `json:"control_title"`
+	ControlOrgID    string      `json:"control_org_id"`
 	RefSystem       string      `json:"ref_system"`
 	RefCode         string      `json:"ref_code"`
 	TestedUnderNote string      `json:"tested_under_note"`
@@ -242,7 +258,7 @@ type ListUnresolvedTestedUnderRefsRow struct {
 }
 
 // The tested-under references ListAuditedUnderGaps cannot resolve (#2324):
-// the system names no global framework with a current version, or the id
+// the system names no visible framework with a current version, or the id
 // names no requirement in that version. Typos and withdrawn codes land
 // here, so an auditor sees the broken reference rather than a silently
 // shorter report. One row per (control, system, id); notes fold as in the
@@ -261,6 +277,7 @@ func (q *Queries) ListUnresolvedTestedUnderRefs(ctx context.Context, arg ListUnr
 			&i.ControlID,
 			&i.ControlBundleID,
 			&i.ControlTitle,
+			&i.ControlOrgID,
 			&i.RefSystem,
 			&i.RefCode,
 			&i.TestedUnderNote,

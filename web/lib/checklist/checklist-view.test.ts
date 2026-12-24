@@ -7,6 +7,7 @@ import {
   canExport,
   type ChecklistResponse,
   disclosureText,
+  itemText,
   roleLabel,
   type SectionView,
   showCloudBanner,
@@ -151,5 +152,27 @@ describe("progress + banners", () => {
     expect(disclosureText(resp([section()]))).toContain("review before use");
     const blank = { ...resp([section()]), disclosure: "" };
     expect(disclosureText(blank)).toContain("Not an audit artifact");
+  });
+});
+
+describe("itemText (#3344)", () => {
+  const item = {
+    control_id: "u",
+    task: "do it",
+    no_evidence: false,
+    citations: [],
+  };
+
+  it("leads with the control's own ID", () => {
+    expect(itemText("infra", { ...item, org_control_id: "ACME-21" })).toBe(
+      "ACME-21 — do it",
+    );
+  });
+
+  it("is the stored text without one, or in the unassigned bucket", () => {
+    expect(itemText("infra", item)).toBe("do it");
+    expect(itemText("unassigned", { ...item, org_control_id: "ACME-21" })).toBe(
+      "do it",
+    );
   });
 });

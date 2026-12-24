@@ -337,6 +337,15 @@ if [ "$BYO_CATALOG" = "1" ] && sample_release_loaded; then
     atlas-cli catalog import-scf "$SCF_CATALOG"
 fi
 
+# security-atlas#3360: one freshness refresh now that every control version
+# this run creates exists, so the dashboard does not count new versions as
+# stale until the next scheduled refresh. A failure is a warning: that
+# refresh still runs.
+log "refreshing evidence freshness..."
+if ! atlas-cli catalog refresh-freshness --tenant "$ATLAS_BOOTSTRAP_TENANT"; then
+    log "WARNING: evidence freshness was not refreshed (see above); boot continues, the next scheduled refresh covers it"
+fi
+
 # Slice 073: emit the grep-friendly bootstrap-token line + write the
 # 0600 file (the platform also writes the file in cmd/atlas; this is
 # triple redundancy so the operator can find the token via three
@@ -356,7 +365,7 @@ fi
 # grep-line + file write still happen — the slice-037 fixed-token
 # legacy mint at cmd/atlas/main.go also continues to work.
 if [ -n "${ATLAS_BOOTSTRAP_TOKEN:-}" ]; then
-    echo "ATLAS_BOOTSTRAP_TOKEN=${ATLAS_BOOTSTRAP_TOKEN}  # one-time use, see docs-site/docs/troubleshooting/first-login.md"
+    echo "ATLAS_BOOTSTRAP_TOKEN=${ATLAS_BOOTSTRAP_TOKEN}  # API key, not a web sign-in; see docs-site/docs/troubleshooting/first-login.md"
     TOKEN_FILE="${ATLAS_DATA_DIR:-/var/lib/atlas}/bootstrap-token"
     TOKEN_DIR="$(dirname "$TOKEN_FILE")"
     if mkdir -p "$TOKEN_DIR" 2>/dev/null; then
@@ -365,9 +374,9 @@ if [ -n "${ATLAS_BOOTSTRAP_TOKEN:-}" ]; then
             && log "bootstrap-token file written at $TOKEN_FILE (mode 0600)"
     fi
     if in_container; then
-        log "first-time sign-in: see ${TOKEN_FILE} or 'docker compose logs atlas-bootstrap | grep BOOTSTRAP_TOKEN'"
+        log "admin API key (not a web sign-in): ${TOKEN_FILE} or 'docker compose logs atlas-bootstrap | grep BOOTSTRAP_TOKEN'"
     else
-        log "first-time sign-in: see ${TOKEN_FILE}"
+        log "admin API key (not a web sign-in): ${TOKEN_FILE}"
     fi
 fi
 

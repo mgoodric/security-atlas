@@ -140,9 +140,9 @@ note.
 The control keeps your control ID and tested-under criteria, takes
 evidence, is evaluated and can be linked to risks. It earns no framework
 credit until it is mapped. In a control import, choose **Approve as not
-mapped yet** on the row, or run
-`atlas-cli controls import approve <batch> <row> --not-mapped`. A named
+mapped yet** on the row. A named
 person has to approve it, and **Approve clear rows** never chooses it.
+Approving a row with an anchor instead asks for its fit, as below.
 
 **Controls → Not mapped yet** lists every control left to map, with how many
 there are. For each one, either:
@@ -211,11 +211,10 @@ Recommended handling:
 3. Expect framework credit only through the anchor. An anchored control
    satisfies whatever requirements map to its anchor; an unanchored
    control satisfies none. For an anchored control, a tenant overlay
-   edge (`atlas-cli mappings overlay add`) maps a requirement its anchor
-   misses to that anchor for your organisation, and coverage counts it.
-   Many edges at once load from a CSV or YAML file with
-   `atlas-cli mappings overlay import <file>` (nothing is written if
-   any row is bad unless you pass `--partial`), and
+   edge maps a requirement its anchor misses to that anchor for your
+   organisation, and coverage counts it. Add one with **Add overlay edge**
+   on the audited-under page, or load many from a CSV or YAML file on the
+   framework's version page. Both take a web sign-in (#3329).
    `atlas-cli mappings overlay export` writes them back out as CSV.
 
 ```yaml
@@ -292,7 +291,94 @@ A workbook that unpacks to more than 64 MiB is refused.
 The name can't be that of a bundled framework. A version is never edited:
 to correct one, upload the whole list again under the same name with a new
 version. The new version becomes current and the earlier one stays
-readable.
+readable. Mappings stay on the version they were made on, and you can
+[carry them over](#carry-mappings-to-a-corrected-version) to the new one.
+
+### Map your framework to SCF
+
+An admin or GRC engineer maps each requirement to one or more SCF anchors.
+The mappings are your organisation's own
+org mappings: no other organisation sees or
+uses them, and they are written to the audit log.
+
+1. Open the framework. It shows how many requirements are mapped. Select
+   **Show only unmapped** to list the rest.
+2. Open a requirement. Under **Map to SCF**, search the catalog by code or
+   title and choose an anchor.
+3. Choose the relationship, read from your requirement to the SCF control:
+
+   | Relationship    | Meaning                                                    |
+   | --------------- | ---------------------------------------------------------- |
+   | Equal           | Both ask for the same thing.                               |
+   | Subset of       | The requirement asks for less than the SCF control covers. |
+   | Superset of     | The requirement asks for more than the SCF control covers. |
+   | Intersects with | They overlap, and each asks for something the other lacks. |
+
+4. Give a strength from 0 to 1, a rationale and a source, and add the
+   mapping. Add more anchors the same way. **Retire** ends a mapping and
+   asks why.
+
+Your controls on a mapped anchor then count toward the requirement, by the
+same rules as for a bundled framework. A requirement with no mapping reads
+**Not mapped**; one that is mapped but has no coverage shows a strength of 0.
+
+To load many mappings, use **Load mappings from a file** on the framework
+page. The file is a CSV or YAML list of overlay edges; the
+page shows the `framework`, `framework_version` and `scf_release` values for
+this list.
+
+A CSV export of your mappings (`GET /v1/mapping-overlays/export`, or
+`atlas-cli mappings export`) loads again as it is. The columns the export
+adds are accepted and not written. Retired rows, and rows that match a
+mapping you already have exactly, are skipped and counted. An import takes
+at most 5,000 rows and 4 MiB, retired rows included, while an export can be
+larger: export with `?status=active` to leave the retired rows out.
+
+### Carry mappings to a corrected version
+
+After you add a corrected version, open it. An admin or GRC engineer sees
+the active mappings of the newest earlier version that has any, and can
+choose another version that has some. They are sorted by what happened to
+the requirement's code:
+
+| Group                   | What it means                               | Ticked |
+| ----------------------- | ------------------------------------------- | ------ |
+| Same code and text      | Code, title and description are unchanged.  | Yes    |
+| Text changed            | Same code; the old and new text are shown.  | No     |
+| Not in this version     | The code is gone. Nothing can be carried.   | -      |
+| Already on this version | The same requirement and anchor are mapped. | -      |
+
+A mapping made on an older SCF release is marked and not ticked: its copy
+would not count until remapped.
+
+Nothing is added until you select **Carry over**. Each copy keeps its
+anchor, SCF release, relationship, strength, rationale and source, and gets
+its own entry in the audit log, naming you and the mapping it was copied
+from. The earlier version's mappings stay as they are.
+
+Carrying over writes your mappings, so it takes a sign-in to the web app
+([#3329](https://github.com/mgoodric/security-atlas/issues/3329)): a
+command-line or API-key token is refused with 403 `web_sign_in_required`.
+
+When a new SCF release is imported, a mapping whose anchor kept its code and
+title is carried over. Any other stays on the old release, stops counting,
+and the requirement reads **Needs remapping**: map it again and retire the
+old mapping. Where the mapping has an open remap proposal, you can instead
+approve it on the remap page (`/controls/remap`), under **Your
+organisation's mappings**, which does both. A super admin approves the
+crosswalk-edge remaps on the same page.
+
+Your own mappings on a bundled framework work the same way here: load them
+from a file on the framework page, and **Retire** them on the requirement
+page. Add a single one on the audited-under page, which offers it for a
+criterion it lists as a gap; for any other, load a one-row file. These
+actions are for admins and GRC engineers; everyone else reads the lists.
+
+The audited-under report and its CSV export look up each tested-under
+reference in the framework's current version, yours included. If your
+framework and a bundled one share a slug, yours wins. In the CSV the last
+column, `row_type`, says `gap`, or `unresolved` for a reference that names no
+requirement.
 
 ## Where SOC 2 v2017 came from
 

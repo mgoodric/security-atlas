@@ -18,7 +18,7 @@ list copied from an older file silently removes what another change added.
 3. In the `.down.sql`, restore the definition that was in force before your up
    file.
 
-CI (`migration-timestamps-check`) fails when an up file drops a value the
+CI (`migration-timestamps-check`, in `Repo checks`) fails when an up file drops a value the
 newest earlier definition had, or a down file drops one from the definition it
 returns to. Run it with `just check-migration-check-lists`; to include what
 `main` has gained since you branched:

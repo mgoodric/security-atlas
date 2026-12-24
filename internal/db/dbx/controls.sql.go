@@ -112,7 +112,7 @@ latest_eval AS (
     CROSS JOIN LATERAL (
         SELECT
         ce.result,
-        ce.freshness_status,
+        control_current_freshness(ce.freshness_status, ce.freshness_class, ce.last_observed_at)::text AS freshness_status,
         ce.last_observed_at,
         ce.evaluated_at
         FROM control_evaluations ce
@@ -130,7 +130,7 @@ latest_eval AS (
     CROSS JOIN LATERAL (
         SELECT
         ce.result,
-        ce.freshness_status,
+        control_current_freshness(ce.freshness_status, ce.freshness_class, ce.last_observed_at)::text AS freshness_status,
         ce.last_observed_at,
         ce.evaluated_at
         FROM control_evaluations ce
@@ -188,7 +188,8 @@ anchor_frameworks AS (
     JOIN frameworks af             ON af.id = afv.framework_id
     WHERE e.relationship_type <> 'no_relationship'
       AND e.mapping_tier <> 'rejected'
-      AND af.tenant_id IS NULL
+      AND (af.tenant_id IS NULL
+           OR (af.tenant_id = $1 AND afv.status = 'current'))
       AND af.slug <> 'scf'
     GROUP BY e.scf_anchor_id
 )
@@ -1175,7 +1176,7 @@ latest_eval AS (
     CROSS JOIN LATERAL (
         SELECT
         ce.result,
-        ce.freshness_status,
+        control_current_freshness(ce.freshness_status, ce.freshness_class, ce.last_observed_at)::text AS freshness_status,
         ce.last_observed_at,
         ce.evaluated_at
         FROM control_evaluations ce
@@ -1193,7 +1194,7 @@ latest_eval AS (
     CROSS JOIN LATERAL (
         SELECT
         ce.result,
-        ce.freshness_status,
+        control_current_freshness(ce.freshness_status, ce.freshness_class, ce.last_observed_at)::text AS freshness_status,
         ce.last_observed_at,
         ce.evaluated_at
         FROM control_evaluations ce
@@ -1266,7 +1267,8 @@ anchor_frameworks AS (
     JOIN frameworks af             ON af.id = afv.framework_id
     WHERE e.relationship_type <> 'no_relationship'
       AND e.mapping_tier <> 'rejected'
-      AND af.tenant_id IS NULL
+      AND (af.tenant_id IS NULL
+           OR (af.tenant_id = $1 AND afv.status = 'current'))
       AND af.slug <> 'scf'
     GROUP BY e.scf_anchor_id
 )
@@ -1287,7 +1289,11 @@ SELECT
     -- pending proposal names; a proposal on a superseded row is stale.
     EXISTS (SELECT 1 FROM scf_remap_proposals rp
             WHERE rp.tenant_id = c.tenant_id AND rp.control_id = c.id
-              AND rp.status IN ('open', 'rejected')) AS legacy_anchor
+              AND rp.status IN ('open', 'rejected')) AS legacy_anchor,
+    -- #3263: set while the latest live evaluation failed.
+    ef.reason                         AS failure_reason,
+    ef.failed_at                      AS failure_at,
+    ef.first_failed_at                AS failure_since
 FROM controls c
 LEFT JOIN worst_per_control wpc ON wpc.control_id = c.id
 LEFT JOIN anchor_frameworks af  ON af.anchor_id = c.scf_anchor_id
@@ -1295,6 +1301,8 @@ LEFT JOIN control_owner_assignments coa
        ON coa.tenant_id = c.tenant_id AND coa.control_id = c.id
 LEFT JOIN users ou
        ON ou.tenant_id = c.tenant_id AND ou.id = coa.owner_user_id
+LEFT JOIN control_evaluation_failures ef
+       ON ef.tenant_id = c.tenant_id AND ef.control_id = c.id
 WHERE c.tenant_id = $1 AND c.superseded_by IS NULL
   AND ($2::text IS NULL OR c.anchor_fit = $2::text)
   AND ($3::uuid IS NULL OR coa.owner_user_id = $3::uuid)
@@ -1379,6 +1387,9 @@ type ListActiveControlsWithStateRow struct {
 	OwnerDisplayName     *string               `json:"owner_display_name"`
 	OwnerEmail           *string               `json:"owner_email"`
 	LegacyAnchor         bool                  `json:"legacy_anchor"`
+	FailureReason        *string               `json:"failure_reason"`
+	FailureAt            pgtype.Timestamptz    `json:"failure_at"`
+	FailureSince         pgtype.Timestamptz    `json:"failure_since"`
 }
 
 // NOTE: SCF anchor lookups reuse GetSCFAnchorByID and GetSCFAnchorBySCFID
@@ -1466,6 +1477,54 @@ func (q *Queries) ListActiveControlsWithState(ctx context.Context, arg ListActiv
 			&i.OwnerDisplayName,
 			&i.OwnerEmail,
 			&i.LegacyAnchor,
+			&i.FailureReason,
+			&i.FailureAt,
+			&i.FailureSince,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listControlNames = `-- name: ListControlNames :many
+SELECT id, title, scf_id, bundle_id, control_own_id(external_refs) AS org_control_id
+FROM controls
+WHERE tenant_id = $1 AND control_own_id(external_refs) <> ''
+ORDER BY bundle_id, id
+`
+
+type ListControlNamesRow struct {
+	ID           pgtype.UUID `json:"id"`
+	Title        string      `json:"title"`
+	ScfID        *string     `json:"scf_id"`
+	BundleID     string      `json:"bundle_id"`
+	OrgControlID string      `json:"org_control_id"`
+}
+
+// #3344: GetControlName for every version the tenant holds that has an own ID,
+// so a screen that has only a control id can name a superseded version too.
+// Controls without one are left out: callers show those as before, and the
+// response stays small for a tenant that uses no own IDs.
+func (q *Queries) ListControlNames(ctx context.Context, tenantID pgtype.UUID) ([]ListControlNamesRow, error) {
+	rows, err := q.db.Query(ctx, listControlNames, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListControlNamesRow
+	for rows.Next() {
+		var i ListControlNamesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.ScfID,
+			&i.BundleID,
+			&i.OrgControlID,
 		); err != nil {
 			return nil, err
 		}
@@ -1963,6 +2022,76 @@ func (q *Queries) ListStockControlHoldbacks(ctx context.Context, tenantID pgtype
 			&i.ShippedManifestHash,
 			&i.FirstHeldAt,
 			&i.LastHeldAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSupersededControlLinks = `-- name: ListSupersededControlLinks :many
+SELECT c.id, c.version,
+    (SELECT count(*) FROM control_owner_assignments o
+      WHERE o.tenant_id = c.tenant_id AND o.control_id = c.id
+        AND NOT EXISTS (
+            SELECT 1 FROM control_owner_assignments n
+            JOIN controls h ON h.tenant_id = n.tenant_id AND h.id = n.control_id
+            WHERE n.tenant_id = c.tenant_id AND h.bundle_id = c.bundle_id AND h.version > c.version))::bigint AS owners,
+    (SELECT count(*) FROM risk_control_links r
+      WHERE r.tenant_id = c.tenant_id AND r.control_id = c.id
+        AND NOT EXISTS (
+            SELECT 1 FROM risk_control_links n
+            JOIN controls h ON h.tenant_id = n.tenant_id AND h.id = n.control_id
+            WHERE n.tenant_id = c.tenant_id AND n.risk_id = r.risk_id
+              AND h.bundle_id = c.bundle_id AND h.version > c.version))::bigint AS risks,
+    (SELECT count(*) FROM exceptions e
+      WHERE e.tenant_id = c.tenant_id AND e.control_id = c.id)::bigint AS exceptions
+FROM controls c
+WHERE c.tenant_id = $1
+  AND c.bundle_id = (SELECT m.bundle_id FROM controls m
+                      WHERE m.tenant_id = $1 AND m.id = $2)
+  AND c.superseded_by IS NOT NULL
+ORDER BY c.version DESC
+`
+
+type ListSupersededControlLinksParams struct {
+	TenantID  pgtype.UUID `json:"tenant_id"`
+	ControlID pgtype.UUID `json:"control_id"`
+}
+
+type ListSupersededControlLinksRow struct {
+	ID         pgtype.UUID `json:"id"`
+	Version    int32       `json:"version"`
+	Owners     int64       `json:"owners"`
+	Risks      int64       `json:"risks"`
+	Exceptions int64       `json:"exceptions"`
+}
+
+// Issues #3254, #3373: what CarryForward would still move off each superseded
+// version of control_id's bundle, newest first. An owner or a risk link that a
+// newer version already holds cannot move, so it is not counted: each owner or
+// risk counts once, on the newest version holding it, and a count clears once
+// it is carried forward. Exceptions never collide and count in every status.
+// control_id may be any version of the bundle.
+func (q *Queries) ListSupersededControlLinks(ctx context.Context, arg ListSupersededControlLinksParams) ([]ListSupersededControlLinksRow, error) {
+	rows, err := q.db.Query(ctx, listSupersededControlLinks, arg.TenantID, arg.ControlID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSupersededControlLinksRow
+	for rows.Next() {
+		var i ListSupersededControlLinksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Version,
+			&i.Owners,
+			&i.Risks,
+			&i.Exceptions,
 		); err != nil {
 			return nil, err
 		}

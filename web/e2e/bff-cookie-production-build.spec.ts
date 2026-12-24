@@ -15,10 +15,10 @@
 // Two assertions:
 //
 //   1. Authenticated browser visiting `/dashboard` receives BFF
-//      panel JSON, NOT HTML. The classic failure-mode signature
-//      is JSON.parse of the login HTML throwing "Unexpected token
-//      '<'"; we assert the BFF returns an `application/json`
-//      content-type instead of `text/html`.
+//      panel JSON, NOT a refusal. A dropped cookie now answers 401
+//      JSON (#3302); before that it was the login HTML and JSON.parse
+//      throwing "Unexpected token '<'". We assert the status is not
+//      401 and the content-type is `application/json`.
 //
 //   2. The session cookie value (a planted neutral sentinel —
 //      `test-cookie-sentinel-do-not-log-abcdef`, NOT a vendor-
@@ -73,8 +73,8 @@ test.describe("BFF cookie forwarding in production-build standalone", () => {
   //       build the dashboard panels are server-rendered (RSC fetches the
   //       data server-side during SSR), so zero client-side BFF calls
   //       fire. The slice-146 regression (cookie dropped on the BFF
-  //       round-trip → proxy redirect to /login → JSON.parse of login HTML
-  //       → "Unexpected token '<'") is now guarded RSC-aware: the page
+  //       round-trip → proxy refuses the call, 401 since #3302; before
+  //       that the login HTML) is guarded RSC-aware: the page
   //       must render AUTHENTICATED (topbar "Sign out" present — proves the
   //       cookie survived the standalone-transport round-trip) AND the
   //       JSON-parse-HTML signature ("Unexpected token '<'") + the panel
@@ -105,12 +105,17 @@ test.describe("BFF cookie forwarding in production-build standalone", () => {
       // client-side `/api/dashboard/` calls. We still capture any that DO
       // fire so the JSON-not-HTML content-type guard executes when a
       // browser-side BFF fetch exists; we do NOT require that one occurs.
-      const bffResponses: Array<{ url: string; contentType: string }> = [];
+      const bffResponses: Array<{
+        url: string;
+        status: number;
+        contentType: string;
+      }> = [];
       authedPage.on("response", (response) => {
         const url = response.url();
         if (url.includes("/api/dashboard/")) {
           bffResponses.push({
             url,
+            status: response.status(),
             contentType: response.headers()["content-type"] ?? "",
           });
         }
@@ -141,14 +146,13 @@ test.describe("BFF cookie forwarding in production-build standalone", () => {
         0,
       );
 
-      // (3) Content-type guard, conditional. Any `/api/dashboard/`
-      // response the browser DID observe must be application/json — an
-      // HTML content-type is the exact regression signature (proxy.ts
-      // redirected to /login and the fetch followed to login HTML). When
-      // the prod build fires zero client-side calls this loop is a clean
-      // no-op; it still guards the JSON-not-HTML property wherever a
-      // browser-side BFF fetch exists.
+      // (3) Response guard, conditional. Any `/api/dashboard/` response
+      // the browser DID observe must be authenticated JSON: 401 is the
+      // regression signature (the cookie did not reach the server, #3302).
+      // When the prod build fires zero client-side calls this loop is a
+      // clean no-op.
       for (const r of bffResponses) {
+        expect.soft(r.status, `${r.url} lost the session`).not.toBe(401);
         expect
           .soft(r.contentType, `${r.url} returned non-JSON`)
           .toContain("application/json");

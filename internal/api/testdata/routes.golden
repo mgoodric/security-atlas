@@ -11,6 +11,8 @@ DELETE /v1/admin/super-admins/{user_id}
 DELETE /v1/audit-periods/{id}/auditors/{userID}
 DELETE /v1/csf/profiles/{kind}/selections/{requirement_id}
 DELETE /v1/decisions/{id}/links/{kind}/{targetID}
+DELETE /v1/frameworks/versions/{id}
+DELETE /v1/frameworks/{id}
 DELETE /v1/me/api-keys/{id}
 DELETE /v1/me/sessions
 DELETE /v1/me/sessions/{id}
@@ -91,6 +93,7 @@ GET /v1/board-packs
 GET /v1/board-packs/{id}
 GET /v1/board-packs/{id}.md
 GET /v1/board-packs/{id}/pdf
+GET /v1/board/narrative
 GET /v1/calendar
 GET /v1/calendar.ics
 GET /v1/controls
@@ -103,6 +106,7 @@ GET /v1/controls/imports/settings
 GET /v1/controls/imports/{id}
 GET /v1/controls/imports/{id}/export
 GET /v1/controls/imports/{id}/rows
+GET /v1/controls/names
 GET /v1/controls/needs-reanchoring
 GET /v1/controls/remap-proposals
 GET /v1/controls/unmapped
@@ -156,6 +160,7 @@ GET /v1/install-state
 GET /v1/mapping-overlays
 GET /v1/mapping-overlays/audited-under
 GET /v1/mapping-overlays/audited-under/export
+GET /v1/mapping-overlays/carry-over
 GET /v1/mapping-overlays/export
 GET /v1/mapping-overlays/remap-proposals
 GET /v1/mcp/write-proposals
@@ -250,6 +255,7 @@ PATCH /v1/framework-scopes/{id}
 PATCH /v1/framework-scopes/{id}/activate
 PATCH /v1/framework-scopes/{id}/approve
 PATCH /v1/framework-scopes/{id}/submit
+PATCH /v1/frameworks/{id}
 PATCH /v1/incidents/{id}/transition
 PATCH /v1/me
 PATCH /v1/me/notifications/{id}/read
@@ -322,6 +328,7 @@ POST /v1/aggregation-rules
 POST /v1/aggregation-rules/evaluate
 POST /v1/artifacts:upload
 POST /v1/audit-notes
+POST /v1/audit-notes/{id}/finding-events
 POST /v1/audit-periods
 POST /v1/audit-periods/{id}/auditors
 POST /v1/audit-periods/{id}/freeze
@@ -335,6 +342,7 @@ POST /v1/board-packs/{id}/sections/{key}/approve
 POST /v1/board/narrative/approve
 POST /v1/board/narrative/generate
 POST /v1/board/narrative/generate-all
+POST /v1/board/narrative/reject
 POST /v1/calendar/subscription
 POST /v1/controls/checklist/sections/{id}:approve
 POST /v1/controls/checklist:generate
@@ -367,10 +375,13 @@ POST /v1/framework-scopes/{id}/applicability/import
 POST /v1/framework-scopes/{id}/applicability:carry-over
 POST /v1/frameworks/imports
 POST /v1/frameworks/imports/preview
+POST /v1/frameworks/versions/{id}/removal
+POST /v1/frameworks/{id}/removal
 POST /v1/incidents
 POST /v1/incidents/{id}/close
 POST /v1/install/mark-first-signin
 POST /v1/mapping-overlays
+POST /v1/mapping-overlays/carry-over
 POST /v1/mapping-overlays/import
 POST /v1/mapping-overlays/remap-proposals/{id}/approve
 POST /v1/mapping-overlays/remap-proposals/{id}/keep-legacy

@@ -67,6 +67,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -96,13 +97,15 @@ const (
 	// exchange or login; it exists solely as a stable, non-empty
 	// enumeration key so the slice-192 resolver surfaces the local user's
 	// multi-tenant memberships without the empty-tuple over-match.
-	LocalSyntheticIssuer = "urn:atlas:local"
+	LocalSyntheticIssuer = users.LocalSyntheticIssuer
 
 	// auditActionAssign / auditActionRevoke are the action values written to
 	// me_audit_log (always) and super_admin_audit_log (cross-tenant path
 	// only). Migration 20260607010000 admits both in both CHECKs.
 	auditActionAssign = "user_tenant_assign"
 	auditActionRevoke = "user_tenant_revoke"
+	// auditActionRolesReplace is PATCH .../roles (#3311).
+	auditActionRolesReplace = "user_roles_replace"
 
 	// assignRoleGrantedBy is the granted_by string the user_roles rows carry.
 	assignRoleGrantedBy = "admin:user_assign"
@@ -167,6 +170,17 @@ type AssignResponse struct {
 	IDPIssuer         string   `json:"idp_issuer"`
 	IDPSubject        string   `json:"idp_subject"`
 	MembershipCreated bool     `json:"membership_created"`
+	// SuperAdminGrant is set when re-adding an account (#3288): "restored"
+	// when a grant on it is usable again, "held_no_sign_in" when it holds one
+	// but still cannot sign in, "not_restored" when removing the membership
+	// had ended one.
+	SuperAdminGrant string `json:"super_admin_grant,omitempty"`
+}
+
+// RevokeResponse is the 200 body of a revoke that ended a super_admin grant.
+// Every other successful revoke is a 204.
+type RevokeResponse struct {
+	SuperAdminGrant string `json:"super_admin_grant"`
 }
 
 // CrossTenantUserResponse is one row of the super-admin cross-tenant user
@@ -411,6 +425,14 @@ func (h *Handler) Assign(w http.ResponseWriter, r *http.Request) {
 			httpresp.WriteError(w, http.StatusNotFound, "target user identity not found")
 			return
 		}
+		if errors.Is(err, errRestoreNeedsSuperAdmin) {
+			httpresp.WriteError(w, http.StatusForbidden, restoreNeedsSuperAdminReason)
+			return
+		}
+		if errors.Is(err, errEmailTaken) {
+			httpresp.WriteError(w, http.StatusConflict, "another account in this tenant already has this email address")
+			return
+		}
 		httperr.WriteInternal(w, r, "assign user", err)
 		return
 	}
@@ -419,6 +441,10 @@ func (h *Handler) Assign(w http.ResponseWriter, r *http.Request) {
 }
 
 var errOriginNotFound = errors.New("origin user not found")
+
+// errEmailTaken is returned when another principal in the destination tenant
+// holds the user's address, in any letter case (#3312). It maps to 409.
+var errEmailTaken = errors.New("email held by another account")
 
 // errTargetNotMember is returned when a within-tenant role change or revoke
 // names a user who is not a member of the tenant (#2503). It maps to 404.
@@ -458,6 +484,12 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 		if err := tenancy.ApplyTenant(ctx, tx); err != nil {
 			return AssignResponse{}, fmt.Errorf("apply tenant: %w", err)
 		}
+	}
+	// The roster lock revoke and role replacement take, so the three run one
+	// after the other and each audit row's after is what the user holds
+	// (#3311). Taken before any write to users or user_roles.
+	if _, err := users.LockAdmins(ctx, dbx.New(tx), p.destTenant); err != nil {
+		return AssignResponse{}, fmt.Errorf("lock admins: %w", err)
 	}
 
 	// 1. Read the origin row to get the target's identity (idp tuple + email
@@ -505,6 +537,8 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 	//    the principal key.
 	var destUserID uuid.UUID
 	membershipCreated := false
+	membershipRestored := false
+	grantOutcome := ""
 	err = tx.QueryRow(ctx,
 		`SELECT id FROM users
 		  WHERE tenant_id = $1 AND idp_issuer = $2 AND idp_subject = $3`,
@@ -518,6 +552,9 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 			 VALUES ($1, $2, $3, $4, 'active', $5, $6)`,
 			destUserID, p.destTenant, email, displayName, idpIssuer, idpSubject,
 		); ierr != nil {
+			if users.IsEmailTaken(ierr) {
+				return AssignResponse{}, errEmailTaken
+			}
 			return AssignResponse{}, fmt.Errorf("insert dest membership: %w", ierr)
 		}
 		membershipCreated = true
@@ -525,26 +562,73 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 		return AssignResponse{}, fmt.Errorf("lookup dest membership: %w", err)
 	default:
 		// Re-activate a previously soft-disabled membership on re-assign.
-		if _, uerr := tx.Exec(ctx,
+		tag, uerr := tx.Exec(ctx,
 			`UPDATE users SET status = 'active', updated_at = now()
 			  WHERE id = $1 AND status <> 'active'`,
 			destUserID,
-		); uerr != nil {
+		)
+		if uerr != nil {
 			return AssignResponse{}, fmt.Errorf("reactivate dest membership: %w", uerr)
+		}
+		membershipRestored = tag.RowsAffected() > 0
+		if membershipRestored {
+			// #3288: re-enabling an account that holds a grant hands it
+			// install-wide authority, so only a super_admin may.
+			held, herr := holdsGrant(ctx, tx, p.destTenant, destUserID)
+			if herr != nil {
+				return AssignResponse{}, herr
+			}
+			if held {
+				if !p.isSuper {
+					return AssignResponse{}, errRestoreNeedsSuperAdmin
+				}
+				canSignIn, serr := accountCanSignIn(ctx, tx, destUserID)
+				if serr != nil {
+					return AssignResponse{}, serr
+				}
+				grantOutcome = grantHeldNoSignIn
+				if canSignIn {
+					grantOutcome = grantRestored
+				}
+			} else {
+				ended, eerr := grantEndedByRemoval(ctx, tx, destUserID)
+				if eerr != nil {
+					return AssignResponse{}, eerr
+				}
+				if ended {
+					grantOutcome = grantNotRestored
+				}
+			}
 		}
 	}
 
 	// 4. Grant the roles (idempotent on the composite PK).
+	var added []string
 	for _, role := range p.roles {
-		if _, rerr := tx.Exec(ctx,
+		tag, rerr := tx.Exec(ctx,
 			`INSERT INTO user_roles (tenant_id, user_id, role, granted_by)
 			 VALUES ($1, $2, $3, $4)
 			 ON CONFLICT (tenant_id, user_id, role) DO NOTHING`,
 			p.destTenant, destUserID.String(), role, assignRoleGrantedBy,
-		); rerr != nil {
+		)
+		if rerr != nil {
 			return AssignResponse{}, fmt.Errorf("grant role %s: %w", role, rerr)
 		}
+		if tag.RowsAffected() > 0 {
+			added = append(added, role)
+		}
 	}
+	// Before is what the user holds now less what this call added, so the
+	// pair differs by exactly this change (#3311).
+	held, err := queryRoles(ctx, tx,
+		`SELECT role FROM user_roles WHERE tenant_id = $1 AND user_id = $2`,
+		p.destTenant, destUserID)
+	if err != nil {
+		return AssignResponse{}, fmt.Errorf("read roles: %w", err)
+	}
+	before := slices.DeleteFunc(slices.Clone(held), func(role string) bool {
+		return slices.Contains(added, role)
+	})
 
 	// 5. Audit (AC-7). Always write me_audit_log (tenant-scoped to the
 	//    actor's session tenant). On the cross-tenant super_admin path also
@@ -556,9 +640,14 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 		destTenant:    p.destTenant,
 		destUserID:    destUserID,
 		roles:         p.roles,
+		rolesBefore:   before,
+		rolesAfter:    held,
 		isSuper:       p.isSuper,
 		crossTenant:   p.crossTenant,
 		useAuthPool:   useAuthPool,
+		grantOutcome:  grantOutcome,
+
+		membershipRestored: membershipRestored,
 	}); err != nil {
 		return AssignResponse{}, err
 	}
@@ -568,7 +657,7 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 	}
 
 	// External sink fanout (slice 126), best-effort, post-commit.
-	h.emitAssignSink(ctx, auditActionAssign, p, destUserID)
+	h.emitAssignSink(ctx, auditActionAssign, p, destUserID, grantOutcome)
 
 	return AssignResponse{
 		UserID:            destUserID.String(),
@@ -577,6 +666,7 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 		IDPIssuer:         idpIssuer,
 		IDPSubject:        idpSubject,
 		MembershipCreated: membershipCreated,
+		SuperAdminGrant:   grantOutcome,
 	}, nil
 }
 
@@ -660,6 +750,25 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// endGrant counts super_admins across tenants, on a connection taken
+	// before any lock: a lock holder must not wait for one that the lock's
+	// waiters may hold. A cross-tenant tx is already on the BYPASSRLS pool.
+	// countAll stays nil when there is no auth pool.
+	var countAll queryRowFunc
+	switch {
+	case !req.RemoveMembership:
+	case useAuthPool:
+		countAll = tx.QueryRow
+	case h.authPool != nil:
+		conn, aerr := h.authPool.Acquire(r.Context())
+		if aerr != nil {
+			httperr.WriteInternal(w, r, "acquire auth connection", aerr)
+			return
+		}
+		defer conn.Release()
+		countAll = conn.QueryRow
+	}
+
 	// Lock the tenant's admin roster before touching roles, so two revokes
 	// of the last two admins cannot both pass (#2261).
 	guard, gerr := users.LockAdmins(r.Context(), dbx.New(tx), destTenant)
@@ -668,15 +777,36 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, derr := tx.Exec(r.Context(),
-		`DELETE FROM user_roles WHERE tenant_id = $1 AND user_id = $2`,
-		destTenant, targetUserID.String(),
-	); derr != nil {
+	removed, derr := queryRoles(r.Context(), tx,
+		`DELETE FROM user_roles WHERE tenant_id = $1 AND user_id = $2 RETURNING role`,
+		destTenant, targetUserID)
+	if derr != nil {
 		httperr.WriteInternal(w, r, "delete roles", derr)
 		return
 	}
 
+	grantOutcome := ""
 	if req.RemoveMembership {
+		ended, gerr := endGrant(r.Context(), tx, countAll, actorID, destTenant, targetUserID)
+		if gerr != nil {
+			if errors.Is(gerr, errLastSuperAdmin) {
+				httpresp.WriteError(w, http.StatusConflict, lastSuperAdminReason)
+				return
+			}
+			if errors.Is(gerr, errNoAuthPool) {
+				httpresp.WriteError(w, http.StatusServiceUnavailable, "user assignment unavailable: no auth pool")
+				return
+			}
+			if errors.Is(gerr, errGrantNeedsUser) {
+				httpresp.WriteError(w, http.StatusForbidden, grantNeedsUserReason)
+				return
+			}
+			httperr.WriteInternal(w, r, "end super_admin grant", gerr)
+			return
+		}
+		if ended {
+			grantOutcome = grantEnded
+		}
 		if _, uerr := tx.Exec(r.Context(),
 			`UPDATE users SET status = 'disabled', updated_at = now()
 			  WHERE id = $1 AND tenant_id = $2`,
@@ -711,12 +841,22 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 		destTenant:    destTenant,
 		destUserID:    targetUserID,
 		roles:         nil,
+		rolesBefore:   removed,
 		isSuper:       isSuper,
 		crossTenant:   crossTenant,
 		useAuthPool:   useAuthPool,
+
+		membershipRemoved: req.RemoveMembership,
+		grantOutcome:      grantOutcome,
 	}); aerr != nil {
 		httperr.WriteInternal(w, r, "revoke audit", aerr)
 		return
+	}
+	if grantOutcome == grantEnded {
+		if aerr := writeGrantEndedAudit(r.Context(), tx, actorID, sessionTenant, targetUserID); aerr != nil {
+			httperr.WriteInternal(w, r, "grant revoke audit", aerr)
+			return
+		}
 	}
 
 	if h.beforeRevokeCommit != nil {
@@ -731,6 +871,11 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 		h.creds.RevokeUserInMemory(destTenant.String(), targetUserID.String())
 	}
 
+	if grantOutcome == grantEnded {
+		emitGrantEndedSink(r.Context(), actorID, sessionTenant, targetUserID)
+		httpresp.WriteJSON(w, http.StatusOK, RevokeResponse{SuperAdminGrant: grantOutcome})
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -746,6 +891,42 @@ type auditAssignParams struct {
 	isSuper       bool
 	crossTenant   bool
 	useAuthPool   bool
+	grantOutcome  string // "" or one of the grant* values
+
+	// rolesBefore and rolesAfter are what the user held in destTenant around
+	// the change; me_audit_log records them (#3311).
+	rolesBefore []string
+	rolesAfter  []string
+	// membershipRemoved says the revoke also disabled the membership;
+	// membershipRestored that the assign re-enabled a disabled one.
+	membershipRemoved  bool
+	membershipRestored bool
+}
+
+// queryRoles runs a statement yielding one role per row and returns them
+// sorted.
+func queryRoles(ctx context.Context, tx pgx.Tx, sql string, tenantID, userID uuid.UUID) ([]string, error) {
+	rows, err := tx.Query(ctx, sql, tenantID, userID.String())
+	if err != nil {
+		return nil, err
+	}
+	roles, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(roles)
+	return roles, nil
+}
+
+// addMembershipChange records on an audit payload a membership this change
+// disabled or re-enabled.
+func (p auditAssignParams) addMembershipChange(payload map[string]any) {
+	if p.membershipRemoved {
+		payload["membership_removed"] = true
+	}
+	if p.membershipRestored {
+		payload["membership_restored"] = true
+	}
 }
 
 // writeAssignAudit writes the audit rows in the same transaction as the
@@ -759,13 +940,25 @@ type auditAssignParams struct {
 //     a super_admin, so writing a super_admin_audit_log row would
 //     mis-attribute platform-global authority.
 func (h *Handler) writeAssignAudit(ctx context.Context, tx pgx.Tx, p auditAssignParams) error {
-	afterBlob := mustMarshalJSON(map[string]any{
+	// A change in another tenant leaves the actor's row with what was asked
+	// for; the roles held before and after go only to the platform log.
+	after := map[string]any{
 		"target_user_id": p.destUserID.String(),
 		"dest_tenant_id": p.destTenant.String(),
 		"roles":          p.roles,
 		"cross_tenant":   p.crossTenant,
-	})
-	beforeBlob := mustMarshalJSON(map[string]any{})
+	}
+	before := map[string]any{}
+	if !p.crossTenant {
+		before = rolesBefore(p.destUserID, p.rolesBefore)
+		after["roles"] = nonNil(p.rolesAfter)
+		p.addMembershipChange(after)
+	}
+	if p.grantOutcome != "" {
+		after["super_admin_grant"] = p.grantOutcome
+	}
+	afterBlob := mustMarshalJSON(after)
+	beforeBlob := mustMarshalJSON(before)
 
 	// me_audit_log — explicit tenant_id keeps it correct under BOTH pools.
 	if _, err := tx.Exec(ctx,
@@ -776,11 +969,19 @@ func (h *Handler) writeAssignAudit(ctx context.Context, tx pgx.Tx, p auditAssign
 		return fmt.Errorf("insert me_audit_log: %w", err)
 	}
 
-	if p.crossTenant && p.isSuper {
-		payload := mustMarshalJSON(map[string]any{
+	// Re-enabling a grant holder is platform-wide news even within one tenant.
+	if p.isSuper && (p.crossTenant || p.grantOutcome == grantRestored || p.grantOutcome == grantHeldNoSignIn) {
+		fields := map[string]any{
 			"dest_tenant_id": p.destTenant.String(),
 			"roles":          p.roles,
-		})
+			"roles_before":   nonNil(p.rolesBefore),
+			"roles_after":    nonNil(p.rolesAfter),
+		}
+		p.addMembershipChange(fields)
+		if p.grantOutcome != "" {
+			fields["super_admin_grant"] = p.grantOutcome
+		}
+		payload := mustMarshalJSON(fields)
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO super_admin_audit_log
 			 (action, target_user_id, actor_user_id, actor_tenant_id, payload_json)
@@ -793,11 +994,15 @@ func (h *Handler) writeAssignAudit(ctx context.Context, tx pgx.Tx, p auditAssign
 	return nil
 }
 
-func (h *Handler) emitAssignSink(ctx context.Context, action string, p assignParams, destUserID uuid.UUID) {
-	payload := mustMarshalJSON(map[string]any{
+func (h *Handler) emitAssignSink(ctx context.Context, action string, p assignParams, destUserID uuid.UUID, grantOutcome string) {
+	fields := map[string]any{
 		"dest_tenant_id": p.destTenant.String(),
 		"roles":          p.roles,
-	})
+	}
+	if grantOutcome != "" {
+		fields["super_admin_grant"] = grantOutcome
+	}
+	payload := mustMarshalJSON(fields)
 	sink.EmitDefault(ctx, unifiedlog.Entry{
 		OccurredAt:    time.Now().UTC(),
 		ActorID:       p.actorID.String(),

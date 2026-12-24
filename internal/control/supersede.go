@@ -52,6 +52,18 @@ func manifestSCFRelease(manifestYAML []byte) string {
 	return strings.TrimSpace(doc.SCFRelease)
 }
 
+// manifestAnchorFitNote returns the trimmed anchor_fit_note of a stored
+// control.yaml, or "" when it has none or does not decode.
+func manifestAnchorFitNote(manifestYAML []byte) string {
+	var doc struct {
+		Note string `yaml:"anchor_fit_note"`
+	}
+	if err := yaml.Unmarshal(manifestYAML, &doc); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(doc.Note)
+}
+
 // inPlaceQueryKeys are the keys inside each evidence_queries[] entry an
 // upload may change in place (issue #2891). A query's description is prose
 // the evaluator never reads. Its id, language, expression, evidence_kind and

@@ -205,6 +205,7 @@ type Querier interface {
 	// WITH CHECK on tenant_write rejects a tenant_id that does not match the GUC,
 	// so a mis-scoped write fails closed rather than landing in another tenant.
 	ClaimStalenessRollup(ctx context.Context, arg ClaimStalenessRollupParams) (pgtype.UUID, error)
+	ClearControlEvaluationFailure(ctx context.Context, arg ClearControlEvaluationFailureParams) (int64, error)
 	// First half of moving the default: the partial unique index allows one
 	// default per tenant, so the old one is cleared before the new one is set.
 	ClearRiskCategoryDefault(ctx context.Context, arg ClearRiskCategoryDefaultParams) error
@@ -323,6 +324,11 @@ type Querier interface {
 	// authoritative marker (payload->>'checklist_id' is set by the store), so a
 	// re-run of the sweep never double-notifies (decision-overdue P0 pattern).
 	CountPersonnelOverdueNotificationsForChecklist(ctx context.Context, arg CountPersonnelOverdueNotificationsForChecklistParams) (int64, error)
+	// #3385: ListPoliciesWithAckRate's two cells summed over the published
+	// versions, without loading any policy text, for the policy_attestation_rate
+	// metric. The two subqueries MUST stay in sync with the ones above, so the
+	// metric and the policies list agree.
+	CountPolicyAcknowledgments(ctx context.Context, arg CountPolicyAcknowledgmentsParams) (CountPolicyAcknowledgmentsRow, error)
 	// AC-1 + AC-5: count evidence records that match the population's filter.
 	// AC-5 forward-compat: `observed_at <= COALESCE(frozen_at, 'infinity')`
 	// is a no-op until slice 028 sets frozen_at. The COALESCE-to-infinity is
@@ -648,6 +654,9 @@ type Querier interface {
 	// so a deleted YAML edge is reflected in the DB. Safe because cascade
 	// edges are derived content (catalogs/metrics/*.yaml is the source).
 	DeleteAllMetricCascadeEdges(ctx context.Context) error
+	// DeleteBoardNarrativeSection removes a rejected draft. Its text stays in
+	// ai_generations (#3440).
+	DeleteBoardNarrativeSection(ctx context.Context, arg DeleteBoardNarrativeSectionParams) error
 	// Clear a Subcategory selection (the operator removed the target outcome).
 	// Returns the deleted row so the caller can audit what was cleared.
 	DeleteCsfProfileSelection(ctx context.Context, arg DeleteCsfProfileSelectionParams) (CsfProfileSelection, error)
@@ -703,8 +712,9 @@ type Querier interface {
 	DeleteTenantTheme(ctx context.Context, arg DeleteTenantThemeParams) error
 	// Clears every role assignment for a (tenant, user). Paired with one or
 	// more InsertUserRole calls in the same transaction to implement
-	// "replace the role set" semantics for PATCH .../roles.
-	DeleteUserRoles(ctx context.Context, arg DeleteUserRolesParams) error
+	// "replace the role set" semantics for PATCH .../roles. Returns the roles
+	// removed, which the audit row records as "before" (#3311).
+	DeleteUserRoles(ctx context.Context, arg DeleteUserRolesParams) ([]string, error)
 	DeleteVendor(ctx context.Context, arg DeleteVendorParams) error
 	// #2043 demo provenance: returns the subset of ids that the in-place demo
 	// seed (#1765) added to table_name, for the caller's tenant. Read
@@ -759,6 +769,9 @@ type Querier interface {
 	// (tenant_id, content_hash) WHERE content_hash IS NOT NULL keeps the
 	// result single-row.
 	FindArtifactByHash(ctx context.Context, arg FindArtifactByHashParams) (Artifact, error)
+	// FindBoardNarrativeGeneration names the newest generation record that holds a
+	// draft's text (#3440).
+	FindBoardNarrativeGeneration(ctx context.Context, arg FindBoardNarrativeGenerationParams) (pgtype.UUID, error)
 	// Transition a run to failed with a short reason. Never carries credentials.
 	FinishBackupRunFailed(ctx context.Context, arg FinishBackupRunFailedParams) (BackupRun, error)
 	// Transition a run to succeeded with the produced/verified artifact details.
@@ -965,6 +978,7 @@ type Querier interface {
 	// which the handler maps to 404; RLS and the explicit tenant id both bind.
 	GetControlBundleForDetail(ctx context.Context, arg GetControlBundleForDetailParams) (string, error)
 	GetControlByID(ctx context.Context, arg GetControlByIDParams) (GetControlByIDRow, error)
+	GetControlEvaluationFailure(ctx context.Context, arg GetControlEvaluationFailureParams) (ControlEvaluationFailure, error)
 	// #3216: what names one control, superseded versions included: evidence
 	// stays on the version it was pushed against.
 	GetControlName(ctx context.Context, arg GetControlNameParams) (GetControlNameRow, error)
@@ -1089,7 +1103,8 @@ type Querier interface {
 	// Resolves "?framework_version=slug:version" into a framework_versions
 	// row. Used by both the anchor->requirements and control->coverage
 	// handlers to translate the URL param into a stable id for the pinned
-	// traversal. NULL tenant_id constraint scopes to the global catalog.
+	// traversal. Resolves a bundled framework or the caller's own (#3221); own
+	// wins a shared slug. Run in a tenant transaction, or RLS hides own rows.
 	GetFrameworkVersionBySlugAndVersion(ctx context.Context, arg GetFrameworkVersionBySlugAndVersionParams) (FrameworkVersion, error)
 	// The framework name, slug and version string that title an SoA export
 	// (#1791). Global catalog rows and the caller tenant's own rows are visible.
@@ -1428,6 +1443,9 @@ type Querier interface {
 	// `_031`): there is no UPDATE/DELETE path. A re-generation for the same
 	// period_end is a NEW row with a NEW id — never an edit (AC anti-criterion).
 	InsertBoardBrief(ctx context.Context, arg InsertBoardBriefParams) (BoardBrief, error)
+	// InsertBoardNarrativeRejectAudit records a rejected draft in the decision
+	// audit log, on the reject's own transaction (#3440).
+	InsertBoardNarrativeRejectAudit(ctx context.Context, arg InsertBoardNarrativeRejectAuditParams) error
 	// Slice 032: quarterly board pack queries.
 	//
 	// The quarterly board pack (canvas §7.5) has a DRAFT -> PUBLISHED lifecycle
@@ -1475,7 +1493,7 @@ type Querier interface {
 	// guarantee (canvas invariant #6). Every timestamp cutoff is computed in Go
 	// and passed as an explicit parameter — never a single-placeholder
 	// expression that would trip pgx type inference (SQLSTATE 42P08).
-	// Append one evaluation row. The ONLY write this slice performs. Note the
+	// Append one evaluation row. The only write of results. Note the
 	// absence of any INSERT into evidence_records — the engine has no
 	// evidence-write surface (constitutional invariant #2).
 	InsertControlEvaluation(ctx context.Context, arg InsertControlEvaluationParams) (ControlEvaluation, error)
@@ -1530,6 +1548,9 @@ type Querier interface {
 	// precision and truncates sub-us nanos), so the verify walk reconstructs the
 	// exact nanosecond timestamp the hash covered.
 	InsertEvidenceRecord(ctx context.Context, arg InsertEvidenceRecordParams) (EvidenceRecord, error)
+	// ===== audit_finding_events (#3385) =====
+	// created_at is left to its default: atlas_app holds no INSERT on it.
+	InsertFindingEvent(ctx context.Context, arg InsertFindingEventParams) error
 	InsertFrameworkPostureTargetAudit(ctx context.Context, arg InsertFrameworkPostureTargetAuditParams) error
 	// #2406: the audit row of a carried target. before is NULL: the version
 	// had no target.
@@ -1763,8 +1784,15 @@ type Querier interface {
 	// is newer than it. Pending and failed claims do not count, so their rows are
 	// tried again. notify.SentHidden moves the mark back from here (#3315).
 	LastSentEmailDigestAt(ctx context.Context, arg LastSentEmailDigestAtParams) (pgtype.Timestamptz, error)
-	// The most recent successful backup run — what restore-verification restores.
+	// When a run of this kind last succeeded at this location, and the database's
+	// clock, which every replica shares. A success dated after now, left by a clock
+	// that was since set back, does not count (#3323).
+	LastSucceededRun(ctx context.Context, arg LastSucceededRunParams) (LastSucceededRunRow, error)
+	// The most recent successful backup run at any location.
 	LatestSucceededBackup(ctx context.Context) (BackupRun, error)
+	// The most recent successful backup at one location — what restore-verification
+	// restores (#3323).
+	LatestSucceededBackupAt(ctx context.Context, location string) (BackupRun, error)
 	// The most-recent reviewed_at for a vendor, used to keep vendors.last_review_date
 	// consistent with the ledger (AC-2, decisions log D2). Returns no row when the
 	// vendor has no reviews; the store treats pgx.ErrNoRows as "leave the scalar".
@@ -2224,8 +2252,8 @@ type Querier interface {
 	// One row per (active control, tested-under criterion) pair the control's
 	// anchor does not reach. A tested-under reference is an external_refs
 	// element with kind 'tested_under': system is the framework slug, id the
-	// requirement code, resolved in the framework's CURRENT version of the
-	// global catalog. A reference that resolves to no requirement there is not
+	// requirement code, resolved in the framework's CURRENT version, bundled
+	// or the organisation's own (#3221). A reference that resolves to no requirement there is not
 	// a row (it names no criterion the report could close).
 	//
 	// "Reaches" is coverage's rule: a live edge in effective_fw_to_scf_edges
@@ -2238,6 +2266,8 @@ type Querier interface {
 	// (#2324); their distinct non-empty notes join with "; ". row_limit caps
 	// the rows; total counts every row before the cap, so the caller knows
 	// whether the report was truncated.
+	// #3221: the organisation's own framework wins over a bundled one with the
+	// same slug, as control import resolves it.
 	ListAuditedUnderGaps(ctx context.Context, arg ListAuditedUnderGapsParams) ([]ListAuditedUnderGapsRow, error)
 	// Returns every assignment the user holds in the current tenant, joined with
 	// the period metadata so the /v1/me/audit-period(s) endpoint can render the
@@ -2254,6 +2284,9 @@ type Querier interface {
 	ListAuditorsForPeriod(ctx context.Context, arg ListAuditorsForPeriodParams) ([]ListAuditorsForPeriodRow, error)
 	// Enumerate every brief for the tenant, newest report-date first.
 	ListBoardBriefs(ctx context.Context, tenantID pgtype.UUID) ([]BoardBrief, error)
+	// ListBoardNarrativeSections returns a period's stored sections for the
+	// narrative page (#3440). With approved_only the unapproved ones are left out.
+	ListBoardNarrativeSections(ctx context.Context, arg ListBoardNarrativeSectionsParams) ([]BoardNarrativeSection, error)
 	// Enumerate every pack for the tenant, newest report-date first.
 	ListBoardPacks(ctx context.Context, tenantID pgtype.UUID) ([]BoardPack, error)
 	// Slice 094 — compliance calendar backend read query.
@@ -2394,6 +2427,11 @@ type Querier interface {
 	// recorded in audit_period_frozen_controls and every replay reads that
 	// (#3066), never the live catalog.
 	ListControlIDsForPeriodHash(ctx context.Context, tenantID pgtype.UUID) ([]pgtype.UUID, error)
+	// #3344: GetControlName for every version the tenant holds that has an own ID,
+	// so a screen that has only a control id can name a superseded version too.
+	// Controls without one are left out: callers show those as before, and the
+	// response stays small for a tenant that uses no own IDs.
+	ListControlNames(ctx context.Context, tenantID pgtype.UUID) ([]ListControlNamesRow, error)
 	// Newest first. Includes superseded rows so callers see the supersession chain.
 	ListControlVersionsByBundle(ctx context.Context, arg ListControlVersionsByBundleParams) ([]ListControlVersionsByBundleRow, error)
 	// AC-1 (controls arm). Given a list of SCF anchor ids, return every
@@ -2558,6 +2596,14 @@ type Querier interface {
 	// replay of T sees only the rows that were in the ledger at T, so a record
 	// backdated to before T but written after it is not counted.
 	// This is a pure SELECT — the engine never mutates the ledger.
+	// length(control_ref) <= 36 changes no result, since the ref passed is the
+	// control's UUID text; it lets idx_evidence_records_tenant_control_ref serve
+	// that arm, without which every read walks the tenant's whole ledger (#3393).
+	// The declared-kinds array likewise changes no result beside the EXISTS: it
+	// lets the kind index bound the unbound arm, which otherwise fetches every
+	// control-free record of the tenant for every control.
+	// observed_since, ingested_by and max_rows (#3263) narrow the read for an
+	// explanation; NULL, as evaluation passes, reads everything.
 	ListEvidenceForControlAsOf(ctx context.Context, arg ListEvidenceForControlAsOfParams) ([]ListEvidenceForControlAsOfRow, error)
 	// Slice 064 — control-detail backend read endpoints.
 	//
@@ -2790,6 +2836,7 @@ type Querier interface {
 	// writes one row per scope cell the control applies to at that moment, so
 	// a cell that stopped applying has no row in the latest run, and its older
 	// failing row is not an open finding.
+	// #3344: the pack stamps the control's own ID as it reads at generation.
 	ListFailingEvaluationsForPack(ctx context.Context, arg ListFailingEvaluationsForPackParams) ([]ListFailingEvaluationsForPackRow, error)
 	// AC-10 read accessor. Returns every audit-log row for the tenant, newest
 	// first. The application paginates in-memory when needed (audit-log
@@ -2801,6 +2848,8 @@ type Querier interface {
 	// application merges this against the seed defaults so the response
 	// shape includes never-toggled flags too.
 	ListFeatureFlags(ctx context.Context, tenantID pgtype.UUID) ([]FeatureFlag, error)
+	// Oldest first, so the last severity row of a note is its current rating.
+	ListFindingEvents(ctx context.Context, arg ListFindingEventsParams) ([]ListFindingEventsRow, error)
 	// #2136: posture targets per framework version. Every query runs under
 	// tenancy.ApplyTenant as atlas_app; the explicit tenant_id predicate is the
 	// primary guarantee and RLS the second leg.
@@ -3069,7 +3118,9 @@ type Querier interface {
 	// The inner DISTINCT ON collapses the append-only control_evaluations ledger
 	// to the latest row per (control_id, scope_cell_id). The outer aggregate
 	// keeps a control only when NO cell is non-(pass+fresh): bool_and over the
-	// per-cell pass+fresh predicate.
+	// per-cell pass+fresh predicate. The capture is a live read, so a stored
+	// 'fresh' past its window counts as stale (#3263). Stored snapshots are not
+	// rewritten.
 	ListPassingControlsForDay(ctx context.Context, arg ListPassingControlsForDayParams) ([]pgtype.UUID, error)
 	// One-shot query returning every published policy the user must
 	// acknowledge plus their most-recent ack timestamp (if any). Replaces
@@ -3301,6 +3352,10 @@ type Querier interface {
 	ListRiskIDsLinkedToControl(ctx context.Context, arg ListRiskIDsLinkedToControlParams) ([]pgtype.UUID, error)
 	// The parents a risk rolls up to, same shape as ListRiskChildLinks (#1748).
 	ListRiskParentLinks(ctx context.Context, arg ListRiskParentLinksParams) ([]ListRiskParentLinksRow, error)
+	// Issue #3254: the risk's linked controls that a new version has replaced.
+	// The current version is found through bundle_id, so a chain of any length
+	// lands on the head; current_control_id is NULL when the bundle has none.
+	ListRiskSupersededControls(ctx context.Context, arg ListRiskSupersededControlsParams) ([]ListRiskSupersededControlsRow, error)
 	// Enumerate all risks for the tenant, newest first. Filters are applied
 	// in the application layer because sqlc's static typing makes optional
 	// WHERE clauses noisy; the row count is bounded by tenant-size anyway.
@@ -3385,6 +3440,9 @@ type Querier interface {
 	// /v1/approvals and its sidebar badge. A closed risk's acceptance cannot
 	// be approved until it is reopened, so it is not read.
 	ListRisksWithProposedAcceptance(ctx context.Context, tenantID pgtype.UUID) ([]Risk, error)
+	// Backups at this location still marked running. Read only while holding the
+	// backup lock, when no replica can be making one (#3323).
+	ListRunningBackupsAt(ctx context.Context, location string) ([]BackupRun, error)
 	// Paginated anchor list for a specific framework_version. Caller supplies
 	// limit + offset; default at the call site.
 	ListSCFAnchorsForVersion(ctx context.Context, arg ListSCFAnchorsForVersionParams) ([]ScfAnchor, error)
@@ -3567,6 +3625,13 @@ type Querier interface {
 	// the stock manifest the approval replaced; the shipped manifest is an
 	// update the tenant has not received when the two hashes differ.
 	ListStockControlHoldbacks(ctx context.Context, tenantID pgtype.UUID) ([]ListStockControlHoldbacksRow, error)
+	// Issues #3254, #3373: what CarryForward would still move off each superseded
+	// version of control_id's bundle, newest first. An owner or a risk link that a
+	// newer version already holds cannot move, so it is not counted: each owner or
+	// risk counts once, on the newest version holding it, and a count clears once
+	// it is carried forward. Exceptions never collide and count in every status.
+	// control_id may be any version of the bundle.
+	ListSupersededControlLinks(ctx context.Context, arg ListSupersededControlLinksParams) ([]ListSupersededControlLinksRow, error)
 	// #2853 — the published synced rows of one source whose page a run found
 	// absent, for that run's report. Read after MarkSyncedPoliciesMissing in
 	// the same transaction.
@@ -3643,7 +3708,7 @@ type Querier interface {
 	ListThreadForScope(ctx context.Context, arg ListThreadForScopeParams) ([]ListThreadForScopeRow, error)
 	// Slice 124 — unified audit-log aggregation query.
 	//
-	// One SQL statement: UNION ALL across the nine per-domain audit-log tables,
+	// One SQL statement: UNION ALL across the per-domain audit-log tables,
 	// each projected to the canonical Entry shape
 	// (occurred_at, actor_id, tenant_id, kind, target_type, target_id, action,
 	//  payload_json, subject_module),
@@ -3732,7 +3797,7 @@ type Querier interface {
 	// for the Activity page's actor picker. A person or API key is listed
 	// from /v1/people instead, so only these shapes are returned.
 	//
-	// The branches mirror ListUnifiedAuditLog's seventeen sources, projected to
+	// The branches mirror ListUnifiedAuditLog's sources, projected to
 	// what the visibility rules read: the same window, the slice 270
 	// non-privileged predicate and the slice 669 read-telemetry predicate.
 	// `TestMachineActorsQueryMirrorsUnifiedLog` fails when a source is added
@@ -3773,7 +3838,7 @@ type Querier interface {
 	// carried as unreadable, for GET /v1/needs-attention.
 	ListUnreadableSyncedPolicies(ctx context.Context, tenantID pgtype.UUID) ([]ListUnreadableSyncedPoliciesRow, error)
 	// The tested-under references ListAuditedUnderGaps cannot resolve (#2324):
-	// the system names no global framework with a current version, or the id
+	// the system names no visible framework with a current version, or the id
 	// names no requirement in that version. Typos and withdrawn codes land
 	// here, so an auditor sees the broken reference rather than a silently
 	// shorter report. One row per (control, system, id); notes fold as in the
@@ -3806,9 +3871,16 @@ type Querier interface {
 	// pattern keeps the query plan stable and lets sqlc emit a *VendorCriticality
 	// parameter so callers can pass nil for "no filter".
 	ListVendors(ctx context.Context, arg ListVendorsParams) ([]Vendor, error)
-	// #3219: a version's requirements, each marked mapped when an edge the caller
-	// can see ties it to an SCF control.
+	// #3219: a version's requirements. #3220: mapped counts edges on the current
+	// SCF release only, as default coverage does (any release when none is
+	// current). needs_remap marks an active org mapping left on an older release
+	// with no live edge on the current anchor of the same code: it was not carried
+	// over, and coverage no longer counts it.
 	ListVersionRequirements(ctx context.Context, arg ListVersionRequirementsParams) ([]ListVersionRequirementsRow, error)
+	// #3220: a slug's catalog versions plus the caller's own, for overlay edges.
+	// Catalog rows sort first, so a bundled framework wins a shared slug. RLS is
+	// the boundary; the tenant predicate is the ADR 0026 second leg.
+	ListVisibleFrameworkVersionsBySlug(ctx context.Context, arg ListVisibleFrameworkVersionsBySlugParams) ([]FrameworkVersion, error)
 	// The visible vocabulary (defaults + the tenant's own) with each theme's
 	// usage (#1818): how many of the tenant's risks carry it, and how many of
 	// its aggregation rules target it. Same counts as ThemeUsage.
@@ -3873,6 +3945,9 @@ type Querier interface {
 	// serialise: the import decides "open or frozen" on a row no freeze can
 	// change until the import commits.
 	LockAuditPeriodsOverlapping(ctx context.Context, arg LockAuditPeriodsOverlappingParams) ([]AuditPeriod, error)
+	// LockBoardNarrativeSection reads one section and holds its row until the
+	// transaction ends, so a reject decides on the state it deletes (#3440).
+	LockBoardNarrativeSection(ctx context.Context, arg LockBoardNarrativeSectionParams) (BoardNarrativeSection, error)
 	// #2618: serialises two requests carrying the same Idempotency-Key, so the
 	// second waits for the first to commit and then replays it. Released at
 	// the end of the transaction. Namespace 12 is
@@ -4019,8 +4094,7 @@ type Querier interface {
 	// row holds the email (case-insensitive). UpsertOIDC asks only after
 	// LinkUserIdpByEmail declined, so that row is bound to another principal or
 	// the link was refused; the sign-in must not mint a second user for the
-	// email. users_email_per_tenant_unique is case-sensitive and would miss a
-	// case variant. A returning principal is never refused here.
+	// email. A returning principal is never refused here.
 	OIDCFirstSignInEmailTaken(ctx context.Context, arg OIDCFirstSignInEmailTakenParams) (bool, error)
 	// Slice 053 cycle detection (AC-4). Returns every node id in the parent_id
 	// chain starting at $2 ("the proposed parent"), tenant-scoped to $1. The
@@ -4069,6 +4143,12 @@ type Querier interface {
 	// system moves completed <-> verified for the plans linked to it. The
 	// function reads the tenant from app.current_tenant and refuses without it.
 	ReconcileActionPlanVerification(ctx context.Context, controlID pgtype.UUID) (int32, error)
+	// #3263: the control's latest live evaluation failed. first_failed_at keeps
+	// the start of the run of failures; a success deletes the row. Nothing is
+	// written when a live evaluation is newer than the failed run's start
+	// (database clock less the run's duration): a slow failure does not overwrite
+	// a success that landed meanwhile.
+	RecordControlEvaluationFailure(ctx context.Context, arg RecordControlEvaluationFailureParams) error
 	// Issue #2358: the boot seed kept a reviewed lineage (keepReviewedAnchor)
 	// instead of applying a shipped manifest. One row per tenant and bundle;
 	// first_held_at restarts when a different shipped manifest is held back.

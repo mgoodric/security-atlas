@@ -5,12 +5,13 @@
 // internal/tenancy, and runs queries inside that transaction so RLS policies
 // see the tenant id.
 //
-// CONSTITUTIONAL INVARIANT #2 — structural enforcement. This Store has
-// exactly ONE write method: appendEvaluation, whose sole INSERT target is
-// `control_evaluations`. There is NO method that issues INSERT / UPDATE /
-// DELETE against `evidence_records` or any other ingestion-side table. The
-// read methods (loadEvidence, loadControl, ...) are pure SELECTs. The engine
-// physically cannot mutate the evidence ledger because this package never
+// CONSTITUTIONAL INVARIANT #2 — structural enforcement. This package writes
+// two tables, both its own: `control_evaluations` (appendEvaluation) and
+// `control_evaluation_failures` (#3263, recordFailure and the clear on
+// success). There is NO method that issues INSERT / UPDATE / DELETE against
+// `evidence_records` or any other ingestion-side table. The read methods
+// (loadEvidence, loadControl, ...) are pure SELECTs. The engine physically
+// cannot mutate the evidence ledger because this package never
 // generated the code to do so — and slice 013 additionally blocks it at the
 // RLS layer (evidence_records has no UPDATE/DELETE policy under FORCE).
 package eval
@@ -39,6 +40,9 @@ var ErrControlNotFound = errors.New("eval: control not found")
 type Store struct {
 	pool *pgxpool.Pool
 }
+
+// PoolSize is the most connections the engine's pool opens at once.
+func (e *Engine) PoolSize() int32 { return e.store.pool.Config().MaxConns }
 
 // NewStore wires a Store over the application pgx pool. The pool must be
 // connected as the application role (NOSUPERUSER NOBYPASSRLS) so RLS is
@@ -105,20 +109,19 @@ func (s *Store) loadControl(ctx context.Context, q *dbx.Queries, tenantID, contr
 // so a control whose evidence was pushed under an SCF anchor string is also
 // found, and so are the tenant's unbound records of the kinds the control's
 // queries declare (#2817, internal/evidence/unbound).
-func (s *Store) loadEvidence(ctx context.Context, q *dbx.Queries, tenantID, controlID uuid.UUID, controlRef string, asOf, payloadSince time.Time) ([]allRecord, error) {
-	since := pgtype.Timestamptz{}
-	if !payloadSince.IsZero() {
-		since = pgTimestamptz(payloadSince)
-	}
-	rows, err := q.ListEvidenceForControlAsOf(ctx, dbx.ListEvidenceForControlAsOfParams{
+func (s *Store) loadEvidence(ctx context.Context, q *dbx.Queries, tenantID, controlID uuid.UUID, controlRef string, asOf time.Time, bounds ...evidenceBound) ([]allRecord, error) {
+	params := dbx.ListEvidenceForControlAsOfParams{
 		TenantID:     pgUUID(tenantID),
 		ControlID:    pgUUID(controlID),
 		ControlRef:   controlRef,
 		UnboundKinds: routed.ControlFreeKinds(),
 		RoutedKinds:  routed.Kinds(),
 		ObservedAt:   pgTimestamptz(asOf),
-		PayloadSince: since,
-	})
+	}
+	for _, bound := range bounds {
+		bound(&params)
+	}
+	rows, err := q.ListEvidenceForControlAsOf(ctx, params)
 	if err != nil {
 		return nil, fmt.Errorf("list evidence for control: %w", err)
 	}
@@ -140,6 +143,25 @@ func (s *Store) loadEvidence(ctx context.Context, q *dbx.Queries, tenantID, cont
 		out = append(out, rec)
 	}
 	return out, nil
+}
+
+// evidenceBound narrows a ledger read. Evaluation reads with none.
+type evidenceBound func(*dbx.ListEvidenceForControlAsOfParams)
+
+// loadExplainEvidence reads what an explanation at instant needs, not the
+// control's whole history (#3263): the rows observed since windowStart or,
+// when there are none, the newest older one, which tells stale from no
+// evidence. Both reads take only rows ingested by instant.
+func (s *Store) loadExplainEvidence(ctx context.Context, q *dbx.Queries, tenantID, controlID uuid.UUID, windowStart, instant time.Time) ([]allRecord, error) {
+	ingested := func(p *dbx.ListEvidenceForControlAsOfParams) { p.IngestedBy = pgTimestamptz(instant) }
+	ref := controlID.String()
+	records, err := s.loadEvidence(ctx, q, tenantID, controlID, ref, FarFuture, ingested,
+		func(p *dbx.ListEvidenceForControlAsOfParams) { p.ObservedSince = pgTimestamptz(windowStart) })
+	if err != nil || len(records) > 0 {
+		return records, err
+	}
+	return s.loadEvidence(ctx, q, tenantID, controlID, ref, FarFuture, ingested,
+		func(p *dbx.ListEvidenceForControlAsOfParams) { one := int32(1); p.MaxRows = &one })
 }
 
 // loadActiveExceptions reads the control's exceptions in status 'active'
@@ -187,7 +209,7 @@ func toActiveExceptions(rows []dbx.Exception) []activeException {
 }
 
 // appendEvaluation writes ONE row to control_evaluations. This is the
-// engine's ONLY write. There is no sibling method that touches
+// engine's only write of results. No sibling method touches
 // evidence_records — invariant #2 is enforced by the absence of that code.
 //
 // instant is the horizon the row was judged at. When it is earlier than

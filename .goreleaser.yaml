@@ -100,6 +100,9 @@ archives:
       - LICENSE*
       - README*
       - CHANGELOG*
+      # The notice of the code copied into the binaries (#3263); syft does
+      # not list it, so it travels here.
+      - internal/jsonpath/LICENSE
   - id: cli-only
     ids: [atlas-cli]
     name_template: >-
@@ -111,6 +114,7 @@ archives:
     files:
       - LICENSE*
       - README*
+      - internal/jsonpath/LICENSE
   - id: mcp-only
     ids: [atlas-mcp]
     name_template: >-
@@ -167,9 +171,8 @@ signs:
   # The bundle is a single `.sigstore.json` file containing the leaf cert,
   # the signature, and the Rekor transparency-log inclusion proof — it
   # replaces the legacy `.pem` + `.sig` two-file output that cosign v2
-  # produced. cosign v3.0.6 explicitly disallows the v2-compat opt-out
-  # (`--new-bundle-format=false` is rejected; see sigstore/cosign#4762),
-  # so the migration is the only path forward.
+  # produced. The `--new-bundle-format=false` opt-out is deprecated in cosign
+  # v3.1 and not used here.
   #
   # GoReleaser's `signs:` template variable `${signature}` is reused to
   # name the bundle (cleanest path given goreleaser's release-asset
@@ -191,7 +194,13 @@ release:
     owner: mgoodric
     name: security-atlas
   draft: false
-  prerelease: auto
+  # #3397: GoReleaser edits the release release.yml is holding. `auto` would
+  # clear the prerelease mark before any file is uploaded and make it latest.
+  # release.yml's `publish-latest` job removes the mark, and keeps it for a
+  # version with a suffix.
+  prerelease: "true"
+  # A second attempt after a half-finished upload replaces what is there.
+  replace_existing_artifacts: true
   # The header is rendered above the changelog. Keep verification instructions
   # close to the artifacts so security-conscious users can paste-and-go.
   header: |
@@ -221,8 +230,8 @@ release:
     ```
 
     Stable container images for this release are signed by the
-    `container-publish.yml` workflow after the multi-arch manifest is
-    published:
+    `container-publish.yml` workflow, by digest, before the version tags
+    and `latest` are moved to them:
 
     ```sh
     IMAGE=ghcr.io/mgoodric/security-atlas

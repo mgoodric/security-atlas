@@ -97,6 +97,19 @@ a checkpoint.
 
 ---
 
+**Restore checks need `CREATEDB`.** An install created before this was added
+has an `atlas_migrate` role without it, and its restore checks fail. Grant it
+once, as a superuser or an admin role with `CREATEDB` that may alter it. A
+recent backup taken by a build of `main` from before this change is in the old
+format: a check of it fails with `restore+smoke` until the next backup replaces
+it.
+
+```sh
+$COMPOSE exec postgres psql -U postgres -c 'ALTER ROLE atlas_migrate CREATEDB;'
+```
+
+---
+
 ## 3. Apply the new release
 
 **Migrations run automatically, fail-closed, on every bring-up (slice
@@ -185,6 +198,134 @@ keeps the window closed.
     outside the bundle, `just migrate-up` runs the same
     `deploy/docker/bootstrap/migrate.sh` ledgered runner.
 <!-- prettier-ignore-end -->
+
+### Duplicate email addresses
+
+A tenant holds one account per email address, whatever the letter case
+(#3312). If an older install has two accounts in one tenant whose addresses
+differ only in case, migration `20261357000000` stops and the upgrade does not
+go through. It changes no account. You can find and resolve them before any
+downtime: the list and the SQL below work while the old release still serves.
+The steps here are for Docker Compose; see
+[On Kubernetes](#duplicate-email-addresses-on-kubernetes) for Helm.
+
+1. After building the new release's images (`$COMPOSE build`), list them
+   (read-only, every tenant):
+
+   ```sh
+   COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
+   $COMPOSE run --rm --no-deps --entrypoint atlas-cli atlas-bootstrap users duplicate-emails
+   ```
+
+   Without Docker, run `atlas-cli users duplicate-emails` with `DATABASE_URL`
+   set to the `atlas_migrate` connection. The `SIGN-IN` column shows how each
+   account is used (`sso`, `scim`, `password`, `super_admin`).
+
+2. For each address, keep the account the person signs in with. If the only
+   administrator signs in with SSO, keep that account. Give every
+   other account of that address a different one. The command below adds the
+   account's own id, so two changed accounts cannot collide, and prints the
+   new address:
+
+   ```sh
+   $COMPOSE exec -T postgres psql -U atlas_migrate -d security_atlas \
+     -v ON_ERROR_STOP=1 -v id='<USER ID from the list>' <<'SQL'
+   UPDATE users SET email = email || '.duplicate-' || id, updated_at = now()
+    WHERE id = :'id' RETURNING email;
+   SQL
+   ```
+
+   **If you changed the seeded Default Administrator**, the account whose id is
+   `c0000000-0000-4000-8000-000000000001`, set `ATLAS_DEFAULT_USER_EMAIL` in
+   `deploy/docker/.env` now, to the new address the command just printed for
+   that account. Without this the next bootstrap fails. **Never set it to the
+   address of the other account.**
+
+3. Run the list again until it prints `no duplicate email addresses`, then
+   upgrade, or run `$COMPOSE up -d` again if the migration had already stopped.
+   Before the upgrade, a sign-in or SCIM update can put the old address back,
+   so run the list again right before you upgrade.
+
+4. Once the server is up, give the account you kept the roles it needs, under
+   **Admin, Users** (**Add user**, or **Assign user to tenant**), and super
+   admin under **Admin, Super admins** (`/admin/super-admins`; the link is hidden
+   when there is one tenant) if the other account had it. If the only
+   administrator is an account you changed, sign in with it under its new
+   address to do this.
+
+5. Then remove the other account, because changing its address did not end its
+   access: under **Admin, Users**, **Revoke roles** with remove membership
+   ticked. This disables it and revokes its sessions and API keys. Nothing it
+   owns moves to the kept account.
+
+If your identity provider still sends the old address for an account you
+changed, its next sign-in or SCIM update for that account is refused. Remove
+that identity at the provider, or keep that account instead.
+
+### Duplicate email addresses on Kubernetes
+
+With the Helm chart the `-migrate` Job runs before the new pods, so duplicates
+fail `helm upgrade` and the old pods keep serving. To check first, or to
+resolve after a failure, start a pod from the new release's bootstrap image.
+Use your namespace, your release tag, and `secrets.existingSecret` if you set
+one (otherwise `<fullname>-secrets`):
+
+```sh
+kubectl -n security-atlas apply -f - <<'EOF'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: atlas-dbtool
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  containers:
+    - name: dbtool
+      image: ghcr.io/mgoodric/security-atlas-bootstrap:<NEW RELEASE TAG>
+      command: ["sleep", "3600"]
+      env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: security-atlas-secrets
+              key: DATABASE_URL_MIGRATE
+EOF
+kubectl -n security-atlas wait --for=condition=Ready --timeout=5m pod/atlas-dbtool
+kubectl -n security-atlas exec atlas-dbtool -- atlas-cli users duplicate-emails
+```
+
+Change an account's address (step 2 above) with:
+
+```sh
+kubectl -n security-atlas exec -i atlas-dbtool -- sh -c \
+  '. /bootstrap/pg-conn.sh; pg_conn_split; psql "$PSQL_URL" -v ON_ERROR_STOP=1 -v id="$1"' \
+  sh '<USER ID from the list>' <<'SQL'
+UPDATE users SET email = email || '.duplicate-' || id, updated_at = now()
+ WHERE id = :'id' RETURNING email;
+SQL
+```
+
+For the Default Administrator, set the chart value `bootstrap.defaultUserEmail`
+to its new address, on this `helm upgrade` and every later one. The warning in
+step 2 applies: never the other account's address.
+
+The old pods keep serving until the upgrade replaces them, so a sign-in or SCIM
+update can put an old address back. Right before you delete the pod, run the
+list again:
+
+```sh
+kubectl -n security-atlas exec atlas-dbtool -- atlas-cli users duplicate-emails
+```
+
+The pod stops after an hour. If it has, delete it and create it again with the
+commands above, then run the list.
+
+Continue when it prints `no duplicate email addresses`. If a duplicate slips
+through, migration `20261357000000` stops and changes no account,
+`helm upgrade` fails, and the old pods keep serving.
+
+Then delete the pod (`kubectl -n security-atlas delete pod atlas-dbtool`), run
+`helm upgrade`, and follow steps 4 and 5.
 
 ---
 
@@ -324,6 +465,20 @@ history, and re-importing your file restores it.
 If `/health` reports `db` not-ok, or the version is wrong, or a verify
 fails, treat the upgrade as failed and roll back.
 
+### Rego modules that use `graph.reachable_paths`
+
+That built-in is no longer available to Rego evidence queries. A control whose
+module uses it can no longer be evaluated: it keeps its last state and is
+listed under **Evaluation failed** in needs-attention. The server log line that
+shows it contains `undefined function graph.reachable_paths`. Rewrite the
+module without it and upload the new bundle version.
+
+### Drift after upgrading to failed-evaluation marking
+
+Drift snapshots no longer count a control as passing once its evidence has
+expired. The first snapshot after the upgrade can therefore show such controls
+as flipped out. Earlier snapshots are not changed.
+
 ---
 
 ## 5. Roll back
@@ -370,6 +525,54 @@ curl -fsS http://localhost:8080/health
 Record the failed upgrade and the rollback in your operational log per
 the [BCP/DR plan §10](https://github.com/mgoodric/security-atlas/blob/main/docs/governance/business-continuity.md)
 — a rollback is a continuity event.
+
+---
+
+## Export signing with cosign v3.1
+
+**Breaking change.** This applies if you sign OSCAL exports with `cosign-kms` or
+`cosign-keyless`. Signing now needs cosign v3.1.7 or later; cosign v3.0.6 is
+for verifying old bundles only. An older security-atlas cannot sign with cosign
+v3.1.7 (`must specify --bundle`), so follow this order. `cosign-keyless` was not
+tried against a live Sigstore.
+
+Keys that cannot sign with cosign v3.1.7, from cosign's source code (not tried
+live):
+
+| Your signing key       | Switch to                              |
+| ---------------------- | -------------------------------------- |
+| Azure RSA-3072 or 4096 | Azure EC P-256                         |
+| GCP RSA-4096 SHA-512   | GCP EC P-256 or RSA-2048 (PKCS#1 v1.5) |
+
+An Azure RSA-2048 key can sign with cosign v3.1.7, but what cosign v3.0.6 signs
+with any Azure RSA key does not verify with v3.1.7. Switch it to EC P-256 too,
+or stop exporting with it until after step 2. Keep every old key so that earlier
+bundles can still be checked.
+
+1. **Before you upgrade, replace a key** named above.
+2. **Upgrade security-atlas and cosign together.** Do not sign exports between
+   the two. With `cosign-keyless` and a private Sigstore, check that your
+   trusted root holds the Rekor public key: when cosign can load a trusted root,
+   v3.1.7 checks the finished bundle against it after the Rekor upload, so
+   signing fails without that key. Verifying a keyless export now needs the
+   trusted root: run `cosign initialize` against your Sigstore.
+3. **Run `atlas oscal config-check --probe`** after the upgrade.
+4. **Give auditors the new
+   [`verify-export.sh`](audit/verify-export.md).** With cosign v3.1.7, a P-384 or
+   P-521 key signs with SHA-384 or SHA-512, and the old script can refuse those
+   good bundles. An older `atlas oscal verify` can too. The new ones verify
+   bundles from before and after the upgrade, except an RSA key under 2048 bits
+   used with SHA-384 or SHA-512. For some signatures the script also needs
+   `openssl`.
+5. **Keyless exports from earlier releases:** sign them again. From the source
+   (not run), they recorded no identity or issuer, and `atlas oscal verify`
+   refuses them.
+6. **Azure RSA keys only:** bundles signed with cosign v3.1.3 or older do not
+   verify with v3.1.7. Either export those periods again with cosign v3.1.7 and
+   an RSA-2048 or EC P-256 key, or check them with cosign v3.0.6 and the Azure
+   key reference. That second way needs the Key Vault key permissions `get` and
+   `verify`, and can still refuse a few good bundles. See
+   [Verify a signed OSCAL export](audit/verify-export.md).
 
 ---
 

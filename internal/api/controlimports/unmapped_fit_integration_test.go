@@ -108,6 +108,13 @@ func TestMapControlConfirmedAsNoFit(t *testing.T) {
 		str(v.Versions[1].AnchorFitNote) != why || str(v.Versions[1].NoteBy) != me || v.Versions[2].NoteBy != nil {
 		t.Fatalf("versions = %+v", v.Versions)
 	}
+	// #3373: ?note_authors=false keeps the notes and skips who wrote them.
+	var bare notedVersions
+	getJSON(t, env.testEnv, versionsPath+"?note_authors=false", &bare)
+	if len(bare.Versions) != 3 || str(bare.Versions[0].AnchorFitNote) != "misses the hardware token" ||
+		bare.Versions[0].NoteBy != nil || bare.Versions[1].NoteBy != nil {
+		t.Fatalf("versions without note authors = %+v", bare.Versions)
+	}
 
 	// One audit row per choice, with the control, fit, anchor and who.
 	rows, err := admin.Query(context.Background(), `
@@ -162,6 +169,41 @@ func TestMapControlConfirmedAsNoFit(t *testing.T) {
 	getJSON(t, env.testEnv, versionsPath, &v)
 	if str(v.Versions[0].NoteBy) != "someone-else" || str(v.Versions[0].UploadedBy) != me {
 		t.Errorf("after edit = %+v", v.Versions[0])
+	}
+
+	// #3319 — a later version someone else writes with the same note leaves
+	// the note credited to its author.
+	doc["anchor_fit_note"] = "reworded by someone else"
+	doc["title"] = "Retitled by a third person"
+	retitled, err := yaml.Marshal(doc)
+	if err != nil {
+		t.Fatalf("write bundle: %v", err)
+	}
+	next, err := control.FinalizeBundleForHTTP(retitled)
+	if err != nil {
+		t.Fatalf("next bundle: %v", err)
+	}
+	res, err := store.Upload(ctx, next, "a-third-person")
+	if err != nil || res.UpdatedInPlace || res.Version != 4 {
+		t.Fatalf("superseding upload = %+v, %v", res, err)
+	}
+	getJSON(t, env.testEnv, "/v1/controls/"+res.ControlID.String()+"/versions", &v)
+	if str(v.Versions[0].UploadedBy) != "a-third-person" || str(v.Versions[0].NoteBy) != "someone-else" {
+		t.Errorf("carried note = %+v", v.Versions[0])
+	}
+
+	// #3319 — a bundle upload may not introduce a note past the cap.
+	doc["anchor_fit_note"] = strings.Repeat("x", 2001)
+	long, err := yaml.Marshal(doc)
+	if err != nil {
+		t.Fatalf("write bundle: %v", err)
+	}
+	tooLong, err := control.FinalizeBundleForHTTP(long)
+	if err != nil {
+		t.Fatalf("long bundle: %v", err)
+	}
+	if _, err := store.Upload(ctx, tooLong, me); err == nil || !strings.Contains(err.Error(), "exceeds 2000") {
+		t.Errorf("long note upload = %v, want it refused", err)
 	}
 }
 

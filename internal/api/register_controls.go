@@ -12,6 +12,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/controlimport"
 	"github.com/mgoodric/security-atlas/internal/eval"
 	"github.com/mgoodric/security-atlas/internal/frameworkimport"
+	"github.com/mgoodric/security-atlas/internal/freshness"
 	"github.com/mgoodric/security-atlas/internal/llm"
 	"github.com/mgoodric/security-atlas/internal/scope"
 )
@@ -72,6 +73,9 @@ func (s *Server) registerControls(root *chi.Mux) {
 	// #2358: stock controls whose shipped update the boot seed holds back
 	// behind a reviewed re-anchor (tenant admin only).
 	controlsapi.NewHeldBackHandler(controlsStore).RegisterRoutes(root)
+	// #3344: what names each control, superseded versions included, for the
+	// screens that hold only a control id.
+	root.Get("/v1/controls/names", controlsapi.NewNamesHandler(controlsStore).List)
 	// #2176: controls left on a legacy SCF release's anchor that the #1971
 	// D3 rule flags for re-anchoring, with remap notes, for the dashboard
 	// warning. Literal segment, ahead of the /v1/controls/{id}/... patterns.
@@ -92,6 +96,7 @@ func (s *Server) registerControls(root *chi.Mux) {
 	// reject staged rows; a person decides, never a machine credential.
 	// #1784: download the approved rows' controls as control.yaml bundles.
 	controlimportsapi.New(stager).WithSettings(importStore).WithDecisions(importStore).
+		WithFreshness(freshness.NewStore(s.dbPool)).
 		WithExport(importStore).RegisterRoutes(root)
 	// #3215: the controls not mapped yet, and the two ways to settle one.
 	controlimportsapi.NewUnmappedHandler(importStore, controlsStore).RegisterRoutes(root)

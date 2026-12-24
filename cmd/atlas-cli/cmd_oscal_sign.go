@@ -92,10 +92,13 @@ func (l *lineWriter) printf(format string, args ...any) {
 	_, l.err = fmt.Fprintf(l.w, format, args...)
 }
 
+// verifyTimeout bounds `atlas oscal verify`. A KMS bundle can take four cosign
+// runs that reach the key, each with its own DefaultTimeout (#3420).
+const verifyTimeout = 4*cosign.DefaultTimeout + 30*time.Second
+
 // cosignClientFromConfig builds a cosign.Client honoring the configured
 // binary override.
-func cosignClientFromConfig(cfg oscal.SigningConfig) *cosign.Client {
-	var opts []cosign.Option
+func cosignClientFromConfig(cfg oscal.SigningConfig, opts ...cosign.Option) *cosign.Client {
 	if cfg.CosignBinary != "" {
 		opts = append(opts, cosign.WithBinary(cfg.CosignBinary))
 	}
@@ -168,8 +171,8 @@ type combinedVerifier struct {
 	keyless *oscal.CosignKeylessAdapter
 }
 
-func newCombinedVerifier(cfg oscal.SigningConfig) combinedVerifier {
-	return combinedVerifier{kms: cosignClientFromConfig(cfg), keyless: keylessAdapterFromConfig(cfg)}
+func newCombinedVerifier(cfg oscal.SigningConfig, opts ...cosign.Option) combinedVerifier {
+	return combinedVerifier{kms: cosignClientFromConfig(cfg, opts...), keyless: keylessAdapterFromConfig(cfg)}
 }
 
 func (v combinedVerifier) VerifyBlob(ctx context.Context, keyRef string, blob, signature []byte) error {
@@ -263,7 +266,7 @@ func newOscalVerifyCmd() *cobra.Command {
 			if err != nil {
 				return escapedError{err} // it can quote a member name
 			}
-			ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
+			ctx, cancel := context.WithTimeout(cmd.Context(), verifyTimeout)
 			defer cancel()
 
 			// VerifyBundleWithCosign handles every mode: embedded in-process,
@@ -273,13 +276,17 @@ func newOscalVerifyCmd() *cobra.Command {
 			// keyless to be the locally-configured mode — an auditor verifies a
 			// keyless bundle from the cert/issuer/rekor recorded in its manifest.
 			cfg, _ := oscal.ResolveSigningConfig(os.LookupEnv)
-			verifier := newCombinedVerifier(cfg)
+			var directHash string
+			verifier := newCombinedVerifier(cfg, cosign.WithDirectCheckNotice(func(hash string) { directHash = hash }))
 			if err := oscal.VerifyBundleWithCosign(ctx, b, verifier); err != nil {
 				return fmt.Errorf("verification FAILED: %w", escapedError{err})
 			}
 			mode := oscal.ResolveMode(b.Signature.Mode)
 			lw := &lineWriter{w: cmd.OutOrStdout()}
 			lw.printf("OK: %s verifies (mode=%s)\n", dir, mode)
+			if directHash != "" {
+				lw.printf("  checked_by: direct signature check (%s), a hash cosign does not try for this key\n", directHash)
+			}
 			// The key travels in the bundle, so OK alone does not say who
 			// signed it: the reader compares this with the operator's.
 			if mode == oscal.ModeEmbeddedEd25519 {
@@ -298,6 +305,16 @@ func newOscalVerifyCmd() *cobra.Command {
 	return cmd
 }
 
+// signingCosignVersion is the version config-check prints, or the refusal
+// signing would give.
+func signingCosignVersion(ctx context.Context, client *cosign.Client) (string, error) {
+	version, err := client.CheckSignVersion(ctx)
+	if version == "" {
+		version = "not reported"
+	}
+	return escapeText(version), err
+}
+
 func newOscalConfigCheckCmd() *cobra.Command {
 	var probe bool
 	cmd := &cobra.Command{
@@ -307,7 +324,8 @@ func newOscalConfigCheckCmd() *cobra.Command {
 whether its prerequisites are met. For cosign-kms it checks that the cosign
 binary is present and (with --probe) that the configured KMS key is usable
 for signing right now. For cosign-keyless it checks that the binary is
-present and reports whether the identity token is set.`,
+present and reports whether the identity token is set. Both cosign modes
+report the cosign version, and fail if it is too old to sign with.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := oscal.ResolveSigningConfig(os.LookupEnv)
@@ -325,6 +343,11 @@ present and reports whether the identity token is set.`,
 						"(install cosign, set %s, or switch to embedded-ed25519)", oscal.EnvCosignBinary)
 				}
 				lw.printf("  cosign binary:  present\n")
+				version, err := signingCosignVersion(cmd.Context(), client)
+				if err != nil {
+					return err
+				}
+				lw.printf("  cosign version: %s\n", version)
 				if probe {
 					ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
 					defer cancel()
@@ -342,6 +365,11 @@ present and reports whether the identity token is set.`,
 						"(install cosign, set %s, or switch to embedded-ed25519)", oscal.EnvCosignBinary)
 				}
 				lw.printf("  cosign binary:    present\n")
+				version, err := signingCosignVersion(cmd.Context(), client)
+				if err != nil {
+					return err
+				}
+				lw.printf("  cosign version:   %s\n", version)
 				lw.printf("  fulcio (private): %s\n", cfg.FulcioURL)
 				lw.printf("  rekor (private):  %s\n", cfg.RekorURL)
 				if _, terr := (envIdentityTokenSource{}).IdentityToken(cmd.Context()); terr != nil {

@@ -15,10 +15,10 @@ name: container-publish
 #      GITHUB_TOKEN triggers workflow runs"), and the tag push that
 #      starts release.yml happens whoever publishes the release. See
 #      docs/audit-log/3114-release-notes-overflow-decisions.md.
-#      Stable images are cosign-signed in this workflow after the
-#      multi-arch manifest list is assembled. The signature binds the
-#      immutable index digest to this workflow's GitHub Actions OIDC
-#      identity.
+#      Stable images are cosign-signed in this workflow. The signature
+#      binds the immutable index digest to this workflow's GitHub Actions
+#      OIDC identity. The index is pushed by digest and no tag, `latest`
+#      included, points at it until the signature has verified (#3371).
 #
 #   2. Edge channel — triggered by `push: branches: [main]` (slice 207).
 #      Every merge to `main` after branch-protection's required-checks
@@ -61,8 +61,8 @@ name: container-publish
 #   - linux/arm64 on `ubuntu-24.04-arm` (GitHub-hosted arm64; free for
 #     public repos)
 # Each build pushes the per-arch image BY DIGEST (no tag), then a
-# `merge` job assembles the multi-arch manifest list with the channel
-# tags via `docker buildx imagetools create`. No QEMU anywhere — the
+# `merge` job assembles the multi-arch manifest list via
+# `docker buildx imagetools create` and tags it. No QEMU anywhere — the
 # SIGILL failure class is eliminated and builds are materially faster.
 # This is the canonical buildx "distribute across runners" pattern
 # (https://docs.docker.com/build/ci/github-actions/multi-platform/).
@@ -132,8 +132,40 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
+  # #3380: any tag publishes version tags, and this workflow can be
+  # dispatched on one directly, so it checks too. The step is skipped on a
+  # non-tag ref; the job still succeeds, so edge builds are unaffected.
+  full-run:
+    name: Require a green full CI run
+    runs-on: ubuntu-latest
+    # #3397: waits for a run that is still going (the nightly can start on the
+    # release commit after release.yml passed). It never starts one.
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the tagged commit
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          WAIT: "1"
+          WAIT_SECONDS: "6000"
+        run: bash scripts/require-full-run.sh
+
   build:
     name: Build ${{ matrix.image.name }} (${{ matrix.platform.arch }})
+    needs: full-run
     # Slice 702 — skip the edge build for the commit that is about to be
     # released. A release-please merge fires TWO runs of this workflow
     # for the SAME SHA: this `push: main` run (which would build `:edge`
@@ -343,7 +375,7 @@ jobs:
         # job that signs; #1533 had put it in `build`, a different runner.
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
         with:
-          cosign-release: "v3.0.6"
+          cosign-release: "v3.1.7"
 
       - name: Extract metadata
         id: meta
@@ -367,35 +399,49 @@ jobs:
             type=raw,value=edge,enable=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=sha,prefix=main-,format=short,enable=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
-      - name: Create multi-arch manifest list
+      # A run started by hand on a branch, `main` included (`edge` needs a push
+      # event), has no channel tag. The per-arch images are already pushed by
+      # digest; stop before the index is pushed or attested.
+      - name: Stop when there is no tag to apply
+        run: |
+          set -euo pipefail
+          if [ -z "$(jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON")" ]; then
+            echo "::error::no tag to apply on ${GITHUB_REF}: run this on a v* tag"
+            exit 1
+          fi
+
+      # #3371: push the index by digest, with no tag. The channel tags move
+      # in the last step of this job, so a failed signature or attestation
+      # leaves `latest` and the version tags where they were.
+      - name: Push multi-arch index by digest
+        id: digest
         working-directory: ${{ runner.temp }}/digests
         run: |
-          # Assemble one tagged manifest list from the per-arch digests
-          # pushed by the `build` job. `imagetools create` takes the
-          # `-t <tag>` flags from metadata-action and the source
-          # `<target>@sha256:<digest>` references from the digest files.
-          # shellcheck disable=SC2046 # intentional word-splitting: -t flags + digest args must expand to argv
+          set -euo pipefail
+          target='${{ matrix.image.target }}'
+          # One source per digest file written by the `build` job.
+          mapfile -t sources < <(printf "${target}@sha256:%s\n" *)
+          # `imagetools create` refuses to push without a reference, so name
+          # the index by the digest it is about to have.
+          index=$(docker buildx imagetools create --dry-run "${sources[@]}")
+          expected="sha256:$(printf '%s' "${index}" | sha256sum | cut -d' ' -f1)"
           docker buildx imagetools create \
-            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
-            $(printf '${{ matrix.image.target }}@sha256:%s ' *)
+            --metadata-file "${RUNNER_TEMP}/index.json" \
+            -t "${target}@${expected}" "${sources[@]}"
+          digest=$(jq -er '."containerimage.descriptor".digest' "${RUNNER_TEMP}/index.json")
+          echo "value=${digest}" >> "$GITHUB_OUTPUT"
 
       - name: Verify multi-arch manifest
         run: |
-          PRIMARY_TAG=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
-          echo "Inspecting ${PRIMARY_TAG}"
-          docker buildx imagetools inspect "${PRIMARY_TAG}" --raw | tee /tmp/manifest.json
+          set -euo pipefail
+          image_ref="${{ matrix.image.target }}@${{ steps.digest.outputs.value }}"
+          echo "Inspecting ${image_ref}"
+          docker buildx imagetools inspect "${image_ref}" --raw | tee /tmp/manifest.json
           # AC-13: confirm both linux/amd64 and linux/arm64 are present.
           jq -e '
             [.manifests[].platform | "\(.os)/\(.architecture)"]
             | (contains(["linux/amd64"]) and contains(["linux/arm64"]))
           ' /tmp/manifest.json
-
-      - name: Resolve index digest
-        id: digest
-        run: |
-          PRIMARY_TAG=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
-          d=$(docker buildx imagetools inspect "${PRIMARY_TAG}" --format '{{json .Manifest.Digest}}' | tr -d '"')
-          echo "value=${d}" >> "$GITHUB_OUTPUT"
 
       - name: Sign release image digest
         if: ${{ startsWith(github.ref, 'refs/tags/v') }}
@@ -421,3 +467,24 @@ jobs:
           subject-name: ${{ matrix.image.target }}
           subject-digest: ${{ steps.digest.outputs.value }}
           push-to-registry: true
+
+      # Last on purpose (#3371): nothing below this step, and no step above
+      # it may give the index a tag.
+      - name: Tag the signed index
+        run: |
+          set -euo pipefail
+          digest='${{ steps.digest.outputs.value }}'
+          mapfile -t tags < <(jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          args=()
+          for tag in "${tags[@]}"; do args+=(-t "${tag}"); done
+          docker buildx imagetools create "${args[@]}" \
+            "${{ matrix.image.target }}@${digest}"
+          # Every tag must resolve to the digest that was signed.
+          for tag in "${tags[@]}"; do
+            got=$(docker buildx imagetools inspect "${tag}" --format '{{json .Manifest.Digest}}' | tr -d '"')
+            if [ "${got}" != "${digest}" ]; then
+              echo "::error::${tag} resolves to ${got}, not the signed ${digest}"
+              exit 1
+            fi
+            echo "${tag} -> ${got}"
+          done

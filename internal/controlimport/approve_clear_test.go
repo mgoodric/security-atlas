@@ -17,4 +17,8 @@ func TestApproveClearGuards(t *testing.T) {
 	if _, err := s.ApproveClear(context.Background(), ApproveClearInput{BatchID: "not-a-uuid", Approver: "user-1"}); !errors.Is(err, ErrBatchNotFound) {
 		t.Errorf("bad batch id: err = %v, want ErrBatchNotFound", err)
 	}
+	// #3319: no answers is refused, never read as "exact for every row".
+	if _, err := s.ApproveClear(context.Background(), ApproveClearInput{BatchID: "6f1c2c8e-0000-4000-8000-000000000001", Approver: "user-1"}); !errors.Is(err, ErrInvalidApproval) {
+		t.Errorf("no answers: err = %v, want ErrInvalidApproval", err)
+	}
 }

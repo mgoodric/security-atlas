@@ -312,11 +312,46 @@ where you pre-create `atlas_migrate` as a non-superuser, the cluster admin
 must first run, as a superuser (slice 065 bug #4 / #6):
 
 ```sql
-ALTER ROLE atlas_migrate BYPASSRLS CREATEROLE;
+ALTER ROLE atlas_migrate BYPASSRLS CREATEROLE CREATEDB;
 ALTER SCHEMA public OWNER TO atlas_migrate;
 ```
 
+`CREATEDB` is only for the backup restore check (see "Backups").
+
 See `migrations/bootstrap/01-roles.sql` for the full rationale.
+
+## Backups
+
+The in-process backup is off. To keep backups on a volume, create a
+PersistentVolumeClaim and set:
+
+```yaml
+atlas:
+  backup:
+    existingClaim: atlas-backups
+  extraEnv:
+    - name: ATLAS_BACKUP_ENABLED
+      value: "true"
+```
+
+The chart mounts the claim at `/var/lib/atlas/backups`; it does not create or
+delete it. The volume must be writable by group 65532 (the pod's `fsGroup`). A
+`ReadWriteOnce` claim can be attached on one node only, so several replicas need
+a `ReadWriteMany` claim, or must all run on that node. To use an S3 bucket
+instead, set `ATLAS_BACKUP_TARGET=s3` and `ATLAS_BACKUP_S3_BUCKET` in
+`atlas.extraEnv`; see [Self-hosting](../../docs/SELF_HOSTING.md) for the rest.
+
+The restore check creates a scratch database, so `atlas_migrate` needs
+`CREATEDB`. A role that `01-roles.sql` creates as a superuser has it. For a role
+you created yourself, or an install from before this change, run once as a
+superuser, or an admin role with `CREATEDB` that may alter `atlas_migrate`:
+
+```sql
+ALTER ROLE atlas_migrate CREATEDB;
+```
+
+Without it each restore check fails, raises the backup alert, and records this
+statement in `backup_runs.detail`.
 
 ## Ingress and cert-manager
 
@@ -401,10 +436,12 @@ evaluation rows, and each daily drift sweep writes a snapshot row (reports read
 the latest one for a day).
 
 The in-process backup is off (`ATLAS_BACKUP_ENABLED: "false"`). If you turn it
-on, every replica takes its own backup and runs its own restore check, so turn
-it on only with `replicaCount: 1`. With more replicas, leave it off and back up
-Postgres separately: on a shared target they can delete each other's backups,
-and with separate targets the restore check looks for another replica's file.
+on, replicas take turns: one at a time backs up, rotates or runs the restore
+check. Replicas that share a target (the `s3` target, or a volume they all
+mount) make one backup per interval between them; replicas with their own
+target each make and check their own. Releases up to 2.1.0 do not do this: with
+more than one replica, use a newer image (see
+[Self-hosting](../../docs/SELF_HOSTING.md)).
 
 Each active user gets one in-app alert when a control's evidence goes stale, and
 no other for that control until it has been fresh again. On the first run they
@@ -417,13 +454,13 @@ both off under Settings, Notifications, "Stale evidence".
 Each replica opens a separate pool per user of a DSN. A pool opens connections
 only as it needs them, up to `max(4, CPUs on the node)` each.
 
-| Pools per replica          | Role            | When                               |
-| -------------------------- | --------------- | ---------------------------------- |
-| 1                          | `atlas_app`     | always                             |
-| 11                         | `atlas_migrate` | always                             |
-| 1                          | `atlas_migrate` | an email, Slack or webhook channel |
-| 1                          | `atlas_migrate` | always (the OAuth issuer)          |
-| 1 (+ 2 direct per restore) | `atlas_migrate` | backups turned on                  |
+| Pools per replica                            | Role            | When                               |
+| -------------------------------------------- | --------------- | ---------------------------------- |
+| 1                                            | `atlas_app`     | always                             |
+| 11                                           | `atlas_migrate` | always                             |
+| 1                                            | `atlas_migrate` | an email, Slack or webhook channel |
+| 1                                            | `atlas_migrate` | always (the OAuth issuer)          |
+| 1 (+ 2 direct for the lock, + 2 per restore) | `atlas_migrate` | backups turned on                  |
 
 So the ceiling per replica is 13 to 15 pools times `max(4, node CPUs)`: 52
 connections for the default 13 pools on a node with 4 CPUs or fewer, 208 on a

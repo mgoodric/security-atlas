@@ -275,6 +275,12 @@ func main() {
 	// independent of slice 015's ledger-writer consumer (two durable
 	// consumers on a Limits-retention stream each get every message). Only
 	// wired when NATS + the DB pool are both available.
+	// Logged here, not with the scheduler: the ingest subscribers read the
+	// interval also where no scheduler starts (#3393).
+	if _, err := eval.RecomputeIntervalFromEnv(); err != nil {
+		fmt.Fprintf(os.Stderr, "atlas: ATLAS_EVAL_RECOMPUTE_INTERVAL=%q invalid: %v\n",
+			os.Getenv("ATLAS_EVAL_RECOMPUTE_INTERVAL"), err)
+	}
 	var evalSubscriber *eval.IngestSubscriber
 	if streamConn != nil && pool != nil {
 		evalSubscriber = eval.NewIngestSubscriber(
@@ -1180,14 +1186,8 @@ func main() {
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "atlas: eval scheduler pool: %v\n", err)
 		} else {
-			interval := eval.DefaultRecomputeInterval
-			if raw := os.Getenv("ATLAS_EVAL_RECOMPUTE_INTERVAL"); raw != "" {
-				if d, perr := time.ParseDuration(raw); perr == nil && d > 0 {
-					interval = d
-				} else {
-					fmt.Fprintf(os.Stderr, "atlas: ATLAS_EVAL_RECOMPUTE_INTERVAL=%q invalid: %v\n", raw, perr)
-				}
-			}
+			// An invalid value was logged above and means the default.
+			interval, _ := eval.RecomputeIntervalFromEnv()
 			scheduler := eval.NewScheduler(schedPool, eval.NewEngineFactory(pool), logger)
 			run.fatal("eval scheduler", func() error {
 				defer schedPool.Close()

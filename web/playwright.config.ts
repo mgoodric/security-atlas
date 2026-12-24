@@ -48,6 +48,11 @@ export default defineConfig({
   reporter: [
     ["list"],
     ["html", { open: "never", outputFolder: "playwright-report" }],
+    // #3380 — each CI shard writes what it ran; the rollup job compares the
+    // union with the unsharded list (scripts/check-e2e-shards.py).
+    ...(process.env.E2E_RESULTS_FILE
+      ? [["json", { outputFile: process.env.E2E_RESULTS_FILE }] as const]
+      : []),
   ],
 
   use: {

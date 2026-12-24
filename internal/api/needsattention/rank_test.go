@@ -1,6 +1,7 @@
 package needsattention
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -308,5 +309,26 @@ func TestParseTypes(t *testing.T) {
 	}
 	if _, err := parseTypes([]string{"control,bogus"}); err == nil {
 		t.Fatal("an unknown type must be refused")
+	}
+}
+
+// #3344: a control item's title leads with the own ID, else the SCF code.
+func TestControlItems_TitleLeadsWithOwnID(t *testing.T) {
+	t.Parallel()
+	fail, code := dbx.EvidenceResultFail, "IAC-04"
+	row := func(own string, scf *string) dbx.ListActiveControlsWithStateRow {
+		return dbx.ListActiveControlsWithStateRow{
+			ID: pgtype.UUID{Bytes: uuid.New(), Valid: true}, Title: "Access review", ScfID: scf, OrgControlID: own,
+			LifecycleState: dbx.ControlLifecycleStateActive, StateResult: &fail,
+			OwnerUserID: pgtype.UUID{Bytes: uuid.New(), Valid: true},
+		}
+	}
+	var got []string
+	for _, it := range ControlItems([]dbx.ListActiveControlsWithStateRow{row("ACME-21", &code), row("", &code), row("", nil)}, nil, nil, nil, now2134) {
+		got = append(got, it.Title)
+	}
+	want := []string{"ACME-21 — Access review", "IAC-04 — Access review", "Access review"}
+	if !slices.Equal(got, want) {
+		t.Errorf("titles = %q; want %q", got, want)
 	}
 }

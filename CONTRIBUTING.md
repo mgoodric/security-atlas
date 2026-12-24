@@ -9,12 +9,12 @@ Thanks for your interest in contributing. This document covers the local dev set
 - Go 1.27 toolchain (CI, images and releases build on 1.27; `go.mod` keeps the `go 1.26.0` language floor; slice 089/090 hardened the govulncheck pin under Go 1.26)
 - Node.js 20+
 - Python 3.11+ (for `oscal-bridge` and ruff)
-- Postgres 16+ (for migrations + integration tests) — `brew install postgresql@16` or via Docker (`just migrate-up` also needs `psql` on `PATH`)
+- Postgres 16+ (for migrations + integration tests) — `brew install postgresql@16` (keg-only; `just scratch-pg-up` finds it without a `PATH` change, `just migrate-up` needs `psql` on `PATH`) or via Docker
 - [`sqlc v1.31.1`](https://github.com/sqlc-dev/sqlc/releases/tag/v1.31.1) — `brew install sqlc` (the pinned version lives in `justfile` as `SQLC_VERSION`; `just sqlc-version-check` asserts your local binary matches). Running `sqlc generate` with a different version produces drift across `internal/db/dbx/*.go` that no committer intended — see slice 109.
 - [`just`](https://just.systems) — `brew install just`
 - [`pre-commit`](https://pre-commit.com) — `pip install pre-commit`
 - [`golangci-lint`](https://golangci-lint.run) — `brew install golangci-lint`
-- [`uv`](https://docs.astral.sh/uv/) (optional, for the Python workspace) — `brew install uv`
+- [`uv`](https://docs.astral.sh/uv/) (optional, for the Python workspace) — `brew install uv`. The version must be in the range of `[tool.uv] required-version` in [`pyproject.toml`](pyproject.toml); Homebrew can be ahead of that range, and uv then refuses to run.
 
 ---
 
@@ -43,7 +43,7 @@ After `just install-hooks`, commits with malformed Go (or unformatted YAML / JSO
 | `just scratch-pg-down`      | Stop and delete that worktree's scratch cluster                            |
 | `just migrate-up`           | Apply unapplied migrations via `migrate.sh` ledger (needs `$DATABASE_URL`) |
 | `just sqlc-generate`        | Run `sqlc generate` against the schema                                     |
-| `just test-integration`     | Run integration tests (requires `$DATABASE_URL_APP`)                       |
+| `just test-integration`     | Integration tests; fails without `$DATABASE_URL` and `$DATABASE_URL_APP`   |
 | `just build`                | Build all components (Go + frontend)                                       |
 | `just build-go`             | Build Go binaries only                                                     |
 | `just build-frontend`       | Build the `web/` workspace                                                 |
@@ -63,6 +63,13 @@ After `just install-hooks`, commits with malformed Go (or unformatted YAML / JSO
 | `just ci`                   | Run what CI runs (lint + test + build)                                     |
 | `just refresh-screenshots`  | Re-capture README screenshots — requires `ATLAS_DEMO_SEED=1` per slice 132 |
 | `just walkthroughs-refresh` | Apply walkthrough fixtures + sync docs-site walkthrough copies (slice 070) |
+
+`just test-integration` takes optional packages (`just test-integration
+./internal/api/...`) and defaults to `./internal/db/...`. A plain
+`go test -tags=integration` with neither URL set still skips and exits 0, so
+use the recipe when you mean to test against a database. If
+`eval "$(scripts/scratch-pg.sh env)"` fails, it sets both URLs to values that
+cannot connect, so the tests that follow fail instead of skipping.
 
 Before changing a CHECK list in a migration, read [`migrations/README.md`](migrations/README.md): CI refuses one that drops a value (`just check-migration-check-lists`).
 
@@ -132,7 +139,7 @@ of `added`, `changed`, `deprecated`, `removed`, `fixed`, `security`,
 `performance`, `documentation` or `quality`. Each PR touches only its own
 file, so parallel PRs no longer conflict on the changelog (#2357).
 
-The `changelog-fragment` CI check fails a PR that changes code and adds no
+The `changelog-fragment` steps of the `Repo checks` CI job fail a PR that changes code and adds no
 fragment. A PR with nothing user-visible (tests, CI, refactors) takes the
 `no-changelog` label; re-run the failed job after adding it. Docs-only,
 Dependabot and release-please PRs are exempt without a label.
@@ -553,7 +560,7 @@ unnoticed. The cost is the 17-slice retroactive-enrolment trail
 315, 317, 318, 319, 320) — each one enrolled a package whose
 integration test had shipped earlier and been forgotten.
 
-The `integration-enrolment-check` CI job (slice 345) makes this
+The `integration-enrolment-check` steps of the `Repo checks` CI job (slice 345) make this
 structural: it runs `scripts/audit-integration-enrolment.sh`, which
 fails the build when a package carries the build tag but is neither in
 the `ci.yml` list nor on the script's documented `KNOWN_UNENROLLED`
@@ -617,7 +624,7 @@ The gate:
   a new GET list endpoint to the platform is a constitutional
   commitment to add a row to that test's `cases` slice.
 
-`go test -tags=integration -p 1 ./internal/api/emptyset/...` is what
+`go test -count=1 -tags=integration -p 1 ./internal/api/emptyset/...` is what
 the audit runs locally. The same path runs in CI as part of the `Go ·
 integration (Postgres RLS)` check, so a regression that re-introduces
 a 500-on-empty fails the merge before the PR can land.

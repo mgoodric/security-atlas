@@ -22,11 +22,11 @@ import (
 
 const half = 30 * time.Minute
 
-// compute runs the named evaluator at asOf with every session in a daylight
-// saving zone.
-func compute(t *testing.T, admin *pgxpool.Pool, name string, asOf time.Time) eval.Result {
+// compute runs the named evaluator for tenant at asOf on the app role, with
+// every session in a daylight saving zone.
+func compute(t *testing.T, tenant uuid.UUID, name string, asOf time.Time) eval.Result {
 	t.Helper()
-	cfg := admin.Config()
+	cfg := dbtest.NewAppPool(t).Config()
 	cfg.ConnConfig.RuntimeParams["timezone"] = "America/Los_Angeles"
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	if err != nil {
@@ -38,7 +38,7 @@ func compute(t *testing.T, admin *pgxpool.Pool, name string, asOf time.Time) eva
 		t.Fatalf("%s not registered", name)
 	}
 	eval.SetAsOf(e, asOf)
-	res, err := e.Compute(context.Background())
+	res, err := e.Compute(tenantCtx(t, tenant))
 	if err != nil {
 		t.Fatalf("Compute: %v", err)
 	}
@@ -54,8 +54,7 @@ func exec(t *testing.T, admin *pgxpool.Pool, sql string, args ...any) {
 
 func at(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 12, 0, 0, 0, time.UTC) }
 
-// The reference times are far from now() so rows other tests leave behind
-// fall outside the forward windows; the counts are still read as deltas.
+// Counts are read as deltas over the rows the seed helpers add.
 
 func TestCriticalFindingsSLA_WindowIgnoresSessionTimeZone(t *testing.T) {
 	for name, asOf := range map[string]time.Time{"spring change": at(2031, 5, 1), "autumn change": at(2031, 12, 1)} {
@@ -63,17 +62,27 @@ func TestCriticalFindingsSLA_WindowIgnoresSessionTimeZone(t *testing.T) {
 			admin := dbtest.NewMigratePool(t)
 			tenant := freshTenant(t, admin)
 			count := func() int {
-				n, _ := strconv.Atoi(compute(t, admin, "critical_findings_sla", asOf).Dimensions["findings_in_window"])
-				return n // absent: nothing in the window
+				n, _ := strconv.Atoi(compute(t, tenant, "critical_findings_sla", asOf).Dimensions["findings_in_window"])
+				return n
 			}
+			seedAuditFinding(t, admin, tenant) // created now(): after asOf in neither run
 			before := count()
-			seedAuditFinding(t, admin, tenant) // created now(): outside the window
+			var period uuid.UUID
+			if err := admin.QueryRow(context.Background(),
+				`SELECT id FROM audit_periods WHERE tenant_id = $1 LIMIT 1`, tenant).Scan(&period); err != nil {
+				t.Fatalf("lookup audit_period: %v", err)
+			}
 			cutoff := asOf.Add(-90 * 24 * time.Hour)
-			for _, created := range []time.Time{cutoff.Add(half), cutoff.Add(-half)} {
+			for _, closed := range []time.Time{cutoff.Add(half), cutoff.Add(-half)} {
+				id := uuid.New()
 				exec(t, admin, `
 					INSERT INTO audit_notes (id, tenant_id, audit_period_id, author_user_id, scope_type, body, visibility, created_at)
-					SELECT $1, $2, id, 'auditor@test', 'finding', 'utc 3278', 'auditor_only', $3
-					FROM audit_periods WHERE tenant_id = $2 LIMIT 1`, uuid.New(), tenant, created)
+					VALUES ($1, $2, $3, 'auditor@test', 'finding', 'utc 3278', 'shared', $4)`,
+					id, tenant, period, closed.Add(-time.Hour))
+				exec(t, admin, `
+					INSERT INTO audit_finding_events (id, tenant_id, note_id, kind, reason, actor, created_at)
+					VALUES ($1, $2, $3, 'closed', 'utc 3278', 'auditor@test', $4)`,
+					uuid.New(), tenant, id, closed)
 			}
 			if got := count() - before; got != 1 {
 				t.Errorf("findings in the 90-day window = %v, want 1", got)
@@ -87,7 +96,7 @@ func TestExceptionExpirationRunway_WindowIgnoresSessionTimeZone(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			admin := dbtest.NewMigratePool(t)
 			tenant := freshTenant(t, admin)
-			count := func() float64 { return compute(t, admin, "exception_expiration_runway", asOf).Value }
+			count := func() float64 { return compute(t, tenant, "exception_expiration_runway", asOf).Value }
 			before := count()
 			control := seedControl(t, admin, tenant)
 			horizon := asOf.Add(30 * 24 * time.Hour)
@@ -112,7 +121,7 @@ func TestPolicyAttestationRate_WindowIgnoresSessionTimeZone(t *testing.T) {
 			admin := dbtest.NewMigratePool(t)
 			tenant := freshTenant(t, admin)
 			count := func() int {
-				got := compute(t, admin, "policy_attestation_rate", asOf).Dimensions["got_acks"]
+				got := compute(t, tenant, "policy_attestation_rate", asOf).Dimensions["got_acks"]
 				if got == "" {
 					return 0 // no data: nothing in the window
 				}
@@ -122,17 +131,11 @@ func TestPolicyAttestationRate_WindowIgnoresSessionTimeZone(t *testing.T) {
 				}
 				return n
 			}
-			seedPolicyAck(t, admin, tenant) // a published policy, one ack dated yesterday
+			policyID := seedPolicyAck(t, admin, tenant) // one member, one ack dated yesterday
 			before := count()
 			cutoff := asOf.Add(-365 * 24 * time.Hour)
 			for _, acked := range []time.Time{cutoff.Add(half), cutoff.Add(-half)} {
-				user, ack := uuid.New(), uuid.New()
-				exec(t, admin, `INSERT INTO users (id, tenant_id, email, display_name) VALUES ($1, $2, $3, 'utc 3278')`,
-					user, tenant, "utc3278-"+user.String()+"@test.invalid")
-				exec(t, admin, `
-					INSERT INTO policy_acknowledgments (id, tenant_id, policy_id, policy_version_id, user_id, acknowledged_at, ack_token)
-					SELECT $1, $2, id, id, $3, $4, $5 FROM policies WHERE tenant_id = $2 LIMIT 1`,
-					ack, tenant, user, acked, "utc3278-"+ack.String())
+				seedAck(t, admin, tenant, policyID, seedMember(t, admin, tenant, ""), acked)
 			}
 			if got := count() - before; got != 1 {
 				t.Errorf("acknowledgments in the 365-day window = %d, want 1", got)

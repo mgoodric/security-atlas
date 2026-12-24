@@ -23,6 +23,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -109,9 +110,8 @@ func TestBackupRestoreVerifyCycle_Local(t *testing.T) {
 	ctx := context.Background()
 
 	// Seed a row with BOTH an array (text[]) and a jsonb column so the
-	// dump→replay cycle exercises both — pgx decodes a text[] and a jsonb to
-	// []any, so this guards the array-vs-jsonb literal disambiguation that a
-	// live boot once tripped on.
+	// dump→replay cycle exercises both: the text[] arrives decoded as []any
+	// and the jsonb as text, and each must replay into its own column type.
 	seedKind := "backup.testkind." + uuid.NewString()[:8]
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM evidence_kind_schemas WHERE kind = $1`, seedKind)
@@ -334,7 +334,68 @@ func TestFailureRaisesNotification(t *testing.T) {
 	}
 }
 
+// --- #3362: a role without CREATEDB is told what to run ---
+
+func TestVerifyWithoutCreateDBSaysWhatToRun(t *testing.T) {
+	migDSN := migratorDSN(t)
+	pool := dbtest.NewMigratePool(t)
+	cleanupBackupRuns(t, pool)
+	ctx := context.Background()
+
+	dir := t.TempDir()
+	target, err := backup.NewLocalTarget(dir)
+	if err != nil {
+		t.Fatalf("NewLocalTarget: %v", err)
+	}
+	cfg := backup.Config{TargetKind: "local", Dir: dir, KeepDaily: 7, KeepWeekly: 4}
+	if _, err := backup.NewBackuper(pool, target, cfg, nil).BackupOnce(ctx); err != nil {
+		t.Fatalf("BackupOnce: %v", err)
+	}
+
+	role := "backup_nocreatedb_" + uuid.NewString()[:8]
+	password := uuid.NewString()
+	if _, err := pool.Exec(ctx, fmt.Sprintf("CREATE ROLE %s LOGIN NOCREATEDB PASSWORD '%s'", role, password)); err != nil {
+		t.Fatalf("create role: %v", err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), "DROP ROLE "+role) })
+	dsn, err := url.Parse(migDSN)
+	if err != nil {
+		t.Fatalf("parse DSN: %v", err)
+	}
+	dsn.User = url.UserPassword(role, password)
+
+	vf := backup.NewVerifier(pool, target, dsn.String(), "postgres", nil)
+	var alerted string
+	vf.SetAlertHook(func(_ context.Context, summary string) { alerted = summary })
+	res, err := vf.VerifyOnce(ctx)
+	if err == nil || res.Outcome != "failed" {
+		t.Fatalf("VerifyOnce = %+v, %v; want a failed check", res, err)
+	}
+	var detail string
+	if err := pool.QueryRow(ctx, `SELECT detail FROM backup_runs WHERE id = $1`, res.RunID).Scan(&detail); err != nil {
+		t.Fatalf("read run: %v", err)
+	}
+	if want := fmt.Sprintf(`ALTER ROLE "%s" CREATEDB;`, role); !strings.Contains(detail, want) {
+		t.Fatalf("detail = %q, want it to contain %q", detail, want)
+	}
+	if !strings.Contains(alerted, detail) {
+		t.Fatalf("alert = %q, want it to carry the detail %q", alerted, detail)
+	}
+}
+
 // --- helpers ---
+
+// leftovers is what a target directory holds besides its identifier.
+func leftovers(dir string) []string {
+	entries, _ := os.ReadDir(dir)
+	var names []string
+	for _, e := range entries {
+		if e.Name() != backup.LocationMarker {
+			names = append(names, e.Name())
+		}
+	}
+	return names
+}
 
 func assertLatestRun(t *testing.T, pool *pgxpool.Pool, kind, wantOutcome string) {
 	t.Helper()

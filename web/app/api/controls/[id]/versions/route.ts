@@ -4,11 +4,14 @@
 import { forwardJSON, rejectNonUUID } from "@/lib/api/bff";
 
 export async function GET(
-  _req: Request,
+  req: Request,
   ctx: { params: Promise<{ id: string }> },
 ) {
   const { id } = await ctx.params;
   const bad = rejectNonUUID({ id });
   if (bad) return bad;
-  return forwardJSON(`/v1/controls/${id}/versions`, { method: "GET" });
+  // Only the one parameter the platform reads is forwarded.
+  const bare = new URL(req.url).searchParams.get("note_authors") === "false";
+  const query = bare ? "?note_authors=false" : "";
+  return forwardJSON(`/v1/controls/${id}/versions${query}`, { method: "GET" });
 }

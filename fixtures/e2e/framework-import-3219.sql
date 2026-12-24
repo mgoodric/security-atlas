@@ -28,3 +28,41 @@ VALUES ('00000000-0000-0000-0000-3219a0000001',
 ON CONFLICT DO NOTHING;
 
 COMMIT;
+
+-- #3220 — the mapping test needs one SCF anchor in the current release. The CI
+-- e2e database imports no SCF catalog, so when no release is current this
+-- seeds the same synthetic one controls-list.sql and org-mapping.sql do (same
+-- ids, so the fixtures converge in any order).
+INSERT INTO frameworks (id, tenant_id, name, slug, issuer, description)
+SELECT 'e2e74300-0000-0000-0000-0000000f0001', NULL, 'Secure Controls Framework', 'scf',
+       'Secure Controls Framework Council',
+       'Slice 743 e2e synthetic SCF spine — current version for the controls-list spec.'
+WHERE NOT EXISTS (
+    SELECT 1 FROM framework_versions fv JOIN frameworks f ON f.id = fv.framework_id
+    WHERE f.slug = 'scf' AND f.tenant_id IS NULL AND fv.tenant_id IS NULL AND fv.status = 'current')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO framework_versions (id, tenant_id, framework_id, version, effective_from, status, oscal_catalog_uri)
+SELECT 'e2e74300-0000-0000-0000-0000000f0002', NULL, 'e2e74300-0000-0000-0000-0000000f0001',
+       '2026.1-e2e', '2026-01-01', 'current', 'urn:scf:e2e:2026.1'
+WHERE NOT EXISTS (
+    SELECT 1 FROM framework_versions fv JOIN frameworks f ON f.id = fv.framework_id
+    WHERE f.slug = 'scf' AND f.tenant_id IS NULL AND fv.tenant_id IS NULL AND fv.status = 'current')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO scf_anchors (id, framework_version_id, scf_id, family, title, description)
+SELECT '00000000-0000-0000-0000-3219a0000a01', fv.id, 'ZZ-3220', 'IAC', 'Mapping e2e anchor', ''
+FROM framework_versions fv JOIN frameworks f ON f.id = fv.framework_id
+WHERE f.slug = 'scf' AND fv.tenant_id IS NULL AND fv.status = 'current'
+ORDER BY fv.effective_from DESC NULLS LAST, fv.version DESC
+LIMIT 1
+ON CONFLICT DO NOTHING;
+
+-- #3374 — a second anchor, for a requirement with two mappings.
+INSERT INTO scf_anchors (id, framework_version_id, scf_id, family, title, description)
+SELECT '00000000-0000-0000-0000-3219a0000a02', fv.id, 'ZZ-3374', 'IAC', 'Second mapping e2e anchor', ''
+FROM framework_versions fv JOIN frameworks f ON f.id = fv.framework_id
+WHERE f.slug = 'scf' AND fv.tenant_id IS NULL AND fv.status = 'current'
+ORDER BY fv.effective_from DESC NULLS LAST, fv.version DESC
+LIMIT 1
+ON CONFLICT DO NOTHING;

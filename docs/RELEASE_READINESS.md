@@ -368,7 +368,9 @@ If `gh release view v0.0.0-slice080-test --repo mgoodric/security-atlas` returns
 
 ## 11. Verifying a release shipped (post-tag checklist)
 
-> Added by slice 080 after the diagnosis that v1.4.0 / v1.5.0 / v1.5.1 all tagged without releasing binaries or docs deploys. This subsection is a runbook for the maintainer to confirm — within ~5 minutes of a release-please PR merging — that the release-tag CI actually delivered the artifacts and docs-site update.
+> Added by slice 080 after the diagnosis that v1.4.0 / v1.5.0 / v1.5.1 all tagged without releasing binaries or docs deploys. This subsection is a runbook for the maintainer to confirm — after a release-please PR merges and its `Release` run is green — that the release-tag CI actually delivered the artifacts and docs-site update.
+
+**The release stays a prerelease until it is complete.** `release.yml` starts the full CI run on the tagged commit, waits for it, publishes, and only then marks the release latest ([`ci/NIGHTLY.md`](ci/NIGHTLY.md#releases)). Expect well over 40 minutes; the checks from 11.1 on apply once the `Release` run is green. 11.0 comes before the merge.
 
 After release-please merges a `chore(main): release X.Y.Z` PR to main, the tag `vX.Y.Z` is created and two tag-triggered workflows run:
 
@@ -377,31 +379,134 @@ After release-please merges a `chore(main): release X.Y.Z` PR to main, the tag `
 
 Neither is in `required_status_checks.contexts` (both are tag-triggered, not PR-triggered — slice 080 P0-A3 anti-criterion), so failures are silent unless the maintainer checks. Use this checklist after every release-please merge.
 
-### 11.1 GoReleaser shipped binaries
+### 11.0 Before merging the release-please PR: scratch run when a signing pin changed
+
+This one step happens **before** the tag. Merging the release-please PR cuts the
+tag, and release and image signing then run on whatever cosign `main` pins.
 
 ```sh
-TAG=vX.Y.Z   # set to the just-shipped tag
 REPO=mgoodric/security-atlas
+LAST=$(gh release view --repo "$REPO" --json tagName --jq .tagName)
+git fetch "https://github.com/${REPO}.git" "refs/tags/${LAST}:refs/tags/${LAST}"
+git fetch "https://github.com/${REPO}.git" main
+git diff "$LAST" FETCH_HEAD -- .github/workflows/release.yml .github/workflows/container-publish.yml |
+  grep -E '^[+-].*(cosign-(release|installer)|attest-build-provenance)'
+```
 
-# 1. Workflow finished green.
+No output: the pins are unchanged, skip to 11.1 after merging. Any output: run the
+scratch workflow first. It signs a throwaway file and a throwaway image with the
+pinned cosign, attests another throwaway file with the pinned attest action, and
+**writes permanent entries to the public Rekor log**, the attestation included,
+so the maintainer starts it. Signing in `release.yml` and `container-publish.yml` runs
+only after a green full CI run on the tagged commit, so this run adds to that one
+and does not replace it.
+
+Start it and take the run that is new: on the current `main` commit, created
+after you started it. An older green run, on an older pin, must not count.
+
+```sh
+SHA=$(gh api "repos/${REPO}/commits/main" --jq .sha)
+SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+gh workflow run cosign-scratch.yml --repo "$REPO" --ref main
+RUN=
+for _ in $(seq 24); do
+  sleep 5
+  RUN=$(gh run list --repo "$REPO" --workflow=cosign-scratch.yml --commit "$SHA" \
+    --json databaseId,createdAt \
+    --jq "map(select(.createdAt >= \"${SINCE}\")) | .[0].databaseId // empty")
+  [ -n "$RUN" ] && break
+done
+echo "scratch run: ${RUN:?no new run found, check the Actions page}"
+gh run watch "$RUN" --repo "$REPO" --exit-status
+gh run view "$RUN" --repo "$REPO" --log | grep -E 'Verified OK|SCRATCH OK|checks were performed'
+```
+
+Good result: all three jobs (`sign-blob + verify-blob`, `attest + verify a
+throwaway file` and `sign + verify a throwaway image`) are green, and the log
+shows `Verified OK`, `SCRATCH OK: sign-blob and verify-blob`, `SCRATCH OK: attest
+and verify provenance`, `The following checks were performed on each of these
+signatures` and `SCRATCH OK: signed, verified and tagged ...`. Anything red: do not merge the
+release PR.
+
+Clean up after every run, red ones included. First remove the throwaway image.
+The package
+`ghcr.io/mgoodric/security-atlas-cosign-scratch` holds nothing but scratch runs,
+so delete the whole package (its signatures go with it). The token needs
+`read:packages` and `delete:packages`:
+
+```sh
+gh auth refresh -h github.com -s read:packages,delete:packages
+gh api --method DELETE /user/packages/container/security-atlas-cosign-scratch
+```
+
+A 404 from the `DELETE` means there is no package: the `image` job failed before
+its first push.
+
+Last, take the delete right away from your token again. It covers every package
+you own, release images included:
+
+```sh
+gh auth refresh -h github.com -r delete:packages
+```
+
+Each run of the `attest` job, re-runs included, stores one more attestation on
+the repository. To delete them, open the repository's Actions tab, pick
+**Attestations** under "Management", select every `attest-scratch.txt` entry and
+press **Delete**
+([GitHub's docs](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/manage-attestations)).
+Deleting does not remove the Rekor entries.
+
+The Rekor entries stay. They name the `cosign-scratch.yml` identity, which the
+release verification commands below do not accept.
+
+### 11.1 GoReleaser shipped binaries
+
+Set `TAG` to the just-shipped tag.
+
+```sh
+TAG=vX.Y.Z
+REPO=mgoodric/security-atlas
+```
+
+1. The workflow finished green. Expect one row with conclusion `success`.
+
+```sh
 gh run list --repo "$REPO" --workflow=release.yml --branch "$TAG" --limit 1
-# expect: a single row with conclusion=success
+```
 
-# 2. GitHub Release exists with the expected assets.
-gh release view "$TAG" --repo "$REPO" --json assets \
-  --jq '.assets[].name' | sort
-# expect: 10 archives (5 OS/arch × {bundle, cli-only} minus 2 windows-arm64
-# ignored entries) + checksums.txt + checksums.txt.sigstore.json.
-#
-# Note: pre-slice-084 releases (v1.x through whatever shipped on the cosign
-# v2 stack) emitted `checksums.txt.pem` + `checksums.txt.sig` instead of the
-# single `.sigstore.json` bundle. Old releases stay verifiable with the
-# legacy two-file flow + a cosign v2 binary; new releases require cosign
-# v3.x. The cutover tag is recorded in the slice 084 decisions log.
+2. The GitHub Release has every expected file.
 
-# 3. The checksums file is cosign-verifiable end-to-end.
-#    Requires cosign v3.x (brew install cosign on macOS / release binaries
-#    elsewhere — see https://github.com/sigstore/cosign/releases).
+```sh
+gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' | sort
+```
+
+`.goreleaser.yaml` at the tag decides the list. Each entry under `archives:`
+makes one archive for each OS and architecture that the builds in its `ids`
+target (`goos` x `goarch`, minus `ignore`). Each archive has one
+`<archive>.spdx.sbom.json`, and the release adds
+`security-atlas_X.Y.Z_checksums.txt` and
+`security-atlas_X.Y.Z_checksums.txt.sigstore.json`. So expect two files per
+archive, plus two. On v2.1.0:
+
+| Archive family (`archives:` id) | File name starts with | Archives |
+| ------------------------------- | --------------------- | -------- |
+| `bundle`                        | `security-atlas_`     | 5        |
+| `cli-only`                      | `security-atlas-cli_` | 5        |
+| `mcp-only`                      | `atlas-mcp_`          | 4        |
+
+That is 14 archives, 14 SBOMs and 2 more: 30 files. A version with a suffix
+(`vX.Y.Z-rc1`) also has `release-complete.txt` once it is finished.
+
+Releases from before slice 084 (the cosign v2 stack) have `checksums.txt.pem`
+and `checksums.txt.sig` instead of the one `.sigstore.json` bundle. They verify
+with that two-file flow and a cosign v2 binary. Newer releases need cosign v3.x.
+The cutover tag is recorded in the slice 084 decisions log.
+
+3. The checksums file verifies with cosign. Expect `Verified OK`. This needs
+   cosign v3.x (`brew install cosign` on macOS, or the
+   [release binaries](https://github.com/sigstore/cosign/releases)).
+
+```sh
 VERSION="${TAG#v}"
 TMP=$(mktemp -d)
 cd "$TMP"
@@ -413,7 +518,6 @@ cosign verify-blob \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --bundle "security-atlas_${VERSION}_checksums.txt.sigstore.json" \
   "security-atlas_${VERSION}_checksums.txt"
-# expect: Verified OK
 cd - >/dev/null && rm -rf "$TMP"
 ```
 
@@ -421,21 +525,31 @@ If step 1 is red, open the failed run and read the failing step. The load-bearin
 
 ### 11.2 Docs publish updated the GitHub Pages site
 
+Set `TAG` to the just-shipped tag.
+
 ```sh
 TAG=vX.Y.Z
 REPO=mgoodric/security-atlas
+```
 
-# 1. Workflow finished green.
+1. The workflow finished green. Expect one row with conclusion `success`.
+
+```sh
 gh run list --repo "$REPO" --workflow=docs-publish.yml --branch "$TAG" --limit 1
-# expect: a single row with conclusion=success
+```
 
-# 2. Pages site is live and serving the new version.
+2. The Pages site is live. Expect `HTTP/2 200`.
+
+```sh
 curl -sI https://mgoodric.github.io/security-atlas/ | head -1
-# expect: HTTP/2 200
+```
 
+3. The site serves the new version. Expect `security-atlas vX.Y.Z` if the theme
+   footer shows the version. If no version follows the name, the 200 in step 2 is
+   enough.
+
+```sh
 curl -fsSL https://mgoodric.github.io/security-atlas/ | grep -o 'security-atlas [v0-9.]*' | head -1
-# expect: "security-atlas vX.Y.Z" if the theme footer shows the version;
-# otherwise the 200 OK above is sufficient evidence the deploy landed.
 ```
 
 If step 1 is red, the most common failure modes (per the slice 080 post-mortem) are:
@@ -449,7 +563,7 @@ Slice 080's anti-criterion P0-A1 forbids retroactive re-tagging of a released-ta
 
 ## 12. Supply-chain verification — the diligence-facing guide
 
-> Added by slice 451. This section is written for an **external verifier** — a customer's security team, an auditor, or anyone diligencing a downloaded artifact — who has only the public release page and stock, open-source tooling (`cosign`, `gh`, `slsa-verifier`, `syft`). It requires **no atlas-internal context or tooling**. It is the one document that covers all three released supply-chain surfaces: containers, binaries/CLI/SDK, and OSCAL evidence bundles.
+> Added by slice 451. This section is written for an **external verifier** — a customer's security team, an auditor, or anyone diligencing a downloaded artifact — who has only the public release page and stock, open-source tooling (`cosign`, `gh`, `syft`). It requires **no atlas-internal context or tooling**. It is the one document that covers all three released supply-chain surfaces: containers, binary archives (server, CLI and `atlas-mcp`), and OSCAL evidence bundles.
 
 Every security-atlas release artifact carries, at minimum:
 
@@ -457,7 +571,7 @@ Every security-atlas release artifact carries, at minimum:
 | --------------------------- | ----------------------------- | ------------------------------------- | ------------------------------------------ |
 | Container images (`vX.Y.Z`) | cosign signature on the image | `attest-build-provenance` (pushed)    | buildx `sbom: true` (SPDX, pushed)         |
 | Container images (`:edge`)  | **deliberately unsigned**¹    | `attest-build-provenance` (pushed)    | buildx `sbom: true` (SPDX, pushed)         |
-| Binary / CLI / SDK archives | cosign on `checksums.txt`²    | `attest-build-provenance` (slice 451) | per-archive `*.spdx.sbom.json` (slice 451) |
+| Binary archives             | cosign on `checksums.txt`²    | `attest-build-provenance` (slice 451) | per-archive `*.spdx.sbom.json` (slice 451) |
 | OSCAL evidence bundles      | cosign on the bundle³         | n/a (runtime artifact, not CI-built)  | n/a                                        |
 
 ¹ Edge / `:main-<sha7>` images are unsigned by design — the keyless guarantee is bound to release-cut tag identity (slice 207 D1, re-confirmed slice 451). They still carry provenance + SBOM; verify those instead.
@@ -468,79 +582,122 @@ Replace `vX.Y.Z` / `X.Y.Z` with the release you are verifying throughout.
 
 ### 12.1 Containers
 
+`container-publish.yml` publishes five images. Run the commands below once for
+each, changing `IMAGE`:
+
+- `ghcr.io/mgoodric/security-atlas`
+- `ghcr.io/mgoodric/security-atlas-cli`
+- `ghcr.io/mgoodric/security-atlas-web`
+- `ghcr.io/mgoodric/security-atlas-bootstrap`
+- `ghcr.io/mgoodric/security-atlas-oscal-bridge`
+
+v2.1.0 and earlier releases have no `-oscal-bridge` image.
+
 ```sh
 REPO=mgoodric/security-atlas
-IMAGE=ghcr.io/${REPO}            # or ghcr.io/${REPO}-cli / -web / -bootstrap
+IMAGE=ghcr.io/mgoodric/security-atlas
 TAG=vX.Y.Z
+```
 
-# Resolve the image to its immutable digest.
+Resolve the image to its immutable digest:
+
+```sh
 DIGEST=$(docker buildx imagetools inspect "${IMAGE}:${TAG}" \
   --format '{{json .Manifest.Digest}}' | tr -d '"')
+```
 
-# 1. Provenance — binds the image to THIS repo's container-publish workflow.
+1. Provenance: binds the image to this repo's `container-publish` workflow.
+
+```sh
 gh attestation verify "oci://${IMAGE}@${DIGEST}" \
   --repo "${REPO}" \
   --cert-identity-regex "https://github.com/${REPO}/\.github/workflows/container-publish\.yml@.*" \
   --cert-oidc-issuer https://token.actions.githubusercontent.com
+```
 
-# 2. cosign signature (stable tags only; :edge is deliberately unsigned).
+2. cosign signature. Stable tags only: `:edge` is deliberately unsigned.
+
+```sh
 cosign verify "${IMAGE}:${TAG}" \
   --certificate-identity-regexp "https://github.com/${REPO}/\.github/workflows/container-publish\.yml@.*" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-
-# 3. SBOM (SPDX, attached to the image by buildx sbom: true).
-cosign download sbom "${IMAGE}@${DIGEST}" > image.spdx.json
-jq '.predicate.Data // .' image.spdx.json | head   # inspect components
 ```
 
-### 12.2 Binaries / CLI / SDK archives
+3. SBOM: SPDX, attached to the image by buildx (`sbom: true`). Expect both
+   `linux/amd64` and `linux/arm64`, each with a package count above zero. A
+   platform that is missing from the output fails this check.
+
+```sh
+docker buildx imagetools inspect "${IMAGE}@${DIGEST}" \
+  --format '{{json .SBOM}}' > image.spdx.json
+jq 'map_values(.SPDX.packages | length)' image.spdx.json
+```
+
+### 12.2 Binary archives (server, CLI, atlas-mcp)
+
+Set `TAG` to the release, and `ASSET` to any released archive.
 
 ```sh
 REPO=mgoodric/security-atlas
 TAG=vX.Y.Z
 VERSION="${TAG#v}"
-ASSET="security-atlas_${VERSION}_linux_amd64.tar.gz"   # any released archive
+ASSET="security-atlas_${VERSION}_linux_amd64.tar.gz"
+```
 
+Download the archive, its SBOM, the checksums file and the cosign bundle:
+
+```sh
 TMP=$(mktemp -d) && cd "$TMP"
-
-# Download the archive, its SBOM, the checksums file + cosign bundle.
 base="https://github.com/${REPO}/releases/download/${TAG}"
 curl -fsSL -O "${base}/${ASSET}"
 curl -fsSL -O "${base}/${ASSET}.spdx.sbom.json"
 curl -fsSL -O "${base}/security-atlas_${VERSION}_checksums.txt"
 curl -fsSL -O "${base}/security-atlas_${VERSION}_checksums.txt.sigstore.json"
+```
 
-# 1. cosign-verify the checksums file (Sigstore keyless; requires cosign v3.x).
+1. The checksums file verifies with cosign (Sigstore keyless; needs cosign v3.x).
+
+```sh
 cosign verify-blob \
   --certificate-identity-regexp "https://github.com/${REPO}/\.github/workflows/release\.yml@.*" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --bundle "security-atlas_${VERSION}_checksums.txt.sigstore.json" \
   "security-atlas_${VERSION}_checksums.txt"
+```
 
-# 2. Confirm the archive matches the signed checksum.
+2. The archive matches the signed checksum.
+
+```sh
 sha256sum --ignore-missing -c "security-atlas_${VERSION}_checksums.txt"
+```
 
-# 3. SLSA provenance — binds THIS archive's digest to the release workflow
-#    (per-artifact, not just the aggregate checksums file).
+3. SLSA provenance binds this archive's digest to the release workflow, per
+   artifact and not only through the checksums file. File provenance can only be
+   checked from the first release whose `Release` run is green: up to v2.1.0 the
+   files have none.
+
+```sh
 gh attestation verify "${ASSET}" \
   --repo "${REPO}" \
   --cert-identity-regex "https://github.com/${REPO}/\.github/workflows/release\.yml@.*" \
   --cert-oidc-issuer https://token.actions.githubusercontent.com
+```
 
-#    (Equivalent with the dedicated SLSA tool, if you prefer it over gh:)
-# slsa-verifier verify-artifact "${ASSET}" \
-#   --provenance-path attestation.intoto.jsonl \
-#   --source-uri "github.com/${REPO}"
+4. The SBOM is SPDX with a non-zero component count. The release pipeline refuses
+   to ship an empty one, and you can confirm it yourself.
 
-# 4. Inspect the SBOM (valid SPDX, non-zero components — the release pipeline
-#    refuses to ship an empty one, but a verifier can confirm independently).
+```sh
 jq '{spdxVersion, components: (.packages | length), tool: .creationInfo.creators}' \
   "${ASSET}.spdx.sbom.json"
+```
 
+Then remove the downloads:
+
+```sh
 cd - >/dev/null && rm -rf "$TMP"
 ```
 
-The SDK artifacts (Go / Python / TypeScript) released through the same GoReleaser run are covered by the identical provenance + SBOM commands — substitute the SDK archive name for `${ASSET}`.
+The same commands work for all three archive families in 11.1: change `ASSET`. No SDK archive is attached to a release. `.goreleaser.yaml` builds only `security-atlas`, `security-atlas-cli` and `atlas-mcp`.
 
 ### 12.3 OSCAL evidence bundles (runtime surface — pointer only)
 

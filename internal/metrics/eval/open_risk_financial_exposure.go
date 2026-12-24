@@ -4,22 +4,24 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mgoodric/security-atlas/internal/db/dbx"
+	"github.com/mgoodric/security-atlas/internal/risk"
 )
 
 // openRiskFinancialExposureEvaluator sums a unit-of-risk magnitude across
-// open risks: every risk except an approved acceptance. Untreated risks and
-// acceptances pending sign-off stay open (#1746; the predicate mirrors
-// risk.IsOpenTreatment). v1 proxy: residual_score's
-// likelihood × impact product (extracted from the JSONB column), because
-// v1's risk register stores residual as {likelihood, impact} not as a
-// dollar ALE. Documented in the slice's decisions log (D6).
+// open risks: status open, and every treatment except an approved acceptance.
+// Untreated risks and acceptances pending sign-off stay open (#1746; the
+// predicate mirrors risk.IsOpenTreatment). v1 proxy: each risk's residual on
+// the 0..25 severity scale, read by risk.ScoreValue, so a residual the
+// platform derived from linked controls counts like a hand-entered one.
+// Documented in the slice's decisions log (D6).
 //
-// When a tenant ships FAIR-method risks with an `annualized_loss` field
-// in residual_score, a future evaluator slice will swap to `SUM(residual_score->>'annualized_loss')`.
-// The catalog metric's `unit: dollars_ale` is forward-looking; the v1
-// numeric is the magnitude proxy and the dimensions field labels it.
-type openRiskFinancialExposureEvaluator struct{ pool *pgxpool.Pool }
+// Two kinds of risk stay out of the sum: FAIR risks, whose residual is a
+// dollar amount (risk.Monetary), and aggregated parents with open children,
+// whose severity is rolled up from risks already in it.
+type openRiskFinancialExposureEvaluator struct{ db tenantDB }
 
 func (e *openRiskFinancialExposureEvaluator) Name() string {
 	return "open_risk_financial_exposure"
@@ -28,37 +30,74 @@ func (e *openRiskFinancialExposureEvaluator) Name() string {
 func (e *openRiskFinancialExposureEvaluator) Compute(ctx context.Context) (Result, error) {
 	const query = `
 		SELECT
-			COALESCE(SUM(
-				COALESCE((residual_score->>'likelihood')::numeric, 0) *
-				COALESCE((residual_score->>'impact')::numeric, 0)
-			), 0) AS magnitude_sum,
-			COUNT(*) AS open_risks_count,
-			COUNT(*) FILTER (
-				WHERE residual_score->>'likelihood' IS NOT NULL
-				  AND residual_score->>'impact' IS NOT NULL
-			) AS scored_risks_count
-		FROM risks
-		WHERE treatment <> 'accept'
-		   OR acceptance_status IS DISTINCT FROM 'approved'
+			r.methodology,
+			r.residual_score,
+			COALESCE(r.inherent_score ? 'severity_function', false) AND EXISTS (
+				SELECT 1
+				FROM risk_aggregations ra
+				JOIN risks c ON c.tenant_id = ra.tenant_id AND c.id = ra.child_risk_id
+				WHERE ra.tenant_id = r.tenant_id
+				  AND ra.parent_risk_id = r.id
+				  AND c.status = 'open'
+			) AS rollup
+		FROM risks r
+		WHERE r.status = 'open'
+		  AND (r.treatment <> 'accept' OR r.acceptance_status IS DISTINCT FROM 'approved')
 	`
-	var magnitude float64
-	var count, scored int
-	if err := e.pool.QueryRow(ctx, query).Scan(&magnitude, &count, &scored); err != nil {
+	var sum exposure
+	if err := e.db.read(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, query)
+		if err != nil {
+			return err
+		}
+		var (
+			methodology dbx.RiskMethodology
+			residual    []byte
+			rollup      bool
+		)
+		_, err = pgx.ForEachRow(rows, []any{&methodology, &residual, &rollup}, func() error {
+			sum.add(methodology, residual, rollup)
+			return nil
+		})
+		return err
+	}); err != nil {
 		return Result{}, fmt.Errorf("open_risk_financial_exposure: query: %w", err)
 	}
-	return openRiskFinancialExposureResult(magnitude, count, scored), nil
+	return openRiskFinancialExposureResult(sum), nil
 }
 
-// openRiskFinancialExposureResult marks the result empty when no open
-// risk carries a residual likelihood and impact: the sum would be 0 for
-// lack of inputs, not because exposure is nil.
-func openRiskFinancialExposureResult(magnitude float64, count, scored int) Result {
+// exposure accumulates the open risks of one tenant.
+type exposure struct {
+	magnitude          float64
+	open, scored, fair int
+}
+
+func (s *exposure) add(methodology dbx.RiskMethodology, residual []byte, rollup bool) {
+	s.open++
+	if risk.Monetary(methodology) {
+		s.fair++
+		return
+	}
+	if rollup {
+		return
+	}
+	if v, ok := risk.ScoreValue(residual); ok {
+		s.magnitude += v
+		s.scored++
+	}
+}
+
+// openRiskFinancialExposureResult marks the result empty when no open risk
+// has a severity residual: the sum would be 0 for lack of inputs, not
+// because exposure is nil.
+func openRiskFinancialExposureResult(s exposure) Result {
 	dims := map[string]string{
-		"v1_proxy":         "likelihood_times_impact",
-		"open_risks_count": fmt.Sprintf("%d", count),
+		"v1_proxy":            "residual_severity",
+		"open_risks_count":    fmt.Sprintf("%d", s.open),
+		"fair_risks_excluded": fmt.Sprintf("%d", s.fair),
 	}
-	if scored == 0 {
-		return noData("No open risk has a residual score", dims)
+	if s.scored == 0 {
+		return noData("No open risk has a residual severity score (FAIR dollar figures are not summed)", dims)
 	}
-	return Result{Value: magnitude, Dimensions: dims}
+	return Result{Value: s.magnitude, Dimensions: dims}
 }

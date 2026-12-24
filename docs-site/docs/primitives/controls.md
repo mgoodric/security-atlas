@@ -58,8 +58,34 @@ queries falls back to rolling up the raw `result` of its in-window evidence
 records.
 
 A query whose language is not one of the three above, or that cannot be
-parsed/compiled, **fails loudly**: the control evaluates to `inconclusive`
-with the error surfaced and logged. It never silently produces no state.
+parsed/compiled, **fails loudly**: the evaluation fails, the error is logged,
+and the control is marked as failing to evaluate (below). It never silently
+produces no state.
+
+### When an evaluation fails or times out
+
+A failed run records no result: the control keeps the last state that could be
+evaluated. Beside that state the platform records that the latest evaluation
+failed, when, and a plain reason (timed out, cannot be evaluated as stored, a
+query returned an error, or could not be completed). It shows on the control's
+page and in the controls list, comes back as `evaluation_failure` on
+`GET /v1/controls/{id}/state`, and is listed under **Evaluation failed** in
+needs-attention. Freshness also turns `stale` once the evidence behind the
+shown state is past the control's window, however long it has been since an
+evaluation succeeded. The next successful evaluation clears
+the mark. **Evaluate now** answers a timeout with `evaluation timed out`
+(504). No email or chat notification is sent.
+
+After a timeout, newly ingested evidence does not run the control again: each
+run would spend the whole time limit and delay the records queued behind it.
+The scheduled recompute (hourly by default) and **Evaluate now** still run it,
+and once it succeeds, ingest evaluates it again. If no scheduled run has tried
+it for two recompute intervals (and at least ten minutes), because the control is
+superseded or the scheduler is not running, the next new evidence runs it again. Risk residual
+scores are computed from its last good state, and the stored scores of the
+linked risks are recalculated when it succeeds. If that recalculation fails, it
+is logged (`risk: residual after control recovery`) and the score stays until
+the next evidence or link change.
 
 ### The SQL evidence-query sandbox
 
@@ -88,9 +114,9 @@ Constraints (all enforced):
   own in-window evidence records. (Constitutional invariants #2 read-only
   evaluation + #6 tenant isolation.)
 - **Bounded runtime.** Each query has 5 seconds; Rego and JSON-path queries
-  have the same limit. A query that exceeds it fails the evaluation: nothing is
-  recorded, so the control keeps its last stored state and freshness, and nobody
-  is notified. Look in the server logs for `statement timeout after 5s` (SQL) or
+  have the same limit. A query that exceeds it fails the evaluation: see
+  [When an evaluation fails or times out](#when-an-evaluation-fails-or-times-out).
+  In the server logs, look for `statement timeout after 5s` (SQL) or
   `timed out after 5s` (Rego and JSON-path).
 
 The result contract: the query SELECTs exactly one column. A boolean maps

@@ -11,6 +11,8 @@ DELETE /v1/admin/super-admins/{user_id} 11
 DELETE /v1/audit-periods/{id}/auditors/{userID} 11
 DELETE /v1/csf/profiles/{kind}/selections/{requirement_id} 11
 DELETE /v1/decisions/{id}/links/{kind}/{targetID} 11
+DELETE /v1/frameworks/versions/{id} 11
+DELETE /v1/frameworks/{id} 11
 DELETE /v1/me/api-keys/{id} 11
 DELETE /v1/me/sessions 11
 DELETE /v1/me/sessions/{id} 11
@@ -91,6 +93,7 @@ GET /v1/board-packs 11
 GET /v1/board-packs/{id} 11
 GET /v1/board-packs/{id}.md 11
 GET /v1/board-packs/{id}/pdf 11
+GET /v1/board/narrative 11
 GET /v1/calendar 11
 GET /v1/calendar.ics 11
 GET /v1/controls 11
@@ -103,6 +106,7 @@ GET /v1/controls/imports/settings 11
 GET /v1/controls/imports/{id} 11
 GET /v1/controls/imports/{id}/export 11
 GET /v1/controls/imports/{id}/rows 11
+GET /v1/controls/names 11
 GET /v1/controls/needs-reanchoring 11
 GET /v1/controls/remap-proposals 11
 GET /v1/controls/unmapped 11
@@ -156,6 +160,7 @@ GET /v1/install-state 11
 GET /v1/mapping-overlays 11
 GET /v1/mapping-overlays/audited-under 11
 GET /v1/mapping-overlays/audited-under/export 11
+GET /v1/mapping-overlays/carry-over 11
 GET /v1/mapping-overlays/export 11
 GET /v1/mapping-overlays/remap-proposals 11
 GET /v1/mcp/write-proposals 11
@@ -250,6 +255,7 @@ PATCH /v1/framework-scopes/{id} 11
 PATCH /v1/framework-scopes/{id}/activate 11
 PATCH /v1/framework-scopes/{id}/approve 11
 PATCH /v1/framework-scopes/{id}/submit 11
+PATCH /v1/frameworks/{id} 11
 PATCH /v1/incidents/{id}/transition 11
 PATCH /v1/me 11
 PATCH /v1/me/notifications/{id}/read 11
@@ -322,6 +328,7 @@ POST /v1/aggregation-rules 11
 POST /v1/aggregation-rules/evaluate 11
 POST /v1/artifacts:upload 11
 POST /v1/audit-notes 11
+POST /v1/audit-notes/{id}/finding-events 11
 POST /v1/audit-periods 11
 POST /v1/audit-periods/{id}/auditors 11
 POST /v1/audit-periods/{id}/freeze 11
@@ -335,6 +342,7 @@ POST /v1/board-packs/{id}/sections/{key}/approve 11
 POST /v1/board/narrative/approve 11
 POST /v1/board/narrative/generate 11
 POST /v1/board/narrative/generate-all 11
+POST /v1/board/narrative/reject 11
 POST /v1/calendar/subscription 11
 POST /v1/controls/checklist/sections/{id}:approve 11
 POST /v1/controls/checklist:generate 11
@@ -367,10 +375,13 @@ POST /v1/framework-scopes/{id}/applicability/import 11
 POST /v1/framework-scopes/{id}/applicability:carry-over 11
 POST /v1/frameworks/imports 11
 POST /v1/frameworks/imports/preview 11
+POST /v1/frameworks/versions/{id}/removal 11
+POST /v1/frameworks/{id}/removal 11
 POST /v1/incidents 11
 POST /v1/incidents/{id}/close 11
 POST /v1/install/mark-first-signin 11
 POST /v1/mapping-overlays 11
+POST /v1/mapping-overlays/carry-over 11
 POST /v1/mapping-overlays/import 11
 POST /v1/mapping-overlays/remap-proposals/{id}/approve 11
 POST /v1/mapping-overlays/remap-proposals/{id}/keep-legacy 11

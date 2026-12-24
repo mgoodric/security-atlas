@@ -334,3 +334,35 @@ func TestReport_CrossTenantIsolation(t *testing.T) {
 		t.Errorf("tenant B's drift Report saw %d snapshots, want 1 (its own)", len(reportB.Snapshots))
 	}
 }
+
+// #3263: a control whose evaluation has failed since its last good run keeps
+// a stored pass+fresh row. Once the evidence that run saw is past the
+// control's window, a capture must not count it as passing.
+func TestCaptureSnapshot_ExpiredEvidenceIsNotPassing(t *testing.T) {
+	admin := dbtest.NewMigratePool(t)
+	app := dbtest.NewAppPool(t)
+	tenant := freshTenant(t, admin)
+	ctx := ctxFor(t, tenant)
+	now := time.Now().UTC()
+
+	current, expired := seedControl(t, admin, tenant), seedControl(t, admin, tenant)
+	for ctrl, observed := range map[uuid.UUID]time.Time{
+		current: now.Add(-time.Hour),
+		expired: now.Add(-91 * 24 * time.Hour), // past monthly's 90 days
+	} {
+		seedEvaluation(t, admin, tenant, ctrl, "pass", "fresh", now.Add(-time.Hour))
+		if _, err := admin.Exec(context.Background(),
+			`UPDATE control_evaluations SET freshness_class = 'monthly', last_observed_at = $2 WHERE control_id = $1`,
+			ctrl, observed); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	snap, err := drift.NewStore(app).CaptureSnapshot(ctx, drift.TriggerScheduled)
+	if err != nil {
+		t.Fatalf("CaptureSnapshot: %v", err)
+	}
+	if len(snap.PassingControlIDs) != 1 || snap.PassingControlIDs[0] != current {
+		t.Fatalf("PassingControlIDs = %v, want only %s (not the expired %s)", snap.PassingControlIDs, current, expired)
+	}
+}
