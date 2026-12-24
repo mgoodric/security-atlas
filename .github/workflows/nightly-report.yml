@@ -1,6 +1,8 @@
 # #3380 — when the nightly full CI run on `main` is not green, open or update
 # one issue naming the commits since the last green night.
 #
+# It does the same, under its own title, for a red `Main check` (main-check.yml).
+#
 # A separate workflow on `workflow_run` so that it sees the conclusion of the
 # whole run, without a `needs:` list that could fall behind ci.yml.
 # docs/ci/NIGHTLY.md.
@@ -9,7 +11,7 @@ name: Nightly report
 
 on:
   workflow_run:
-    workflows: ["CI"]
+    workflows: ["CI", "Main check"]
     types: [completed]
     branches: [main]
 
@@ -19,13 +21,16 @@ permissions:
 jobs:
   report:
     name: Nightly report
-    if: github.event.workflow_run.event == 'schedule' && github.event.workflow_run.conclusion != 'success'
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      (github.event.workflow_run.name == 'Main check' ||
+       github.event.workflow_run.event == 'schedule')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # On the job, so that a skipped run never takes the group's one pending
     # slot from a waiting report.
     concurrency:
-      group: nightly-report
+      group: nightly-report-${{ github.event.workflow_run.name }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -40,8 +45,11 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Open or update the nightly issue
+      - name: Open or update the issue
         env:
+          TITLE: ${{ github.event.workflow_run.name == 'Main check' && 'main does not build or lint' || 'Nightly full CI is red on main' }}
+          WORKFLOW: ${{ github.event.workflow_run.name == 'Main check' && 'main-check.yml' || 'ci.yml' }}
+          EVENT: ${{ github.event.workflow_run.event }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}

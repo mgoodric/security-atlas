@@ -30,6 +30,7 @@ case "$args" in
   "issue comment"*) echo "comment $num" >>"$TMP/writes"; printf '%s' "$body" >"$TMP/body"; exit 0 ;;
   "issue list"*) json="$FIX_ISSUES" ;;
   *"/workflows/ci.yml/runs"*) json="$FIX_RUNS" ;;
+  *"/workflows/main-check.yml/runs?event=push&"*) json='{"workflow_runs":[{"head_sha":"2222222223333"}]}' ;;
   *"/jobs"*) json="${FIX_JOBS:-$DEFAULT_JOBS}" ;;
   *"/compare/"*)
     slice='.[-250:]'
@@ -70,7 +71,7 @@ has "Go · build + test: failure" "failed job missing"
 grep -qF "Go · lint" "$TMP/body" && fail "a green job was listed"
 has 'bbbbbbbbb `chore: @someone newer`' "commit subject not quoted"
 has 'aaaaaaaaa `fix: older x`' "backticks or message body not stripped"
-has 'since the last green night (`111111111`): 2' "last green or count missing"
+has 'since the last green run (`111111111`): 2' "last green or count missing"
 
 FIX_ISSUES='[{"number":7,"title":"Nightly full CI is red on main"}]' run cancelled
 [[ "$(cat "$TMP/writes")" == "comment 7" ]] || fail "an open issue was not commented on"
@@ -79,7 +80,7 @@ FIX_ISSUES='[{"number":8,"title":"Nightly full CI is red on main, again?"}]' run
 [[ "$(cat "$TMP/writes")" == "create" ]] || fail "a different title was reused"
 
 FIX_RUNS='{"workflow_runs":[]}' run timed_out
-has "No earlier green night on record" "first-night heading missing"
+has "No earlier green run on record" "first-night heading missing"
 has 'ccccccccc `feat: first`' "first-night commits missing"
 
 FIX_COMPARE='{"commits":[]}' run failure
@@ -100,6 +101,11 @@ grep -qiE 'govulncheck|npm audit|trivy|secur|vulnerab' "$TMP/body" && fail "a sc
 
 FIX_JOBS='{"jobs":[{"name":"Container · Trivy scan","conclusion":"failure"}]}' run failure
 has "a scheduled check failed" "a lone scan failure is missing"
+
+TITLE="main does not build or lint" WORKFLOW=main-check.yml EVENT=push \
+  FIX_ISSUES='[{"number":7,"title":"Nightly full CI is red on main"}]' run failure
+[[ "$(cat "$TMP/writes")" == "create" ]] || fail "a red main check reused the nightly issue"
+has 'since the last green run (`222222222`)' "the main check's own last green run is not used"
 
 if ((fails)); then
   echo "nightly-report_test: $fails failure(s)" >&2

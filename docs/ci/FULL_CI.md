@@ -50,6 +50,12 @@ gh api "repos/OWNER/REPO/commits/<head sha>/check-runs?check_name=CI%20%C2%B7%20
   --jq '.check_runs[] | [.status, .conclusion]'
 ```
 
+## Before merging
+
+A full run tests the head against the `main` of that moment. When `main` has
+changed the same area since, bring the branch up to current `main` and run it
+again: two changes that pass alone can fail together.
+
 ## Other labels
 
 GitHub counts only the newest run of the workflow on a head. So any label starts

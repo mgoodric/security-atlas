@@ -12,14 +12,19 @@
 #
 # A red scan job (SCAN_JOBS) shows only as "a scheduled check failed".
 #
-# Env: REPO, RUN_ID, RUN_URL, HEAD_SHA, CONCLUSION, GH_TOKEN.
+# It reports a red `Main check` the same way.
+#
+# Env: REPO, RUN_ID, RUN_URL, HEAD_SHA, CONCLUSION, GH_TOKEN. TITLE, WORKFLOW
+# and EVENT default to the nightly's.
 # Needs: gh, jq. Self-test: bash scripts/nightly-report_test.sh
 
 set -euo pipefail
 
 : "${REPO:?}" "${RUN_ID:?}" "${RUN_URL:?}" "${HEAD_SHA:?}" "${CONCLUSION:?}"
 
-TITLE="Nightly full CI is red on main"
+TITLE="${TITLE:-Nightly full CI is red on main}"
+WORKFLOW="${WORKFLOW:-ci.yml}"
+EVENT="${EVENT:-schedule}"
 MAX_COMMITS=100
 SCAN_JOBS='govulncheck|npm audit|Trivy'
 
@@ -30,7 +35,7 @@ fi
 
 # The API lists newest first. The failing run is not a success, so the first
 # successful scheduled run is the last green night.
-last_green="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=schedule&branch=main&status=success&per_page=1" \
+last_green="$(gh api "repos/$REPO/actions/workflows/$WORKFLOW/runs?event=$EVENT&branch=main&status=success&per_page=1" \
   --jq '.workflow_runs[0].head_sha // empty')"
 
 failed="$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
@@ -50,7 +55,7 @@ if [[ -n "$last_green" ]]; then
   compare="$(gh api "repos/$REPO/compare/$last_green...$HEAD_SHA")"
   total="$(jq -r '.total_commits' <<<"$compare")"
   commits="$(jq -r ".commits | reverse | .[:$MAX_COMMITS][] | $format" <<<"$compare")"
-  heading="Commits since the last green night (\`${last_green:0:9}\`): $total"
+  heading="Commits since the last green run (\`${last_green:0:9}\`): $total"
   if ((total > MAX_COMMITS)); then
     heading="$heading, newest $MAX_COMMITS shown"
   fi
@@ -59,12 +64,12 @@ if [[ -n "$last_green" ]]; then
   fi
 else
   commits="$(gh api "repos/$REPO/commits?sha=$HEAD_SHA&per_page=20" --jq ".[] | $format")"
-  heading="No earlier green night on record. The 20 newest commits"
+  heading="No earlier green run on record. The 20 newest commits"
 fi
 
 body="$(
   cat <<REPORT
-Nightly run: $RUN_URL
+Run: $RUN_URL
 Conclusion: $CONCLUSION at \`${HEAD_SHA:0:9}\`
 
 ### Jobs not green

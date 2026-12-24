@@ -1,0 +1,67 @@
+# #3380 — build, type check and lint of both sides after every push to `main`.
+#
+# Two pull requests that are green alone can break `main` together. There is no
+# `concurrency:` block, so the next merge cannot cancel this run, and no path
+# filter. Tests are ci.yml's job. A red run goes to an issue through
+# nightly-report.yml. docs/ci/NIGHTLY.md.
+
+name: Main check
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: Main · Go build, type check, lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+          check-latest: true
+          cache: true
+      - name: Build
+        run: go build ./...
+      # Type checks the tests too, with the integration tag (.golangci.yml).
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        with:
+          version: v2.15.0
+
+  web:
+    name: Main · web build, type check, lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        with:
+          node-version-file: .nvmrc
+          cache: "npm"
+      - name: Install workspaces
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck web workspace
+        run: npm run typecheck --workspace @security-atlas/web
+      - name: Lint web workspace
+        run: npm run lint --workspace @security-atlas/web
+      - name: Build web and TypeScript SDK
+        run: |
+          npm run build --workspace @security-atlas/web
+          npm run build --workspace @security-atlas/sdk --if-present

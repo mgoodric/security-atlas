@@ -214,3 +214,10 @@ gh release list --repo "$REPO" --limit 5
 
 **Limit:** between release-please creating the release and the first job
 starting, the new release is latest with no files.
+
+## After every merge
+
+`main-check.yml` builds, type checks and lints both sides on every push to
+`main`. It has no concurrency group, so the next merge cannot cancel it. It
+runs no tests. A red run opens, or comments on, the issue "main does not build
+or lint" through `nightly-report.yml`.
