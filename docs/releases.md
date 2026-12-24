@@ -115,12 +115,21 @@ curl -sSL https://get.security-atlas.io | sh
 # Pin a version.
 curl -sSL https://get.security-atlas.io | VERSION=v0.1.0 sh
 
-# Cosign-verify in addition to sha256 (requires cosign on PATH).
+# Cosign-verify in addition to sha256 (requires cosign v3.x on PATH).
 curl -sSL https://get.security-atlas.io | VERIFY=cosign sh
 ```
 
 The script always verifies SHA-256. Cosign verification is opt-in (we
 don't want to silently require cosign on every install).
+
+`VERIFY=cosign` downloads the release's
+`security-atlas_<version>_checksums.txt.sigstore.json` bundle and runs
+`cosign verify-blob --bundle` on the checksums file, requiring a certificate
+issued to `release.yml`. It needs cosign v3.x. If the bundle cannot be
+downloaded or the check fails, the script stops and installs nothing.
+Releases that predate the bundle (see the note under "Verify a downloaded release")
+cannot be installed this way: verify them by hand, or use the default
+`VERIFY=checksum`, which does not check any signature.
 
 ## Versioning
 
