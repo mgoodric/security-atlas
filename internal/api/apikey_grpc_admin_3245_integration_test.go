@@ -312,3 +312,15 @@ func TestGRPCAdmin3245_RotateRefusesCalendarToken(t *testing.T) {
 		}
 	}
 }
+
+// Another user's calendar token is refused as another user's key, before the
+// calendar refusal, as on HTTP.
+func TestGRPCAdmin3245_RotateRefusesAnotherUsersCalendarToken(t *testing.T) {
+	e := newEnv3211(t, nil, nil)
+	id, _ := e.ownedKey(t, e.seedUser(t), apikeystore.IssueInput{AllowedKinds: []string{credstore.KindCalendarRead}})
+
+	if _, err := e.rotate(t, id); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("Rotate of another user's calendar token = %v; want PermissionDenied", err)
+	}
+	e.untouched(t, id)
+}

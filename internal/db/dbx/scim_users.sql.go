@@ -30,7 +30,7 @@ INSERT INTO users (
 VALUES (
     $1, $2, $3, $4, 'active', true, $5, true
 )
-RETURNING id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme
+RETURNING id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme, membership_removed_at
 `
 
 type CreateSCIMUserParams struct {
@@ -69,12 +69,13 @@ func (q *Queries) CreateSCIMUser(ctx context.Context, arg CreateSCIMUserParams) 
 		&i.ScimExternalID,
 		&i.ScimManaged,
 		&i.Theme,
+		&i.MembershipRemovedAt,
 	)
 	return i, err
 }
 
 const getSCIMUserByEmail = `-- name: GetSCIMUserByEmail :one
-SELECT id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme
+SELECT id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme, membership_removed_at
 FROM users
 WHERE tenant_id = $1 AND lower(email) = lower($2::text)
 `
@@ -104,12 +105,13 @@ func (q *Queries) GetSCIMUserByEmail(ctx context.Context, arg GetSCIMUserByEmail
 		&i.ScimExternalID,
 		&i.ScimManaged,
 		&i.Theme,
+		&i.MembershipRemovedAt,
 	)
 	return i, err
 }
 
 const getSCIMUserByExternalID = `-- name: GetSCIMUserByExternalID :one
-SELECT id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme
+SELECT id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme, membership_removed_at
 FROM users
 WHERE tenant_id = $1 AND scim_external_id = $2
 `
@@ -138,12 +140,13 @@ func (q *Queries) GetSCIMUserByExternalID(ctx context.Context, arg GetSCIMUserBy
 		&i.ScimExternalID,
 		&i.ScimManaged,
 		&i.Theme,
+		&i.MembershipRemovedAt,
 	)
 	return i, err
 }
 
 const listSCIMUsers = `-- name: ListSCIMUsers :many
-SELECT id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme
+SELECT id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme, membership_removed_at
 FROM users
 WHERE tenant_id = $1
 ORDER BY created_at ASC, id ASC
@@ -182,6 +185,7 @@ func (q *Queries) ListSCIMUsers(ctx context.Context, arg ListSCIMUsersParams) ([
 			&i.ScimExternalID,
 			&i.ScimManaged,
 			&i.Theme,
+			&i.MembershipRemovedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -194,7 +198,7 @@ func (q *Queries) ListSCIMUsers(ctx context.Context, arg ListSCIMUsersParams) ([
 }
 
 const listSCIMUsersByUserName = `-- name: ListSCIMUsersByUserName :many
-SELECT id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme
+SELECT id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme, membership_removed_at
 FROM users
 WHERE tenant_id = $1 AND lower(email) = lower($2::text)
 ORDER BY created_at ASC, id ASC
@@ -230,6 +234,7 @@ func (q *Queries) ListSCIMUsersByUserName(ctx context.Context, arg ListSCIMUsers
 			&i.ScimExternalID,
 			&i.ScimManaged,
 			&i.Theme,
+			&i.MembershipRemovedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -246,7 +251,7 @@ UPDATE users
 SET display_name = $3,
     updated_at   = now()
 WHERE tenant_id = $1 AND id = $2
-RETURNING id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme
+RETURNING id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme, membership_removed_at
 `
 
 type PatchSCIMUserDisplayNameParams struct {
@@ -274,6 +279,7 @@ func (q *Queries) PatchSCIMUserDisplayName(ctx context.Context, arg PatchSCIMUse
 		&i.ScimExternalID,
 		&i.ScimManaged,
 		&i.Theme,
+		&i.MembershipRemovedAt,
 	)
 	return i, err
 }
@@ -284,10 +290,10 @@ SET display_name = $3,
     email        = $4,
     active       = CASE WHEN $6::boolean THEN active ELSE $5 END,
     status       = CASE WHEN $6::boolean THEN status
-                        WHEN $5 THEN 'active' ELSE 'disabled' END,
+                        WHEN $5 AND membership_removed_at IS NULL THEN 'active' ELSE 'disabled' END,
     updated_at   = now()
 WHERE tenant_id = $1 AND id = $2
-RETURNING id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme
+RETURNING id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme, membership_removed_at
 `
 
 type ReplaceSCIMUserParams struct {
@@ -299,6 +305,8 @@ type ReplaceSCIMUserParams struct {
 	KeepState   bool        `json:"keep_state"`
 }
 
+// A membership an admin removed stays disabled: `active` records what the
+// identity provider says, and only an admin's assign clears the removal.
 // SCIM Replace (PUT) — overwrites the mutable SCIM-mapped attributes:
 // display_name, active (and the mirrored status), email. external_id and
 // roles are NOT touched here (P0-508-3: SCIM never assigns roles). With
@@ -328,6 +336,7 @@ func (q *Queries) ReplaceSCIMUser(ctx context.Context, arg ReplaceSCIMUserParams
 		&i.ScimExternalID,
 		&i.ScimManaged,
 		&i.Theme,
+		&i.MembershipRemovedAt,
 	)
 	return i, err
 }
@@ -359,10 +368,10 @@ func (q *Queries) RevokeAllSCIMUserSessions(ctx context.Context, arg RevokeAllSC
 const setSCIMUserActive = `-- name: SetSCIMUserActive :one
 UPDATE users
 SET active     = $3,
-    status     = CASE WHEN $3 THEN 'active' ELSE 'disabled' END,
+    status     = CASE WHEN $3 AND membership_removed_at IS NULL THEN 'active' ELSE 'disabled' END,
     updated_at = now()
 WHERE tenant_id = $1 AND id = $2
-RETURNING id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme
+RETURNING id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme, membership_removed_at
 `
 
 type SetSCIMUserActiveParams struct {
@@ -372,7 +381,8 @@ type SetSCIMUserActiveParams struct {
 }
 
 // SCIM Patch `active` flip (AC-4) — the deprovision/reprovision signal. Keeps
-// status in lockstep with the boolean. Never touches roles.
+// status in lockstep with the boolean, except on a membership an admin removed,
+// which stays disabled. Never touches roles.
 func (q *Queries) SetSCIMUserActive(ctx context.Context, arg SetSCIMUserActiveParams) (User, error) {
 	row := q.db.QueryRow(ctx, setSCIMUserActive, arg.TenantID, arg.ID, arg.Active)
 	var i User
@@ -391,6 +401,7 @@ func (q *Queries) SetSCIMUserActive(ctx context.Context, arg SetSCIMUserActivePa
 		&i.ScimExternalID,
 		&i.ScimManaged,
 		&i.Theme,
+		&i.MembershipRemovedAt,
 	)
 	return i, err
 }

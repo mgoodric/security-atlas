@@ -38,20 +38,23 @@ func (q *Queries) CountActiveTenantAdmins(ctx context.Context, tenantID pgtype.U
 const deleteUserRoles = `-- name: DeleteUserRoles :many
 DELETE FROM user_roles
 WHERE tenant_id = $1 AND user_id = $2
+  AND role <> ALL($3::text[])
 RETURNING role
 `
 
 type DeleteUserRolesParams struct {
 	TenantID pgtype.UUID `json:"tenant_id"`
 	UserID   string      `json:"user_id"`
+	Keep     []string    `json:"keep"`
 }
 
-// Clears every role assignment for a (tenant, user). Paired with one or
-// more InsertUserRole calls in the same transaction to implement
-// "replace the role set" semantics for PATCH .../roles. Returns the roles
-// removed, which the audit row records as "before" (#3311).
+// Removes the (tenant, user) roles that are not in keep. Paired with
+// InsertUserRole calls in the same transaction to implement "replace the role
+// set" for PATCH .../roles. A kept role's row is not rewritten, so its origin
+// and its group sources survive. keep must be an empty array, never NULL, to
+// remove everything. Returns the roles removed (#3311).
 func (q *Queries) DeleteUserRoles(ctx context.Context, arg DeleteUserRolesParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, deleteUserRoles, arg.TenantID, arg.UserID)
+	rows, err := q.db.Query(ctx, deleteUserRoles, arg.TenantID, arg.UserID, arg.Keep)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +132,7 @@ func (q *Queries) GetAdminUser(ctx context.Context, arg GetAdminUserParams) (Get
 	return i, err
 }
 
-const insertUserRole = `-- name: InsertUserRole :exec
+const insertUserRole = `-- name: InsertUserRole :execrows
 INSERT INTO user_roles (tenant_id, user_id, role, granted_by)
 VALUES ($1, $2, $3, $4)
 ON CONFLICT (tenant_id, user_id, role) DO NOTHING
@@ -145,14 +148,17 @@ type InsertUserRoleParams struct {
 // Adds a single (tenant, user, role) assignment. Idempotent under the
 // composite PK; conflicts are silently no-op so concurrent admins
 // granting the same role don't fail.
-func (q *Queries) InsertUserRole(ctx context.Context, arg InsertUserRoleParams) error {
-	_, err := q.db.Exec(ctx, insertUserRole,
+func (q *Queries) InsertUserRole(ctx context.Context, arg InsertUserRoleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertUserRole,
 		arg.TenantID,
 		arg.UserID,
 		arg.Role,
 		arg.GrantedBy,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const listAdminUsers = `-- name: ListAdminUsers :many
@@ -205,7 +211,7 @@ type ListAdminUsersRow struct {
 // Three queries:
 //   - ListAdminUsers      : paginated list with roles aggregated via array_agg
 //   - GetAdminUser        : single-user detail with roles
-//   - DeleteUserRoles     : clears all role assignments for a user
+//   - DeleteUserRoles     : removes the roles not being kept
 //   - InsertUserRole      : adds a single role assignment
 //
 // Role replacement is a (DELETE + INSERTs) pair under the application's

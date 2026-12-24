@@ -20,6 +20,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/mgoodric/security-atlas/internal/auth/sessions"
+	"github.com/mgoodric/security-atlas/internal/scim"
+	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
 // seedUser is the existing row a sign-in may or may not link to. The zero
@@ -233,5 +235,39 @@ func TestOIDCCallback_SCIMUser_Refusals(t *testing.T) {
 				t.Errorf("oidc_identity_link audit rows = %d, want %d", n, wantAudits)
 			}
 		})
+	}
+}
+
+// A removed member stays refused at SSO sign-in after the identity provider
+// sends active=true.
+func TestOIDCCallback_RemovedMemberStaysRefused(t *testing.T) {
+	h := newHarness(t)
+	tenant := uuid.New()
+	h.insertTenant(t, tenant, "SCIM Org", "scim-org", true)
+	idp := newFakeIdP(t)
+	idp.emailVerified = true
+	userID := h.insertUser(t, tenant, seedUser{issuer: idp.srv.URL, subject: "oidc-founder", inactive: true})
+	if _, err := h.admin.Exec(context.Background(),
+		`UPDATE users SET membership_removed_at = now() WHERE id = $1`, userID); err != nil {
+		t.Fatalf("mark removed: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = h.admin.Exec(context.Background(), `DELETE FROM scim_audit_log WHERE tenant_id = $1`, tenant)
+	})
+	ctx, err := tenancy.WithTenant(context.Background(), tenant.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scim.NewStore(h.app).Patch(ctx, uuid.New(), tenant.String(), userID,
+		[]scim.PatchOperation{{Op: "replace", Path: "active", Value: []byte(`true`)}}); err != nil {
+		t.Fatalf("scim patch: %v", err)
+	}
+
+	rec := h.callbackVia(t, idp, tenant)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401; body %s", rec.Code, rec.Body.String())
+	}
+	if n := h.count(t, `SELECT COUNT(*) FROM sessions WHERE tenant_id = $1`, tenant); n != 0 {
+		t.Errorf("sessions = %d, want 0", n)
 	}
 }

@@ -675,6 +675,61 @@ Drift snapshots no longer count a control as passing once its evidence has
 expired. The first snapshot after the upgrade can therefore show such controls
 as flipped out. Earlier snapshots are not changed.
 
+### Role changes and removed memberships
+
+Three behaviours change. Finish rolling out every server before you remove or
+restore members: an older server records no removal, and its assign leaves an
+existing one in place.
+
+- Editing a user's roles writes only the difference. Before, every role was
+  rewritten as manual, so a role that came from an identity provider group
+  stayed after the user left the group.
+- A removed membership stays removed. SCIM `active: true` no longer re-enables
+  it; assign the user again to restore it. Assign needs a role and that role is
+  manual. If groups should govern the user's roles, see
+  [Put a role back under its group](tenant-membership.md#put-a-role-back-under-its-group).
+- Assigning or revoking in a tenant that does not exist returns 404.
+
+A SCIM update after which an account can no longer sign in, where it could
+before, is a deactivation whatever `active` says: the account's sessions and API
+keys are revoked, and it is refused with 409 for the last super admin who can
+sign in. This applies to a removed membership that was restored by SQL without
+clearing the removal. For an account restored that way, do not follow the 409
+message's hint: assign the user again, or run the "after the upgrade" form under
+[Super admin grants on accounts that cannot sign in](#super-admin-grants-on-accounts-that-cannot-sign-in).
+
+Migration `20261394000000` marks the memberships that are disabled but still
+`active` as removed. It cannot mark a removed membership that SCIM has since
+deactivated, and it cannot tell which members were removed and then re-enabled.
+Check your SCIM-managed members under **Admin → Users** against the people you
+removed. For each person you removed and have not deliberately restored, run
+**Revoke roles** with **Also remove their membership** again, even if the
+account already shows as disabled. That records the removal.
+
+Roles already turned manual by an earlier edit are not converted back. This
+read-only query lists manual roles that a group also granted. Run it as the
+migration role (`DATABASE_URL`): under the application role, row-level security
+returns no rows.
+
+```sql
+SELECT DISTINCT ur.tenant_id, ur.user_id, u.email, ur.role,
+       EXISTS (SELECT 1 FROM user_role_group_sources s
+                WHERE s.tenant_id = ur.tenant_id AND s.user_id = ur.user_id
+                  AND s.role = ur.role) AS group_source_recorded
+  FROM user_roles ur
+  JOIN group_role_audit_log a USING (tenant_id, user_id, role)
+  LEFT JOIN users u ON u.tenant_id = ur.tenant_id AND u.id::text = ur.user_id
+ WHERE ur.origin = 'manual' AND a.change = 'grant'
+ ORDER BY group_source_recorded, u.email;
+```
+
+Look first at rows where `group_source_recorded` is false: no group source is
+on record for the role. The person may have left the group, or no sign-in or
+group sync has recorded it again since the role turned manual.
+
+Some may have been granted by hand on purpose. To put one back under its group,
+follow [Put a role back under its group](tenant-membership.md#put-a-role-back-under-its-group).
+
 ---
 
 ### Super admin grants on accounts that cannot sign in
@@ -705,12 +760,36 @@ row has both, nobody will be able to act as super admin. atlas also logs a
 warning at startup when that is so.
 
 Either restore an account that already holds a grant, using its `id` from the
-list:
+list. Use the form that matches the database. Use the second form if `users` has
+the column `membership_removed_at`. If you are not sure, try it first: without
+the column it fails and changes nothing.
+
+**Before the upgrade**, or after an upgrade that stopped at a migration:
 
 ```sql
 BEGIN;
 WITH changed AS (
   UPDATE users SET status = 'active', active = true, updated_at = now()
+   WHERE id = '<id>' AND id IN (SELECT user_id FROM super_admins)
+  RETURNING id, tenant_id
+)
+INSERT INTO super_admin_audit_log
+  (action, target_user_id, actor_user_id, actor_tenant_id, payload_json)
+SELECT 'super_admin_grant', id, id, tenant_id,
+       '{"cause": "operator_sql", "change": "account_restored", "actor_is_target": true}'
+  FROM changed;
+COMMIT;
+```
+
+**After the upgrade has completed.** This form also clears the record that an
+admin removed the membership. Without that, a later SCIM update disables the
+account again:
+
+```sql
+BEGIN;
+WITH changed AS (
+  UPDATE users SET status = 'active', active = true, membership_removed_at = NULL,
+         updated_at = now()
    WHERE id = '<id>' AND id IN (SELECT user_id FROM super_admins)
   RETURNING id, tenant_id
 )
@@ -753,8 +832,8 @@ The person must still be able to sign in: restoring the row does not restore
 an account that was removed at your identity provider. In that case grant super
 admin to an account that can sign in.
 
-Then sign in again. The same statements recover an install that was already in
-this state.
+Then sign in again. An install that was upgraded while already in this state
+recovers with the same steps, using the form for after the upgrade.
 
 Also changed:
 

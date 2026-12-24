@@ -18,7 +18,7 @@ INSERT INTO users (
 VALUES (
     $1, $2, $3, $4, $5, $6, $7
 )
-RETURNING id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme
+RETURNING id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme, membership_removed_at
 `
 
 type CreateUserParams struct {
@@ -59,12 +59,13 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.ScimExternalID,
 		&i.ScimManaged,
 		&i.Theme,
+		&i.MembershipRemovedAt,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme
+SELECT id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme, membership_removed_at
 FROM users
 WHERE tenant_id = $1 AND lower(email) = lower($2::text)
 `
@@ -93,12 +94,13 @@ func (q *Queries) GetUserByEmail(ctx context.Context, arg GetUserByEmailParams) 
 		&i.ScimExternalID,
 		&i.ScimManaged,
 		&i.Theme,
+		&i.MembershipRemovedAt,
 	)
 	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme
+SELECT id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme, membership_removed_at
 FROM users
 WHERE tenant_id = $1 AND id = $2
 `
@@ -126,6 +128,7 @@ func (q *Queries) GetUserByID(ctx context.Context, arg GetUserByIDParams) (User,
 		&i.ScimExternalID,
 		&i.ScimManaged,
 		&i.Theme,
+		&i.MembershipRemovedAt,
 	)
 	return i, err
 }
@@ -153,7 +156,7 @@ WHERE users.tenant_id = $4
         AND u.idp_issuer = $1
         AND u.idp_subject = $2
   )
-RETURNING id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme
+RETURNING id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme, membership_removed_at
 `
 
 type LinkUserIdpByEmailParams struct {
@@ -200,6 +203,7 @@ func (q *Queries) LinkUserIdpByEmail(ctx context.Context, arg LinkUserIdpByEmail
 		&i.ScimExternalID,
 		&i.ScimManaged,
 		&i.Theme,
+		&i.MembershipRemovedAt,
 	)
 	return i, err
 }
@@ -287,7 +291,7 @@ SET display_name = $3,
     theme        = $5,
     updated_at   = now()
 WHERE tenant_id = $1 AND id = $2
-RETURNING id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme
+RETURNING id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme, membership_removed_at
 `
 
 type UpdateUserProfileParams struct {
@@ -327,6 +331,7 @@ func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfilePa
 		&i.ScimExternalID,
 		&i.ScimManaged,
 		&i.Theme,
+		&i.MembershipRemovedAt,
 	)
 	return i, err
 }
@@ -344,7 +349,7 @@ DO UPDATE SET
     email = EXCLUDED.email,
     display_name = EXCLUDED.display_name,
     updated_at = now()
-RETURNING id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme
+RETURNING id, tenant_id, email, display_name, status, idp_issuer, idp_subject, created_at, updated_at, time_zone, active, scim_external_id, scim_managed, theme, membership_removed_at
 `
 
 type UpsertUserByIdpSubjectParams struct {
@@ -388,6 +393,7 @@ func (q *Queries) UpsertUserByIdpSubject(ctx context.Context, arg UpsertUserById
 		&i.ScimExternalID,
 		&i.ScimManaged,
 		&i.Theme,
+		&i.MembershipRemovedAt,
 	)
 	return i, err
 }

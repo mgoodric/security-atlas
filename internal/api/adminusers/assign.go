@@ -421,6 +421,10 @@ func (h *Handler) Assign(w http.ResponseWriter, r *http.Request) {
 		isSuper:       isSuper,
 	})
 	if err != nil {
+		if errors.Is(err, errTenantNotFound) {
+			httpresp.WriteError(w, http.StatusNotFound, "tenant not found")
+			return
+		}
 		if errors.Is(err, errOriginNotFound) {
 			httpresp.WriteError(w, http.StatusNotFound, "target user identity not found")
 			return
@@ -441,6 +445,10 @@ func (h *Handler) Assign(w http.ResponseWriter, r *http.Request) {
 }
 
 var errOriginNotFound = errors.New("origin user not found")
+
+// errTenantNotFound is returned when a cross-tenant assign names a tenant
+// with no tenants row. It maps to 404.
+var errTenantNotFound = errors.New("tenant not found")
 
 // errEmailTaken is returned when another principal in the destination tenant
 // holds the user's address, in any letter case (#3312). It maps to 409.
@@ -489,6 +497,9 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 	// after the other and each audit row's after is what the user holds
 	// (#3311). Taken before any write to users or user_roles.
 	if _, err := users.LockAdmins(ctx, dbx.New(tx), p.destTenant); err != nil {
+		if p.crossTenant && errors.Is(err, users.ErrTenantNotLockable) {
+			return AssignResponse{}, errTenantNotFound
+		}
 		return AssignResponse{}, fmt.Errorf("lock admins: %w", err)
 	}
 
@@ -563,8 +574,8 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 	default:
 		// Re-activate a previously soft-disabled membership on re-assign.
 		tag, uerr := tx.Exec(ctx,
-			`UPDATE users SET status = 'active', updated_at = now()
-			  WHERE id = $1 AND status <> 'active'`,
+			`UPDATE users SET status = 'active', membership_removed_at = NULL, updated_at = now()
+			  WHERE id = $1 AND (status <> 'active' OR membership_removed_at IS NOT NULL)`,
 			destUserID,
 		)
 		if uerr != nil {
@@ -773,6 +784,12 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 	// of the last two admins cannot both pass (#2261).
 	guard, gerr := users.LockAdmins(r.Context(), dbx.New(tx), destTenant)
 	if gerr != nil {
+		// Only another tenant can be missing: the caller's own exists, so a
+		// failure there stays a server error.
+		if crossTenant && errors.Is(gerr, users.ErrTenantNotLockable) {
+			httpresp.WriteError(w, http.StatusNotFound, "tenant not found")
+			return
+		}
 		httperr.WriteInternal(w, r, "lock admins", gerr)
 		return
 	}
@@ -811,7 +828,7 @@ func (h *Handler) Revoke(w http.ResponseWriter, r *http.Request) {
 			grantOutcome = grantEnded
 		}
 		if _, uerr := tx.Exec(r.Context(),
-			`UPDATE users SET status = 'disabled', updated_at = now()
+			`UPDATE users SET status = 'disabled', membership_removed_at = now(), updated_at = now()
 			  WHERE id = $1 AND tenant_id = $2`,
 			targetUserID, destTenant,
 		); uerr != nil {

@@ -346,6 +346,27 @@ describe("identity provider and group mapping rows (#3412)", () => {
     ).toBe("removed the auditor role from");
   });
 
+  it("says the account stays disabled when an admin removed it", () => {
+    const phrase = (action: string, payload_json: unknown) =>
+      describeEvent({ ...row("scim", action, "user", user), payload_json })
+        .phrase;
+    const removed = { detail: { membership_removed: true } };
+    const held =
+      "updated, but left disabled as an admin had removed the membership, the account of";
+    for (const action of ["user.replace", "user.patch", "user.reprovision"]) {
+      expect(phrase(action, removed)).toBe(held);
+    }
+    // A deactivation already says the account is off.
+    expect(phrase("user.deprovision", removed)).toBe(
+      "deactivated the account of",
+    );
+    expect(phrase("user.reprovision", { detail: {} })).toBe(
+      "reactivated the account of",
+    );
+    // A caller who gets no payload cannot be told.
+    expect(phrase("user.reprovision", null)).toBe("reactivated the account of");
+  });
+
   it("reads an unknown action as a neutral text", () => {
     expect(describeEvent(row("scim", "user.x", "user", user))).toMatchObject({
       phrase: "recorded an event for",

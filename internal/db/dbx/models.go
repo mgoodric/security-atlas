@@ -3728,20 +3728,21 @@ type TenantLlmRouting struct {
 }
 
 type User struct {
-	ID             pgtype.UUID        `json:"id"`
-	TenantID       pgtype.UUID        `json:"tenant_id"`
-	Email          string             `json:"email"`
-	DisplayName    string             `json:"display_name"`
-	Status         string             `json:"status"`
-	IdpIssuer      string             `json:"idp_issuer"`
-	IdpSubject     string             `json:"idp_subject"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
-	TimeZone       string             `json:"time_zone"`
-	Active         bool               `json:"active"`
-	ScimExternalID *string            `json:"scim_external_id"`
-	ScimManaged    bool               `json:"scim_managed"`
-	Theme          string             `json:"theme"`
+	ID                  pgtype.UUID        `json:"id"`
+	TenantID            pgtype.UUID        `json:"tenant_id"`
+	Email               string             `json:"email"`
+	DisplayName         string             `json:"display_name"`
+	Status              string             `json:"status"`
+	IdpIssuer           string             `json:"idp_issuer"`
+	IdpSubject          string             `json:"idp_subject"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+	TimeZone            string             `json:"time_zone"`
+	Active              bool               `json:"active"`
+	ScimExternalID      *string            `json:"scim_external_id"`
+	ScimManaged         bool               `json:"scim_managed"`
+	Theme               string             `json:"theme"`
+	MembershipRemovedAt pgtype.Timestamptz `json:"membership_removed_at"`
 }
 
 type UserNotificationPreference struct {
