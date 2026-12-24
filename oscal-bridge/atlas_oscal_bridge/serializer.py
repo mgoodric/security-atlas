@@ -1,9 +1,9 @@
 """Maps platform protobuf aggregates to canonical OSCAL JSON v1.1.x.
 
 Each ``serialize_*`` function takes a decoded protobuf input message and
-returns ``bytes`` — the canonical OSCAL JSON document compliance-trestle
-emits. ``round_trip_validate`` parses an OSCAL JSON document back through
-trestle, proving structural validity (AC-6 / AC-7).
+returns ``bytes`` — the compact OSCAL JSON document, built from the trestle
+model and written by ``_oscal_json``. ``round_trip_validate`` parses an OSCAL
+JSON document back through trestle, proving structural validity (AC-6 / AC-7).
 
 trestle's pydantic-v1 models are strict: every OSCAL-required field must
 be present. The Go aggregator populates the real platform data; this
@@ -98,6 +98,27 @@ def _scalar_str(value) -> str:
 
 class SerializeError(ValueError):
     """Raised when an input message cannot be mapped to a valid OSCAL model."""
+
+
+def _oscal_json(model) -> bytes:
+    """Write a trestle model as compact UTF-8 OSCAL JSON.
+
+    The one place the bridge encodes a model. trestle's ``oscal_dict()``
+    applies the OSCAL aliases, drops unset fields and renders dates as text.
+    Keys keep the model's order. No padding: the download route re-compacts
+    members, so padding would change a downloaded document's hash.
+    """
+    try:
+        return json.dumps(
+            model.oscal_dict(),
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise SerializeError("document text is not valid Unicode (lone surrogate)") from exc
+    except ValueError as exc:
+        raise SerializeError(f"document cannot be written as JSON: {exc}") from exc
 
 
 def _now_iso() -> datetime:
@@ -416,7 +437,7 @@ def serialize_ssp(pb_input) -> bytes:
         system_implementation=sys_impl,
         control_implementation=control_impl,
     )
-    return ssp.oscal_serialize_json().encode("utf-8")
+    return _oscal_json(ssp)
 
 
 def _scope_boundary_description(scope_cells) -> str:
@@ -522,10 +543,7 @@ def serialize_assessment(pb_input):
         back_matter=BackMatter(resources=exception_resources) if exception_resources else None,
     )
 
-    return (
-        ap.oscal_serialize_json().encode("utf-8"),
-        ar.oscal_serialize_json().encode("utf-8"),
-    )
+    return _oscal_json(ap), _oscal_json(ar)
 
 
 def _excepted_observations(cells):
@@ -743,7 +761,7 @@ def serialize_poam(pb_input) -> bytes:
         metadata=meta,
         poam_items=items,
     )
-    return poam.oscal_serialize_json().encode("utf-8")
+    return _oscal_json(poam)
 
 
 # --------------------------------------------------------------------------
@@ -781,7 +799,7 @@ def round_trip_validate(model_type: str, oscal_json: bytes):
     try:
         parsed = model_cls(**doc[top_key])
         # Re-serialize: proves the model is whole, not just parseable.
-        parsed.oscal_serialize_json()
+        _oscal_json(parsed)
     except Exception as exc:  # noqa: BLE001 — trestle raises pydantic + ValueError
         return False, [f"{model_type} failed trestle round-trip: {exc}"]
     return True, []
