@@ -8,8 +8,9 @@ when the answer cannot be worked out. A non-zero exit also means "run all".
     CHANGED='["internal/x/x.go"]' python3 scripts/ci-affected.py --leg A
 
 Selection is the changed packages, everything that imports them, and every
-package whose tests import any of those. docs/ci/FULL_CI.md says what that
-misses.
+package whose tests import any of those. A shared package, one that reaches
+40% of the packages with tests, runs everything, as does a code change that
+picks no integration package. docs/ci/FULL_CI.md says what this misses.
 """
 
 import argparse
@@ -34,6 +35,10 @@ READ_BY = {
     "docs/runbooks/user-roles-canonical-user-id.md": "internal/db",
     "web/lib/contracts/check-enums.golden.json": "internal/db",
 }
+
+
+# A change that reaches this share of the packages with tests runs everything.
+SHARED = 0.4
 
 
 class RunAll(Exception):
@@ -82,7 +87,10 @@ def affected(changed, packages, root):
             (tests_only if name.endswith("_test.go") else code).add(by_dir[directory])
         elif "/testdata/" in name:
             raise RunAll(f"{name}: testdata can be read from another package")
-        elif name.endswith(".md") or name.startswith(UNREAD_PREFIXES):
+        elif name.startswith(UNREAD_PREFIXES) or (
+            # policies/stock/*.md is loaded from disk by tests.
+            name.endswith(".md") and not name.startswith("policies/")
+        ):
             continue
         elif name.startswith("web/") and not name.startswith("web/lib/contracts/"):
             continue
@@ -106,15 +114,19 @@ def affected(changed, packages, root):
     chosen = reached | tests_only
     for path in reached:
         chosen |= test_importers.get(path, set())
+    tested = {p["ImportPath"] for p in packages if p.get("TestGoFiles") or p.get("XTestGoFiles")}
+    if code and len(chosen & tested) >= SHARED * len(tested) > 0:
+        raise RunAll(f"a shared package changed ({len(chosen & tested)} of {len(tested)})")
     return {path_of[p] for p in chosen if p in path_of}
 
 
-def leg_entries(manifest, leg):
+def leg_entries(manifest, leg=None):
+    """The package patterns of one leg, or of all legs, in manifest order."""
     entries = []
     with open(manifest, encoding="utf-8") as handle:
         for line in handle:
             fields = line.split()
-            if len(fields) >= 2 and fields[0] == leg:
+            if len(fields) >= 2 and fields[0][0] != "#" and leg in (None, fields[0]):
                 entries.append(fields[1])
     if not entries:
         sys.exit(f"ci-affected: leg {leg} has no packages in {manifest}")
@@ -122,15 +134,16 @@ def leg_entries(manifest, leg):
 
 
 def in_leg(directory, entries):
-    for entry in entries:
+    """The position of the first entry that matches, or None."""
+    for at, entry in enumerate(entries):
         base = entry.removeprefix("./")
         if base.endswith("/..."):
             base = base.removesuffix("/...")
             if directory == base or directory.startswith(base + "/"):
-                return True
+                return at
         elif directory == base:
-            return True
-    return False
+            return at
+    return None
 
 
 def main():
@@ -160,11 +173,17 @@ def main():
                 check=True,
             ).stdout
         chosen = affected(changed, parse_go_list(text), os.path.realpath(args.root))
+        everywhere = leg_entries(args.manifest)
+        if any(c.endswith(".go") for c in changed) and not any(
+            in_leg(d, everywhere) is not None for d in chosen
+        ):
+            raise RunAll("a code change picked no integration package")
     except RunAll as why:
         print(f"ci-affected: running all of leg {args.leg}: {why}", file=sys.stderr)
         print("\n".join(entries))
         return
-    picked = sorted(d for d in chosen if in_leg(d, entries))
+    placed = ((in_leg(d, entries), d) for d in chosen)
+    picked = [d for at, d in sorted(p for p in placed if p[0] is not None)]
     print(f"ci-affected: leg {args.leg}: {len(picked)} affected package(s)", file=sys.stderr)
     for directory in picked:
         print(f"./{directory}")

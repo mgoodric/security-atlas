@@ -54,6 +54,10 @@ code="${CODE:-true}" go="${GO:-true}" web="${WEB:-true}"
 if [[ -n "$everything" ]]; then
   code=true go=true web=true
 fi
+# Playwright drives the Go binary, so a full run that tests Go tests web too.
+if [[ "$mode" == "full" && "$go" == "true" ]]; then
+  web=true
+fi
 
 heavy() { if [[ "$mode" == "full" && "$1" == "true" ]]; then echo true; else echo false; fi; }
 

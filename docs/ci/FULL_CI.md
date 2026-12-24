@@ -3,14 +3,14 @@
 A pull request push gets a **review run**. A merge needs a **full run** on the
 exact head.
 
-|                                                             | Review run                                      | Full run                |
-| ----------------------------------------------------------- | ----------------------------------------------- | ----------------------- |
-| Tiers                                                       | by changed paths                                | by changed paths        |
-| Integration shards                                          | the packages the change can affect, no coverage | every package, coverage |
-| Coverage floor for unit and integration together            | not checked                                     | checked                 |
-| Seed-order and migration round-trip checks                  | not run                                         | run                     |
-| Self-host bundle, helm on kind, prod-build e2e, fuzz, Trivy | not run                                         | run                     |
-| Gate check                                                  | `Review Gate`                                   | `CI · merge-gate`       |
+|                                                             | Review run                                      | Full run                          |
+| ----------------------------------------------------------- | ----------------------------------------------- | --------------------------------- |
+| Tiers                                                       | by changed paths                                | by changed paths; web whenever Go |
+| Integration shards                                          | the packages the change can affect, no coverage | every package, coverage           |
+| Coverage floor for unit and integration together            | not checked                                     | checked                           |
+| Seed-order and migration round-trip checks                  | not run                                         | run                               |
+| Self-host bundle, helm on kind, prod-build e2e, fuzz, Trivy | not run                                         | run                               |
+| Gate check                                                  | `Review Gate`                                   | `CI · merge-gate`                 |
 
 Unit tests, lint and the frontend jobs run whole in both, when their tier runs.
 
@@ -66,6 +66,9 @@ A green `CI · merge-gate` found by name on the head is therefore not enough. If
 A script must also stop when the run has completed without that check: if path
 detection fails or is cancelled, the gate is named `Review Gate` even in a
 labelled run.
+
+A full run runs the web tier whenever it runs the Go tier, because Playwright
+drives the Go binary. That is why it does not follow the tiers alone.
 
 ## What a review run can miss
 

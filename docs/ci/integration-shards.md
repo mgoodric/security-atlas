@@ -135,17 +135,11 @@ import packages summed to ~347s of test time. Slice 747:
 3. **Added parallel legs (B4, B5).** Runner-minutes are free for OSS, so
    adding legs is a free wall-clock lever; the maintainer prioritizes
    time-to-live over billing. Adding a leg means: this manifest, the leg
-   `case` in `scripts/run-integration-shard.sh`, and **both** ci.yml
-   `matrix.leg` lists (the PR-time `tests-integration-shard` matrix and the
-   `tests-integration-main-canary` matrix) — but **NOT** branch protection
-   (see "The required check is unchanged"). Since slice 703 the canary's list
-   lives inside a `fromJSON(...)` conditional: the `code == 'false'` branch is
-   the single representative leg `["A"]` (docs/status-only `main` pushes), the
-   other branch is the full list. Extend the **full-list branch** when adding a
-   leg; leave the single-leg branch alone unless Leg A's assignment rule itself
-   changes. Why one leg is safe on a docs-only `main` SHA — and why it does not
-   reopen the slice-474 masking hole — is written out in
-   [`docs/audit-log/703-ci-main-canary-docs-only-single-leg-decisions.md`](../audit-log/703-ci-main-canary-docs-only-single-leg-decisions.md).
+   `case` in `scripts/run-integration-shard.sh`, and the ci.yml `matrix.leg`
+   list of `tests-integration-shard`, but **NOT** branch protection (see "The
+   required check is unchanged"). The push-to-`main` canary that repeated the
+   matrix was removed by #3380; the nightly run is the one pushes cannot
+   cancel ([`NIGHTLY.md`](NIGHTLY.md)).
 
 A floor caveat: a leg cannot go below its irreducible overhead — for Leg A
 that is the ~47s seed/migration setup + the ~128s order-independence guard

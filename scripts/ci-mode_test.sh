@@ -27,7 +27,6 @@ check() {
 
 review="review true true false false false false"
 all="full true true true true true true"
-goonly="full true true false true true false"
 check "ordinary push" "$review"
 check "PR opened" "$review" ACTION=opened
 check "push to a PR that already carries full-ci" "$review" HAS_FULL_CI=true
@@ -35,14 +34,14 @@ check "label event without full-ci" "$review" ACTION=labeled HAS_FULL_CI=false
 check "label event with full-ci" "$all" WEB=true ACTION=labeled HAS_FULL_CI=true
 check "full-ci label on docs only" "full false false false false false false" \
   ACTION=labeled HAS_FULL_CI=true CODE=false GO=false WEB=false
-check "label event on a Dependabot PR" "$goonly" \
+check "label event on a Dependabot PR" "$all" \
   ACTION=labeled HAS_FULL_CI=false PR_AUTHOR='dependabot[bot]'
-check "label event on a release-please PR" "$goonly" \
+check "label event on a release-please PR" "$all" \
   ACTION=labeled HAS_FULL_CI=false HEAD_REF=release-please--branches--main
 check "label event on an always-full PR" "$all" \
   ACTION=labeled HAS_FULL_CI=false ALWAYS_FULL=true
-check "Dependabot" "$goonly" PR_AUTHOR='dependabot[bot]'
-check "release-please" "$goonly" HEAD_REF=release-please--branches--main
+check "Dependabot" "$all" PR_AUTHOR='dependabot[bot]'
+check "release-please" "$all" HEAD_REF=release-please--branches--main
 check "fork naming its branch like release-please" "$review" \
   HEAD_REF=release-please--branches--main HEAD_REPO=fork/r
 check "always-full path" "$all" ALWAYS_FULL=true
@@ -56,8 +55,10 @@ check "more files than can be listed" "$all" CHANGED_FILES=3000 "${docs[@]}"
 check "changed-file count unknown" "$all" CHANGED_FILES= "${docs[@]}"
 check "just under the listing limit" "$review" CHANGED_FILES=2999
 check "base is not main" "$all" BASE_REF=feature "${docs[@]}"
+check "full run on a web-only change skips Go" "full true false true true false true" \
+  ACTION=labeled HAS_FULL_CI=true GO=false WEB=true
 # Outside a pull request the tiers are left as resolved.
-check "push to main" "full true true false true true false" EVENT_NAME=push ACTION=
+check "push to main" "$all" EVENT_NAME=push ACTION=
 check "nightly" "$all" EVENT_NAME=schedule ACTION= WEB=true
 
 # The path list, matched as paths-filter does for `*` and `**`.

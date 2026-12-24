@@ -60,8 +60,7 @@
 # (slice 393 watermark), move package args between B1/B2/B3/B4/B5 here — the
 # coverage-union guard makes the move safe (it fails if you drop one).
 # Adding a further leg (B6, ...) means: extend run-integration-shard.sh's
-# leg `case`, BOTH ci.yml `matrix.leg` lists (the PR-time
-# tests-integration-shard matrix AND the main-canary matrix), the fan-in
+# leg `case`, the ci.yml `matrix.leg` list of tests-integration-shard, the fan-in
 # job's `needs:` (already covered transitively via the matrix job), and this
 # manifest — but NOT branch protection (the required check is the aggregate
 # `Go · integration (Postgres RLS)` fan-in, never the per-leg matrix jobs).
