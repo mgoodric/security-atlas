@@ -188,6 +188,8 @@ var gateSites2447 = func() map[string]gateSite2447 {
 			r2447(post, "/v1/audit-periods/"+id+"/freeze"),
 			r2447(post, "/v1/audit-periods/"+id+"/populations/"+id)),
 		"boardnarrative/handlers.go Handler.Approve":     site(adm, r2447(post, "/v1/board/narrative/approve")),
+		"boardnarrative/records.go Handler.Reject":       site(adm, r2447(post, "/v1/board/narrative/reject")),
+		"boardnarrative/records.go Handler.List":         notRoute(adm, "#3440: picks whether unapproved drafts are returned; never a refusal"),
 		"evidence/import.go ImportHandler.ImportHTTP":    site(adm, r2447(post, "/v1/evidence:import")),
 		"boardnarrative/handlers.go Handler.Generate":    site(adm, r2447(post, "/v1/board/narrative/generate")),
 		"boardnarrative/handlers.go Handler.GenerateAll": site(adm, r2447(post, "/v1/board/narrative/generate-all")),

@@ -93,6 +93,7 @@ GET /v1/board-packs 11
 GET /v1/board-packs/{id} 11
 GET /v1/board-packs/{id}.md 11
 GET /v1/board-packs/{id}/pdf 11
+GET /v1/board/narrative 11
 GET /v1/calendar 11
 GET /v1/calendar.ics 11
 GET /v1/controls 11
@@ -159,6 +160,7 @@ GET /v1/install-state 11
 GET /v1/mapping-overlays 11
 GET /v1/mapping-overlays/audited-under 11
 GET /v1/mapping-overlays/audited-under/export 11
+GET /v1/mapping-overlays/carry-over 11
 GET /v1/mapping-overlays/export 11
 GET /v1/mapping-overlays/remap-proposals 11
 GET /v1/mcp/write-proposals 11
@@ -340,6 +342,7 @@ POST /v1/board-packs/{id}/sections/{key}/approve 11
 POST /v1/board/narrative/approve 11
 POST /v1/board/narrative/generate 11
 POST /v1/board/narrative/generate-all 11
+POST /v1/board/narrative/reject 11
 POST /v1/calendar/subscription 11
 POST /v1/controls/checklist/sections/{id}:approve 11
 POST /v1/controls/checklist:generate 11
@@ -378,6 +381,7 @@ POST /v1/incidents 11
 POST /v1/incidents/{id}/close 11
 POST /v1/install/mark-first-signin 11
 POST /v1/mapping-overlays 11
+POST /v1/mapping-overlays/carry-over 11
 POST /v1/mapping-overlays/import 11
 POST /v1/mapping-overlays/remap-proposals/{id}/approve 11
 POST /v1/mapping-overlays/remap-proposals/{id}/keep-legacy 11

@@ -1,7 +1,6 @@
 // #2062 — /login offers the developer (paste-a-bearer-token) sign-in only
 // when the deployment opts in with ATLAS_WEB_DEV_TOKEN_SIGNIN=true, or
-// while the install is in first-install state (bootstrap token, or the
-// --reset-bootstrap recovery key).
+// while the install is in first-install state.
 //
 // Both settings are covered in CI by running this spec in two legs:
 //

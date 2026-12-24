@@ -265,6 +265,11 @@ var refusalStatus = map[string]int{
 	"overlay_edge_exists":       http.StatusConflict,
 	"already_retired":           http.StatusConflict,
 	"not_found":                 http.StatusNotFound,
+	// #3349: carry-over to a new version of your own framework.
+	"mappings_busy":            http.StatusConflict,
+	"carry_versions_not_found": http.StatusNotFound,
+	"carry_target_not_current": http.StatusConflict,
+	"carry_over_changed":       http.StatusConflict,
 	// #1804: remap proposal decisions.
 	"invalid_remap_decision":      http.StatusBadRequest,
 	"remap_proposal_not_found":    http.StatusNotFound,

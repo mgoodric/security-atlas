@@ -130,6 +130,7 @@ allow  POST /v1/board-packs/{id}/sections/{key}/approve
 allow  POST /v1/board/narrative/approve
 allow  POST /v1/board/narrative/generate
 allow  POST /v1/board/narrative/generate-all
+allow  POST /v1/board/narrative/reject
 refuse POST /v1/calendar/subscription
 allow  POST /v1/controls/checklist/sections/{id}:approve
 allow  POST /v1/controls/checklist:generate
@@ -168,6 +169,7 @@ allow  POST /v1/incidents
 allow  POST /v1/incidents/{id}/close
 allow  POST /v1/install/mark-first-signin
 allow  POST /v1/mapping-overlays
+allow  POST /v1/mapping-overlays/carry-over
 allow  POST /v1/mapping-overlays/import
 allow  POST /v1/mapping-overlays/remap-proposals/{id}/approve
 allow  POST /v1/mapping-overlays/remap-proposals/{id}/keep-legacy

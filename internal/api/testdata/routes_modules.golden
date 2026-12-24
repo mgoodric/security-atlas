@@ -93,6 +93,7 @@ GET /v1/board-packs board_reporting
 GET /v1/board-packs/{id} board_reporting
 GET /v1/board-packs/{id}.md board_reporting
 GET /v1/board-packs/{id}/pdf board_reporting
+GET /v1/board/narrative board_reporting
 GET /v1/calendar dashboard
 GET /v1/calendar.ics dashboard
 GET /v1/controls controls
@@ -159,6 +160,7 @@ GET /v1/install-state settings_admin
 GET /v1/mapping-overlays frameworks
 GET /v1/mapping-overlays/audited-under frameworks
 GET /v1/mapping-overlays/audited-under/export frameworks
+GET /v1/mapping-overlays/carry-over frameworks
 GET /v1/mapping-overlays/export frameworks
 GET /v1/mapping-overlays/remap-proposals frameworks
 GET /v1/mcp/write-proposals settings_admin
@@ -340,6 +342,7 @@ POST /v1/board-packs/{id}/sections/{key}/approve board_reporting
 POST /v1/board/narrative/approve board_reporting
 POST /v1/board/narrative/generate board_reporting
 POST /v1/board/narrative/generate-all board_reporting
+POST /v1/board/narrative/reject board_reporting
 POST /v1/calendar/subscription dashboard
 POST /v1/controls/checklist/sections/{id}:approve controls
 POST /v1/controls/checklist:generate controls
@@ -378,6 +381,7 @@ POST /v1/incidents incidents
 POST /v1/incidents/{id}/close incidents
 POST /v1/install/mark-first-signin settings_admin
 POST /v1/mapping-overlays frameworks
+POST /v1/mapping-overlays/carry-over frameworks
 POST /v1/mapping-overlays/import frameworks
 POST /v1/mapping-overlays/remap-proposals/{id}/approve frameworks
 POST /v1/mapping-overlays/remap-proposals/{id}/keep-legacy frameworks

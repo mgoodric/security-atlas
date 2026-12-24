@@ -1980,6 +1980,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/board/narrative": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /v1/board/narrative — the stored narrative sections of period_end (YYYY-MM-DD), without generating; a tenant admin sees every section, any other reader the approved ones without the model draft */
+        get: operations["get-v1-board-narrative"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/board/narrative/approve": {
         parameters: {
             query?: never;
@@ -2025,6 +2042,23 @@ export interface paths {
         put?: never;
         /** POST /v1/board/narrative/generate-all — draft the full multi-section narrative */
         post: operations["post-v1-board-narrative-generate-all"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/board/narrative/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /v1/board/narrative/reject — tenant admin: delete an unapproved section draft and record it in the audit log; takes record_id and the content_hash from the read; 409 for an approved section or one changed since that read; the draft text stays in the AI generation record */
+        post: operations["post-v1-board-narrative-reject"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3964,6 +3998,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/mapping-overlays/carry-over": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /v1/mapping-overlays/carry-over?to={version id} — what carrying mappings to that version of your own framework would add: unchanged, changed, gone and already mapped; writes nothing; admin or GRC engineer (#3349) */
+        get: operations["get-v1-mapping-overlays-carry-over"];
+        put?: never;
+        /** POST /v1/mapping-overlays/carry-over — copy the chosen mappings (from, to, digest, mapping_ids) onto the current version of your own framework, all or none; admin or GRC engineer (#3349) */
+        post: operations["post-v1-mapping-overlays-carry-over"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/mapping-overlays/export": {
         parameters: {
             query?: never;
@@ -3990,7 +4042,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/mapping-overlays/import — import overlay edges from a CSV or YAML body (?format=csv|yaml or Content-Type); every row names its scf_release (a CSV needs the column, #1774); all or nothing unless ?partial=true; bad rows reported by row and reason */
+        /** POST /v1/mapping-overlays/import — import overlay edges from a CSV or YAML body (?format=csv|yaml or Content-Type); every row names its scf_release (a CSV needs the column, #1774); all or nothing unless ?partial=true; bad rows reported by row and reason; at most 5000 rows and 4 MiB; a CSV export loads as it is, its retired and already-held rows listed in skipped, and 200 when nothing is new */
         post: operations["post-v1-mapping-overlays-import"];
         delete?: never;
         options?: never;
@@ -6518,7 +6570,7 @@ export interface components {
         /**
          * @description A fresh admin credential for the caller's tenant, marked
          *     bootstrap-recovery. The first sign-in by a different credential
-         *     revokes it; a sign-in with the key itself keeps it until it expires.
+         *     revokes it. The key itself cannot sign in over HTTP.
          */
         ResetBootstrapResponse: {
             /** @description The bearer was written to the bootstrap-token file. False when the server has no file path configured. */
@@ -9730,6 +9782,26 @@ export interface operations {
             };
         };
     };
+    "get-v1-board-narrative": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
     "post-v1-board-narrative-approve": {
         parameters: {
             query?: never;
@@ -9771,6 +9843,26 @@ export interface operations {
         };
     };
     "post-v1-board-narrative-generate-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "post-v1-board-narrative-reject": {
         parameters: {
             query?: never;
             header?: never;
@@ -12602,6 +12694,46 @@ export interface operations {
         };
     };
     "get-v1-mapping-overlays-audited-under-export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "get-v1-mapping-overlays-carry-over": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default response envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ack"];
+                };
+            };
+        };
+    };
+    "post-v1-mapping-overlays-carry-over": {
         parameters: {
             query?: never;
             header?: never;

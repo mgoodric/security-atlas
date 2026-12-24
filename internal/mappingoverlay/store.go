@@ -58,6 +58,9 @@ var (
 	ErrNotFound = errors.New("mapping overlay: overlay edge not found")
 	// ErrAlreadyRetired: the edge is already retired.
 	ErrAlreadyRetired = errors.New("mapping overlay: overlay edge is already retired")
+	// ErrBusy: the database aborted this write to break a deadlock with
+	// another one. Nothing was written.
+	ErrBusy = errors.New("mapping overlay: the mappings were being changed at the same time; try again")
 )
 
 // InvalidEdgeError is a request that fails the shape rules: a missing
@@ -117,6 +120,10 @@ type NewEdge struct {
 	Strength         float64
 	Rationale        string
 	SourceRef        string
+	// CarriedFrom is the edge this one copies (#3349). It makes the audit row
+	// a carry_over naming it, as a catalog version's carry does (#1803 D4).
+	// No request field sets it.
+	CarriedFrom string
 }
 
 // Edge is an overlay edge with the codes it was named by.
@@ -139,6 +146,9 @@ type Edge struct {
 	CreatedAt              time.Time
 	RetiredBy              string
 	RetiredAt              *time.Time
+	// CarriedFrom is set on the edge a carry-over just wrote, for its audit
+	// row; it is not stored on the edge.
+	CarriedFrom string
 }
 
 // Filter narrows List. Every field is optional.
@@ -249,7 +259,12 @@ func create(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID, in NewEdge,
 	if err != nil {
 		return Edge{}, err
 	}
-	return out, writeAudit(ctx, q, tenantID, "create", nil, &out, actor)
+	out.CarriedFrom = in.CarriedFrom
+	action := "create"
+	if in.CarriedFrom != "" {
+		action = "carry_over"
+	}
+	return out, writeAudit(ctx, q, tenantID, action, nil, &out, actor)
 }
 
 // List returns the caller's overlay edges, newest first.
@@ -434,6 +449,7 @@ type auditState struct {
 	SourceRef        string  `json:"source_ref"`
 	Status           string  `json:"status"`
 	RetirementReason string  `json:"retirement_reason,omitempty"`
+	CarriedFrom      string  `json:"carried_from_edge_id,omitempty"`
 }
 
 func auditJSON(e *Edge) ([]byte, error) {
@@ -444,7 +460,7 @@ func auditJSON(e *Edge) ([]byte, error) {
 		Framework: e.Framework, FrameworkVersion: e.FrameworkVersion, RequirementCode: e.RequirementCode,
 		SCFRelease: e.SCFRelease, AnchorCode: e.AnchorCode, RelationshipType: e.RelationshipType,
 		Strength: e.Strength, Rationale: e.Rationale, SourceRef: e.SourceRef, Status: e.Status,
-		RetirementReason: e.RetirementReason,
+		RetirementReason: e.RetirementReason, CarriedFrom: e.CarriedFrom,
 	})
 }
 
@@ -496,12 +512,21 @@ func (s *Store) inRawTx(ctx context.Context, fn func(context.Context, pgx.Tx, uu
 		return err
 	}
 	if err := fn(ctx, tx, tenantID); err != nil {
-		return err
+		return busy(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("mapping overlay: commit: %w", err)
+		return busy(fmt.Errorf("mapping overlay: commit: %w", err))
 	}
 	return nil
+}
+
+// busy names the database's own abort of one side of a deadlock.
+func busy(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01") {
+		return ErrBusy
+	}
+	return err
 }
 
 func pgUUID(u uuid.UUID) pgtype.UUID { return pgtype.UUID{Bytes: u, Valid: true} }
