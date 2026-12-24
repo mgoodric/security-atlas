@@ -2,7 +2,13 @@ package oscal
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"os"
 	"os/exec"
@@ -22,32 +28,61 @@ const (
 	verifyExportScript = "../../docs-site/docs/audit/verify-export.sh"
 )
 
-// stubCosign stands in for cosign with one real signature: it succeeds only
-// for the key, signature and digest bytes named in its environment, with the
-// hash in STUB_HASH (SHA-256 if unset), and otherwise answers as cosign does
-// for a signature that does not match. STUB_ERROR makes it fail with that
-// message instead, and STUB_ERROR_<hash> does so for that hash alone.
-const stubCosign = `#!/usr/bin/env bash
-var=STUB_ERROR_${8:-}
-error=${!var:-${STUB_ERROR:-}}
-if [ -n "$error" ]; then
-  echo "Error: $error" >&2
-  exit 1
-fi
-[ "$1" = verify-blob ] && [ "$2" = --key ] && [ "$3" = "$STUB_KEY" ] &&
-  [ "$4" = --signature ] && [ "$(cat "$5")" = "$STUB_SIGNATURE" ] &&
-  [ "$6" = --insecure-ignore-tlog=true ] && [ "$7" = --signature-digest-algorithm ] &&
-  [ "$8" = "${STUB_HASH:-sha256}" ] && cmp -s "$9" "$STUB_BLOB" || {
-  echo "Error: invalid signature when validating ASN.1 encoded signature" >&2
-  exit 1
-}
-echo "Verified OK" >&2
+// stubCosign answers like cosign, for verify-export.sh's three calls. It
+// builds a "bundle" of the signature and the signed bytes, and accepts that
+// bundle only if both are what was signed and the key is the operator's: by
+// reference (STUB_KEY) or as the public key it exports (STUB_PUB). STUB_ERROR
+// is what every verification says instead, STUB_ERROR_PUB what the one with
+// the exported key says, STUB_ERROR_BUNDLE what `bundle create` says.
+const stubCosign = `#!/bin/sh
+fail() { echo "Error: $1" >&2; exit 1; }
+case $1 in
+  public-key)
+    [ "$3" = "$STUB_KEY" ] || fail "loading public key: unknown key"
+    cat "$STUB_PUB" ;;
+  bundle)
+    [ -z "$STUB_ERROR_BUNDLE" ] || fail "$STUB_ERROR_BUNDLE"
+    cat "$6" >"${11}.signature" && cp "$4" "${11}" ;;
+  verify-blob)
+    case "$*" in
+      *--help) [ -z "$STUB_LEGACY" ]; exit ;;
+      *--rekor-threshold=0*) [ -z "$STUB_LEGACY" ] || fail "unknown flag: --rekor-threshold" ;;
+      *--insecure-ignore-tlog=true*) [ -n "$STUB_LEGACY" ] || fail "flag not expected here" ;;
+    esac
+    said=$STUB_ERROR
+    exported=false
+    if [ -f "$3" ] && cmp -s "$3" "$STUB_PUB"; then
+      exported=true
+      said=${STUB_ERROR_PUB-$said}
+    fi
+    [ -z "$said" ] || fail "$said"
+    { [ "$exported" = true ] || [ "$3" = "$STUB_KEY" ]; } &&
+      [ "$(cat "$5.signature")" = "$STUB_SIGNATURE" ] && cmp -s "$5" "$STUB_BLOB" ||
+      fail "failed to verify signature: could not verify message: invalid signature when validating ASN.1 encoded signature"
+    echo "Verified OK" >&2 ;;
+  *) fail "unknown command $1" ;;
+esac
 `
+
+// stubPublicKey is a P-256 public key, made for these tests: openssl reads it,
+// and no stub signature verifies with it.
+func stubPublicKey(t *testing.T) []byte {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("ecdsa key: %v", err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(k.Public())
+	if err != nil {
+		t.Fatalf("public key: %v", err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
+}
 
 const stubSignature = "c2lnbmVkK2J5L3RoZQ=="
 
 // recipeTools are the stock tools verify-export.sh runs.
-var recipeTools = []string{"bash", "jq", "sha256sum"}
+var recipeTools = []string{"bash", "jq", "sha256sum", "openssl"}
 
 // requireRecipeTools skips when a recipe tool is missing, except in CI,
 // where a missing tool fails the test: a CI runner that silently skipped
@@ -103,6 +138,10 @@ func newScriptRun(t *testing.T, signed *Bundle) *scriptRun {
 	if err := os.WriteFile(filepath.Join(bin, "cosign"), []byte(stubCosign), 0o700); err != nil { //nolint:gosec // test stub
 		t.Fatalf("write stub: %v", err)
 	}
+	pub := filepath.Join(bin, "operator-exported.pub")
+	if err := os.WriteFile(pub, stubPublicKey(t), 0o600); err != nil {
+		t.Fatalf("write public key: %v", err)
+	}
 	script, err := filepath.Abs(verifyExportScript)
 	if err != nil {
 		t.Fatalf("abs: %v", err)
@@ -112,7 +151,7 @@ func newScriptRun(t *testing.T, signed *Bundle) *scriptRun {
 		dir: dir,
 		env: append(os.Environ(),
 			"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-			"STUB_KEY=operator.pub", "STUB_SIGNATURE="+stubSignature, "STUB_BLOB="+blob),
+			"STUB_KEY=operator.pub", "STUB_SIGNATURE="+stubSignature, "STUB_BLOB="+blob, "STUB_PUB="+pub),
 		args: []string{script, dir, "operator.pub"},
 	}
 }
@@ -212,15 +251,13 @@ func TestVerifyExportScript_Honest(t *testing.T) {
 		"revision 1": {revision: 1, want: frozen("1")},
 		"amended":    {revision: 3, want: frozen("3")},
 		"pre-#1742":  {revision: 0, want: before},
-		// #3355: a P-384 or P-521 key signs with its own hash.
-		"signed with SHA-384": {revision: 1, want: frozen("1"), arrange: func(r *scriptRun) {
-			r.env = append(r.env, "STUB_HASH=sha384")
+		// A key service may try another hash than the key type does.
+		"the reference refuses, its public key verifies": {revision: 1, want: frozen("1"), arrange: func(r *scriptRun) {
+			r.env = append(r.env, "STUB_ERROR=failed vault verification",
+				"STUB_ERROR_PUB=")
 		}},
-		"signed with SHA-512": {revision: 1, want: frozen("1"), arrange: func(r *scriptRun) {
-			r.env = append(r.env, "STUB_HASH=sha512")
-		}},
-		"an earlier hash gets no answer": {revision: 1, want: frozen("1"), arrange: func(r *scriptRun) {
-			r.env = append(r.env, "STUB_HASH=sha384", "STUB_ERROR_sha256=dial tcp: connection refused")
+		"a cosign with no --rekor-threshold": {revision: 1, want: frozen("1"), arrange: func(r *scriptRun) {
+			r.env = append(r.env, "STUB_LEGACY=1")
 		}},
 		// jq reads the last of a repeated key, so that is the value in the
 		// digest and the one printed, whatever another reader shows.
@@ -288,6 +325,66 @@ func TestVerifyExportScript_MissingTool(t *testing.T) {
 			}
 			if want := tool + " is not installed\n" + uncheckedLine + "\n"; string(out) != want {
 				t.Errorf("got %q, want %q", out, want)
+			}
+		})
+	}
+}
+
+// openssl is needed only after cosign refused, and its absence is no verdict:
+// the signature may be a good one made with another hash. An ed25519 key has
+// one way to sign, so for it the refusal stands without openssl.
+func TestVerifyExportScript_WithoutOpenSSL(t *testing.T) {
+	requireRecipeTools(t, os.Getenv("CI") != "")
+	bin := t.TempDir()
+	for _, tool := range []string{"bash", "sh", "jq", "sha256sum", "mktemp", "tr", "cut", "wc", "cat", "cp", "mv", "rm", "cmp"} {
+		path, err := exec.LookPath(tool)
+		if err != nil {
+			t.Fatalf("%s: %v", tool, err)
+		}
+		if err := os.Symlink(path, filepath.Join(bin, tool)); err != nil {
+			t.Fatalf("symlink: %v", err)
+		}
+	}
+	edPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("ed25519 key: %v", err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(edPub)
+	if err != nil {
+		t.Fatalf("public key: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		ed25519, good bool
+		code          int
+		says          string
+	}{
+		"cosign verifies":        {good: true, code: 0, says: "(checked by cosign)"},
+		"cosign refuses":         {code: 2, says: "needs openssl, which is not installed"},
+		"cosign refuses ed25519": {ed25519: true, code: 1, says: "STOP, do not trust this bundle"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newScriptRun(t, signedKMSBundle(1))
+			var stubDir string
+			for _, kv := range slices.Backward(r.env) {
+				if path, ok := strings.CutPrefix(kv, "PATH="); ok {
+					stubDir, _, _ = strings.Cut(path, string(os.PathListSeparator))
+					break
+				}
+			}
+			r.env = append(r.env, "PATH="+stubDir+string(os.PathListSeparator)+bin)
+			if !tc.good {
+				r.env = append(r.env, "STUB_SIGNATURE=other")
+			}
+			if tc.ed25519 {
+				pub := filepath.Join(t.TempDir(), "operator.pub")
+				if err := os.WriteFile(pub, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o600); err != nil {
+					t.Fatalf("write public key: %v", err)
+				}
+				r.args[2] = pub
+			}
+			out, err := r.run()
+			if code := exitCode(err); code != tc.code || !strings.Contains(out, tc.says) {
+				t.Errorf("exit %d, want %d and %q:\n%s", code, tc.code, tc.says, out)
 			}
 		})
 	}
@@ -407,13 +504,14 @@ func TestVerifyExportScript_Refuses(t *testing.T) {
 		"ed25519 key refuses":        {noMatch, refusal("failed to verify signature")},
 		"pinned GCP key, ECDSA":      {noMatch, refusal(gcp + "invalid signature when validating ASN.1 encoded signature")},
 		"pinned GCP key, RSA":        {noMatch, refusal(gcp + "crypto/rsa: verification error")},
-		// #3355: Vault cannot hash for an ed25519 key with SHA-512.
-		"ed25519 Vault key refuses": {noMatch, func(r *scriptRun) {
-			r.env = append(r.env, "STUB_ERROR=failed vault verification",
-				"STUB_ERROR_sha512=verify: Error making API request.\n\n* "+vaultNoPrehash)
+		"cosign refuses":             {"cosign did not verify the signature", func(r *scriptRun) { r.env = append(r.env, "STUB_SIGNATURE=other") }},
+		"a different key": {"cosign did not verify the signature", func(r *scriptRun) {
+			other := filepath.Join(t.TempDir(), "other.pub")
+			if err := os.WriteFile(other, stubPublicKey(t), 0o600); err != nil {
+				r.t.Fatalf("write public key: %v", err)
+			}
+			r.args[2] = other
 		}},
-		"cosign refuses":  {"cosign did not verify the signature", func(r *scriptRun) { r.env = append(r.env, "STUB_SIGNATURE=other") }},
-		"a different key": {"cosign did not verify the signature", func(r *scriptRun) { r.args[2] = "other.pub" }},
 		"a fifth document": {notFour, func(r *scriptRun) {
 			r.write("extra.json", "{}")
 			r.replace(`"members": [`, `"members": [{"filename": "extra.json", "sha256": "`+
@@ -461,10 +559,6 @@ func TestVerifyExportScript_Refuses(t *testing.T) {
 	}
 }
 
-// vaultNoPrehash is the line Vault adds when an ed25519 key is given a hash
-// it cannot use.
-const vaultNoPrehash = "failed to parse item: failed to parse batch item: only Pure Ed25519 signatures supported, prehashed must be false"
-
 const uncheckedLine = "could not check this bundle; do not rely on it until a run ends in OK"
 
 // exitCode is the status a run of the script ended with, or -1.
@@ -500,14 +594,17 @@ func TestVerifyExportScript_CouldNotCheck(t *testing.T) {
 			cosignSays("getting public key: dial tcp 127.0.0.1:1: connect: connection refused")},
 		"pinned GCP key, another failure": {"connection refused",
 			cosignSays("failed to verify for fixed version: dial tcp 127.0.0.1:1: connect: connection refused")},
-		// A refusal is not the answer while another hash has none.
-		"refused, then unreachable KMS": {"connection refused", func(r *scriptRun) {
+		// A refusal is not the answer while the other try has none.
+		"refused, then no answer": {"connection refused", func(r *scriptRun) {
 			r.env = append(r.env, "STUB_ERROR=failed vault verification",
-				"STUB_ERROR_sha384=dial tcp 127.0.0.1:1: connect: connection refused")
+				"STUB_ERROR_PUB=dial tcp 127.0.0.1:1: connect: connection refused")
 		}},
-		"no hash can be used": {vaultNoPrehash, cosignSays("verify: Error making API request.\n\n* " + vaultNoPrehash)},
+		"bundle create fails": {"connection refused", func(r *scriptRun) {
+			r.env = append(r.env, "STUB_ERROR_BUNDLE=loading public key: dial tcp 127.0.0.1:1: connect: connection refused")
+		}},
+		"no public key to be had": {"unknown key", func(r *scriptRun) { r.args[2] = "hashivault://other" }},
 		"unsupported cosign": {"unknown flag",
-			cosignSays("unknown flag: --insecure-ignore-tlog")},
+			cosignSays("unknown flag: --rekor-threshold")},
 		"embedded mode":   {"not a cosign-kms bundle", func(r *scriptRun) { r.replace(`"cosign-kms"`, `"embedded-ed25519"`) }},
 		"empty key":       {"no public key given", func(r *scriptRun) { r.args[2] = "" }},
 		"no key argument": {"usage: bash verify-export.sh", func(r *scriptRun) { r.args = r.args[:2] }},
@@ -550,7 +647,7 @@ func TestVerifyExportScript_CouldNotCheck(t *testing.T) {
 	}{
 		"stderr closed, could not check": {func(r *scriptRun) { r.args[2] = "" }, 2},
 		"stderr closed, bad bundle":      {func(r *scriptRun) { r.write("ssp.json", editedSSP) }, 1},
-		"stderr closed, cosign refuses":  {func(r *scriptRun) { r.args[2] = "other.pub" }, 1},
+		"stderr closed, cosign refuses":  {func(r *scriptRun) { r.env = append(r.env, "STUB_SIGNATURE=other") }, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newScriptRun(t, signed)

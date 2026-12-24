@@ -128,7 +128,7 @@ verify_cosign() {
         --certificate-oidc-issuer https://token.actions.githubusercontent.com \
         --bundle "$2" \
         "$1" >&2; then
-        fatal "cosign verification failed; nothing was installed"
+        fatal "cosign verification failed; nothing was installed (this check needs cosign v3)"
     fi
 }
 

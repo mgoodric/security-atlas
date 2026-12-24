@@ -113,6 +113,8 @@ type Client struct {
 	// only; values are read from os.Getenv at call time so secrets never
 	// live on the Client.
 	extraEnvKeys []string
+	// onDirect is told when the direct check, not cosign, verified.
+	onDirect func(hash string)
 }
 
 // Option configures a Client.

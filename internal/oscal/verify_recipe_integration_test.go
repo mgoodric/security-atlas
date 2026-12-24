@@ -3,12 +3,14 @@
 package oscal
 
 import (
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	_ "crypto/sha512" // SHA-384 and SHA-512
 	"crypto/x509"
 	"encoding/asn1"
@@ -112,6 +114,22 @@ func TestIntegration_VerifyExportScript_EachKeyAndHash(t *testing.T) {
 			out, code := run(sign([]byte("something else")))
 			if code != 1 || !strings.Contains(out, "cosign did not verify the signature") {
 				t.Errorf("wrong signature: exit %d:\n%s", code, out)
+			}
+
+			// A hash outside the three, by the script and by the Go verifier.
+			if tc.hash != 0 {
+				weak := sha256.Sum224(digest[:])
+				sig, err := tc.key.Sign(rand.Reader, weak[:], crypto.SHA224)
+				if err != nil {
+					t.Fatalf("sign: %v", err)
+				}
+				out, code := run(base64.StdEncoding.EncodeToString(sig))
+				if code != 1 || !strings.Contains(out, "cosign did not verify the signature") {
+					t.Errorf("SHA-224 signature: exit %d:\n%s", code, out)
+				}
+				if err := VerifyBundleWithCosign(context.Background(), bundle, cosignFor(t, "", pub)); err == nil {
+					t.Error("Go: a SHA-224 signature verified")
+				}
 			}
 		})
 	}

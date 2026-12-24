@@ -102,7 +102,10 @@ check in it.
 
 Save [`verify-export.sh`](verify-export.sh) from this page. Do not use a
 copy that arrived with the bundle. It needs `bash`, `jq`, `sha256sum` and
-`cosign`, and none of security-atlas.
+`cosign`, and none of security-atlas. For a signature made with a hash that
+`cosign` does not try for your key it also needs `openssl` (the one macOS ships
+will do). The script says so when it gets there, and ends with status 2 if
+`openssl` is missing.
 
 If `sha256sum` is missing, install GNU coreutils: your Linux distribution's
 `coreutils` package, or on macOS:
@@ -160,13 +163,16 @@ those hashes plus the freeze revision in `manifest.json`, and asks `cosign`
 to check the signature over that digest. It writes nothing into the bundle. It
 refuses a manifest that does not list exactly those four documents.
 
-A signature does not record which hash it was made with, so the script asks
-`cosign` up to three times: with SHA-256, SHA-384 and SHA-512. One `OK` is
-enough. Older cosign releases let the key service choose the hash (Vault:
-SHA-256; AWS, Azure and GCP: the key's own); cosign v3.1.7 chooses it from the key,
-for example SHA-384 for a P-384 key. `cosign` prints
-deprecation warnings for some of the script's options; they do not change the
-result.
+A signature does not record which hash it was made with, and `cosign` tries
+only one for each key: SHA-256, SHA-384 or SHA-512 by the size of an EC key, and
+SHA-256 for an RSA key. cosign v3.1.7 also signs that way. Older cosign releases
+let the key service choose the hash (Vault: SHA-256; AWS, Azure and GCP: the
+key's own). If `cosign` refuses a signature, the script checks it once more
+against the public key (your `.pub` file, or the one `cosign` reads from the KMS
+reference), and then, for an EC P-256, P-384 or P-521 key or an RSA key of 2048
+bits or more, with `openssl` and the other two hashes. The `OK:` line ends by
+saying which program checked the signature. `atlas oscal verify` does the same,
+without `openssl`.
 
 The `OK:` line names the freeze revision and revision hash that the signature
 covers. Rely on those values: if `manifest.json` repeats a key, another program
@@ -192,14 +198,14 @@ the script also refuses one that does not match its file.) Files in the
 bundle directory other than the four documents and `manifest.json` are not
 covered at all.
 
-!!! info "Why `--insecure-ignore-tlog=true`?"
+!!! info "Why no transparency-log entry?"
 
     These bundles are signed against a cloud KMS key only — they are
-    **never** uploaded to a Sigstore transparency log (Rekor). The flag
-    name is cosign's; here it means "do not require a Rekor entry,"
-    which is correct for this signing mode. It does **not** weaken the
-    signature check itself — the signature over the bundle digest is
-    still fully validated against the operator's public key.
+    **never** uploaded to a Sigstore transparency log (Rekor). The script
+    therefore tells `cosign` to require no Rekor entry
+    (`--rekor-threshold=0`), which is correct for this signing mode. It does
+    **not** weaken the signature check itself — the signature over the bundle
+    digest is still fully validated against the operator's public key.
 
 !!! tip "Using the KMS reference directly"
 
@@ -218,16 +224,18 @@ covered at all.
     In the cases below a good signature is refused. A refused bundle is still
     not verified: rely on it only after a run ends in `OK:`.
 
-    **HashiCorp Vault RSA keys.** A `hashivault://` reference refuses every
-    signature from an RSA key, so use the `.pub` file.
-    [`atlas oscal verify`](#3-verify-with-atlas-oscal-verify-any-mode) uses the
-    reference, so it cannot verify these bundles.
+    **HashiCorp Vault RSA keys.** Vault itself refuses these signatures for a
+    `hashivault://` reference. The script and `atlas oscal verify` then check
+    against the public key that `cosign` reads from the reference. This was not
+    tried against a live Vault, so prefer the `.pub` file.
 
     **HashiCorp Vault, after a key rotation**
     ([cosign#1351](https://github.com/sigstore/cosign/issues/1351)). cosign
     checks against key version 1 unless told otherwise, so a bundle signed by
     a later version gets STOP. Ask the operator which version signed the
-    bundle; the bundle does not record it. Then do one of these:
+    bundle; the bundle does not record it. A bundle signed by the latest version
+    may also pass without it, through the public-key check above (not tried
+    against a live Vault). Otherwise do one of these:
 
     - Use the `.pub` file the operator published **for that version**.
     - Name the version when you run the check, keeping the last colon. For

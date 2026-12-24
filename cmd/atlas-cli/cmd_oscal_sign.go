@@ -95,12 +95,11 @@ func (l *lineWriter) printf(format string, args ...any) {
 // verifyTimeout bounds `atlas oscal verify`. A KMS bundle can take three cosign
 // runs, each with its own DefaultTimeout, and a P-521 key needs the third
 // (#3355).
-const verifyTimeout = 3*cosign.DefaultTimeout + 30*time.Second
+const verifyTimeout = 4*cosign.DefaultTimeout + 30*time.Second
 
 // cosignClientFromConfig builds a cosign.Client honoring the configured
 // binary override.
-func cosignClientFromConfig(cfg oscal.SigningConfig) *cosign.Client {
-	var opts []cosign.Option
+func cosignClientFromConfig(cfg oscal.SigningConfig, opts ...cosign.Option) *cosign.Client {
 	if cfg.CosignBinary != "" {
 		opts = append(opts, cosign.WithBinary(cfg.CosignBinary))
 	}
@@ -173,8 +172,8 @@ type combinedVerifier struct {
 	keyless *oscal.CosignKeylessAdapter
 }
 
-func newCombinedVerifier(cfg oscal.SigningConfig) combinedVerifier {
-	return combinedVerifier{kms: cosignClientFromConfig(cfg), keyless: keylessAdapterFromConfig(cfg)}
+func newCombinedVerifier(cfg oscal.SigningConfig, opts ...cosign.Option) combinedVerifier {
+	return combinedVerifier{kms: cosignClientFromConfig(cfg, opts...), keyless: keylessAdapterFromConfig(cfg)}
 }
 
 func (v combinedVerifier) VerifyBlob(ctx context.Context, keyRef string, blob, signature []byte) error {
@@ -278,13 +277,17 @@ func newOscalVerifyCmd() *cobra.Command {
 			// keyless to be the locally-configured mode — an auditor verifies a
 			// keyless bundle from the cert/issuer/rekor recorded in its manifest.
 			cfg, _ := oscal.ResolveSigningConfig(os.LookupEnv)
-			verifier := newCombinedVerifier(cfg)
+			var directHash string
+			verifier := newCombinedVerifier(cfg, cosign.WithDirectCheckNotice(func(hash string) { directHash = hash }))
 			if err := oscal.VerifyBundleWithCosign(ctx, b, verifier); err != nil {
 				return fmt.Errorf("verification FAILED: %w", escapedError{err})
 			}
 			mode := oscal.ResolveMode(b.Signature.Mode)
 			lw := &lineWriter{w: cmd.OutOrStdout()}
 			lw.printf("OK: %s verifies (mode=%s)\n", dir, mode)
+			if directHash != "" {
+				lw.printf("  checked_by: direct signature check (%s), a hash cosign does not try for this key\n", directHash)
+			}
 			// The key travels in the bundle, so OK alone does not say who
 			// signed it: the reader compares this with the operator's.
 			if mode == oscal.ModeEmbeddedEd25519 {
