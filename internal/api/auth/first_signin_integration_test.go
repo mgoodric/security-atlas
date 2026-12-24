@@ -21,6 +21,7 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/api"
 	authapi "github.com/mgoodric/security-atlas/internal/api/auth"
+	"github.com/mgoodric/security-atlas/internal/api/liveroletest"
 	"github.com/mgoodric/security-atlas/internal/auth/bearer"
 	"github.com/mgoodric/security-atlas/internal/auth/invites"
 	"github.com/mgoodric/security-atlas/internal/auth/oidc"
@@ -47,12 +48,14 @@ func newFirstInstall(t *testing.T) firstInstall {
 	if err := platform.WriteBootstrapToken(f.tokenPath, "sample-token-value"); err != nil {
 		t.Fatalf("write token file: %v", err)
 	}
-	f.srv = f.server(f.status)
+	f.srv = f.server(t, f.status)
 	return f
 }
 
-func (f firstInstall) server(status *platform.Status) *api.Server {
+func (f firstInstall) server(t *testing.T, status *platform.Status) *api.Server {
+	t.Helper()
 	srv := api.New(api.Config{})
+	liveroletest.Attach(t, srv, f.app)
 	srv.AttachPlatformStatus(status)
 	srv.AttachBootstrapTokenPath(f.tokenPath)
 	srv.AttachLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -179,7 +182,7 @@ func TestFirstSignin_FailureDoesNotStopSignInAndIsRetried(t *testing.T) {
 	}
 	broken.Close()
 
-	f.login(t, f.server(platform.NewStatus(f.app, broken)), boot, "admin@example.test", loginPassword, http.StatusOK)
+	f.login(t, f.server(t, platform.NewStatus(f.app, broken)), boot, "admin@example.test", loginPassword, http.StatusOK)
 	f.assertState(t, false)
 
 	f.login(t, f.srv, boot, "admin@example.test", loginPassword, http.StatusOK)
