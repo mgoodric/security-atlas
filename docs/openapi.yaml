@@ -804,17 +804,25 @@ paths:
           application/json:
             schema:
               type: object
-              required: [proposal_ids]
+              required: [proposals]
               additionalProperties: false
               properties:
-                proposal_ids:
+                proposals:
                   type: array
                   minItems: 1
                   maxItems: 500
                   items:
-                    type: string
-                    format: uuid
-                  description: The proposals the person was shown. No others are approved; one that is not found, already decided, not unchanged, or whose control or edge changed is reported in skipped. More than 500 is refused whole, so send the rest in another request.
+                    type: object
+                    required: [proposal_id, content_digest]
+                    additionalProperties: false
+                    properties:
+                      proposal_id:
+                        type: string
+                        format: uuid
+                      content_digest:
+                        type: string
+                        description: The list's content_digest for this proposal, as shown to the person.
+                  description: The proposals the person was shown. No others are approved; one that is not found, already decided, not unchanged, or whose edge changed since is reported in skipped. More than 500 is refused whole, so send the rest in another request.
       responses:
         "200":
           description: OK.
@@ -830,7 +838,7 @@ paths:
                 $ref: "#/components/schemas/Error"
   /v1/admin/crosswalk-edge-remap-proposals/{id}/approve:
     post:
-      summary: "POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve — copy the edge onto its successor anchor (super_admin; #1777) (web-app sign-in only, else 403 web_sign_in_required, #3329)"
+      summary: "POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve — copy the edge onto its successor anchor, restating its content_digest, 409 when the mapping changed since (super_admin; #1777, #3437) (web-app sign-in only, else 403 web_sign_in_required, #3329)"
       tags: [admin-crosswalk-remap]
       operationId: post-v1-admin-crosswalk-edge-remap-proposals-id-approve
       security:
@@ -841,6 +849,23 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content_digest]
+              additionalProperties: false
+              properties:
+                content_digest:
+                  type: string
+                  description: The list's content_digest for this proposal. A mapping that changed since is a 409.
+                scf_id:
+                  type: string
+                reason:
+                  type: string
+                  maxLength: 2000
       responses:
         default:
           description: Default response envelope.
@@ -8818,6 +8843,7 @@ components:
         - status
         - successor_scf_ids
         - created_at
+        - content_digest
       additionalProperties: false
       properties:
         id:
@@ -8872,6 +8898,8 @@ components:
         new_edge_id:
           type: string
         created_at:
+          type: string
+        content_digest:
           type: string
     EdgeRemapProposalsResponse:
       type: object

@@ -648,7 +648,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve — copy the edge onto its successor anchor (super_admin; #1777) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
+        /** POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve — copy the edge onto its successor anchor, restating its content_digest, 409 when the mapping changed since (super_admin; #1777, #3437) (web-app sign-in only, else 403 web_sign_in_required, #3329) */
         post: operations["post-v1-admin-crosswalk-edge-remap-proposals-id-approve"];
         delete?: never;
         options?: never;
@@ -6701,6 +6701,7 @@ export interface components {
             target_anchor_id?: string;
             new_edge_id?: string;
             created_at: string;
+            content_digest: string;
         };
         EdgeRemapProposalsResponse: {
             proposals: components["schemas"]["EdgeRemapProposal"][];
@@ -7750,8 +7751,13 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The proposals the person was shown. No others are approved; one that is not found, already decided, not unchanged, or whose control or edge changed is reported in skipped. More than 500 is refused whole, so send the rest in another request. */
-                    proposal_ids: string[];
+                    /** @description The proposals the person was shown. No others are approved; one that is not found, already decided, not unchanged, or whose edge changed since is reported in skipped. More than 500 is refused whole, so send the rest in another request. */
+                    proposals: {
+                        /** Format: uuid */
+                        proposal_id: string;
+                        /** @description The list's content_digest for this proposal, as shown to the person. */
+                        content_digest: string;
+                    }[];
                 };
             };
         };
@@ -7785,7 +7791,16 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The list's content_digest for this proposal. A mapping that changed since is a 409. */
+                    content_digest: string;
+                    scf_id?: string;
+                    reason?: string;
+                };
+            };
+        };
         responses: {
             /** @description Default response envelope. */
             default: {

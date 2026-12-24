@@ -74,6 +74,9 @@ var (
 	// ErrRemapControlChanged: the control was re-versioned or re-anchored
 	// since the proposal was made, so the proposal no longer describes it.
 	ErrRemapControlChanged = errors.New("control remap: the control changed since the proposal was made")
+	// ErrRemapManifestInvalid: the control's stored manifest no longer passes
+	// validation, so no new revision can be made from it.
+	ErrRemapManifestInvalid = errors.New("control remap: the control's stored manifest no longer validates")
 	// ErrRemapBulkRunning: another bulk-approve, or a decision on one of
 	// its proposals, holds the proposals' row locks.
 	ErrRemapBulkRunning = errors.New("control remap: a bulk approval is already running")
@@ -297,7 +300,7 @@ func (s *Store) BulkApproveUnchangedRemaps(ctx context.Context, proposalIDs []st
 				}
 				out.Approved = append(out.Approved, d)
 			case errors.Is(err, ErrRemapControlChanged), errors.Is(err, ErrRemapAnchorNotInRelease),
-				errors.Is(err, ErrRemapAnchorRequired):
+				errors.Is(err, ErrRemapAnchorRequired), errors.Is(err, ErrRemapManifestInvalid):
 				if rbErr := sp.Rollback(ctx); rbErr != nil {
 					return fmt.Errorf("control remap: roll back savepoint: %w", rbErr)
 				}
@@ -374,18 +377,21 @@ func approveLocked(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, p remapPr
 
 	raw, err := reanchorManifest([]byte(manifest), code, p.TargetRelease)
 	if err != nil {
-		return RemapDecision{}, err
+		return RemapDecision{}, fmt.Errorf("%w: %s: %w", ErrRemapManifestInvalid, p.BundleID, err)
 	}
 	bundle, err := FinalizeBundleForHTTP(raw)
 	if err != nil {
-		return RemapDecision{}, fmt.Errorf("control remap: rebuild manifest of %s: %w", p.BundleID, err)
+		return RemapDecision{}, fmt.Errorf("%w: %s: %w", ErrRemapManifestInvalid, p.BundleID, err)
 	}
 	// The stored manifest holds the YAML only; the active row's description
 	// also carries any DESCRIPTION.md text, so keep it.
 	bundle.Manifest.Description = description
 
 	res, err := UploadTx(ctx, tx, bundle, decidedBy)
+	var malformed ErrBundleMalformed
 	switch {
+	case errors.As(err, &malformed):
+		return RemapDecision{}, fmt.Errorf("%w: %s: %w", ErrRemapManifestInvalid, p.BundleID, err)
 	case errors.Is(err, ErrSCFCodeNotInRelease), errors.Is(err, ErrSCFReleaseUnknown):
 		return RemapDecision{}, fmt.Errorf("%w: %s is not in SCF release %s", ErrRemapAnchorNotInRelease, code, p.TargetRelease)
 	case err != nil:

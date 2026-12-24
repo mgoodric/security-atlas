@@ -146,7 +146,9 @@ func TestEdgeRemapPrivate_BulkApprovesAndReportsOnlyCatalogProposals(t *testing.
 	}
 	// Naming the private proposals too approves nothing of theirs, and each
 	// reads as an id that does not exist.
-	res, err := store.BulkApproveUnchanged(ctx, []string{catalog, approvable, skippable}, uuid.NewString())
+	res, err := store.BulkApproveUnchanged(ctx, append(shownNow(t, app, catalog),
+		crosswalkremap.Shown{ProposalID: approvable, ContentDigest: "d"},
+		crosswalkremap.Shown{ProposalID: skippable, ContentDigest: "d"}), uuid.NewString())
 	if err != nil {
 		t.Fatalf("bulk: %v", err)
 	}
@@ -190,7 +192,7 @@ func TestEdgeRemapPrivate_DecideTreatsAPrivateProposalAsAbsent(t *testing.T) {
 	store := crosswalkremap.NewStore(app)
 	for _, id := range ids {
 		for _, decision := range []string{crosswalkremap.StatusApproved, crosswalkremap.StatusRejected, crosswalkremap.StatusKeptLegacy} {
-			_, err := store.Decide(ctx, crosswalkremap.DecideInput{ProposalID: id, Decision: decision, DecidedBy: uuid.NewString()})
+			_, err := store.Decide(ctx, crosswalkremap.DecideInput{ProposalID: id, ContentDigest: "d", Decision: decision, DecidedBy: uuid.NewString()})
 			if !errors.Is(err, crosswalkremap.ErrNotFound) {
 				t.Errorf("%s on a private proposal: err=%v; want ErrNotFound", decision, err)
 			}

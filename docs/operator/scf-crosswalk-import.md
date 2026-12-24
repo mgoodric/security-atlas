@@ -347,7 +347,7 @@ login or a token exchanged from an API key is refused with 403
 `web_sign_in_required`, and a raw API key with 401. The API is `/v1/admin/crosswalk-edge-remap-proposals`:
 
 - **List:** `GET /v1/admin/crosswalk-edge-remap-proposals?class=&status=`.
-- **Approve:** `POST …/{id}/approve` with `{"scf_id"?, "reason"?}`. A split or
+- **Approve:** `POST …/{id}/approve` with `{"content_digest", "scf_id"?, "reason"?}`. A split or
   no-successor proposal needs `scf_id`. Approval creates a copy of the edge on
   that anchor in the new release, keeping its relationship, strength,
   rationale, source attribution and tier. The tier is copied as it is: a
@@ -356,12 +356,17 @@ login or a token exchanged from an API key is refused with 403
 - **Reject:** `POST …/{id}/reject`. The proposal can be revisited later.
 - **Keep legacy:** `POST …/{id}/keep-legacy`. This is final.
 - **Bulk-approve:** `POST …/approve-unchanged` with
-  `{"proposal_ids": [...]}` approves the named proposals that are still open and
-  `unchanged`, and no others (#3437). The rest come back in `skipped`, each with
-  why: not found, already decided, not `unchanged`, or the legacy edge changed.
-  A call with no ids, or with more than 500, is refused with 400 and approves
-  nothing. The remap page sends the ids it showed you, the first 500 when there
-  are more.
+  `{"proposals": [{"proposal_id", "content_digest"}]}` approves the named
+  proposals that are still open and `unchanged`, and no others (#3437). The
+  rest come back in `skipped`, each with why: not found, already decided, not
+  `unchanged`, the legacy edge changed, or the mapping changed since you looked.
+  A call with no proposals, or with more than 500, is refused with 400 and
+  approves nothing. The remap page sends the edges it showed you, the first 500
+  when there are more.
+- **Content digest:** the list gives each proposal a `content_digest` of what
+  an approval copies. `…/{id}/approve` restates it too. If a re-import has
+  changed the edge's relationship, strength, rationale, attribution or tier
+  since, the single approval answers 409 and bulk skips it. Read the list again.
 
 Approval leaves the legacy edge untouched. Default coverage reads the current
 release, so it counts the new edge. `?scf_release=<old>` still reads the old

@@ -182,7 +182,10 @@ export function fetchOverlayRemapProposals(): Promise<{
   return bffControlFetch("/api/mapping-overlays/remap-proposals");
 }
 
-export function approveEdgeRemap(id: string, body: { scf_id?: string }) {
+export function approveEdgeRemap(
+  id: string,
+  body: { scf_id?: string; content_digest?: string },
+) {
   return bffPostJSON(
     `/api/admin/crosswalk-edge-remap-proposals/${encodeURIComponent(
       id,
@@ -191,12 +194,15 @@ export function approveEdgeRemap(id: string, body: { scf_id?: string }) {
   );
 }
 
+/** The edges the person was shown: each id with the list's digest of it. */
+export type ShownEdge = { proposal_id: string; content_digest: string };
+
 export function bulkApproveUnchangedEdges(
-  proposalIds: string[],
+  proposals: ShownEdge[],
 ): Promise<EdgeRemapBulkResult> {
   return bffPostJSON<EdgeRemapBulkResult>(
     "/api/admin/crosswalk-edge-remap-proposals/approve-unchanged",
-    { proposal_ids: proposalIds },
+    { proposals },
   );
 }
 

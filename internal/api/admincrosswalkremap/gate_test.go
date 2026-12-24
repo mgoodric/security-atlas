@@ -8,6 +8,7 @@ package admincrosswalkremap_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -37,7 +38,7 @@ const (
 type fakeStore struct {
 	calls   int
 	decided crosswalkremap.DecideInput
-	bulkIDs []string
+	shown   []crosswalkremap.Shown
 	err     error
 }
 
@@ -52,9 +53,9 @@ func (f *fakeStore) Decide(_ context.Context, in crosswalkremap.DecideInput) (cr
 	return crosswalkremap.Decision{ProposalID: in.ProposalID, Decision: in.Decision, DecidedBy: in.DecidedBy}, f.err
 }
 
-func (f *fakeStore) BulkApproveUnchanged(_ context.Context, ids []string, decidedBy string) (crosswalkremap.BulkResult, error) {
+func (f *fakeStore) BulkApproveUnchanged(_ context.Context, shown []crosswalkremap.Shown, decidedBy string) (crosswalkremap.BulkResult, error) {
 	f.calls++
-	f.bulkIDs = ids
+	f.shown = shown
 	f.decided = crosswalkremap.DecideInput{DecidedBy: decidedBy}
 	return crosswalkremap.BulkResult{}, f.err
 }
@@ -159,6 +160,7 @@ func TestEdgeRemap_ErrorStatuses(t *testing.T) {
 		{crosswalkremap.ErrEdgeChanged, http.StatusConflict},
 		{crosswalkremap.ErrEdgeExists, http.StatusConflict},
 		{crosswalkremap.ErrBulkRunning, http.StatusConflict},
+		{crosswalkremap.ErrContentChanged, http.StatusConflict},
 		{crosswalkremap.ErrAnchorRequired, http.StatusBadRequest},
 		{crosswalkremap.ErrAnchorNotInRelease, http.StatusBadRequest},
 		{crosswalkremap.ErrReasonTooLong, http.StatusBadRequest},
@@ -190,5 +192,46 @@ func TestEdgeRemap_BadInputs(t *testing.T) {
 		if rec.Code != http.StatusBadRequest || store.calls != 0 {
 			t.Errorf("%s %s %s: status = %d, store calls = %d; want 400 and none", c.method, c.path, c.body, rec.Code, store.calls)
 		}
+	}
+}
+
+// #3437: over HTTP, a bulk call without a usable list and an approval without
+// a digest are a 400. The real store refuses both before it opens a
+// transaction, so a nil pool proves nothing was approved.
+func TestEdgeRemap_ApprovalsNeedWhatWasShown(t *testing.T) {
+	t.Parallel()
+	bulk, single := routes[1].path, routes[2].path
+	list := func(n int) string {
+		shown := make([]crosswalkremap.Shown, n)
+		for i := range shown {
+			shown[i] = crosswalkremap.Shown{ProposalID: uuid.NewString(), ContentDigest: strings.Repeat("a", 64)}
+		}
+		raw, err := json.Marshal(map[string]any{"proposals": shown})
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		return string(raw)
+	}
+	for _, c := range []struct{ name, path, body, want string }{
+		{"no body", bulk, "", "send proposals, the 1 to 500"},
+		{"empty list", bulk, `{"proposals":[]}`, "send proposals, the 1 to 500"},
+		{"no digest in the list", bulk, `{"proposals":[{"proposal_id":"` + subject + `"}]}`, "has no content_digest"},
+		{"over the limit", bulk, list(crosswalkremap.MaxBulkProposals + 1), "(got 501)"},
+		{"single without digest", single, `{}`, "send content_digest"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, c.path, strings.NewReader(c.body))
+		rec := httptest.NewRecorder()
+		router(superAdminJWT, crosswalkremap.NewStore(nil)).ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), c.want) {
+			t.Errorf("%s: %d %s; want 400 with %q", c.name, rec.Code, rec.Body.String(), c.want)
+		}
+	}
+	// A list at the limit is read whole, not cut short by the body cap.
+	store := &fakeStore{}
+	req := httptest.NewRequest(http.MethodPost, bulk, strings.NewReader(list(crosswalkremap.MaxBulkProposals)))
+	rec := httptest.NewRecorder()
+	router(superAdminJWT, store).ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || len(store.shown) != crosswalkremap.MaxBulkProposals {
+		t.Errorf("at the limit: %d, %d entries", rec.Code, len(store.shown))
 	}
 }

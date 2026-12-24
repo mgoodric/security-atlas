@@ -594,11 +594,59 @@ const bulkRemapRequestBody = `      requestBody:
                   description: The proposals the person was shown. No others are approved; one that is not found, already decided, not unchanged, or whose control or edge changed is reported in skipped. More than 500 is refused whole, so send the rest in another request.
 `
 
+// bulkEdgeRemapRequestBody also restates, per edge, the content shown.
+const bulkEdgeRemapRequestBody = `      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [proposals]
+              additionalProperties: false
+              properties:
+                proposals:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items:
+                    type: object
+                    required: [proposal_id, content_digest]
+                    additionalProperties: false
+                    properties:
+                      proposal_id:
+                        type: string
+                        format: uuid
+                      content_digest:
+                        type: string
+                        description: The list's content_digest for this proposal, as shown to the person.
+                  description: The proposals the person was shown. No others are approved; one that is not found, already decided, not unchanged, or whose edge changed since is reported in skipped. More than 500 is refused whole, so send the rest in another request.
+`
+
+const edgeRemapApproveRequestBody = `      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content_digest]
+              additionalProperties: false
+              properties:
+                content_digest:
+                  type: string
+                  description: The list's content_digest for this proposal. A mapping that changed since is a 409.
+                scf_id:
+                  type: string
+                reason:
+                  type: string
+                  maxLength: 2000
+`
+
 // requestBodies documents the bodies that carry the fit a person states for
 // an SCF anchor (#3215, #3319).
 var requestBodies = map[string]string{
 	"POST /v1/controls/remap-proposals/approve-unchanged":             bulkRemapRequestBody,
-	"POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged": bulkRemapRequestBody,
+	"POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged": bulkEdgeRemapRequestBody,
+	"POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve":      edgeRemapApproveRequestBody,
 	"POST /v1/controls/{id}/anchor": `      requestBody:
         required: true
         content:

@@ -80,6 +80,9 @@ export default function RemapReviewPage() {
     (d) => d.links_left_behind && leftBehindSummary(d.links_left_behind) !== "",
   );
 
+  // Proposals skipped on this visit stay out of the next batch, so rows that
+  // are always skipped cannot hold back the ones after the limit.
+  const [leftOut, setLeftOut] = useState<ReadonlySet<string>>(new Set());
   const bulk = useMutation({
     // `names` holds what each sent id was called on screen: a skipped
     // proposal is often gone from the list by the time the answer is shown.
@@ -87,6 +90,9 @@ export default function RemapReviewPage() {
       bulkApproveUnchanged(sent.ids),
     onSuccess: (r) => {
       setApproved((prev) => [...prev, ...r.approved]);
+      setLeftOut(
+        (prev) => new Set([...prev, ...r.skipped.map((s) => s.proposal_id)]),
+      );
       return qc.invalidateQueries({ queryKey: ["remap-proposals"] });
     },
   });
@@ -97,7 +103,9 @@ export default function RemapReviewPage() {
   const active = groups?.[tab] ?? [];
   // Bulk approval takes open proposals only; one rejected earlier stays.
   const open = active.filter((p) => p.status === "open");
-  const sending = open.slice(0, BULK_APPROVE_LIMIT);
+  const offered = open.filter((p) => !leftOut.has(p.id));
+  const sending = offered.slice(0, BULK_APPROVE_LIMIT);
+  const held = open.length - offered.length;
 
   return (
     <PageShell
@@ -198,14 +206,26 @@ export default function RemapReviewPage() {
                     })
                   }
                 >
-                  {sending.length < open.length
+                  {sending.length < offered.length
                     ? `Approve first ${sending.length} of ${open.length} unchanged`
-                    : `Approve all unchanged (${sending.length})`}
+                    : held > 0
+                      ? `Approve ${sending.length} of ${open.length} unchanged`
+                      : `Approve all unchanged (${sending.length})`}
                 </Button>
                 <span className="text-xs text-muted-foreground">
                   Same code, same title in the new release.
                 </span>
               </div>
+            ) : null}
+            {canDecide && tab === "unchanged" && held > 0 ? (
+              <p
+                className="text-xs text-muted-foreground"
+                data-testid="remap-bulk-left-out"
+              >
+                {held} skipped earlier {held === 1 ? "is" : "are"} left out of
+                the next batch. Reload the page to include{" "}
+                {held === 1 ? "it" : "them"} again.
+              </p>
             ) : null}
             {/* Present before its text, so screen readers announce it. */}
             <p role="status" data-testid="remap-bulk-result">

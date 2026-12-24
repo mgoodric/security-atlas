@@ -35,6 +35,7 @@ import {
   fetchOverlayRemapProposals,
   lookupAnchors,
   type OverlayRemapProposal,
+  type ShownEdge,
 } from "@/lib/api/remap";
 import {
   REMAP_CLASS_LABELS,
@@ -56,6 +57,8 @@ type Proposal = Pick<
   | "successor_scf_ids"
 > & {
   status: string;
+  /** Crosswalk edges carry it, and their approval restates it. */
+  content_digest?: string;
   /** Crosswalk edges carry it; an own mapping's is looked up. */
   legacy_anchor_title?: string;
 };
@@ -80,13 +83,20 @@ export function MappingRemaps() {
   // cannot change it; null while no dialog is open. The names are for the
   // answer: a skipped edge is often gone from the list by then.
   const [confirming, setConfirming] = useState<{
-    ids: string[];
+    edges: ShownEdge[];
     names: Map<string, string>;
     of: number;
   } | null>(null);
+  // Edges skipped on this visit stay out of the next batch, so rows that are
+  // always skipped cannot hold back the ones after the limit.
+  const [leftOut, setLeftOut] = useState<ReadonlySet<string>>(new Set());
   const bulk = useMutation({
-    mutationFn: (sent: { ids: string[]; names: Map<string, string> }) =>
-      bulkApproveUnchangedEdges(sent.ids),
+    mutationFn: (sent: { edges: ShownEdge[]; names: Map<string, string> }) =>
+      bulkApproveUnchangedEdges(sent.edges),
+    onSuccess: (r) =>
+      setLeftOut(
+        (prev) => new Set([...prev, ...r.skipped.map((s) => s.proposal_id)]),
+      ),
     onSettled: () => qc.invalidateQueries({ queryKey: ["remap-proposals"] }),
   });
 
@@ -97,7 +107,9 @@ export function MappingRemaps() {
   const unchanged = edges.filter(
     (e) => e.class === "unchanged" && e.status === "open",
   );
-  const sending = unchanged.slice(0, BULK_APPROVE_LIMIT);
+  const offered = unchanged.filter((e) => !leftOut.has(e.id));
+  const sending = offered.slice(0, BULK_APPROVE_LIMIT);
+  const held = unchanged.length - offered.length;
   const overlaysFailed =
     overlaysQ.isError &&
     !(overlaysQ.error instanceof APIError && overlaysQ.error.status === 403);
@@ -137,21 +149,36 @@ export function MappingRemaps() {
               disabled={bulk.isPending}
               onClick={() =>
                 setConfirming({
-                  ids: sending.map((e) => e.id),
+                  edges: sending.map((e) => ({
+                    proposal_id: e.id,
+                    content_digest: e.content_digest,
+                  })),
                   names: new Map(
                     sending.map((e) => [
                       e.id,
                       `${e.framework} ${e.requirement_code}`,
                     ]),
                   ),
-                  of: unchanged.length,
+                  of: offered.length,
                 })
               }
             >
-              {sending.length < unchanged.length
+              {sending.length < offered.length
                 ? `Approve first ${sending.length} of ${unchanged.length} unchanged edges`
-                : `Approve all unchanged edges (${sending.length})`}
+                : held > 0
+                  ? `Approve ${sending.length} of ${unchanged.length} unchanged edges`
+                  : `Approve all unchanged edges (${sending.length})`}
             </Button>
+          ) : null}
+          {held > 0 ? (
+            <p
+              className="text-xs text-muted-foreground"
+              data-testid="edge-remap-bulk-left-out"
+            >
+              {held} skipped earlier {held === 1 ? "is" : "are"} left out of the
+              next batch. Reload the page to include{" "}
+              {held === 1 ? "it" : "them"} again.
+            </p>
           ) : null}
           {bulk.error ? (
             <p role="alert" className="text-sm text-destructive">
@@ -186,15 +213,15 @@ export function MappingRemaps() {
               <DialogContent>
                 <DialogHeader>
                   <DialogTitle>
-                    Approve {confirming?.ids.length} unchanged crosswalk{" "}
-                    {confirming?.ids.length === 1 ? "edge" : "edges"}?
+                    Approve {confirming?.edges.length} unchanged crosswalk{" "}
+                    {confirming?.edges.length === 1 ? "edge" : "edges"}?
                   </DialogTitle>
                   <DialogDescription>
                     This is final and applies to every organisation. Only these
                     edges are approved; one that has changed since is skipped.
-                    {confirming && confirming.ids.length < confirming.of
+                    {confirming && confirming.edges.length < confirming.of
                       ? ` One approval takes ${BULK_APPROVE_LIMIT}, so ${
-                          confirming.of - confirming.ids.length
+                          confirming.of - confirming.edges.length
                         } stay open for another.`
                       : null}
                   </DialogDescription>
@@ -231,7 +258,12 @@ function RemapRow({
 }: {
   proposal: Proposal;
   /** null: the reader may see the proposal but not decide it. */
-  approve: ((id: string, body: { scf_id?: string }) => Promise<unknown>) | null;
+  approve:
+    | ((
+        id: string,
+        body: { scf_id?: string; content_digest?: string },
+      ) => Promise<unknown>)
+    | null;
 }) {
   const qc = useQueryClient();
   const radioName = useId();
@@ -266,8 +298,13 @@ function RemapRow({
   const titled = same || lookups.length === 0 || targetQ.isSuccess;
   const code = explicit ? chosen : p.successor_scf_ids[0];
   const decide = useMutation({
-    mutationFn: () => approve!(p.id, explicit ? { scf_id: code } : {}),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["remap-proposals"] }),
+    mutationFn: () =>
+      approve!(p.id, {
+        ...(explicit ? { scf_id: code } : {}),
+        ...(p.content_digest ? { content_digest: p.content_digest } : {}),
+      }),
+    // Also after a refusal, so content that changed is read again.
+    onSettled: () => qc.invalidateQueries({ queryKey: ["remap-proposals"] }),
   });
 
   const lookupError = legacyQ.error ?? targetQ.error;

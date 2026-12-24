@@ -2,10 +2,10 @@
 // remap proposals (#1777):
 //
 //	GET  /v1/admin/crosswalk-edge-remap-proposals?class=&status=
-//	POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve      {"scf_id"?, "reason"?}
+//	POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve      {"content_digest", "scf_id"?, "reason"?}
 //	POST /v1/admin/crosswalk-edge-remap-proposals/{id}/reject       {"reason"?}
 //	POST /v1/admin/crosswalk-edge-remap-proposals/{id}/keep-legacy  {"reason"?}
-//	POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged {"proposal_ids": [...]}
+//	POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged {"proposals": [{"proposal_id", "content_digest"}]}
 //
 // Every route requires a SUPER_ADMIN caller (the verified JWT's
 // `atlas:super_admin` claim), the read included. fw_to_scf_edges rows are
@@ -43,16 +43,16 @@ import (
 
 const maxBody = 16 * 1024
 
-// maxBulkBody holds crosswalkremap.MaxBulkProposals ids with room to spare,
-// so a list over the limit is refused by count, not cut short.
-const maxBulkBody = 64 * 1024
+// maxBulkBody holds crosswalkremap.MaxBulkProposals entries with room to
+// spare, so a list over the limit is refused by count, not cut short.
+const maxBulkBody = 128 * 1024
 
 // Store is the seam the handler reads and writes through; the
 // crosswalkremap.Store satisfies it.
 type Store interface {
 	List(ctx context.Context, class, status string) ([]crosswalkremap.Proposal, error)
 	Decide(ctx context.Context, in crosswalkremap.DecideInput) (crosswalkremap.Decision, error)
-	BulkApproveUnchanged(ctx context.Context, proposalIDs []string, decidedBy string) (crosswalkremap.BulkResult, error)
+	BulkApproveUnchanged(ctx context.Context, shown []crosswalkremap.Shown, decidedBy string) (crosswalkremap.BulkResult, error)
 }
 
 // Handler owns the edge remap routes.
@@ -104,10 +104,12 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 type approveBody struct {
 	SCFID  string `json:"scf_id"`
 	Reason string `json:"reason"`
+
+	ContentDigest string `json:"content_digest"`
 }
 
 type bulkBody struct {
-	ProposalIDs []string `json:"proposal_ids"`
+	Proposals []crosswalkremap.Shown `json:"proposals"`
 }
 
 type closeBody struct {
@@ -126,7 +128,7 @@ func (h *Handler) Approve(w http.ResponseWriter, r *http.Request) {
 	}
 	h.decide(w, r, crosswalkremap.DecideInput{
 		ProposalID: chi.URLParam(r, "id"), Decision: crosswalkremap.StatusApproved,
-		SCFID: body.SCFID, Reason: body.Reason, DecidedBy: decider,
+		SCFID: body.SCFID, Reason: body.Reason, DecidedBy: decider, ContentDigest: body.ContentDigest,
 	})
 }
 
@@ -173,7 +175,7 @@ func (h *Handler) ApproveUnchanged(w http.ResponseWriter, r *http.Request) {
 	if !decodeBodyLimit(w, r, &body, maxBulkBody) {
 		return
 	}
-	res, err := h.store.BulkApproveUnchanged(r.Context(), body.ProposalIDs, decider)
+	res, err := h.store.BulkApproveUnchanged(r.Context(), body.Proposals, decider)
 	if err != nil {
 		writeRemapError(w, r, err)
 		return
@@ -223,12 +225,14 @@ func writeRemapError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, crosswalkremap.ErrDecided),
 		errors.Is(err, crosswalkremap.ErrEdgeChanged),
 		errors.Is(err, crosswalkremap.ErrEdgeExists),
-		errors.Is(err, crosswalkremap.ErrBulkRunning):
+		errors.Is(err, crosswalkremap.ErrBulkRunning),
+		errors.Is(err, crosswalkremap.ErrContentChanged):
 		httpresp.WriteError(w, http.StatusConflict, msg)
 	case errors.Is(err, crosswalkremap.ErrAnchorRequired),
 		errors.Is(err, crosswalkremap.ErrAnchorNotInRelease),
 		errors.Is(err, crosswalkremap.ErrReasonTooLong),
-		errors.Is(err, crosswalkremap.ErrBulkIDs):
+		errors.Is(err, crosswalkremap.ErrBulkIDs),
+		errors.Is(err, crosswalkremap.ErrDigestRequired):
 		httpresp.WriteError(w, http.StatusBadRequest, msg)
 	case errors.Is(err, crosswalkremap.ErrDeciderRequired):
 		httpresp.WriteError(w, http.StatusForbidden, msg)

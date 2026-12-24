@@ -204,7 +204,8 @@ func writeRemapError(w http.ResponseWriter, r *http.Request, err error) {
 		httpresp.WriteError(w, http.StatusNotFound, "remap proposal not found")
 	case errors.Is(err, control.ErrRemapProposalDecided),
 		errors.Is(err, control.ErrRemapControlChanged),
-		errors.Is(err, control.ErrRemapBulkRunning):
+		errors.Is(err, control.ErrRemapBulkRunning),
+		errors.Is(err, control.ErrRemapManifestInvalid):
 		httpresp.WriteError(w, http.StatusConflict, msg)
 	case errors.Is(err, control.ErrRemapAnchorRequired),
 		errors.Is(err, control.ErrRemapAnchorNotInRelease),

@@ -410,6 +410,30 @@ func TestRemapDecide_BulkApprovesOnlyTheShownProposals(t *testing.T) {
 	}
 }
 
+// #3437: a control whose stored manifest no longer validates is skipped with
+// its reason; the others are approved.
+func TestRemapDecide_BulkSkipsAControlWithAnInvalidManifest(t *testing.T) {
+	f := setupDecide(t, 1)[0]
+	store := control.NewStore(f.app)
+	ctx := withTenant(t, f.tenant)
+	if _, err := f.admin.Exec(context.Background(),
+		`UPDATE controls SET bundle_manifest_yaml = bundle_manifest_yaml || 'no_such_key: 1' || chr(10) WHERE id = $1`,
+		f.controls["DEC-05"]); err != nil {
+		t.Fatalf("break DEC-05: %v", err)
+	}
+	res, err := store.BulkApproveUnchangedRemaps(ctx, []string{f.proposals["DEC-05"], f.proposals["DEC-01"]}, uuid.NewString())
+	if err != nil {
+		t.Fatalf("bulk: %v", err)
+	}
+	if res.ApprovedCount != 1 || res.Approved[0].ProposalID != f.proposals["DEC-01"] || len(res.Skipped) != 1 ||
+		res.Skipped[0].ProposalID != f.proposals["DEC-05"] || !strings.Contains(res.Skipped[0].Reason, "stored manifest no longer validates") {
+		t.Fatalf("bulk = %+v; want DEC-01 approved and DEC-05 skipped", res)
+	}
+	if got := decideProposal(t, f.admin, f.proposals["DEC-05"]).status; got != "open" {
+		t.Errorf("DEC-05: status %s; want open", got)
+	}
+}
+
 func TestRemapDecide_RejectIsRevisitableKeepLegacyIsFinal(t *testing.T) {
 	f := setupDecide(t, 1)[0]
 	store := control.NewStore(f.app)

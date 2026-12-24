@@ -159,6 +159,7 @@ const EDGES: EdgeRemapProposal[] = [
     status: "open",
     successor_scf_ids: ["IAC-21.1", "IAC-21.2"],
     created_at: "2026-11-15T12:00:00Z",
+    content_digest: "digest-edge-1",
   },
 ];
 
@@ -573,11 +574,11 @@ test.describe("mapping remap approvals", () => {
       },
       {
         path: "/api/admin/crosswalk-edge-remap-proposals/edge-1/approve",
-        body: { scf_id: "IAC-21.2" },
+        body: { scf_id: "IAC-21.2", content_digest: "digest-edge-1" },
       },
       {
         path: "/api/admin/crosswalk-edge-remap-proposals/edge-1/approve",
-        body: { scf_id: "IAC-21.2" },
+        body: { scf_id: "IAC-21.2", content_digest: "digest-edge-1" },
       },
     ]);
   });
@@ -655,7 +656,11 @@ test.describe("mapping remap approvals", () => {
       "1 skipped: soc2 CC6.1 (the edge changed)",
     );
     expect(calls).toBe(1);
-    expect(bodies).toEqual([{ proposal_ids: ["edge-1"] }]);
+    expect(bodies).toEqual([
+      {
+        proposals: [{ proposal_id: "edge-1", content_digest: "digest-edge-1" }],
+      },
+    ]);
   });
 
   test("a refused bulk approval and a failed own-mapping read say so", async ({
@@ -736,5 +741,132 @@ test.describe("mapping remap approvals", () => {
     ]) {
       await expect(page.getByTestId(id)).toHaveCount(0);
     }
+  });
+});
+
+// #3437: one bulk approval takes 500. What it skips is left out of the next
+// call, so rows that are always skipped cannot hold back the rest.
+test.describe("bulk approval above the limit", () => {
+  const nth = (prefix: string, n: number) =>
+    `${prefix}-${String(n).padStart(4, "0")}`;
+
+  test("edges: the first 500 are sent, and a skipped one is left out next", async ({
+    authedPage: page,
+  }) => {
+    await mockRemap(page, { superAdmin: false });
+    let list: EdgeRemapProposal[] = Array.from({ length: 502 }, (_, i) => ({
+      ...EDGES[0]!,
+      id: nth("edge", i),
+      requirement_code: nth("REQ", i),
+      class: "unchanged",
+      successor_scf_ids: ["IAC-21"],
+      content_digest: nth("digest", i),
+    }));
+    await page.route("**/api/admin/crosswalk-edge-remap-proposals", (route) =>
+      route.fulfill({
+        json: { proposals: list } satisfies EdgeRemapProposalsResponse,
+      }),
+    );
+    const sent: { proposal_id: string; content_digest: string }[][] = [];
+    await page.route(
+      "**/api/admin/crosswalk-edge-remap-proposals/approve-unchanged",
+      (route) => {
+        const { proposals } = route.request().postDataJSON() as {
+          proposals: { proposal_id: string; content_digest: string }[];
+        };
+        sent.push(proposals);
+        // The first row is always skipped; the rest are approved.
+        const done = new Set(proposals.slice(1).map((p) => p.proposal_id));
+        list = list.filter((e) => !done.has(e.id));
+        return route.fulfill({
+          json: {
+            approved_count: done.size,
+            approved: [],
+            skipped: [{ proposal_id: "edge-0000", reason: "already mapped" }],
+          } satisfies EdgeRemapBulkResult,
+        });
+      },
+    );
+    await page.goto("/controls/remap");
+    const button = page.getByTestId("edge-remap-bulk-approve");
+    await expect(button).toHaveText("Approve first 500 of 502 unchanged edges");
+    await button.click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText(
+      "Approve 500 unchanged crosswalk edges?",
+    );
+    await expect(dialog).toContainText(
+      "One approval takes 500, so 2 stay open for another.",
+    );
+    await page.getByTestId("edge-remap-bulk-confirm").click();
+
+    await expect(page.getByTestId("edge-remap-bulk-left-out")).toContainText(
+      "1 skipped earlier is left out of the next batch",
+    );
+    await expect(button).toHaveText("Approve 2 of 3 unchanged edges");
+    await button.click();
+    await page.getByTestId("edge-remap-bulk-confirm").click();
+    await expect.poll(() => sent.length).toBe(2);
+
+    expect(sent[0]).toHaveLength(500);
+    expect(sent[0]![0]).toEqual({
+      proposal_id: "edge-0000",
+      content_digest: "digest-0000",
+    });
+    expect(sent[0]![499]!.proposal_id).toBe("edge-0499");
+    expect(sent[1]!.map((p) => p.proposal_id)).toEqual([
+      "edge-0500",
+      "edge-0501",
+    ]);
+  });
+
+  test("controls: the first 500 are sent, and a skipped one is left out next", async ({
+    authedPage: page,
+  }) => {
+    const fx = await mockRemap(page, { superAdmin: false });
+    fx.proposals = Array.from({ length: 502 }, (_, i) => ({
+      ...seedProposals()[0]!,
+      id: nth("proposal", i),
+      control_id: nth("control", i),
+      bundle_id: nth("bundle", i),
+    }));
+    const sent: string[][] = [];
+    await page.route(
+      "**/api/controls/remap-proposals/approve-unchanged",
+      (route) => {
+        const { proposal_ids } = route.request().postDataJSON() as {
+          proposal_ids: string[];
+        };
+        sent.push(proposal_ids);
+        const done = new Set(proposal_ids.slice(1));
+        for (const p of fx.proposals) if (done.has(p.id)) p.status = "approved";
+        return route.fulfill({
+          json: {
+            approved_count: done.size,
+            approved: [],
+            skipped: [
+              {
+                proposal_id: "proposal-0000",
+                bundle_id: "bundle-0000",
+                reason: "control changed",
+              },
+            ],
+          } satisfies RemapBulkResult,
+        });
+      },
+    );
+    await page.goto("/controls/remap");
+    const button = page.getByTestId("remap-bulk-approve");
+    await expect(button).toHaveText("Approve first 500 of 502 unchanged");
+    await button.click();
+    await expect(page.getByTestId("remap-bulk-left-out")).toContainText(
+      "1 skipped earlier is left out of the next batch",
+    );
+    await expect(button).toHaveText("Approve 2 of 3 unchanged");
+    await button.click();
+    await expect.poll(() => sent.length).toBe(2);
+
+    expect(sent[0]).toHaveLength(500);
+    expect(sent[1]).toEqual(["proposal-0500", "proposal-0501"]);
   });
 });

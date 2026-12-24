@@ -28,6 +28,7 @@ package crosswalkremap
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -38,6 +39,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/mgoodric/security-atlas/internal/frameworkimport"
 )
 
 // Proposal statuses.
@@ -75,7 +78,12 @@ var (
 	ErrBulkRunning = errors.New("edge remap: a bulk approval is already running")
 	// ErrBulkIDs: the list of proposal ids is missing, too long or holds
 	// something that is not an id.
-	ErrBulkIDs = fmt.Errorf("edge remap: send proposal_ids, the 1 to %d ids of the unchanged proposals to approve", MaxBulkProposals)
+	ErrBulkIDs = fmt.Errorf("edge remap: send proposals, the 1 to %d unchanged proposals to approve, each with its proposal_id and content_digest", MaxBulkProposals)
+	// ErrContentChanged: the edge's content differs from what the caller's
+	// digest was made from.
+	ErrContentChanged = errors.New("edge remap: the mapping changed since you looked")
+	// ErrDigestRequired: an approval did not say which content it approves.
+	ErrDigestRequired = errors.New("edge remap: send content_digest, the value the list gave for this proposal")
 	// ErrDeciderRequired: no deciding person was named.
 	ErrDeciderRequired = errors.New("edge remap: a deciding person is required")
 	// ErrReasonTooLong: the reason exceeds maxReason characters.
@@ -127,6 +135,9 @@ type Proposal struct {
 	TargetAnchorID   string   `json:"target_anchor_id,omitempty"`
 	NewEdgeID        string   `json:"new_edge_id,omitempty"`
 	CreatedAt        string   `json:"created_at"`
+	// ContentDigest identifies the content an approval copies, as this read
+	// saw it. An approval restates it.
+	ContentDigest string `json:"content_digest"`
 }
 
 // Decision is one decision as recorded in scf_edge_remap_decisions. The
@@ -149,14 +160,47 @@ type Decision struct {
 	DecidedAt      string `json:"decided_at"`
 }
 
-// DecideInput is one decision. SCFID applies to an approval: the successor
-// code in the target release; empty takes the proposal's single successor.
+// DecideInput is one decision. SCFID and ContentDigest apply to an approval.
+// SCFID is the successor code in the target release; empty takes the
+// proposal's single successor. ContentDigest is the Proposal.ContentDigest
+// the person was shown.
 type DecideInput struct {
 	ProposalID string
 	Decision   string
 	SCFID      string
 	Reason     string
 	DecidedBy  string
+
+	ContentDigest string
+}
+
+// Shown is one proposal a bulk approval names, with the content digest the
+// person was shown.
+type Shown struct {
+	ProposalID    string `json:"proposal_id"`
+	ContentDigest string `json:"content_digest"`
+}
+
+// shownContent is what the digest is made from: everything an approval copies
+// from the legacy edge, the requirement it maps, and the successors offered.
+type shownContent struct {
+	requirementID    uuid.UUID
+	relationshipType string
+	strength         float64
+	mappingTier      string
+	attribution      string
+	rationale        string
+	successors       []string
+	targetRelease    string
+}
+
+// digest is the removal preview's (#3327): sha256 of the listed values.
+func (c shownContent) digest() string {
+	listed, _ := json.Marshal([]any{ // strings, an id and a finite number: cannot fail
+		c.requirementID, c.relationshipType, c.strength, c.mappingTier,
+		c.attribution, c.rationale, c.successors, c.targetRelease,
+	})
+	return frameworkimport.Digest(listed)
 }
 
 // BulkSkip is a named proposal bulk approval did not approve, with why.
@@ -185,7 +229,8 @@ SELECT p.id, p.edge_id, f.slug, fv.version, r.id, r.code,
        e.relationship_type::text, e.strength, e.mapping_tier::text,
        p.legacy_anchor_id, p.legacy_scf_id, la.title, p.legacy_release,
        p.target_release, p.class, p.status, p.successor_scf_ids,
-       p.target_anchor_id, p.new_edge_id, p.created_at
+       p.target_anchor_id, p.new_edge_id, p.created_at,
+       e.source_attribution::text, e.rationale
 FROM scf_edge_remap_proposals p
 JOIN fw_to_scf_edges e         ON e.id = p.edge_id
 JOIN framework_requirements r  ON r.id = e.framework_requirement_id
@@ -210,11 +255,12 @@ func (s *Store) List(ctx context.Context, class, status string) ([]Proposal, err
 		var id, edge, req, legacyAnchor uuid.UUID
 		var target, newEdge *uuid.UUID
 		var created time.Time
+		var content shownContent
 		if err := rows.Scan(&id, &edge, &p.FrameworkSlug, &p.FrameworkVersion, &req, &p.RequirementCode,
 			&p.RelationshipType, &p.Strength, &p.MappingTier,
 			&legacyAnchor, &p.LegacySCFID, &p.LegacyTitle, &p.LegacyRelease,
 			&p.TargetRelease, &p.Class, &p.Status, &p.SuccessorSCFIDs,
-			&target, &newEdge, &created); err != nil {
+			&target, &newEdge, &created, &content.attribution, &content.rationale); err != nil {
 			return nil, fmt.Errorf("edge remap: scan proposal: %w", err)
 		}
 		p.ID, p.EdgeID, p.RequirementID, p.LegacyAnchorID = id.String(), edge.String(), req.String(), legacyAnchor.String()
@@ -225,6 +271,10 @@ func (s *Store) List(ctx context.Context, class, status string) ([]Proposal, err
 			p.NewEdgeID = newEdge.String()
 		}
 		p.CreatedAt = created.UTC().Format(time.RFC3339)
+		content.requirementID, content.relationshipType = req, p.RelationshipType
+		content.strength, content.mappingTier = p.Strength, p.MappingTier
+		content.successors, content.targetRelease = p.SuccessorSCFIDs, p.TargetRelease
+		p.ContentDigest = content.digest()
 		out = append(out, p)
 	}
 	if err := rows.Err(); err != nil {
@@ -233,7 +283,9 @@ func (s *Store) List(ctx context.Context, class, status string) ([]Proposal, err
 	return out, nil
 }
 
-// Decide applies one decision: approved, rejected or kept_legacy.
+// Decide applies one decision: approved, rejected or kept_legacy. An approval
+// is refused with ErrContentChanged when the edge no longer holds the content
+// in.ContentDigest was made from.
 func (s *Store) Decide(ctx context.Context, in DecideInput) (Decision, error) {
 	if err := checkInput(in.DecidedBy, in.Reason); err != nil {
 		return Decision{}, err
@@ -242,19 +294,64 @@ func (s *Store) Decide(ctx context.Context, in DecideInput) (Decision, error) {
 	if err != nil {
 		return Decision{}, ErrNotFound
 	}
-	return decide(ctx, s.pool, pid, in.Decision, in.SCFID, in.Reason, in.DecidedBy, false)
+	if in.Decision != StatusApproved {
+		return decide(ctx, s.pool, pid, in.Decision, in.SCFID, in.Reason, in.DecidedBy, false)
+	}
+	if strings.TrimSpace(in.ContentDigest) == "" {
+		return Decision{}, ErrDigestRequired
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Decision{}, fmt.Errorf("edge remap: begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	d, err := approveShown(ctx, tx, pid, in.SCFID, in.Reason, in.DecidedBy, in.ContentDigest, false)
+	if err != nil {
+		return Decision{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Decision{}, fmt.Errorf("edge remap: commit: %w", err)
+	}
+	return d, nil
+}
+
+// approveShown approves one proposal and checks that what it copied is what
+// the digest was made from. The decide function holds FOR UPDATE on the edge
+// until tx ends, so the content read after it is the content it copied. On
+// ErrContentChanged the caller rolls tx back, undoing the approval.
+func approveShown(ctx context.Context, tx pgx.Tx, id uuid.UUID, scfID, reason, decidedBy, digest string, bulk bool) (Decision, error) {
+	d, err := decide(ctx, tx, id, StatusApproved, scfID, reason, decidedBy, bulk)
+	if err != nil {
+		return Decision{}, err
+	}
+	var c shownContent
+	if err := tx.QueryRow(ctx, `
+		SELECT e.framework_requirement_id, e.relationship_type::text, e.strength,
+		       e.mapping_tier::text, e.source_attribution::text, e.rationale,
+		       p.successor_scf_ids, p.target_release
+		FROM scf_edge_remap_proposals p
+		JOIN fw_to_scf_edges e ON e.id = p.edge_id
+		WHERE p.id = $1`, id).Scan(&c.requirementID, &c.relationshipType, &c.strength,
+		&c.mappingTier, &c.attribution, &c.rationale, &c.successors, &c.targetRelease); err != nil {
+		return Decision{}, fmt.Errorf("edge remap: read approved edge: %w", err)
+	}
+	if c.digest() != strings.TrimSpace(digest) {
+		return Decision{}, ErrContentChanged
+	}
+	return d, nil
 }
 
 // BulkApproveUnchanged approves the named proposals that are still open and
-// unchanged, each with its single successor, and approves no others. Every
-// other named id is reported as skipped: not in the queue, already decided,
-// no longer unchanged, or its edge changed. A concurrent bulk run gets
-// ErrBulkRunning instead of queueing.
-func (s *Store) BulkApproveUnchanged(ctx context.Context, proposalIDs []string, decidedBy string) (BulkResult, error) {
+// unchanged and whose edge still holds the content shown, each with its
+// single successor, and approves no others. Every other named one is reported
+// as skipped: not in the queue, already decided, no longer unchanged, or its
+// edge changed. Only the named proposals are locked; a concurrent run or
+// decision on one of them gets ErrBulkRunning instead of queueing.
+func (s *Store) BulkApproveUnchanged(ctx context.Context, shown []Shown, decidedBy string) (BulkResult, error) {
 	if err := checkInput(decidedBy, ""); err != nil {
 		return BulkResult{}, err
 	}
-	wanted, err := parseBulkIDs(proposalIDs)
+	wanted, digests, err := parseShown(shown)
 	if err != nil {
 		return BulkResult{}, err
 	}
@@ -265,22 +362,16 @@ func (s *Store) BulkApproveUnchanged(ctx context.Context, proposalIDs []string, 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// The function locks every open unchanged proposal. Only the named ones
-	// among them are decided: scf_edge_remap_decide also takes a rejected
-	// proposal and any class with a single successor.
-	rows, err := tx.Query(ctx, `SELECT * FROM scf_edge_remap_lock_open_unchanged()`)
+	// The function locks the named proposals that are open and unchanged;
+	// only those are decided. scf_edge_remap_decide alone would also take a
+	// rejected proposal and any class with a single successor.
+	rows, err := tx.Query(ctx, `SELECT * FROM scf_edge_remap_lock_open_unchanged($1)`, wanted)
 	if err != nil {
 		return BulkResult{}, lockErr(err)
 	}
-	locked, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 	if err != nil {
 		return BulkResult{}, lockErr(err)
-	}
-	ids := make([]uuid.UUID, 0, len(wanted))
-	for _, id := range locked {
-		if slices.Contains(wanted, id) {
-			ids = append(ids, id)
-		}
 	}
 	for _, id := range wanted {
 		if slices.Contains(ids, id) {
@@ -299,14 +390,14 @@ func (s *Store) BulkApproveUnchanged(ctx context.Context, proposalIDs []string, 
 		if err != nil {
 			return BulkResult{}, fmt.Errorf("edge remap: savepoint: %w", err)
 		}
-		d, err := decide(ctx, sp, id, StatusApproved, "", "", decidedBy, true)
+		d, err := approveShown(ctx, sp, id, "", "", decidedBy, digests[id], true)
 		switch {
 		case err == nil:
 			if err := sp.Commit(ctx); err != nil {
 				return BulkResult{}, fmt.Errorf("edge remap: release savepoint: %w", err)
 			}
 			out.Approved = append(out.Approved, d)
-		case errors.Is(err, ErrEdgeChanged), errors.Is(err, ErrEdgeExists),
+		case errors.Is(err, ErrEdgeChanged), errors.Is(err, ErrEdgeExists), errors.Is(err, ErrContentChanged),
 			errors.Is(err, ErrAnchorNotInRelease), errors.Is(err, ErrAnchorRequired):
 			if rbErr := sp.Rollback(ctx); rbErr != nil {
 				return BulkResult{}, fmt.Errorf("edge remap: roll back savepoint: %w", rbErr)
@@ -326,24 +417,27 @@ func (s *Store) BulkApproveUnchanged(ctx context.Context, proposalIDs []string, 
 	return out, nil
 }
 
-// parseBulkIDs checks a bulk approval's id list and drops repeats.
-func parseBulkIDs(raw []string) ([]uuid.UUID, error) {
-	if len(raw) == 0 || len(raw) > MaxBulkProposals {
-		return nil, fmt.Errorf("%w (got %d)", ErrBulkIDs, len(raw))
+// parseShown checks a bulk approval's list and drops repeats.
+func parseShown(shown []Shown) ([]uuid.UUID, map[uuid.UUID]string, error) {
+	if len(shown) == 0 || len(shown) > MaxBulkProposals {
+		return nil, nil, fmt.Errorf("%w (got %d)", ErrBulkIDs, len(shown))
 	}
-	ids := make([]uuid.UUID, 0, len(raw))
-	seen := map[uuid.UUID]bool{}
-	for _, r := range raw {
-		id, err := uuid.Parse(strings.TrimSpace(r))
+	ids := make([]uuid.UUID, 0, len(shown))
+	digests := map[uuid.UUID]string{}
+	for _, p := range shown {
+		id, err := uuid.Parse(strings.TrimSpace(p.ProposalID))
 		if err != nil {
-			return nil, fmt.Errorf("%w (%q is not an id)", ErrBulkIDs, r)
+			return nil, nil, fmt.Errorf("%w (%q is not an id)", ErrBulkIDs, p.ProposalID)
 		}
-		if !seen[id] {
-			seen[id] = true
+		if strings.TrimSpace(p.ContentDigest) == "" {
+			return nil, nil, fmt.Errorf("%w (%s has no content_digest)", ErrBulkIDs, id)
+		}
+		if _, repeat := digests[id]; !repeat {
+			digests[id] = p.ContentDigest
 			ids = append(ids, id)
 		}
 	}
-	return ids, nil
+	return ids, digests, nil
 }
 
 // skipReason says why a named proposal is not among the open unchanged ones.
