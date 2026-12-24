@@ -1607,7 +1607,7 @@ jobs:
         run: bash scripts/crosswalks_test.sh
       # #2033: the scratch-cluster script must refuse a Postgres it did not
       # start. The runner image ships PostgreSQL server binaries off PATH;
-      # the test skips (exit 0) if none are found. One matrix leg is enough.
+      # its cluster cases skip if none are found. One matrix leg is enough.
       - name: Run scratch-pg self-test
         if: matrix.mode == 'bundled'
         run: |
