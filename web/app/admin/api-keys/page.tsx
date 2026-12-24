@@ -56,6 +56,7 @@ import {
   calendarRotateReason,
   isAnyKind,
   kindsLabel,
+  rotatedKeyStop,
   rotatedRotateReason,
 } from "@/app/(authed)/settings/allowed-kinds-display";
 import {
@@ -93,7 +94,12 @@ async function issueCred(
   return (await res.json()) as AdminCredentialIssueResponse;
 }
 
-type KeyRef = { id: string; last4: string; label?: string | null };
+type KeyRef = {
+  id: string;
+  last4: string;
+  label?: string | null;
+  expires_at?: string | null;
+};
 
 type FreshSecret =
   | { kind: "none" }
@@ -109,6 +115,7 @@ type FreshSecret =
       bearer: string;
       last4: string;
       predecessor_expires_at: string;
+      predecessor_own_expiry?: string | null;
     };
 
 // #2503: a tenant admin manages its own tenant's keys, but not an admin or
@@ -159,12 +166,13 @@ export default function APIKeysPage() {
     onError: () => {
       qc.invalidateQueries({ queryKey: ["admin-creds"] });
     },
-    onSuccess: (out) => {
+    onSuccess: (out, key) => {
       setFreshSecret({
         kind: "rotated",
         bearer: out.bearer_token,
         last4: out.last4,
         predecessor_expires_at: out.predecessor_expires_at,
+        predecessor_own_expiry: key.expires_at,
       });
       qc.invalidateQueries({ queryKey: ["admin-creds"] });
     },
@@ -411,6 +419,13 @@ function FreshSecretCallout({
     value.kind === "issued"
       ? "API key issued — copy it now"
       : "API key rotated — copy the new bearer now";
+  const predecessorStop =
+    value.kind === "rotated"
+      ? rotatedKeyStop(
+          value.predecessor_expires_at,
+          value.predecessor_own_expiry,
+        )
+      : undefined;
   return (
     <Alert variant="info" data-testid="fresh-secret-callout">
       <AlertTitle>{title}</AlertTitle>
@@ -448,10 +463,20 @@ function FreshSecretCallout({
             ) : null}
           </p>
         ) : (
-          <p className="text-xs">
-            Successor last 4: <code>{value.last4}</code> · Predecessor retires
-            at <code>{value.predecessor_expires_at}</code> — connectors using
-            the old bearer have until this timestamp to switch over.
+          <p className="text-xs" data-testid="cred-rotated-note">
+            Successor last 4: <code>{value.last4}</code> ·{" "}
+            {predecessorStop?.stopped ? (
+              <>
+                Predecessor stopped working at{" "}
+                <code>{predecessorStop?.when}</code> — connectors using the old
+                bearer must switch over now.
+              </>
+            ) : (
+              <>
+                Predecessor works until <code>{predecessorStop?.when}</code> —
+                connectors using the old bearer have until then to switch over.
+              </>
+            )}
           </p>
         )}
       </AlertDescription>
