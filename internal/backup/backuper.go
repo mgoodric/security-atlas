@@ -33,6 +33,8 @@ type Backuper struct {
 	// stuckAfter is how long a holder of the lock may keep a backup waiting
 	// before that is reported. Zero derives it from the time limit.
 	stuckAfter time.Duration
+	// waitClock times the wait for the lock. Nil is time.Now.
+	waitClock func() time.Time
 	// firstSweep is closed when RunBackup's first sweep has ended.
 	firstSweep     chan struct{}
 	firstSweepOnce sync.Once
@@ -81,7 +83,7 @@ func (b *Backuper) backup(ctx context.Context, interval time.Duration) (res RunR
 	if every <= 0 {
 		every = b.cfg.Interval
 	}
-	waiter := lockWaiter{after: b.StuckAfter(), every: reportEvery(every), report: b.reportStuck}
+	waiter := lockWaiter{after: b.StuckAfter(), every: reportEvery(every), report: b.reportStuck, now: b.waitClock}
 	err = withBackupLock(ctx, b.pool, b.logger, waiter, func(ctx context.Context, hold *lockHold) error {
 		var werr error
 		res, werr = b.backupLocked(ctx, hold, interval)
