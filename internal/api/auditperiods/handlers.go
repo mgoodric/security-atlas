@@ -38,6 +38,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
 	"github.com/mgoodric/security-atlas/internal/audit/period"
 	"github.com/mgoodric/security-atlas/internal/authz"
+	"github.com/mgoodric/security-atlas/internal/frameworkimport"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
@@ -208,6 +209,10 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		CreatedBy:          cred.ID,
 	})
 	if err != nil {
+		if msg, ok := frameworkimport.VersionGone(err); ok {
+			httpresp.WriteError(w, http.StatusConflict, msg)
+			return
+		}
 		httperr.WriteInternal(w, r, "create audit period", err)
 		return
 	}

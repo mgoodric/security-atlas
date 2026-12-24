@@ -34,6 +34,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
+	"github.com/mgoodric/security-atlas/internal/frameworkimport"
 	"github.com/mgoodric/security-atlas/internal/scfrelease"
 )
 
@@ -468,6 +469,8 @@ func Classify(err error) (code, reason string, ok bool) {
 	case errors.As(err, &catalog):
 		return "catalog_edge_exists", fmt.Sprintf("catalog edge %s (%s, %s) already joins this requirement and anchor",
 			catalog.EdgeID, catalog.RelationshipType, catalog.MappingTier), true
+	case errors.Is(err, ErrVersionGone):
+		return "framework_version_gone", frameworkimport.Gone, true
 	case errors.Is(err, ErrDuplicateOverlay):
 		return "overlay_edge_exists", "an active overlay edge already joins this requirement and anchor", true
 	case errors.Is(err, ErrAlreadyRetired):

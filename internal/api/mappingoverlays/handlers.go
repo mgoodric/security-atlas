@@ -270,6 +270,8 @@ var refusalStatus = map[string]int{
 	"carry_versions_not_found": http.StatusNotFound,
 	"carry_target_not_current": http.StatusConflict,
 	"carry_over_changed":       http.StatusConflict,
+	// #3435: the framework version went while the mapping was being written.
+	"framework_version_gone": http.StatusConflict,
 	// #1804: remap proposal decisions.
 	"invalid_remap_decision":      http.StatusBadRequest,
 	"remap_proposal_not_found":    http.StatusNotFound,

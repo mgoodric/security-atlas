@@ -132,12 +132,12 @@ AC-5: a bundle whose `applicability_expr` references an undeclared scope dimensi
 
 `external_refs` keeps the trace from a control to the identifiers auditors and GRC teams work from: the organisation's own control number, an auditor's reference, or the framework requirement the control was tested under. A unified control merged from several audited activities lists one entry per activity instead of burying them in `description`.
 
-| Field    | Type   | Notes                                                                                                                                        |
-| -------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `system` | string | Required. Where the id comes from: a framework slug (`soc2`) or an organisation label (`acme-audit`). Pattern `^[a-z0-9][a-z0-9_.-]{0,63}$`. |
-| `kind`   | enum   | `reference` (default) or `tested_under`. For `tested_under`, `system` is the framework slug and `id` the requirement code.                   |
-| `id`     | string | Required, at most 200 characters. The identifier as the other system writes it (`RA-03`, `CC3.1`).                                           |
-| `note`   | string | Optional, at most 500 characters. E.g. `"FY25 report, section 4"`.                                                                           |
+| Field    | Type   | Notes                                                                                                                                                                                                      |
+| -------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `system` | string | Required. Where the id comes from: a framework slug (`soc2`) or an organisation label (`acme-audit`). Up to 204 lower-case letters (any script), digits, `_`, `.` or `-`, starting with a letter or digit. |
+| `kind`   | enum   | `reference` (default) or `tested_under`. For `tested_under`, `system` is the framework slug and `id` the requirement code.                                                                                 |
+| `id`     | string | Required, at most 200 characters. The identifier as the other system writes it (`RA-03`, `CC3.1`).                                                                                                         |
+| `note`   | string | Optional, at most 500 characters. E.g. `"FY25 report, section 4"`.                                                                                                                                         |
 
 A bundle may carry at most 100 entries, and no two may share the same `system` + `kind` + `id`. Length caps count characters, not bytes. The refs are stored per control version, shown in the control detail header, and matched by `/v1/search` (system, id and note).
 

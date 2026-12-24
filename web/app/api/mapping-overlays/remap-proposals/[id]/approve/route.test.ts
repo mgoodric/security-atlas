@@ -60,6 +60,14 @@ describe("remap approval BFF routes", () => {
     });
   });
 
+  test("edge approve forwards the content digest the person was shown", async () => {
+    const spy = upstream(200);
+    await approveEdge(request({ content_digest: "abc", decided_by: "x" }), {
+      params: Promise.resolve({ id: ID }),
+    });
+    expect(sent(spy).body).toBe(JSON.stringify({ content_digest: "abc" }));
+  });
+
   test.each([
     ["overlay", approveOverlay],
     ["edge", approveEdge],
@@ -72,13 +80,17 @@ describe("remap approval BFF routes", () => {
     expect(spy).not.toHaveBeenCalled();
   });
 
-  test("bulk edge approval is one POST, and a 403 passes through", async () => {
+  test("bulk edge approval is one POST of the shown ids, and a 403 passes through", async () => {
     const spy = upstream(403);
-    const res = await approveEdges();
+    const res = await approveEdges(
+      request({ proposals: [ID], decided_by: "x" }),
+    );
     expect(res.status).toBe(403);
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(sent(spy).url).toBe(
-      "http://atlas:8080/v1/admin/crosswalk-edge-remap-proposals/approve-unchanged",
-    );
+    expect(sent(spy)).toEqual({
+      url: "http://atlas:8080/v1/admin/crosswalk-edge-remap-proposals/approve-unchanged",
+      auth: "Bearer reviewer-bearer",
+      body: JSON.stringify({ proposals: [ID] }),
+    });
   });
 });

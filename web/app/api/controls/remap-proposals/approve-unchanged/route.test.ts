@@ -14,6 +14,14 @@ vi.mock("next/headers", () => ({
 
 import { POST } from "./route";
 
+const post = (body: string) =>
+  POST(
+    new Request("http://web/api/controls/remap-proposals/approve-unchanged", {
+      method: "POST",
+      body,
+    }),
+  );
+
 describe("POST /api/controls/remap-proposals/approve-unchanged", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -27,7 +35,7 @@ describe("POST /api/controls/remap-proposals/approve-unchanged", () => {
     vi.restoreAllMocks();
   });
 
-  test("one POST to the bulk endpoint", async () => {
+  test("one POST to the bulk endpoint, with the shown ids only", async () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(
@@ -36,7 +44,9 @@ describe("POST /api/controls/remap-proposals/approve-unchanged", () => {
           { status: 200 },
         ),
       );
-    const res = await POST();
+    const res = await post(
+      JSON.stringify({ proposal_ids: ["p-1", "p-2"], extra: true }),
+    );
     expect(res.status).toBe(200);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(String(fetchSpy.mock.calls[0]?.[0])).toBe(
@@ -44,6 +54,9 @@ describe("POST /api/controls/remap-proposals/approve-unchanged", () => {
     );
     const init = fetchSpy.mock.calls[0]?.[1] as RequestInit;
     expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({
+      proposal_ids: ["p-1", "p-2"],
+    });
     expect((init.headers as Record<string, string>).Authorization).toBe(
       "Bearer reviewer-bearer",
     );
@@ -55,7 +68,14 @@ describe("POST /api/controls/remap-proposals/approve-unchanged", () => {
         status: 403,
       }),
     );
-    const res = await POST();
+    const res = await post("{}");
     expect(res.status).toBe(403);
+  });
+
+  test("a body that is not an object is refused before the platform", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const res = await post("");
+    expect(res.status).toBe(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

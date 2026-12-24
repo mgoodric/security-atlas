@@ -256,6 +256,9 @@ test("a retire keeps the keyboard user's place", async ({
     page.getByTestId("requirement-mapping").getByRole("alert"),
   ).toContainText(`${kept}: `);
   await expect(
+    page.getByTestId("requirement-mapping").getByRole("alert"),
+  ).toContainText("already retired");
+  await expect(
     page.getByTestId("requirement-mapping").getByText("Map to SCF", {
       exact: true,
     }),
@@ -741,6 +744,41 @@ test("rename and remove an uploaded framework", async ({
   const dialog = page.getByTestId("framework-remove-dialog");
   await expect(dialog).toContainText(`${name}, with its version 1`);
   await expect(dialog).toContainText("1 requirement");
+
+  // #3435 — refused because the list changed, and the refreshed preview says
+  // the framework is now in use: the uses are listed under the refusal.
+  const preview = "**/api/frameworks/*/removal";
+  const removal = "**/api/frameworks/*?confirm=*";
+  await page.route(removal, (route) =>
+    route.fulfill({
+      status: 409,
+      json: { error: "this framework changed since you looked" },
+    }),
+  );
+  await page.route(preview, async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({
+      response: res,
+      json: {
+        ...(await res.json()),
+        uses: [{ kind: "audit_periods", count: 1, names: ["FY26 audit"] }],
+      },
+    });
+  });
+  await dialog.getByRole("button", { name: "Remove framework" }).click();
+  await expect(dialog).toContainText("changed since you looked");
+  await expect(dialog.getByTestId("framework-in-use")).toContainText(
+    "FY26 audit",
+  );
+  await expect(
+    dialog.getByRole("button", { name: "Remove framework" }),
+  ).toHaveCount(0);
+  await page.unroute(preview);
+  await page.unroute(removal);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  await remove.click();
   await dialog.getByRole("button", { name: "Remove framework" }).click();
   await expect(page.getByText(name)).toHaveCount(0);
 });

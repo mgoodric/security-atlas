@@ -30,6 +30,7 @@ export type RemapProposal = Schemas["RemapProposal"];
 export type RemapProposalsResponse = Schemas["RemapProposalsResponse"];
 export type RemapDecision = Schemas["RemapDecision"];
 export type RemapBulkResult = Schemas["RemapBulkResult"];
+export type EdgeRemapBulkResult = Schemas["EdgeRemapBulkResult"];
 export type EdgeRemapProposal = Schemas["EdgeRemapProposal"];
 export type EdgeRemapProposalsResponse = Schemas["EdgeRemapProposalsResponse"];
 
@@ -141,10 +142,19 @@ export function decideRemap(
   );
 }
 
-/** bulkApproveUnchanged calls the platform's bulk endpoint once. */
-export function bulkApproveUnchanged(): Promise<RemapBulkResult> {
+// The most proposal ids one bulk approval takes; the platform refuses more.
+export const BULK_APPROVE_LIMIT = 500;
+
+/**
+ * bulkApproveUnchanged calls the platform's bulk endpoint once, naming the
+ * proposals the person was shown (#3437). No others are approved.
+ */
+export function bulkApproveUnchanged(
+  proposalIds: string[],
+): Promise<RemapBulkResult> {
   return bffPostJSON<RemapBulkResult>(
     "/api/controls/remap-proposals/approve-unchanged",
+    { proposal_ids: proposalIds },
   );
 }
 
@@ -172,7 +182,10 @@ export function fetchOverlayRemapProposals(): Promise<{
   return bffControlFetch("/api/mapping-overlays/remap-proposals");
 }
 
-export function approveEdgeRemap(id: string, body: { scf_id?: string }) {
+export function approveEdgeRemap(
+  id: string,
+  body: { scf_id?: string; content_digest?: string },
+) {
   return bffPostJSON(
     `/api/admin/crosswalk-edge-remap-proposals/${encodeURIComponent(
       id,
@@ -181,12 +194,15 @@ export function approveEdgeRemap(id: string, body: { scf_id?: string }) {
   );
 }
 
-export function bulkApproveUnchangedEdges(): Promise<{
-  approved_count: number;
-  skipped: { proposal_id: string; reason: string }[];
-}> {
-  return bffPostJSON(
+/** The edges the person was shown: each id with the list's digest of it. */
+export type ShownEdge = { proposal_id: string; content_digest: string };
+
+export function bulkApproveUnchangedEdges(
+  proposals: ShownEdge[],
+): Promise<EdgeRemapBulkResult> {
+  return bffPostJSON<EdgeRemapBulkResult>(
     "/api/admin/crosswalk-edge-remap-proposals/approve-unchanged",
+    { proposals },
   );
 }
 
