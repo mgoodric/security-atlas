@@ -258,7 +258,7 @@ Each reference connector ships:
 
 ```sh
 just test-go                       # unit
-just test-integration              # integration (Postgres + NATS)
+go test -tags=integration ./connectors/<vendor>/...  # integration (stub platform)
 go test ./connectors/<vendor>/...  # connector-only subset
 ```
 

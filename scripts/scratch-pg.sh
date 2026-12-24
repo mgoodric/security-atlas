@@ -32,7 +32,7 @@
 #
 # Needs Postgres 16 client + server binaries (initdb, pg_ctl, psql): on
 # PATH, or from Homebrew's keg-only postgresql@16, which is found without
-# being on PATH.
+# being on PATH and is preferred when PATH holds another major version.
 #
 # A failed `env` prints URLs that cannot connect, so
 # `eval "$(scripts/scratch-pg.sh env)"` followed by `go test` fails rather
@@ -195,6 +195,12 @@ down)
         # pg_ctl stop -D signals the postmaster recorded in OUR data
         # directory, never whatever happens to own the port.
         pg_ctl -D "$PGDATA_DIR" -m fast -w stop >/dev/null 2>&1 || true
+        # `stop` also fails when nothing was running, so ask. 3 means no
+        # server on this data directory; anything else is not proof of that.
+        status=0
+        pg_ctl -D "$PGDATA_DIR" status >/dev/null 2>&1 || status=$?
+        [ "$status" -eq 3 ] ||
+            die "server at $PGDATA_DIR may still be running (pg_ctl status $status); nothing was deleted"
     fi
     # Remove only what this script created, so a mistyped DIR cannot
     # take anything else with it.

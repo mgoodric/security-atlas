@@ -119,6 +119,32 @@ run_suite x x >/dev/null 2>&1 && run_suite x x ./a ./b >/dev/null 2>&1 &&
 test -count=1 -tags=integration -race -p 1 ./a ./b" ] &&
     ok "integration run: default and given packages reach go test" || bad "integration run: wrong go test arguments"
 
+# Version choice, with stub tools: PATH's initdb says 15.
+stub_tools() { # DIR VERSION
+    mkdir -p "$1"
+    for b in initdb pg_ctl psql; do
+        printf '#!/bin/sh\necho "%s (PostgreSQL) %s.4"\n' "$b" "$2" >"$1/$b"
+        chmod +x "$1/$b"
+    done
+}
+stub_tools "$WORK/pg15" 15
+stub_tools "$WORK/brew16/opt/postgresql@16/bin" 16
+pick() { # BREW_PREFIX PATH_DIR: prints the initdb chosen
+    PATH="$2:$SYSBIN" SCRATCH_PG_BREW_PREFIXES="$1" "$BASH_BIN" -c \
+        'set -euo pipefail; . "$1"; find_pg_tools; command -v initdb' _ "$SCRIPTS/pg-bin.sh"
+}
+got="$(pick "$WORK/brew16" "$WORK/pg15" 2>"$WORK/ver.err")"
+[ "$got" = "$WORK/brew16/opt/postgresql@16/bin/initdb" ] &&
+    ok "version: keg preferred over 15 on PATH" || bad "version: chose $got"
+grep 'PostgreSQL 15 is on PATH' "$WORK/ver.err" >/dev/null &&
+    ok "version: warning names 15" || bad "version: no warning with a keg"
+got="$(pick "$WORK/nobrew" "$WORK/pg15" 2>"$WORK/ver.err")"
+[ "$got" = "$WORK/pg15/initdb" ] && ok "version: no keg, 15 used" || bad "version: chose $got"
+grep 'PostgreSQL 15 is on PATH, 16 is expected' "$WORK/ver.err" >/dev/null &&
+    ok "version: no-keg warning names 15" || bad "version: no warning without a keg"
+got="$(pick "$WORK/nobrew" "$WORK/brew16/opt/postgresql@16/bin" 2>"$WORK/ver.err")"
+[ -n "$got" ] && [ ! -s "$WORK/ver.err" ] && ok "version: 16 on PATH is silent" || bad "version: warned about 16"
+
 # --- Cluster cases ---
 
 # shellcheck source=scripts/pg-bin.sh
@@ -134,6 +160,8 @@ fi
 mkdir -p "$WORK/brew/opt/postgresql@16" "$WORK/keg"
 for b in initdb pg_ctl psql; do ln -s "$(command -v "$b")" "$WORK/keg/$b"; done
 ln -s "$WORK/keg" "$WORK/brew/opt/postgresql@16/bin"
+# With a PG_VERSION present, `down` runs the keg's pg_ctl.
+mkdir -p "$WORK/kegdir/pgdata" && : >"$WORK/kegdir/pgdata/PG_VERSION"
 if PATH="$SYSBIN" SCRATCH_PG_BREW_PREFIXES="$WORK/brew" "$BASH_BIN" "$SCRIPT" down "$WORK/kegdir" >"$WORK/keg.out" 2>&1; then
     ok "keg: found postgresql@16 when not on PATH"
 else
@@ -207,6 +235,22 @@ grep -q 'not ours\|not the cluster' "$WORK/case2.out" &&
     ok "case 2: refusal names the data_directory check" || bad "case 2: refusal message missing"
 if sentinel_alive; then ok "case 2: foreign atlas DB intact"; else bad "case 2: foreign atlas DB was dropped"; fi
 echo "$MYPORT" >"$WORK/mine/port"
+
+# --- down deletes nothing when the server did not stop ---
+mkdir "$WORK/nostop"
+printf '#!/bin/sh\ncase " $* " in *" stop "*) exit 1 ;; esac\nexec "%s" "$@"\n' \
+    "$(command -v pg_ctl)" >"$WORK/nostop/pg_ctl"
+chmod +x "$WORK/nostop/pg_ctl"
+if PATH="$WORK/nostop:$PATH" bash "$SCRIPT" down "$WORK/mine" >"$WORK/nostop.out" 2>&1; then
+    bad "failed stop: down exited 0"
+else
+    ok "failed stop: down failed"
+fi
+grep 'nothing was deleted' "$WORK/nostop.out" >/dev/null &&
+    ok "failed stop: says nothing was deleted" || bad "failed stop: no message"
+[ -f "$WORK/mine/pgdata/PG_VERSION" ] && [ -f "$WORK/mine/port" ] &&
+    pg_ctl -D "$WORK/mine/pgdata" status >/dev/null 2>&1 &&
+    ok "failed stop: data directory and server intact" || bad "failed stop: our cluster was damaged"
 
 # --- down stops only our cluster ---
 bash "$SCRIPT" down "$WORK/mine" >/dev/null 2>&1
