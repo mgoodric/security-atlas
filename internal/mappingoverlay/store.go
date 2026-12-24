@@ -57,9 +57,9 @@ var (
 	ErrDuplicateOverlay = errors.New("mapping overlay: an active overlay edge already joins this requirement and anchor")
 	// ErrNotFound: the caller's tenant has no overlay edge with that id.
 	ErrNotFound = errors.New("mapping overlay: overlay edge not found")
-	// ErrVersionGone: the framework was removed while the edge was
+	// ErrVersionGone: the framework version was removed while the edge was
 	// being written (#3435).
-	ErrVersionGone = errors.New("mapping overlay: " + frameworkimport.Gone)
+	ErrVersionGone = errors.New("mapping overlay: this framework version no longer exists; reload and choose another")
 	// ErrAlreadyRetired: the edge is already retired.
 	ErrAlreadyRetired = errors.New("mapping overlay: overlay edge is already retired")
 	// ErrBusy: the database aborted this write to break a deadlock with

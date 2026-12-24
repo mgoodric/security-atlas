@@ -4,8 +4,9 @@ detection_tier_actual: manual_review
 detection_tier_target: integration
 
 The create-during-removal 500 was found by reading, in the review of #3404,
-and then reproduced over HTTP for all three paths: a 23503 on the foreign key
-to the version (scope, audit period) or the requirement (mapping).
+and then reproduced over HTTP for each path: a 23503 on the foreign key
+to the version (scope, audit period, control import) or the requirement
+(mapping).
 
 ## D1. The manifest side changes, not `Slugify`
 
@@ -21,9 +22,12 @@ point at it. It would also leave a name in a non-Latin script with no slug.
 Every value the old pattern accepted is still accepted. Upper case is checked
 with `strings.ToLower`, not `\p{Ll}`, which would refuse caseless scripts.
 
+Look-alike letters of another script now pass, and a `tested_under` reference
+using one shows up as unresolved in the audited-under report.
+
 ## D2. One recogniser, by constraint name
 
-`frameworkimport.VersionGone` matches SQLSTATE 23503 on exactly three foreign
+`frameworkimport.VersionGone` matches SQLSTATE 23503 on exactly four foreign
 keys; any other violation stays a 500. A read before the write would not close
 the race. No migration and no new lock.
 

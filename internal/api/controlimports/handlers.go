@@ -58,6 +58,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
 	"github.com/mgoodric/security-atlas/internal/controlimport"
+	"github.com/mgoodric/security-atlas/internal/frameworkimport"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
@@ -272,6 +273,10 @@ func writeStageError(w http.ResponseWriter, r *http.Request, err error) {
 		errors.Is(err, controlimport.ErrMappedColumnAbsent):
 		httpresp.WriteError(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), "controlimport: "))
 	default:
+		if msg, ok := frameworkimport.VersionGone(err); ok {
+			httpresp.WriteError(w, http.StatusConflict, msg)
+			return
+		}
 		httperr.WriteInternal(w, r, "controlimports", err)
 	}
 }

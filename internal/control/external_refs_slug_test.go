@@ -41,6 +41,11 @@ func TestValidateStructural_ExternalRefSystem(t *testing.T) {
 			t.Errorf("%q: %v", s, err)
 		}
 	}
+	// An accented letter typed as letter plus combining mark is refused, and
+	// the message says where to copy the name from.
+	if err := check("org-re\u0300gles"); err == nil || !strings.Contains(err.Error(), "copy the short name from the framework") {
+		t.Errorf("combining mark: got %v", err)
+	}
 	for _, s := range refuse {
 		if err := check(s); err == nil || !strings.Contains(err.Error(), "external_refs[0].system") {
 			t.Errorf("%q: got %v, want a refusal of the system", s, err)

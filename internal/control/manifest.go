@@ -307,7 +307,7 @@ func (m *Manifest) validateExternalRefs() error {
 			return fmt.Errorf("control bundle: external_refs[%d].system is required", i)
 		}
 		if !validRefSystem(r.System) {
-			return fmt.Errorf("control bundle: external_refs[%d].system %q must be up to 204 lower-case letters, digits, \"_\", \".\" or \"-\", starting with a letter or digit", i, r.System)
+			return fmt.Errorf("control bundle: external_refs[%d].system %q must be up to 204 lower-case letters, digits, \"_\", \".\" or \"-\", starting with a letter or digit; to name a framework, copy the short name from the framework", i, r.System)
 		}
 		if r.Kind == "" {
 			r.Kind = ExternalRefKindReference
