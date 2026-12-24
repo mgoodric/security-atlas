@@ -2510,7 +2510,24 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content_hash]
+              properties:
+                content_hash:
+                  type: string
+                  description: content_hash is section_hashes[key] of the pack that was shown.
       responses:
+        "409":
+          description: The content changed, content_hash is missing, or the pack is not a draft.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         default:
           description: Default response envelope.
           content:
@@ -2538,13 +2555,40 @@ paths:
       operationId: post-v1-board-narrative-approve
       security:
         - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [record_id, final_text, content_hash]
+              properties:
+                record_id:
+                  type: string
+                final_text:
+                  type: string
+                content_hash:
+                  type: string
+                  description: content_hash is the one GET /v1/board/narrative returned.
       responses:
+        "409":
+          description: The content changed or content_hash is missing.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         default:
           description: Default response envelope.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Ack"
+        "422":
+          description: The approved text is blank, cites nothing or an id that does not resolve, or states an unverified number.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /v1/board/narrative/generate:
     post:
       summary: POST /v1/board/narrative/generate
@@ -6599,13 +6643,43 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answer_id, narrative, content_hash]
+              properties:
+                answer_id:
+                  type: string
+                narrative:
+                  type: string
+                answer_value:
+                  type: string
+                  description: Stored as sent; omitting it clears the value.
+                content_hash:
+                  type: string
+                  description: content_hash is that of the answer that was shown.
       responses:
+        "409":
+          description: The content changed or content_hash is missing.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         default:
           description: Default response envelope.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Ack"
+        "422":
+          description: The approved text is blank, cites nothing or an id that does not resolve, or states an unverified number.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /v1/questionnaires/{id}/answers/{qid}/ai-reject:
     post:
       summary: POST /v1/questionnaires/{id}/answers/{qid}/ai-reject

@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/mgoodric/security-atlas/internal/approvalreset"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
@@ -81,6 +82,9 @@ type Answer struct {
 	ModelName     string `json:"model_name,omitempty"`
 	ModelVersion  string `json:"model_version,omitempty"`
 	ModelProvider string `json:"model_provider,omitempty"`
+	// ContentHash names the content an approval would cover; ai-approve
+	// takes it back.
+	ContentHash string `json:"content_hash"`
 }
 
 // CreateQuestionnaireParams is the input for CreateQuestionnaire.
@@ -241,10 +245,14 @@ type AnswerParams struct {
 	SaveToLibrary   bool
 	SCFAnchorIDHint string // used only when SaveToLibrary is true
 	SourceLabel     string // used only when SaveToLibrary is true
+	Actor           string // the caller, audited when a save withdraws an approval
 }
 
 // UpsertAnswer writes a single answer (insert-or-update) and optionally
-// appends a corresponding canonical entry to the AnswerLibrary.
+// appends a corresponding canonical entry to the AnswerLibrary. Changing an
+// approved answer withdraws its approval in the same transaction; repeating
+// it leaves the row untouched (see approval.go). The library takes no copy of
+// an unapproved AI draft: such a request fails whole, with ErrUnapprovedDraft.
 func (s *Store) UpsertAnswer(ctx context.Context, p AnswerParams) (*Answer, error) {
 	tenant, err := tenancy.TenantFromContext(ctx)
 	if err != nil {
@@ -267,21 +275,47 @@ func (s *Store) UpsertAnswer(ctx context.Context, p AnswerParams) (*Answer, erro
 	if err != nil {
 		return nil, fmt.Errorf("questionnaire: marshal citations: %w", err)
 	}
-	row, err := q.UpsertQuestionnaireAnswer(ctx, dbx.UpsertQuestionnaireAnswerParams{
-		ID:          pgUUID(uuid.New().String()),
-		TenantID:    pgUUID(tenant),
-		QuestionID:  pgUUID(p.QuestionID),
-		AnswerValue: p.AnswerValue,
-		Narrative:   p.Narrative,
-		Citations:   citations,
-		AuthoredBy:  p.AuthoredBy,
-	})
+	if err := lockQuestion(ctx, tx, tenant, p.QuestionID); err != nil {
+		return nil, err
+	}
+	approved, err := lockApprovedAnswer(ctx, tx, tenant, p.QuestionID)
 	if err != nil {
-		return nil, fmt.Errorf("questionnaire: upsert answer: %w", err)
+		return nil, err
+	}
+	unchanged := false
+	if approved != nil {
+		if unchanged, err = sameAnswer(*approved, p); err != nil {
+			return nil, err
+		}
+	}
+	var row dbx.QuestionnaireAnswer
+	if unchanged {
+		row = *approved
+	} else {
+		row, err = q.UpsertQuestionnaireAnswer(ctx, dbx.UpsertQuestionnaireAnswerParams{
+			ID:          pgUUID(uuid.New().String()),
+			TenantID:    pgUUID(tenant),
+			QuestionID:  pgUUID(p.QuestionID),
+			AnswerValue: p.AnswerValue,
+			Narrative:   p.Narrative,
+			Citations:   citations,
+			AuthoredBy:  p.AuthoredBy,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("questionnaire: upsert answer: %w", err)
+		}
+		if approved != nil {
+			if row, err = withdrawApproval(ctx, tx, tenant, p.Actor, *approved); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	// Optionally save to AnswerLibrary keyed on SCF anchor.
 	if p.SaveToLibrary && p.SCFAnchorIDHint != "" && p.Narrative != "" {
+		if row.AiAssisted && !row.HumanApproved {
+			return nil, ErrUnapprovedDraft
+		}
 		_, err := q.InsertAnswerLibraryEntry(ctx, dbx.InsertAnswerLibraryEntryParams{
 			ID:             pgUUID(uuid.New().String()),
 			TenantID:       pgUUID(tenant),
@@ -434,6 +468,7 @@ func rowToAnswer(r dbx.QuestionnaireAnswer) *Answer {
 		ModelName:     r.ModelName,
 		ModelVersion:  r.ModelVersion,
 		ModelProvider: r.ModelProvider,
+		ContentHash:   approvalreset.AnswerHash(r),
 	}
 }
 

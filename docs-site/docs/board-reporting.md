@@ -71,7 +71,8 @@ A 6-12 page board-ready document. Same data, deeper cuts:
 - **Audit posture** — open AuditPeriods, frozen periods this quarter,
   open findings, POA&M status
 - **Narrative** — five auto-drafted sections, every one human-approved
-  before the pack is exported
+  before the pack is published. A draft can be exported; it labels each
+  section approved or not approved
 
 The pack is a three-step flow — generate, approve each narrative section,
 then publish — because no AI-drafted section leaves the system unapproved:
@@ -85,7 +86,9 @@ curl -fsS -X POST http://localhost:8080/v1/board-packs \
 
 # 2. Approve each narrative section in the web app, on the pack's page
 #    (/board-packs/<id>), as a tenant admin. Approval takes a web sign-in;
-#    an API key or CLI token is refused (#3329).
+#    an API key or CLI token is refused (#3329). The approval sends the hash
+#    of the section shown (section_hashes[<key>]) and is refused with 409 if
+#    the section changed since the page loaded it; review it and approve again.
 
 # 3. Publish, then export.
 curl -fsS -X POST http://localhost:8080/v1/board-packs/<id>/publish \
@@ -113,9 +116,14 @@ reports see the approved sections only.
   page loaded it; reload and look again.
 - Approved narrative text is not yet included in the board pack.
 
-The API equivalents are `GET /v1/board/narrative?period_end=YYYY-MM-DD` and
-`POST /v1/board/narrative/reject` with `{"record_id": "...", "content_hash": "..."}`,
-both taken from the read.
+The API equivalents are `GET /v1/board/narrative?period_end=YYYY-MM-DD`,
+`POST /v1/board/narrative/approve` with
+`{"record_id": "...", "final_text": "...", "content_hash": "..."}`, and
+`POST /v1/board/narrative/reject` with
+`{"record_id": "...", "content_hash": "..."}`. Take `record_id` and
+`content_hash` from the read whose text you reviewed. Both answer 409 when the
+section has changed since that read. Approving takes a web sign-in, so an API
+key or CLI token is refused on the approve call (#3329).
 
 ## How the AI-drafted narrative is bounded
 
@@ -125,7 +133,11 @@ risk feature if it hallucinates. security-atlas's
 constrains it strictly:
 
 - The narrative is **drafted**, never published. Every section requires
-  one-click human approval before the pack exports.
+  one-click human approval before the pack is published. Draft packs export
+  too, with each section labelled.
+- An approval covers the content that was shown. Editing an approved section
+  withdraws its approval, and an approval of content that has since changed
+  is refused (409).
 - The draft cites the metrics it relied on. A reader can click any
   number and see the underlying evidence record.
 - The model name, model version, and the diff between AI draft and

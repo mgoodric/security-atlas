@@ -536,10 +536,18 @@ func TestPackStore_UpdateSection_DraftMutation(t *testing.T) {
 	updated, err := store.UpdateSection(ctx, stored.ID, board.SectionEdit{
 		SectionKey:   board.SectionAsks,
 		OverrideText: &override,
-		Approved:     &approved,
 	})
 	if err != nil {
 		t.Fatalf("UpdateSection (asks): %v", err)
+	}
+	// Approval is its own call: it covers the text as stored (AC-5).
+	updated, err = store.UpdateSection(ctx, stored.ID, board.SectionEdit{
+		SectionKey:  board.SectionAsks,
+		Approved:    &approved,
+		ContentHash: board.SectionHash(updated.Content.Sections[board.SectionAsks]),
+	})
+	if err != nil {
+		t.Fatalf("UpdateSection (approve asks): %v", err)
 	}
 	asks := updated.Content.Sections[board.SectionAsks]
 	if asks.OverrideText != override {
@@ -638,12 +646,8 @@ func TestPackStore_Publish_Lifecycle(t *testing.T) {
 	}
 
 	// Approve every section in turn.
-	approved := true
 	for _, key := range board.SectionKeys {
-		if _, err := store.UpdateSection(ctx, stored.ID, board.SectionEdit{
-			SectionKey: key,
-			Approved:   &approved,
-		}); err != nil {
+		if _, err := store.UpdateSection(ctx, stored.ID, approveEdit(stored, key)); err != nil {
 			t.Fatalf("UpdateSection(approve %s): %v", key, err)
 		}
 	}

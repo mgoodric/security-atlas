@@ -269,6 +269,13 @@ was resolved rather than wished away.
 
 ## Changelog
 
+### 2026-12-23 · ISC-4 probe holds on the questionnaire export
+
+The 2026-10-29 entry below records ISC-4 as false on the questionnaire PDF
+export. `questionnaire.PDFItems` now leaves out an AI draft no human approved,
+and `isa/probes/human-approver-guard.sh` exits 0 with all three checks run. No
+claim changed; ticking ISC-4 is left to review.
+
 ### 2026-10-29 · ISC-2/3/4 probes land (security-atlas#1691)
 
 The three probes named in Test Strategy now exist. They were adopted from the

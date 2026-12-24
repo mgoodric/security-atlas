@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { ConfirmInline } from "@/components/ui/row-actions";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TONE_CHIP } from "@/components/board-pack/tone";
+import { APIError } from "@/lib/api/base";
 import { getMe } from "@/lib/api/me";
 import type { NarrativeViewModel } from "@/lib/board/narrative-ai";
 import {
@@ -31,6 +32,7 @@ import {
   getNarrative,
   regenerateWarning,
   rejectSection,
+  replacedEditsNote,
   shownAsApproved,
   storedText,
   withheldMessage,
@@ -69,7 +71,11 @@ function Section({
   // A changed record starts the editor again from the server and closes an
   // open confirmation, whose prompt was about the old one. The section stays
   // mounted, so focus can be put on its heading after an action.
-  const version = `${stored?.record_id ?? ""}:${stored?.updated_at ?? ""}`;
+  // The hash is part of it, so the text on screen and the hash an approval
+  // sends always come from the same read.
+  const version = `${stored?.record_id ?? ""}:${stored?.updated_at ?? ""}:${
+    stored?.content_hash ?? ""
+  }`;
   const [loaded, setLoaded] = useState(version);
   if (loaded !== version) {
     setLoaded(version);
@@ -94,9 +100,16 @@ function Section({
       else headingRef.current?.focus();
     },
   });
-  const approve = useMutation({
-    mutationFn: () => approveSection(stored?.record_id ?? "", text),
+  // The variable is whether the text had unsaved edits, for the 409 message.
+  const approve = useMutation<void, Error, boolean>({
+    mutationFn: () =>
+      approveSection(stored?.record_id ?? "", text, stored?.content_hash ?? ""),
     onSuccess: changed,
+    // Changed since it was read: show what is stored now. The approver reads
+    // it and approves again.
+    onError: async (error) => {
+      if (error instanceof APIError && error.status === 409) await changed();
+    },
   });
   const reject = useMutation({
     mutationFn: () =>
@@ -135,6 +148,10 @@ function Section({
     regenerate.isPending;
   const failure =
     approve.error ?? reject.error ?? regenerate.error ?? generate.error;
+  const replacedNote =
+    approve.error instanceof APIError
+      ? replacedEditsNote(approve.error.status, approve.variables === true)
+      : "";
   const citations = stored?.citations ?? [];
   const approved = stored ? shownAsApproved(stored, text) : false;
   const edited = stored ? text !== storedText(stored) : false;
@@ -253,7 +270,10 @@ function Section({
         ) : null}
         {failure ? (
           <Alert variant="destructive" data-testid="narrative-failure">
-            <AlertDescription>{failure.message}</AlertDescription>
+            <AlertDescription>
+              {failure.message}
+              {replacedNote ? ` ${replacedNote}` : null}
+            </AlertDescription>
           </Alert>
         ) : null}
 
@@ -288,7 +308,7 @@ function Section({
             {stored && !approved ? (
               <Button
                 disabled={busy || blocker !== ""}
-                onClick={() => start(() => approve.mutate())}
+                onClick={() => start(() => approve.mutate(edited))}
                 data-testid="narrative-approve"
               >
                 {approve.isPending ? "Approving…" : "Approve section"}

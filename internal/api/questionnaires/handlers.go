@@ -34,6 +34,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
+	"github.com/mgoodric/security-atlas/internal/approvalreset"
 	"github.com/mgoodric/security-atlas/internal/authz"
 	"github.com/mgoodric/security-atlas/internal/pdfrender"
 	"github.com/mgoodric/security-atlas/internal/qaisuggest"
@@ -317,6 +318,7 @@ func (h *Handler) UpsertAnswer(w http.ResponseWriter, r *http.Request) {
 		httpresp.WriteError(w, http.StatusBadRequest, invalidCitationMsg)
 		return
 	}
+	cred, _ := authctx.CredentialFromContext(ctx)
 	a, err := h.store.UpsertAnswer(ctx, questionnaire.AnswerParams{
 		QuestionID:      qid,
 		AnswerValue:     req.AnswerValue,
@@ -326,9 +328,15 @@ func (h *Handler) UpsertAnswer(w http.ResponseWriter, r *http.Request) {
 		SaveToLibrary:   req.SaveToLibrary,
 		SCFAnchorIDHint: req.SCFAnchorID,
 		SourceLabel:     req.SourceLabel,
+		Actor:           credstore.PrincipalOf(cred),
 	})
 	if errors.Is(err, questionnaire.ErrInvalidCitation) {
 		httpresp.WriteError(w, http.StatusBadRequest, invalidCitationMsg)
+		return
+	}
+	if errors.Is(err, questionnaire.ErrUnapprovedDraft) {
+		httpresp.WriteError(w, http.StatusConflict,
+			"an unapproved AI draft cannot be saved to the answer library; approve it first, or save without the library option")
 		return
 	}
 	if err != nil {
@@ -525,10 +533,16 @@ func (h *Handler) AIApprove(w http.ResponseWriter, r *http.Request) {
 		AnswerValue: req.AnswerValue,
 		// The approver is the authenticated credential — NEVER client-supplied
 		// (a caller cannot approve "as" someone else).
-		Approver: cred.ID,
+		Approver:    credstore.PrincipalOf(cred),
+		ContentHash: req.ContentHash,
 	})
 	if err != nil {
+		var refused *qaisuggest.UnapprovableError
 		switch {
+		case errors.Is(err, approvalreset.ErrContentChanged):
+			httpresp.WriteError(w, http.StatusConflict, err.Error())
+		case errors.As(err, &refused):
+			httpresp.WriteError(w, http.StatusUnprocessableEntity, refused.Error())
 		case errors.Is(err, qaisuggest.ErrApproverRequired):
 			// Should be unreachable (cred.ID is always set) but maps cleanly.
 			httpresp.WriteError(w, http.StatusBadRequest, "approver is required")
@@ -577,7 +591,7 @@ func (h *Handler) AIReject(w http.ResponseWriter, r *http.Request) {
 	rejected, err := h.suggest.Reject(ctx, qaisuggest.RejectParams{
 		AnswerID: answerID,
 		// The actor is the authenticated credential — NEVER client-supplied.
-		Actor: cred.ID,
+		Actor: credstore.PrincipalOf(cred),
 	})
 	if err != nil {
 		switch {
@@ -705,6 +719,7 @@ type aiApproveRequest struct {
 	AnswerID    string `json:"answer_id"`
 	Narrative   string `json:"narrative"`
 	AnswerValue string `json:"answer_value"`
+	ContentHash string `json:"content_hash"`
 }
 
 type aiRejectRequest struct {
@@ -772,7 +787,7 @@ func (h *Handler) MappingApprove(w http.ResponseWriter, r *http.Request) {
 		httpresp.WriteError(w, http.StatusBadRequest, "proposalID must be a uuid")
 		return
 	}
-	out, err := h.mappingSuggest.Approve(ctx, proposalID, cred.ID)
+	out, err := h.mappingSuggest.Approve(ctx, proposalID, credstore.PrincipalOf(cred))
 	if err != nil {
 		switch {
 		case errors.Is(err, qmapsuggest.ErrApproverRequired):
@@ -808,7 +823,7 @@ func (h *Handler) MappingReject(w http.ResponseWriter, r *http.Request) {
 		httpresp.WriteError(w, http.StatusBadRequest, "proposalID must be a uuid")
 		return
 	}
-	out, err := h.mappingSuggest.Reject(ctx, proposalID, cred.ID)
+	out, err := h.mappingSuggest.Reject(ctx, proposalID, credstore.PrincipalOf(cred))
 	if err != nil {
 		if errors.Is(err, qmapsuggest.ErrProposalNotFound) {
 			httpresp.WriteError(w, http.StatusNotFound, "mapping proposal not found")
@@ -831,5 +846,5 @@ func (h *Handler) tenantCred(r *http.Request) (context.Context, credstore.Creden
 	if !found || c.TenantID == "" {
 		return nil, credstore.Credential{}, false
 	}
-	return r.Context(), c, true
+	return approvalreset.WithActor(r.Context(), credstore.PrincipalOf(c)), c, true
 }

@@ -8,7 +8,8 @@
 // impossible (P0-440-2). There is no auto-approve path: this route is the only
 // way an AI-drafted section becomes approved.
 //
-// Body forwarded verbatim: { record_id, final_text }.
+// Body forwarded verbatim: { record_id, final_text, content_hash }. A 409
+// means the section changed since it was read.
 //
 // Constitutional invariants:
 //   * Invariant 6: bearer-forward only; RLS enforces tenancy.

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/llm"
 )
 
@@ -57,8 +58,9 @@ func (a *auditSink) Write(ctx context.Context, g llm.Generation) error {
 // unapproved) and approves a section on a separate operator action — guardrail
 // 2/3's current-state half. Production is *Store.
 type DraftStore interface {
-	PersistDraft(ctx context.Context, section SectionKey, periodEnd, rawDraft string, citationsJSON []byte, prov Provenance) (string, error)
-	Approve(ctx context.Context, recordID uuid.UUID, finalText, approver string) (ApprovedSection, error)
+	PersistDraft(ctx context.Context, section SectionKey, periodEnd, rawDraft string, citationsJSON []byte, prov Provenance) (string, string, error)
+	Approve(ctx context.Context, p ApproveParams, check ApprovalCheck) (ApprovedSection, error)
+	GetSection(ctx context.Context, recordID uuid.UUID) (dbx.BoardNarrativeSection, error)
 }
 
 // Provenance is the model + author metadata persisted onto a draft (the
@@ -240,7 +242,7 @@ func (s *Service) GenerateSection(ctx context.Context, section SectionKey, p Gen
 	if jerr != nil {
 		return SectionResult{}, fmt.Errorf("boardnarrative: marshal citations: %w", jerr)
 	}
-	recordID, perr := s.store.PersistDraft(ctx, section, p.PeriodEnd, res.Text, citationsJSON, Provenance{
+	recordID, contentHash, perr := s.store.PersistDraft(ctx, section, p.PeriodEnd, res.Text, citationsJSON, Provenance{
 		AuthoredBy:    p.AuthoredBy,
 		PromptVersion: def.PromptVersion,
 		ModelName:     res.ModelName,
@@ -252,6 +254,7 @@ func (s *Service) GenerateSection(ctx context.Context, section SectionKey, p Gen
 	}
 
 	out.RecordID = recordID
+	out.ContentHash = contentHash
 	out.Draft = res.Text
 	out.Citations = citations
 	return out, nil
@@ -289,6 +292,8 @@ type ApproveParams struct {
 	RecordID  uuid.UUID
 	FinalText string
 	Approver  string
+	// ContentHash is the hash of the section the approver was shown.
+	ContentHash string
 }
 
 // Approve is the one-click human approval of a section draft (guardrail 2 — per
@@ -311,11 +316,23 @@ func (s *Service) Approve(ctx context.Context, p ApproveParams) (ApprovedSection
 	}); err != nil {
 		return ApprovedSection{}, ErrApproverRequired
 	}
-	approved, err := s.store.Approve(ctx, p.RecordID, p.FinalText, p.Approver)
+	rec, err := s.store.GetSection(ctx, p.RecordID)
 	if err != nil {
 		return ApprovedSection{}, err
 	}
-	return approved, nil
+	// The period's figures are read before the row lock; section and period
+	// are fixed for a record. A read failure matters only if the check needs
+	// the figures.
+	var (
+		rollup    Rollup
+		rollupErr error
+	)
+	if p.FinalText != rec.RawDraft {
+		rollup, rollupErr = s.rollups.SectionRollup(ctx, SectionKey(rec.SectionKey), rec.PeriodEnd)
+	}
+	return s.store.Approve(ctx, p, func(ctx context.Context, row dbx.BoardNarrativeSection, res CitationResolver) error {
+		return checkFinalText(ctx, res, row, p.FinalText, rollup, rollupErr)
+	})
 }
 
 // isCloudProvider reports whether the resolved model provider is a cloud LLM

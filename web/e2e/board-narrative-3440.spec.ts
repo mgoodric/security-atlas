@@ -79,7 +79,11 @@ async function open(
         return route.fulfill(json({ error: opts.approveRefusal }, 403));
       }
       const s = sections.find((x) => x.record_id === body.record_id)!;
+      if (body.content_hash !== s.content_hash) {
+        return route.fulfill(json({ error: "the content changed" }, 409));
+      }
       Object.assign(s, {
+        content_hash: `${s.content_hash}-approved`,
         human_approved: true,
         final_text: body.final_text,
         updated_at: "2026-07-02T00:00:00Z",
@@ -133,6 +137,7 @@ test("approving one section records it and leaves the others alone", async ({
       body: {
         record_id: "rec-control_coverage_summary",
         final_text: text,
+        content_hash: "hash-control_coverage_summary",
       },
     },
   ]);
@@ -282,6 +287,28 @@ test("a changed record closes an open confirmation", async ({
     .getByTestId("narrative-approve")
     .click();
   await expect(coverage.getByTestId("narrative-confirm")).toHaveCount(0);
+  expect(sent.map((s) => s.path)).toEqual(["approve"]);
+});
+
+test("approving a section that has since changed shows the new text", async ({
+  authedPage: page,
+}) => {
+  const sections = [record("control_coverage_summary")];
+  const sent = await open(page, sections);
+  const coverage = card(page, "control_coverage_summary");
+  await expect(coverage.getByTestId("narrative-approve")).toBeEnabled();
+
+  const newer = `Newer coverage text (${CONTROL}).`;
+  Object.assign(sections[0], { draft: newer, content_hash: "hash-newer" });
+  await coverage.getByTestId("narrative-approve").click();
+
+  await expect(coverage.getByTestId("narrative-text")).toHaveValue(newer);
+  await expect(coverage.getByTestId("narrative-failure")).toContainText(
+    "the content changed",
+  );
+  await expect(coverage.getByTestId("narrative-state")).toHaveText(
+    "Not approved",
+  );
   expect(sent.map((s) => s.path)).toEqual(["approve"]);
 });
 

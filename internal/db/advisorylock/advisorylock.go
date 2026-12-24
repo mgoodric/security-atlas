@@ -124,6 +124,10 @@ const (
 	// pending cap holds under concurrency (#3287). Key: hashtext(tenant
 	// uuid || ':' || principal).
 	MCPProposalCap Namespace = 23
+	// NarrativeDraft serialises drafts of one board-narrative section, so an
+	// approval of a just-created row is seen by the draft replacing it. Key:
+	// hashtext(tenant uuid || '|' || period_end || '|' || section_key).
+	NarrativeDraft Namespace = 24
 )
 
 // Keys within IntegrationTestSeed. Distinct values; never reuse one.
@@ -168,6 +172,7 @@ func All() []Entry {
 		{AuditFinding, "audit_finding"},
 		{ControlEvaluationFailure, "control_evaluation_failure"},
 		{MCPProposalCap, "mcp_proposal_cap"},
+		{NarrativeDraft, "narrative_draft"},
 	}
 }
 

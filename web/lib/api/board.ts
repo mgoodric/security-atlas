@@ -103,6 +103,8 @@ export type BoardPack = {
   status: string;
   content: BoardPackContent;
   narrative_md: string;
+  // Names each section's content; approving a section sends its hash back.
+  section_hashes?: Record<string, string>;
   published_by?: string;
   published_at?: string;
   created_at: string;
@@ -227,12 +229,17 @@ export function updateBoardPackSection(
 export function approveBoardPackSection(
   id: string,
   key: string,
+  contentHash: string,
 ): Promise<BoardPack> {
   return boardPackJSON<BoardPack>(
     `/api/board-packs/${encodeURIComponent(id)}/sections/${encodeURIComponent(
       key,
     )}/approve`,
-    { method: "POST" },
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content_hash: contentHash }),
+    },
   );
 }
 

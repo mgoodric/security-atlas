@@ -65,7 +65,8 @@ export function ReviewQueue({
 }: ReviewQueueProps) {
   const [tab, setTab] = useState<Tab>("drafts");
   const [index, setIndex] = useState(0);
-  const [editDraft, setEditDraft] = useState<string | null>(null);
+  // The operator's edit, with the hash of the draft it was made on.
+  const [edit, setEdit] = useState<{ text: string; hash: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // #2280: Reject fires at once, so it asks first. Holds the answer id, so
@@ -82,9 +83,13 @@ export function ReviewQueue({
   // react-hooks/set-state-in-effect pattern).
   const currentAnswerId = current?.answerId ?? "";
   useEffect(() => {
-    const t = setTimeout(() => setEditDraft(null), 0);
+    const t = setTimeout(() => setEdit(null), 0);
     return () => clearTimeout(t);
   }, [currentAnswerId]);
+
+  // The stored draft moved under an edit: approval waits for a decision.
+  const staleEdit =
+    edit !== null && current !== null && edit.hash !== current.contentHash;
 
   const insufficient = useMemo(
     () => outcomeRows(runDetail, questions, "insufficient_evidence"),
@@ -131,7 +136,12 @@ export function ReviewQueue({
           : `/api/questionnaires/${questionnaireID}/answers/${questionId}/ai-reject`;
       const body =
         kind === "approve"
-          ? approveRequestBody(answerId, editDraft ?? current?.narrative ?? "")
+          ? approveRequestBody(
+              answerId,
+              edit?.text ?? current?.narrative ?? "",
+              current?.answerValue,
+              current?.contentHash,
+            )
           : rejectRequestBody(answerId);
       const res = await fetch(path, {
         method: "POST",
@@ -141,6 +151,8 @@ export function ReviewQueue({
       if (!res.ok) {
         const msg = await upstreamErrorMessage(res);
         setError(msg);
+        // Refetch so the draft on screen is the stored one.
+        if (res.status === 409) onChanged();
         return;
       }
       setConfirmingReject(null);
@@ -307,13 +319,43 @@ export function ReviewQueue({
               </span>
             </div>
 
+            {current.answerValue ? (
+              <p data-testid="review-answer-value" className="text-xs">
+                Answer: {current.answerValue}
+              </p>
+            ) : null}
+
             {/* Inline edit: the edited text is what approval stores (AC-5). */}
             <textarea
               data-testid="review-draft-text"
-              value={editDraft ?? current.narrative}
-              onChange={(e) => setEditDraft(e.target.value)}
+              value={edit?.text ?? current.narrative}
+              onChange={(e) =>
+                setEdit({
+                  text: e.target.value,
+                  hash: edit?.hash ?? current.contentHash,
+                })
+              }
               className="w-full min-h-32 p-3 text-sm border border-border rounded-md bg-card focus:outline-none focus:ring-2 focus:ring-ring"
             />
+
+            {staleEdit ? (
+              <Alert data-testid="review-draft-changed">
+                <AlertTitle>
+                  This draft changed while you were editing
+                </AlertTitle>
+                <AlertDescription>
+                  <p className="whitespace-pre-wrap">{current.narrative}</p>
+                  <button
+                    type="button"
+                    data-testid="review-use-stored"
+                    onClick={() => setEdit(null)}
+                    className="underline"
+                  >
+                    Discard my edit and review the stored draft
+                  </button>
+                </AlertDescription>
+              </Alert>
+            ) : null}
 
             <div
               data-testid="review-citations"
@@ -336,7 +378,7 @@ export function ReviewQueue({
               <button
                 type="button"
                 data-testid="review-approve"
-                disabled={!current.canApprove || busy}
+                disabled={!current.canApprove || busy || staleEdit}
                 onClick={() => {
                   void submitOne(
                     "approve",

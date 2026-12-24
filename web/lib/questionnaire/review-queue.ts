@@ -62,6 +62,9 @@ export interface ReviewDraft {
   questionText: string;
   answerId: string;
   narrative: string;
+  answerValue: string;
+  // Names the content shown here; approval sends it back.
+  contentHash: string;
   citations: CitationLink[];
   // A draft with zero resolved citations must never be approvable
   // (P0-757-2). The server never persists one; this is defense-in-depth.
@@ -154,6 +157,8 @@ export function pendingDrafts(questions: Question[]): ReviewDraft[] {
       questionText: q.text,
       answerId: a.id,
       narrative: a.narrative,
+      answerValue: a.answer_value,
+      contentHash: a.content_hash ?? "",
       citations,
       canApprove: citations.length > 0,
       cloudRouted: isCloudProvider(a.model_provider),
@@ -174,13 +179,21 @@ export interface ApproveRequest {
   answer_id: string;
   narrative: string;
   answer_value: string;
+  content_hash: string;
 }
 
 export function approveRequestBody(
   answerId: string,
   narrative: string,
+  answerValue = "",
+  contentHash = "",
 ): ApproveRequest {
-  return { answer_id: answerId, narrative, answer_value: "" };
+  return {
+    answer_id: answerId,
+    narrative,
+    answer_value: answerValue,
+    content_hash: contentHash,
+  };
 }
 
 export interface RejectRequest {

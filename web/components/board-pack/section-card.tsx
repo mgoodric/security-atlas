@@ -37,6 +37,10 @@ type SectionCardProps = {
   index: number;
   packID: string;
   section: BoardPackSection;
+  // Names the section as rendered here; approval sends it back.
+  contentHash: string;
+  // Called when an approval is refused because the section changed.
+  onStale: () => void;
   isPublished: boolean;
   canApprove: boolean;
   onMutated: (pack: BoardPack) => void;
@@ -59,6 +63,8 @@ export function SectionCard({
   index,
   packID,
   section,
+  contentHash,
+  onStale,
   isPublished,
   canApprove,
   onMutated,
@@ -66,6 +72,17 @@ export function SectionCard({
 }: SectionCardProps) {
   const [overrideText, setOverrideText] = useState(section.override_text);
   const [inputs, setInputs] = useState<BoardPackSectionInputs>({});
+  // A refetched section replaces the textarea unless it holds unsaved edits.
+  const [serverText, setServerText] = useState(section.override_text);
+  if (serverText !== section.override_text) {
+    setServerText(section.override_text);
+    if (overrideText === serverText) setOverrideText(section.override_text);
+  }
+  const unsaved =
+    overrideText !== section.override_text || Object.keys(inputs).length > 0;
+  // A change can withdraw an approval, here or through a derived section.
+  const [wasApproved, setWasApproved] = useState(section.approved);
+  if (section.approved && !wasApproved) setWasApproved(true);
 
   const save = useMutation({
     mutationFn: () =>
@@ -73,12 +90,18 @@ export function SectionCard({
         override_text: overrideText,
         inputs: Object.keys(inputs).length > 0 ? inputs : undefined,
       }),
-    onSuccess: onMutated,
+    onSuccess: (pack) => {
+      setInputs({});
+      onMutated(pack);
+    },
   });
 
   const approve = useMutation({
-    mutationFn: () => approveBoardPackSection(packID, section.key),
+    mutationFn: () => approveBoardPackSection(packID, section.key, contentHash),
     onSuccess: onMutated,
+    onError: (err) => {
+      if (err instanceof APIError && err.status === 409) onStale();
+    },
   });
 
   const isHumanAuthored = HUMAN_AUTHORED_SECTIONS.has(section.key);
@@ -110,6 +133,19 @@ export function SectionCard({
           {section.approved ? "approved" : "not approved"}
         </Badge>
       </header>
+
+      {wasApproved && !section.approved && (
+        <Alert
+          className="mb-5"
+          data-testid={`section-reapproval-${section.key}`}
+        >
+          <AlertTitle>New approval needed</AlertTitle>
+          <AlertDescription>
+            This section changed after it was approved. Review it and approve it
+            again before publishing.
+          </AlertDescription>
+        </Alert>
+      )}
 
       {children && <div className="mb-5">{children}</div>}
 
@@ -169,7 +205,9 @@ export function SectionCard({
           </Button>
           <Button
             size="sm"
-            disabled={approve.isPending || section.approved}
+            disabled={
+              approve.isPending || save.isPending || section.approved || unsaved
+            }
             onClick={() => approve.mutate()}
             data-testid={`approve-section-${section.key}`}
           >
@@ -179,6 +217,14 @@ export function SectionCard({
                 ? "Approving…"
                 : "Approve section"}
           </Button>
+          {unsaved && (
+            <span
+              className="self-center text-xs text-muted-foreground"
+              data-testid={`section-unsaved-${section.key}`}
+            >
+              Save your changes before approving.
+            </span>
+          )}
         </div>
       )}
 

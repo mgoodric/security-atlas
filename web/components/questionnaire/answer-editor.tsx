@@ -21,9 +21,13 @@ import { AISuggestPanel } from "./ai-suggest-panel";
 import { CitationChips, CitationPicker } from "./citations";
 import { MappingSuggestPanel } from "./mapping-suggest-panel";
 import { SuggestionsPanel } from "./suggestions-panel";
-import type { Citation, Question } from "./types";
+import type { Answer, Citation, Question } from "./types";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { upstreamErrorMessage } from "@/lib/api/_shared";
+import {
+  type AnswerApproval,
+  answerApproval,
+} from "@/lib/questionnaire/approval";
 
 const AUTOSAVE_DEBOUNCE_MS = 500;
 
@@ -39,7 +43,7 @@ async function patchAnswer(
   questionnaireID: string,
   questionID: string,
   body: AnswerPatchBody,
-): Promise<void> {
+): Promise<Answer | null> {
   const res = await fetch(
     `/api/questionnaires/${questionnaireID}/answers/${questionID}`,
     {
@@ -52,6 +56,7 @@ async function patchAnswer(
     const msg = await upstreamErrorMessage(res);
     throw new Error(msg);
   }
+  return (await res.json().catch(() => null)) as Answer | null;
 }
 
 function normalizeCitations(raw: unknown): Citation[] {
@@ -73,12 +78,31 @@ function normalizeCitations(raw: unknown): Citation[] {
     }));
 }
 
+function snapshot(
+  answerValue: string,
+  narrative: string,
+  citations: Citation[],
+): string {
+  return JSON.stringify([
+    answerValue,
+    narrative,
+    citations.map((c) => `${c.type}:${c.id}`),
+  ]);
+}
+
 interface AnswerEditorProps {
   questionnaireID: string;
   question: Question;
+  // Called on leaving a question whose approval state changed here, so the
+  // list and review queue reload it.
+  onApprovalChanged?: () => void;
 }
 
-export function AnswerEditor({ questionnaireID, question }: AnswerEditorProps) {
+export function AnswerEditor({
+  questionnaireID,
+  question,
+  onApprovalChanged,
+}: AnswerEditorProps) {
   // Local state — autosave PATCHes to the server on a debounce.
   const [answerValue, setAnswerValue] = useState(
     question.answer?.answer_value ?? "",
@@ -95,6 +119,33 @@ export function AnswerEditor({ questionnaireID, question }: AnswerEditorProps) {
   );
   const [needsMapping, setNeedsMapping] = useState(question.needs_mapping);
 
+  // What the server holds, to tell unsaved edits apart.
+  const [stored, setStored] = useState(() =>
+    snapshot(answerValue, narrative, citations),
+  );
+  const unsaved = stored !== snapshot(answerValue, narrative, citations);
+  // Hash of the last save since an AI draft was made, else null.
+  const [savedHash, setSavedHash] = useState<string | null>(null);
+
+  const [approval, setApproval] = useState<AnswerApproval>(
+    answerApproval(question.answer),
+  );
+  const approvalChangedRef = useRef(false);
+  function updateApproval(next: AnswerApproval): void {
+    if (next === approval) return;
+    approvalChangedRef.current = true;
+    setApproval(next);
+  }
+  useEffect(
+    () => () => {
+      if (!approvalChangedRef.current) return;
+      approvalChangedRef.current = false;
+      onApprovalChanged?.();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [question.id],
+  );
+
   // When the selected question changes, reset local state to match.
   // The set-state-in-effect rule (react-hooks/set-state-in-effect)
   // requires that synchronous setState from inside an effect body be
@@ -106,10 +157,19 @@ export function AnswerEditor({ questionnaireID, question }: AnswerEditorProps) {
       setNarrative(question.answer?.narrative ?? "");
       setCitations(normalizeCitations(question.answer?.citations ?? []));
       setSaveToLibrary(false);
+      setApproval(answerApproval(question.answer));
       setSaveError(null);
       setSavedAt(null);
       setCurrentAnchorID(question.scf_anchor_id);
       setNeedsMapping(question.needs_mapping);
+      setStored(
+        snapshot(
+          question.answer?.answer_value ?? "",
+          question.answer?.narrative ?? "",
+          normalizeCitations(question.answer?.citations ?? []),
+        ),
+      );
+      setSavedHash(null);
       dirtyRef.current = false;
     }, 0);
     return () => clearTimeout(t);
@@ -143,7 +203,10 @@ export function AnswerEditor({ questionnaireID, question }: AnswerEditorProps) {
       scf_anchor_id: currentAnchorID,
     };
     try {
-      await patchAnswer(questionnaireID, question.id, body);
+      const saved = await patchAnswer(questionnaireID, question.id, body);
+      if (saved) updateApproval(answerApproval(saved));
+      setStored(snapshot(body.answer_value, body.narrative, body.citations));
+      setSavedHash(saved?.content_hash ?? null);
       setSaveError(null);
       setSavedAt(new Date().toISOString());
     } catch (err) {
@@ -234,15 +297,44 @@ export function AnswerEditor({ questionnaireID, question }: AnswerEditorProps) {
                 The draft is NOT binding until the operator approves it; on approve
                 the approved text becomes the stored narrative. */}
             <AISuggestPanel
+              key={question.id}
               questionnaireID={questionnaireID}
               questionID={question.id}
+              answerValue={answerValue}
+              unsavedEdits={unsaved}
+              savedHash={savedHash}
+              onDrafted={() => {
+                setSavedHash(null);
+                updateApproval("needed");
+              }}
               onApproved={(text) => {
-                markDirty();
+                // The approve call already stored the text; saving it again
+                // from here would send this editor's older citations.
+                dirtyRef.current = false;
+                setSavedHash(null);
+                updateApproval("approved");
                 setNarrative(text);
+                setStored(snapshot(answerValue, text, citations));
               }}
             />
           </>
         )}
+
+        {approval === "needed" ? (
+          <Alert data-testid="answer-editor-needs-approval">
+            <AlertDescription>
+              Needs approval: this answer is not approved. Add a citation if it
+              has none, then approve it in the review queue.
+            </AlertDescription>
+          </Alert>
+        ) : approval === "approved" ? (
+          <p
+            data-testid="answer-editor-approved"
+            className="text-xs text-muted-foreground"
+          >
+            Approved. Changing this answer will require a new approval.
+          </p>
+        ) : null}
 
         {/* yes / no / n.a. quick chips */}
         {question.answer_type === "yes_no" ||

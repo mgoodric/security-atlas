@@ -94,7 +94,7 @@ func VerifyNumbers(text string, allowed map[int]bool, periodEnd string) bool {
 	//   3. the exact period-end label.
 	// What remains is the section's actual numeric claims, every one of which
 	// must be a ground-truth value.
-	return allowedInts(stripNonClaims(text, periodEnd), allowed)
+	return len(badInts(stripNonClaims(text, periodEnd), allowed)) == 0
 }
 
 // stripNonClaims removes the number-shaped tokens that are not claims: list
@@ -105,14 +105,15 @@ func stripNonClaims(text, periodEnd string) string {
 	return stripLabelDate(stripped, periodEnd)
 }
 
-// allowedInts reports whether every integer token in text is allowed.
-func allowedInts(text string, allowed map[int]bool) bool {
+// badInts names the integer tokens in text that are not allowed.
+func badInts(text string, allowed map[int]bool) []string {
+	var bad []string
 	for _, n := range extractNumbers(text) {
 		if !allowed[n] {
-			return false
+			bad = append(bad, itoa(n))
 		}
 	}
-	return true
+	return bad
 }
 
 // decimalPattern matches a decimal number token ("41.9", "-0.5").
@@ -144,11 +145,18 @@ var leadingNumberPattern = regexp.MustCompile(`^-?\d+(?:\.\d+)?`)
 //     tenant-wide coverage, or "0%" for a tenant with no scoped framework
 //     fails even when the same integer is a legitimate count elsewhere.
 func verifyCoverageNumbers(text string, r Rollup) bool {
+	return len(coverageBadNumbers(text, r)) == 0 && coveragePercentsInPlace(text, r)
+}
+
+// coverageBadNumbers names the number tokens the coverage check refuses by
+// value.
+func coverageBadNumbers(text string, r Rollup) []string {
+	var bad []string
 	stripped := stripNonClaims(text, r.PeriodEnd)
 	allowedDecimal := r.coverageDecimal()
 	for _, d := range decimalPattern.FindAllString(stripped, -1) {
 		if d != allowedDecimal {
-			return false
+			bad = append(bad, d)
 		}
 	}
 	stripped = decimalPattern.ReplaceAllString(stripped, " ")
@@ -156,13 +164,10 @@ func verifyCoverageNumbers(text string, r Rollup) bool {
 	for _, p := range percentPattern.FindAllString(stripped, -1) {
 		n, err := strconv.Atoi(leadingNumberPattern.FindString(p))
 		if err != nil || !percents[n] {
-			return false
+			bad = append(bad, p)
 		}
 	}
-	if !coveragePercentsInPlace(text, r) {
-		return false
-	}
-	return allowedInts(stripped, r.AllowedNumbers())
+	return append(bad, badInts(stripped, r.AllowedNumbers())...)
 }
 
 // coveragePercentsInPlace checks each percentage field sits in its own item

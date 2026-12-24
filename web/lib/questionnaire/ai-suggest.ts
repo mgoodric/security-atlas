@@ -21,6 +21,7 @@ export interface AISuggestCitation {
 
 export interface AISuggestResponse {
   answer_id?: string;
+  content_hash?: string;
   question_id?: string;
   draft?: string;
   citations?: AISuggestCitation[];
@@ -48,6 +49,8 @@ export interface AISuggestViewModel {
   citations: AISuggestCitation[];
   // The persisted draft answer's id — needed to approve. Empty unless drafted.
   answerId: string;
+  // Names the stored draft; approval sends it back. Empty unless drafted.
+  contentHash: string;
   // True ONLY when the operator may approve: a drafted suggestion with at
   // least one resolved citation. This is the FE mirror of the server's
   // mandatory-citation gate — the approve button is disabled otherwise
@@ -100,6 +103,7 @@ export function toViewModel(r: AISuggestResponse): AISuggestViewModel {
       draft: "",
       citations: [],
       answerId: "",
+      contentHash: "",
       canApprove: false,
       message: suppressedMessage(r.reason),
       cloudRouted,
@@ -113,6 +117,7 @@ export function toViewModel(r: AISuggestResponse): AISuggestViewModel {
       draft: "",
       citations: [],
       answerId: "",
+      contentHash: "",
       canApprove: false,
       message: INSUFFICIENT_MESSAGE,
       cloudRouted,
@@ -137,6 +142,7 @@ export function toViewModel(r: AISuggestResponse): AISuggestViewModel {
     draft,
     citations,
     answerId,
+    contentHash: typeof r.content_hash === "string" ? r.content_hash : "",
     canApprove,
     message: canApprove
       ? ""
@@ -165,6 +171,7 @@ export function parseAISuggest(
       draft: "",
       citations: [],
       answerId: "",
+      contentHash: "",
       canApprove: false,
       message: msg,
       cloudRouted: false,
@@ -177,6 +184,7 @@ export function parseAISuggest(
       draft: "",
       citations: [],
       answerId: "",
+      contentHash: "",
       canApprove: false,
       message: "The AI response was malformed and cannot be approved.",
       cloudRouted: false,

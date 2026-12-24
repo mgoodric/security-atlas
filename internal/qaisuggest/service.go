@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/llm"
 )
 
@@ -38,8 +39,10 @@ type Service struct {
 // draft, approve a draft, reject (discard) a draft. Production is *Store; the
 // interface keeps the Service testable.
 type ApprovalStore interface {
-	PersistDraft(ctx context.Context, questionID uuid.UUID, narrative string, citationsJSON []byte, prov Provenance) (string, error)
-	Approve(ctx context.Context, answerID uuid.UUID, finalNarrative, answerValue, approver string) (ApprovedAnswer, error)
+	// PersistDraft returns the stored answer's id and content hash.
+	PersistDraft(ctx context.Context, questionID uuid.UUID, narrative string, citationsJSON []byte, prov Provenance) (string, string, error)
+	// Approve runs check on the locked row, in the transaction that writes.
+	Approve(ctx context.Context, p ApproveParams, check ApprovalCheck) (ApprovedAnswer, error)
 	RejectDraft(ctx context.Context, answerID uuid.UUID, actor string) (RejectedAnswer, error)
 }
 
@@ -150,7 +153,7 @@ func (s *Service) Suggest(ctx context.Context, p SuggestParams) (Suggestion, err
 	if jerr != nil {
 		return Suggestion{}, fmt.Errorf("qaisuggest: marshal citations: %w", jerr)
 	}
-	answerID, perr := s.store.PersistDraft(ctx, p.QuestionID, res.Text, citationsJSON, Provenance{
+	answerID, contentHash, perr := s.store.PersistDraft(ctx, p.QuestionID, res.Text, citationsJSON, Provenance{
 		AuthoredBy:    p.AuthoredBy,
 		PromptVersion: promptVersion,
 		ModelName:     res.ModelName,
@@ -162,6 +165,7 @@ func (s *Service) Suggest(ctx context.Context, p SuggestParams) (Suggestion, err
 	}
 
 	out.AnswerID = answerID
+	out.ContentHash = contentHash
 	out.Draft = res.Text
 	out.Citations = citations
 	return out, nil
@@ -174,6 +178,8 @@ type ApproveParams struct {
 	Narrative   string
 	AnswerValue string
 	Approver    string
+	// ContentHash is the hash of the answer the approver was shown.
+	ContentHash string
 }
 
 // Approve is the one-click human approval of a draft (AC-6/AC-7/AC-12). It
@@ -196,11 +202,9 @@ func (s *Service) Approve(ctx context.Context, p ApproveParams) (ApprovedAnswer,
 	}); err != nil {
 		return ApprovedAnswer{}, ErrApproverRequired
 	}
-	approved, err := s.store.Approve(ctx, p.AnswerID, p.Narrative, p.AnswerValue, p.Approver)
-	if err != nil {
-		return ApprovedAnswer{}, err
-	}
-	return approved, nil
+	return s.store.Approve(ctx, p, func(ctx context.Context, row dbx.QuestionnaireAnswer, res ApprovalResolver) error {
+		return checkFinalText(ctx, res, row.Citations, p.Narrative)
+	})
 }
 
 // RejectParams carries the reject action: which draft to discard + the

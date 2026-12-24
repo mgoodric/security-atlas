@@ -82,8 +82,11 @@ func TestPackGenerator_VendorBurndownFollowsSwitchAtGeneration(t *testing.T) {
 	if _, err := store.UpdateSection(ctx, after.ID, board.SectionEdit{SectionKey: board.SectionVendorBurndown, Approved: &approve}); !errors.Is(err, board.ErrUnknownSection) {
 		t.Fatalf("approving the omitted section: err = %v; want ErrUnknownSection", err)
 	}
+	if _, err := store.UpdateSection(ctx, after.ID, board.SectionEdit{SectionKey: "bogus", Approved: &approve}); !errors.Is(err, board.ErrUnknownSection) {
+		t.Fatalf("approving an unknown section: err = %v; want ErrUnknownSection", err)
+	}
 	for _, key := range after.Content.Keys() {
-		if _, err := store.UpdateSection(ctx, after.ID, board.SectionEdit{SectionKey: key, Approved: &approve}); err != nil {
+		if _, err := store.UpdateSection(ctx, after.ID, approveEdit(after, key)); err != nil {
 			t.Fatalf("approve %s: %v", key, err)
 		}
 	}

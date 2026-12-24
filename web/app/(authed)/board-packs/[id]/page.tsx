@@ -164,6 +164,8 @@ export default function BoardPackDetailPage({
               section={{ ...section, title: sectionLabel(key, section) }}
               isPublished={isPublished}
               canApprove={canApprove}
+              contentHash={pack.section_hashes?.[key] ?? ""}
+              onStale={() => void packQuery.refetch()}
               onMutated={onMutated}
             >
               <SectionStructured section={section} />

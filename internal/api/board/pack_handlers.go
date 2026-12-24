@@ -26,16 +26,21 @@
 package board
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/mgoodric/security-atlas/internal/api/authctx"
+	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
+	"github.com/mgoodric/security-atlas/internal/approvalreset"
 	board "github.com/mgoodric/security-atlas/internal/board"
 	"github.com/mgoodric/security-atlas/internal/moduleaccess"
 	"github.com/mgoodric/security-atlas/internal/pdfrender"
@@ -217,6 +222,7 @@ func (h *PackHandler) UpdateSection(w http.ResponseWriter, r *http.Request) {
 		SectionKey:   sectionKey,
 		OverrideText: req.OverrideText,
 		Inputs:       req.Inputs,
+		Actor:        approverName(ctx),
 	}
 	stored, err := h.store.UpdateSection(ctx, id, edit)
 	if err != nil {
@@ -224,6 +230,12 @@ func (h *PackHandler) UpdateSection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpresp.WriteJSON(w, http.StatusOK, packWireFromStored(stored))
+}
+
+// approverName names the person behind the request, stably across sessions.
+func approverName(ctx context.Context) string {
+	cred, _ := authctx.CredentialFromContext(ctx)
+	return credstore.PrincipalOf(cred)
 }
 
 // ApproveSection handles POST /v1/board-packs/{id}/sections/{key}/approve
@@ -248,10 +260,20 @@ func (h *PackHandler) ApproveSection(w http.ResponseWriter, r *http.Request) {
 	}
 	sectionKey := chi.URLParam(r, "key")
 
+	var req struct {
+		ContentHash string `json:"content_hash"`
+	}
+	// No body is a missing hash, which the store refuses with 409.
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		httpresp.WriteError(w, http.StatusBadRequest, "request body must be JSON")
+		return
+	}
 	approved := true
 	edit := board.SectionEdit{
-		SectionKey: sectionKey,
-		Approved:   &approved,
+		SectionKey:  sectionKey,
+		Approved:    &approved,
+		Actor:       approverName(ctx),
+		ContentHash: req.ContentHash,
 	}
 	stored, err := h.store.UpdateSection(ctx, id, edit)
 	if err != nil {
@@ -386,6 +408,11 @@ func (h *PackHandler) writePackError(w http.ResponseWriter, r *http.Request, err
 		httpresp.WriteError(w, http.StatusNotFound, "unknown board pack section key")
 	case errors.Is(err, board.ErrPackNotDraft):
 		httpresp.WriteError(w, http.StatusConflict, "board pack is published and immutable")
+	case errors.Is(err, approvalreset.ErrContentChanged):
+		httpresp.WriteError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, board.ErrPackSectionMissing):
+		httpresp.WriteError(w, http.StatusConflict,
+			"this board pack was stored without a section it now needs and cannot be changed or published; generate a new pack")
 	case errors.Is(err, board.ErrPackNotReady):
 		httpresp.WriteError(w, http.StatusConflict, err.Error())
 	default:
@@ -404,10 +431,12 @@ type packWire struct {
 	Status      string     `json:"status"`
 	Content     board.Pack `json:"content"`
 	NarrativeMd string     `json:"narrative_md"`
-	PublishedBy string     `json:"published_by,omitempty"`
-	PublishedAt string     `json:"published_at,omitempty"`
-	CreatedAt   string     `json:"created_at"`
-	UpdatedAt   string     `json:"updated_at"`
+	// SectionHashes names each section's content; approve takes it back.
+	SectionHashes map[string]string `json:"section_hashes"`
+	PublishedBy   string            `json:"published_by,omitempty"`
+	PublishedAt   string            `json:"published_at,omitempty"`
+	CreatedAt     string            `json:"created_at"`
+	UpdatedAt     string            `json:"updated_at"`
 }
 
 func packWireFromStored(sp board.StoredPack) packWire {
@@ -418,6 +447,10 @@ func packWireFromStored(sp board.StoredPack) packWire {
 		Content:     sp.Content,
 		NarrativeMd: sp.NarrativeMd,
 		PublishedBy: sp.PublishedBy,
+	}
+	pw.SectionHashes = make(map[string]string, len(sp.Content.Sections))
+	for key, sec := range sp.Content.Sections {
+		pw.SectionHashes[key] = board.SectionHash(sec)
 	}
 	if !sp.PublishedAt.IsZero() {
 		pw.PublishedAt = sp.PublishedAt.UTC().Format(time.RFC3339)

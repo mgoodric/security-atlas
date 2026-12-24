@@ -66,6 +66,7 @@ func (f mapReader) ResolveAnchorInRelease(context.Context, string, string) (qmap
 type mapStore struct {
 	approveErr error
 	rejectErr  error
+	rejectedBy string
 }
 
 func (f *mapStore) PersistProposal(context.Context, uuid.UUID, qmapsuggest.Candidate, string, []string, qmapsuggest.Provenance) (string, error) {
@@ -83,7 +84,8 @@ func (f *mapStore) Approve(_ context.Context, id uuid.UUID, approver string) (qm
 	}, nil
 }
 
-func (f *mapStore) Reject(_ context.Context, id uuid.UUID, _ string) (qmapsuggest.RejectedProposal, error) {
+func (f *mapStore) Reject(_ context.Context, id uuid.UUID, actor string) (qmapsuggest.RejectedProposal, error) {
+	f.rejectedBy = actor
 	if f.rejectErr != nil {
 		return qmapsuggest.RejectedProposal{}, f.rejectErr
 	}
@@ -343,5 +345,31 @@ func TestMappingReject_OK(t *testing.T) {
 	}
 	if out.Status != "rejected" || out.ProposalID != testProposal {
 		t.Errorf("reject body: got %+v", out)
+	}
+}
+
+func TestMappingDecisions_RecordThePrincipal(t *testing.T) {
+	t.Parallel()
+	user := uuid.NewString()
+	cred := credstore.Credential{ID: "jwt:" + uuid.NewString(), UserID: "user:" + user, TenantID: testTenant, IsAdmin: true}
+	store := &mapStore{}
+	h := mappingHandler(mapReader{}, store)
+	params := map[string]string{"proposalID": testProposal}
+
+	w := route(h.MappingApprove, reqWith(t, "POST", "/x", testTenant, &cred), params)
+	var out qmapsuggest.ApprovedProposal
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if out.HumanApprover != user {
+		t.Errorf("approver = %q, want %q", out.HumanApprover, user)
+	}
+
+	w = route(h.MappingReject, reqWith(t, "POST", "/x", testTenant, &cred), params)
+	if w.Code != http.StatusOK {
+		t.Fatalf("reject = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	if store.rejectedBy != user {
+		t.Errorf("rejecter = %q, want %q", store.rejectedBy, user)
 	}
 }

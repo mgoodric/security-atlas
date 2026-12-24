@@ -25,12 +25,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/mgoodric/security-atlas/internal/approvalreset"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
@@ -165,7 +167,7 @@ func (s *PackStore) Insert(ctx context.Context, p Pack, narrativeMd string, gene
 		if err != nil {
 			return fmt.Errorf("insert board pack: %w", err)
 		}
-		stored, err = storedPackFromRow(row)
+		stored, err = storedPackFromRow(ctx, row)
 		return err
 	})
 	if err != nil {
@@ -189,7 +191,7 @@ func (s *PackStore) Get(ctx context.Context, id uuid.UUID) (StoredPack, error) {
 		if err != nil {
 			return fmt.Errorf("get board pack: %w", err)
 		}
-		stored, err = storedPackFromRow(row)
+		stored, err = storedPackFromRow(ctx, row)
 		return err
 	})
 	if err != nil {
@@ -208,7 +210,7 @@ func (s *PackStore) List(ctx context.Context) ([]StoredPack, error) {
 		}
 		out = make([]StoredPack, 0, len(rows))
 		for _, row := range rows {
-			sp, err := storedPackFromRow(row)
+			sp, err := storedPackFromRow(ctx, row)
 			if err != nil {
 				return err
 			}
@@ -226,7 +228,9 @@ func (s *PackStore) List(ctx context.Context) ([]StoredPack, error) {
 // it sets the section's override text and/or approval flag and/or operator
 // inputs, re-derives any computed fields (coverage delta, cost-per-point),
 // re-renders the whole-pack narrative, and writes the mutated content back
-// in one atomic UPDATE.
+// in one atomic UPDATE. A change to approved content withdraws the approval
+// and writes an audit row in the same transaction (see editPack); an edit
+// that changes nothing writes nothing.
 //
 // The mutation runs against the live stored content — the caller passes a
 // SectionEdit describing the change, NOT a whole replacement Pack, so two
@@ -240,9 +244,12 @@ func (s *PackStore) UpdateSection(ctx context.Context, id uuid.UUID, edit Sectio
 	}
 
 	var stored StoredPack
-	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
-		// Read the current row inside the same tx so the read + write are
-		// consistent.
+	err := s.inPgxTx(ctx, func(ctx context.Context, tx pgx.Tx, q *dbx.Queries, tenantID uuid.UUID) error {
+		// Lock, then read, so a concurrent approval or edit cannot land
+		// between the two.
+		if err := lockPack(ctx, tx, tenantID, id); err != nil {
+			return err
+		}
 		row, err := q.GetBoardPackByID(ctx, dbx.GetBoardPackByIDParams{
 			TenantID: pgUUID(tenantID),
 			ID:       pgUUID(id),
@@ -257,7 +264,7 @@ func (s *PackStore) UpdateSection(ctx context.Context, id uuid.UUID, edit Sectio
 			return ErrPackNotDraft
 		}
 
-		current, err := storedPackFromRow(row)
+		current, err := storedPackFromRow(ctx, row)
 		if err != nil {
 			return err
 		}
@@ -265,7 +272,29 @@ func (s *PackStore) UpdateSection(ctx context.Context, id uuid.UUID, edit Sectio
 		if current.Content.isOmitted(edit.SectionKey) {
 			return fmt.Errorf("%w: %q", ErrUnknownSection, edit.SectionKey)
 		}
-		mutated := applySectionEdit(current.Content, edit)
+		// An edit never adds a section the stored pack does not hold.
+		sec, ok := current.Content.Sections[edit.SectionKey]
+		if !ok {
+			return missingSectionError{key: edit.SectionKey}
+		}
+		// An approval names the stored content it was given for.
+		if edit.Approved != nil && *edit.Approved && edit.ContentHash != SectionHash(sec) {
+			return approvalreset.ErrContentChanged
+		}
+		mutated, reset, changed, err := editPack(current.Content, edit)
+		if err != nil {
+			return fmt.Errorf("board: apply section edit: %w", err)
+		}
+		if !changed {
+			stored = current
+			return nil
+		}
+		for _, key := range reset {
+			if err := approvalreset.Record(ctx, tx, tenantID, edit.Actor, "board_pack_section",
+				id.String()+"/"+key, "approved content changed"); err != nil {
+				return err
+			}
+		}
 
 		narrativeMd, err := RenderPackNarrative(mutated)
 		if err != nil {
@@ -290,7 +319,7 @@ func (s *PackStore) UpdateSection(ctx context.Context, id uuid.UUID, edit Sectio
 		if err != nil {
 			return fmt.Errorf("update board pack content: %w", err)
 		}
-		stored, err = storedPackFromRow(updated)
+		stored, err = storedPackFromRow(ctx, updated)
 		return err
 	})
 	if err != nil {
@@ -308,11 +337,17 @@ func (s *PackStore) UpdateSection(ctx context.Context, id uuid.UUID, edit Sectio
 //   - ErrPackNotFound  — id does not resolve in-tenant
 //   - ErrPackNotDraft  — the pack is already published
 //   - ErrPackNotReady  — at least one section is not approved
+//   - ErrPackSectionMissing — the stored pack lacks a section
 func (s *PackStore) Publish(ctx context.Context, id uuid.UUID, publishedBy string) (StoredPack, error) {
 	publishedAt := time.Now().UTC()
 
 	var stored StoredPack
-	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+	err := s.inPgxTx(ctx, func(ctx context.Context, tx pgx.Tx, q *dbx.Queries, tenantID uuid.UUID) error {
+		// Without the lock, an edit committing after this read would be
+		// overwritten by the content read here.
+		if err := lockPack(ctx, tx, tenantID, id); err != nil {
+			return err
+		}
 		row, err := q.GetBoardPackByID(ctx, dbx.GetBoardPackByIDParams{
 			TenantID: pgUUID(tenantID),
 			ID:       pgUUID(id),
@@ -327,8 +362,12 @@ func (s *PackStore) Publish(ctx context.Context, id uuid.UUID, publishedBy strin
 			return ErrPackNotDraft
 		}
 
-		current, err := storedPackFromRow(row)
+		current, err := storedPackFromRow(ctx, row)
 		if err != nil {
+			return err
+		}
+		// Before the gate, which would call a missing section unapproved.
+		if err := current.Content.checkSections(); err != nil {
 			return err
 		}
 		// D6 publish gate: every section must be approved.
@@ -362,7 +401,7 @@ func (s *PackStore) Publish(ctx context.Context, id uuid.UUID, publishedBy strin
 		if err != nil {
 			return fmt.Errorf("publish board pack: %w", err)
 		}
-		stored, err = storedPackFromRow(updated)
+		stored, err = storedPackFromRow(ctx, updated)
 		return err
 	})
 	if err != nil {
@@ -378,6 +417,8 @@ func (s *PackStore) Publish(ctx context.Context, id uuid.UUID, publishedBy strin
 //     override narrative. An empty string clears the override (the
 //     templated text takes over again — AC-2).
 //   - Approved (when non-nil) sets the per-section approval flag (AC-5).
+//     Ignored when the same edit changes content and Approved is true.
+//   - Actor is the caller, recorded when an edit withdraws an approval.
 //   - Inputs (when non-nil) carries operator-entered structured inputs for
 //     the operational_metrics / investment / coverage_trend sections
 //     (decisions D3 + D5).
@@ -386,6 +427,10 @@ type SectionEdit struct {
 	OverrideText *string
 	Approved     *bool
 	Inputs       *SectionInputs
+	Actor        string
+	// ContentHash is SectionHash of the section the approver was shown;
+	// required when Approved is true.
+	ContentHash string
 }
 
 // SectionInputs is the operator-entered structured payload for a section.
@@ -510,16 +555,27 @@ func recomputeDerived(sections map[string]Section) {
 
 // storedPackFromRow deserializes a `board_packs` row into a StoredPack. The
 // stored `content` JSONB is unmarshalled back into the Pack struct.
-func storedPackFromRow(row dbx.BoardPack) (StoredPack, error) {
+func storedPackFromRow(ctx context.Context, row dbx.BoardPack) (StoredPack, error) {
 	var content Pack
 	if err := json.Unmarshal(row.Content, &content); err != nil {
 		return StoredPack{}, fmt.Errorf("board: unmarshal pack content: %w", err)
+	}
+	// A draft's narrative is rendered on read: an approval does not re-render
+	// the stored text, and the narrative says which sections are approved.
+	narrative := row.NarrativeMd
+	if row.Status == PackStatusDraft {
+		content.Status = row.Status
+		md, err := draftNarrative(ctx, uuid.UUID(row.ID.Bytes), content, narrative, RenderPackNarrative)
+		if err != nil {
+			return StoredPack{}, err
+		}
+		narrative = md
 	}
 	sp := StoredPack{
 		ID:          uuid.UUID(row.ID.Bytes),
 		Status:      row.Status,
 		Content:     content,
-		NarrativeMd: row.NarrativeMd,
+		NarrativeMd: narrative,
 	}
 	if row.PeriodEnd.Valid {
 		sp.PeriodEnd = row.PeriodEnd.Time.Format("2006-01-02")
@@ -539,10 +595,46 @@ func storedPackFromRow(row dbx.BoardPack) (StoredPack, error) {
 	return sp, nil
 }
 
+// draftNarrative renders a draft. A pack stored without a section this release
+// has keeps its stored text; any other render error is returned.
+func draftNarrative(ctx context.Context, id uuid.UUID, content Pack, stored string,
+	render func(Pack) (string, error),
+) (string, error) {
+	md, err := render(content)
+	if errors.Is(err, ErrPackSectionMissing) {
+		var missing missingSectionError
+		errors.As(err, &missing)
+		slog.WarnContext(ctx, "board: draft pack is missing a section; serving its stored narrative",
+			"pack_id", id.String(), "section_key", missing.key)
+		return stored, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("board: render draft pack narrative: %w", err)
+	}
+	return md, nil
+}
+
 // inTx opens a transaction, applies the tenant GUC, runs fn, commits on
 // success. Mirrors board.Store.inTx (store.go) — kept as a separate method
 // on PackStore so the two stores stay independently testable.
 func (s *PackStore) inTx(ctx context.Context, fn func(context.Context, *dbx.Queries, uuid.UUID) error) error {
+	return s.inPgxTx(ctx, func(ctx context.Context, _ pgx.Tx, q *dbx.Queries, tenantID uuid.UUID) error {
+		return fn(ctx, q, tenantID)
+	})
+}
+
+// lockPack row-locks a draft pack. A published or absent pack matches no
+// row, and the read that follows reports which.
+func lockPack(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM board_packs WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+		tenantID, id); err != nil {
+		return fmt.Errorf("board: lock pack: %w", err)
+	}
+	return nil
+}
+
+// inPgxTx is inTx for a caller that also needs the transaction itself.
+func (s *PackStore) inPgxTx(ctx context.Context, fn func(context.Context, pgx.Tx, *dbx.Queries, uuid.UUID) error) error {
 	tenantStr, err := tenancy.TenantFromContext(ctx)
 	if err != nil {
 		return err
@@ -561,7 +653,7 @@ func (s *PackStore) inTx(ctx context.Context, fn func(context.Context, *dbx.Quer
 		return err
 	}
 	q := dbx.New(tx)
-	if err := fn(ctx, q, tenantID); err != nil {
+	if err := fn(ctx, tx, q, tenantID); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

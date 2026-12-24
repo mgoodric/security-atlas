@@ -34,6 +34,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	"github.com/mgoodric/security-atlas/internal/api/httpresp"
+	"github.com/mgoodric/security-atlas/internal/approvalreset"
 	"github.com/mgoodric/security-atlas/internal/authz"
 	"github.com/mgoodric/security-atlas/internal/boardnarrative"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
@@ -164,6 +165,8 @@ func (h *Handler) GenerateAll(w http.ResponseWriter, r *http.Request) {
 type approveRequest struct {
 	RecordID  string `json:"record_id"`
 	FinalText string `json:"final_text"`
+	// ContentHash is the hash of the section the approver was shown.
+	ContentHash string `json:"content_hash"`
 }
 
 // Approve is the one-click human approval of a section draft (guardrail 2 —
@@ -201,10 +204,18 @@ func (h *Handler) Approve(w http.ResponseWriter, r *http.Request) {
 		FinalText: req.FinalText,
 		// The approver is the authenticated credential — NEVER client-supplied
 		// (a caller cannot approve "as" someone else).
-		Approver: cred.ID,
+		Approver:    credstore.PrincipalOf(cred),
+		ContentHash: req.ContentHash,
 	})
 	if err != nil {
+		var refused *boardnarrative.UnapprovableError
 		switch {
+		case errors.Is(err, approvalreset.ErrContentChanged):
+			httpresp.WriteError(w, http.StatusConflict, err.Error())
+		case errors.As(err, &refused):
+			httpresp.WriteError(w, http.StatusUnprocessableEntity, refused.Error())
+		case errors.Is(err, boardnarrative.ErrNoBriefData):
+			httpresp.WriteError(w, http.StatusUnprocessableEntity, "no program posture data to check this period's figures against")
 		case errors.Is(err, boardnarrative.ErrApproverRequired):
 			httpresp.WriteError(w, http.StatusBadRequest, "approver is required")
 		case errors.Is(err, boardnarrative.ErrRecordNotFound):
@@ -228,5 +239,5 @@ func (h *Handler) tenantCred(r *http.Request) (context.Context, credstore.Creden
 	if !found || c.TenantID == "" {
 		return nil, credstore.Credential{}, false
 	}
-	return r.Context(), c, true
+	return approvalreset.WithActor(r.Context(), credstore.PrincipalOf(c)), c, true
 }

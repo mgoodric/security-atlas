@@ -372,7 +372,15 @@ export default function QuestionnaireDetailPage(props: {
               </button>
             </div>
             {selected ? (
-              <AnswerEditor questionnaireID={id} question={selected} />
+              <AnswerEditor
+                questionnaireID={id}
+                question={selected}
+                onApprovalChanged={() => {
+                  void queryClient.invalidateQueries({
+                    queryKey: ["questionnaire", id],
+                  });
+                }}
+              />
             ) : (
               <div
                 className="flex-1 flex items-center justify-center text-sm text-muted-foreground"

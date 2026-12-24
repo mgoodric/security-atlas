@@ -1,6 +1,7 @@
 package boardnarrative
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 
@@ -268,6 +269,19 @@ func (r Rollup) verifyDraftNumbers(text string) bool {
 		return VerifyNumbers(text, r.AllowedNumbers(), r.PeriodEnd)
 	}
 	return verifyCoverageNumbers(text, r)
+}
+
+// badNumbers names the number tokens verifyDraftNumbers refuses by value. A
+// draft can also fail on where a percentage sits, which names no token.
+func (r Rollup) badNumbers(text string) []string {
+	var bad []string
+	if r.riskSeverity || r.driftOnly || r.exceptionOnly {
+		bad = badInts(stripNonClaims(text, r.PeriodEnd), r.AllowedNumbers())
+	} else {
+		bad = coverageBadNumbers(text, r)
+	}
+	slices.Sort(bad)
+	return slices.Compact(bad)
 }
 
 // allowStartedPassing adds the started-passing count to a drift-bearing

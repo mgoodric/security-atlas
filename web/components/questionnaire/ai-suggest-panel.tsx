@@ -32,6 +32,15 @@ import { upstreamErrorMessage } from "@/lib/api/_shared";
 interface AISuggestPanelProps {
   questionnaireID: string;
   questionID: string;
+  // The editor's current answer value, approved along with the narrative.
+  answerValue: string;
+  // True while the editor holds edits it has not saved; approval waits.
+  unsavedEdits: boolean;
+  // Hash of the answer the editor last saved since the draft, else null. A
+  // different one means the stored answer is no longer this draft.
+  savedHash: string | null;
+  // Called once a new draft is stored; a draft is never approved.
+  onDrafted: () => void;
   // Called with the approved narrative once the operator approves the draft,
   // so the parent editor stores it as the question's answer.
   onApproved: (narrative: string) => void;
@@ -40,6 +49,10 @@ interface AISuggestPanelProps {
 export function AISuggestPanel({
   questionnaireID,
   questionID,
+  answerValue,
+  unsavedEdits,
+  savedHash,
+  onDrafted,
   onApproved,
 }: AISuggestPanelProps) {
   const [vm, setVm] = useState<AISuggestViewModel | null>(null);
@@ -48,6 +61,10 @@ export function AISuggestPanel({
   const [approving, setApproving] = useState(false);
   const [approveError, setApproveError] = useState<string | null>(null);
   const [approvedAt, setApprovedAt] = useState<string | null>(null);
+  const replaced =
+    vm?.status === "drafted" &&
+    savedHash !== null &&
+    savedHash !== vm.contentHash;
 
   async function suggest(): Promise<void> {
     setLoading(true);
@@ -67,6 +84,7 @@ export function AISuggestPanel({
       const next = parseAISuggest(res.ok, res.status, raw);
       setVm(next);
       setEditDraft(next.draft);
+      if (next.status === "drafted") onDrafted();
     } finally {
       setLoading(false);
     }
@@ -85,7 +103,8 @@ export function AISuggestPanel({
           body: JSON.stringify({
             answer_id: vm.answerId,
             narrative: editDraft,
-            answer_value: "",
+            answer_value: answerValue,
+            content_hash: vm.contentHash,
           }),
         },
       );
@@ -94,6 +113,15 @@ export function AISuggestPanel({
         setApproveError(msg);
         return;
       }
+      const approved = (await res.json().catch(() => null)) as {
+        content_hash?: string;
+      } | null;
+      // The draft on screen is now the stored answer under a new hash.
+      setVm({
+        ...vm,
+        draft: editDraft,
+        contentHash: approved?.content_hash ?? "",
+      });
       setApprovedAt(new Date().toISOString());
       onApproved(editDraft); // store the approved text in the manual editor
     } finally {
@@ -157,7 +185,16 @@ export function AISuggestPanel({
         </Alert>
       ) : null}
 
-      {vm && vm.status === "drafted" ? (
+      {replaced ? (
+        <Alert data-testid="ai-suggest-replaced">
+          <AlertDescription>
+            Your edit replaced this draft. Suggest again, or approve the saved
+            answer in the review queue.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {vm && vm.status === "drafted" && !replaced ? (
         <div className="space-y-2" data-testid="ai-suggest-draft">
           <div className="flex items-center gap-2 text-[11px]">
             <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 font-semibold">
@@ -201,7 +238,7 @@ export function AISuggestPanel({
             <button
               type="button"
               data-testid="ai-suggest-approve"
-              disabled={!vm.canApprove || approving}
+              disabled={!vm.canApprove || approving || unsavedEdits}
               onClick={() => {
                 void approve();
               }}
@@ -212,7 +249,9 @@ export function AISuggestPanel({
             <span className="text-xs text-muted-foreground">
               {approvedAt
                 ? `Approved · ${new Date(approvedAt).toLocaleTimeString()}`
-                : "Review before approving"}
+                : unsavedEdits
+                  ? "Waiting for your edits to save"
+                  : "Review before approving"}
             </span>
           </div>
         </div>

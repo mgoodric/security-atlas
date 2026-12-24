@@ -63,6 +63,10 @@ SET answer_value = EXCLUDED.answer_value,
     narrative    = EXCLUDED.narrative,
     citations    = EXCLUDED.citations,
     authored_by  = EXCLUDED.authored_by,
+    -- An overwritten answer is never still approved. A repeat of an approved
+    -- answer does not reach this statement.
+    human_approved = FALSE,
+    human_approver = NULL,
     updated_at   = now()
 RETURNING *;
 
