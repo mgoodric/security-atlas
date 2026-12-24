@@ -30,8 +30,13 @@
 # its own cluster. SCRATCH_PG_PORT forces a port (the self-test uses it);
 # if that port is busy the script refuses rather than picking another.
 #
-# Needs Postgres 16 client + server binaries on PATH (initdb, pg_ctl,
-# psql), e.g. `brew install postgresql@16`.
+# Needs Postgres 16 client + server binaries (initdb, pg_ctl, psql): on
+# PATH, or from Homebrew's keg-only postgresql@16, which is found without
+# being on PATH.
+#
+# A failed `env` prints URLs that cannot connect, so
+# `eval "$(scripts/scratch-pg.sh env)"` followed by `go test` fails rather
+# than skipping every suite and exiting 0 (#3433).
 
 set -euo pipefail
 
@@ -44,7 +49,35 @@ die() {
 }
 log() { echo "scratch-pg: $*" >&2; }
 
+usage() {
+    sed -n '/^# Usage:/,/^# DIR defaults/p' "$0" | sed 's/^# \{0,1\}//' >&2
+    exit 2
+}
+
+# `eval "$(... env)"` discards this script's exit code, and integration
+# suites skip when the URLs are unset. Port 1 refuses the connection.
+poison_env() {
+    local rc=$?
+    [ "$rc" -eq 0 ] && return
+    local url='postgres://scratch-pg-env-failed@127.0.0.1:1/none?sslmode=disable'
+    echo "export DATABASE_URL='$url'"
+    echo "export DATABASE_URL_APP='$url'"
+}
+
 cmd="${1:-}"
+case "$cmd" in
+up | down) ;;
+env) trap poison_env EXIT ;;
+*) usage ;;
+esac
+
+# Before anything is created or removed: `down` without pg_ctl would delete
+# the data directory under a running server.
+# shellcheck source=scripts/pg-bin.sh
+. "$REPO_ROOT/scripts/pg-bin.sh"
+find_pg_tools ||
+    die "initdb, pg_ctl and psql not found on PATH or in Homebrew; install them with: brew install postgresql@16"
+
 DIR="${2:-$REPO_ROOT/.scratch-pg}"
 mkdir -p "$DIR"
 DIR="$(cd "$DIR" && pwd -P)"
@@ -169,9 +202,5 @@ down)
     rm -f "$PORT_FILE" "$DIR/initdb.log" "$DIR/postgres.log" "$DIR/migrate.log"
     rmdir "$DIR" 2>/dev/null || true
     log "removed cluster at $PGDATA_DIR"
-    ;;
-*)
-    sed -n '/^# Usage:/,/^# DIR defaults/p' "$0" | sed 's/^# \{0,1\}//' >&2
-    exit 2
     ;;
 esac
