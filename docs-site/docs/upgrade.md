@@ -199,6 +199,47 @@ keeps the window closed.
     `deploy/docker/bootstrap/migrate.sh` ledgered runner.
 <!-- prettier-ignore-end -->
 
+### Duplicate email addresses
+
+A tenant holds one account per email address, whatever the letter case
+(#3312). If an older install has two accounts in one tenant whose addresses
+differ only in case, migration `20261357000000` stops and `atlas-migrate`
+fails. It changes no account. Resolve them, then run the migration again.
+
+1. List them (read-only, every tenant):
+
+   ```sh
+   COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
+   $COMPOSE run --rm --no-deps --entrypoint atlas-cli atlas-bootstrap users duplicate-emails
+   ```
+
+   Without Docker, run `atlas-cli users duplicate-emails` with `DATABASE_URL`
+   set to the `atlas_migrate` connection. The `SIGN-IN` column shows how each
+   account is used (`sso`, `scim`, `password`, `super_admin`).
+
+2. For each address, keep the account the person signs in with. Give every
+   other account of that address a different address and disable it. Disabling
+   alone is not enough, because the account still holds the address.
+
+   ```sh
+   $COMPOSE exec -T postgres psql -U atlas_migrate -d security_atlas \
+     -v ON_ERROR_STOP=1 -v id='<USER ID from the list>' <<'SQL'
+   UPDATE users SET email = email || '.duplicate', status = 'disabled', active = false,
+          updated_at = now() WHERE id = :'id';
+   UPDATE sessions SET revoked_at = now() WHERE user_id = :'id' AND revoked_at IS NULL;
+   SQL
+   ```
+
+   Nothing moves to the kept account: give it any roles or ownership it needs
+   once the server is up.
+
+3. Run the list again until it prints `no duplicate email addresses`, then
+   `$COMPOSE up -d`.
+
+If your identity provider still sends the old address for an account you
+changed, its next sign-in or SCIM update for that account is refused. Remove
+that identity at the provider, or keep that account instead.
+
 ---
 
 ## 4. Verify the upgrade

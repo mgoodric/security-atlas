@@ -429,6 +429,10 @@ func (h *Handler) Assign(w http.ResponseWriter, r *http.Request) {
 			httpresp.WriteError(w, http.StatusForbidden, restoreNeedsSuperAdminReason)
 			return
 		}
+		if errors.Is(err, errEmailTaken) {
+			httpresp.WriteError(w, http.StatusConflict, "another account in this tenant already has this email address")
+			return
+		}
 		httperr.WriteInternal(w, r, "assign user", err)
 		return
 	}
@@ -437,6 +441,10 @@ func (h *Handler) Assign(w http.ResponseWriter, r *http.Request) {
 }
 
 var errOriginNotFound = errors.New("origin user not found")
+
+// errEmailTaken is returned when another principal in the destination tenant
+// holds the user's address, in any letter case (#3312). It maps to 409.
+var errEmailTaken = errors.New("email held by another account")
 
 // errTargetNotMember is returned when a within-tenant role change or revoke
 // names a user who is not a member of the tenant (#2503). It maps to 404.
@@ -544,6 +552,9 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 			 VALUES ($1, $2, $3, $4, 'active', $5, $6)`,
 			destUserID, p.destTenant, email, displayName, idpIssuer, idpSubject,
 		); ierr != nil {
+			if users.IsEmailTaken(ierr) {
+				return AssignResponse{}, errEmailTaken
+			}
 			return AssignResponse{}, fmt.Errorf("insert dest membership: %w", ierr)
 		}
 		membershipCreated = true

@@ -501,6 +501,11 @@ connects to Postgres directly (`--dsn` or `DATABASE_URL`, `atlas_migrate`
 role). `--tenant-id` is needed only when the install has several tenants. See
 [Change, reset or recover a password](install.md#change-reset-or-recover-a-password).
 
+`users duplicate-emails` lists, per tenant, the accounts whose email addresses
+differ only in letter case. It changes nothing and needs the same
+`atlas_migrate` connection. See
+[Duplicate email addresses](upgrade.md#duplicate-email-addresses).
+
 ## oscal
 
 ```sh
