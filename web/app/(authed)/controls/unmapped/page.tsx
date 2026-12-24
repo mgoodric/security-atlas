@@ -20,6 +20,7 @@ import {
   AnchorFitQuestion,
   type AnchorFitAnswer,
 } from "@/components/control/anchor-fit-question";
+import { LeftBehindNotice } from "@/components/control/left-behind-notice";
 import { PageShell } from "@/components/shell/page-shell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -543,6 +544,7 @@ function SettledNotice({ settled }: { settled: Settled }) {
             {control.title} (version {result.version})
           </Link>
         </p>
+        <LeftBehindNotice links={result.links_left_behind} />
       </AlertDescription>
     </Alert>
   );
