@@ -593,6 +593,68 @@ releases only. A new minor or major version is a deliberate step:
 3. Set `ATLAS_VERSION` in `.env` to the new version, then run step 5 of the
    quick start.
 
+4. If you changed duplicate accounts, finish with steps 4 and 5 of the guide,
+   which end the changed account's access. This example has no web app, so use
+   the admin API, as below, or a web app connected to this server.
+
+#### Finishing duplicate accounts with the admin API
+
+The example does not set `ATLAS_ISSUER_URL`, so the admin API accepts no
+sign-in as shipped. Turn it on for this task with a second Compose file (if you
+have a `docker-compose.override.yml`, name it with another `-f` before this
+one):
+
+```sh
+cat > admin-api.yml <<'EOF'
+services:
+  atlas:
+    environment:
+      ATLAS_ISSUER_URL: http://localhost:8080
+      ATLAS_KEYSTORE_PATH: /var/lib/atlas/keys
+EOF
+docker compose -f docker-compose.yml -f admin-api.yml up -d atlas
+curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8080/ready
+```
+
+Sign in with a password, as an administrator of the tenant who is also a super
+admin if you need to grant super admin. `TENANT`, `KEPT` and `CHANGED` are the
+tenant and user IDs from the duplicate list:
+
+```sh
+TENANT='<tenant ID>' KEPT='<user ID you kept>' CHANGED='<user ID you renamed>'
+export TENANT ADMIN='<administrator email>'
+printf 'Password: '; read -rs PW; echo; export PW
+TOKEN=$(jq -n '{tenant_id: env.TENANT, email: env.ADMIN, password: env.PW}' |
+  curl -fsS -H 'Content-Type: application/json' -d @- \
+    http://localhost:8080/auth/local/login | jq -r .token)
+unset PW
+
+api() {
+  curl -sS -w ' [%{http_code}]\n' -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' -d "$2" "http://localhost:8080$1"
+}
+
+# Step 4: the roles the kept account needs (here, admin).
+api /v1/admin/users/assign \
+  "{\"tenant_id\":\"$TENANT\",\"user_id\":\"$KEPT\",\"roles\":[\"admin\"]}"
+# Step 4, only if the changed account was a super admin.
+api /v1/admin/super-admins "{\"user_id\":\"$KEPT\"}"
+# Step 5: disable the changed account; revokes its sessions and API keys.
+api /v1/admin/users/revoke \
+  "{\"tenant_id\":\"$TENANT\",\"user_id\":\"$CHANGED\",\"remove_membership\":true}"
+```
+
+The first two answer `[200]` and the last `[204]`. Then turn the sign-in off
+again:
+
+```sh
+docker compose up -d atlas && rm admin-api.yml
+```
+
+This works only with an account that has a password on this server. If no
+administrator has one (all sign in with SSO), do steps 4 and 5 from a web app
+connected to this server.
+
 ### Upgrading from an earlier copy of the example
 
 An earlier copy of this file could not start as shipped (no `BEARER_HASH_KEY`,
@@ -663,11 +725,12 @@ docker logs watchtower --tail=50
 
 | Tag pattern       | Behavior                                                 | Use when                                            |
 | ----------------- | -------------------------------------------------------- | --------------------------------------------------- |
-| `:latest`         | Every release auto-applies                               | You trust the project's release discipline          |
+| `:latest`         | A breaking release installs itself, without migrations   | Never on a server that Watchtower updates           |
 | `:1.18` (minor)   | Auto-updates within `1.18.x`, never auto-jumps to `1.19` | You want patches but explicit opt-in for new minors |
 | `:1.18.0` (patch) | No auto-updates; Watchtower is effectively a no-op       | You want fully manual upgrade control               |
 
-For production self-hosters, **pin to a minor** until you've done one or two upgrade cycles and built confidence in the release pipeline.
+For production self-hosters, **pin to a minor**, and move to a new minor or
+major version deliberately.
 
 ---
 
