@@ -89,7 +89,7 @@ mock. Two connection roles matter:
   green run without `$DATABASE_URL_APP` proves nothing.
 
 Local `just test-integration` covers `./internal/db/...`. CI runs the wider
-suite — `go test -tags=integration -p 1 ./internal/...` with real Postgres +
+suite — `go test -count=1 -tags=integration -p 1 ./internal/...` with real Postgres +
 NATS + MinIO — sharded across runner legs per `scripts/integration-shards.txt`
 (slice 417; guard: `just check-integration-shard-coverage`). Green local
 integration is necessary, not sufficient; the CI check `Go · integration
@@ -431,12 +431,12 @@ The v1 spine was built in this order — preserved here so future contributors u
 
 Slice 069 ratchets the project's verification surfaces from "tests exist" to "tests gate merges". Every PR resolves four named checks before branch-protection unlocks the merge button.
 
-| Surface             | Entry point                                                                             | What it covers                                                                          | Floor / gate                                                                                     |
-| ------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Go unit             | `go test ./...` (CI: `Go · build + test`)                                               | Per-package Go logic                                                                    | Per-package floor in `cmd/scripts/coverage-thresholds.json`; gate is `cmd/scripts/coverage-gate` |
-| Go integration      | `go test -tags=integration -p 1 ./internal/...` (CI: `Go · integration (Postgres RLS)`) | RLS, migrations, Postgres-backed handlers, real services (NATS + MinIO)                 | No coverage gate yet; presence-of-tests is the gate (CI fails on test failure)                   |
-| Frontend vitest     | `npm run test` from `web/` (CI: `Frontend · vitest`)                                    | Module-level web logic: BFF route handlers, `lib/api.ts`, `lib/api/bff.ts`              | No coverage gate yet; CI uploads `coverage-summary.json` as an artifact to inform follow-up      |
-| Frontend Playwright | `npm run test:e2e` from `web/` (CI: `Frontend · Playwright e2e`)                        | User flows: dashboard, control detail, audit workspace, risk hierarchy, admin bootstrap | CI fails on spec failure; failed runs upload HTML report + traces as artifacts                   |
+| Surface             | Entry point                                                                                      | What it covers                                                                          | Floor / gate                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Go unit             | `go test ./...` (CI: `Go · build + test`)                                                        | Per-package Go logic                                                                    | Per-package floor in `cmd/scripts/coverage-thresholds.json`; gate is `cmd/scripts/coverage-gate` |
+| Go integration      | `go test -count=1 -tags=integration -p 1 ./internal/...` (CI: `Go · integration (Postgres RLS)`) | RLS, migrations, Postgres-backed handlers, real services (NATS + MinIO)                 | No coverage gate yet; presence-of-tests is the gate (CI fails on test failure)                   |
+| Frontend vitest     | `npm run test` from `web/` (CI: `Frontend · vitest`)                                             | Module-level web logic: BFF route handlers, `lib/api.ts`, `lib/api/bff.ts`              | No coverage gate yet; CI uploads `coverage-summary.json` as an artifact to inform follow-up      |
+| Frontend Playwright | `npm run test:e2e` from `web/` (CI: `Frontend · Playwright e2e`)                                 | User flows: dashboard, control detail, audit workspace, risk hierarchy, admin bootstrap | CI fails on spec failure; failed runs upload HTML report + traces as artifacts                   |
 
 **Where each lives:**
 
@@ -460,7 +460,7 @@ Slice 353 formalizes four conventions surfaced by slice 333's QA strategy audit 
 
 - **Integration enrolment policy (Q-7).** Every Go package that imports `internal/db/dbx` or sets `app.current_tenant` **SHOULD** ship an `integration_test.go` (`//go:build integration`) and enrol it in the integration job's package list. The enforcement mechanism is the slice 345 discovery primitive (`scripts/audit-integration-enrolment.sh` + the `integration-enrolment-check` CI job), which fails when a tagged package is neither enrolled nor on its `KNOWN_UNENROLLED` ratchet. The policy is "ship the integration test by default; the discovery primitive catches the package that forgets." Draining the `KNOWN_UNENROLLED` backlog is slice 390's job. See also `CONTRIBUTING.md` "Integration-test enrolment".
 
-- **Integration tier retry policy (Q-16 — decided: no retry, investigate every flake).** The Go integration tier (`go test -tags=integration -p 1 ./internal/...`) has **no `-retry`**: a flake there is a hard fail and is investigated to root cause (the slice 340 / 341 chromedp pattern). This is deliberate and asymmetric with the Playwright tier (`retries: isCI ? 1 : 0` in `web/playwright.config.ts`): real-services races (NATS startup, Postgres `pg_isready`, MinIO bucket-create) are the kind of flake whose root cause is usually a real bring-up ordering bug worth fixing once, not papering over with a retry. The flake-budget dashboard (slice 352) tracks the aggregate rate so the "investigate now?" call is mechanical, not per-incident judgment.
+- **Integration tier retry policy (Q-16 — decided: no retry, investigate every flake).** The Go integration tier (`go test -count=1 -tags=integration -p 1 ./internal/...`) has **no `-retry`**: a flake there is a hard fail and is investigated to root cause (the slice 340 / 341 chromedp pattern). This is deliberate and asymmetric with the Playwright tier (`retries: isCI ? 1 : 0` in `web/playwright.config.ts`): real-services races (NATS startup, Postgres `pg_isready`, MinIO bucket-create) are the kind of flake whose root cause is usually a real bring-up ordering bug worth fixing once, not papering over with a retry. The flake-budget dashboard (slice 352) tracks the aggregate rate so the "investigate now?" call is mechanical, not per-incident judgment.
 
 ### Flake budget
 
@@ -585,7 +585,7 @@ Before claiming completion:
    `just db-up`, export `$DATABASE_URL` + `$DATABASE_URL_APP`,
    `just migrate-up`, then `just test-integration` — and confirm the tests
    actually RAN (they skip silently-ish when `$DATABASE_URL_APP` is unset).
-   The full CI-shaped sweep is `go test -tags=integration -p 1 ./internal/...`.
+   The full CI-shaped sweep is `go test -count=1 -tags=integration -p 1 ./internal/...`.
 3. If the change touches `web/`: `cd web && npm test`, and `npm run test:e2e`
    for user-flow changes.
 4. New tenant-scoped tables carry RLS policies (`just audit-rls` must stay

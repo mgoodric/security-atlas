@@ -617,7 +617,7 @@ The gate:
   a new GET list endpoint to the platform is a constitutional
   commitment to add a row to that test's `cases` slice.
 
-`go test -tags=integration -p 1 ./internal/api/emptyset/...` is what
+`go test -count=1 -tags=integration -p 1 ./internal/api/emptyset/...` is what
 the audit runs locally. The same path runs in CI as part of the `Go ·
 integration (Postgres RLS)` check, so a regression that re-introduces
 a 500-on-empty fails the merge before the PR can land.
