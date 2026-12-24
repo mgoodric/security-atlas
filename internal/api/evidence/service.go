@@ -145,6 +145,10 @@ func decisionToGRPC(d ingest.Decision, err error) error {
 	case errors.Is(err, ingest.ErrConcurrentFreeze):
 		// #3060: Process retried and a freeze refused every attempt.
 		return status.Error(codes.Aborted, err.Error())
+	case errors.Is(err, ingest.ErrRegistryUnavailable):
+		return status.Error(codes.Unavailable, err.Error())
+	case errors.Is(err, ingest.ErrSchemaUnusable):
+		return status.Error(codes.FailedPrecondition, err.Error())
 	}
 	return status.Errorf(codes.Internal, "ingest: decision=%s err=%v", d, err)
 }

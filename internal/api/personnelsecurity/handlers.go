@@ -270,6 +270,16 @@ func writeCompleteErr(w http.ResponseWriter, r *http.Request, err error) {
 		httpresp.WriteError(w, http.StatusNotFound, "checklist item not found")
 	case errors.Is(err, personnelsecurity.ErrCompleterRequired):
 		httpresp.WriteError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, ingest.ErrRegistryUnavailable):
+		httpresp.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"error": "schema registry unavailable; nothing was written, retry",
+			"code":  "schema_registry_unavailable",
+		})
+	case errors.Is(err, ingest.ErrSchemaUnusable):
+		httpresp.WriteJSON(w, http.StatusUnprocessableEntity, map[string]string{
+			"error": "the schema registered for the completion evidence cannot be used; nothing was written",
+			"code":  httpresp.CodeSchemaUnusable,
+		})
 	case errors.Is(err, ingest.ErrUnavailable):
 		httpresp.WriteError(w, http.StatusServiceUnavailable, "evidence ingest unavailable")
 	case errors.Is(err, ingest.ErrConcurrentFreeze):

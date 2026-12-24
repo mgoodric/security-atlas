@@ -49,6 +49,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/evidence/ingest"
+	"github.com/mgoodric/security-atlas/internal/evidence/redact"
 	"github.com/mgoodric/security-atlas/internal/evidence/routed"
 	"github.com/mgoodric/security-atlas/internal/risk"
 )
@@ -400,7 +401,7 @@ func evidenceCheck(ing EvidenceProcessor, tool string, build func(Proposal) (*ev
 		if !ok {
 			return nil
 		}
-		if err := c.Check(ctx, p.TenantID.String(), rec); err != nil {
+		if err := c.Check(redact.WithTx(ctx, tx), p.TenantID.String(), rec); err != nil {
 			return fmt.Errorf("apply %s: %w", tool, err)
 		}
 		return nil
@@ -483,7 +484,8 @@ func pushEvidenceRecord(p Proposal) (*evidencev1.EvidenceRecord, error) {
 	payload := map[string]any{}
 	if len(in.Payload) > 0 {
 		if err := json.Unmarshal(in.Payload, &payload); err != nil {
-			return nil, fmt.Errorf("%w: apply push_evidence: payload must be a JSON object: %w", ErrInvalidInput, err)
+			// The parser's message can quote the payload; keep it out.
+			return nil, fmt.Errorf("%w: apply push_evidence: payload must be a JSON object", ErrInvalidInput)
 		}
 	}
 	rec, err := proposalRecord(p, ToolPushEvidence, in.Kind, version, controlID, observed, result, payload)
@@ -560,8 +562,10 @@ func ingestProposalRecord(ctx context.Context, ing EvidenceProcessor, tx pgx.Tx,
 	taken := false
 	switch {
 	case err == nil:
-		wrote, cerr := recordedAs(ctx, ing, p, rec, row)
-		if cerr != nil {
+		wrote, cerr := recordedAs(redact.WithTx(ctx, tx), ing, p, rec, row)
+		// An unregistered kind, or one whose schema cannot be used, goes on
+		// to ingest too, which refuses it and audits the refusal.
+		if cerr != nil && !errors.Is(cerr, ingest.ErrUnknownKind) && !errors.Is(cerr, ingest.ErrSchemaUnusable) {
 			return "", cerr
 		}
 		if wrote {

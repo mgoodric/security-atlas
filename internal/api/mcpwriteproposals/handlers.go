@@ -26,12 +26,10 @@
 //   - list / get — any authenticated bearer; RLS scopes to caller's tenant.
 //     list?mine=true returns only the caller's own.
 //
-// Wire shapes mirror the store layer 1:1; payload_json equivalents
-// (tool_input) ARE included in responses because they describe the
-// proposed write (operator needs them to decide approve/reject). Slice
-// 138 / slice 145 payload exclusions DO NOT apply here — tool_input is
-// the bounded shape of each write tool's documented schema, not
-// arbitrary evidence content (P0-A7).
+// Wire shapes mirror the store layer, except tool_input: responses include
+// it, since the operator needs it to decide, but its payload is evidence
+// content, so it is redacted or withheld on the way out (Store.Shown). The
+// stored input, which confirm applies, is not changed.
 
 package mcpwriteproposals
 
@@ -112,6 +110,21 @@ type proposalWire struct {
 	// ApprovalURL is the proposal's page in the web app's Approvals queue,
 	// on the filing response only (#3230).
 	ApprovalURL string `json:"approval_url,omitempty"`
+	// PayloadWithheld says why tool_input.payload is null when the stored
+	// payload is not shown.
+	PayloadWithheld string `json:"payload_withheld,omitempty"`
+}
+
+// wire is p as a response shows it. Every response carrying a proposal is
+// built here.
+func (h *Handler) wire(ctx context.Context, p writeproposals.Proposal) proposalWire {
+	return wireFrom(ctx, h.store, p)
+}
+
+func wireFrom(ctx context.Context, store *writeproposals.Store, p writeproposals.Proposal) proposalWire {
+	out := proposalWireFrom(p)
+	out.ToolInput, out.PayloadWithheld = store.Shown(ctx, p)
+	return out
 }
 
 func proposalWireFrom(p writeproposals.Proposal) proposalWire {
@@ -179,7 +192,7 @@ func (h *Handler) CreateProposal(w http.ResponseWriter, r *http.Request) {
 		h.writeCreateErr(w, r, err)
 		return
 	}
-	wire := proposalWireFrom(created)
+	wire := h.wire(ctx, created)
 	wire.ApprovalURL = approvalURL(created.ID)
 	httpresp.WriteJSON(w, http.StatusCreated, map[string]any{"proposal": wire})
 }
@@ -211,8 +224,9 @@ func (h *Handler) ListProposals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]proposalWire, len(rows))
+	store := h.store.RememberingRules()
 	for i, p := range rows {
-		out[i] = proposalWireFrom(p)
+		out[i] = wireFrom(ctx, store, p)
 	}
 	httpresp.WriteJSON(w, http.StatusOK, map[string]any{"proposals": out, "count": len(out)})
 }
@@ -242,7 +256,7 @@ func (h *Handler) GetProposal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	canDecide := authz.IsTenantAdmin(cred)
-	body := map[string]any{"proposal": proposalWireFrom(p), "can_decide": canDecide}
+	body := map[string]any{"proposal": h.wire(ctx, p), "can_decide": canDecide}
 	if canDecide && p.State == writeproposals.StateAIProposed {
 		// A review that fails is left out, not fatal: the page then offers
 		// rejection only.
@@ -306,7 +320,7 @@ func (h *Handler) ConfirmProposal(w http.ResponseWriter, r *http.Request) {
 		h.writeTransitionErr(w, r, err)
 		return
 	}
-	httpresp.WriteJSON(w, http.StatusOK, map[string]any{"proposal": proposalWireFrom(confirmed)})
+	httpresp.WriteJSON(w, http.StatusOK, map[string]any{"proposal": h.wire(ctx, confirmed)})
 }
 
 // RejectProposal handles POST /v1/mcp/write-proposals/{id}/reject.
@@ -334,7 +348,7 @@ func (h *Handler) RejectProposal(w http.ResponseWriter, r *http.Request) {
 		h.writeTransitionErr(w, r, err)
 		return
 	}
-	httpresp.WriteJSON(w, http.StatusOK, map[string]any{"proposal": proposalWireFrom(rejected)})
+	httpresp.WriteJSON(w, http.StatusOK, map[string]any{"proposal": h.wire(ctx, rejected)})
 }
 
 // WithdrawProposal handles POST /v1/mcp/write-proposals/{id}/withdraw.
@@ -358,7 +372,7 @@ func (h *Handler) WithdrawProposal(w http.ResponseWriter, r *http.Request) {
 		h.writeTransitionErr(w, r, err)
 		return
 	}
-	httpresp.WriteJSON(w, http.StatusOK, map[string]any{"proposal": proposalWireFrom(withdrawn)})
+	httpresp.WriteJSON(w, http.StatusOK, map[string]any{"proposal": h.wire(ctx, withdrawn)})
 }
 
 // ----- helpers -----
@@ -490,6 +504,7 @@ var applyMessages = map[string]string{
 	"observed_at_skew":            "The evidence was observed too long ago, or in the future, to be accepted now.",
 	"schema_validation_failed":    "The evidence does not have the content its kind requires.",
 	"unknown_evidence_kind":       "This kind of evidence is not registered.",
+	"schema_unusable":             "The schema registered for this kind of evidence cannot be used. Ask an administrator to fix it.",
 	"missing_field":               "The evidence is missing a required value.",
 	"oversized_payload":           "The evidence is too large.",
 	"scope_violation":             "Your credential is not allowed to add this evidence.",
@@ -543,6 +558,10 @@ func applyErrStatus(err error) (int, string, bool) {
 		return http.StatusBadRequest, "schema_validation_failed", true
 	case errors.Is(err, ingest.ErrUnknownKind):
 		return http.StatusBadRequest, "unknown_evidence_kind", true
+	case errors.Is(err, ingest.ErrRegistryUnavailable):
+		return http.StatusServiceUnavailable, "ingest_unavailable", true
+	case errors.Is(err, ingest.ErrSchemaUnusable):
+		return http.StatusUnprocessableEntity, httpresp.CodeSchemaUnusable, true
 	case errors.Is(err, ingest.ErrMissingField):
 		return http.StatusBadRequest, "missing_field", true
 	case errors.Is(err, ingest.ErrOversized):

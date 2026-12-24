@@ -248,8 +248,10 @@ func (im *Importer) attempt(ctx context.Context, svc *ingest.Service, batch inge
 		}
 
 		accepted := make(map[uuid.UUID]time.Time, len(req.Records))
+		// Rules are read on tx, once per kind and version in this attempt.
+		once := svc.ReadingRulesOnce()
 		for i, rec := range req.Records {
-			receipt, decision, err := svc.ProcessInTx(ctx, tx, rec, cred, ingest.LedgerOptions{})
+			receipt, decision, err := once.ProcessInTx(ctx, tx, rec, cred, ingest.LedgerOptions{})
 			if err != nil {
 				refused = &RecordError{Index: i, Decision: decision, Err: err}
 				return refused

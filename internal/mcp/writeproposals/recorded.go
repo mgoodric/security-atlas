@@ -15,9 +15,11 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	evidencev1 "github.com/mgoodric/security-atlas/gen/proto/evidence/v1"
+	"github.com/mgoodric/security-atlas/internal/api/schemaregistry"
 	"github.com/mgoodric/security-atlas/internal/canonjson"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/evidence/ingest"
+	"github.com/mgoodric/security-atlas/internal/evidence/redact"
 )
 
 // refuseRecorded refuses with ErrEvidenceRecorded to end p as if nothing
@@ -27,8 +29,9 @@ import (
 //
 // An earlier build also took input no record can be built from today. Such a
 // p cannot be confirmed, so it is not held, though it may have written
-// evidence: that is logged for an operator.
-func refuseRecorded(ctx context.Context, ing EvidenceProcessor, tx pgx.Tx, p Proposal) error {
+// evidence: the record found is logged and returned as unchecked, for the
+// decision's audit row.
+func refuseRecorded(ctx context.Context, ing EvidenceProcessor, tx pgx.Tx, p Proposal) (unchecked string, err error) {
 	var build func(Proposal) (*evidencev1.EvidenceRecord, error)
 	switch p.ToolName {
 	case ToolPushEvidence:
@@ -36,7 +39,7 @@ func refuseRecorded(ctx context.Context, ing EvidenceProcessor, tx pgx.Tx, p Pro
 	case ToolUpdateControlState:
 		build = controlStateRecord
 	default:
-		return nil
+		return "", nil
 	}
 	key := idempotencyKey(p.ID)
 	row, err := dbx.New(tx).GetEvidenceRecordByIdempotency(ctx, dbx.GetEvidenceRecordByIdempotencyParams{
@@ -44,25 +47,32 @@ func refuseRecorded(ctx context.Context, ing EvidenceProcessor, tx pgx.Tx, p Pro
 		IdempotencyKey: &key,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return "", nil
 	}
 	if err != nil {
-		return fmt.Errorf("look up recorded evidence: %w", err)
+		return "", fmt.Errorf("look up recorded evidence: %w", err)
 	}
 	want, err := build(p)
 	if err != nil {
 		slog.WarnContext(ctx, "mcp proposal: cannot check for the evidence this proposal wrote",
 			"proposal_id", p.ID, "record_id", ingest.RowID(row))
-		return nil
+		return ingest.RowID(row), nil
 	}
-	wrote, err := recordedAs(ctx, ing, p, want, row)
+	wrote, err := recordedAs(redact.WithTx(ctx, tx), ing, p, want, row)
+	// Its payload cannot be compared without the kind's rules, and confirm
+	// cannot apply it either, so it is not held.
+	if errors.Is(err, ingest.ErrUnknownKind) || errors.Is(err, ingest.ErrSchemaUnusable) {
+		slog.WarnContext(ctx, "mcp proposal: cannot check for the evidence this proposal wrote",
+			"proposal_id", p.ID, "record_id", ingest.RowID(row), "error", err.Error())
+		return ingest.RowID(row), nil
+	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	if wrote {
-		return ErrEvidenceRecorded
+		return "", ErrEvidenceRecorded
 	}
-	return nil
+	return "", nil
 }
 
 // recordRedactor applies a kind's redaction rules as ingest does.
@@ -72,7 +82,11 @@ type recordRedactor interface {
 }
 
 // recordedAs reports whether row, the record already under p's key, holds
-// want, what p writes, as ing stores it. want is not changed.
+// want, what p writes, as ing stores it. want is not changed. A record that
+// differs outside the payload is told apart without the kind's rules; when
+// the rest matches and the kind is not registered, the error is
+// ingest.ErrUnknownKind, and ingest.ErrSchemaUnusable when its schema cannot
+// be used.
 func recordedAs(ctx context.Context, ing EvidenceProcessor, p Proposal, want *evidencev1.EvidenceRecord,
 	row dbx.EvidenceRecord) (bool, error) {
 	got, err := ingest.RecordFromLedgerRow(row)
@@ -81,8 +95,25 @@ func recordedAs(ctx context.Context, ing EvidenceProcessor, p Proposal, want *ev
 	}
 	if r, ok := ing.(recordRedactor); ok {
 		want = proto.Clone(want).(*evidencev1.EvidenceRecord)
-		if err := r.Redact(ctx, p.TenantID.String(), want); err != nil {
+		plain := proto.Clone(want).(*evidencev1.EvidenceRecord)
+		plain.Payload = got.GetPayload()
+		same, err := wroteRecord(p, plain, got)
+		if err != nil {
+			return false, fmt.Errorf("compare recorded evidence: %w", err)
+		}
+		if !same {
+			return false, nil
+		}
+		err = r.Redact(ctx, p.TenantID.String(), want)
+		if errors.Is(err, schemaregistry.ErrUnknownKind) {
+			return false, fmt.Errorf("%w: redact proposed evidence: %w", ingest.ErrUnknownKind, err)
+		}
+		if err != nil {
 			return false, fmt.Errorf("redact proposed evidence: %w", err)
+		}
+		// The record may predate a rule that now applies to it.
+		if err := r.Redact(ctx, p.TenantID.String(), got); err != nil {
+			return false, fmt.Errorf("redact recorded evidence: %w", err)
 		}
 	}
 	wrote, err := wroteRecord(p, want, got)

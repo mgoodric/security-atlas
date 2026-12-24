@@ -50,6 +50,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/evidence/ingest"
+	"github.com/mgoodric/security-atlas/internal/evidence/redact"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
@@ -272,8 +273,10 @@ type Store struct {
 	recorded EvidenceProcessor
 	// warm loads what a trial or a confirm would otherwise look up on a second
 	// connection while it holds its own.
-	warm       map[string]func(context.Context, Proposal)
-	checks     map[string]Check
+	warm   map[string]func(context.Context, Proposal)
+	checks map[string]Check
+	// rules redacts the payload a reader is shown (Shown).
+	rules      redact.Lookup
 	pendingCap int
 	switches   Switches
 }
@@ -679,7 +682,7 @@ func (s *Store) ConfirmAs(ctx context.Context, id uuid.UUID, approver string, by
 		if err := scanProposal(row, &out); err != nil {
 			return err
 		}
-		return auditDecision(ctx, tx, tenantUUID, AuditActionApprove, by.userUUID(), by.Actor(), out)
+		return auditDecision(ctx, tx, tenantUUID, AuditActionApprove, by.userUUID(), by.Actor(), out, "")
 	})
 	if err == nil {
 		evidence.Flush(ctx)
@@ -715,7 +718,8 @@ func (s *Store) RejectAs(ctx context.Context, id uuid.UUID, reason string, by Ow
 		if current.State != StateAIProposed {
 			return wrongState(current.State)
 		}
-		if err := refuseRecorded(ctx, s.recorded, tx, current); err != nil {
+		unchecked, err := refuseRecorded(ctx, s.recorded, tx, current)
+		if err != nil {
 			return err
 		}
 		now := time.Now().UTC()
@@ -732,7 +736,7 @@ func (s *Store) RejectAs(ctx context.Context, id uuid.UUID, reason string, by Ow
 		if err := scanProposal(row, &out); err != nil {
 			return err
 		}
-		return auditDecision(ctx, tx, tenantUUID, AuditActionReject, by.UserID, by.Principal, out)
+		return auditDecision(ctx, tx, tenantUUID, AuditActionReject, by.UserID, by.Principal, out, unchecked)
 	})
 	return out, err
 }
@@ -770,7 +774,8 @@ func (s *Store) Withdraw(ctx context.Context, id uuid.UUID, by Owner) (Proposal,
 		if current.State != StateAIProposed {
 			return wrongState(current.State)
 		}
-		if err := refuseRecorded(ctx, s.recorded, tx, current); err != nil {
+		unchecked, err := refuseRecorded(ctx, s.recorded, tx, current)
+		if err != nil {
 			return err
 		}
 		row = tx.QueryRow(ctx, `
@@ -782,27 +787,31 @@ func (s *Store) Withdraw(ctx context.Context, id uuid.UUID, by Owner) (Proposal,
 		if err := scanProposal(row, &out); err != nil {
 			return err
 		}
-		return auditDecision(ctx, tx, tenantUUID, AuditActionWithdraw, by.UserID, by.Principal, out)
+		return auditDecision(ctx, tx, tenantUUID, AuditActionWithdraw, by.UserID, by.Principal, out, unchecked)
 	})
 	return out, err
 }
 
 // auditDecision writes the me_audit_log row of a proposal leaving
 // ai_proposed. p is the row as it now is; userID is uuid.Nil for a machine.
+// recordedEvidence, when set, names a ledger record that stays under p's key.
 func auditDecision(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, action string,
-	userID uuid.UUID, principal string, p Proposal) error {
-	blob := func(state string, subject *string) ([]byte, error) {
+	userID uuid.UUID, principal string, p Proposal, recordedEvidence string) error {
+	blob := func(state string, subject *string, recorded string) ([]byte, error) {
 		m := map[string]any{"proposal_id": p.ID, "tool_name": p.ToolName, "state": state}
 		if subject != nil {
 			m["applied_subject"] = *subject
 		}
+		if recorded != "" {
+			m["recorded_evidence_id"] = recorded
+		}
 		return json.Marshal(m)
 	}
-	before, err := blob(StateAIProposed, nil)
+	before, err := blob(StateAIProposed, nil, "")
 	if err != nil {
 		return fmt.Errorf("audit before: %w", err)
 	}
-	after, err := blob(p.State, p.AppliedSubject)
+	after, err := blob(p.State, p.AppliedSubject, recordedEvidence)
 	if err != nil {
 		return fmt.Errorf("audit after: %w", err)
 	}

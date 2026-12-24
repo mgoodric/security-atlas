@@ -213,7 +213,7 @@ func TestEvidenceDetail_WithholdsPayloadWhenRulesUnavailable(t *testing.T) {
 				t.Fatalf("status %d; body=%s", rec.Code, rec.Body.String())
 			}
 			got := decodeDetail(t, rec)
-			if got.PayloadWithheld != "payload withheld: its schema isn't available" {
+			if got.PayloadWithheld != "payload withheld: its redaction rules could not be applied" {
 				t.Fatalf("payload_withheld = %q", got.PayloadWithheld)
 			}
 			if string(got.Payload) != "null" {

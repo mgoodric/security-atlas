@@ -59,7 +59,7 @@ func newFiling(t *testing.T) filing {
 	if _, _, err := reg.ImportPlatformSchemas(ctx, schemaregistry.PlatformSchemasFS()); err != nil {
 		t.Fatalf("ImportPlatformSchemas: %v", err)
 	}
-	srv := api.New(api.Config{RotationGrace: time.Hour, IngestService: ingest.New(app, reg)})
+	srv := api.New(api.Config{RotationGrace: time.Hour, IngestService: ingest.New(app, reg), SchemaRegistry: reg})
 	srv.AttachDB(app)
 	liveroletest.Attach(t, srv, app)
 	f := filing{reg: reg, t: t, admin: admin, srv: srv, tenant: tenant, user: uuid.New()}

@@ -18,19 +18,15 @@
 package controldetail
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
 	"github.com/mgoodric/security-atlas/internal/api/httperr"
@@ -53,12 +49,8 @@ type evidenceDetailReader interface {
 	ControlName(ctx context.Context, id uuid.UUID) (*namedControlWire, error)
 }
 
-// RedactionLookup returns the x-redaction-rules for an evidence kind and
-// schema version. schemaregistry.Service satisfies it (the same method
-// ingest.RedactionLookup names).
-type RedactionLookup interface {
-	RedactionRulesFor(ctx context.Context, tenantID, kind, version string) ([]string, error)
-}
+// RedactionLookup is redact.Lookup.
+type RedactionLookup = redact.Lookup
 
 // WithRedaction makes the detail handler re-apply the current redaction
 // rules on read. Without it the stored (ingest-redacted) payload is served.
@@ -85,7 +77,7 @@ func (s *Store) EvidenceByID(ctx context.Context, id uuid.UUID) (dbx.EvidenceRec
 }
 
 // payloadWithheldNote tells a reader the payload exists but is not shown.
-const payloadWithheldNote = "payload withheld: its schema isn't available"
+const payloadWithheldNote = redact.WithheldNote
 
 // evidenceDetailWire is the GET /v1/evidence/{id} record shape.
 type evidenceDetailWire struct {
@@ -191,42 +183,14 @@ func (h *Handler) EvidenceDetail(w http.ResponseWriter, r *http.Request) {
 }
 
 // redactPayload re-applies the kind's current redaction rules to the stored
-// payload. An empty payload, or one read with no lookup or no rules, or that
-// is not an object, is served as stored. An error means the payload must not
-// be served.
+// payload (redact.Current). An empty payload, or one read with no lookup, is
+// served as stored. An error means the payload must not be served.
 func (h *Handler) redactPayload(ctx context.Context, tenantID string, rec dbx.EvidenceRecord) (json.RawMessage, error) {
 	stored := jsonOrNull(rec.Payload)
 	if h.redaction == nil || string(stored) == "null" {
 		return stored, nil
 	}
-	if rec.EvidenceKind == nil || rec.SchemaVersion == nil {
-		return nil, errors.New("record names no schema")
-	}
-	rules, err := h.redaction.RedactionRulesFor(ctx, tenantID, *rec.EvidenceKind, *rec.SchemaVersion)
-	if err != nil {
-		return nil, fmt.Errorf("redaction lookup: %w", err)
-	}
-	if len(rules) == 0 {
-		return stored, nil
-	}
-	var obj structpb.Struct
-	if err := protojson.Unmarshal(stored, &obj); err != nil {
-		if bytes.HasPrefix(bytes.TrimSpace(stored), []byte("{")) {
-			// The parser's message can quote the payload; keep it out.
-			return nil, errors.New("redaction decode: stored object cannot be parsed")
-		}
-		// Not a JSON object, so no rule's field path can match.
-		return stored, nil
-	}
-	redacted, err := redact.Apply(&obj, rules)
-	if err != nil {
-		return nil, fmt.Errorf("redaction apply: %w", err)
-	}
-	b, err := protojson.Marshal(redacted)
-	if err != nil {
-		return nil, fmt.Errorf("redaction marshal: %w", err)
-	}
-	return b, nil
+	return redact.Current(ctx, h.redaction, tenantID, deref(rec.EvidenceKind), deref(rec.SchemaVersion), stored)
 }
 
 func deref(s *string) string {
