@@ -90,7 +90,8 @@ services:
       # mode.
       POSTGRES_HOST_AUTH_METHOD: ${POSTGRES_HOST_AUTH_METHOD-trust}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      # Loopback only: see POSTGRES_BIND in .env.example before widening.
+      - "${POSTGRES_BIND:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pg-data:/var/lib/postgresql/data
       # Slice 065 bug #2 (part 2) — role-bootstrap chicken-and-egg.
@@ -134,8 +135,9 @@ services:
       - "--http_port"
       - "8222"
     ports:
-      - "${NATS_PORT:-4222}:4222"
-      - "${NATS_MONITOR_PORT:-8222}:8222"
+      # Loopback only: see NATS_BIND in .env.example before widening.
+      - "${NATS_BIND:-127.0.0.1}:${NATS_PORT:-4222}:4222"
+      - "${NATS_BIND:-127.0.0.1}:${NATS_MONITOR_PORT:-8222}:8222"
     volumes:
       - nats-data:/data
     healthcheck:
@@ -158,8 +160,9 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?}
     ports:
-      - "${MINIO_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+      # Loopback only: see MINIO_BIND in .env.example before widening.
+      - "${MINIO_BIND:-127.0.0.1}:${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_BIND:-127.0.0.1}:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - minio-data:/data
     healthcheck:

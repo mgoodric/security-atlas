@@ -189,6 +189,7 @@ migrate-up:
 # atlas_migrate gets the local-only password `atlas_migrate`; `migrate-up` sets
 # atlas_app's from $ATLAS_APP_PASSWORD. The waits use TCP because the image's
 # init server answers on the socket only.
+# A container made before the loopback binding keeps its old one: `just db-down` first.
 # Start a local Postgres 16 in Docker for development
 db-up:
     docker run -d --name security-atlas-pg \

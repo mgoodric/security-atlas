@@ -292,7 +292,8 @@ $COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
 removed since that backup valid again. Removed or deactivated users, revoked API
 keys and withdrawn roles are valid again, as are old passwords changed since
 that backup, sessions ended since, and super admin grants removed since. Keep the server unreachable for users
-until you have made those removals again.
+until you have made those removals again (see
+[Roll back](upgrade.md#5-roll-back)).
 
 ```sh
 COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
