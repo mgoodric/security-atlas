@@ -22,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/mgoodric/security-atlas/internal/api/httperr"
 	oauthapi "github.com/mgoodric/security-atlas/internal/api/oauth"
 	"github.com/mgoodric/security-atlas/internal/api/ratekey"
 	"github.com/mgoodric/security-atlas/internal/api/ratelimit"
@@ -238,12 +239,17 @@ func (h *Handler) LocalLogin(w http.ResponseWriter, r *http.Request) {
 // accepted invite): the session cookie, plus the atlas JWT when the AS is
 // wired. ctx carries the user's tenant.
 func (h *Handler) startLocalSession(ctx context.Context, w http.ResponseWriter, r *http.Request, usr users.User) {
+	// The token's ID goes on the session row, so that ending the session
+	// ends the token.
+	now := time.Now().UTC()
+	signIn := sessions.SignIn{ID: uuid.NewString(), ExpiresAt: now.Add(time.Hour)}
 	sess, err := h.sessions.Create(ctx, sessions.CreateInput{
 		TenantID:  usr.TenantID,
 		UserID:    usr.ID,
 		UserAgent: userAgent(r),
 		IPAddress: clientIP(r),
 		Version:   usr.SessionVersion,
+		SignIn:    &signIn,
 	})
 	if err != nil {
 		writeAuthError(w, http.StatusInternalServerError, "session create failed")
@@ -266,16 +272,15 @@ func (h *Handler) startLocalSession(ctx context.Context, w http.ResponseWriter, 
 			writeAuthError(w, http.StatusInternalServerError, "resolve user authorization failed")
 			return
 		}
-		now := time.Now().UTC()
 		claims := jwt.AtlasClaims{
 			RegisteredClaims: jwt.RegisteredClaims{
 				Issuer:    h.localAS.Issuer,
 				Subject:   "user:" + usr.ID.String(),
 				Audience:  []string{h.localAS.Issuer},
-				ExpiresAt: now.Add(time.Hour).Unix(),
+				ExpiresAt: signIn.ExpiresAt.Unix(),
 				IssuedAt:  now.Unix(),
 				NotBefore: now.Unix(),
-				ID:        uuid.NewString(),
+				ID:        signIn.ID,
 			},
 			CurrentTenantID:  identity.CurrentTenantID,
 			AvailableTenants: identity.AvailableTenants,
@@ -542,25 +547,51 @@ func (h *Handler) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
-// Logout handles POST /auth/logout. It revokes the session row and clears
-// the cookie. The session id is read from the cookie; if absent the
-// handler still clears the cookie and returns 204 (idempotent).
+// Logout handles POST /auth/logout. It ends the session the atlas_session
+// cookie names, and the tokens minted from it, then clears the cookie. No
+// cookie, or a repeat for an ended session, is a 204. The cookie alone does not
+// carry the tenant row-level security needs: it is the X-Tenant-Id header, or
+// the sole tenant of a single-tenant install; without either it is a 400. Name
+// the home tenant, not one switched to: a tenant that does not hold the session
+// looks to row-level security like an unknown session, and both are a 404. A
+// 400, 404 or failed revoke keeps the cookie, so the caller can try again.
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	c, err := r.Cookie(sessions.CookieName)
 	if err == nil && c.Value != "" {
-		// Best-effort revoke. We need the tenant context to write to the
-		// session row; the cookie alone does not carry it. The Read flow
-		// would normally resolve it, but for logout we accept that an
-		// unresolvable session is moot — clear the cookie regardless.
-		// In v1 we don't enforce server-side revoke on logout when the
-		// tenant is unknown; the session falls out via expiry.
-		tenantIDStr := r.Header.Get("X-Tenant-Id")
-		if tid, err := uuid.Parse(tenantIDStr); err == nil {
-			_ = h.sessions.Revoke(r.Context(), tid, c.Value)
+		tenantID, status, _ := loginTenant(r.Context(), r.Header.Get("X-Tenant-Id"), h.implicitTenant)
+		switch {
+		case status == http.StatusBadRequest:
+			writeAuthError(w, status, "the X-Tenant-Id header must name the session's home tenant")
+			return
+		case status != 0:
+			writeAuthError(w, status, "logout failed")
+			return
+		}
+		found, err := h.endSession(r, tenantID, c.Value)
+		if err != nil {
+			httperr.WriteInternal(w, r, "logout", err)
+			return
+		}
+		if !found {
+			writeAuthError(w, http.StatusNotFound, "no session to end in this tenant")
+			return
 		}
 	}
 	sessions.ClearCookie(w, h.secureCookies)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// endSession reports whether the tenant holds the session.
+func (h *Handler) endSession(r *http.Request, tenantID uuid.UUID, id string) (bool, error) {
+	ctx, err := tenancy.WithTenant(r.Context(), tenantID.String())
+	if err != nil {
+		return false, err
+	}
+	userID, signIns, found, err := h.sessions.Revoke(ctx, tenantID, id)
+	if err != nil || !found {
+		return false, err
+	}
+	return true, h.sessions.EndSignIns(ctx, signIns, oauthapi.AccessTokenLifetime, "user:"+userID.String(), ClientIP(r))
 }
 
 func writeAuthError(w http.ResponseWriter, code int, msg string) {

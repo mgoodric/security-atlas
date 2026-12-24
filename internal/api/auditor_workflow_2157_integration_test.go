@@ -237,6 +237,7 @@ func TestAuditorWorkflow2157_AssignedPeriodThroughAuthzmw(t *testing.T) {
 	bearer := func(u uuid.UUID, role string) string {
 		c := testjwt.OwnerFor(tid, []string{role})
 		c.Subject = "user:" + u.String()
+		c.WebSignIn = true // assigning auditors takes one
 		return srv.IssueTestJWT(t, c)
 	}
 	// Mint before building the handler: the first IssueTestJWT wires the

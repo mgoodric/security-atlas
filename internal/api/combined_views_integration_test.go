@@ -35,7 +35,7 @@ type combinedViewsEnv struct {
 }
 
 // newCombinedViewsEnv builds the production router over the attention
-// fixture's tenant A. Its admin is an admin credential that flips switches
+// fixture's tenant A. Its admin is signed in to the web app, flips switches
 // and sets access.
 func newCombinedViewsEnv(t *testing.T) *combinedViewsEnv {
 	t.Helper()
@@ -61,7 +61,9 @@ func newCombinedViewsEnv(t *testing.T) *combinedViewsEnv {
 	srv := api.New(api.Config{})
 	srv.AttachDB(app)
 	srv.AttachAuthz(engine, authz.NewAuditWriter(app))
-	f := &moduleGateFixture{admin: srv.IssueTestJWT(t, testjwt.AdminFor(uuid.MustParse(tenant)))}
+	web := testjwt.AdminFor(uuid.MustParse(tenant))
+	web.WebSignIn = true // setting module access takes one
+	f := &moduleGateFixture{admin: srv.IssueTestJWT(t, web)}
 	ts := httptest.NewServer(srv.HTTPHandlerForTests())
 	t.Cleanup(ts.Close)
 	f.url = ts.URL

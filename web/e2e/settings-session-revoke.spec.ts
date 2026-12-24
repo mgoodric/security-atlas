@@ -72,7 +72,10 @@ test.describe("/settings Sessions revoke -- inline confirm", () => {
 
     // Revoke opens the confirm, naming what happens; focus lands on Cancel.
     await revoke.click();
-    await expect(confirm).toContainText("That device is signed out");
+    await expect(confirm).toContainText("It is signed out immediately");
+    await expect(confirm).toContainText(
+      "A command-line login approved from it is not",
+    );
     await expect(cancel).toBeFocused();
 
     // Cancel: nothing sent, the session stays, and focus is back on

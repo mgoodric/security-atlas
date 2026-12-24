@@ -260,6 +260,7 @@ func (s stack) token(t *testing.T, p person, mutate ...func(*jwt.AtlasClaims)) s
 		CurrentTenantID:  p.tenant,
 		AvailableTenants: []uuid.UUID{p.tenant},
 		Roles:            map[uuid.UUID][]string{p.tenant: {string(p.role)}},
+		WebSignIn:        true,
 	}
 	// As a real sign-in does.
 	version, err := revocation.New(app).SessionVersion(context.Background(), p.id)

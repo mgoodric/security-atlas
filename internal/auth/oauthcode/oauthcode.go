@@ -28,6 +28,8 @@ package oauthcode
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -36,6 +38,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
 const pgErrUniqueViolation = "23505"
@@ -82,9 +86,11 @@ type AuthCode struct {
 	Roles               []byte // raw JSONB bytes; caller unmarshals as map[uuid.UUID][]string
 	SuperAdmin          bool
 	SessionVersion      int64 // of the session that authorized the code (#3285)
-	CreatedAt           time.Time
-	ExpiresAt           time.Time
-	ConsumedAt          *time.Time
+	// SessionRef names the session the code was issued to (SessionRef).
+	SessionRef string
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	ConsumedAt *time.Time
 }
 
 // InsertParams captures everything the authorize handler needs to
@@ -103,6 +109,7 @@ type InsertParams struct {
 	RolesJSON           []byte // already-marshalled JSONB; pass `[]byte("{}")` when empty
 	SuperAdmin          bool
 	SessionVersion      int64
+	SessionRef          string
 	TTL                 time.Duration // zero falls back to DefaultTTL
 }
 
@@ -157,26 +164,26 @@ func (s *Store) Insert(ctx context.Context, p InsertParams) (AuthCode, error) {
 			code_challenge, code_challenge_method,
 			user_id, idp_issuer, idp_subject,
 			current_tenant_id, available_tenants, roles, super_admin,
-			created_at, expires_at, session_version
+			created_at, expires_at, session_version, session_ref
 		) VALUES (
 			$1, $2, $3,
 			$4, $5,
 			$6, $7, $8,
 			$9, $10, $11, $12,
-			$13, $14, $15
+			$13, $14, $15, $16
 		)
 		RETURNING code, client_id, redirect_uri,
 		          code_challenge, code_challenge_method,
 		          user_id, idp_issuer, idp_subject,
 		          current_tenant_id, available_tenants, roles, super_admin,
-		          created_at, expires_at, consumed_at, session_version
+		          created_at, expires_at, consumed_at, session_version, session_ref
 	`
 	row := s.pool.QueryRow(ctx, q,
 		p.Code, p.ClientID, p.RedirectURI,
 		p.CodeChallenge, p.CodeChallengeMethod,
 		p.UserID, p.IDPIssuer, p.IDPSubject,
 		p.CurrentTenantID, p.AvailableTenants, p.RolesJSON, p.SuperAdmin,
-		now, expiresAt, p.SessionVersion,
+		now, expiresAt, p.SessionVersion, p.SessionRef,
 	)
 	var ac AuthCode
 	var consumed *time.Time
@@ -185,7 +192,7 @@ func (s *Store) Insert(ctx context.Context, p InsertParams) (AuthCode, error) {
 		&ac.CodeChallenge, &ac.CodeChallengeMethod,
 		&ac.UserID, &ac.IDPIssuer, &ac.IDPSubject,
 		&ac.CurrentTenantID, &ac.AvailableTenants, &ac.Roles, &ac.SuperAdmin,
-		&ac.CreatedAt, &ac.ExpiresAt, &consumed, &ac.SessionVersion,
+		&ac.CreatedAt, &ac.ExpiresAt, &consumed, &ac.SessionVersion, &ac.SessionRef,
 	); err != nil {
 		return AuthCode{}, fmt.Errorf("oauthcode: insert: %w", err)
 	}
@@ -222,7 +229,7 @@ func (s *Store) ConsumeOnce(ctx context.Context, code string) (AuthCode, error) 
 		       code_challenge, code_challenge_method,
 		       user_id, idp_issuer, idp_subject,
 		       current_tenant_id, available_tenants, roles, super_admin,
-		       created_at, expires_at, consumed_at, session_version
+		       created_at, expires_at, consumed_at, session_version, session_ref
 		FROM oauth_auth_codes
 		WHERE code = $1
 		FOR UPDATE
@@ -234,7 +241,7 @@ func (s *Store) ConsumeOnce(ctx context.Context, code string) (AuthCode, error) 
 		&ac.CodeChallenge, &ac.CodeChallengeMethod,
 		&ac.UserID, &ac.IDPIssuer, &ac.IDPSubject,
 		&ac.CurrentTenantID, &ac.AvailableTenants, &ac.Roles, &ac.SuperAdmin,
-		&ac.CreatedAt, &ac.ExpiresAt, &consumed, &ac.SessionVersion,
+		&ac.CreatedAt, &ac.ExpiresAt, &consumed, &ac.SessionVersion, &ac.SessionRef,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -270,6 +277,57 @@ func (s *Store) ConsumeOnce(ctx context.Context, code string) (AuthCode, error) 
 		return AuthCode{}, fmt.Errorf("oauthcode: commit: %w", err)
 	}
 	return ac, nil
+}
+
+// ErrSessionEnded is returned by RecordSignIn when the code's session has been
+// ended, or the code names none.
+var ErrSessionEnded = errors.New("oauthcode: session ended")
+
+// SessionRef names a session in an authorization code without storing its ID,
+// which is the cookie value.
+func SessionRef(sessionID string) string {
+	sum := sha256.Sum256([]byte(sessionID))
+	return hex.EncodeToString(sum[:])
+}
+
+// RecordSignIn notes on the code's session that a token with signInID, live
+// until expiresAt, is about to be minted from it, so that ending the session
+// ends the token. It refuses a session that has been ended: the row lock puts
+// this either before the revoke, which then returns signInID, or after it.
+func (s *Store) RecordSignIn(ctx context.Context, ac AuthCode, signInID string, expiresAt time.Time) error {
+	if ac.SessionRef == "" {
+		return ErrSessionEnded
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return fmt.Errorf("oauthcode: record sign-in: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tctx, err := tenancy.WithTenant(ctx, ac.CurrentTenantID.String())
+	if err != nil {
+		return fmt.Errorf("oauthcode: record sign-in: %w", err)
+	}
+	if err := tenancy.ApplyTenant(tctx, tx); err != nil {
+		return fmt.Errorf("oauthcode: record sign-in: %w", err)
+	}
+	// Entries past expiry, and the margin revocation allows for a tenant
+	// switch in flight, are dropped.
+	tag, err := tx.Exec(ctx, `
+		UPDATE sessions SET sign_ins = (
+			SELECT coalesce(jsonb_object_agg(e.key, e.value), '{}'::jsonb)
+			  FROM jsonb_each(sessions.sign_ins) e
+			 WHERE (e.value)::text::bigint > extract(epoch FROM now()) - 300
+		) || jsonb_build_object($3::text, $4::bigint)
+		 WHERE tenant_id = $1 AND encode(sha256(convert_to(id, 'UTF8')), 'hex') = $2
+		   AND revoked_at IS NULL`,
+		ac.CurrentTenantID, ac.SessionRef, signInID, expiresAt.Unix())
+	if err != nil {
+		return fmt.Errorf("oauthcode: record sign-in: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrSessionEnded
+	}
+	return tx.Commit(ctx)
 }
 
 // SweepExpired DELETEs auth-code rows whose created_at predates

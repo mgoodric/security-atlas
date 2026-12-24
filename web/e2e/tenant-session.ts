@@ -34,8 +34,7 @@ export async function mintTenantJWT(session: TenantSession): Promise<string> {
       ...(session.userId ? { user_id: session.userId } : {}),
       roles: session.roles,
       super_admin: session.superAdmin ?? false,
-      // #3329: these sessions stand for a person signed in to the web app,
-      // who may approve.
+      // These sessions stand for a person signed in to the web app (#3329).
       web_sign_in: true,
     }),
   });

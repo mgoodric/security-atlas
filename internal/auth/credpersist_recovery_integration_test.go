@@ -131,6 +131,50 @@ func TestCredPersist_RevokePurposeReachesKeyRotatedOutsideCredstore(t *testing.T
 	}
 }
 
+// An expired key is refused like a retired one: rotating must not give it a
+// new lifetime.
+func TestAPIKeyStore_RotateRefusesExpiredKey(t *testing.T) {
+	cases := map[string]func(t *testing.T, tenant string, keys *apikeystore.Store) string{
+		"ordinary key": func(t *testing.T, tenant string, keys *apikeystore.Store) string {
+			cred, _, err := keys.Issue(dbtest.WithTenantCtx(t, tenant), tenant,
+				apikeystore.IssueInput{TTL: time.Hour}, apikeystore.Actor{})
+			if err != nil {
+				t.Fatalf("Issue: %v", err)
+			}
+			return cred.ID
+		},
+		"recovery key": func(t *testing.T, tenant string, _ *apikeystore.Store) string {
+			cred, _, err := bootStore(t).IssueRecoveryAdmin(tenant, time.Hour, "")
+			if err != nil {
+				t.Fatalf("IssueRecoveryAdmin: %v", err)
+			}
+			return cred.ID
+		},
+	}
+	for name, issue := range cases {
+		t.Run(name, func(t *testing.T) {
+			tenant := uuid.New().String()
+			keys := apikeystore.NewStore(appPool, adminPool, testHasher, time.Hour)
+			id := uuid.MustParse(strings.TrimPrefix(issue(t, tenant, keys), "key_"))
+			keys.WithClock(func() time.Time { return time.Now().UTC().Add(2 * time.Hour) })
+
+			_, plain, _, err := keys.Rotate(dbtest.WithTenantCtx(t, tenant), tenant, id, apikeystore.Actor{})
+			if !errors.Is(err, apikeystore.ErrUnknownKey) || plain != "" {
+				t.Fatalf("Rotate expired key: err = %v; want ErrUnknownKey and no bearer", err)
+			}
+			var rows, retired int
+			if err := adminPool.QueryRow(context.Background(),
+				`SELECT count(*), count(retires_at) FROM api_keys WHERE tenant_id = $1`, tenant,
+			).Scan(&rows, &retired); err != nil {
+				t.Fatalf("count api_keys: %v", err)
+			}
+			if rows != 1 || retired != 0 {
+				t.Fatalf("after refused rotate: rows=%d retired=%d; want 1 and 0", rows, retired)
+			}
+		})
+	}
+}
+
 func countID(ids []string, id string) int {
 	n := 0
 	for _, got := range ids {

@@ -313,7 +313,7 @@ func TestSessions_CreateReadRevoke(t *testing.T) {
 		t.Fatalf("session user mismatch: %s vs %s", got.UserID, usr.ID)
 	}
 
-	if err := sStore.Revoke(withTenant(t, tenant), tenant, sess.ID); err != nil {
+	if _, _, found, err := sStore.Revoke(withTenant(t, tenant), tenant, sess.ID); err != nil || !found {
 		t.Fatalf("Revoke session: %v", err)
 	}
 	if _, err := sStore.Read(withTenant(t, tenant), tenant, sess.ID); !errors.Is(err, sessions.ErrRevoked) {

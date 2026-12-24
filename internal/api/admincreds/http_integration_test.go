@@ -623,6 +623,78 @@ func TestKeyCallerMintBound2656(t *testing.T) {
 	}
 }
 
+// A rotate returns the new secret, so no admin, super admins included, may
+// rotate another user's key, or a calendar feed token.
+func TestRotate_AdminCredentialKeepsTheOwnerCheck(t *testing.T) {
+	tenantID := uuid.New()
+	_, store, handler := newHandler(t, tenantID)
+	defer cleanupTenant(tenantID)
+	ctx, err := tenancy.WithTenant(context.Background(), tenantID.String())
+	if err != nil {
+		t.Fatalf("WithTenant: %v", err)
+	}
+	owner := uuid.New()
+	for name, tc := range map[string]struct {
+		in   apikeystore.IssueInput
+		want int
+	}{
+		"another user's key":  {apikeystore.IssueInput{IssuedBy: &owner}, http.StatusForbidden},
+		"calendar feed token": {apikeystore.IssueInput{AllowedKinds: []string{credstore.KindCalendarRead}}, http.StatusForbidden},
+		// The owner check answers ahead of the calendar one.
+		"another user's calendar feed token": {apikeystore.IssueInput{IssuedBy: &owner, AllowedKinds: []string{credstore.KindCalendarRead}}, http.StatusForbidden},
+		"machine key":                        {apikeystore.IssueInput{}, http.StatusOK},
+	} {
+		c, _, err := store.Issue(ctx, tenantID.String(), tc.in, apikeystore.Actor{})
+		if err != nil {
+			t.Fatalf("%s: Issue: %v", name, err)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/admin/credentials/"+c.ID+"/rotate", nil))
+		if w.Code != tc.want {
+			t.Errorf("%s: rotate = %d %s; want %d", name, w.Code, w.Body.String(), tc.want)
+		}
+		if tc.want != http.StatusOK && strings.Contains(w.Body.String(), "bearer_token") {
+			t.Errorf("%s: a refused rotate returned a secret", name)
+		}
+		if tc.in.IssuedBy != nil && !strings.Contains(w.Body.String(), apikeystore.ErrOtherUsersKey.Error()) {
+			t.Errorf("%s: rotate = %s; want the owner refusal", name, w.Body.String())
+		}
+	}
+}
+
+// The same for a super admin signed in as a person: their own key rotates,
+// another user's does not.
+func TestRotate_SuperAdminUserRotatesOnlyTheirOwnKey(t *testing.T) {
+	tenantID, self, other := uuid.New(), uuid.New(), uuid.New()
+	_, store, _ := newHandler(t, tenantID)
+	defer cleanupTenant(tenantID)
+	ctx, err := tenancy.WithTenant(context.Background(), tenantID.String())
+	if err != nil {
+		t.Fatalf("WithTenant: %v", err)
+	}
+	r := chi.NewRouter()
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			next.ServeHTTP(w, req.WithContext(authctx.WithCredential(req.Context(), credstore.Credential{
+				ID: "jwt:super", UserID: self.String(), TenantID: tenantID.String(), IsAdmin: true,
+			})))
+		})
+	})
+	r.Use(tenancymw.Middleware)
+	r.Post("/v1/admin/credentials/{id}/rotate", admincreds.New(store).Rotate)
+	for owner, want := range map[uuid.UUID]int{self: http.StatusOK, other: http.StatusForbidden} {
+		c, _, err := store.Issue(ctx, tenantID.String(), apikeystore.IssueInput{IssuedBy: &owner}, apikeystore.Actor{})
+		if err != nil {
+			t.Fatalf("Issue: %v", err)
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/admin/credentials/"+c.ID+"/rotate", nil))
+		if w.Code != want {
+			t.Errorf("owner is self=%v: rotate = %d %s; want %d", owner == self, w.Code, w.Body.String(), want)
+		}
+	}
+}
+
 // The calendar feed reads only the credstore's memory, which a rotate through
 // api_keys does not reach, so HTTP refuses it with the gRPC message (#3336).
 func TestRotateRefusesCalendarToken(t *testing.T) {

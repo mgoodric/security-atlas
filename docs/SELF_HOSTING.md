@@ -608,8 +608,15 @@ releases only. A new minor or major version is a deliberate step:
    step, so skip the `ATLAS_DEFAULT_USER_EMAIL` paragraph. To run the list
    again, use the command above, not the guide's.
 
-3. Set `ATLAS_VERSION` in `.env` to the new version, then run step 5 of the
-   quick start.
+3. Set `ATLAS_VERSION` in `.env` to the new version. Then pull, stop the old
+   server and start the new one. The old server must not serve while the
+   migrations run:
+
+   ```sh
+   docker compose pull atlas atlas-roles atlas-migrate &&
+     docker compose stop atlas &&
+     docker compose up -d
+   ```
 
 4. If you changed duplicate accounts, finish with steps 4 and 5 of the guide,
    which end the changed account's access. This example has no web app, so use

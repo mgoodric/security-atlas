@@ -207,7 +207,7 @@ In the app, an exception is requested from its control (`/exceptions/new?control
 
 An approval made by the person who requested it: the submitter of a policy or framework scope, the requester of an exception, or the proposer of a risk acceptance. Refused by default. Approvals require a second person, and only a person (never an API key, OAuth client or bootstrap credential) approves.
 
-An organisation may turn on **Allow self-approval** (`tenants.allow_self_approval`; admin-only; every change written to the audit log). While it is on, the requester may approve their own record, and the record is flagged `self_approved` and shown as **Self-approved** in the UI, the exports and the audit log. The setting relaxes only "same person": a machine credential still never approves. One rule decides every approval (`internal/approval`); see [ADR 0024](docs/adr/0024-approvals-require-a-second-person.md).
+An organisation may turn on **Allow self-approval** (`tenants.allow_self_approval`; admin-only; changing it takes a web sign-in; every change written to the audit log). While it is on, the requester may approve their own record, and the record is flagged `self_approved` and shown as **Self-approved** in the UI, the exports and the audit log. The setting relaxes only "same person": a machine credential still never approves. One rule decides every approval (`internal/approval`); see [ADR 0024](docs/adr/0024-approvals-require-a-second-person.md).
 
 ## Action plan: Completed and Verified (#2108, #2109)
 

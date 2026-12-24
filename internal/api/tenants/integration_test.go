@@ -40,6 +40,8 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/api/tenancymw"
 	"github.com/mgoodric/security-atlas/internal/api/tenants"
+	"github.com/mgoodric/security-atlas/internal/auth/jwt"
+	"github.com/mgoodric/security-atlas/internal/auth/jwtmw"
 )
 
 var (
@@ -110,6 +112,8 @@ func newRouter(t *testing.T, tenantID uuid.UUID, userID string, isAdmin bool) ht
 				IsAdmin:  isAdmin,
 				UserID:   userID,
 			})
+			// The token of a person signed in to the web app.
+			ctx = jwtmw.WithClaimsForTest(ctx, &jwt.AtlasClaims{WebSignIn: true})
 			next.ServeHTTP(w, req.WithContext(ctx))
 		})
 	})

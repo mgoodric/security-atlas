@@ -43,6 +43,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/auth/oauthcode"
 	"github.com/mgoodric/security-atlas/internal/auth/sessions"
 	"github.com/mgoodric/security-atlas/internal/auth/tokensign"
+	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
 // stub session resolver that doesn't read from the slice-034 sessions
@@ -122,6 +123,39 @@ func newAuthorizeIntegrationServerWithImplicit(
 	return srv, signer, codes
 }
 
+// seedSessionRow writes the session the stub resolver answers with: redeeming
+// a code records the token on the row.
+func seedSessionRow(t *testing.T, pool *pgxpool.Pool, tenantID, userID uuid.UUID) sessions.Session {
+	t.Helper()
+	ctx, err := tenancy.WithTenant(context.Background(), tenantID.String())
+	if err != nil {
+		t.Fatalf("tenant ctx: %v", err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := tenancy.ApplyTenant(ctx, tx); err != nil {
+		t.Fatalf("tenant: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO users (id, tenant_id, email, display_name, status, time_zone)
+		VALUES ($1, $2, $3, 'S', 'active', '')`, userID, tenantID, userID.String()+"@example.invalid"); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	sess, err := sessions.NewStore(pool, time.Hour).Create(ctx, sessions.CreateInput{
+		TenantID: tenantID, UserID: userID,
+		IdpIssuer: "https://idp.example.test", IdpSubject: "subject-" + userID.String()[:8],
+	})
+	if err != nil {
+		t.Fatalf("seed session: %v", err)
+	}
+	return sess
+}
+
 // helper: register a redirect URI + return the client we created.
 func setupAuthorizeFixture(t *testing.T, pool *pgxpool.Pool, redirectURI string) (clientID, secret string, sess sessions.Session, identity oauth.UserIdentity) {
 	t.Helper()
@@ -136,14 +170,7 @@ func setupAuthorizeFixture(t *testing.T, pool *pgxpool.Pool, redirectURI string)
 	}
 	userID := uuid.New()
 	tenantID := uuid.New()
-	sess = sessions.Session{
-		ID:         "stub-session-" + uuid.NewString(),
-		TenantID:   tenantID,
-		UserID:     userID,
-		IdpIssuer:  "https://idp.example.test",
-		IdpSubject: "subject-" + userID.String()[:8],
-		ExpiresAt:  time.Now().Add(time.Hour),
-	}
+	sess = seedSessionRow(t, pool, tenantID, userID)
 	identity = oauth.UserIdentity{
 		UserID:           userID,
 		CurrentTenantID:  tenantID,
@@ -190,6 +217,12 @@ func TestIntegrationAuthorizeFlow_HappyPath(t *testing.T) {
 	}
 	if got := loc.Query().Get("state"); got != state {
 		t.Errorf("state echo = %q want %q", got, state)
+	}
+	// The code names the session, so ending the session ends its tokens.
+	var ref string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT session_ref FROM oauth_auth_codes WHERE code = $1`, code).Scan(&ref); err != nil || ref != oauthcode.SessionRef(sess.ID) {
+		t.Errorf("session_ref = %q, %v; want the session's", ref, err)
 	}
 }
 

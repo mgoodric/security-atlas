@@ -42,8 +42,9 @@
 #                              # https://github.com/mgoodric/security-atlas/releases
 #
 # A new minor or major version is a deliberate step: back up, read the upgrade
-# notes, change ATLAS_VERSION, then run the command below. See
-# docs/SELF_HOSTING.md.
+# notes, change ATLAS_VERSION, then run the command below, with
+# `docker compose stop atlas` before its `up -d` so that the old server does not
+# serve while the migrations run. See docs/SELF_HOSTING.md.
 #
 # Watchtower only updates running containers. It does not run the one-shot
 # `atlas-migrate`, so after an update that ships a migration (or on a schedule

@@ -3706,6 +3706,9 @@ type Querier interface {
 	// '' so the comparison matches. This avoids pgx single-placeholder
 	// type-inference issues (SQLSTATE 42P08).
 	ListThreadForScope(ctx context.Context, arg ListThreadForScopeParams) ([]ListThreadForScopeRow, error)
+	// The sessions DELETE /v1/me/sessions/{id} may name: revoked ones included, for
+	// the retry above.
+	ListUnexpiredSessionIDsForUser(ctx context.Context, arg ListUnexpiredSessionIDsForUserParams) ([]string, error)
 	// Slice 124 — unified audit-log aggregation query.
 	//
 	// One SQL statement: UNION ALL across the per-domain audit-log tables,
@@ -3993,6 +3996,10 @@ type Querier interface {
 	// commits. A successor (an in-tool draft of the next version) would make
 	// the run's insert violate policies_predecessor_unique_when_set.
 	LockSyncedPolicyForSuccessor(ctx context.Context, arg LockSyncedPolicyForSuccessorParams) (LockSyncedPolicyForSuccessorRow, error)
+	// Lock the caller-tenant's row for the rest of the transaction, so a value
+	// read next is the one an update replaces. NO KEY UPDATE leaves foreign-key
+	// inserts into other tables unblocked.
+	LockTenant(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error)
 	// #2261: serialises every change that can remove a tenant's admin. It takes
 	// the tenant row FOR NO KEY UPDATE, which conflicts with itself but not with
 	// the FOR KEY SHARE that foreign-key checks take, so ordinary tenant-scoped
@@ -4223,13 +4230,17 @@ type Querier interface {
 	// user — there is no way to keep the request alive past this point anyway.
 	RevokeOtherSessionsForUser(ctx context.Context, arg RevokeOtherSessionsForUserParams) (int64, error)
 	RevokeSCIMCredential(ctx context.Context, arg RevokeSCIMCredentialParams) error
-	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
+	// POST /auth/logout, where the cookie is the proof of ownership. Idempotent, and
+	// returns the sign-ins again, as RevokeSessionForUser does.
+	RevokeSession(ctx context.Context, arg RevokeSessionParams) (RevokeSessionRow, error)
 	// Slice 108: DELETE /v1/me/sessions/{id}. Atomic ownership-guard via the WHERE clause:
-	// the row is only updated when (tenant_id, id, user_id) all match. RowsAffected = 0
-	// means "no such session under this user" — the handler returns 404 (not 403) to avoid
+	// the row is only updated when (tenant_id, id, user_id) all match; no row means
+	// "no such session under this user" and the handler returns 404 (not 403) to avoid
 	// the existence-oracle on cross-user ids. Idempotent: re-revoking an already-revoked
-	// row is a no-op but still returns 1 row affected (the row still matches the WHERE).
-	RevokeSessionForUser(ctx context.Context, arg RevokeSessionForUserParams) (int64, error)
+	// row leaves revoked_at unchanged and returns the sign-ins again, so a revoke that
+	// failed to end them can be retried. The row lock makes a mint that is recording a
+	// sign-in either land first, and be returned here, or find the row revoked.
+	RevokeSessionForUser(ctx context.Context, arg RevokeSessionForUserParams) ([]byte, error)
 	// Deactivation (#1915): revoke every live key owned by the user (issued_by).
 	// Keys with no owner (issued_by IS NULL: the env bootstrap key, recovery
 	// keys, admin-issued push keys) never match. Returns the revoked ids.

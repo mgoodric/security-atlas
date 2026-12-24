@@ -8,8 +8,9 @@
 // tenant admin role, or an admin credential (super_admin, or an
 // admin-flagged key). That includes allow_self_approval: an
 // organisation admin manages their own organisation's settings
-// (#2443, following #2503). It applies to the caller's CURRENT
-// tenant only; cross-tenant patching is refused by the id check and
+// (#2443, following #2503). Changing allow_self_approval, setting
+// bundle_gate_mode to advisory or moving it off mandatory_tests also takes
+// a web sign-in. It applies to the caller's CURRENT tenant only; cross-tenant patching is refused by the id check and
 // by RLS even if the role gate were bypassed.
 //
 // What this slice does NOT ship (per the slice 144 spec):
@@ -75,13 +76,15 @@ func New(pool *pgxpool.Pool) *Handler {
 //
 //   - Name (slice 144): rename the tenant.
 //   - BundleGateMode (slice 608): set the control-bundle upload gate policy
-//     (strict | advisory | mandatory_tests).
+//     (strict | advisory | mandatory_tests). Setting it to advisory takes
+//     a web sign-in.
 //   - RiskReviewCadenceDays (#2059): days from a risk's creation to its
 //     default review date (1..3650). Affects new risks only.
 //   - AllowSelfApproval (#2101): whether the requester of a policy,
 //     framework-scope or exception approval may approve it themselves.
 //     Such approvals are flagged self-approved. Admin-only, like every
-//     field here; each change is written to me_audit_log.
+//     field here; each change is written to me_audit_log. Changing it
+//     also takes a web sign-in; sending the stored value is no change.
 //   - VendorInitialReviewDays (#2201): days after a vendor's creation that
 //     its first review is due (1..365). Moves the first review date of every
 //     vendor not yet reviewed.
@@ -320,19 +323,37 @@ func (h *Handler) PatchTenant(w http.ResponseWriter, r *http.Request) {
 	// the requested field(s); INSERT one me_audit_log row per mutator. All run
 	// under the caller's tenant GUC.
 	var (
-		before TenantSettings
-		after  TenantSettings
+		before              TenantSettings
+		after               TenantSettings
+		selfApprovalChanged bool
 	)
 	err := h.inTx(ctx, func(ctx context.Context, q *dbx.Queries) error {
-		current, gerr := q.GetTenantByID(ctx, pgtypeUUID(id))
-		if gerr != nil {
-			if errors.Is(gerr, pgx.ErrNoRows) {
+		if _, lerr := q.LockTenant(ctx, pgtypeUUID(id)); lerr != nil {
+			if errors.Is(lerr, pgx.ErrNoRows) {
 				return errTenantNotFound
 			}
+			return fmt.Errorf("lock tenant: %w", lerr)
+		}
+		current, gerr := q.GetTenantByID(ctx, pgtypeUUID(id))
+		if gerr != nil {
 			return fmt.Errorf("read tenant: %w", gerr)
 		}
 		before = tenantFromGetRow(current)
 		after = before
+
+		// Changing Allow self-approval switches the second-person rule, so it
+		// takes a web sign-in (ADR 0030 section 9). For both checks, sending
+		// the stored value is no change. Checked before any write.
+		selfApprovalChanged = req.AllowSelfApproval != nil && *req.AllowSelfApproval != before.AllowSelfApproval
+		// Setting the bundle gate to advisory accepts controls whose tests
+		// fail, and leaving mandatory_tests accepts controls with no tests,
+		// so both take one too.
+		gateNeedsWeb := req.BundleGateMode != nil && before.BundleGateMode != gateMode &&
+			(gateMode == string(controls.GateModeAdvisory) ||
+				before.BundleGateMode == string(controls.GateModeMandatoryTests))
+		if (selfApprovalChanged || gateNeedsWeb) && !jwtmw.IsWebSignIn(ctx) {
+			return errWebSignInRequired
+		}
 
 		if req.Name != nil {
 			updated, uerr := q.UpdateTenantName(ctx, dbx.UpdateTenantNameParams{
@@ -414,7 +435,7 @@ func (h *Handler) PatchTenant(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		if req.AllowSelfApproval != nil {
+		if selfApprovalChanged {
 			updated, uerr := q.UpdateTenantAllowSelfApproval(ctx, dbx.UpdateTenantAllowSelfApprovalParams{
 				ID:                pgtypeUUID(id),
 				AllowSelfApproval: *req.AllowSelfApproval,
@@ -467,6 +488,12 @@ func (h *Handler) PatchTenant(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		switch {
+		case errors.Is(err, errWebSignInRequired):
+			httpresp.WriteJSON(w, http.StatusForbidden, map[string]string{
+				"error":   webSignInMessage,
+				"code":    "web_sign_in_required",
+				"message": webSignInMessage,
+			})
 		case errors.Is(err, errDuplicateName):
 			httpresp.WriteError(w, http.StatusConflict, "another tenant already uses this name")
 		case errors.Is(err, errTenantNotFound):
@@ -534,7 +561,7 @@ func (h *Handler) PatchTenant(w http.ResponseWriter, r *http.Request) {
 			PayloadJSON:   sinkPayload,
 		})
 	}
-	if req.AllowSelfApproval != nil {
+	if selfApprovalChanged {
 		sinkPayload, _ := json.Marshal(map[string]any{
 			"before": map[string]any{"allow_self_approval": before.AllowSelfApproval},
 			"after":  map[string]any{"allow_self_approval": after.AllowSelfApproval},
@@ -612,7 +639,15 @@ func (h *Handler) inTx(ctx context.Context, fn func(context.Context, *dbx.Querie
 var (
 	errDuplicateName  = errors.New("tenants: duplicate name")
 	errTenantNotFound = errors.New("tenants: not found")
+
+	errWebSignInRequired = errors.New("tenants: web sign-in required")
 )
+
+// webSignInMessage is what a caller without a web sign-in is told.
+const webSignInMessage = "Do this in the web app, in Settings. " +
+	"A token from an API key, a machine client or a command-line login cannot change " +
+	"Allow self-approval, set the bundle gate to advisory or move it off mandatory_tests. " +
+	"If you are already in the web app, sign out and sign in again."
 
 // normalizeName trims whitespace, NFC-normalizes, enforces the byte
 // cap, and rejects control characters / null bytes. Returns the

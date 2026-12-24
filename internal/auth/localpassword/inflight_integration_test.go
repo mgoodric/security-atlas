@@ -244,8 +244,8 @@ func TestAuthorizeOvertakenByAResetGetsADeadToken(t *testing.T) {
 	if !fired() {
 		t.Fatal("the reset did not run inside authorize")
 	}
-	expect(t, "redeem", rr, http.StatusOK)
-	s.dead(t, "code made after a reset", jsonField(t, rr, "access_token"), tenant)
+	// The reset ended the session the code names, so it buys no token.
+	expect(t, "redeem", rr, http.StatusBadRequest)
 
 	ok := s.redeem(t, s.authorize(s.browser(t, p, newPass), verifier, tenant), verifier)
 	expect(t, "redeem after the reset", ok, http.StatusOK)

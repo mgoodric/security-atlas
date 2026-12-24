@@ -481,6 +481,28 @@ basename and skips it on re-run, so the Job applies **only** new
 migrations — idempotently. Pin `image.tag` to the platform release you are
 upgrading to.
 
+### Upgrading across the session-revocation migrations
+
+For the release that adds migrations `20261390` to `20261392`, stop every atlas
+pod **before** `helm upgrade`. The migration hook runs while the old pods still
+serve, and an old pod keeps returning session cookie values, writing them to the
+audit log and issuing tokens that ending a session cannot reach.
+
+Resolve any duplicate email addresses before this, while the old release still
+serves: the [upgrade guide](../../docs-site/docs/upgrade.md#upgrade-order-with-helm)
+has the whole order.
+
+```sh
+kubectl get deployments                        # find <name>-atlas
+kubectl scale deployment <name>-atlas --replicas=0
+kubectl get pods                               # wait until no atlas pod is left
+# run the duplicate-email list once more (upgrade guide, step 3)
+helm upgrade <release> <chart> ...             # sets atlas.replicaCount again
+```
+
+Remove any autoscaler of your own on that Deployment first. Users sign in again
+afterwards.
+
 ### Upgrading from chart 0.1.0
 
 - **`--reuse-values`** does not pick up this version's new values, and the

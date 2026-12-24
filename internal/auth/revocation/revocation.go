@@ -90,8 +90,8 @@ func (s *Store) Ended(ctx context.Context, claims jwt.AtlasClaims) (current int6
 // Revoke inserts (or refreshes) a revocation row for jti and appends
 // one row to oauth_revocation_events.
 //
-// Behavior is idempotent: re-revoking an already-revoked jti updates
-// revoked_at to the latest call's time but does NOT error. This
+// Behavior is idempotent: re-revoking an already-revoked jti leaves the
+// first revocation in place, adds an audit row and does NOT error. This
 // matches RFC 7009 §2.2's "200 for unknown tokens" spirit — the
 // handler's response shape doesn't depend on prior state.
 //
@@ -109,8 +109,8 @@ func (s *Store) Revoke(ctx context.Context, jti string, expiresAt time.Time, rev
 }
 
 // RevokeSignIn revokes the token claims came from and, with it, the sign-in
-// it belongs to, and records both in the audit log. signInUntil must not be earlier than the expiry of any token
-// of that sign-in.
+// it belongs to, and records both in the audit log. signInUntil must not be
+// earlier than the expiry of any token of that sign-in.
 func (s *Store) RevokeSignIn(ctx context.Context, claims jwt.AtlasClaims, expiresAt, signInUntil time.Time, revokedBy, ipAddress string) error {
 	return s.revoke(ctx, claims.ID, claims.SignIn(), expiresAt, signInUntil, revokedBy, ipAddress)
 }
@@ -191,8 +191,7 @@ func (s *Store) revoke(ctx context.Context, jti, signInID string, expiresAt, sig
 // expires_at is still in the future. Sweeper-deleted rows naturally
 // return false; the JWT validator's `exp` check rejects them anyway.
 //
-// PK lookup; expected cost is one index probe. Tested for index-only
-// scan in the integration suite.
+// PK lookup; expected cost is one index probe.
 func (s *Store) IsRevoked(ctx context.Context, jti string) (bool, error) {
 	// Empty jti is not revoked — defensive default. The middleware
 	// should never call us with empty jti, but a false here is safer

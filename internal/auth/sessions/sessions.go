@@ -11,9 +11,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/mgoodric/security-atlas/internal/auth/jwt"
 	"github.com/mgoodric/security-atlas/internal/auth/revocation"
 	"github.com/mgoodric/security-atlas/internal/auth/users"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
@@ -75,6 +79,8 @@ type Session struct {
 	GeoCity    string
 	// Version is the user's session version at sign-in (#3285).
 	Version int64
+	// SignIns are the sign-in IDs of the tokens minted from the session.
+	SignIns []string
 }
 
 // Store wraps the sessions table with tenancy plumbing.
@@ -149,6 +155,15 @@ type CreateInput struct {
 	// Version is the user's session version, read with or before the check
 	// the sign-in passed (#3285).
 	Version int64
+	// SignIn, when set, is a token minted along with the session.
+	SignIn *SignIn
+}
+
+// SignIn is one token minted from a session: its sign-in ID (its jti) and
+// when it expires. Ending the session ends it.
+type SignIn struct {
+	ID        string
+	ExpiresAt time.Time
 }
 
 // Create persists a new session and returns its id (cookie value).
@@ -168,6 +183,12 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Session, error) {
 	q := dbx.New(tx)
 	expiresAt := s.clock().Add(s.ttl)
 	ua := truncateUserAgent(in.UserAgent)
+	signIns := []byte("{}")
+	if in.SignIn != nil {
+		if signIns, err = json.Marshal(map[string]int64{in.SignIn.ID: in.SignIn.ExpiresAt.Unix()}); err != nil {
+			return Session{}, fmt.Errorf("sessions: create: %w", err)
+		}
+	}
 	row, err := q.CreateSession(ctx, dbx.CreateSessionParams{
 		ID:         id,
 		TenantID:   pgtype.UUID{Bytes: in.TenantID, Valid: true},
@@ -179,6 +200,7 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Session, error) {
 		IpAddress:  nullable(in.IPAddress),
 
 		SessionVersion: in.Version,
+		SignIns:        signIns,
 	})
 	if err != nil {
 		return Session{}, fmt.Errorf("sessions: create: %w", err)
@@ -291,33 +313,65 @@ func (s *Store) ListForUser(ctx context.Context, tenantID, userID uuid.UUID) ([]
 	return out, nil
 }
 
-// RevokeForUser revokes a single session iff it belongs to userID. Returns true
-// when a matching row was updated. The ownership guard lives in the SQL WHERE
-// clause so a cross-user id never updates the wrong row. Idempotent: re-revoking
-// an already-revoked row leaves revoked_at unchanged but still returns true (the
-// row matched the WHERE). Slice 108: backs DELETE /v1/me/sessions/{id}.
-func (s *Store) RevokeForUser(ctx context.Context, tenantID, userID uuid.UUID, id string) (bool, error) {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+// UnexpiredIDs returns the IDs of userID's sessions that have not expired,
+// revoked ones included: the ones RevokeForUser may be asked to end.
+func (s *Store) UnexpiredIDs(ctx context.Context, tenantID, userID uuid.UUID) ([]string, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if err := tenancy.ApplyTenant(ctx, tx); err != nil {
-		return false, err
+		return nil, err
 	}
-	q := dbx.New(tx)
-	rowsAffected, err := q.RevokeSessionForUser(ctx, dbx.RevokeSessionForUserParams{
+	ids, err := dbx.New(tx).ListUnexpiredSessionIDsForUser(ctx, dbx.ListUnexpiredSessionIDsForUserParams{
+		TenantID: pgtype.UUID{Bytes: tenantID, Valid: true},
+		UserID:   pgtype.UUID{Bytes: userID, Valid: true},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("sessions: list ids for user: %w", err)
+	}
+	return ids, tx.Commit(ctx)
+}
+
+// RevokeForUser revokes a single session iff it belongs to userID, and returns
+// the sign-in IDs of the tokens minted from it, which the caller must end.
+// found is false when no session matched. The ownership guard lives in the SQL
+// WHERE clause so a cross-user id never updates the wrong row. Idempotent.
+// Slice 108: backs DELETE /v1/me/sessions/{id}.
+func (s *Store) RevokeForUser(ctx context.Context, tenantID, userID uuid.UUID, id string) (signIns []string, found bool, err error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := tenancy.ApplyTenant(ctx, tx); err != nil {
+		return nil, false, err
+	}
+	raw, err := dbx.New(tx).RevokeSessionForUser(ctx, dbx.RevokeSessionForUserParams{
 		TenantID: pgtype.UUID{Bytes: tenantID, Valid: true},
 		ID:       id,
 		UserID:   pgtype.UUID{Bytes: userID, Valid: true},
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
 	if err != nil {
-		return false, fmt.Errorf("sessions: revoke for user: %w", err)
+		return nil, false, fmt.Errorf("sessions: revoke for user: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return false, err
+	signIns, err = signInIDs(raw)
+	if err != nil {
+		return nil, false, err
 	}
-	return rowsAffected > 0, nil
+	return signIns, true, tx.Commit(ctx)
+}
+
+func signInIDs(raw []byte) ([]string, error) {
+	var m map[string]int64
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, fmt.Errorf("sessions: read sign-ins: %w", err)
+	}
+	return slices.Collect(maps.Keys(m)), nil
 }
 
 // RevokeOthersForUser revokes every valid session for userID EXCEPT keepID. Pass
@@ -348,24 +402,51 @@ func (s *Store) RevokeOthersForUser(ctx context.Context, tenantID, userID uuid.U
 	return n, nil
 }
 
-// Revoke flags a session as logged-out. Idempotent.
-func (s *Store) Revoke(ctx context.Context, tenantID uuid.UUID, id string) error {
+// Revoke flags a session as logged-out, and returns its owner and the sign-in
+// IDs of the tokens minted from it, which the caller must end (EndSignIns).
+// found is false when no session matched. Idempotent. ctx carries tenantID.
+func (s *Store) Revoke(ctx context.Context, tenantID uuid.UUID, id string) (userID uuid.UUID, signIns []string, found bool, err error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return err
+		return uuid.Nil, nil, false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if err := tenancy.ApplyTenant(ctx, tx); err != nil {
-		return err
+		return uuid.Nil, nil, false, err
 	}
-	q := dbx.New(tx)
-	if err := q.RevokeSession(ctx, dbx.RevokeSessionParams{
+	row, err := dbx.New(tx).RevokeSession(ctx, dbx.RevokeSessionParams{
 		TenantID: pgtype.UUID{Bytes: tenantID, Valid: true},
 		ID:       id,
-	}); err != nil {
-		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, nil, false, nil
 	}
-	return tx.Commit(ctx)
+	if err != nil {
+		return uuid.Nil, nil, false, fmt.Errorf("sessions: revoke: %w", err)
+	}
+	signIns, err = signInIDs(row.SignIns)
+	if err != nil {
+		return uuid.Nil, nil, false, err
+	}
+	return uuid.UUID(row.UserID.Bytes), signIns, true, tx.Commit(ctx)
+}
+
+// signInMargin is how long a sign-in's denylist entry outlives the newest
+// token it can cover, for a tenant switch in flight.
+const signInMargin = 5 * time.Minute
+
+// EndSignIns ends the tokens of the sign-ins a revoked session issued, which
+// outlive its row. No token of one lives longer than tokenLifetime.
+func (s *Store) EndSignIns(ctx context.Context, signIns []string, tokenLifetime time.Duration, revokedBy, ipAddress string) error {
+	until := time.Now().Add(tokenLifetime + signInMargin)
+	revoked := revocation.New(s.pool)
+	for _, signIn := range signIns {
+		claims := jwt.AtlasClaims{RegisteredClaims: jwt.RegisteredClaims{ID: signIn}}
+		if err := revoked.RevokeSignIn(ctx, claims, until, until, revokedBy, ipAddress); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SetCookie sets the atlas_session cookie. HttpOnly + Secure + SameSite=Lax
@@ -405,6 +486,8 @@ func sessionFromRow(row dbx.Session) Session {
 		IdpSubject: row.IdpSubject,
 		Version:    row.SessionVersion,
 	}
+	// An unreadable value leaves the session matching no token.
+	s.SignIns, _ = signInIDs(row.SignIns)
 	if row.IssuedAt.Valid {
 		s.IssuedAt = row.IssuedAt.Time
 	}

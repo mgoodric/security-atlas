@@ -120,13 +120,14 @@ var mappingWritesOpenToKeys = map[string]bool{
 // "refuse" if it hands out a secret or changes who can sign in, what they may
 // do or tenant policy (and then keytoken_gate.go must match it); "web" if it
 // approves something or changes a control mapping, which takes a web sign-in
-// (and then websignin_gate.go must match it); else "allow".
+// (and then websignin_gate.go must match it); "refuse+web" if both gates
+// refuse it; else "allow".
 func TestKeyTokenGateDeclaresEveryWrite(t *testing.T) {
 	declared := map[string]string{}
 	for _, line := range readGolden(t, "keytoken_writes.golden") {
 		verdict, route, _ := strings.Cut(line, " ")
-		if verdict != "allow" && verdict != "refuse" && verdict != "web" {
-			t.Fatalf("%q: want allow, refuse or web", line)
+		if verdict != "allow" && verdict != "refuse" && verdict != "web" && verdict != "refuse+web" {
+			t.Fatalf("%q: want allow, refuse, web or refuse+web", line)
 		}
 		declared[strings.TrimSpace(route)] = verdict
 	}
@@ -149,22 +150,23 @@ func TestKeyTokenGateDeclaresEveryWrite(t *testing.T) {
 		req = req.WithContext(jwtmw.WithClaimsForTest(req.Context(), key))
 		w := httptest.NewRecorder()
 		refuseKeyTokenMinting(ok).ServeHTTP(w, req)
-		if got := w.Code == http.StatusForbidden; got != (verdict == "refuse") {
+		if got := w.Code == http.StatusForbidden; got != (verdict == "refuse" || verdict == "refuse+web") {
 			t.Errorf("%s: key gate refuses = %v; declared %s", route, got, verdict)
 		}
 		w = httptest.NewRecorder()
 		requireWebSignIn(ok).ServeHTTP(w, req)
-		if got := w.Code == http.StatusForbidden; got != (verdict == "web") {
+		webGated := verdict == "web" || verdict == "refuse+web"
+		if got := w.Code == http.StatusForbidden; got != webGated {
 			t.Errorf("%s: web sign-in gate refuses = %v; declared %s", route, got, verdict)
 		}
 		// These two checks go by name. A new approval or mapping write called
 		// something else, outside /v1/mapping-overlays, still passes as
 		// "allow": whoever declares it has to ask whether it is a person's call.
 		if (strings.Contains(route, "approve") || strings.Contains(route, "confirm")) &&
-			verdict != "web" && !approvalsOpenToKeys[route] {
+			!webGated && !approvalsOpenToKeys[route] {
 			t.Errorf("%s: an approval takes a web sign-in; declare it web, or add it to approvalsOpenToKeys and say why in the decisions log", route)
 		}
-		if strings.Contains(route, " /v1/mapping-overlays") && verdict != "web" && !mappingWritesOpenToKeys[route] {
+		if strings.Contains(route, " /v1/mapping-overlays") && !webGated && !mappingWritesOpenToKeys[route] {
 			t.Errorf("%s: a mapping write takes a web sign-in; declare it web, or add it to mappingWritesOpenToKeys and say why", route)
 		}
 	}

@@ -172,7 +172,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /auth/logout:
     post:
-      summary: POST /auth/logout
+      summary: "POST /auth/logout — end the cookie's session and its tokens; X-Tenant-Id names the home tenant (required on an install with several tenants: 400); 404 when that tenant holds no such session"
       tags: [auth]
       operationId: post-auth-logout
       responses:

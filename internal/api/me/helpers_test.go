@@ -13,7 +13,7 @@
 //     handler returns before the store — P0-426-4) — this is the
 //     identity-resolution rejection AC-4 names
 //   - profileWireFrom (admin vs user role; nil vs set TimeZone)
-//   - sessionWireFrom + last4OfSessionID + currentSessionIDFromRequest
+//   - sessionWireFrom + sessionHandle + currentSessionIDFromRequest
 //   - notificationWireFrom (nil vs set ReadAt)
 //   - assignmentWireFrom (nil vs set FrozenAt)
 //   - mapsEqual
@@ -25,6 +25,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -171,7 +172,7 @@ func TestProfileWireFrom(t *testing.T) {
 	})
 }
 
-func TestSessionWireFrom_AndLast4(t *testing.T) {
+func TestSessionWireFrom(t *testing.T) {
 	t.Parallel()
 	issued := time.Date(2026, 6, 1, 8, 0, 0, 0, time.UTC)
 	lastSeen := time.Date(2026, 6, 4, 9, 0, 0, 0, time.UTC)
@@ -190,8 +191,8 @@ func TestSessionWireFrom_AndLast4(t *testing.T) {
 		if !w.IsCurrent {
 			t.Fatal("IsCurrent should be true when ids match")
 		}
-		if w.Last4 != "1234" {
-			t.Fatalf("Last4 = %q, want 1234", w.Last4)
+		if w.ID == s.ID || !strings.HasSuffix(w.ID, w.Last4) || len(w.Last4) != 4 {
+			t.Fatalf("ID %q / Last4 %q must come from the handle", w.ID, w.Last4)
 		}
 		if w.LastUsedAt == nil {
 			t.Fatal("LastUsedAt should be set when LastSeenAt is non-zero")
@@ -218,18 +219,14 @@ func TestSessionWireFrom_AndLast4(t *testing.T) {
 	})
 }
 
-func TestLast4OfSessionID(t *testing.T) {
+func TestSessionHandle(t *testing.T) {
 	t.Parallel()
-	cases := map[string]string{
-		"abcd1234": "1234",
-		"abcd":     "abcd", // len <= 4 returns whole
-		"abc":      "abc",
-		"":         "",
+	if sessionHandle("") != "" {
+		t.Fatal("no session, no handle")
 	}
-	for in, want := range cases {
-		if got := last4OfSessionID(in); got != want {
-			t.Fatalf("last4OfSessionID(%q) = %q, want %q", in, got, want)
-		}
+	h := sessionHandle("abcdEFGH1234")
+	if len(h) != 32 || h == sessionHandle("abcdEFGH1235") || h != sessionHandle("abcdEFGH1234") {
+		t.Fatalf("handle = %q", h)
 	}
 }
 

@@ -98,7 +98,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /auth/logout */
+        /** POST /auth/logout — end the cookie's session and its tokens; X-Tenant-Id names the home tenant (required on an install with several tenants: 400); 404 when that tenant holds no such session */
         post: operations["post-auth-logout"];
         delete?: never;
         options?: never;

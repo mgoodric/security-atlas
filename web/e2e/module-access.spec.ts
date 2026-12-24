@@ -63,7 +63,13 @@ async function mintJWT(member: boolean): Promise<string> {
             roles: ["grc_engineer"],
             super_admin: false,
           }
-        : { tenant_id: TENANT, roles: ["admin"], super_admin: true },
+        : // Setting module access takes a web sign-in.
+          {
+            tenant_id: TENANT,
+            roles: ["admin"],
+            super_admin: true,
+            web_sign_in: true,
+          },
     ),
   });
   if (!res.ok) {

@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -14,9 +15,19 @@ const webSignInMessage = "Do this in the web app. " +
 	"A token from an API key, a machine client or a command-line login cannot approve or change mappings. " +
 	"If you are already in the web app, sign out and sign in again."
 
+// webSignInAccountMessage is what a refused account change is told.
+const webSignInAccountMessage = "Do this in the web app. " +
+	"A token from an API key, a machine client or a command-line login cannot change who has access, " +
+	"how people sign in or where they are signed in. " +
+	"If you are already in the web app, sign out and sign in again."
+
+// webSignInLLMMessage is what a refused routing change is told.
+const webSignInLLMMessage = "Send this with the token of a password or single-sign-on login. " +
+	"A token from an API key, a machine client or a command-line login cannot set where AI drafting is sent."
+
 // webSignInRoutes are the writes that only a person signed in to the web app
-// may make, each a POST or a PATCH. Each approves AI or imported work, or changes a control
-// mapping. Exception, policy, framework-scope and risk-acceptance approvals
+// may make, each a POST or a PATCH. Each approves AI or imported work, or
+// changes a control mapping. Exception, policy, framework-scope and risk-acceptance approvals
 // and manual attestations are deliberately not here (#3329 decisions log).
 var webSignInRoutes = routeSet(
 	// AI proposals and drafts.
@@ -55,17 +66,17 @@ func routeSet(patterns ...string) *chi.Mux {
 	return m
 }
 
-// requireWebSignIn answers 403 to a write in webSignInRoutes, whatever the
-// token's roles. It is mounted ahead of authorization so the answer names the
-// web app, and fails closed: a request with no verified web sign-in is
-// refused. testdata/keytoken_writes.golden marks these routes "web".
+// requireWebSignIn answers 403 to a write that only a person signed in to
+// the web app may make, whatever the token's roles. It is mounted ahead of
+// authorization so the answer names the web app, and fails closed: a request
+// with no verified web sign-in is refused.
 func requireWebSignIn(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if (r.Method == http.MethodPost || r.Method == http.MethodPatch) && webSignInOnly(r) && !jwtmw.IsWebSignIn(r.Context()) {
+		if msg := webSignInRefusal(r); msg != "" && !jwtmw.IsWebSignIn(r.Context()) {
 			httpresp.WriteJSON(w, http.StatusForbidden, map[string]string{
-				"error":   webSignInMessage,
+				"error":   msg,
 				"code":    "web_sign_in_required",
-				"message": webSignInMessage,
+				"message": msg,
 			})
 			return
 		}
@@ -73,12 +84,69 @@ func requireWebSignIn(next http.Handler) http.Handler {
 	})
 }
 
-// webSignInOnly matches the path chi routes on: the escaped form when the
-// request has one, so an encoded slash in a parameter cannot step around it.
-func webSignInOnly(r *http.Request) bool {
-	path := r.URL.RawPath
-	if path == "" {
-		path = r.URL.Path
+// webSignInRefusal returns the refusal for a write that needs a web sign-in, or
+// "" for any other request. Those writes are the approvals and mapping writes
+// in webSignInRoutes (#3230, #3329), and creating a way to sign in (an invite
+// link, a password-reset link, the SSO provider, a SCIM credential), giving,
+// changing or taking away access (super admin, role assignment, group-role
+// mappings, module access, audit-period auditors), saving cloud LLM routing and
+// ending the caller's sessions. A command-line login that could do one of the
+// latter could make itself a web sign-in, give itself more, lock others out, or
+// sign the owner out. ADR 0030 records that rule, including what stays open to
+// a command-line login. testdata/websignin_writes.golden classifies every
+// privileged write route, and testdata/keytoken_writes.golden marks the gated
+// ones "web" or "refuse+web".
+func webSignInRefusal(r *http.Request) string {
+	method, path := r.Method, routedPath(r)
+	if method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions {
+		return ""
 	}
-	return webSignInRoutes.Match(chi.NewRouteContext(), http.MethodPost, path)
+	if (method == http.MethodPost || method == http.MethodPatch) && webSignInOnly(r) {
+		return webSignInMessage
+	}
+	// Saving cloud LLM routing sends the tenant's drafting to a provider
+	// account. Clearing it reverts to the local model, so DELETE stays open.
+	if method == http.MethodPut && path == "/v1/admin/llm-routing" {
+		return webSignInLLMMessage
+	}
+	switch {
+	// A SCIM credential can change a provisioned user's email, and with it
+	// which IdP account signs in as them. Revoking one grants nothing.
+	case path == "/v1/admin/sso", path == "/v1/admin/scim-credentials",
+		// Granting and demoting: a demote could leave no working super admin.
+		path == "/v1/admin/super-admins", strings.HasPrefix(path, "/v1/admin/super-admins/"),
+		isAuditorAssignment(path),
+		path == "/v1/admin/group-role-mappings",
+		strings.HasPrefix(path, "/v1/admin/group-role-mappings/"),
+		path == "/v1/me/sessions", strings.HasPrefix(path, "/v1/me/sessions/"):
+		return webSignInAccountMessage
+	}
+	rest, ok := strings.CutPrefix(path, "/v1/admin/users/")
+	if !ok {
+		return ""
+	}
+	switch {
+	case rest == "invites", rest == "invites/settings",
+		strings.HasPrefix(rest, "invites/") && strings.HasSuffix(rest, "/reissue"),
+		strings.HasSuffix(rest, "/password-reset"),
+		rest == "assign", rest == "revoke",
+		strings.HasSuffix(rest, "/roles"),
+		strings.HasSuffix(rest, "/module-access"):
+		return webSignInAccountMessage
+	}
+	return ""
+}
+
+// routedPath is the path chi routes on: the escaped form when the request has
+// one, so an encoded slash in a parameter cannot step around a check.
+func routedPath(r *http.Request) string {
+	if r.URL.RawPath != "" {
+		return r.URL.RawPath
+	}
+	return r.URL.Path
+}
+
+// webSignInOnly reports a path in webSignInRoutes.
+func webSignInOnly(r *http.Request) bool {
+	return webSignInRoutes.Match(chi.NewRouteContext(), http.MethodPost, routedPath(r))
 }

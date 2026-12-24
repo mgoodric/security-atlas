@@ -14,12 +14,12 @@ import (
 const createSession = `-- name: CreateSession :one
 INSERT INTO sessions (
     id, tenant_id, user_id, idp_issuer, idp_subject, expires_at,
-    user_agent, ip_address, session_version
+    user_agent, ip_address, session_version, sign_ins
 )
 VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 )
-RETURNING id, tenant_id, user_id, idp_issuer, idp_subject, issued_at, expires_at, last_seen_at, revoked_at, user_agent, ip_address, geo_country, geo_city, session_version
+RETURNING id, tenant_id, user_id, idp_issuer, idp_subject, issued_at, expires_at, last_seen_at, revoked_at, user_agent, ip_address, geo_country, geo_city, session_version, sign_ins
 `
 
 type CreateSessionParams struct {
@@ -32,6 +32,7 @@ type CreateSessionParams struct {
 	UserAgent      *string            `json:"user_agent"`
 	IpAddress      *string            `json:"ip_address"`
 	SessionVersion int64              `json:"session_version"`
+	SignIns        []byte             `json:"sign_ins"`
 }
 
 // Persist a new session row. The id is generated server-side by the caller as
@@ -54,6 +55,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 		arg.UserAgent,
 		arg.IpAddress,
 		arg.SessionVersion,
+		arg.SignIns,
 	)
 	var i Session
 	err := row.Scan(
@@ -71,12 +73,13 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 		&i.GeoCountry,
 		&i.GeoCity,
 		&i.SessionVersion,
+		&i.SignIns,
 	)
 	return i, err
 }
 
 const getSessionByID = `-- name: GetSessionByID :one
-SELECT id, tenant_id, user_id, idp_issuer, idp_subject, issued_at, expires_at, last_seen_at, revoked_at, user_agent, ip_address, geo_country, geo_city, session_version
+SELECT id, tenant_id, user_id, idp_issuer, idp_subject, issued_at, expires_at, last_seen_at, revoked_at, user_agent, ip_address, geo_country, geo_city, session_version, sign_ins
 FROM sessions
 WHERE tenant_id = $1 AND id = $2
 `
@@ -106,12 +109,13 @@ func (q *Queries) GetSessionByID(ctx context.Context, arg GetSessionByIDParams) 
 		&i.GeoCountry,
 		&i.GeoCity,
 		&i.SessionVersion,
+		&i.SignIns,
 	)
 	return i, err
 }
 
 const listSessionsForUser = `-- name: ListSessionsForUser :many
-SELECT id, tenant_id, user_id, idp_issuer, idp_subject, issued_at, expires_at, last_seen_at, revoked_at, user_agent, ip_address, geo_country, geo_city, session_version
+SELECT id, tenant_id, user_id, idp_issuer, idp_subject, issued_at, expires_at, last_seen_at, revoked_at, user_agent, ip_address, geo_country, geo_city, session_version, sign_ins
 FROM sessions
 WHERE tenant_id = $1
   AND user_id = $2
@@ -151,10 +155,46 @@ func (q *Queries) ListSessionsForUser(ctx context.Context, arg ListSessionsForUs
 			&i.GeoCountry,
 			&i.GeoCity,
 			&i.SessionVersion,
+			&i.SignIns,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnexpiredSessionIDsForUser = `-- name: ListUnexpiredSessionIDsForUser :many
+SELECT id
+FROM sessions
+WHERE tenant_id = $1
+  AND user_id = $2
+  AND expires_at > now()
+`
+
+type ListUnexpiredSessionIDsForUserParams struct {
+	TenantID pgtype.UUID `json:"tenant_id"`
+	UserID   pgtype.UUID `json:"user_id"`
+}
+
+// The sessions DELETE /v1/me/sessions/{id} may name: revoked ones included, for
+// the retry above.
+func (q *Queries) ListUnexpiredSessionIDsForUser(ctx context.Context, arg ListUnexpiredSessionIDsForUserParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listUnexpiredSessionIDsForUser, arg.TenantID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -189,10 +229,11 @@ func (q *Queries) RevokeOtherSessionsForUser(ctx context.Context, arg RevokeOthe
 	return result.RowsAffected(), nil
 }
 
-const revokeSession = `-- name: RevokeSession :exec
+const revokeSession = `-- name: RevokeSession :one
 UPDATE sessions
-SET revoked_at = now()
+SET revoked_at = COALESCE(revoked_at, now())
 WHERE tenant_id = $1 AND id = $2
+RETURNING user_id, sign_ins
 `
 
 type RevokeSessionParams struct {
@@ -200,15 +241,25 @@ type RevokeSessionParams struct {
 	ID       string      `json:"id"`
 }
 
-func (q *Queries) RevokeSession(ctx context.Context, arg RevokeSessionParams) error {
-	_, err := q.db.Exec(ctx, revokeSession, arg.TenantID, arg.ID)
-	return err
+type RevokeSessionRow struct {
+	UserID  pgtype.UUID `json:"user_id"`
+	SignIns []byte      `json:"sign_ins"`
 }
 
-const revokeSessionForUser = `-- name: RevokeSessionForUser :execrows
+// POST /auth/logout, where the cookie is the proof of ownership. Idempotent, and
+// returns the sign-ins again, as RevokeSessionForUser does.
+func (q *Queries) RevokeSession(ctx context.Context, arg RevokeSessionParams) (RevokeSessionRow, error) {
+	row := q.db.QueryRow(ctx, revokeSession, arg.TenantID, arg.ID)
+	var i RevokeSessionRow
+	err := row.Scan(&i.UserID, &i.SignIns)
+	return i, err
+}
+
+const revokeSessionForUser = `-- name: RevokeSessionForUser :one
 UPDATE sessions
 SET revoked_at = COALESCE(revoked_at, now())
 WHERE tenant_id = $1 AND id = $2 AND user_id = $3
+RETURNING sign_ins
 `
 
 type RevokeSessionForUserParams struct {
@@ -218,16 +269,17 @@ type RevokeSessionForUserParams struct {
 }
 
 // Slice 108: DELETE /v1/me/sessions/{id}. Atomic ownership-guard via the WHERE clause:
-// the row is only updated when (tenant_id, id, user_id) all match. RowsAffected = 0
-// means "no such session under this user" — the handler returns 404 (not 403) to avoid
+// the row is only updated when (tenant_id, id, user_id) all match; no row means
+// "no such session under this user" and the handler returns 404 (not 403) to avoid
 // the existence-oracle on cross-user ids. Idempotent: re-revoking an already-revoked
-// row is a no-op but still returns 1 row affected (the row still matches the WHERE).
-func (q *Queries) RevokeSessionForUser(ctx context.Context, arg RevokeSessionForUserParams) (int64, error) {
-	result, err := q.db.Exec(ctx, revokeSessionForUser, arg.TenantID, arg.ID, arg.UserID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// row leaves revoked_at unchanged and returns the sign-ins again, so a revoke that
+// failed to end them can be retried. The row lock makes a mint that is recording a
+// sign-in either land first, and be returned here, or find the row revoked.
+func (q *Queries) RevokeSessionForUser(ctx context.Context, arg RevokeSessionForUserParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, revokeSessionForUser, arg.TenantID, arg.ID, arg.UserID)
+	var sign_ins []byte
+	err := row.Scan(&sign_ins)
+	return sign_ins, err
 }
 
 const touchSession = `-- name: TouchSession :exec

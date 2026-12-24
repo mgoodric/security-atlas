@@ -53,6 +53,11 @@ The routing config is **tenant-admin gated** — a tenant admin (or a super
 admin) can set it; lower-privilege users get a 403. The endpoint is
 `/v1/admin/llm-routing` (BFF: `/api/admin/llm-routing`).
 
+`PUT` also needs a web sign-in: send it with the token of a password or
+single-sign-on login. A token from an API key, a machine client or a
+command-line login gets 403 `web_sign_in_required`. `DELETE` does not need
+one.
+
 | Verb     | Effect                                                             |
 | -------- | ------------------------------------------------------------------ |
 | `GET`    | Read the tenant's current routing (masked — never returns the key) |

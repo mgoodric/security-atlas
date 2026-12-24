@@ -71,6 +71,12 @@ The `--force` flag is the foot-gun gate: without it the CLI refuses because re-i
 
 `--token` must be an admin API key on an install with one tenant, or a super_admin JWT (with `--http-endpoint http://atlas:8080`) on any install. On an install with more than one tenant an admin API key is refused. `--scope` and `--kinds` are refused with `--reset-bootstrap`.
 
+**A recovery key is not a web sign-in.** It does not sign in to the web app, and
+it cannot change who has access or how people sign in: roles, super admins, module access, group-role
+mappings, audit-period auditors, invites, password-reset links or SSO. If that is what you need, set your password with
+`atlas-cli users reset-password` (it connects to the database, see
+`--dsn`) and sign in with email and password.
+
 **The recovery key expires.** It lasts 24h by default. Pass `--ttl` to change that, up to `168h` (7 days). The key cannot be made non-expiring.
 
 **Revoke it after you sign in.** If the first sign-in uses another credential, the platform revokes the recovery key itself. Once you can sign in another way (local password or SSO), revoke it:

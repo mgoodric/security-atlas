@@ -113,6 +113,8 @@ func testServerForUser(t *testing.T, app *pgxpool.Pool, tenantID, userID string,
 		claims = testjwt.AdminFor(tenantUUID)
 	}
 	claims.Subject = userID
+	// A page session, which ending a session requires.
+	claims.WebSignIn = true
 	bearer := srv.IssueTestJWT(t, claims)
 	h := srv.HTTPHandlerForTests()
 	if h == nil {
@@ -414,7 +416,16 @@ func TestRevokeSession_CrossUser404(t *testing.T) {
 	`, siblingUserID, tenantID)
 	siblingSession := seedSession(t, admin, tenantID, siblingUserID)
 
-	resp, _ := do(t, env, http.MethodDelete, "/v1/me/sessions/"+siblingSession, nil)
+	// The sibling's handle, as their own list shows it.
+	sibEnv := testServerForUser(t, app, tenantID, siblingUserID, false)
+	_, listed := do(t, sibEnv, http.MethodGet, "/v1/me/sessions", nil)
+	rows, _ := listed["sessions"].([]any)
+	if len(rows) != 1 {
+		t.Fatalf("sibling sessions = %v, want 1", listed)
+	}
+	handle, _ := rows[0].(map[string]any)["id"].(string)
+
+	resp, _ := do(t, env, http.MethodDelete, "/v1/me/sessions/"+handle, nil)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("DELETE cross-user session: status %d, want 404 (existence oracle guard)", resp.StatusCode)
 	}

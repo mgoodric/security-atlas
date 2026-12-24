@@ -1,0 +1,70 @@
+web  POST /oauth/device_authorization/approve  # starts a new sign-in; checked in the handler
+open POST /oauth/device_authorization/deny  # grants nothing
+open POST /v1/admin/authz-bundle/reload  # reloads the policy built into the server; takes no upload
+open POST /v1/admin/credentials  # machine keys stay manageable from the command line
+open POST /v1/admin/credentials/{id}/revoke  # machine keys stay manageable from the command line
+open POST /v1/admin/credentials/{id}/rotate  # machine keys; never another user's key
+web  POST /v1/admin/crosswalk-edge-remap-proposals/approve-unchanged  # approves a catalog mapping change
+web  POST /v1/admin/crosswalk-edge-remap-proposals/{id}/approve  # approves a catalog mapping change
+open POST /v1/admin/crosswalk-edge-remap-proposals/{id}/keep-legacy  # catalog data
+open POST /v1/admin/crosswalk-edge-remap-proposals/{id}/reject  # catalog data
+open POST /v1/admin/crosswalk-edges/{id}/tier  # catalog data
+open POST /v1/admin/demo/seed  # demo data; the generated password is discarded
+open POST /v1/admin/demo/teardown  # deletes only the demo tenant; super admin, demo mode only
+open PATCH /v1/admin/features/{key}  # switches an optional module on or off; gives nobody a role or a sign-in
+open POST /v1/admin/framework-versions/migrations/{id}/decision  # catalog data
+open POST /v1/admin/framework-versions/migrations:suggest  # catalog data
+open POST /v1/admin/framework-versions/{id}/promote  # catalog data
+open POST /v1/admin/framework-versions/{id}/revert  # catalog data
+web  POST /v1/admin/group-role-mappings  # changes who gets a role
+web  DELETE /v1/admin/group-role-mappings/{id}  # changes who gets a role
+open POST /v1/admin/install/reset-bootstrap  # the way back in after a lockout
+open DELETE /v1/admin/llm-routing  # reverts to the local model
+web  PUT /v1/admin/llm-routing  # sends the tenant's AI drafting to a provider account
+open POST /v1/admin/policies/import  # imports policy documents, not access rules
+web  POST /v1/admin/scim-credentials  # can change which IdP account signs in as a user
+open DELETE /v1/admin/scim-credentials/{id}  # revokes a credential; grants nothing
+web  DELETE /v1/admin/sso  # changes how people sign in
+web  PATCH /v1/admin/sso  # changes how people sign in
+open POST /v1/admin/sso/preflight  # checks a provider config and saves nothing
+web  POST /v1/admin/super-admins  # gives install-wide access
+web  DELETE /v1/admin/super-admins/{user_id}  # takes install-wide access from others
+open POST /v1/admin/tenants  # a new, empty tenant; a super admin may join it as admin
+web  POST /v1/admin/users/assign  # gives access
+web  POST /v1/admin/users/invites  # creates a way to sign in
+web  PUT /v1/admin/users/invites/settings  # turns a way to sign in on or off
+open POST /v1/admin/users/invites/{id}/cancel  # kills an open link; grants nothing
+web  POST /v1/admin/users/invites/{id}/reissue  # creates a way to sign in
+web  POST /v1/admin/users/revoke  # takes access away
+web  PUT /v1/admin/users/{id}/module-access  # changes what a person may open
+web  POST /v1/admin/users/{id}/password-reset  # creates a way to sign in
+web  PATCH /v1/admin/users/{id}/roles  # changes what a person may do
+web  POST /v1/audit-periods/{id}/auditors  # changes who can see an audit period
+web  DELETE /v1/audit-periods/{id}/auditors/{userID}  # changes who can see an audit period
+web  POST /v1/board-packs/{id}/sections/{key}/approve  # approves a board pack section
+web  POST /v1/board/narrative/approve  # approves AI board narrative
+open POST /v1/calendar/subscription  # the caller's own read-only calendar feed
+web  POST /v1/controls/checklist/sections/{id}:approve  # approves an AI checklist section
+open PUT /v1/controls/imports/settings  # tenant configuration, not access or sign-in
+web  POST /v1/controls/imports/{id}/approve-clear  # approves imported controls
+web  POST /v1/controls/imports/{id}/rows/{row}/approve  # approves an imported control
+web  POST /v1/controls/remap-proposals/approve-unchanged  # approves control mapping changes
+web  POST /v1/controls/remap-proposals/{id}/approve  # approves a control mapping change
+web  POST /v1/mapping-overlays  # writes a mapping
+web  POST /v1/mapping-overlays/carry-over  # writes mappings
+web  POST /v1/mapping-overlays/import  # writes mappings
+web  POST /v1/mapping-overlays/remap-proposals/{id}/approve  # approves a mapping change
+web  POST /v1/mapping-overlays/{id}/retire  # changes a mapping
+web  POST /v1/mcp/write-proposals/{id}/confirm  # the human approval of an AI proposal
+open POST /v1/me/api-keys  # the caller's own machine key
+open DELETE /v1/me/api-keys/{id}  # revokes the caller's own key
+open POST /v1/me/password  # needs the current password
+web  DELETE /v1/me/sessions  # signs the owner out
+web  DELETE /v1/me/sessions/{id}  # signs the owner out
+web  PATCH /v1/oscal/component-claims/{id}/scf-anchor  # sets a claim mapping
+web  POST /v1/oscal/component-claims/{id}:accept  # accepts a vendor claim
+web  POST /v1/questionnaires/{id}/answers/{qid}/ai-approve  # approves an AI answer
+web  POST /v1/questionnaires/{id}/questions/{qid}/scf-mapping/{proposalID}/approve  # approves an AI mapping
+web  POST /v1/risks/imports/{id}/approve  # approves imported risks
+web  POST /v1/risks/imports/{id}/rows/{row}/approve  # approves an imported risk
+open PATCH /v1/tenants/{id}  # name and review settings; changing allow_self_approval, setting bundle_gate_mode to advisory or leaving mandatory_tests takes a web sign-in, checked in the handler
