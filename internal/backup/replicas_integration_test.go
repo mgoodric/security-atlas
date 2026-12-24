@@ -574,41 +574,91 @@ func TestNotDueSaysWhenToLookAgain(t *testing.T) {
 }
 
 // A stuck lock that was reported is reported again, once per interval, while it
-// stays stuck.
+// stays stuck. Each waiter is timed by a clock that moves one step each time the
+// wait reads it, so the reports fall where they should however slow the machine.
 func TestStuckHolderIsReportedEveryInterval(t *testing.T) {
 	t.Cleanup(backup.SetLockTimings(20*time.Millisecond, time.Second))
 	a, b, c := newReplica(t, t.TempDir()), newReplica(t, t.TempDir()), newReplica(t, t.TempDir())
-	backup.SetStuckAfter(b.bk, 100*time.Millisecond)
-	backup.SetVerifyStuckAfter(c.vf, 100*time.Millisecond)
+	const (
+		step     = 100 * time.Millisecond
+		after    = 2 * step
+		interval = 3 * step
+		reports  = 4
+	)
+	backup.SetStuckAfter(b.bk, after)
+	backup.SetVerifyStuckAfter(c.vf, after)
+
+	// The fake time of each report, taken in the goroutine that reads the clock.
+	// Reports past the ones read below are dropped, so no waiter blocks here.
+	timed := func() (func() time.Time, func(context.Context, string), chan time.Duration) {
+		start := time.Now()
+		var elapsed time.Duration
+		raised := make(chan time.Duration, reports)
+		clock := func() time.Time {
+			elapsed += step
+			return start.Add(elapsed)
+		}
+		hook := func(context.Context, string) {
+			select {
+			case raised <- elapsed:
+			default:
+			}
+		}
+		return clock, hook, raised
+	}
+	bClock, bHook, backups := timed()
+	backup.SetWaitClock(b.bk, bClock)
+	b.bk.SetAlertHook(bHook)
+	cClock, cHook, checks := timed()
+	backup.SetVerifyWaitClock(c.vf, cClock)
+	c.vf.SetAlertHook(cHook)
 
 	hook, inPut, release := pauseFirst()
-	defer release()
 	a.target.onPut = func(context.Context) { hook() }
-	aDone := goBackup(func() (backup.RunResult, error) { return a.bk.BackupOnce(context.Background()) })
-	await(t, inPut, "A's backup to start")
 
-	// When each was raised, not when it is read below.
-	backups, checks := make(chan time.Time, 64), make(chan time.Time, 64)
-	b.bk.SetAlertHook(func(context.Context, string) { backups <- time.Now() })
-	c.vf.SetAlertHook(func(context.Context, string) { checks <- time.Now() })
-	const interval = 300 * time.Millisecond
-	bDone := goBackup(func() (backup.RunResult, error) { return b.bk.BackupIfDue(context.Background(), interval) })
-	verified := make(chan error, 1)
-	go func() {
-		_, err := c.vf.VerifyIfDue(context.Background(), interval)
-		verified <- err
-	}()
-	for _, reports := range []chan time.Time{backups, checks} {
-		first := await(t, reports, "the first report")
-		second := await(t, reports, "the second report")
-		if gap := second.Sub(first); gap < interval/2 {
-			t.Fatalf("reported again after %s, want one per %s", gap, interval)
+	// Waited for however the test ends: the cleanups after this one close the
+	// pools and put the lock timings back.
+	ctx, cancel := context.WithCancel(context.Background())
+	var running sync.WaitGroup
+	t.Cleanup(func() {
+		cancel()
+		release()
+		running.Wait()
+	})
+	start := func(run func() error) <-chan error {
+		done := make(chan error, 1)
+		running.Add(1)
+		go func() {
+			defer running.Done()
+			done <- run()
+		}()
+		return done
+	}
+
+	aDone := start(func() error { _, err := a.bk.BackupOnce(ctx); return err })
+	await(t, inPut, "A's backup to start")
+	bDone := start(func() error { _, err := b.bk.BackupIfDue(ctx, interval); return err })
+	cDone := start(func() error { _, err := c.vf.VerifyIfDue(ctx, interval); return err })
+
+	for _, waiter := range []struct {
+		name   string
+		raised chan time.Duration
+	}{{"the backup", backups}, {"the restore check", checks}} {
+		// The first read of the clock is when the holder was first seen.
+		want := step + after
+		for n := 1; n <= reports; n++ {
+			if got := await(t, waiter.raised, waiter.name+"'s next report"); got != want {
+				t.Fatalf("%s: report %d at %s, want %s", waiter.name, n, got, want)
+			}
+			want += interval
 		}
 	}
 	release()
-	await(t, aDone, "A")
-	await(t, bDone, "B")
-	await(t, verified, "C")
+	for name, done := range map[string]<-chan error{"A": aDone, "B": bDone, "C": cDone} {
+		if err := await(t, done, name); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 }
 
 // A check whose time runs out while it is still reaching the target is recorded
