@@ -66,7 +66,13 @@ func TestPeriodResourceAttrs(t *testing.T) {
 		{name: "non-uuid period", method: http.MethodPost, path: "/v1/audit-notes", body: `{"audit_period_id":"q1"}`},
 		{name: "malformed json", method: http.MethodPost, path: "/v1/audit-notes", body: `{"audit_period_id":`},
 		{name: "no tenant on the request", method: http.MethodPost, path: "/v1/audit-notes", body: valid, noTenant: true},
-		{name: "read of audit notes", method: http.MethodGet, path: "/v1/audit-notes", body: valid},
+		{name: "read of audit notes, no period in the query", method: http.MethodGet, path: "/v1/audit-notes", body: valid},
+		{name: "list in a period", method: http.MethodGet, path: "/v1/audit-notes?audit_period_id=" + known.String(),
+			want: map[string]any{"audit_period_id": known.String()}, wantCalls: 1},
+		{name: "thread in a period", method: http.MethodGet, path: "/v1/audit-notes/thread?audit_period_id=" + known.String(),
+			want: map[string]any{"audit_period_id": known.String()}, wantCalls: 1},
+		{name: "thread in an unknown period", method: http.MethodGet,
+			path: "/v1/audit-notes/thread?audit_period_id=" + unknown.String(), wantCalls: 1},
 		{name: "another route", method: http.MethodPost, path: "/v1/risks", body: valid},
 	}
 	for _, tc := range cases {

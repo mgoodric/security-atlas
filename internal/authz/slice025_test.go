@@ -49,7 +49,7 @@ func auditorInput(action, resource string, periodAttr string) authz.Input {
 // AC-1: the auditor role is recognized by the policy bundle.
 func TestSlice025_AuditorReadAuditNotesAllowed(t *testing.T) {
 	t.Parallel()
-	d := decide(t, auditorInput("read", "audit-notes", ""))
+	d := decide(t, auditorInput("read", "audit-notes", periodA))
 	if !d.Allow {
 		t.Fatalf("expected allow on auditor read audit-notes, got deny: %s", d.Reason)
 	}
@@ -117,6 +117,15 @@ func TestSlice025_AuditorReadAuditPeriodsAllowed(t *testing.T) {
 	d := decide(t, in)
 	if !d.Allow {
 		t.Fatalf("expected allow on auditor read audit-periods, got deny: %s", d.Reason)
+	}
+}
+
+func TestSlice025_AuditorReadAuditNotesNeedsAssignedPeriod(t *testing.T) {
+	t.Parallel()
+	for _, period := range []string{"", periodB} {
+		if d := decide(t, auditorInput("read", "audit-notes", period)); d.Allow {
+			t.Errorf("period %q: expected deny on auditor read audit-notes, got allow", period)
+		}
 	}
 }
 

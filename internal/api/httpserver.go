@@ -271,7 +271,7 @@ func (s *Server) buildRouter() *chi.Mux {
 		// #2193: POST /v1/audit-notes carries its audit_period_id in the
 		// body; the hydrator puts it on input.resource.attrs (after checking
 		// the period is in the caller's tenant) for the auditor.rego write
-		// rule. #2157: the population, sample and evidence routes get the
+		// rule; the two audit-notes reads carry it in the query. #2157: the population, sample and evidence routes get the
 		// audit period(s) they belong to, for the auditor rules in
 		// audit_periods.rego.
 		var resourceAttrs authzmw.ResourceAttrsFunc
