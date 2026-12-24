@@ -42,6 +42,20 @@ describe("POST /api/admin/credentials/{id}/rotate", () => {
     expect(await res.json()).toEqual({ error: msg });
   });
 
+  test("marks a lost platform connection as unconfirmed (#3391)", async () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(
+      new TypeError("fetch failed"),
+    );
+    const res = await rotate();
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ unconfirmed: true });
+  });
+
+  test("does not mark the platform's own 500 (#3391)", async () => {
+    upstream(500, "pq: boom");
+    expect(await (await rotate()).json()).not.toHaveProperty("unconfirmed");
+  });
+
   test("keeps a server failure's body out of the response", async () => {
     upstream(500, "pq: connection refused");
     const res = await rotate();

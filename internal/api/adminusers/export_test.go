@@ -6,3 +6,10 @@ func (h *Handler) SetBeforeRevokeCommitForTest(fn func()) *Handler {
 	h.beforeRevokeCommit = fn
 	return h
 }
+
+// SetBeforeRolesReplaceForTest installs a hook that PatchRoles runs under the
+// roster lock before it deletes the roles (#3311).
+func (h *Handler) SetBeforeRolesReplaceForTest(fn func()) *Handler {
+	h.beforeRolesReplace = fn
+	return h
+}

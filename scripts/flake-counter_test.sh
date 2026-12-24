@@ -48,6 +48,12 @@ help_out=$(bash "$SCRIPT" --help 2>&1)
 assert_contains "$help_out" "flake-counter.sh" "test-1 help mentions script name"
 assert_contains "$help_out" "FLAKE_WINDOW_DAYS" "test-1 help documents env var"
 
+# Test 1b (#3380) — nightly and manual full runs are not counted, so a green
+# one cannot turn a cancelled push run of the same commit into a flake.
+runs_filter=$(sed -n "s/^RUNS_FILTER='\(.*\)'$/\1/p" "$SCRIPT")
+kept=$(jq -r "[ $runs_filter | .event ] | join(\",\")" <<<'{"workflow_runs":[{"event":"push"},{"event":"schedule"},{"event":"pull_request"},{"event":"workflow_dispatch"},{"event":"merge_group"}]}')
+assert_contains "[$kept]" "[push,pull_request,merge_group]" "test-1b full runs are left out"
+
 # Test 2 — unknown arg exits non-zero with usage message.
 if bash "$SCRIPT" --no-such-flag 2>/dev/null; then
   fail=$((fail + 1))

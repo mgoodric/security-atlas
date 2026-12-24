@@ -10,6 +10,8 @@
 # opens a new one. Commit subjects are wrapped in backticks so that an `@name`
 # in one notifies nobody.
 #
+# A red scan job (SCAN_JOBS) shows only as "a scheduled check failed".
+#
 # Env: REPO, RUN_ID, RUN_URL, HEAD_SHA, CONCLUSION, GH_TOKEN.
 # Needs: gh, jq. Self-test: bash scripts/nightly-report_test.sh
 
@@ -19,6 +21,7 @@ set -euo pipefail
 
 TITLE="Nightly full CI is red on main"
 MAX_COMMITS=100
+SCAN_JOBS='govulncheck|npm audit|Trivy'
 
 if [[ "$CONCLUSION" == "success" ]]; then
   echo "nightly-report: run $RUN_ID is green; nothing to file"
@@ -33,11 +36,18 @@ last_green="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=schedule&b
 failed="$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
   --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "- \(.name): \(.conclusion)"')"
 
+# The issue is public. A red dependency or image scan is not named as one.
+if grep -E "$SCAN_JOBS" <<<"$failed" >/dev/null; then
+  failed="$(grep -vE "$SCAN_JOBS" <<<"$failed" || true)"
+  failed="${failed:+$failed$'\n'}- a scheduled check failed: $RUN_URL"
+fi
+
 # shellcheck disable=SC2016 # jq program; the backticks are literal
 format='"- \(.sha[0:9]) `\(.commit.message | split("\n")[0] | gsub("`"; ""))`"'
 if [[ -n "$last_green" ]]; then
-  # compare lists oldest first, at most 250; keep the newest MAX_COMMITS.
-  compare="$(gh api "repos/$REPO/compare/$last_green...$HEAD_SHA?per_page=250")"
+  # Without per_page, compare returns the newest 250, oldest first. With it,
+  # it returns the oldest 250.
+  compare="$(gh api "repos/$REPO/compare/$last_green...$HEAD_SHA")"
   total="$(jq -r '.total_commits' <<<"$compare")"
   commits="$(jq -r ".commits | reverse | .[:$MAX_COMMITS][] | $format" <<<"$compare")"
   heading="Commits since the last green night (\`${last_green:0:9}\`): $total"

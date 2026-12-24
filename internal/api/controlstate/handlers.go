@@ -56,7 +56,8 @@ type Handler struct {
 	explainer controlExplainer
 	// failures reads whether the latest live evaluation failed (#3263).
 	failures failureReader
-	// explaining caps concurrent ?include=explanation reads per principal.
+	// explaining caps concurrent ?include=explanation reads, per principal
+	// and in all.
 	explaining inFlight
 }
 
@@ -73,7 +74,9 @@ type controlExplainer interface {
 // New constructs a Handler. The slice-412 read seam (evaluator) is wired to
 // the engine — the public signature is unchanged (P0-409-2).
 func New(engine *eval.Engine) *Handler {
-	return &Handler{evaluator: engine, explainer: engine, failures: engine}
+	h := &Handler{evaluator: engine, explainer: engine, failures: engine}
+	h.explaining.limit = explainTotal(engine.PoolSize())
+	return h
 }
 
 // newHandlerWithEvaluator constructs a Handler whose State/Effectiveness paths

@@ -53,7 +53,7 @@ var ErrUnderivable = errors.New("risk: residual underivable")
 type effectivenessEngine interface {
 	Effectiveness(ctx context.Context, controlID uuid.UUID) (eval.Effectiveness, error)
 	ControlState(ctx context.Context, controlID uuid.UUID, scopePredicate string, asOf time.Time) ([]eval.State, error)
-	EvaluateControl(ctx context.Context, controlID uuid.UUID, trigger string, asOf time.Time) (int, error)
+	EvaluateOnIngest(ctx context.Context, controlID uuid.UUID) (int, error)
 }
 
 // ControlBreakdown is the per-linked-control effectiveness detail the API
@@ -230,9 +230,9 @@ func (d *ResidualDeriver) controlBreakdown(ctx context.Context, controlID uuid.U
 		// Race fix (grill decision): re-evaluate the control from the ledger
 		// BEFORE reading its effectiveness so a just-ingested evidence record
 		// is reflected even if slice 012's ingest subscriber has not yet
-		// written the new row. EvaluateControl is idempotent (append-only,
+		// written the new row. The evaluation is idempotent (append-only,
 		// latest-by-evaluated_at wins) so the extra row is harmless.
-		if _, err := d.engine.EvaluateControl(ctx, controlID, eval.TriggerIngest, eval.FarFuture); err != nil {
+		if _, err := d.engine.EvaluateOnIngest(ctx, controlID); err != nil {
 			switch {
 			case errors.Is(err, eval.ErrControlNotFound):
 				// A linked control that no longer exists in-tenant contributes
@@ -243,6 +243,9 @@ func (d *ResidualDeriver) controlBreakdown(ctx context.Context, controlID uuid.U
 				// rows it already has. Failing here would hold back the
 				// residual of every risk linked to it, and the eval
 				// subscriber already logs and counts the control.
+			case errors.Is(err, eval.ErrTimeout):
+				// The control runs past its time limit (#3263). Use the
+				// rows it has, for the same reason.
 			default:
 				return ControlBreakdown{}, fmt.Errorf("recompute control %s: %w", controlID, err)
 			}

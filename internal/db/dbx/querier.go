@@ -205,7 +205,7 @@ type Querier interface {
 	// WITH CHECK on tenant_write rejects a tenant_id that does not match the GUC,
 	// so a mis-scoped write fails closed rather than landing in another tenant.
 	ClaimStalenessRollup(ctx context.Context, arg ClaimStalenessRollupParams) (pgtype.UUID, error)
-	ClearControlEvaluationFailure(ctx context.Context, arg ClearControlEvaluationFailureParams) error
+	ClearControlEvaluationFailure(ctx context.Context, arg ClearControlEvaluationFailureParams) (int64, error)
 	// First half of moving the default: the partial unique index allows one
 	// default per tenant, so the old one is cleared before the new one is set.
 	ClearRiskCategoryDefault(ctx context.Context, arg ClearRiskCategoryDefaultParams) error
@@ -714,8 +714,9 @@ type Querier interface {
 	DeleteTenantTheme(ctx context.Context, arg DeleteTenantThemeParams) error
 	// Clears every role assignment for a (tenant, user). Paired with one or
 	// more InsertUserRole calls in the same transaction to implement
-	// "replace the role set" semantics for PATCH .../roles.
-	DeleteUserRoles(ctx context.Context, arg DeleteUserRolesParams) error
+	// "replace the role set" semantics for PATCH .../roles. Returns the roles
+	// removed, which the audit row records as "before" (#3311).
+	DeleteUserRoles(ctx context.Context, arg DeleteUserRolesParams) ([]string, error)
 	DeleteVendor(ctx context.Context, arg DeleteVendorParams) error
 	// #2043 demo provenance: returns the subset of ids that the in-place demo
 	// seed (#1765) added to table_name, for the caller's tenant. Read
@@ -2583,6 +2584,8 @@ type Querier interface {
 	// replay of T sees only the rows that were in the ledger at T, so a record
 	// backdated to before T but written after it is not counted.
 	// This is a pure SELECT — the engine never mutates the ledger.
+	// observed_since, ingested_by and max_rows (#3263) narrow the read for an
+	// explanation; NULL, as evaluation passes, reads everything.
 	ListEvidenceForControlAsOf(ctx context.Context, arg ListEvidenceForControlAsOfParams) ([]ListEvidenceForControlAsOfRow, error)
 	// Slice 064 — control-detail backend read endpoints.
 	//

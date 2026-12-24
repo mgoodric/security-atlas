@@ -3721,6 +3721,10 @@ jobs:
       - name: Run nightly-report self-test
         run: bash scripts/nightly-report_test.sh
 
+      # #3380: what release.yml runs before it publishes.
+      - name: Run require-full-run self-test
+        run: bash scripts/require-full-run_test.sh
+
   # ====================================================================
   # ISA probes (security-atlas#1690) — the runner that replaced the retired
   # engine for isa/probes/. Ported from tend's isa-probes job.
