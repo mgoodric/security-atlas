@@ -49,10 +49,19 @@ Only your organisation sees the framework, and it can't take a bundled
 framework's name. A version is never edited: to correct one, upload the
 whole list again under the same name with a new version.
 
+**Rename** and **Remove** work on a framework you added while nothing uses
+it: no control names it, and no framework scope, audit period, control
+import, custom mapping, board pack or board brief refers to it. Otherwise
+the page lists what uses it. Every board pack and brief lists the current
+frameworks, so one generated after an upload keeps that framework for good.
+Removing a version that is current makes the newest remaining one current.
+Removal also drops retired mappings and posture targets, and can't be
+undone. Bundled frameworks can't be changed.
+
 ## Who can do what
 
 - **Read this page**: everyone in your organisation.
-- **Add a framework**: admins and GRC engineers.
+- **Add, rename or remove a framework**: admins and GRC engineers.
 - **Add or retire an org mapping**: admins and GRC engineers, from the
   Audited under report.
 - **Change a catalog mapping**: no one here. The crosswalk comes from

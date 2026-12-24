@@ -11,6 +11,8 @@ DELETE /v1/admin/super-admins/{user_id} settings_admin
 DELETE /v1/audit-periods/{id}/auditors/{userID} audit_periods
 DELETE /v1/csf/profiles/{kind}/selections/{requirement_id} frameworks
 DELETE /v1/decisions/{id}/links/{kind}/{targetID} risk
+DELETE /v1/frameworks/versions/{id} frameworks
+DELETE /v1/frameworks/{id} frameworks
 DELETE /v1/me/api-keys/{id} settings_admin
 DELETE /v1/me/sessions settings_admin
 DELETE /v1/me/sessions/{id} settings_admin
@@ -251,6 +253,7 @@ PATCH /v1/framework-scopes/{id} scopes
 PATCH /v1/framework-scopes/{id}/activate scopes
 PATCH /v1/framework-scopes/{id}/approve scopes
 PATCH /v1/framework-scopes/{id}/submit scopes
+PATCH /v1/frameworks/{id} frameworks
 PATCH /v1/incidents/{id}/transition incidents
 PATCH /v1/me settings_admin
 PATCH /v1/me/notifications/{id}/read settings_admin
@@ -369,6 +372,8 @@ POST /v1/framework-scopes/{id}/applicability/import scopes
 POST /v1/framework-scopes/{id}/applicability:carry-over scopes
 POST /v1/frameworks/imports frameworks
 POST /v1/frameworks/imports/preview frameworks
+POST /v1/frameworks/versions/{id}/removal frameworks
+POST /v1/frameworks/{id}/removal frameworks
 POST /v1/incidents incidents
 POST /v1/incidents/{id}/close incidents
 POST /v1/install/mark-first-signin settings_admin
