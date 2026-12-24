@@ -108,6 +108,13 @@ func TestMapControlConfirmedAsNoFit(t *testing.T) {
 		str(v.Versions[1].AnchorFitNote) != why || str(v.Versions[1].NoteBy) != me || v.Versions[2].NoteBy != nil {
 		t.Fatalf("versions = %+v", v.Versions)
 	}
+	// #3373: ?note_authors=false keeps the notes and skips who wrote them.
+	var bare notedVersions
+	getJSON(t, env.testEnv, versionsPath+"?note_authors=false", &bare)
+	if len(bare.Versions) != 3 || str(bare.Versions[0].AnchorFitNote) != "misses the hardware token" ||
+		bare.Versions[0].NoteBy != nil || bare.Versions[1].NoteBy != nil {
+		t.Fatalf("versions without note authors = %+v", bare.Versions)
+	}
 
 	// One audit row per choice, with the control, fit, anchor and who.
 	rows, err := admin.Query(context.Background(), `

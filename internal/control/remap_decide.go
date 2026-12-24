@@ -98,6 +98,9 @@ type RemapDecision struct {
 	Reason          string `json:"reason,omitempty"`
 	DecidedBy       string `json:"decided_by"`
 	DecidedAt       string `json:"decided_at"`
+	// LinksLeftBehind is set on an approval: what is still on the replaced
+	// versions (#3373). Not part of the recorded history.
+	LinksLeftBehind *LinksLeftBehind `json:"links_left_behind,omitempty"`
 }
 
 // RemapApproveInput approves one proposal. SCFID is the successor code in
@@ -348,6 +351,7 @@ func approveLocked(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, p remapPr
 		NewControlID: res.ControlID.String(), NewVersion: res.Version,
 		NewAnchorID: res.AnchorID.String(), NewSCFID: code, NewRelease: res.SCFRelease,
 		Reason: strings.TrimSpace(reason), DecidedBy: decidedBy,
+		LinksLeftBehind: res.LinksLeftBehind,
 	}
 	if err := insertRemapDecision(ctx, tx, tenantID, &out, res.ControlID, res.AnchorID); err != nil {
 		return RemapDecision{}, err

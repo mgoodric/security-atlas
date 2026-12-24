@@ -243,6 +243,7 @@ async function mockRemap(
             bulk: true,
             new_scf_id: p.successor_scf_ids[0],
             new_release: B,
+            links_left_behind: leftBehind(p.control_id),
           })),
           skipped: [],
         } satisfies RemapBulkResult,
@@ -271,7 +272,11 @@ async function mockRemap(
         json: {
           ...decided(p, p.status),
           ...(action === "approve"
-            ? { new_scf_id: String(body.scf_id ?? ""), new_release: B }
+            ? {
+                new_scf_id: String(body.scf_id ?? ""),
+                new_release: B,
+                links_left_behind: leftBehind(p.control_id),
+              }
             : {}),
         } satisfies RemapDecision,
       });
@@ -288,6 +293,23 @@ async function mockRemap(
 
   return fx;
 }
+
+// #3373: an owner left on the replaced version.
+const leftBehind = (controlID: string) => ({
+  owners: 1,
+  risks: 0,
+  exceptions: 0,
+  versions: [
+    {
+      control_id: controlID,
+      version: 1,
+      owners: 1,
+      risks: 0,
+      exceptions: 0,
+      carry_forward_path: `/v1/controls/${controlID}/carry-forward`,
+    },
+  ],
+});
 
 const count = (page: Page, c: string) =>
   page.getByTestId(`remap-tab-count-${c}`);
@@ -314,6 +336,11 @@ test.describe("SCF remap review", () => {
     await expect(page.getByTestId("remap-proposal")).toHaveCount(0);
     expect(fx.bulkCalls).toBe(1);
     expect(fx.approvals).toHaveLength(0);
+    // Each approved control says what stayed behind.
+    await expect(page.getByTestId("remap-left-behind")).toHaveCount(2);
+    await expect(page.getByTestId("remap-left-behind").first()).toContainText(
+      "1 owner link",
+    );
     // The other tabs are untouched.
     await expect(count(page, "split")).toHaveText("1");
   });
@@ -339,6 +366,9 @@ test.describe("SCF remap review", () => {
     await split.getByRole("radio", { name: "Choose IAC-21.2" }).check();
     await split.getByTestId("remap-approve").click();
     await expect(count(page, "split")).toHaveText("0");
+    await expect(page.getByTestId("remap-left-behind")).toContainText(
+      "controls carry-forward",
+    );
 
     // Reused ID: flagged, both meanings shown, never approved by default.
     await page.getByTestId("remap-tab-reused_id").click();

@@ -144,6 +144,30 @@ type Opts = {
   passing?: boolean;
 };
 
+// GET /v1/controls/{id}/versions: only the links_left_behind part matters.
+function versionsBody(
+  id: string,
+  left: { control_id: string; version: number; risks: number }[],
+) {
+  const versions = left.map((v) => ({
+    ...v,
+    owners: 1,
+    exceptions: 0,
+    carry_forward_path: `/v1/controls/${v.control_id}/carry-forward`,
+  }));
+  return {
+    control_id: id,
+    versions: [],
+    count: 0,
+    links_left_behind: {
+      owners: versions.length,
+      risks: versions.reduce((n, v) => n + v.risks, 0),
+      exceptions: 0,
+      versions,
+    },
+  };
+}
+
 async function mockPage(page: Page, opts: Opts) {
   await page.route("**/api/me", (route: Route) =>
     route.fulfill(
@@ -178,6 +202,9 @@ async function mockPage(page: Page, opts: Opts) {
   );
 
   const base = `**/api/controls/${CONTROL_ID}`;
+  await page.route(`${base}/versions**`, (route: Route) =>
+    route.fulfill(json(versionsBody(CONTROL_ID, []))),
+  );
   await page.route(`${base}/coverage`, (route: Route) =>
     route.fulfill(json(coverage())),
   );
@@ -610,12 +637,21 @@ test.describe("/controls/[id] layout (#2140)", () => {
   });
 });
 
-// #3254 — a superseding upload says what stayed on the old version.
-test("#3254 an upload that supersedes says which links stayed behind", async ({
+// #3254, #3373 — the page says what stayed on earlier versions, from the
+// server, so it survives a reload and clears once carried forward.
+test("#3373 left-behind links show after a replacement and a reload", async ({
   authedPage: page,
 }) => {
   const NEW_ID = "00000000-0000-4000-8000-000000003254";
+  const V2_ID = "00000000-0000-4000-8000-000000003373";
+  let left = [
+    { control_id: V2_ID, version: 2, risks: 1 },
+    { control_id: CONTROL_ID, version: 1, risks: 2 },
+  ];
   await mockPage(page, { approver: true });
+  await page.route(`**/api/controls/${NEW_ID}/versions**`, (route: Route) =>
+    route.fulfill(json(versionsBody(NEW_ID, left))),
+  );
   await page.route("**/api/controls/upload-bundle", (route: Route) =>
     route.fulfill(
       json({
@@ -624,12 +660,6 @@ test("#3254 an upload that supersedes says which links stayed behind", async ({
         version: 2,
         is_new_bundle: false,
         superseded_id: CONTROL_ID,
-        links_left_behind: {
-          owners: 1,
-          risks: 2,
-          exceptions: 0,
-          carry_forward_path: `/v1/controls/${CONTROL_ID}/carry-forward`,
-        },
       }),
     ),
   );
@@ -640,6 +670,9 @@ test("#3254 an upload that supersedes says which links stayed behind", async ({
   );
 
   await page.goto(`/controls/${CONTROL_ID}`);
+  const notice = page.getByTestId("control-left-behind");
+  await expect(page.getByTestId("control-action-upload-toggle")).toBeVisible();
+  await expect(notice).toHaveCount(0);
   await page.getByTestId("control-action-upload-toggle").click();
   await page.getByTestId("control-upload-file").setInputFiles({
     name: "bundle.tar.gz",
@@ -649,10 +682,23 @@ test("#3254 an upload that supersedes says which links stayed behind", async ({
   await page.getByTestId("control-upload-submit").click();
 
   await expect(page).toHaveURL(new RegExp(`/controls/${NEW_ID}$`));
-  const notice = page.getByTestId("control-upload-left-behind");
-  await expect(notice).toContainText("1 owner link, 2 risk links.");
-  await expect(notice).toContainText(`carry-forward ${CONTROL_ID}`);
-  await expect(
-    page.getByTestId("control-upload-carry-forward-link"),
-  ).toHaveAttribute("href", /\/cli\/#carry-a-superseded-controls-links/);
+  await expect(notice).toContainText("2 owner links, 3 risk links.");
+  await expect(notice).toContainText("running these in order");
+  // Newest first, as the server lists them.
+  await expect(notice.locator("li")).toContainText([
+    `carry-forward ${V2_ID}`,
+    `carry-forward ${CONTROL_ID}`,
+  ]);
+  await expect(page.getByTestId("control-carry-forward-link")).toHaveAttribute(
+    "href",
+    /\/cli\/#carry-a-superseded-controls-links/,
+  );
+
+  await page.reload();
+  await expect(notice).toContainText("2 owner links, 3 risk links.");
+
+  left = [];
+  await page.reload();
+  await expect(page.getByTestId("control-action-upload-toggle")).toBeVisible();
+  await expect(notice).toHaveCount(0);
 });
