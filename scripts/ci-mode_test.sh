@@ -28,11 +28,17 @@ check() {
 review="review true false false false false"
 check "ordinary push" "$review"
 check "PR opened" "$review" ACTION=opened
-check "push to a PR that already carries the label" "$review" LABEL=
-check "another label" "$review" ACTION=labeled LABEL=no-changelog
-check "full-ci label" "full true true true true true" ACTION=labeled LABEL=full-ci
+check "push to a PR that already carries full-ci" "$review" HAS_FULL_CI=true
+check "label event without full-ci" "$review" ACTION=labeled HAS_FULL_CI=false
+check "label event with full-ci" "full true true true true true" ACTION=labeled HAS_FULL_CI=true
 check "full-ci label on docs only" "full false false false false false" \
-  ACTION=labeled LABEL=full-ci CODE=false GO=false WEB=false
+  ACTION=labeled HAS_FULL_CI=true CODE=false GO=false WEB=false
+check "label event on a Dependabot PR" "full true true true true true" \
+  ACTION=labeled HAS_FULL_CI=false PR_AUTHOR='dependabot[bot]'
+check "label event on a release-please PR" "full true true true true true" \
+  ACTION=labeled HAS_FULL_CI=false HEAD_REF=release-please--branches--main
+check "label event on an always-full PR" "full true true true true true" \
+  ACTION=labeled HAS_FULL_CI=false ALWAYS_FULL=true
 check "Dependabot" "full true true true true true" PR_AUTHOR='dependabot[bot]'
 check "release-please" "full true true true true true" HEAD_REF=release-please--branches--main
 check "fork naming its branch like release-please" "$review" \

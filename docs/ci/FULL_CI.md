@@ -44,9 +44,13 @@ gh api "repos/OWNER/REPO/commits/<head sha>/check-runs?check_name=CI%20%C2%B7%20
 
 ## Other labels
 
-Any other label also starts a run. Its path-filtered jobs are skipped, the
-unconditional ones (pre-commit, ISA probes, OpenAPI drift and the like) run
-again, its gate is named `Label run (no-op)`, and it cancels nothing.
+GitHub counts only the newest run of the workflow on a head. So any label starts
+a complete new run and cancels the one in progress: a full run if the pull
+request carries `full-ci`, a review run if not. Set other labels before
+`full-ci`, and leave labels alone until the merge.
+
+A green `CI · merge-gate` found by name on the head is therefore not enough. If
+`mergeStateStatus` is still `BLOCKED`, a newer run is in front; wait for it.
 
 ## Limits
 

@@ -9,7 +9,7 @@
 # A run is a review run only for an ordinary pull request push that changes
 # code. Anything unknown is a full run.
 #
-# Env: EVENT_NAME, ACTION, LABEL, PR_AUTHOR, HEAD_REF, HEAD_REPO, REPO,
+# Env: EVENT_NAME, ACTION, HAS_FULL_CI, PR_AUTHOR, HEAD_REF, HEAD_REPO, REPO,
 #      ALWAYS_FULL (paths-filter result), CODE, GO, WEB.
 # Writes to $GITHUB_OUTPUT: mode, go, web, heavy_code, heavy_go, heavy_web.
 # Self-test: bash scripts/ci-mode_test.sh
@@ -20,8 +20,10 @@ mode=review
 reason="pull request push; add the full-ci label for the full run"
 if [[ "${EVENT_NAME:-}" != "pull_request" ]]; then
   mode=full reason="${EVENT_NAME:-unknown} event"
-elif [[ "${ACTION:-}" == "labeled" && "${LABEL:-}" == "full-ci" ]]; then
-  mode=full reason="the full-ci label was added"
+elif [[ "${ACTION:-}" == "labeled" && "${HAS_FULL_CI:-}" == "true" ]]; then
+  # Whichever label was added: this run replaces any earlier one on the head.
+  # A push ignores the label, so it resets the gate.
+  mode=full reason="a label event on a pull request labelled full-ci"
 elif [[ "${PR_AUTHOR:-}" == "dependabot[bot]" ]]; then
   mode=full reason="Dependabot pull request"
 elif [[ "${HEAD_REF:-}" == release-please--* && "${HEAD_REPO:-}" == "${REPO:-}" ]]; then
