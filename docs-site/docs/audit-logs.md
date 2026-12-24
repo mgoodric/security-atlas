@@ -146,10 +146,10 @@ isolated.
 Two more tables are part of the unified log, the Activity feed and the
 export:
 
-| Table                  | `kind`       | What it records                                    |
-| ---------------------- | ------------ | -------------------------------------------------- |
-| `scim_audit_log`       | `scim`       | A user added, changed or deactivated over SCIM.    |
-| `group_role_audit_log` | `group_role` | A role granted or revoked by an IdP group mapping. |
+| Table                  | `kind`       | What it records                                                                                    |
+| ---------------------- | ------------ | -------------------------------------------------------------------------------------------------- |
+| `scim_audit_log`       | `scim`       | A user added, changed or deactivated over SCIM, and a deactivation or address change SCIM refused. |
+| `group_role_audit_log` | `group_role` | A role granted or revoked by an IdP group mapping.                                                 |
 
 A `group_role` row says that a mapping started or stopped granting the
 role. The person may still hold the role from another source.

@@ -318,6 +318,206 @@ func seedTenant(t *testing.T, name string) uuid.UUID {
 	return id
 }
 
+// On an account SCIM did not create, a different address is refused unless the
+// request deactivates, and it is never stored.
+func TestHTTP_AddressOfAccountNotCreatedBySCIM(t *testing.T) {
+	h := newHarness(t, "scim-http-address")
+	id := uuid.New()
+	if _, err := adminPool.Exec(context.Background(),
+		`INSERT INTO users (id, tenant_id, email, display_name, status)
+		 VALUES ($1, $2, 'local@example.com', 'Local', 'active')`, id, h.tenant); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+	path := "/scim/v2/Users/" + id.String()
+	patch := func(op string) string { return `{"Operations":[` + op + `]}` }
+	for _, c := range []struct {
+		name, method, body string
+		want               int
+		active             bool
+	}{
+		{"get", http.MethodGet, "", http.StatusOK, true},
+		{"put changed", http.MethodPut, `{"userName":"changed@example.com"}`, http.StatusForbidden, true},
+		{"put without userName", http.MethodPut, `{}`, http.StatusBadRequest, true},
+		{"put same", http.MethodPut, `{"userName":"LOCAL@example.com"}`, http.StatusOK, true},
+		{"put padded", http.MethodPut, `{"userName":" local@example.com "}`, http.StatusOK, true},
+		{"put other email entry", http.MethodPut, `{"userName":"local@example.com","emails":[{"value":"changed@example.com","primary":true}]}`, http.StatusOK, true},
+		{"patch path", http.MethodPatch, patch(`{"op":"replace","path":"userName","value":"changed@example.com"}`), http.StatusForbidden, true},
+		{"patch urn path", http.MethodPatch, patch(`{"op":"add","path":"urn:ietf:params:scim:schemas:core:2.0:User:userName","value":"changed@example.com"}`), http.StatusForbidden, true},
+		{"patch emails", http.MethodPatch, patch(`{"op":"replace","path":"emails[type eq \"work\"].value","value":"changed@example.com"},{"op":"replace","value":{"emails":[{"value":"changed@example.com"}]}}`), http.StatusOK, true},
+		{"patch same", http.MethodPatch, patch(`{"op":"replace","path":"userName","value":"Local@Example.com"}`), http.StatusOK, true},
+		{"patch padded", http.MethodPatch, patch(`{"op":"replace","path":"userName","value":" local@example.com "}`), http.StatusOK, true},
+		{"patch stored then different", http.MethodPatch, patch(`{"op":"replace","path":"userName","value":"local@example.com"},{"op":"replace","path":"userName","value":"changed@example.com"}`), http.StatusForbidden, true},
+		{"patch object with deactivation", http.MethodPatch, patch(`{"op":"replace","value":{"userName":"changed@example.com","active":false}}`), http.StatusOK, false},
+		{"put rename and reactivate", http.MethodPut, `{"userName":"changed@example.com","active":true}`, http.StatusForbidden, false},
+		{"patch rename and reactivate", http.MethodPatch, patch(`{"op":"replace","value":{"userName":"changed@example.com","active":true}}`), http.StatusForbidden, false},
+		{"put reactivate stored", http.MethodPut, `{"userName":"local@example.com","active":true}`, http.StatusOK, true},
+		{"put rename and deactivate", http.MethodPut, `{"userName":"changed@example.com","active":false}`, http.StatusOK, false},
+		{"put reactivate again", http.MethodPut, `{"userName":"local@example.com","active":true}`, http.StatusOK, true},
+		{"patch deactivate", http.MethodPatch, patch(`{"op":"replace","path":"active","value":false}`), http.StatusOK, false},
+		{"put reactivate", http.MethodPut, `{"userName":"local@example.com","active":true}`, http.StatusOK, true},
+		{"delete", http.MethodDelete, "", http.StatusNoContent, false},
+	} {
+		resp := h.do(t, c.method, path, h.bearer, c.body)
+		var got struct {
+			UserName string `json:"userName"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&got)
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusOK && got.UserName != "local@example.com" {
+			t.Errorf("%s: userName = %q", c.name, got.UserName)
+		}
+		if resp.StatusCode != c.want {
+			t.Errorf("%s: status = %d; want %d", c.name, resp.StatusCode, c.want)
+		}
+		var email string
+		var active bool
+		if err := adminPool.QueryRow(context.Background(),
+			`SELECT email, active FROM users WHERE id = $1`, id).Scan(&email, &active); err != nil {
+			t.Fatalf("read user: %v", err)
+		}
+		if email != "local@example.com" || active != c.active {
+			t.Errorf("%s: account = %q active=%v; want local@example.com active=%v", c.name, email, active, c.active)
+		}
+	}
+	resp := h.do(t, http.MethodPost, "/scim/v2/Users", h.bearer, `{"userName":"Local@example.com"}`)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Errorf("post status = %d; want 409", resp.StatusCode)
+	}
+}
+
+// A PUT must name the user, and one that leaves `active` out keeps it.
+func TestHTTP_ReplaceNeedsUserNameAndKeepsActive(t *testing.T) {
+	h := newHarness(t, "scim-http-replace")
+	resp := h.do(t, http.MethodPost, "/scim/v2/Users", h.bearer, `{"userName":"person@example.com","displayName":"Person"}`)
+	var created struct {
+		ID string `json:"id"`
+	}
+	err := json.NewDecoder(resp.Body).Decode(&created)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create: status %d, err %v", resp.StatusCode, err)
+	}
+	for _, c := range []struct {
+		name, method, body string
+		want               int
+		displayName        string
+		active             bool
+	}{
+		{"no userName", http.MethodPut, `{"displayName":"Changed"}`, http.StatusBadRequest, "Person", true},
+		{"empty userName", http.MethodPut, `{"userName":"","displayName":"Changed","active":true}`, http.StatusBadRequest, "Person", true},
+		{"blank userName", http.MethodPut, `{"userName":"  ","displayName":"Changed","active":null}`, http.StatusBadRequest, "Person", true},
+		{"no userName, inactive", http.MethodPut, `{"active":false}`, http.StatusOK, "Person", false},
+		{"restore", http.MethodPut, `{"userName":"person@example.com","active":true}`, http.StatusOK, "person@example.com", true},
+		{"blank userName, inactive", http.MethodPut, `{"userName":"  ","displayName":"Person","active":false}`, http.StatusOK, "Person", false},
+		{"restore named", http.MethodPut, `{"userName":"person@example.com","displayName":"Person","active":true}`, http.StatusOK, "Person", true},
+		{"deactivate", http.MethodPatch, `{"Operations":[{"op":"replace","path":"active","value":false}]}`, http.StatusOK, "Person", false},
+		{"active omitted", http.MethodPut, `{"userName":"person@example.com","displayName":"Changed"}`, http.StatusOK, "Changed", false},
+		{"active null", http.MethodPut, `{"userName":"person@example.com","displayName":"Again","active":null}`, http.StatusOK, "Again", false},
+		{"active true", http.MethodPut, `{"userName":"person@example.com","displayName":"Again","active":true}`, http.StatusOK, "Again", true},
+		{"padded userName", http.MethodPut, `{"userName":"  person@example.com  ","displayName":"Again"}`, http.StatusOK, "Again", true},
+	} {
+		resp := h.do(t, c.method, "/scim/v2/Users/"+created.ID, h.bearer, c.body)
+		resp.Body.Close()
+		if resp.StatusCode != c.want {
+			t.Errorf("%s: status = %d; want %d", c.name, resp.StatusCode, c.want)
+		}
+		var email, displayName string
+		var active bool
+		if err := adminPool.QueryRow(context.Background(),
+			`SELECT email, display_name, active FROM users WHERE id = $1`, created.ID,
+		).Scan(&email, &displayName, &active); err != nil {
+			t.Fatalf("read user: %v", err)
+		}
+		if email != "person@example.com" || displayName != c.displayName || active != c.active {
+			t.Errorf("%s: account = %q %q active=%v", c.name, email, displayName, active)
+		}
+	}
+}
+
+// When the stored address is kept, a PUT that gives no name keeps the stored
+// name; one that gives a name applies it.
+func TestHTTP_ReplaceKeptAddressAndName(t *testing.T) {
+	h := newHarness(t, "scim-http-kept-name")
+	seed := func(email, name string, managed bool) uuid.UUID {
+		id := uuid.New()
+		if _, err := adminPool.Exec(context.Background(),
+			`INSERT INTO users (id, tenant_id, email, display_name, status, scim_managed)
+			 VALUES ($1, $2, $3, $4, 'active', $5)`, id, h.tenant, email, name, managed); err != nil {
+			t.Fatalf("seed user: %v", err)
+		}
+		return id
+	}
+	local := seed("local@example.com", "Local", false)
+	person := seed("person@example.com", "Person", true)
+	seed("anna@example.com", "Anna", true)
+	for _, c := range []struct {
+		name            string
+		id              uuid.UUID
+		body            string
+		email, wantName string
+	}{
+		{"local", local, `{"userName":"other@example.com","active":false}`, "local@example.com", "Local"},
+		{"local, empty formatted", local, `{"userName":"other@example.com","name":{"formatted":""},"active":false}`, "local@example.com", "Local"},
+		{"local, blank", local, `{"userName":" ","active":false}`, "local@example.com", "Local"},
+		{"local, named", local, `{"userName":"other@example.com","name":{"formatted":"Given"},"active":false}`, "local@example.com", "Given"},
+		{"taken", person, `{"userName":"anna@example.com","active":false}`, "person@example.com", "Person"},
+		{"taken in another case", person, `{"userName":"Anna@Example.com","active":false}`, "person@example.com", "Person"},
+		{"taken, named", person, `{"userName":"anna@example.com","displayName":"Given","active":false}`, "person@example.com", "Given"},
+	} {
+		resp := h.do(t, http.MethodPut, "/scim/v2/Users/"+c.id.String(), h.bearer, c.body)
+		resp.Body.Close()
+		var email, name string
+		var active bool
+		if err := adminPool.QueryRow(context.Background(),
+			`SELECT email, display_name, active FROM users WHERE id = $1`, c.id,
+		).Scan(&email, &name, &active); err != nil {
+			t.Fatalf("read user: %v", err)
+		}
+		if resp.StatusCode != http.StatusOK || email != c.email || name != c.wantName || active {
+			t.Errorf("%s: status %d, account = %q %q active=%v", c.name, resp.StatusCode, email, name, active)
+		}
+	}
+}
+
+// A rename to an address another account has, in any letter case, answers 409
+// and changes nothing.
+func TestHTTP_ReplaceWithATakenAddress(t *testing.T) {
+	h := newHarness(t, "scim-http-taken")
+	create := func(body string) string {
+		resp := h.do(t, http.MethodPost, "/scim/v2/Users", h.bearer, body)
+		defer resp.Body.Close()
+		var created struct {
+			ID string `json:"id"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&created); err != nil || resp.StatusCode != http.StatusCreated {
+			t.Fatalf("create: status %d, err %v", resp.StatusCode, err)
+		}
+		return created.ID
+	}
+	create(`{"userName":"anna@example.com"}`)
+	id := create(`{"userName":"person@example.com","displayName":"Person"}`)
+	for _, address := range []string{"anna@example.com", "Anna@Example.com"} {
+		resp := h.do(t, http.MethodPut, "/scim/v2/Users/"+id, h.bearer, `{"userName":"`+address+`","displayName":"Changed"}`)
+		var got struct {
+			ScimType string `json:"scimType"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&got)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusConflict || got.ScimType != "uniqueness" {
+			t.Errorf("%s: status %d, scimType %q; want 409 uniqueness", address, resp.StatusCode, got.ScimType)
+		}
+		var email, name string
+		if err := adminPool.QueryRow(context.Background(),
+			`SELECT email, display_name FROM users WHERE id = $1`, id).Scan(&email, &name); err != nil {
+			t.Fatalf("read user: %v", err)
+		}
+		if email != "person@example.com" || name != "Person" {
+			t.Errorf("%s: account = %q %q", address, email, name)
+		}
+	}
+}
+
 // #3312: a create or a replace naming another user's address in another letter
 // case is a uniqueness conflict, not a second account or a 500.
 func TestHTTP_AddressInAnotherCaseIsAConflict(t *testing.T) {

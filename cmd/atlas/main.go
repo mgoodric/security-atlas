@@ -727,6 +727,9 @@ func main() {
 		// authPool MAY be nil (DATABASE_URL unset); the handler
 		// falls back to returning tenant IDs without name enrichment.
 		srv.AttachAuthPool(authPool)
+		if authPool != nil {
+			superadmin.WarnIfNoneUsable(context.Background(), authPool, logger)
+		}
 
 		// Slice 073: platform_status reader/writer. Read pool is the
 		// RLS-bound app pool (public_read RLS policy is USING (true));

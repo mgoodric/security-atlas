@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -87,6 +88,7 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	if !decodeSCIMBody(w, r, &body) {
 		return
 	}
+	body.UserName = strings.TrimSpace(body.UserName)
 	if body.UserName == "" {
 		writeSCIMError(w, http.StatusBadRequest, "invalidValue", "userName is required")
 		return
@@ -191,15 +193,31 @@ func (h *Handler) ReplaceUser(w http.ResponseWriter, r *http.Request) {
 	if !decodeSCIMBody(w, r, &body) {
 		return
 	}
+	body.UserName = strings.TrimSpace(body.UserName)
+	// A deactivation is applied without a userName; the stored one stays.
+	if body.UserName == "" && (body.Active == nil || *body.Active) {
+		writeSCIMError(w, http.StatusBadRequest, "invalidValue", "userName is required")
+		return
+	}
 	in := scim.ReplaceInput{
 		UserName:    body.UserName,
 		DisplayName: body.resolveDisplayName(),
+		NameOmitted: !body.hasName(),
 		Active:      body.activeOrDefault(),
+		KeepActive:  body.Active == nil,
 	}
 	u, err := h.store.Replace(r.Context(), cred.credentialID, cred.tenantID, id, in)
 	if err != nil {
 		if errors.Is(err, scim.ErrUserNotFound) {
 			writeSCIMError(w, http.StatusNotFound, "", "user not found")
+			return
+		}
+		if errors.Is(err, scim.ErrLastSuperAdmin) {
+			writeSCIMError(w, http.StatusConflict, "", lastSuperAdminDetail)
+			return
+		}
+		if errors.Is(err, scim.ErrAddressKept) {
+			writeSCIMError(w, http.StatusForbidden, "", addressKeptDetail)
 			return
 		}
 		if errors.Is(err, scim.ErrConflict) {
@@ -211,6 +229,12 @@ func (h *Handler) ReplaceUser(w http.ResponseWriter, r *http.Request) {
 	}
 	writeSCIMJSON(w, http.StatusOK, scim.WireUser(u, usersLocation(r)))
 }
+
+// addressKeptDetail tells the IdP operator why an address change was refused.
+const addressKeptDetail = "SCIM cannot change the address of this account. Nothing in this request was applied."
+
+// lastSuperAdminDetail tells the IdP operator why a deactivation was refused.
+const lastSuperAdminDetail = "Cannot deactivate the last active super_admin; grant super_admin to another active user first"
 
 // PatchUser handles PATCH /scim/v2/Users/{id} (AC-1 Patch). The store applies
 // ONLY the {active, displayName} allow-list; a role-bearing op is ignored
@@ -240,7 +264,19 @@ func (h *Handler) PatchUser(w http.ResponseWriter, r *http.Request) {
 			writeSCIMError(w, http.StatusNotFound, "", "user not found")
 			return
 		}
-		writeSCIMError(w, http.StatusBadRequest, "invalidValue", err.Error())
+		if errors.Is(err, scim.ErrLastSuperAdmin) {
+			writeSCIMError(w, http.StatusConflict, "", lastSuperAdminDetail)
+			return
+		}
+		if errors.Is(err, scim.ErrAddressKept) {
+			writeSCIMError(w, http.StatusForbidden, "", addressKeptDetail)
+			return
+		}
+		if errors.Is(err, scim.ErrInvalidPatch) {
+			writeSCIMError(w, http.StatusBadRequest, "invalidValue", err.Error())
+			return
+		}
+		httperr.WriteInternal(w, r, "scim patch user", err)
 		return
 	}
 	writeSCIMJSON(w, http.StatusOK, scim.WireUser(u, usersLocation(r)))
@@ -262,6 +298,10 @@ func (h *Handler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 	if err := h.store.Delete(r.Context(), cred.credentialID, cred.tenantID, id); err != nil {
 		if errors.Is(err, scim.ErrUserNotFound) {
 			writeSCIMError(w, http.StatusNotFound, "", "user not found")
+			return
+		}
+		if errors.Is(err, scim.ErrLastSuperAdmin) {
+			writeSCIMError(w, http.StatusConflict, "", lastSuperAdminDetail)
 			return
 		}
 		httperr.WriteInternal(w, r, "scim delete user", err)
@@ -334,6 +374,11 @@ func (u inboundUser) resolveDisplayName() string {
 		return u.Name.Formatted
 	}
 	return u.UserName
+}
+
+// hasName reports whether the request gave a name of its own.
+func (u inboundUser) hasName() bool {
+	return u.DisplayName != "" || (u.Name != nil && u.Name.Formatted != "")
 }
 
 // activeOrDefault reads the SCIM `active` flag, defaulting to true (a freshly

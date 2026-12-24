@@ -187,7 +187,7 @@ test.describe("super_admin management page", () => {
     await expect(item).toHaveAttribute("aria-disabled", "true");
     await expect(
       authedPage.getByTestId(`demote-button-${SEED_BOOTSTRAP.user_id}-reason`),
-    ).toHaveText("This is the last super admin. Grant a successor first.");
+    ).toHaveText("No other super admin can sign in. Grant a successor first.");
     await item.click({ force: true });
     await expect(authedPage.getByTestId("demote-dialog")).toHaveCount(0);
     expect(deletes).toBe(0);

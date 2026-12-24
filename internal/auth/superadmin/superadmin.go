@@ -51,8 +51,8 @@ func (f CheckerFunc) IsSuperAdmin(ctx context.Context, userID uuid.UUID) (bool, 
 // users.id as its subject. The check therefore matches the subject
 // directly OR any active users row sharing the subject's
 // (idp_issuer, idp_subject), mirroring DBUserResolver.lookupSuperAdmin.
-// Under an RLS-bound pool the identity join sees no rows and only the
-// direct match applies.
+// Under an RLS-bound pool with no tenant set, no users row is visible and
+// every check reads false.
 //
 // The non-empty guards on u.idp_* are implied by the join but the planner
 // cannot derive them, and without them it cannot use the partial
@@ -68,10 +68,10 @@ func NewDBChecker(pool *pgxpool.Pool) *DBChecker {
 }
 
 // grantSQL is true when $1, or a users row sharing its identity, holds a
-// grant. The one %s slot narrows which sibling rows count.
+// grant. The two %s slots narrow the direct match and the sibling rows.
 const grantSQL = `
 	SELECT EXISTS (
-		SELECT 1 FROM super_admins WHERE user_id = $1
+		SELECT 1 FROM super_admins WHERE user_id = $1 %s
 		UNION ALL
 		SELECT 1
 		  FROM users me
@@ -86,8 +86,12 @@ const grantSQL = `
 	)`
 
 var (
-	isSuperAdminSQL = fmt.Sprintf(grantSQL, `AND u.status = 'active'`)
-	hasAnyGrantSQL  = fmt.Sprintf(grantSQL, ``)
+	// Both the asking account and the account holding the grant must be able
+	// to sign in.
+	isSuperAdminSQL = fmt.Sprintf(grantSQL,
+		`AND `+HasUsableAccount(`$1`),
+		`AND `+UsableAccount(`me`)+` AND `+UsableAccount(`u`))
+	hasAnyGrantSQL = fmt.Sprintf(grantSQL, ``, ``)
 )
 
 // IsSuperAdmin implements Checker.
@@ -110,8 +114,14 @@ func (c *DBChecker) HasGrantAnyStatus(ctx context.Context, userID uuid.UUID) (bo
 	if c == nil || c.pool == nil {
 		return false, ErrNoPool
 	}
+	return HasGrant(ctx, c.pool, userID)
+}
+
+// HasGrant is HasGrantAnyStatus over q, which finds a grant on the person's
+// other rows only as far as q can see users rows.
+func HasGrant(ctx context.Context, q Querier, userID uuid.UUID) (bool, error) {
 	var ok bool
-	if err := c.pool.QueryRow(ctx, hasAnyGrantSQL, userID).Scan(&ok); err != nil {
+	if err := q.QueryRow(ctx, hasAnyGrantSQL, userID).Scan(&ok); err != nil {
 		return false, fmt.Errorf("superadmin: query: %w", err)
 	}
 	return ok, nil

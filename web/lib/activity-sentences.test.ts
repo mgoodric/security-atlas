@@ -288,6 +288,10 @@ describe("identity provider and group mapping rows (#3412)", () => {
       "user.reprovision": "reactivated the account of",
       "user.delete": "deactivated, on a delete request, the account of",
       tenant_last_admin_deprovisioned: "left no active admin by deactivating",
+      "user.deprovision_refused":
+        "refused a request to deactivate the account of",
+      "user.address_change_refused":
+        "refused a request to change the address of the account of",
     };
     for (const [action, phrase] of Object.entries(want)) {
       expect(describeEvent(row("scim", action, "user", user))).toMatchObject({
@@ -298,7 +302,7 @@ describe("identity provider and group mapping rows (#3412)", () => {
         suffix: idp,
       });
     }
-    expect(new Set(Object.values(want)).size).toBe(7);
+    expect(new Set(Object.values(want)).size).toBe(9);
   });
 
   const groupPhrase = (action: string, payload_json?: unknown) =>

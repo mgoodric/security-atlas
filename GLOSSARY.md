@@ -449,7 +449,7 @@ A GLOBAL role separate from per-tenant roles. NOT a member of the slice-018 per-
 - **`super_admins(idp_issuer, idp_subject, granted_at, granted_by)`** — NEW non-RLS table; granted to the `atlas_auth` role only (same pattern as `user_tenants`).
 - **Capabilities:** create tenant (slice 143), rename tenant (slice 144 — though per-tenant admin can rename their own tenant too), demote another super_admin, view tenant inventory. Does NOT imply per-tenant admin/auditor/grc_engineer/viewer — to read/write inside Tenant A's GRC data, super_admin still needs an explicit `user_roles` grant in Tenant A.
 - **Bootstrap (slice 141):** first OIDC sign-in on a fresh install atomically grants super_admin + admin-in-default-tenant in a single transaction.
-- **Demotion safety rail:** cannot demote the last remaining super_admin (`COUNT(*) FROM super_admins > 1` check before DELETE; self-demote forbidden when count == 1). Avoids the all-super_admins-leave deadlock.
+- **Demotion safety rail:** a grant counts only on an account that can sign in, and the last such super_admin cannot be demoted, removed or deactivated over SCIM (self-demote included). Avoids the all-super_admins-leave deadlock.
 - **Coordination with slice 141:** slice 141 reads `super_admins` (only the bootstrap-grant write) and stubs the table if 142 isn't merged first; slice 142 owns the full table + demotion-safety + read/write authz semantics.
 
 ## Switch-tenant wire format (slice 141, in design)

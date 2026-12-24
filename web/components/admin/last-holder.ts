@@ -5,8 +5,8 @@
 // renders a reason as a disabled item with the reason as visible text.
 //
 // These are presentation only. They never replace a server refusal:
-// the backend still answers 409 for the last super admin (slice 142
-// P0-SA-1), and the page still surfaces that answer if a stale list
+// the backend still answers 409 for the last super admin who can sign in
+// (slice 142 P0-SA-1), and the page still surfaces that answer if a stale list
 // lets the request through.
 
 import type { AdminUserRow, SuperAdminRow } from "@/lib/api/admin";
@@ -15,7 +15,7 @@ export const LAST_ADMIN_REASON =
   "This is the tenant's only active admin. Assign admin to someone else first.";
 
 export const LAST_SUPER_ADMIN_REASON =
-  "This is the last super admin. Grant a successor first.";
+  "No other super admin can sign in. Grant a successor first.";
 
 function isActiveAdmin(u: AdminUserRow): boolean {
   return u.status === "active" && u.roles.includes("admin");
@@ -43,10 +43,17 @@ export function lastAdminReason(
   return admins.length === 1 ? LAST_ADMIN_REASON : undefined;
 }
 
-/** The reason "Demote" is withheld, or undefined: withheld when the
- *  list holds exactly one super admin. */
+/**
+ * The reason "Demote" is withheld from `row`, or undefined: the server's
+ * rule, that another super admin must be able to sign in. A row without
+ * `can_sign_in` might, so Demote is offered and the server decides.
+ */
 export function lastSuperAdminReason(
+  row: SuperAdminRow,
   rows: readonly SuperAdminRow[],
 ): string | undefined {
-  return rows.length === 1 ? LAST_SUPER_ADMIN_REASON : undefined;
+  const another = rows.some(
+    (o) => o.user_id !== row.user_id && o.can_sign_in !== false,
+  );
+  return another ? undefined : LAST_SUPER_ADMIN_REASON;
 }

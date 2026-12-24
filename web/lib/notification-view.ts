@@ -10,6 +10,9 @@ import {
 
 export const CONTROL_OWNER_ASSIGNED_TYPE = "control.owner_assigned";
 
+// SCIM refused to deactivate the last super admin who can sign in.
+const SUPER_ADMIN_REFUSED_TYPE = "super_admin.deprovision_refused";
+
 const TYPE_LABELS: Record<string, string> = {
   "audit_note.reply": "Reply on an audit note",
   "control.drift": "Control drift",
@@ -86,6 +89,17 @@ export function notificationView(n: Notification): NotificationView {
     return {
       heading: v.label,
       lines: [{ text: v.message, href: inAppPath(v.freshnessViewUrl) }],
+    };
+  }
+  if (n.type === SUPER_ADMIN_REFUSED_TYPE) {
+    return {
+      heading: "Deactivation of the last super admin was refused",
+      lines: [
+        {
+          text: "The account stays active. Grant super admin to someone else, then deactivate it again.",
+          href: "/admin/super-admins",
+        },
+      ],
     };
   }
   return { heading: TYPE_LABELS[n.type] ?? "Notification", lines: [] };

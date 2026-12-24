@@ -32,6 +32,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -77,8 +78,10 @@ func newApprovalHarnessWithRoles(t *testing.T, cred credstore.Credential, now fu
 	// #1850: the approver's super_admin bit is re-read from the real
 	// super_admins table, as cmd/atlas wires it.
 	approvalEP := oauth.NewDeviceApprovalEndpoint(devCodes, oauth.DeviceApprovalConfig{
-		Now:         now,
-		SuperAdmins: superadmin.NewDBChecker(pool),
+		Now: now,
+		// The checker reads users in every tenant, so it takes the
+		// BYPASSRLS pool.
+		SuperAdmins: superadmin.NewDBChecker(openCheckerPool(t)),
 		Roles:       roles,
 	})
 
@@ -239,6 +242,16 @@ func TestIntegrationDeviceApprove_SuperAdminFromTable(t *testing.T) {
 	h := newApprovalHarness(t, cred, func() time.Time { return base })
 
 	ctx := context.Background()
+	admin := openCheckerPool(t)
+	if _, err := admin.Exec(ctx,
+		`INSERT INTO users (id, tenant_id, email, status) VALUES ($1, $2, $3, 'active')`,
+		userID, cred.TenantID, userID.String()+"@example.test",
+	); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = admin.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+	})
 	if _, err := h.pool.Exec(ctx,
 		`INSERT INTO super_admins (user_id, granted_via) VALUES ($1, 'bootstrap_first_install')`,
 		userID,
@@ -456,3 +469,17 @@ func TestIntegrationDeviceApprove_NoTenantSnapshot(t *testing.T) {
 
 // ensure pgxpool import is used even if the harness signature evolves.
 var _ = (*pgxpool.Pool)(nil)
+
+func openCheckerPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		t.Skip("DATABASE_URL (BYPASSRLS admin pool) not set")
+	}
+	pool, err := pgxpool.New(context.Background(), dsn)
+	if err != nil {
+		t.Fatalf("pgxpool.New: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}

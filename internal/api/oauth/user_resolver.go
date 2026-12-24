@@ -40,6 +40,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
@@ -153,7 +154,7 @@ func (r *DBUserResolver) ResolveForOAuth(ctx context.Context, userID, tenantID u
 	// authPool because super_admins is not under RLS. When authPool
 	// is nil (test harness) the claim stays false.
 	if r.authPool != nil {
-		isSuperAdmin, sErr := r.lookupSuperAdmin(ctx, memberships)
+		isSuperAdmin, sErr := r.lookupSuperAdmin(ctx, userID, memberships)
 		if sErr != nil {
 			return UserIdentity{}, fmt.Errorf("oauth: lookup super_admin: %w", sErr)
 		}
@@ -164,11 +165,12 @@ func (r *DBUserResolver) ResolveForOAuth(ctx context.Context, userID, tenantID u
 }
 
 // lookupSuperAdmin consults the slice 198 super_admins table for any
-// of the user's tenant-scoped user_id values. Returns true on the
+// of the user's tenant-scoped user_id values. Both the session account
+// and the account holding the grant must be able to sign in. Returns true on the
 // first match. The lookup is a bounded set membership test against
 // the membership rows already enumerated by step 2; no general SELECT
 // across super_admins.
-func (r *DBUserResolver) lookupSuperAdmin(ctx context.Context, memberships []userMembership) (bool, error) {
+func (r *DBUserResolver) lookupSuperAdmin(ctx context.Context, sessionUserID uuid.UUID, memberships []userMembership) (bool, error) {
 	if len(memberships) == 0 {
 		return false, nil
 	}
@@ -178,8 +180,11 @@ func (r *DBUserResolver) lookupSuperAdmin(ctx context.Context, memberships []use
 	}
 	var count int
 	err := r.authPool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM super_admins WHERE user_id = ANY($1)`,
-		ids,
+		`SELECT COUNT(*) FROM super_admins sa
+		  WHERE sa.user_id = ANY($1)
+		    AND `+superadmin.HasUsableAccount(`sa.user_id`)+`
+		    AND `+superadmin.HasUsableAccount(`$2`),
+		ids, sessionUserID,
 	).Scan(&count)
 	if err != nil {
 		return false, fmt.Errorf("query super_admins: %w", err)
@@ -234,7 +239,7 @@ func (r *DBUserResolver) enumerateMemberships(
 ) ([]userMembership, error) {
 	rows, err := r.authPool.Query(ctx,
 		`SELECT DISTINCT tenant_id, id FROM users
-		 WHERE idp_issuer = $1 AND idp_subject = $2 AND status = 'active'
+		 WHERE idp_issuer = $1 AND idp_subject = $2 AND status = 'active' AND active
 		 ORDER BY tenant_id ASC`,
 		idpIssuer, idpSubject,
 	)

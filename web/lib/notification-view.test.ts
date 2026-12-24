@@ -41,6 +41,19 @@ describe("notificationView (#3231)", () => {
     expect(v.heading).toBe("You were made the owner of a control");
   });
 
+  test("a refused SCIM deactivation says what to do", () => {
+    const v = notificationView(
+      note("super_admin.deprovision_refused", { user_id: "u1" }),
+    );
+    expect(v.heading).toBe("Deactivation of the last super admin was refused");
+    expect(v.lines).toEqual([
+      {
+        text: "The account stays active. Grant super admin to someone else, then deactivate it again.",
+        href: "/admin/super-admins",
+      },
+    ]);
+  });
+
   test("an unknown type gets a generic heading, never the raw type", () => {
     expect(notificationView(note("x.y", {}))).toEqual({
       heading: "Notification",

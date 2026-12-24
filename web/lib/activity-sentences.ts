@@ -212,6 +212,9 @@ const SCIM_PHRASES: Record<string, string> = {
   "user.reprovision": "reactivated the account of",
   "user.delete": "deactivated, on a delete request, the account of",
   tenant_last_admin_deprovisioned: "left no active admin by deactivating",
+  "user.deprovision_refused": "refused a request to deactivate the account of",
+  "user.address_change_refused":
+    "refused a request to change the address of the account of",
 };
 
 // A group_role row records one mapping source starting or stopping to

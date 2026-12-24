@@ -226,6 +226,8 @@ export type SuperAdminRow = {
     | "single_tenant_upgrade";
   display_name?: string | null;
   email?: string | null;
+  // Absent when the server cannot tell.
+  can_sign_in?: boolean;
 };
 
 export type SuperAdminListResponse = { items: SuperAdminRow[] };
@@ -407,9 +409,12 @@ export type RevokeUserRequest = {
   remove_membership?: boolean;
 };
 
-// #3288: removing a membership ended the account's super admin grant. Any
-// other revoke is a 204, which reads as {}.
-export type RevokeUserResult = { super_admin_grant?: "ended" };
+// #3288: removing a membership ended the account's super admin grant, or kept
+// the only grant on an account that already could not sign in. Any other
+// revoke is a 204, which reads as {}.
+export type RevokeUserResult = {
+  super_admin_grant?: "ended" | "held_no_sign_in";
+};
 
 // deriveCrossTenant reports whether the upstream list response is the
 // super_admin cross-tenant shape. The cross-tenant shape tags every row

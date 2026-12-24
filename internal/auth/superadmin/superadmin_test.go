@@ -1,8 +1,11 @@
 package superadmin_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -75,5 +78,20 @@ func TestDBChecker_CannotAnswer(t *testing.T) {
 	}
 	if _, err := noPool.HasGrantAnyStatus(context.Background(), uuid.New()); !errors.Is(err, superadmin.ErrNoPool) {
 		t.Errorf("err = %v, want ErrNoPool", err)
+	}
+}
+
+// The boot check warns when it cannot answer, and returns.
+func TestWarnIfNoneUsable_CannotTell(t *testing.T) {
+	t.Parallel()
+	unreachable, err := pgxpool.New(context.Background(), "postgres://nobody@127.0.0.1:1/none?connect_timeout=1")
+	if err != nil {
+		t.Fatalf("pgxpool.New: %v", err)
+	}
+	t.Cleanup(unreachable.Close)
+	var out bytes.Buffer
+	superadmin.WarnIfNoneUsable(context.Background(), unreachable, slog.New(slog.NewTextHandler(&out, nil)))
+	if !strings.Contains(out.String(), "could not check") {
+		t.Errorf("log = %q", out.String())
 	}
 }

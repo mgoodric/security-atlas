@@ -158,6 +158,22 @@ If you also provision users through SCIM, a user's first OIDC sign-in
 instead of creating a second account. From then on that IdP identity signs in
 as that user, and each link is written to the audit log.
 
+SCIM can deactivate and reactivate any account in the tenant, but it cannot
+change the address of an account it did not create, or of one that holds the
+`admin` or `super_admin` role. Such a request answers 403 and none of it is
+applied, unless it sets `active` to `false`: then the account is deactivated,
+the rest is applied, the address stays and the answer is 200 with the stored
+`userName`. A request that gives no name then keeps the stored name too. A
+`PUT` must carry `userName` (400 without it) unless it sets `active` to `false`,
+and one without `active` leaves the account active or deactivated as it was. A
+`PUT` that renames to an address another account has answers 409.
+
+SCIM groups change mapped roles on every account in the tenant, including
+accounts SCIM did not create. A group mapped to `admin` therefore lets whoever
+controls group membership in your IdP make any of those accounts a tenant
+admin, and remove that role again. Map a group to `admin` only if you trust the
+IdP that far. SCIM groups never grant `super_admin`.
+
 A link is made only when all of these hold:
 
 - the SCIM user has not signed in through an IdP before;

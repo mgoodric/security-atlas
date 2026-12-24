@@ -223,6 +223,11 @@ Under **Admin → Users**, only a super admin can re-add an account that is
 disabled and still holds a grant. The page then says that the grant is
 active again or, if the account still cannot sign in, says that instead.
 
+A grant counts only while its account can sign in. If the only grant sits on an
+account that already cannot, removing its membership keeps the grant, so that
+it can still be restored; see
+[the upgrade notes](upgrade.md#super-admin-grants-on-accounts-that-cannot-sign-in).
+
 Both outcomes are shown on the page and recorded in the audit log.
 
 ## Why eventual?

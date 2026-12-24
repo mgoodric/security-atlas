@@ -56,6 +56,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/testjwt"
 	"github.com/mgoodric/security-atlas/internal/auth/jwt"
 	"github.com/mgoodric/security-atlas/internal/auth/jwtmw"
+	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
 // testModeEnvVar is the environment variable that gates the
@@ -247,7 +248,7 @@ func (s *Server) handleIssueTestJWT(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if superAdmin {
-		if err := s.grantTestSuperAdmin(r.Context(), subject); err != nil {
+		if err := s.grantTestSuperAdmin(r.Context(), tenant, subject); err != nil {
 			http.Error(w, `{"error":"super_admin grant failure"}`, http.StatusInternalServerError)
 			return
 		}
@@ -280,11 +281,13 @@ func testSubjectFor(tenant uuid.UUID) uuid.UUID {
 
 // grantTestSuperAdmin records subject in super_admins so the JWT
 // middleware's live re-check (#1850) backs the super_admin claim this
-// endpoint is about to mint. Reached only from handleIssueTestJWT,
-// after its ATLAS_TEST_MODE gate. A subject that is not a UUID cannot
-// hold a row and is refused; with no DB wired (unit servers) there is
-// nothing to re-check against, so the grant is skipped.
-func (s *Server) grantTestSuperAdmin(ctx context.Context, subject string) error {
+// endpoint is about to mint. A grant counts only on a users row, so it
+// creates one in tenant when the subject has none; an existing row is left as
+// it is. Reached only from handleIssueTestJWT, after its ATLAS_TEST_MODE
+// gate. A subject that is not a UUID cannot hold a row and is refused; with no
+// DB wired (unit servers) there is nothing to re-check against, so the grant
+// is skipped.
+func (s *Server) grantTestSuperAdmin(ctx context.Context, tenant uuid.UUID, subject string) error {
 	if os.Getenv(testModeEnvVar) != "1" {
 		return errors.New("test mode is off")
 	}
@@ -299,12 +302,35 @@ func (s *Server) grantTestSuperAdmin(ctx context.Context, subject string) error 
 	if pool == nil {
 		return nil
 	}
-	_, err = pool.Exec(ctx,
+	tctx, err := tenancy.WithTenant(ctx, tenant.String())
+	if err != nil {
+		return err
+	}
+	tx, err := pool.Begin(tctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(tctx) }()
+	if err := tenancy.ApplyTenant(tctx, tx); err != nil {
+		return err
+	}
+	// The e2e fixtures replace a row under this email domain with their own.
+	if _, err := tx.Exec(tctx,
+		`INSERT INTO users (id, tenant_id, email, display_name, status)
+		 VALUES ($1, $2, $3, 'Test super admin', 'active')
+		 ON CONFLICT (id) DO NOTHING`,
+		userID, tenant, userID.String()+"@test-issuer.invalid",
+	); err != nil {
+		return fmt.Errorf("test super_admin account: %w", err)
+	}
+	if _, err := tx.Exec(tctx,
 		`INSERT INTO super_admins (user_id, granted_via) VALUES ($1, 'manual_grant')
 		 ON CONFLICT (user_id) DO NOTHING`,
 		userID,
-	)
-	return err
+	); err != nil {
+		return err
+	}
+	return tx.Commit(tctx)
 }
 
 func testModeEnabled() bool {

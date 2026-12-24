@@ -16,23 +16,17 @@
 // wraps the demote in a single transaction that:
 //
 //  1. Acquires the advisorylock.SuperAdminDemote transaction lock
-//     (slice 142; namespaced in #2273), which serialises concurrent demotes so
-//     two callers cannot each see count=2 and proceed to DELETE both.
-//     Advisory locks were chosen over `SELECT ... FOR UPDATE` because
-//     atlas_app lacks the Postgres UPDATE privilege required for
-//     row-level locking on super_admins (the table is functionally
-//     append+delete only — no UPDATE writes). See decisions log D1.
-//  2. Reads `SELECT count(*) FROM super_admins`. With the advisory
-//     lock held this is safe — concurrent demotes block above.
-//  3. Returns 409 Conflict when count == 1 (the only row IS the target).
-//  4. DELETEs the target row.
-//  5. INSERTs a super_admin_audit_log row.
-//  6. INSERTs a me_audit_log row tagged with the actor's session tenant.
-//  7. Commits — the advisory lock is auto-released.
-//
-// The slice-142 integration test (AC-10) asserts BOTH the single-demote
-// 409 (count==1 case) AND the concurrent-demote serialisation
-// (count==2 → exactly one DELETE succeeds + one 409).
+//     (superadmin.Lock), which serialises it against every other change to
+//     which accounts hold a usable grant. Advisory locks were chosen over
+//     `SELECT ... FOR UPDATE` because atlas_app lacks the Postgres UPDATE
+//     privilege required for row-level locking on super_admins (the table is
+//     functionally append+delete only). See decisions log D1.
+//  2. Returns 409 Conflict unless a grant other than the target's sits on an
+//     account that can sign in (superadmin.OtherUsable).
+//  3. DELETEs the target row.
+//  4. INSERTs a super_admin_audit_log row.
+//  5. INSERTs a me_audit_log row tagged with the actor's session tenant.
+//  6. Commits — the advisory lock is auto-released.
 //
 // Anti-criteria honored (P0-SA-*):
 //
@@ -71,7 +65,8 @@ import (
 	"github.com/mgoodric/security-atlas/internal/audit/sink"
 	"github.com/mgoodric/security-atlas/internal/audit/unifiedlog"
 	"github.com/mgoodric/security-atlas/internal/auth/jwtmw"
-	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
+	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
+	"github.com/mgoodric/security-atlas/internal/auth/users"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
@@ -116,8 +111,9 @@ func New(pool *pgxpool.Pool) *Handler {
 }
 
 // SetAuthPool wires the BYPASSRLS pool List uses to name super admins
-// outside the session tenant (#2385). Nil keeps the session-tenant-only
-// names. Returns the handler so it composes with New(...).
+// outside the session tenant (#2385), and Grant and Demote check accounts
+// there. Nil keeps the session-tenant-only names and answers 503 to both
+// writes. Returns the handler so it composes with New(...).
 func (h *Handler) SetAuthPool(p *pgxpool.Pool) *Handler {
 	h.authPool = p
 	return h
@@ -132,6 +128,8 @@ type superAdminWire struct {
 	GrantedVia  string    `json:"granted_via"`
 	DisplayName *string   `json:"display_name,omitempty"`
 	Email       *string   `json:"email,omitempty"`
+	// CanSignIn is set by List when there is an auth pool to read it with.
+	CanSignIn *bool `json:"can_sign_in,omitempty"`
 }
 
 // listResponse is GET /v1/admin/super-admins.
@@ -228,6 +226,20 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Which holders can sign in, in whatever tenant: the page offers Demote
+	// by the rule Demote applies.
+	var usable map[uuid.UUID]bool
+	if h.authPool != nil {
+		ids := make([]uuid.UUID, 0, len(rows))
+		for _, rr := range rows {
+			ids = append(ids, rr.UserID)
+		}
+		if usable, err = h.usableAccounts(r.Context(), ids); err != nil {
+			httperr.WriteInternal(w, r, "read super_admin accounts", err)
+			return
+		}
+	}
+
 	items := make([]superAdminWire, 0, len(rows))
 	for _, rr := range rows {
 		items = append(items, superAdminWire{
@@ -237,6 +249,10 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 			DisplayName: rr.DisplayName,
 			Email:       rr.Email,
 		})
+		if usable != nil {
+			can := usable[rr.UserID]
+			items[len(items)-1].CanSignIn = &can
+		}
 	}
 	httpresp.WriteJSON(w, http.StatusOK, listResponse{Items: items})
 }
@@ -280,7 +296,36 @@ func (h *Handler) Grant(w http.ResponseWriter, r *http.Request) {
 		grantedRow superAdminWire
 		idempotent bool
 	)
+	// The target's row may be in any tenant; take the connection that can
+	// see it before locking anything.
+	conn, ok := h.acquireAuthConn(w, r)
+	if !ok {
+		return
+	}
+	defer conn.Release()
+
+	var refused error
 	err = h.inTx(r.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		// The lock a demote or a deactivation takes, so the account cannot
+		// stop being usable between the check and the insert.
+		if lErr := superadmin.Lock(ctx, tx); lErr != nil {
+			return lErr
+		}
+		var status string
+		var active bool
+		switch qErr := conn.QueryRow(ctx,
+			`SELECT status, active FROM users WHERE id = $1`, targetID,
+		).Scan(&status, &active); {
+		case errors.Is(qErr, pgx.ErrNoRows):
+			refused = errNoSuchAccount
+			return nil
+		case qErr != nil:
+			return fmt.Errorf("read target account: %w", qErr)
+		case !users.SignInAllowed(status, active):
+			refused = errAccountUnusable
+			return nil
+		}
+
 		// INSERT with ON CONFLICT DO NOTHING — idempotent re-grant.
 		// We then RETURNING the row if inserted; on conflict the row
 		// is unchanged + RETURNING is empty, so we re-SELECT.
@@ -370,6 +415,14 @@ func (h *Handler) Grant(w http.ResponseWriter, r *http.Request) {
 		httperr.WriteInternal(w, r, "grant super_admin", err)
 		return
 	}
+	if errors.Is(refused, errNoSuchAccount) {
+		httpresp.WriteError(w, http.StatusNotFound, refused.Error())
+		return
+	}
+	if refused != nil {
+		httpresp.WriteError(w, http.StatusConflict, refused.Error())
+		return
+	}
 
 	// External audit sink fanout (slice 126). Skipped on idempotent
 	// re-grant — that path produces no new event.
@@ -399,9 +452,8 @@ func (h *Handler) Grant(w http.ResponseWriter, r *http.Request) {
 //
 // Implements the LOAD-BEARING last-super_admin safety rail (P0-SA-1):
 //
-//  1. SELECT count(*) FROM super_admins FOR UPDATE — serialises
-//     concurrent demotes against each other.
-//  2. If count == 1, the target IS the last super_admin → 409 Conflict.
+//  1. Takes the SuperAdminDemote advisory lock.
+//  2. If no other grant sits on an account that can sign in → 409 Conflict.
 //  3. DELETE the target row.
 //  4. INSERT super_admin_audit_log row.
 //  5. INSERT me_audit_log row.
@@ -435,34 +487,22 @@ func (h *Handler) Demote(w http.ResponseWriter, r *http.Request) {
 		lastStanding bool
 	}
 	var res result
+	conn, ok := h.acquireAuthConn(w, r)
+	if !ok {
+		return
+	}
+	defer conn.Release()
+
 	err = h.inTx(r.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		// LOAD-BEARING: serialise concurrent demotes via an advisory
-		// transaction lock in the advisorylock.SuperAdminDemote
-		// namespace (#2273). The call blocks until the lock is
-		// acquired; the lock is automatically released at
-		// transaction commit. This is the slice-198 D1 candidate-#2
-		// pattern (advisory lock + count recheck) applied here
-		// because the table-row alternative `SELECT ... FOR UPDATE`
-		// requires UPDATE privilege on super_admins which atlas_app
-		// intentionally does NOT hold (the table is functionally
-		// append+delete only — no UPDATE writes).
-		if lErr := advisorylock.Lock(ctx, tx, advisorylock.SuperAdminDemote, 0); lErr != nil {
-			return fmt.Errorf("acquire super_admin lock: %w", lErr)
+		// LOAD-BEARING: serialise concurrent demotes, and anything else that
+		// changes which grants are usable, under one advisory lock (#2273).
+		// The table-row alternative `SELECT ... FOR UPDATE` requires UPDATE
+		// privilege on super_admins, which atlas_app intentionally does NOT
+		// hold.
+		if lErr := superadmin.Lock(ctx, tx); lErr != nil {
+			return lErr
 		}
 
-		// With the advisory lock held, count(*) is safe — concurrent
-		// demotes block above on the same lock, so they cannot read a
-		// stale count between our SELECT and our DELETE.
-		var count int
-		if cErr := tx.QueryRow(ctx,
-			`SELECT count(*) FROM super_admins`,
-		).Scan(&count); cErr != nil {
-			return fmt.Errorf("count super_admins: %w", cErr)
-		}
-
-		// Verify target exists. We do this AFTER FOR UPDATE so we
-		// already hold the lock; a separate read would race against
-		// the count.
 		var exists bool
 		if xErr := tx.QueryRow(ctx,
 			`SELECT EXISTS (SELECT 1 FROM super_admins WHERE user_id = $1)`,
@@ -475,9 +515,13 @@ func (h *Handler) Demote(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 
-		// Last-super_admin guard. When count == 1 the only row IS the
-		// target (we just confirmed exists==true). 409.
-		if count <= 1 {
+		// Last-super_admin guard: another grant must sit on an account that
+		// can sign in, in whatever tenant.
+		another, cErr := superadmin.OtherUsable(ctx, conn, targetID)
+		if cErr != nil {
+			return cErr
+		}
+		if !another {
 			res.lastStanding = true
 			return nil
 		}
@@ -526,7 +570,7 @@ func (h *Handler) Demote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if res.lastStanding {
-		httpresp.WriteError(w, http.StatusConflict, "Cannot demote the last super_admin")
+		httpresp.WriteError(w, http.StatusConflict, "Cannot demote the last active super_admin")
 		return
 	}
 
@@ -551,6 +595,44 @@ func (h *Handler) Demote(w http.ResponseWriter, r *http.Request) {
 }
 
 // --- helpers ---
+
+var (
+	errNoSuchAccount   = errors.New("user not found")
+	errAccountUnusable = errors.New("super_admin can only be granted to an account that is active and can sign in")
+)
+
+// usableAccounts returns which of ids are accounts that can sign in.
+func (h *Handler) usableAccounts(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]bool, error) {
+	rows, err := h.authPool.Query(ctx,
+		`SELECT u.id FROM users u WHERE u.id = ANY($1) AND `+superadmin.UsableAccount("u"), ids)
+	if err != nil {
+		return nil, fmt.Errorf("query usable accounts: %w", err)
+	}
+	found, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, fmt.Errorf("scan usable accounts: %w", err)
+	}
+	out := make(map[uuid.UUID]bool, len(found))
+	for _, id := range found {
+		out[id] = true
+	}
+	return out, nil
+}
+
+// acquireAuthConn takes a BYPASSRLS connection, writing the response when
+// there is none.
+func (h *Handler) acquireAuthConn(w http.ResponseWriter, r *http.Request) (*pgxpool.Conn, bool) {
+	if h.authPool == nil {
+		httpresp.WriteError(w, http.StatusServiceUnavailable, "super_admin changes unavailable: no auth pool")
+		return nil, false
+	}
+	conn, err := h.authPool.Acquire(r.Context())
+	if err != nil {
+		httperr.WriteInternal(w, r, "acquire auth connection", err)
+		return nil, false
+	}
+	return conn, true
+}
 
 type userName struct {
 	displayName string

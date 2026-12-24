@@ -68,6 +68,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { removalGrantNotice } from "@/components/admin/grant-notice";
 import {
   RoleBadge,
   ROLE_DESCRIPTIONS,
@@ -278,11 +279,7 @@ export default function UsersPage() {
       return (await res.json()) as RevokeUserResult;
     },
     onSuccess: async (out) => {
-      setGrantNotice(
-        out.super_admin_grant === "ended"
-          ? "This account held a super admin grant. Removing the membership ended it; re-adding the account does not bring it back."
-          : null,
-      );
+      setGrantNotice(removalGrantNotice(out.super_admin_grant));
       setRevokeTarget(null);
       setRevokeError(null);
       await queryClient.invalidateQueries({ queryKey: ["admin", "users"] });
