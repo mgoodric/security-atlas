@@ -1,0 +1,16 @@
+# Compose override that puts the atlas service on the example's network, so
+# `otel-collector:4317` resolves from it. Layer it on the self-host bundle,
+# from the repo root, after the `personal-ai` network exists:
+#
+#   docker compose -f deploy/docker/docker-compose.yml \
+#     -f deploy/observability/atlas-network.yml up -d atlas
+#
+# atlas keeps the bundle's own networks; this adds one. See README.md.
+services:
+  atlas:
+    networks:
+      personal-ai: {}
+
+networks:
+  personal-ai:
+    external: true

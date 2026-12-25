@@ -81,3 +81,13 @@ service:
   telemetry:
     logs:
       level: info
+    # The collector's own metrics, scraped by the `otel-collector-internal`
+    # job. The default listens on localhost only, which Prometheus cannot
+    # reach from its container. 8888 is not published on the host.
+    metrics:
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888
