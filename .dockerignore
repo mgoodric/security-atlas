@@ -66,3 +66,9 @@ venv/
 # baking them in, so they are not needed in the build context either,
 # but they are small and harmless if a future image wants them; left in.
 Plans/
+
+# Dumps the backup, upgrade and drill steps write into the repo root
+# (docs-site/docs/backup-restore.md, upgrade.md): tenant data.
+atlas-pg-*.sql.gz*
+pre-upgrade-*.sql.gz*
+drill.sql.gz*

@@ -126,3 +126,9 @@ web/scripts/.capture-readme-screenshots.bundled.js
 
 ### Local scratch Postgres (scripts/scratch-pg.sh)
 .scratch-pg/
+
+# Dumps the backup, upgrade and drill steps write into the repo root
+# (docs-site/docs/backup-restore.md, upgrade.md): tenant data.
+atlas-pg-*.sql.gz*
+pre-upgrade-*.sql.gz*
+drill.sql.gz*
