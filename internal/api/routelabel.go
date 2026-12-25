@@ -16,10 +16,10 @@ import (
 // is never routed, is labelled too.
 func routeLabel(router *chi.Mux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if route := matchedRoute(router, r); route != "" {
-			attr := semconv.HTTPRoute(route)
-			// No labeler means otelhttp filtered this request out.
-			if labeler, ok := otelhttp.LabelerFromContext(r.Context()); ok {
+		// No labeler means otelhttp filtered this request out.
+		if labeler, ok := otelhttp.LabelerFromContext(r.Context()); ok {
+			if route := matchedRoute(router, r); route != "" {
+				attr := semconv.HTTPRoute(route)
 				labeler.Add(attr)
 				trace.SpanFromContext(r.Context()).SetAttributes(attr)
 			}

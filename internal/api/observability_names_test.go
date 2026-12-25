@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -158,10 +160,8 @@ func exampleQueries(t *testing.T) []promQuery {
 
 var promSample = regexp.MustCompile(`(?m)^([a-zA-Z_:][\w:]*)(?:\{(.*)\})? `)
 
-// exportedMetrics runs atlas's instrumentation once and returns each metric
-// name it exports with that metric's label names. It reads atlas's own
-// Prometheus reader, which names metrics as the collector's exporter does.
-func exportedMetrics(t *testing.T) map[string]map[string]bool {
+// startTelemetry runs atlas's OTel init with the Prometheus reader on.
+func startTelemetry(t *testing.T) (context.Context, *atlasotel.Result) {
 	t.Helper()
 	// Nothing listens on port 1: the push exporter and the database both fail.
 	t.Setenv(atlasotel.EnvEndpoint, "http://127.0.0.1:1")
@@ -181,6 +181,76 @@ func exportedMetrics(t *testing.T) map[string]map[string]bool {
 		otel.SetMeterProvider(metricnoop.NewMeterProvider())
 		otel.SetTracerProvider(tracenoop.NewTracerProvider())
 	})
+	return ctx, res
+}
+
+// The HTTP server metrics carry the labels the dashboard uses and no others,
+// however else the requests differ (#3500).
+func TestHTTPServerMetricsKeepTheDashboardLabels(t *testing.T) {
+	ctx, res := startTelemetry(t)
+	pool, err := atlasotel.NewTracedPool(ctx, "postgres://atlas@127.0.0.1:1/atlas?connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	srv := api.New(api.Config{})
+	srv.AttachDB(pool)
+	h := srv.HTTPHandlerForTests()
+
+	plain := httptest.NewRequest(http.MethodGet, "http://example.com/v1/anchors", nil)
+	secure := httptest.NewRequest(http.MethodGet, "https://other.example:8443/v1/anchors?limit=1", nil)
+	secure.Proto, secure.ProtoMajor, secure.ProtoMinor = "HTTP/2.0", 2, 0
+	old := httptest.NewRequest(http.MethodGet, "http://third.example:81/v1/anchors", strings.NewReader("body"))
+	old.Proto, old.ProtoMajor, old.ProtoMinor = "HTTP/1.0", 1, 0
+	old.Header.Set("User-Agent", "example")
+	for _, r := range []*http.Request{plain, secure, old} {
+		h.ServeHTTP(httptest.NewRecorder(), r)
+	}
+
+	rec := httptest.NewRecorder()
+	res.PrometheusHandler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	got := map[string]map[string]bool{}
+	for _, m := range promSample.FindAllStringSubmatch(rec.Body.String(), -1) {
+		name, ok := strings.CutSuffix(m[1], "_count")
+		if !ok || !strings.HasPrefix(name, "http_server_") {
+			continue
+		}
+		var labels []string
+		for _, l := range promMatcher.FindAllStringSubmatch(promString.ReplaceAllString(m[2], `""`), -1) {
+			// The reader adds the instrumentation scope; the collector does not.
+			if !strings.HasPrefix(l[1], "otel_scope_") {
+				labels = append(labels, l[1])
+			}
+		}
+		slices.Sort(labels)
+		if got[name] == nil {
+			got[name] = map[string]bool{}
+		}
+		got[name][strings.Join(labels, ",")] = true
+	}
+	sizes := map[string]bool{"http_request_method,http_response_status_code": true}
+	want := map[string]map[string]bool{
+		"http_server_request_duration_seconds": {"http_request_method,http_response_status_code,http_route": true},
+		"http_server_request_body_size_bytes":  sizes,
+		"http_server_response_body_size_bytes": sizes,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("label sets per HTTP metric:\n got %v\nwant %v", got, want)
+	}
+	// One series per histogram: the three requests differ in nothing kept.
+	for name := range want {
+		if n := len(regexp.MustCompile(`(?m)^`+name+`_count\{`).FindAllString(rec.Body.String(), -1)); n != 1 {
+			t.Errorf("%s: %d series, want 1", name, n)
+		}
+	}
+}
+
+// exportedMetrics runs atlas's instrumentation once and returns each metric
+// name it exports with that metric's label names. It reads atlas's own
+// Prometheus reader, which names metrics as the collector's exporter does.
+func exportedMetrics(t *testing.T) map[string]map[string]bool {
+	t.Helper()
+	ctx, res := startTelemetry(t)
 	if err := atlasotel.StartRuntimeMetrics(); err != nil {
 		t.Fatal(err)
 	}

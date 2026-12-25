@@ -195,7 +195,10 @@ func Init(ctx context.Context, opts Options) (*Result, error) {
 		promHandler = promhttp.HandlerFor(promReg, promhttp.HandlerOpts{})
 	}
 
-	meterProviderOpts := []sdkmetric.Option{sdkmetric.WithResource(res)}
+	meterProviderOpts := []sdkmetric.Option{
+		sdkmetric.WithResource(res),
+		sdkmetric.WithView(httpServerView),
+	}
 	for _, r := range meterReaders {
 		meterProviderOpts = append(meterProviderOpts, sdkmetric.WithReader(r))
 	}
@@ -226,6 +229,25 @@ func Init(ctx context.Context, opts Options) (*Result, error) {
 		Shutdown:          shutdown,
 		Enabled:           true,
 	}, nil
+}
+
+// httpServerView keeps the labels the example dashboard uses on the HTTP
+// server metrics, for fewer series (#3500): method, status code and, on the
+// duration histogram only, the route.
+func httpServerView(inst sdkmetric.Instrument) (sdkmetric.Stream, bool) {
+	if !strings.HasPrefix(inst.Name, "http.server.") {
+		return sdkmetric.Stream{}, false
+	}
+	keys := []attribute.Key{"http.request.method", "http.response.status_code"}
+	if inst.Name == "http.server.request.duration" {
+		keys = append(keys, "http.route")
+	}
+	return sdkmetric.Stream{
+		Name:            inst.Name,
+		Description:     inst.Description,
+		Unit:            inst.Unit,
+		AttributeFilter: attribute.NewAllowKeysFilter(keys...),
+	}, true
 }
 
 // newPropagator returns the W3C TraceContext + Baggage composite.
