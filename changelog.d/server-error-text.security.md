@@ -1,1 +1,0 @@
-- **fix(api): sign-in and gRPC server errors answer a fixed message.** A server-side failure during single sign-on now returns a plain "sign-in could not be completed" message, and an unexpected gRPC failure returns `internal error`; the cause is written to the server log.

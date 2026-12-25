@@ -1,1 +1,0 @@
-- **fix(api): a single sign-on that cannot be started answers a plain message.** `GET /auth/oidc/login` returns a fixed `400` body; the cause is written to the server log.
