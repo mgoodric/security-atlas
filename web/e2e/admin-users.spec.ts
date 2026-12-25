@@ -454,6 +454,81 @@ test.describe("admin users management page", () => {
     });
   });
 
+  // #3461: a dialog opened before the user list loads shows the pinned tenant
+  // (the response has not yet said the actor is a super admin). When the list
+  // arrives cross-tenant, the chooser must start empty.
+  test("super_admin: the tenant chooser is empty when the dialog opens before the user list loads (#3461)", async ({
+    authedPage,
+  }) => {
+    let releaseList!: () => void;
+    const listHeld = new Promise<void>((resolve) => (releaseList = resolve));
+    await mockMe(authedPage, TENANT_A);
+    mockTenants(authedPage);
+    await authedPage.route("**/api/admin/users", async (route) => {
+      await listHeld;
+      await route.fulfill({
+        json: { items: [SUPER_ROW_1, SUPER_ROW_2], cross_tenant: true },
+      });
+    });
+
+    await authedPage.goto("/admin/users");
+    await authedPage.getByTestId("open-assign-user").click();
+    await expect(authedPage.getByTestId("assign-tenant-pinned")).toHaveValue(
+      TENANT_A,
+    );
+    // Reopen: the session tenant is now known at the moment of opening, which
+    // is when a seed from it would fill the chooser.
+    await authedPage.keyboard.press("Escape");
+    await expect(authedPage.getByTestId("assign-user-dialog")).toBeHidden();
+    await authedPage.getByTestId("open-assign-user").click();
+    await expect(authedPage.getByTestId("assign-tenant-pinned")).toHaveValue(
+      TENANT_A,
+    );
+    releaseList();
+
+    await expect(authedPage.getByTestId("assign-tenant-select")).toHaveValue(
+      "",
+    );
+  });
+
+  // #3461: a failed /api/me leaves a tenant admin with no tenant to post. The
+  // dialog must say so and offer a retry, not "resolving" for ever.
+  test("assign dialog shows an error and a retry when /api/me fails (#3461)", async ({
+    authedPage,
+  }) => {
+    let meFails = true;
+    await authedPage.route("**/api/me", async (route) => {
+      await route.fulfill(
+        meFails
+          ? { status: 500, json: { error: "session lookup failed" } }
+          : { json: { tenant_id: TENANT_A } },
+      );
+    });
+    await authedPage.route("**/api/admin/users", async (route) => {
+      await route.fulfill({
+        json: { items: [WITHIN_ROW], cross_tenant: false },
+      });
+    });
+
+    await authedPage.goto("/admin/users");
+    await authedPage.getByTestId("open-assign-user").click();
+
+    const failed = authedPage.getByTestId("assign-tenant-error");
+    await expect(failed).toContainText("500 Internal Server Error");
+    await expect(
+      authedPage.getByTestId("assign-tenant-unresolved"),
+    ).toHaveCount(0);
+    await expect(authedPage.getByTestId("assign-user-submit")).toBeDisabled();
+
+    meFails = false;
+    await authedPage.getByTestId("assign-tenant-retry").click();
+    await expect(authedPage.getByTestId("assign-tenant-pinned")).toHaveValue(
+      TENANT_A,
+    );
+    await expect(failed).toHaveCount(0);
+    await expect(authedPage.getByTestId("assign-user-submit")).toBeEnabled();
+  });
+
   // #1953: the revoke dialog lists the user's still-live minted keys. It
   // never revokes them on its own: a key goes only on a confirmed click.
   test("revoke dialog lists the user's live minted keys and never auto-revokes", async ({

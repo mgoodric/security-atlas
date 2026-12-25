@@ -636,16 +636,17 @@ function ControlDetailPageInner() {
 }
 
 export default function ControlDetailPage() {
-  // useSearchParams requires Suspense in Next.js 16 App Router.
+  // useSearchParams requires Suspense in Next.js 16 App Router. The fallback
+  // renders no header and no testid: React streams it into the document
+  // together with the content, so anything in both is there twice (#3461).
+  // The header stays inside, because the loaded state replaces PageShell.
   return (
     <Suspense
       fallback={
-        <PageShell title="Control">
-          <div className="space-y-4" data-testid="control-detail-loading">
-            <Skeleton className="h-32 w-full" />
-            <Skeleton className="h-64 w-full" />
-          </div>
-        </PageShell>
+        <div className="space-y-4">
+          <Skeleton className="h-32 w-full" />
+          <Skeleton className="h-64 w-full" />
+        </div>
       }
     >
       <ControlDetailPageInner />

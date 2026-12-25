@@ -153,13 +153,20 @@ export default function UsersPage() {
 
   // The session tenant — used as the revoke tenant_id fallback for the
   // within-tenant (tenant-admin) list shape, whose rows carry no
-  // tenant_id. Best-effort; failure leaves it undefined and the
-  // within-tenant revoke button is disabled (see below).
-  const { data: me } = useQuery({
+  // tenant_id. A failure leaves it undefined: the within-tenant revoke
+  // button is disabled (see below), and an assign dialog that needs it
+  // shows the error with a retry (#3461).
+  const {
+    data: me,
+    error: meError,
+    refetch: refetchMe,
+  } = useQuery({
     queryKey: ["me", "session-tenant"],
     queryFn: async (): Promise<{ tenant_id?: string; user_id?: string }> => {
       const res = await fetch("/api/me", { cache: "no-store" });
-      if (!res.ok) return {};
+      if (!res.ok) {
+        throw new Error(await upstreamErrorMessage(res));
+      }
       return (await res.json()) as { tenant_id?: string; user_id?: string };
     },
   });
@@ -712,6 +719,25 @@ export default function UsersPage() {
                       spellCheck={false}
                       className="font-mono text-xs text-muted-foreground"
                     />
+                  ) : meError ? (
+                    <div
+                      role="alert"
+                      data-testid="assign-tenant-error"
+                      className="flex flex-wrap items-center gap-2 text-xs text-destructive"
+                    >
+                      <span>
+                        Could not look up your session tenant: {meError.message}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        data-testid="assign-tenant-retry"
+                        onClick={() => void refetchMe()}
+                      >
+                        Try again
+                      </Button>
+                    </div>
                   ) : (
                     <Input
                       id="assign-tenant-id"
