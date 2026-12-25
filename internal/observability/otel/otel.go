@@ -47,6 +47,7 @@ import (
 	otelprom "go.opentelemetry.io/otel/exporters/prometheus"
 	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/exemplar"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
@@ -195,7 +196,10 @@ func Init(ctx context.Context, opts Options) (*Result, error) {
 		promHandler = promhttp.HandlerFor(promReg, promhttp.HandlerOpts{})
 	}
 
-	meterProviderOpts := []sdkmetric.Option{sdkmetric.WithResource(res)}
+	meterProviderOpts := []sdkmetric.Option{
+		sdkmetric.WithResource(res),
+		sdkmetric.WithView(httpServerView),
+	}
 	for _, r := range meterReaders {
 		meterProviderOpts = append(meterProviderOpts, sdkmetric.WithReader(r))
 	}
@@ -226,6 +230,43 @@ func Init(ctx context.Context, opts Options) (*Result, error) {
 		Shutdown:          shutdown,
 		Enabled:           true,
 	}, nil
+}
+
+// httpServerView keeps the labels the example dashboard uses on the HTTP
+// server metrics, for fewer series (#3500): method, status code and, on the
+// duration histogram only, the route.
+func httpServerView(inst sdkmetric.Instrument) (sdkmetric.Stream, bool) {
+	if !strings.HasPrefix(inst.Name, "http.server.") {
+		return sdkmetric.Stream{}, false
+	}
+	keys := []attribute.Key{"http.request.method", "http.response.status_code"}
+	if inst.Name == "http.server.request.duration" {
+		keys = append(keys, "http.route")
+	}
+	return sdkmetric.Stream{
+		Name:            inst.Name,
+		Description:     inst.Description,
+		Unit:            inst.Unit,
+		AttributeFilter: attribute.NewAllowKeysFilter(keys...),
+		// The SDK would otherwise attach the filtered-out attributes to each
+		// exemplar, which is then too large for the Prometheus reader.
+		ExemplarReservoirProviderSelector: traceLinkExemplars,
+	}, true
+}
+
+// traceLinkExemplars is the SDK's default exemplar reservoir, keeping the trace
+// and span ids and no attributes.
+func traceLinkExemplars(agg sdkmetric.Aggregation) exemplar.ReservoirProvider {
+	next := sdkmetric.DefaultExemplarReservoirProviderSelector(agg)
+	return func(attrs attribute.Set) exemplar.Reservoir {
+		return traceLinkReservoir{next(attrs)}
+	}
+}
+
+type traceLinkReservoir struct{ exemplar.Reservoir }
+
+func (r traceLinkReservoir) Offer(ctx context.Context, t time.Time, v exemplar.Value, _ []attribute.KeyValue) {
+	r.Reservoir.Offer(ctx, t, v, nil)
 }
 
 // newPropagator returns the W3C TraceContext + Baggage composite.
