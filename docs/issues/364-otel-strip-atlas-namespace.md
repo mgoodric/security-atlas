@@ -42,7 +42,7 @@ Collector-config edit; no auth surface, no user input handling, no new endpoints
 
 ### Documentation
 
-- [ ] **AC-6.** Slice ships a `## Deploy procedure` block in `docs/audit-log/364-otel-strip-atlas-namespace-decisions.md` that documents the post-merge maintainer steps verbatim: 1. `rsync` updated `deploy/observability/` to `/mnt/user/appdata/observability/` on Unraid (192.168.1.246) 2. `ssh root@192.168.1.246 'docker compose -f /mnt/user/appdata/observability/docker-compose.yml restart otel-collector'` 3. Health: `curl http://192.168.1.246:13133/` returns 200 4. New label surfaces: `curl 'http://192.168.1.246:9090/api/v1/query?query=http_server_duration_count{service_name="security-atlas"}'` → non-empty `result` 5. Old name absent: same URL with `query=atlas_http_server_duration_count` → empty `result` 6. Grafana panel render-check (path TBD by AC-7)
+- [ ] **AC-6.** Slice ships a `## Deploy procedure` block in `docs/audit-log/364-otel-strip-atlas-namespace-decisions.md` that documents the post-merge maintainer steps verbatim: 1. Sync updated `deploy/observability/` into a fresh setup of your own 2. Restart `otel-collector` there 3. Health: `curl http://localhost:13133/` returns 200 4. New label surfaces: `curl -sG http://localhost:9090/api/v1/query --data-urlencode 'query=http_server_duration_count{service_name="security-atlas"}'` → non-empty `result` 5. Old name absent: same URL with `query=atlas_http_server_duration_count` → empty `result` 6. Grafana panel render-check (path TBD by AC-7)
 - [ ] **AC-7.** Decisions log captures the dashboard-provenance investigation result. Engineer SSHes to Unraid (or notes the SSH is gated to maintainer-only), runs `ls /mnt/user/appdata/Grafana/provisioning/dashboards/`, and documents which of 4 outcomes applies (auto-provisioning / different path / manual UI import / not actually loaded), plus the reload mechanism for each. This is informational — it does NOT block the slice merge. If the engineer cannot SSH from the worktree environment, documents the open question for the maintainer to resolve at deploy time.
 - [ ] **AC-8.** `CHANGELOG.md` Unreleased `### Changed` bullet added: "OTel Collector: stripped `atlas` namespace; producers now distinguished by `service_name` label. Migration: dashboards and PromQL queries that reference `atlas_*` must be updated to `<metric>{service_name="security-atlas"}` after deploy."
 
@@ -102,24 +102,26 @@ Collector-config edit; no auth surface, no user input handling, no new endpoints
 
 ### Deploy procedure
 
+> Historical. Do not run the sync, restart or roll-back commands below against an existing monitoring stack: that stack is maintained elsewhere and applies its own files. For a fresh setup of your own, see `deploy/observability/README.md`.
+
 The slice MERGES when CI is green and the 5 file edits are reviewed. The maintainer then runs:
 
 ```bash
-# 1. Sync to Unraid
-rsync -av deploy/observability/ root@192.168.1.246:/mnt/user/appdata/observability/
+# 1. Sync to your own setup
+rsync -av deploy/observability/ "$HOME/atlas-observability-example/"
 
 # 2. Restart the collector (drops ~1s of in-flight spans)
-ssh root@192.168.1.246 'docker compose -f /mnt/user/appdata/observability/docker-compose.yml restart otel-collector'
+docker compose -p atlas-observability-example restart otel-collector
 
 # 3. Health
-curl http://192.168.1.246:13133/    # → 200
+curl http://localhost:13133/    # → 200
 
 # 4. New label surfaces
-curl 'http://192.168.1.246:9090/api/v1/query?query=http_server_duration_count{service_name="security-atlas"}'
+curl -sG http://localhost:9090/api/v1/query --data-urlencode 'query=http_server_duration_count{service_name="security-atlas"}'
 # → non-empty .data.result
 
 # 5. Old name absent
-curl 'http://192.168.1.246:9090/api/v1/query?query=atlas_http_server_duration_count'
+curl -sG http://localhost:9090/api/v1/query --data-urlencode 'query=atlas_http_server_duration_count'
 # → empty .data.result
 
 # 6. Grafana panel render check
@@ -135,10 +137,9 @@ If anything fails post-deploy (collector won't start, dashboards empty after AC-
 git revert <slice-364-merge-commit>
 git push
 
-# On Unraid
-ssh root@192.168.1.246
-rsync -av <previous-deploy-observability> /mnt/user/appdata/observability/
-docker compose -f /mnt/user/appdata/observability/docker-compose.yml restart otel-collector
+# In your own setup
+rsync -av <previous-deploy-observability>/ "$HOME/atlas-observability-example/"
+docker compose -p atlas-observability-example restart otel-collector
 ```
 
 Total roll-back time: <5 min. The change is producer-agnostic and reversible.

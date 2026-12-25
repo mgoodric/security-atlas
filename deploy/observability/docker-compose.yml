@@ -1,16 +1,19 @@
 # security-atlas — observability backplane (OTel Collector + Prometheus + Tempo).
 #
-# Sits alongside the existing Loki + Promtail + Grafana on Unraid (or any
-# Docker host with the `personal-ai` external network). atlas pushes OTLP
+# Sits alongside an existing Loki + Promtail + Grafana on any Docker host
+# with the `personal-ai` external network. atlas pushes OTLP
 # to `otel-collector:4317`; the collector fans out to Prometheus (metrics
 # via pull) and Tempo (traces via OTLP).
 #
-# Path on Unraid: /mnt/user/appdata/observability/
-# Bring up:        docker compose up -d
-# Verify:          curl http://192.168.1.246:9090/-/ready    # Prometheus
-#                  curl http://192.168.1.246:3200/ready      # Tempo
-#                  curl http://192.168.1.246:13133/          # OTel Collector
-# Stop:            docker compose down
+# This is an example for a fresh setup of your own. See README.md, and do not
+# copy it over a monitoring stack that is maintained elsewhere.
+#
+# Example folder:  $HOME/atlas-observability-example
+# Bring up:        docker compose -p atlas-observability-example up -d
+# Verify:          curl http://localhost:9090/-/ready    # Prometheus
+#                  curl http://localhost:3200/ready      # Tempo
+#                  curl http://localhost:13133/          # OTel Collector
+# Stop:            docker compose -p atlas-observability-example down
 #
 # Architecture:
 #
@@ -39,7 +42,7 @@
 # Collector has buffered data). Upgrade them manually after reading
 # release notes — auto-upgrade on this tier is dangerous.
 
-name: security-atlas-observability
+name: atlas-observability-example
 
 services:
   # --------------------------------------------------------------------
@@ -59,12 +62,9 @@ services:
       - "4318:4318" # OTLP HTTP (alt path; web BFF could push here)
       - "8889:8889" # Prometheus exporter scrape endpoint
       - "13133:13133" # health_check extension
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:13133/"]
-      interval: 10s
-      timeout: 3s
-      retries: 6
-      start_period: 15s
+    # No container healthcheck: the image holds only the collector binary, so
+    # there is nothing to run one with. Check from the Docker host instead:
+    # curl http://localhost:13133/
     restart: unless-stopped
     # Stateful enough that auto-upgrade is unsafe: dropping in-flight
     # spans/metrics during a restart is fine, but a config-incompatible
