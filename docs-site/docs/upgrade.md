@@ -211,7 +211,7 @@ migration commands in [step 3](#3-apply-the-new-release) and run it after
 replacement keys once the new server is up.
 
 On a native install, run it after `migrate.sh` and before you start atlas. With
-Helm, Watchtower or a plain `up -d --build` there is no such gap: run it as soon
+Helm, Watchtower or a plain `up -d` there is no such gap: run it as soon
 as the upgrade finishes. It then lists the keys that are being refused. Replace
 those keys and run their connectors again.
 
@@ -310,30 +310,34 @@ control alongside the rest of your deployment config.
 
 ## 2. Take a pre-upgrade backup checkpoint
 
-Run the shell blocks on this page in bash: zsh does not split `$COMPOSE` into
-words.
+The Docker Compose blocks on this page work in bash and zsh. They define an
+`atlas_compose` function for the bundle's compose file and env file; it lasts for
+the shell session, so define it again in a new one.
 
 This is the rollback insurance. Follow [Backup and restore](backup-restore.md)
-in full; the minimum checkpoint is:
+in full; the minimum checkpoint is below. It dumps Postgres, the rollback
+substrate, and proves the dump complete before it counts. Note the file name it
+prints: a rollback needs it.
 
 ```sh
-COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
-STAMP="$(date -u +%Y-%m-%dT%H%M%SZ)"   # note it: a rollback needs it
+atlas_compose() {
+  docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env "$@"
+}
+STAMP="$(date -u +%Y-%m-%dT%H%M%SZ)"
 DUMP="pre-upgrade-${STAMP}.sql.gz"
 set -o pipefail
 
-# Postgres dump (the rollback substrate), proven complete before it counts.
-$COMPOSE exec -T postgres \
+atlas_compose exec -T postgres \
   pg_dump -U postgres -d security_atlas --no-owner </dev/null \
   | gzip -c > "$DUMP" &&
 gunzip -c "$DUMP" | tail -n 10 | grep 'PostgreSQL database dump complete' &&
 gunzip -c "$DUMP" | grep -c '^COPY public.schema_migrations ' &&
 shasum -a 256 "$DUMP" > "$DUMP.sha256" &&
 echo "CHECKPOINT OK: $DUMP"
-
-# Encrypt + push offsite (see Backup and restore for the age/rclone step).
-# Mirror the artifact store too if you run MinIO.
 ```
+
+Then encrypt the dump and push it offsite (see Backup and restore for the
+age/rclone step), and mirror the artifact store too if you run MinIO.
 
 **Continue only if it printed `CHECKPOINT OK`.** These commands are for the
 compose bundle with its own Postgres. With your own Postgres
@@ -354,7 +358,7 @@ format: a check of it fails with `restore+smoke` until the next backup replaces
 it.
 
 ```sh
-$COMPOSE exec postgres psql -U postgres -c 'ALTER ROLE atlas_migrate CREATEDB;'
+atlas_compose exec postgres psql -U postgres -c 'ALTER ROLE atlas_migrate CREATEDB;'
 ```
 
 ---
@@ -381,8 +385,8 @@ stop every running `atlas` replica first, on Compose, Helm and native installs.*
 still on the old release keeps returning session cookie values and writing them
 to the audit log, and the tokens it issues are not ended when their session is.
 
-- **Compose:** `$COMPOSE stop atlas web` before step 2 below (`$COMPOSE` as
-  defined there).
+- **Compose:** both blocks below stop `atlas` and `web` before the new release
+  starts.
 - **Helm:** a plain `helm upgrade` rolls, and migrates while old pods still
   serve. Follow [Upgrade order with Helm](#upgrade-order-with-helm).
 
@@ -402,26 +406,30 @@ script that calls it must send `X-Tenant-Id` naming the session's home tenant:
 without the header it gets 400, and with another tenant 404.
 
 The compose bundle builds the security-atlas images from your checkout, so
-update the checkout first and pass `--build`: `pull` alone refreshes only
-the third-party images, and `up -d` without `--build` keeps the images it
-already built. Updating the checkout also updates the compose file, which is
+update the checkout first and build: `pull` alone refreshes only the
+third-party images, and `up -d` without a build keeps the images it already
+built. Updating the checkout also updates the compose file, which is
 how you get a service a release adds (such as `oscal-bridge`, which makes
 audit export work on the bundle). Then set
 [the export signing key](install.md#set-the-export-signing-key).
 
-You can simply bring the stack up and let the migrate step run:
+You can simply bring the stack up and let the migrate step run. The block
+updates the checkout to the release you are moving to (to move to a tag, use
+`git fetch --tags && git checkout vX.Y.Z` in place of `git pull`), pulls the
+third-party images, rebuilds, stops `atlas` and `web`, and brings the stack up:
+`atlas-migrate` applies pending migrations first, and `atlas` waits for it to
+complete, then serves. If a command fails, the ones after it do not run.
 
 ```sh
-COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
+atlas_compose() {
+  docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env "$@"
+}
 
-# 1. Update the checkout to the release you are moving to, then pull the
-#    third-party images.
-git pull            # or: git fetch --tags && git checkout vX.Y.Z
-$COMPOSE pull
-
-# 2. Rebuild and bring the stack up. atlas-migrate runs first (applies
-#    pending migrations); atlas waits for it to complete, then serves.
-$COMPOSE up -d --build
+git pull &&
+  atlas_compose pull &&
+  atlas_compose build &&
+  atlas_compose stop atlas web &&
+  atlas_compose up -d
 ```
 
 For a controlled production upgrade you may still apply migrations
@@ -435,19 +443,21 @@ would skip any service the release added. If a command fails, the ones after
 it do not run.
 
 ```sh
-COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
+atlas_compose() {
+  docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env "$@"
+}
 
 git pull &&
-  $COMPOSE pull &&
-  $COMPOSE build &&
-  $COMPOSE stop atlas web &&
-  $COMPOSE run --rm atlas-migrate &&
-  $COMPOSE up -d
+  atlas_compose pull &&
+  atlas_compose build &&
+  atlas_compose stop atlas web &&
+  atlas_compose run --rm atlas-migrate &&
+  atlas_compose up -d
 ```
 
 Run `atlas-migrate` and `up -d` back to back, as the block does, and freeze no
-audit period between them. From v1.x, leave `&& $COMPOSE up -d` off the block,
-run the read-only [key query](#before-you-start), then run `$COMPOSE up -d`.
+audit period between them. From v1.x, leave `&& atlas_compose up -d` off the block,
+run the read-only [key query](#before-you-start), then run `atlas_compose up -d`.
 Some migrations record a cutover instant that later reads pin against, such
 as evidence routing (`evidence_routing_cutover`, #2924, and
 `evidence_routing_kind_cutover`, #2973). A period frozen after the migration
@@ -489,12 +499,14 @@ The steps here are for Docker Compose. With Helm, follow
 [Upgrade order with Helm](#upgrade-order-with-helm), which uses steps 2, 4 and 5
 below.
 
-1. After building the new release's images (`$COMPOSE build`), list them
+1. After building the new release's images (`atlas_compose build`), list them
    (read-only, every tenant):
 
    ```sh
-   COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
-   $COMPOSE run --rm --no-deps --entrypoint atlas-cli atlas-bootstrap users duplicate-emails
+   atlas_compose() {
+     docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env "$@"
+   }
+   atlas_compose run --rm --no-deps --entrypoint atlas-cli atlas-bootstrap users duplicate-emails
    ```
 
    Without Docker, run `atlas-cli users duplicate-emails` with `DATABASE_URL`
@@ -508,7 +520,7 @@ below.
    new address:
 
    ```sh
-   $COMPOSE exec -T postgres psql -U atlas_migrate -d security_atlas \
+   atlas_compose exec -T postgres psql -U atlas_migrate -d security_atlas \
      -v ON_ERROR_STOP=1 -v id='<USER ID from the list>' <<'SQL'
    UPDATE users SET email = email || '.duplicate-' || id, updated_at = now()
     WHERE id = :'id' RETURNING email;
@@ -527,9 +539,9 @@ below.
 
 3. Run the list again until it prints `no duplicate email addresses`. Until
    `atlas` stops, a sign-in or SCIM update can put an old address back, so
-   [stop it](#3-apply-the-new-release) (`$COMPOSE stop atlas web`), run the list
+   [stop it](#3-apply-the-new-release) (`atlas_compose stop atlas web`), run the list
    once more, then upgrade. If the migration stops, do not start the old release on
-   that database: resolve the duplicate and run `$COMPOSE up -d`, or
+   that database: resolve the duplicate and run `atlas_compose up -d`, or
    [roll back](#5-roll-back).
 
 4. Once the server is up, give the account you kept the roles it needs, under
@@ -635,32 +647,37 @@ upgrade: both bring the old pods back.
 
 ## 4. Verify the upgrade
 
+The block checks, in order:
+
+1. Health is green on the new version: `{"status":"ok","db":"ok"}`.
+2. The checkout is the version you pinned (the bundle's binaries report `dev`).
+3. RLS policies are intact after the migration.
+4. A signed OSCAL export still verifies, which proves the data behind an export
+   survived the migration intact (see Backup and restore, drill). First click
+   "Export OSCAL bundle" on a frozen period in the web app, and put the saved
+   file in the repo root (`chmod 644`). Replace `<file>` with its name. Expect
+   `OK`, `SIGNER NOT CHECKED`. A `cosign-kms` bundle also needs `--key`, exactly
+   the key reference recorded in the bundle; the output is then
+   `OK: ... verifies`, not `SIGNER NOT CHECKED`. A `cosign-keyless` bundle that
+   records a Rekor address also needs `--rekor-url` with your Rekor address.
+5. Controls left on a previous SCF release's anchors (see below).
+
 ```sh
-COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
+atlas_compose() {
+  docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env "$@"
+}
 
-# Health is green on the new version.
-curl -fsS http://localhost:8080/health        # {"status":"ok","db":"ok"}
+curl -fsS http://localhost:8080/health
 
-# The checkout is the version you pinned (the bundle's binaries report "dev").
 git describe --tags
 
-# RLS policies are intact after the migration.
-$COMPOSE exec -T postgres psql -U atlas_migrate -d security_atlas \
+atlas_compose exec -T postgres psql -U atlas_migrate -d security_atlas \
   -c "select count(*) from pg_policies where schemaname = 'public';" </dev/null
 
-# A signed OSCAL export still verifies — proves the data behind an
-# export survived the migration intact (see Backup and restore, drill).
-# In the web app, click "Export OSCAL bundle" on a frozen period, then, from
-# the repo root with the saved file in it (chmod 644):
-# A cosign-kms bundle also needs --key, exactly the key reference recorded
-# in the bundle; the output is then "OK: ... verifies", not "SIGNER NOT
-# CHECKED". A cosign-keyless bundle that records a Rekor address also needs
-# --rekor-url with your Rekor address.
-$COMPOSE run --rm --no-deps -T -v "$PWD:/bundle:ro" \
-  --entrypoint atlas-cli atlas-bootstrap oscal verify --skip-signer-check /bundle/<file>.json </dev/null   # expect: OK, SIGNER NOT CHECKED
+atlas_compose run --rm --no-deps -T -v "$PWD:/bundle:ro" \
+  --entrypoint atlas-cli atlas-bootstrap oscal verify --skip-signer-check /bundle/<file>.json </dev/null
 
-# Controls left on a previous SCF release's anchors (see below).
-$COMPOSE logs atlas-bootstrap | grep -e 'controls rebound=' -e 'control needs re-anchoring'
+atlas_compose logs atlas-bootstrap | grep -e 'controls rebound=' -e 'control needs re-anchoring'
 ```
 
 **When the release ships a new SCF catalog.** An imported SCF release is
@@ -747,7 +764,7 @@ lists is retired, which is how edges move off a retired SCF anchor after a
 remap. Boot prints one line per framework and one line per retired edge:
 
 ```sh
-$COMPOSE logs atlas-bootstrap | grep -e 'converge framework=' -e 'warning: converge'
+atlas_compose logs atlas-bootstrap | grep -e 'converge framework=' -e 'warning: converge'
 ```
 
 A crosswalk that fails to converge prints a warning and boot carries on. Fix
@@ -856,8 +873,10 @@ upgrade, even where one worked before.
 bundled database:
 
 ```bash
-COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
-$COMPOSE exec postgres psql -U atlas_migrate -d security_atlas
+atlas_compose() {
+  docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env "$@"
+}
+atlas_compose exec postgres psql -U atlas_migrate -d security_atlas
 ```
 
 With an external database, connect `psql` to it as `atlas_migrate`.
@@ -1272,7 +1291,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/report-framework-version-refe
 With Docker Compose, pass the script on stdin:
 
 ```bash
-$COMPOSE exec -T postgres psql -U atlas_migrate -d security_atlas -v ON_ERROR_STOP=1 \
+atlas_compose exec -T postgres psql -U atlas_migrate -d security_atlas -v ON_ERROR_STOP=1 \
   < scripts/report-framework-version-references.sql
 ```
 
@@ -1302,13 +1321,12 @@ Compose:
 1. Update the checkout and stop the old release
    ([step 3](#3-apply-the-new-release)).
 2. Edit `ATLAS_BOOTSTRAP_TOKEN` in `deploy/docker/.env`.
-3. Start the new release as step 3 shows, with `--build`. Without it, compose
-   recreates the old release with the new value. After `$COMPOSE build`,
-   `$COMPOSE up -d` does the same. For a later change, `$COMPOSE up -d` is
-   enough (`restart` does not re-read `.env`).
+3. Start the new release as step 3 shows, building before `up -d`. Without the
+   build, compose recreates the old release with the new value. For a later
+   change, `atlas_compose up -d` is enough (`restart` does not re-read `.env`).
 
 The edge stack (`docker-compose.edge.yml`) runs published images: use `pull`
-where these steps say `--build`, with that stack's compose file, env file and
+where these steps build, with that stack's compose file, env file and
 project name. `up -d` without `pull` recreates the old release.
 
 Helm with `secrets.bootstrapToken`:
@@ -1398,7 +1416,7 @@ NATS stores are **not** rolled back, and that was not tested either.
 **In order:**
 
 1. If `up -d` does not return after a stopped migration, press Ctrl-C
-   (`$COMPOSE logs atlas-migrate` shows `FATAL` if it stopped).
+   (`atlas_compose logs atlas-migrate` shows `FATAL` if it stopped).
 2. Put another random value in `ATLAS_BOOTSTRAP_TOKEN`: the old release logs
    whatever is set, and releases up to 2.1.0 take `none` as an admin key.
 3. Restore the database ([below](#restore-the-database)).
@@ -1415,26 +1433,28 @@ NATS stores are **not** rolled back, and that was not tested either.
 
 ### Restore the database
 
-Run the blocks in bash. You need disk space for both databases. Set `DUMP` to
+You need disk space for both databases. Set `DUMP` to
 your checkpoint; if you encrypted it and removed the local file, fetch and
 decrypt it first.
 
 ```sh
-COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
+atlas_compose() {
+  docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env "$@"
+}
 DUMP="pre-upgrade-STAMP.sql.gz"
 set -o pipefail
 
-$COMPOSE stop atlas web atlas-migrate atlas-bootstrap &&
+atlas_compose stop atlas web atlas-migrate atlas-bootstrap &&
 shasum -a 256 -c "$DUMP.sha256" &&
 gunzip -c "$DUMP" | tail -n 10 | grep 'PostgreSQL database dump complete' &&
 gunzip -c "$DUMP" | grep -c '^COPY public.schema_migrations ' &&
-$COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+atlas_compose exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
   -c 'DROP DATABASE IF EXISTS atlas_restore;' -c 'CREATE DATABASE atlas_restore;' </dev/null &&
-$COMPOSE exec -T postgres psql -U postgres -d atlas_restore -v ON_ERROR_STOP=1 \
+atlas_compose exec -T postgres psql -U postgres -d atlas_restore -v ON_ERROR_STOP=1 \
   < migrations/bootstrap/01-roles.sql &&
 gunzip -c "$DUMP" \
-  | $COMPOSE exec -T postgres psql -U atlas_migrate -d atlas_restore -v ON_ERROR_STOP=1 >/dev/null &&
-$COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  | atlas_compose exec -T postgres psql -U atlas_migrate -d atlas_restore -v ON_ERROR_STOP=1 >/dev/null &&
+atlas_compose exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
   -c 'ALTER DATABASE security_atlas RENAME TO security_atlas_upgraded; ALTER DATABASE atlas_restore RENAME TO security_atlas;' </dev/null &&
 echo "RESTORE COMPLETE"
 ```
@@ -1453,9 +1473,11 @@ To tell which rollback the swap belongs to, compare the newest migration in
 `security_atlas` with the one in your checkpoint:
 
 ```sh
-COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
+atlas_compose() {
+  docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env "$@"
+}
 DUMP="pre-upgrade-STAMP.sql.gz"
-$COMPOSE exec -T postgres psql -U postgres -d security_atlas -tA \
+atlas_compose exec -T postgres psql -U postgres -d security_atlas -tA \
   -c 'select max(filename) from schema_migrations;' </dev/null
 gunzip -c "$DUMP" | sed -n '/^COPY public\.schema_migrations /,/^\\\.$/p' \
   | cut -f1 | grep '\.sql$' | sort | tail -n 1
@@ -1467,8 +1489,10 @@ change anything). If `security_atlas` is newer, rename the old database and run
 the restore block again. In any other case, change nothing and find out first.
 
 ```sh
-COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
-$COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+atlas_compose() {
+  docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env "$@"
+}
+atlas_compose exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
   -c 'ALTER DATABASE security_atlas_upgraded RENAME TO security_atlas_upgraded_old;' </dev/null
 ```
 
@@ -1482,19 +1506,23 @@ edge stack). Make that change now, after
 the restore and before the next block: the new compose file refuses an address
 in `_PORT`.
 
+The block goes back to the release you came from. The bundle builds `atlas` and
+`web` from the checkout, so this is what brings the old release back (if you run
+published images instead, re-pin the previous tag). `--remove-orphans` also
+removes services the old release does not have, and containers from your own
+extra compose file unless the `atlas_compose` function names it. Replace
+`vPREVIOUS` with that release's tag. The last line verifies health, as in step 4;
+if `atlas` is still starting, repeat it in a minute.
+
 ```sh
-COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
+atlas_compose() {
+  docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env "$@"
+}
 
-# Go back to the release you came from. The bundle builds atlas and web from the
-# checkout, so this is what brings the old release back. (If you run published
-# images instead, re-pin the previous tag.) --remove-orphans also removes
-# services the old release does not have, and containers from your own extra
-# compose file unless $COMPOSE names it.
 git checkout vPREVIOUS &&
-$COMPOSE pull &&
-$COMPOSE up -d --build --remove-orphans
+atlas_compose pull &&
+atlas_compose up -d --build --remove-orphans
 
-# Verify (same checks as step 4). If atlas is still starting, repeat in a minute.
 curl -fsS http://localhost:8080/health
 ```
 
@@ -1504,8 +1532,10 @@ Drop it only after you have signed in, seen your data, and copied out anything
 you need from after the checkpoint. **This cannot be undone.**
 
 ```sh
-COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
-$COMPOSE exec -T postgres psql -U postgres -d postgres \
+atlas_compose() {
+  docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env "$@"
+}
+atlas_compose exec -T postgres psql -U postgres -d postgres \
   -c 'DROP DATABASE security_atlas_upgraded;' </dev/null
 ```
 
@@ -1585,16 +1615,16 @@ handled by re-pulling. A **major** Postgres upgrade (e.g. `16` → `17`)
 is **not** an in-place image swap — the on-disk data format differs
 between major versions. The path below was **not rehearsed**:
 
-1. Stop `atlas` and `web` (`$COMPOSE stop atlas web`), then take the checkpoint
+1. Stop `atlas` and `web` (`atlas_compose stop atlas web`), then take the checkpoint
    (step 2) and wait for `CHECKPOINT OK`.
-2. Bring the stack down with `$COMPOSE down`, **without `-v`**: `-v` also deletes
+2. Bring the stack down with `atlas_compose down`, **without `-v`**: `-v` also deletes
    the MinIO files and the signing keys. Keep the old Postgres volume, and give
    the new version a new, empty one (rename `pg-data` in the compose file, both
    at the `postgres` service and under `volumes:`).
 3. Change the Postgres image to the new major version, then restore as in
    [Postgres restore](backup-restore.md#postgres-restore), with `DUMP` set to
    your checkpoint.
-4. Run `$COMPOSE up -d` and verify (step 4).
+4. Run `atlas_compose up -d` and verify (step 4).
 5. Remove the old volume only after you have signed in and seen your data.
 
 This is the dump-and-restore the self-host guide refers to when it says

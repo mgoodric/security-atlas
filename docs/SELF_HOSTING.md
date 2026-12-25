@@ -604,7 +604,7 @@ releases only. A new minor or major version is a deliberate step:
    ```
 
    If it lists accounts, resolve them as the guide says, typing
-   `docker compose` where it has `$COMPOSE`. This example has no bootstrap
+   `docker compose` where it has `atlas_compose`. This example has no bootstrap
    step, so skip the `ATLAS_DEFAULT_USER_EMAIL` paragraph. To run the list
    again, use the command above, not the guide's.
 
@@ -991,8 +991,10 @@ compose right now). Do not use this to move from 2.x to 3.0.0; follow the
       VALUES ('<file>.sql', now()) ON CONFLICT DO NOTHING;"
    ```
 
-4. Start `atlas` and `web` again and re-confirm `/health`. Then schedule the
-   compose-pull above so the box is permanently on a slice-473 compose.
+4. Start `atlas` and `web` again:
+   `docker compose -f deploy/docker/docker-compose.yml start atlas web`.
+   Re-confirm `/health`. Then schedule the compose-pull above so the box is
+   permanently on a slice-473 compose.
 
 > The stop-gap is a recovery escape hatch, not the upgrade path. The
 > supported, repeatable upgrade is always **pull the compose + `up -d`**.
