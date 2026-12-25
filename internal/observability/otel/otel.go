@@ -18,7 +18,8 @@
 //     OTEL_RESOURCE_ATTRIBUTES, OTEL_TRACES_SAMPLER,
 //     OTEL_TRACES_SAMPLER_ARG, etc. The one atlas-specific knob is
 //     ATLAS_METRICS_FALLBACK_ENABLE — opt-in for the /metrics endpoint.
-//     (P0-A2, P0-A3.)
+//     The two sampler variables are resolved in sampler.go, so the default
+//     and the startup log stay atlas's own. (P0-A2, P0-A3.)
 //
 // See docs/issues/121-atlas-otel-sdk.md for the full slice contract.
 package otel
@@ -164,15 +165,14 @@ func Init(ctx context.Context, opts Options) (*Result, error) {
 	// P0-A4: bounded async batch only. The simple span processor is the
 	// synchronous one — never used here.
 	bsp := sdktrace.NewBatchSpanProcessor(traceExporter)
+	sampling := samplerFromEnv()
+	sampling.logUnusable(logger)
 	tracerProvider := sdktrace.NewTracerProvider(
 		sdktrace.WithResource(res),
 		sdktrace.WithSpanProcessor(bsp),
-		// P0-A5: default parentbased + 10% root. The SDK reads
-		// OTEL_TRACES_SAMPLER + OTEL_TRACES_SAMPLER_ARG; when those are
-		// unset we pin the production-safe default explicitly here so
-		// the binary's behaviour is deterministic without env-var
-		// presence (AC-3 / AC-4).
-		sdktrace.WithSampler(samplerFromEnv()),
+		// P0-A5: parentbased + 10% root unless OTEL_TRACES_SAMPLER
+		// names another sampler.
+		sdktrace.WithSampler(sampling.sampler),
 	)
 
 	// MeterProvider readers. Always include the OTLP periodic reader;
@@ -207,21 +207,18 @@ func Init(ctx context.Context, opts Options) (*Result, error) {
 
 	// AC-4: single startup line. Sampler + endpoint surfaced for
 	// operator-grep. service.name reflects the resource (env-var aware).
-	sampler := os.Getenv("OTEL_TRACES_SAMPLER")
-	if sampler == "" {
-		sampler = "parentbased_traceidratio"
-	}
-	samplerArg := os.Getenv("OTEL_TRACES_SAMPLER_ARG")
-	if samplerArg == "" {
-		samplerArg = "0.1"
-	}
-	logger.Info("atlas: opentelemetry: enabled",
+	attrs := []any{
 		slog.String("endpoint", endpoint),
-		slog.String("sampler", sampler),
-		slog.String("sampler_arg", samplerArg),
+		slog.String("sampler", sampling.name),
+	}
+	if sampling.arg != "" {
+		attrs = append(attrs, slog.String("sampler_arg", sampling.arg))
+	}
+	attrs = append(attrs,
 		slog.String("service_name", serviceName()),
 		slog.Bool("metrics_fallback", fallback),
 	)
+	logger.Info("atlas: opentelemetry: enabled", attrs...)
 
 	shutdown := newShutdown(tracerProvider, meterProvider, bsp, traceExporter, metricExporter)
 	return &Result{
@@ -303,50 +300,6 @@ func buildMetricExporter(ctx context.Context) (sdkmetric.Exporter, error) {
 	default:
 		return nil, fmt.Errorf("unsupported OTEL_EXPORTER_OTLP_PROTOCOL=%q (want grpc or http/protobuf)", protocol)
 	}
-}
-
-// samplerFromEnv builds the slice-default sampler. The SDK can parse
-// OTEL_TRACES_SAMPLER itself when WithSampler is omitted, but we set
-// the explicit production-safe default so omission of the env-var doesn't
-// fall through to AlwaysSample (the SDK default), which would violate
-// P0-A5.
-func samplerFromEnv() sdktrace.Sampler {
-	// When the operator sets OTEL_TRACES_SAMPLER, let the SDK env parser
-	// take over — it knows every variant. We do that by returning a
-	// passthrough that calls into the SDK env-parsed sampler. The
-	// simplest path: if the env-var is set, build a sampler that mirrors
-	// it; if not, return the explicit parent-based 10% default.
-	if name := strings.TrimSpace(os.Getenv("OTEL_TRACES_SAMPLER")); name != "" {
-		// The SDK installs the env-var sampler at TracerProviderOption-merge
-		// time. Returning nil here would replace it with no sampler at all,
-		// so we still set the safe default and let any later code that
-		// reads the env take priority via composition. In practice, the
-		// SDK does NOT override an explicit WithSampler at runtime, so the
-		// explicit default below is what's actually used. Operators who
-		// want a different sampler set OTEL_TRACES_SAMPLER=always_on (etc.)
-		// AND configure their TracerProvider via the env, which atlas does
-		// not surface as a knob in this slice (re-visit if needed).
-		_ = name
-	}
-	ratio := parseFloat(os.Getenv("OTEL_TRACES_SAMPLER_ARG"), 0.1)
-	return sdktrace.ParentBased(sdktrace.TraceIDRatioBased(ratio))
-}
-
-// parseFloat parses a percentage env-var value; falls back to the
-// supplied default on any error.
-func parseFloat(raw string, fallback float64) float64 {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return fallback
-	}
-	var f float64
-	if _, err := fmt.Sscanf(raw, "%f", &f); err != nil {
-		return fallback
-	}
-	if f <= 0 || f > 1 {
-		return fallback
-	}
-	return f
 }
 
 // newShutdown composes the three component-shutdown calls into one
