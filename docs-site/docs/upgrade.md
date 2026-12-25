@@ -426,37 +426,34 @@ $COMPOSE up -d --build
 
 For a controlled production upgrade you may still apply migrations
 **explicitly before** the server takes traffic — same idempotent runner,
-just invoked on its own:
+just invoked on its own. The block updates the checkout (to move to a tag,
+use `git fetch --tags && git checkout vX.Y.Z` in place of `git pull`), pulls
+and rebuilds the images, stops the application so the schema does not change
+under live traffic, applies the forward migrations with the `atlas-migrate`
+one-shot, and brings the new server up. `up -d` names no service: naming one
+would skip any service the release added. If a command fails, the ones after
+it do not run.
 
 ```sh
 COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
 
-# 1. Update the checkout, pull the third-party images, and rebuild.
-git pull            # or: git fetch --tags && git checkout vX.Y.Z
-$COMPOSE pull
-$COMPOSE build
-
-# 2. Stop the application so the schema is not changing under live traffic.
-$COMPOSE stop atlas web
-
-# 3. Apply forward migrations explicitly (idempotent; runs as atlas_migrate).
-#    The atlas-migrate one-shot is the migration runner: it applies any
-#    new migrations/sql/*.sql and records them in schema_migrations.
-$COMPOSE run --rm atlas-migrate
-
-# 4. Bring the new server up. It reconnects as atlas_app (RLS-enforced).
-#    No service names: that would skip any service the release added.
-$COMPOSE up -d
+git pull &&
+  $COMPOSE pull &&
+  $COMPOSE build &&
+  $COMPOSE stop atlas web &&
+  $COMPOSE run --rm atlas-migrate &&
+  $COMPOSE up -d
 ```
 
-Run steps 3 and 4 back to back (from v1.x, with only the read-only
-[key query](#before-you-start) between them), and freeze no audit period between them.
+Run `atlas-migrate` and `up -d` back to back, as the block does, and freeze no
+audit period between them. From v1.x, leave `&& $COMPOSE up -d` off the block,
+run the read-only [key query](#before-you-start), then run `$COMPOSE up -d`.
 Some migrations record a cutover instant that later reads pin against, such
 as evidence routing (`evidence_routing_cutover`, #2924, and
 `evidence_routing_kind_cutover`, #2973). A period frozen after the migration
 but before the new binary serves is read as frozen after the cutover, so it
-can gain records the old binary never showed it. Stopping `atlas` in step 2
-keeps the window closed.
+can gain records the old binary never showed it. Stopping `atlas`
+first keeps the window closed.
 
 <!-- prettier-ignore-start -->
 !!! note "Migration mechanism — reconciling the guidance"

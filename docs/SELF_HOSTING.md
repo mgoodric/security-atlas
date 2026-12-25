@@ -739,7 +739,9 @@ no role creation, no migrate step). If you made yours run:
   only after `docker compose up -d`.
 - Take the new file, and put your existing `POSTGRES_PASSWORD` and
   `BEARER_HASH_KEY` in `.env`. A new `BEARER_HASH_KEY` invalidates every API
-  key.
+  key. The file also needs `ATLAS_MIGRATE_PASSWORD` and `ATLAS_APP_PASSWORD`:
+  add each with its own value from `openssl rand -hex 32`. Do not rerun step 3
+  of the quick start, because it overwrites `.env`.
 - If Watchtower has already installed 3.0.0, do not go back to 2.1. Back up,
   set `ATLAS_VERSION=3.0` in `.env`, and before the next step stop the server,
   create the roles and run the duplicate email check:
@@ -889,19 +891,24 @@ Watchtower example, step 5 of its
 **and** the `.env.example` deltas, then re-running `up -d` — not just
 letting Watchtower pull new images.
 
+Take a
+[backup checkpoint](../docs-site/docs/upgrade.md#2-take-a-pre-upgrade-backup-checkpoint)
+first, and read the [upgrade guide](../docs-site/docs/upgrade.md) before a new
+minor or major version. Run this inside your `security-atlas` checkout. If a
+command fails, the ones after it do not run: fix the error and run the block
+again.
+
 ```sh
-git -C security-atlas pull            # or re-fetch the compose file
-docker compose -f deploy/docker/docker-compose.yml pull
-docker compose -f deploy/docker/docker-compose.yml build
-docker compose -f deploy/docker/docker-compose.yml stop atlas web
-docker compose -f deploy/docker/docker-compose.yml up -d
+git pull &&
+  docker compose -f deploy/docker/docker-compose.yml pull &&
+  docker compose -f deploy/docker/docker-compose.yml build &&
+  docker compose -f deploy/docker/docker-compose.yml stop atlas web &&
+  docker compose -f deploy/docker/docker-compose.yml up -d
 ```
 
 The bundle builds the security-atlas images from your checkout, so without
 `build` an existing install keeps running the images it built last time. Stop
-the old server before the migrations run; 3.0.0 requires it. Read the
-[upgrade guide](../docs-site/docs/upgrade.md) before a new minor or major
-version.
+the old server before the migrations run; 3.0.0 requires it.
 
 **Why this matters.** Watchtower advances container **images**; it never
 re-pulls the **compose file**. Services, labels, gating, volumes, and env
@@ -939,22 +946,34 @@ an image-only upgrade.
 **Preferred — adopt the slice-473 migrate service (one-time fix that also
 prevents recurrence):**
 
+Take a
+[backup checkpoint](../docs-site/docs/upgrade.md#2-take-a-pre-upgrade-backup-checkpoint)
+first. `git pull` can also bring a new minor or major version. If you come from
+2.x, follow the [upgrade guide](../docs-site/docs/upgrade.md) instead: 3.0.0
+needs every old server stopped before its migrations run. Otherwise, inside your
+`security-atlas` checkout:
+
 ```sh
-git -C security-atlas pull            # refresh docker-compose.yml + .env.example
-docker compose -f deploy/docker/docker-compose.yml pull
-docker compose -f deploy/docker/docker-compose.yml up -d --build
+git pull &&
+  docker compose -f deploy/docker/docker-compose.yml pull &&
+  docker compose -f deploy/docker/docker-compose.yml build &&
+  docker compose -f deploy/docker/docker-compose.yml stop atlas web &&
+  docker compose -f deploy/docker/docker-compose.yml up -d
 ```
 
 The now-present `atlas-migrate` service applies every pending migration
 before `atlas` serves, and does so again on every later `up -d`.
 
 **Stop-gap — hand-apply pending migrations** (only if you cannot pull the
-compose right now):
+compose right now). Do not use this to move from 2.x to 3.0.0; follow the
+[upgrade guide](../docs-site/docs/upgrade.md).
 
 1. **Take a backup checkpoint FIRST.** Follow the
    [Backup and restore runbook](https://mgoodric.github.io/security-atlas/backup-restore/)
    (slice 432) — a `pg_dump` you have proven restores. Do not skip this:
-   a hand-applied migration that goes wrong has no undo without it.
+   a hand-applied migration that goes wrong has no undo without it. Then stop
+   the application:
+   `docker compose -f deploy/docker/docker-compose.yml stop atlas web`.
 2. **Find the gap.** List `migrations/sql/*.sql` (ignore the `.down.sql`
    companions) and compare against the `schema_migrations` ledger
    (columns `filename`, `applied_at`); apply only the files not yet
@@ -972,7 +991,7 @@ compose right now):
       VALUES ('<file>.sql', now()) ON CONFLICT DO NOTHING;"
    ```
 
-4. Restart `atlas` and re-confirm `/health`. Then schedule the
+4. Start `atlas` and `web` again and re-confirm `/health`. Then schedule the
    compose-pull above so the box is permanently on a slice-473 compose.
 
 > The stop-gap is a recovery escape hatch, not the upgrade path. The
@@ -980,14 +999,19 @@ compose right now):
 
 For production, you can still apply migrations **explicitly before** the
 new server takes traffic — run just the migrate step, which is the same
-idempotent runner the stack uses automatically:
+idempotent runner the stack uses automatically. Take a
+[backup checkpoint](../docs-site/docs/upgrade.md#2-take-a-pre-upgrade-backup-checkpoint)
+first, read the [upgrade guide](../docs-site/docs/upgrade.md), and run this
+inside your `security-atlas` checkout. If a command fails, the ones after it do
+not run:
 
 ```sh
-docker compose -f deploy/docker/docker-compose.yml pull
-docker compose -f deploy/docker/docker-compose.yml build
-docker compose -f deploy/docker/docker-compose.yml stop atlas web
-docker compose -f deploy/docker/docker-compose.yml run --rm atlas-migrate
-docker compose -f deploy/docker/docker-compose.yml up -d
+git pull &&
+  docker compose -f deploy/docker/docker-compose.yml pull &&
+  docker compose -f deploy/docker/docker-compose.yml build &&
+  docker compose -f deploy/docker/docker-compose.yml stop atlas web &&
+  docker compose -f deploy/docker/docker-compose.yml run --rm atlas-migrate &&
+  docker compose -f deploy/docker/docker-compose.yml up -d
 ```
 
 See the [Upgrade runbook](https://mgoodric.github.io/security-atlas/upgrade/)
