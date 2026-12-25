@@ -669,18 +669,14 @@ jobs:
             go test -count=1 -v -run "^TestPrintHTML_AllowsDataResources$" ./internal/pdfrender
             echo "warm-up exit=$? after $(( $(date +%s) - start ))s"' \
             > "$RUNNER_TEMP/chrome-warm.log" 2>&1 &
-      - name: Install cosign
-        # Slice 413: the internal/oscal/cosign integration tests exercise
-        # the real `cosign sign-blob`/`verify-blob` exec boundary (ADR-0010
-        # Phase 1, Mode A). Pinned to the same cosign-installer + cosign
-        # v3.1.7 the release-signing job uses (.github/workflows/release.yml),
-        # so the OSCAL-bundle signing tests and release signing track one
-        # cosign version. Absent this step the cosign integration tests
-        # self-skip (binary not on PATH) — installing it makes them run and
-        # keeps the internal/oscal/cosign coverage floor honest.
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
-        with:
-          cosign-release: "v3.1.7"
+      # Only legs B3 (internal/oscal/cosign) and B5 (internal/oscal) run tests
+      # that need cosign (slice 413, ADR-0010). ATLAS_REQUIRE_COSIGN stays set
+      # on every leg, so such a test that lands on another leg fails there
+      # instead of skipping. The version and checksum are in
+      # scripts/install-ci-cosign.sh (#3496).
+      - name: Install cosign (legs B3/B5 only)
+        if: matrix.leg == 'B3' || matrix.leg == 'B5'
+        uses: ./.github/actions/ci-cosign
       # Issue #1875: the bridge-dependent Go tests (internal/oscal on B5,
       # catalogimport + profileimport on B3, componentimport on B5) start the
       # Python oscal-bridge as a subprocess. Install it on those two legs and
@@ -4769,10 +4765,10 @@ jobs:
           go-version: "1.27"
           check-latest: true
           cache: true
-      - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
-        with:
-          cosign-release: "v3.1.7"
+      # Same legs as the PR-time shard matrix (#3496).
+      - name: Install cosign (legs B3/B5 only)
+        if: matrix.leg == 'B3' || matrix.leg == 'B5'
+        uses: ./.github/actions/ci-cosign
       # Issue #1875: same oscal-bridge install as the PR-time shard matrix.
       - name: Install uv (oscal-bridge — legs B3/B5 only)
         if: matrix.leg == 'B3' || matrix.leg == 'B5'

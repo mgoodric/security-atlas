@@ -163,12 +163,7 @@ func anotherKey(t *testing.T, path string) string {
 func TestIntegration_MainExportsStillVerify(t *testing.T) {
 	inCI := os.Getenv("CI") != ""
 	requireRecipeTools(t, inCI)
-	if _, err := exec.LookPath(cosign.DefaultBinary); err != nil {
-		if inCI {
-			t.Fatalf("cosign not on PATH in CI: %v", err)
-		}
-		t.Skipf("cosign not on PATH: %v", err)
-	}
+	requireCosignBinary(t)
 	script, err := filepath.Abs(verifyExportScript)
 	if err != nil {
 		t.Fatalf("abs: %v", err)

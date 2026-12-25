@@ -74,9 +74,7 @@ func requireLocalstackKMS(t *testing.T) (endpoint string) {
 		t.Skip("ATLAS_COSIGN_KMS_LOCALSTACK!=1 — skipping LocalStack KMS round-trip " +
 			"(opt-in: set ATLAS_COSIGN_KMS_LOCALSTACK=1 with LocalStack up; see docs/runbooks/oscal-signing.md)")
 	}
-	if _, err := exec.LookPath(DefaultBinary); err != nil {
-		t.Skipf("cosign binary not on PATH — skipping LocalStack KMS round-trip: %v", err)
-	}
+	requireCosign(t)
 	if _, err := exec.LookPath("aws"); err != nil {
 		t.Skipf("aws CLI not on PATH (needed to create the LocalStack KMS key) — skipping: %v", err)
 	}

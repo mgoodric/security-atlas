@@ -1,0 +1,32 @@
+name: CI cosign
+description: >-
+  Put the pinned cosign on PATH for tests, from the Actions cache, the runner or
+  the release download (#3496). The release and publishing workflows do not use
+  this action or its cache.
+
+runs:
+  using: composite
+  steps:
+    - name: Compute the cosign cache key
+      id: key
+      shell: bash
+      run: echo "key=$(bash scripts/install-ci-cosign.sh --cache-key)" >>"$GITHUB_OUTPUT"
+    - name: Restore the cosign cache
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      env:
+        # A stalled cache download gives up and counts as a miss.
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "3"
+      with:
+        path: ~/.cache/atlas-cosign
+        key: ${{ steps.key.outputs.key }}
+    - name: Install the pinned cosign
+      shell: bash
+      run: bash scripts/install-ci-cosign.sh
+    # Saved here, not in a post step, so a failing test run still fills it.
+    - name: Save the cosign cache
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/atlas-cosign
+        key: ${{ steps.key.outputs.key }}
