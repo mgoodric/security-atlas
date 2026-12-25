@@ -14,16 +14,16 @@ Atlas emits OTLP traces + metrics + Go runtime telemetry to a maintainer-configu
 
 Set these env-vars on the atlas process (`deploy/docker/.env` for docker-compose, the Helm chart `values.yaml` for Kubernetes):
 
-| Env var                         | Required | Default                    | Purpose                                                              |
-| ------------------------------- | -------- | -------------------------- | -------------------------------------------------------------------- |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`   | Yes      | unset = no-op              | OTLP receiver URL (e.g. `http://otel-collector:4317`)                |
-| `OTEL_EXPORTER_OTLP_PROTOCOL`   | No       | `grpc`                     | `grpc` or `http/protobuf`                                            |
-| `OTEL_SERVICE_NAME`             | No       | `security-atlas`           | Resource attribute `service.name`                                    |
-| `OTEL_RESOURCE_ATTRIBUTES`      | No       | none                       | `key=value,key=value` resource attributes                            |
-| `OTEL_TRACES_SAMPLER`           | No       | `parentbased_traceidratio` | One of the OTel-standard sampler names                               |
-| `OTEL_TRACES_SAMPLER_ARG`       | No       | `0.1`                      | Sampler ratio (10% by default)                                       |
-| `ATLAS_METRICS_FALLBACK_ENABLE` | No       | `false`                    | Opt-in: serve Prometheus `/metrics` for scrape (otherwise OTLP-only) |
-| `ATLAS_DEPLOYMENT_ENVIRONMENT`  | No       | unset                      | Sets `deployment.environment.name` resource attribute                |
+| Env var                         | Required | Default                                                          | Purpose                                                              |
+| ------------------------------- | -------- | ---------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`   | Yes      | unset = no-op                                                    | OTLP receiver URL (e.g. `http://otel-collector:4317`)                |
+| `OTEL_EXPORTER_OTLP_PROTOCOL`   | No       | `grpc`                                                           | `grpc` or `http/protobuf`                                            |
+| `OTEL_SERVICE_NAME`             | No       | `security-atlas`                                                 | Resource attribute `service.name`                                    |
+| `OTEL_RESOURCE_ATTRIBUTES`      | No       | none                                                             | `key=value,key=value` resource attributes                            |
+| `OTEL_TRACES_SAMPLER`           | No       | `parentbased_traceidratio`                                       | One of the OTel-standard sampler names                               |
+| `OTEL_TRACES_SAMPLER_ARG`       | No       | `0.1`, or `1.0` when `OTEL_TRACES_SAMPLER` names a ratio sampler | Sampler ratio (10% by default)                                       |
+| `ATLAS_METRICS_FALLBACK_ENABLE` | No       | `false`                                                          | Opt-in: serve Prometheus `/metrics` for scrape (otherwise OTLP-only) |
+| `ATLAS_DEPLOYMENT_ENVIRONMENT`  | No       | unset                                                            | Sets `deployment.environment.name` resource attribute                |
 
 ### Verify
 
