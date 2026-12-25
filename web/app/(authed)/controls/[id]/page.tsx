@@ -639,7 +639,7 @@ export default function ControlDetailPage() {
   // useSearchParams requires Suspense in Next.js 16 App Router. The fallback
   // renders no header and no testid: React streams it into the document
   // together with the content, so anything in both is there twice (#3461).
-  // The header stays inside, because the loaded state replaces PageShell.
+  // The header stays inside, because the loaded header needs the control's data.
   return (
     <Suspense
       fallback={

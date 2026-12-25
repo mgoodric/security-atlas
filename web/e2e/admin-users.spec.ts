@@ -486,48 +486,75 @@ test.describe("admin users management page", () => {
     );
     releaseList();
 
-    await expect(authedPage.getByTestId("assign-tenant-select")).toHaveValue(
-      "",
-    );
+    // Wait for the tenant options: until they load, a preselected tenant has
+    // no matching option and the select reads as empty.
+    const chooser = authedPage.getByTestId("assign-tenant-select");
+    await expect(chooser.locator(`option[value="${TENANT_A}"]`)).toBeAttached();
+    await expect(chooser).toHaveValue("");
   });
 
-  // #3461: a failed /api/me leaves a tenant admin with no tenant to post. The
+  // #3461: without a session tenant a tenant admin has nothing to post. The
   // dialog must say so and offer a retry, not "resolving" for ever.
-  test("assign dialog shows an error and a retry when /api/me fails (#3461)", async ({
-    authedPage,
-  }) => {
-    let meFails = true;
-    await authedPage.route("**/api/me", async (route) => {
-      await route.fulfill(
-        meFails
-          ? { status: 500, json: { error: "session lookup failed" } }
-          : { json: { tenant_id: TENANT_A } },
-      );
-    });
-    await authedPage.route("**/api/admin/users", async (route) => {
-      await route.fulfill({
-        json: { items: [WITHIN_ROW], cross_tenant: false },
+  for (const [name, bad, reason] of [
+    [
+      "fails",
+      { status: 500, json: { error: "session lookup failed" } },
+      "500 Internal Server Error",
+    ],
+    ["names no tenant", { json: {} }, "the response named no tenant"],
+  ] as const) {
+    test(`assign dialog shows an error and a retry when /api/me ${name} (#3461)`, async ({
+      authedPage,
+    }) => {
+      let meWorks = false;
+      // Replaced before the retry click, so that request stays in flight.
+      let answer = Promise.resolve();
+      await authedPage.route("**/api/me", async (route) => {
+        await answer;
+        await route.fulfill(meWorks ? { json: { tenant_id: TENANT_A } } : bad);
       });
+      await authedPage.route("**/api/admin/users", async (route) => {
+        await route.fulfill({
+          json: { items: [WITHIN_ROW], cross_tenant: false },
+        });
+      });
+
+      await authedPage.goto("/admin/users");
+      await authedPage.getByTestId("open-assign-user").click();
+
+      const failed = authedPage.getByTestId("assign-tenant-error");
+      const retry = authedPage.getByTestId("assign-tenant-retry");
+      await expect(failed).toContainText(reason);
+      await expect(
+        authedPage.getByTestId("assign-tenant-unresolved"),
+      ).toHaveCount(0);
+      await expect(authedPage.getByTestId("assign-user-submit")).toBeDisabled();
+      // Enabled means the client's own retry is over.
+      await expect(retry).toBeEnabled();
+
+      // While the retry runs, the button stays, disabled, with the focus.
+      let release!: () => void;
+      answer = new Promise<void>((resolve) => (release = resolve));
+      await retry.focus();
+      await authedPage.keyboard.press("Enter");
+      await expect(retry).toBeDisabled();
+      await expect(retry).toBeFocused();
+      await expect(failed).toContainText(reason);
+
+      // A retry that fails again leaves the focus where it was.
+      release();
+      await expect(retry).toBeEnabled();
+      await expect(retry).toBeFocused();
+
+      meWorks = true;
+      await authedPage.keyboard.press("Enter");
+      await expect(authedPage.getByTestId("assign-tenant-pinned")).toHaveValue(
+        TENANT_A,
+      );
+      await expect(failed).toHaveCount(0);
+      await expect(authedPage.getByTestId("assign-user-submit")).toBeEnabled();
     });
-
-    await authedPage.goto("/admin/users");
-    await authedPage.getByTestId("open-assign-user").click();
-
-    const failed = authedPage.getByTestId("assign-tenant-error");
-    await expect(failed).toContainText("500 Internal Server Error");
-    await expect(
-      authedPage.getByTestId("assign-tenant-unresolved"),
-    ).toHaveCount(0);
-    await expect(authedPage.getByTestId("assign-user-submit")).toBeDisabled();
-
-    meFails = false;
-    await authedPage.getByTestId("assign-tenant-retry").click();
-    await expect(authedPage.getByTestId("assign-tenant-pinned")).toHaveValue(
-      TENANT_A,
-    );
-    await expect(failed).toHaveCount(0);
-    await expect(authedPage.getByTestId("assign-user-submit")).toBeEnabled();
-  });
+  }
 
   // #1953: the revoke dialog lists the user's still-live minted keys. It
   // never revokes them on its own: a key goes only on a confirmed click.
