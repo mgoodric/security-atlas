@@ -156,35 +156,33 @@ export default function UsersPage() {
   // tenant_id. A failure leaves it undefined: the within-tenant revoke
   // button is disabled (see below), and an assign dialog that needs it
   // shows the error with a retry (#3461).
-  //
-  // The last failure is held here because a refetch with no earlier data
-  // clears the query's own error, which would take the retry button (and the
-  // focus on it) away while it runs.
-  const [meFailure, setMeFailure] = useState<string | null>(null);
   const {
     data: me,
+    error: meError,
+    errorUpdateCount: meErrorCount,
+    dataUpdatedAt: meUpdatedAt,
     isFetching: meFetching,
     refetch: refetchMe,
   } = useQuery({
     queryKey: ["me", "session-tenant"],
     queryFn: async (): Promise<{ tenant_id?: string; user_id?: string }> => {
-      try {
-        const res = await fetch("/api/me", { cache: "no-store" });
-        if (!res.ok) {
-          throw new Error(await upstreamErrorMessage(res));
-        }
-        const body = (await res.json()) as {
-          tenant_id?: string;
-          user_id?: string;
-        };
-        setMeFailure(null);
-        return body;
-      } catch (err) {
-        setMeFailure((err as Error).message);
-        throw err;
+      const res = await fetch("/api/me", { cache: "no-store" });
+      if (!res.ok) {
+        throw new Error(await upstreamErrorMessage(res));
       }
+      return (await res.json()) as { tenant_id?: string; user_id?: string };
     },
   });
+  // The query's error arrives only after the client's own retry, and reaches
+  // whichever page is mounted then. A refetch with no earlier data clears it,
+  // which would take the retry button (and the focus on it) away while it
+  // runs, so the last message is held here. It counts only while the query
+  // has an error on record: a tenant switch resets the query, and the old
+  // tenant's failure goes with it.
+  const [lastMeFailure, setLastMeFailure] = useState<string | null>(null);
+  if (meError && meError.message !== lastMeFailure) {
+    setLastMeFailure(meError.message);
+  }
 
   const crossTenant = data?.cross_tenant ?? false;
   const items = data?.items ?? [];
@@ -350,8 +348,12 @@ export default function UsersPage() {
   // answered without one.
   const sessionTenantFailure =
     tenantMode.kind === "unresolved"
-      ? meFailure ??
-        (me && !me.tenant_id ? "the response named no tenant" : null)
+      ? meError?.message ??
+        (me && !me.tenant_id
+          ? "the response named no tenant"
+          : meErrorCount > 0
+            ? lastMeFailure
+            : null)
       : null;
 
   return (
@@ -751,11 +753,13 @@ export default function UsersPage() {
                     />
                   ) : sessionTenantFailure ? (
                     <div
-                      role="alert"
                       data-testid="assign-tenant-error"
                       className="flex flex-wrap items-center gap-2 text-xs text-destructive"
                     >
-                      <span>
+                      {/* A new node for each settled lookup, so a failure
+                          with the same text is announced again. The button
+                          stays outside it and keeps the focus. */}
+                      <span key={`${meErrorCount}-${meUpdatedAt}`} role="alert">
                         Could not look up your session tenant:{" "}
                         {sessionTenantFailure}
                       </span>
