@@ -20,7 +20,7 @@ OTel Collector + Prometheus + Tempo + Grafana data-source provisioning + a start
 | `tempo.yaml`                              | Single-node Tempo with local filesystem backend, 7-day retention, OTLP receiver. metrics-generator enabled for service-graph + span-metrics (Tempo can synthesize RED metrics from traces, useful before the atlas-OTel slice lands). |
 | `atlas-network.yml`                       | Override for the self-host bundle: adds the atlas service to the `personal-ai` network.                                                                                                                                               |
 | `grafana-datasources.yaml`                | Provisioning file for Grafana — three data sources (Prometheus, Tempo, Loki) with trace-to-logs + trace-to-metrics + exemplar correlation wired.                                                                                      |
-| `dashboards/security-atlas-overview.json` | Starter dashboard. Three sections — Logs (via Loki), Metrics (panels still query older metric names), Traces. Importable via Grafana UI → Dashboards → Import.                                                                        |
+| `dashboards/security-atlas-overview.json` | Starter dashboard. Sections for logs (via Loki), metrics, Go runtime and traces. Importable via Grafana UI → Dashboards → Import.                                                                                                     |
 
 ## Run it as an example (a fresh setup of your own)
 
@@ -95,7 +95,16 @@ The `personal-ai` network should not hold other containers named like the bundle
 
 ## Verify logs end-to-end (Phase A — works today)
 
-Once the bundle is up (or even right now, without it), the logs side is fully functional via the existing Loki + Promtail stack. The `container` values below are the names Compose gives the bundle's containers (`security-atlas-<service>-1`); check the label your Promtail sets. In Grafana → Explore → Loki:
+The log panels, the queries below and the trace-to-logs link select on a `container` label holding the container's name without its leading `/`. The example ships no log shipper, so yours has to set it. In Promtail, under `docker_sd_configs`:
+
+```yaml
+relabel_configs:
+  - source_labels: [__meta_docker_container_name]
+    regex: "/(.*)"
+    target_label: container
+```
+
+With that label, the logs side works through your existing Loki + Promtail stack. The `container` values below are the names Compose gives the bundle's containers (`security-atlas-<service>-1`). In Grafana → Explore → Loki:
 
 ```logql
 # All atlas-related log volume by container
@@ -179,7 +188,11 @@ In production, never sample at 100%. Sane defaults: parent-based + 5-10% root sa
 
 ## Phase B + C — done (slice 121)
 
-Slice 121 wired the atlas OTel SDK end-to-end. With this bundle deployed and [atlas connected](#connect-atlas-to-the-collector), traces reach Tempo and metrics reach Prometheus. The metric panels of `dashboards/security-atlas-overview.json` and the trace-to-metrics links in `grafana-datasources.yaml` still query older metric names, so they stay empty.
+Slice 121 wired the atlas OTel SDK end-to-end. With this bundle deployed and [atlas connected](#connect-atlas-to-the-collector), traces reach Tempo and metrics reach Prometheus. `dashboards/security-atlas-overview.json` and the trace-to-metrics links in `grafana-datasources.yaml` query the names atlas exports, and `internal/api/observability_names_test.go` fails when they differ. A few things to expect:
+
+- HTTP metrics carry the method and status code but no route, so no panel splits by route.
+- The 5xx and slow-trace panels are empty until something fails or takes over 500ms. Traces are also sampled, at 10% by default.
+- atlas does not write trace ids to its logs, so the trace-to-logs link shows atlas's lines around the span's time.
 
 What's wired on the atlas side:
 
