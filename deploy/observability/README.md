@@ -35,20 +35,23 @@ cp deploy/observability/docker-compose.yml \
    deploy/observability/otel-collector-config.yaml \
    deploy/observability/prometheus.yml \
    deploy/observability/tempo.yaml \
+   deploy/observability/grafana-datasources.yaml \
    "$EXAMPLE_DIR/"
 
 # 2. The compose file expects this network to exist
 docker network inspect personal-ai >/dev/null 2>&1 || docker network create personal-ai
 
 # 3. Bring up the stack under its own project name
-cd "$EXAMPLE_DIR"
-docker compose -p atlas-observability-example up -d
+# (the parentheses keep your shell in the repo root)
+(cd "$EXAMPLE_DIR" && docker compose -p atlas-observability-example up -d)
 
 # 4. Verify, on the Docker host
 curl -s http://localhost:13133/ | head -1     # OTel Collector health
 curl -s http://localhost:9090/-/ready         # Prometheus
 curl -s http://localhost:3200/ready           # Tempo (ready after about 30s)
 ```
+
+The `otel-collector` container has no Docker healthcheck, because its image holds only the collector binary. The `13133` check above is how to tell it is up.
 
 The folder and project name do not isolate everything. The container names (`otel-collector`, `prometheus`, `tempo`) and the published ports are fixed in the compose file, so it cannot run beside another stack that uses them. The ports are published on every interface of the Docker host, with no authentication, so run it only on a network you trust.
 
@@ -86,6 +89,8 @@ These work against the current atlas binary (which emits `slog.TextHandler` form
 ## Verify metrics + traces (Phase B — needs atlas-OTel slice)
 
 After the atlas-OTel slice merges and atlas restarts with `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317` set in the atlas `.env`:
+
+Run these from the root of this repo (the token is read from `deploy/docker/.env`):
 
 ```bash
 # 1. Generate some traffic
@@ -150,7 +155,7 @@ What's wired on the atlas side:
 
 ### Post-deploy smoke procedure
 
-After atlas restarts with `OTEL_EXPORTER_OTLP_ENDPOINT` set, run:
+After atlas restarts with `OTEL_EXPORTER_OTLP_ENDPOINT` set, run these from the root of this repo (the token is read from `deploy/docker/.env`):
 
 ```bash
 # 1. Look for the startup line confirming OTel is enabled.

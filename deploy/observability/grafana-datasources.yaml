@@ -1,11 +1,10 @@
 # Grafana datasource provisioning for the security-atlas observability backplane.
 #
-# Drop this file at:
-#   /mnt/user/appdata/Grafana/provisioning/datasources/security-atlas.yaml
-# (alongside whatever Grafana provisioning your existing setup already has)
-#
-# Then restart Grafana:
-#   docker restart Grafana
+# For your own Grafana, next to the example stack (see README.md). Copy it
+# from the example folder ($HOME/atlas-observability-example) into that
+# Grafana's provisioning folder as:
+#   provisioning/datasources/security-atlas.yaml
+# then restart that Grafana.
 #
 # Verify in Grafana UI → Connections → Data sources — should show three
 # new entries (security-atlas-prometheus, security-atlas-tempo,
