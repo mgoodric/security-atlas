@@ -10,7 +10,7 @@
 // page renders in its loading, error and loaded states alike, so no data
 // fetch is mocked.
 
-import { expect, test } from "./fixtures";
+import { expect, seeded, test } from "./fixtures";
 import { clickHelp } from "./help";
 
 const DOCS = "https://mgoodric.github.io/security-atlas/help/";
@@ -50,6 +50,18 @@ const ROUTES = [
 ] as const;
 
 test.describe("Controls help (#2150)", () => {
+  // #3461: the server HTML holds both a Suspense fallback and its content
+  // until React swaps them, so only one of them may render a page header.
+  test("/controls/[id] sends one page header in its HTML (#3461)", async ({
+    authedPage: page,
+  }) => {
+    const res = await page.request.get(`/controls/${seeded.controlId}`);
+    expect(res.ok()).toBe(true);
+    const html = await res.text();
+    expect(html.match(/<h1[ >]/g)).toHaveLength(1);
+    expect(html.match(/data-testid="help-button"/g)).toHaveLength(1);
+  });
+
   for (const r of ROUTES) {
     test(`${r.route} opens the ${r.id} help`, async ({ authedPage: page }) => {
       await page.goto(r.route);

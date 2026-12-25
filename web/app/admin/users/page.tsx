@@ -153,14 +153,36 @@ export default function UsersPage() {
 
   // The session tenant — used as the revoke tenant_id fallback for the
   // within-tenant (tenant-admin) list shape, whose rows carry no
-  // tenant_id. Best-effort; failure leaves it undefined and the
-  // within-tenant revoke button is disabled (see below).
-  const { data: me } = useQuery({
+  // tenant_id. A failure leaves it undefined: the within-tenant revoke
+  // button is disabled (see below), and an assign dialog that needs it
+  // shows the error with a retry (#3461).
+  //
+  // The last failure is held here because a refetch with no earlier data
+  // clears the query's own error, which would take the retry button (and the
+  // focus on it) away while it runs.
+  const [meFailure, setMeFailure] = useState<string | null>(null);
+  const {
+    data: me,
+    isFetching: meFetching,
+    refetch: refetchMe,
+  } = useQuery({
     queryKey: ["me", "session-tenant"],
     queryFn: async (): Promise<{ tenant_id?: string; user_id?: string }> => {
-      const res = await fetch("/api/me", { cache: "no-store" });
-      if (!res.ok) return {};
-      return (await res.json()) as { tenant_id?: string; user_id?: string };
+      try {
+        const res = await fetch("/api/me", { cache: "no-store" });
+        if (!res.ok) {
+          throw new Error(await upstreamErrorMessage(res));
+        }
+        const body = (await res.json()) as {
+          tenant_id?: string;
+          user_id?: string;
+        };
+        setMeFailure(null);
+        return body;
+      } catch (err) {
+        setMeFailure((err as Error).message);
+        throw err;
+      }
     },
   });
 
@@ -323,6 +345,14 @@ export default function UsersPage() {
   }
 
   const assignErrorId = assignError ? "assign-user-error" : undefined;
+
+  // Why the dialog has no session tenant to post: the lookup failed, or it
+  // answered without one.
+  const sessionTenantFailure =
+    tenantMode.kind === "unresolved"
+      ? meFailure ??
+        (me && !me.tenant_id ? "the response named no tenant" : null)
+      : null;
 
   return (
     <PageShell
@@ -679,12 +709,19 @@ export default function UsersPage() {
                   user lands in the sole tenant. */}
               {tenantMode.kind === "sole" ? null : (
                 <div className="space-y-1">
-                  <label
-                    htmlFor="assign-tenant-id"
-                    className="text-xs font-medium text-muted-foreground"
-                  >
-                    Tenant
-                  </label>
+                  {/* The error state has no field for a label to name. */}
+                  {sessionTenantFailure ? (
+                    <span className="text-xs font-medium text-muted-foreground">
+                      Tenant
+                    </span>
+                  ) : (
+                    <label
+                      htmlFor="assign-tenant-id"
+                      className="text-xs font-medium text-muted-foreground"
+                    >
+                      Tenant
+                    </label>
+                  )}
                   {tenantMode.kind === "chooser" ? (
                     <Select
                       id="assign-tenant-id"
@@ -712,6 +749,29 @@ export default function UsersPage() {
                       spellCheck={false}
                       className="font-mono text-xs text-muted-foreground"
                     />
+                  ) : sessionTenantFailure ? (
+                    <div
+                      role="alert"
+                      data-testid="assign-tenant-error"
+                      className="flex flex-wrap items-center gap-2 text-xs text-destructive"
+                    >
+                      <span>
+                        Could not look up your session tenant:{" "}
+                        {sessionTenantFailure}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        data-testid="assign-tenant-retry"
+                        disabled={meFetching}
+                        focusableWhenDisabled
+                        className="aria-disabled:opacity-50"
+                        onClick={() => void refetchMe()}
+                      >
+                        Try again
+                      </Button>
+                    </div>
                   ) : (
                     <Input
                       id="assign-tenant-id"
