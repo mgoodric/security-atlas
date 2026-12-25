@@ -310,9 +310,10 @@ control alongside the rest of your deployment config.
 
 ## 2. Take a pre-upgrade backup checkpoint
 
-The Docker Compose blocks on this page work in bash and zsh. They define an
-`atlas_compose` function for the bundle's compose file and env file; it lasts for
-the shell session, so define it again in a new one.
+The Docker Compose blocks on this page work in bash and zsh. They use an
+`atlas_compose` function for the bundle's compose file and env file. It lasts for
+the shell session: in a new one, define it again before a command that does not
+define it itself.
 
 This is the rollback insurance. Follow [Backup and restore](backup-restore.md)
 in full; the minimum checkpoint is below. It dumps Postgres, the rollback
@@ -358,6 +359,9 @@ format: a check of it fails with `restore+smoke` until the next backup replaces
 it.
 
 ```sh
+atlas_compose() {
+  docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env "$@"
+}
 atlas_compose exec postgres psql -U postgres -c 'ALTER ROLE atlas_migrate CREATEDB;'
 ```
 
@@ -764,6 +768,9 @@ lists is retired, which is how edges move off a retired SCF anchor after a
 remap. Boot prints one line per framework and one line per retired edge:
 
 ```sh
+atlas_compose() {
+  docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env "$@"
+}
 atlas_compose logs atlas-bootstrap | grep -e 'converge framework=' -e 'warning: converge'
 ```
 
@@ -1291,6 +1298,9 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/report-framework-version-refe
 With Docker Compose, pass the script on stdin:
 
 ```bash
+atlas_compose() {
+  docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env "$@"
+}
 atlas_compose exec -T postgres psql -U atlas_migrate -d security_atlas -v ON_ERROR_STOP=1 \
   < scripts/report-framework-version-references.sql
 ```
