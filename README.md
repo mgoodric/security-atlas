@@ -89,7 +89,7 @@ security-atlas is **self-hosted by one organisation**: a fresh install holds one
 
 security-atlas is a **community open-source project** under the
 [Apache 2.0 license](./LICENSE). v1 is complete and operator-grade; active
-v2 development continues (deeper PCI/HIPAA and privacy workflows are on the
+development continues (deeper PCI/HIPAA and privacy workflows are on the
 roadmap). There is **no hosted SaaS** from the project owners and **no paid
 edition** with locked-away features — you run the whole thing yourself.
 

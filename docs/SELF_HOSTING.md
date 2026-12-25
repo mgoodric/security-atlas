@@ -627,7 +627,15 @@ releases only. A new minor or major version is a deliberate step:
 The example does not set `ATLAS_ISSUER_URL`, so the admin API accepts no
 sign-in as shipped. Turn it on for this task with a second Compose file (if you
 have a `docker-compose.override.yml`, name it with another `-f` before this
-one):
+one). Once you have started these steps, always run the last block, which turns
+the sign-in off again, even if an earlier step failed.
+
+While the setting is on, the command below also publishes the port to this
+machine only, so other machines cannot reach the server until the last block has
+run. A reverse proxy on this host still reaches it, and a `ports:` list in your
+own override file is added to this one, so in either case close that route
+yourself for the duration. If something else on this host uses port 8080, use a
+free port in that command and in every `localhost:8080` URL here.
 
 ```sh
 cat > admin-api.yml <<'EOF'
@@ -637,7 +645,8 @@ services:
       ATLAS_ISSUER_URL: http://localhost:8080
       ATLAS_KEYSTORE_PATH: /var/lib/atlas/keys
 EOF
-docker compose -f docker-compose.yml -f admin-api.yml up -d atlas
+ATLAS_PORT=127.0.0.1:8080 \
+  docker compose -f docker-compose.yml -f admin-api.yml up -d atlas
 curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8080/ready
 ```
 
@@ -645,8 +654,9 @@ Sign in with a password, as an administrator of the tenant who is also a super
 admin if you need to grant super admin. If that administrator is the account
 you renamed, `ADMIN` is its new address. The commands need `jq` and bash or
 zsh. `TENANT`, `KEPT` and `CHANGED` are the tenant and user IDs from the
-duplicate list, and `ROLE` is the role the kept account needs. Paste this, then
-type the password:
+duplicate list, and `ROLE` is a role the kept account needs, for example
+`admin` (the others are `grc_engineer`, `control_owner`, `auditor` and
+`viewer`). Paste this, then type the password:
 
 ```sh
 TENANT='<tenant ID>' KEPT='<user ID you kept>' CHANGED='<user ID you renamed>'
@@ -663,13 +673,17 @@ TOKEN=$(jq -n '{tenant_id: env.TENANT, email: env.ADMIN, password: env.PW}' |
 unset PW
 
 api() {
-  curl -sS -w ' [%{http_code}]\n' -H "Authorization: Bearer $TOKEN" \
+  curl -sS -w ' [%{http_code}]\n' \
+    -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") \
     -H 'Content-Type: application/json' -d "$2" "http://localhost:8080$1"
 }
 
 api /v1/admin/users/assign \
   "{\"tenant_id\":\"$TENANT\",\"user_id\":\"$KEPT\",\"roles\":[\"$ROLE\"]}"
 ```
+
+For each further role the kept account needs, set `ROLE` (for example
+`ROLE=grc_engineer`) and run that `api` command again.
 
 Only if the changed account was a super admin, make the kept one a super admin
 too (expect `[200]`):
@@ -686,11 +700,18 @@ api /v1/admin/users/revoke \
   "{\"tenant_id\":\"$TENANT\",\"user_id\":\"$CHANGED\",\"remove_membership\":true}"
 ```
 
-Then turn the sign-in off again:
+Then turn the sign-in off again. Run this block even if an earlier step failed:
 
 ```sh
+unset PW TOKEN
 docker compose up -d atlas && rm admin-api.yml
 ```
+
+If this fails, the sign-in may still be on. Fix the error and run the block
+again; `admin-api.yml` is gone when it has worked.
+
+The signing key stays in `/var/lib/atlas/keys` on the data volume. The server
+does not use it while `ATLAS_ISSUER_URL` is unset.
 
 This works only with an account that has a password on this server. If no
 administrator has one (all sign in with SSO), do steps 4 and 5 from a web app
@@ -710,15 +731,32 @@ no role creation, no migrate step). If you made yours run:
   by hand, and `atlas-migrate` would replay every file and fail. Record the
   applied files first (see [Recovery](#recovery)) and make sure `atlas_migrate`
   owns the tables.
-- Pin the version now. An earlier copy followed `latest`, so Watchtower would
-  install 3.0.0 by itself, without its migrations. If you run 2.x, do this
-  before 3.0.0 is published: set `ATLAS_VERSION=2.1` in `.env`. The new file
-  requires it; if you keep your own file, change its `security-atlas` image tag
-  to `2.1`. Watchtower follows the tag of the running container, so the pin
-  takes effect only after `docker compose up -d`.
+- Pin the version now. An earlier copy followed `latest`, so Watchtower
+  installs 3.0.0 by itself, without its migrations. If you still run 2.x, do
+  this now: set `ATLAS_VERSION=2.1` in `.env`. The new file requires it; if you
+  keep your own file, change its `security-atlas` image tag to `2.1`.
+  Watchtower follows the tag of the running container, so the pin takes effect
+  only after `docker compose up -d`.
 - Take the new file, and put your existing `POSTGRES_PASSWORD` and
   `BEARER_HASH_KEY` in `.env`. A new `BEARER_HASH_KEY` invalidates every API
-  key.
+  key. The file also needs `ATLAS_MIGRATE_PASSWORD` and `ATLAS_APP_PASSWORD`:
+  add each with its own value from `openssl rand -hex 32`. Do not rerun step 3
+  of the quick start, because it overwrites `.env`.
+- If Watchtower has already installed 3.0.0, do not go back to 2.1. Back up,
+  set `ATLAS_VERSION=3.0` in `.env`, and before the next step stop the server,
+  create the roles and run the duplicate email check:
+
+  ```sh
+  docker compose stop atlas &&
+    docker compose run --rm atlas-roles &&
+    docker compose run --rm --no-deps \
+      --entrypoint atlas-cli atlas-migrate users duplicate-emails
+  ```
+
+  If it lists accounts, resolve them as in step 2 of
+  [Moving to a new minor or major version](#moving-to-a-new-minor-or-major-version),
+  and do its step 4 once the server is up.
+
 - Run `docker compose up -d`. Watchtower does not re-read the file, so the
   rename and the pin take effect only when you do this.
 
@@ -853,14 +891,24 @@ Watchtower example, step 5 of its
 **and** the `.env.example` deltas, then re-running `up -d` — not just
 letting Watchtower pull new images.
 
+Take a
+[backup checkpoint](../docs-site/docs/upgrade.md#2-take-a-pre-upgrade-backup-checkpoint)
+first, and read the [upgrade guide](../docs-site/docs/upgrade.md) before a new
+minor or major version. Run this inside your `security-atlas` checkout. If a
+command fails, the ones after it do not run: fix the error and run the block
+again.
+
 ```sh
-git -C security-atlas pull            # or re-fetch the compose file
-docker compose -f deploy/docker/docker-compose.yml pull
-docker compose -f deploy/docker/docker-compose.yml up -d --build
+git pull &&
+  docker compose -f deploy/docker/docker-compose.yml pull &&
+  docker compose -f deploy/docker/docker-compose.yml build &&
+  docker compose -f deploy/docker/docker-compose.yml stop atlas web &&
+  docker compose -f deploy/docker/docker-compose.yml up -d
 ```
 
 The bundle builds the security-atlas images from your checkout, so without
-`--build` an existing install keeps running the images it built last time.
+`build` an existing install keeps running the images it built last time. Stop
+the old server before the migrations run; 3.0.0 requires it.
 
 **Why this matters.** Watchtower advances container **images**; it never
 re-pulls the **compose file**. Services, labels, gating, volumes, and env
@@ -898,22 +946,34 @@ an image-only upgrade.
 **Preferred — adopt the slice-473 migrate service (one-time fix that also
 prevents recurrence):**
 
+Take a
+[backup checkpoint](../docs-site/docs/upgrade.md#2-take-a-pre-upgrade-backup-checkpoint)
+first. `git pull` can also bring a new minor or major version. If you come from
+2.x, follow the [upgrade guide](../docs-site/docs/upgrade.md) instead: 3.0.0
+needs every old server stopped before its migrations run. Otherwise, inside your
+`security-atlas` checkout:
+
 ```sh
-git -C security-atlas pull            # refresh docker-compose.yml + .env.example
-docker compose -f deploy/docker/docker-compose.yml pull
-docker compose -f deploy/docker/docker-compose.yml up -d --build
+git pull &&
+  docker compose -f deploy/docker/docker-compose.yml pull &&
+  docker compose -f deploy/docker/docker-compose.yml build &&
+  docker compose -f deploy/docker/docker-compose.yml stop atlas web &&
+  docker compose -f deploy/docker/docker-compose.yml up -d
 ```
 
 The now-present `atlas-migrate` service applies every pending migration
 before `atlas` serves, and does so again on every later `up -d`.
 
 **Stop-gap — hand-apply pending migrations** (only if you cannot pull the
-compose right now):
+compose right now). Do not use this to move from 2.x to 3.0.0; follow the
+[upgrade guide](../docs-site/docs/upgrade.md).
 
 1. **Take a backup checkpoint FIRST.** Follow the
    [Backup and restore runbook](https://mgoodric.github.io/security-atlas/backup-restore/)
    (slice 432) — a `pg_dump` you have proven restores. Do not skip this:
-   a hand-applied migration that goes wrong has no undo without it.
+   a hand-applied migration that goes wrong has no undo without it. Then stop
+   the application:
+   `docker compose -f deploy/docker/docker-compose.yml stop atlas web`.
 2. **Find the gap.** List `migrations/sql/*.sql` (ignore the `.down.sql`
    companions) and compare against the `schema_migrations` ledger
    (columns `filename`, `applied_at`); apply only the files not yet
@@ -931,7 +991,7 @@ compose right now):
       VALUES ('<file>.sql', now()) ON CONFLICT DO NOTHING;"
    ```
 
-4. Restart `atlas` and re-confirm `/health`. Then schedule the
+4. Start `atlas` and `web` again and re-confirm `/health`. Then schedule the
    compose-pull above so the box is permanently on a slice-473 compose.
 
 > The stop-gap is a recovery escape hatch, not the upgrade path. The
@@ -939,14 +999,19 @@ compose right now):
 
 For production, you can still apply migrations **explicitly before** the
 new server takes traffic — run just the migrate step, which is the same
-idempotent runner the stack uses automatically:
+idempotent runner the stack uses automatically. Take a
+[backup checkpoint](../docs-site/docs/upgrade.md#2-take-a-pre-upgrade-backup-checkpoint)
+first, read the [upgrade guide](../docs-site/docs/upgrade.md), and run this
+inside your `security-atlas` checkout. If a command fails, the ones after it do
+not run:
 
 ```sh
-docker compose -f deploy/docker/docker-compose.yml pull
-docker compose -f deploy/docker/docker-compose.yml build
-docker compose -f deploy/docker/docker-compose.yml stop atlas web
-docker compose -f deploy/docker/docker-compose.yml run --rm atlas-migrate
-docker compose -f deploy/docker/docker-compose.yml up -d
+git pull &&
+  docker compose -f deploy/docker/docker-compose.yml pull &&
+  docker compose -f deploy/docker/docker-compose.yml build &&
+  docker compose -f deploy/docker/docker-compose.yml stop atlas web &&
+  docker compose -f deploy/docker/docker-compose.yml run --rm atlas-migrate &&
+  docker compose -f deploy/docker/docker-compose.yml up -d
 ```
 
 See the [Upgrade runbook](https://mgoodric.github.io/security-atlas/upgrade/)
@@ -1209,6 +1274,10 @@ Related governance documents for operators:
 ## Upgrading from an older release
 
 See [`CHANGELOG.md`](../CHANGELOG.md) for breaking-change notes per release. When a release notes a breaking change, the upgrade path is documented in that release's notes.
+
+Coming from 2.x to 3.0.0? Read the
+[upgrade guide](../docs-site/docs/upgrade.md) first: 3.0.0 has breaking changes,
+and every running server must be stopped before the upgrade.
 
 Coming from v1.x? Read [Upgrading from v1.x to v2](../docs-site/docs/upgrade-v1-to-v2.md) first: it covers `scf_release` pinning, in-place versus rebuild, the migrations that rewrite or refuse data, and every API contract change in v2.
 

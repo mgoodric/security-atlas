@@ -51,7 +51,7 @@ import { pageTitle } from "@/lib/page-titles";
 import { Term } from "@/components/help/term";
 
 // #2149 — the header names the page's key terms, so each definition is one
-// hover away. Shared by the Suspense fallback, so it shows while loading.
+// hover away. The header sits outside Suspense, so it shows while loading.
 const CALENDAR_SUBTITLE = (
   <>
     Upcoming <Term id="audit-period">audits</Term>,{" "}
@@ -80,6 +80,10 @@ function isAllowedType(t: string): t is AllowedType {
   return (ALL_TYPES as readonly string[]).includes(t);
 }
 
+function parseView(search: URLSearchParams): "agenda" | "month" {
+  return (search.get("view") ?? "agenda") as "agenda" | "month";
+}
+
 function CalendarPageInner() {
   const router = useRouter();
   const search = useSearchParams();
@@ -95,7 +99,7 @@ function CalendarPageInner() {
     return parts.length === 0 ? [...ALL_TYPES] : parts;
   }, [search]);
 
-  const view = (search.get("view") ?? "agenda") as "agenda" | "month";
+  const view = parseView(search);
 
   // Month-grid current month state. Default = current month.
   const [monthAnchor, setMonthAnchor] = useState<Date>(() => {
@@ -129,6 +133,77 @@ function CalendarPageInner() {
     },
   });
 
+  const toggleType = (t: AllowedType) => {
+    const next = new Set<AllowedType>(selectedTypes);
+    if (next.has(t)) next.delete(t);
+    else next.add(t);
+    const nextArr = Array.from(next);
+    const sp = new URLSearchParams(search.toString());
+    if (nextArr.length === 0 || nextArr.length === ALL_TYPES.length) {
+      sp.delete("types");
+    } else {
+      sp.set("types", nextArr.join(","));
+    }
+    router.replace(`/calendar?${sp.toString()}`);
+  };
+
+  return (
+    <div className="grid grid-cols-12 gap-6">
+      <aside className="col-span-12 md:col-span-3">
+        <TypeFilter selected={selectedTypes} onToggle={toggleType} />
+      </aside>
+      <section className="col-span-12 md:col-span-9">
+        {eventsQ.isLoading ? (
+          <div className="space-y-3">
+            <Skeleton className="h-12 w-full" />
+            <Skeleton className="h-12 w-full" />
+            <Skeleton className="h-12 w-full" />
+          </div>
+        ) : eventsQ.isError ? (
+          <div className="rounded-md border border-destructive/40 bg-destructive/5 p-4 text-sm">
+            Failed to load calendar events. Refresh to try again.
+          </div>
+        ) : view === "month" ? (
+          <MonthGridView
+            events={eventsQ.data?.events ?? []}
+            anchor={monthAnchor}
+            onPrev={() =>
+              setMonthAnchor(
+                new Date(
+                  monthAnchor.getFullYear(),
+                  monthAnchor.getMonth() - 1,
+                  1,
+                ),
+              )
+            }
+            onNext={() =>
+              setMonthAnchor(
+                new Date(
+                  monthAnchor.getFullYear(),
+                  monthAnchor.getMonth() + 1,
+                  1,
+                ),
+              )
+            }
+          />
+        ) : (
+          <AgendaView
+            events={eventsQ.data?.events ?? []}
+            truncated={eventsQ.data?.truncated ?? false}
+          />
+        )}
+      </section>
+    </div>
+  );
+}
+
+// The header's actions read the URL, so they suspend on their own inside the
+// header rather than taking the header with them.
+function CalendarActions() {
+  const router = useRouter();
+  const search = useSearchParams();
+  const view = parseView(search);
+
   // Subscription mutation — POST mints + returns URL; we copy to clipboard.
   const [subscribeMsg, setSubscribeMsg] = useState<string | null>(null);
   const subscribeM = useMutation<CalendarSubscriptionResponse>({
@@ -153,20 +228,6 @@ function CalendarPageInner() {
     },
   });
 
-  const toggleType = (t: AllowedType) => {
-    const next = new Set<AllowedType>(selectedTypes);
-    if (next.has(t)) next.delete(t);
-    else next.add(t);
-    const nextArr = Array.from(next);
-    const sp = new URLSearchParams(search.toString());
-    if (nextArr.length === 0 || nextArr.length === ALL_TYPES.length) {
-      sp.delete("types");
-    } else {
-      sp.set("types", nextArr.join(","));
-    }
-    router.replace(`/calendar?${sp.toString()}`);
-  };
-
   const switchView = (v: "agenda" | "month") => {
     const sp = new URLSearchParams(search.toString());
     sp.set("view", v);
@@ -174,117 +235,69 @@ function CalendarPageInner() {
   };
 
   return (
-    <PageShell
-      title={pageTitle("/calendar")}
-      subtitle={CALENDAR_SUBTITLE}
-      actions={
-        <div className="flex flex-col items-end gap-2">
-          <div className="flex gap-2">
-            <Button
-              variant={view === "agenda" ? "default" : "outline"}
-              size="sm"
-              onClick={() => switchView("agenda")}
-            >
-              Agenda
-            </Button>
-            <Button
-              variant={view === "month" ? "default" : "outline"}
-              size="sm"
-              onClick={() => switchView("month")}
-            >
-              Month
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => subscribeM.mutate()}
-              disabled={subscribeM.isPending}
-              title="Subscribe in Google / Apple / Outlook Calendar"
-            >
-              {subscribeM.isPending ? "Generating…" : "Subscribe in calendar"}
-            </Button>
-          </div>
-          <p className="text-xs text-muted-foreground max-w-xs text-right">
-            Your feed shows what your role can see each time it refreshes. An
-            older feed URL leaves out risk, action-plan, vendor, exception and
-            offboarding events: if yours is missing them, re-subscribe to
-            include them. &quot;Subscribe in calendar&quot; creates a new URL
-            each time, since the old one is shown only once.
-          </p>
-          {subscribeMsg && (
-            <p
-              role="status"
-              className="text-xs text-muted-foreground max-w-xs text-right"
-            >
-              {subscribeMsg}
-            </p>
-          )}
-        </div>
-      }
-    >
-      <div className="grid grid-cols-12 gap-6">
-        <aside className="col-span-12 md:col-span-3">
-          <TypeFilter selected={selectedTypes} onToggle={toggleType} />
-        </aside>
-        <section className="col-span-12 md:col-span-9">
-          {eventsQ.isLoading ? (
-            <div className="space-y-3">
-              <Skeleton className="h-12 w-full" />
-              <Skeleton className="h-12 w-full" />
-              <Skeleton className="h-12 w-full" />
-            </div>
-          ) : eventsQ.isError ? (
-            <div className="rounded-md border border-destructive/40 bg-destructive/5 p-4 text-sm">
-              Failed to load calendar events. Refresh to try again.
-            </div>
-          ) : view === "month" ? (
-            <MonthGridView
-              events={eventsQ.data?.events ?? []}
-              anchor={monthAnchor}
-              onPrev={() =>
-                setMonthAnchor(
-                  new Date(
-                    monthAnchor.getFullYear(),
-                    monthAnchor.getMonth() - 1,
-                    1,
-                  ),
-                )
-              }
-              onNext={() =>
-                setMonthAnchor(
-                  new Date(
-                    monthAnchor.getFullYear(),
-                    monthAnchor.getMonth() + 1,
-                    1,
-                  ),
-                )
-              }
-            />
-          ) : (
-            <AgendaView
-              events={eventsQ.data?.events ?? []}
-              truncated={eventsQ.data?.truncated ?? false}
-            />
-          )}
-        </section>
+    <div className="flex flex-col items-end gap-2">
+      <div className="flex gap-2">
+        <Button
+          variant={view === "agenda" ? "default" : "outline"}
+          size="sm"
+          onClick={() => switchView("agenda")}
+        >
+          Agenda
+        </Button>
+        <Button
+          variant={view === "month" ? "default" : "outline"}
+          size="sm"
+          onClick={() => switchView("month")}
+        >
+          Month
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => subscribeM.mutate()}
+          disabled={subscribeM.isPending}
+          title="Subscribe in Google / Apple / Outlook Calendar"
+        >
+          {subscribeM.isPending ? "Generating…" : "Subscribe in calendar"}
+        </Button>
       </div>
-    </PageShell>
+      <p className="text-xs text-muted-foreground max-w-xs text-right">
+        Your feed shows what your role can see each time it refreshes. An older
+        feed URL leaves out risk, action-plan, vendor, exception and offboarding
+        events: if yours is missing them, re-subscribe to include them.
+        &quot;Subscribe in calendar&quot; creates a new URL each time, since the
+        old one is shown only once.
+      </p>
+      {subscribeMsg && (
+        <p
+          role="status"
+          className="text-xs text-muted-foreground max-w-xs text-right"
+        >
+          {subscribeMsg}
+        </p>
+      )}
+    </div>
   );
 }
 
 export default function CalendarPage() {
   // useSearchParams must be wrapped in Suspense in App Router (Next 16
-  // strict-mode requirement). The fallback is a one-row skeleton so the
-  // page still shows something during the brief client boot.
+  // strict-mode requirement). The header stays outside both boundaries: React
+  // streams a fallback and its content into the document together, so a header
+  // in both is in the DOM twice (#3461).
   return (
-    <Suspense
-      fallback={
-        <PageShell title={pageTitle("/calendar")} subtitle={CALENDAR_SUBTITLE}>
-          <Skeleton className="h-32 w-full" />
-        </PageShell>
+    <PageShell
+      title={pageTitle("/calendar")}
+      subtitle={CALENDAR_SUBTITLE}
+      actions={
+        <Suspense fallback={null}>
+          <CalendarActions />
+        </Suspense>
       }
     >
-      <CalendarPageInner />
-    </Suspense>
+      <Suspense fallback={<Skeleton className="h-32 w-full" />}>
+        <CalendarPageInner />
+      </Suspense>
+    </PageShell>
   );
 }
