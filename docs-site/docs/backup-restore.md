@@ -384,8 +384,11 @@ Set `PGHOST`, `PGPORT`, `ADMIN_USER` and `~/.pgpass` as for the
 above. Stop every writer first: the block stops the compose services, and on a
 Helm or native install you must stop `atlas` and `web` yourself (and remove the
 `$COMPOSE` lines). `ADMIN_USER` creates and renames databases and runs
-`01-roles.sql`, which changes the owner of schema `public`. This was rehearsed
-with a superuser only; on a managed server without one, see
+`01-roles.sql`, which changes the owner of schema `public`. It must also be
+allowed to end other roles' sessions and to rename `security_atlas`; without
+those rights the block stops before the swap. The block drops any database on
+that server named `atlas_restore`, so check that none of yours has the name.
+This was rehearsed with a superuser only; on a managed server without one, see
 [Native install](install-native.md#step-1-create-the-database-and-roles).
 Database-level grants or settings you added yourself (`REVOKE CONNECT`,
 `ALTER DATABASE ... SET`) are not in the dump: apply them again.
@@ -416,7 +419,13 @@ echo "RESTORE COMPLETE"
 
 **Continue only if it printed `RESTORE COMPLETE`.** The rules above for a
 stopped run apply here too; rename an earlier
-`security_atlas_before_restore` with `psql` as `ADMIN_USER`. Then start the
+`security_atlas_before_restore` with `psql` as `ADMIN_USER`.
+
+**Before you start the application:** restoring an older backup makes access
+removed since that backup valid again: removed or deactivated users, revoked
+API keys, withdrawn roles, old passwords, ended sessions and removed super
+admin grants. Keep the server unreachable for users until you have made those
+removals again (see [Roll back](upgrade.md#5-roll-back)). Then start the
 application the way you run it.
 
 ### Object store — restore

@@ -413,6 +413,9 @@ how you get a service a release adds (such as `oscal-bridge`, which makes
 audit export work on the bundle). Then set
 [the export signing key](install.md#set-the-export-signing-key).
 
+The first `up` with a release that changes the `postgres` healthcheck recreates
+that container once, with a short database restart, and keeps its data volume.
+
 You can simply bring the stack up and let the migrate step run:
 
 ```sh
@@ -1385,7 +1388,10 @@ reversible in place.
 **These commands are for the compose bundle with its own Postgres.** With your
 own Postgres, restore on that server with
 [External Postgres — restore](backup-restore.md#external-postgres-restore), with
-`DUMP` set to your checkpoint (not rehearsed as a rollback). The edge stack has other service, file
+`DUMP` set to your checkpoint (not rehearsed as a rollback). That block keeps
+the upgraded database as `security_atlas_before_restore`, not
+`security_atlas_upgraded`: use that name wherever this section says the other,
+and run its `psql` commands on your server as `ADMIN_USER`. The edge stack has other service, file
 and project names: on a host that runs both, the commands below act on the
 **bundle**.
 
