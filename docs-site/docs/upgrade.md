@@ -316,6 +316,8 @@ words.
 This is the rollback insurance. Follow [Backup and restore](backup-restore.md)
 in full; the minimum checkpoint is:
 
+<!-- restore-test: checkpoint -->
+
 ```sh
 COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
 STAMP="$(date -u +%Y-%m-%dT%H%M%SZ)"   # note it: a rollback needs it
@@ -338,7 +340,9 @@ echo "CHECKPOINT OK: $DUMP"
 **Continue only if it printed `CHECKPOINT OK`.** These commands are for the
 compose bundle with its own Postgres. With your own Postgres
 (`DATABASE_URL_MIGRATE` points at another host), take the backup on that
-server: the bundled `postgres` is not your database.
+server, with the
+[external Postgres backup](backup-restore.md#external-postgres-backup): the
+bundled `postgres` is not your database.
 
 Confirm the checkpoint verifies (`shasum -a 256 -c ...`) **before** you
 touch the running deployment. A checkpoint you have not verified is not
@@ -408,6 +412,9 @@ already built. Updating the checkout also updates the compose file, which is
 how you get a service a release adds (such as `oscal-bridge`, which makes
 audit export work on the bundle). Then set
 [the export signing key](install.md#set-the-export-signing-key).
+
+The first `up` with a release that changes the `postgres` healthcheck recreates
+that container once, with a short database restart, and keeps its data volume.
 
 You can simply bring the stack up and let the migrate step run:
 
@@ -1379,7 +1386,12 @@ second database and swapping the two by name. Forward migrations are not
 reversible in place.
 
 **These commands are for the compose bundle with its own Postgres.** With your
-own Postgres, restore on that server. The edge stack has other service, file
+own Postgres, restore on that server with
+[External Postgres — restore](backup-restore.md#external-postgres-restore), with
+`DUMP` set to your checkpoint (not rehearsed as a rollback). That block keeps
+the upgraded database as `security_atlas_before_restore`, not
+`security_atlas_upgraded`: use that name wherever this section says the other,
+and run its `psql` commands on your server as `ADMIN_USER`. The edge stack has other service, file
 and project names: on a host that runs both, the commands below act on the
 **bundle**.
 
@@ -1419,15 +1431,17 @@ Run the blocks in bash. You need disk space for both databases. Set `DUMP` to
 your checkpoint; if you encrypted it and removed the local file, fetch and
 decrypt it first.
 
+<!-- restore-test: rollback-restore -->
+
 ```sh
 COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
 DUMP="pre-upgrade-STAMP.sql.gz"
 set -o pipefail
 
-$COMPOSE stop atlas web atlas-migrate atlas-bootstrap &&
 shasum -a 256 -c "$DUMP.sha256" &&
 gunzip -c "$DUMP" | tail -n 10 | grep 'PostgreSQL database dump complete' &&
 gunzip -c "$DUMP" | grep -c '^COPY public.schema_migrations ' &&
+$COMPOSE stop atlas web atlas-migrate atlas-bootstrap &&
 $COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
   -c 'DROP DATABASE IF EXISTS atlas_restore;' -c 'CREATE DATABASE atlas_restore;' </dev/null &&
 $COMPOSE exec -T postgres psql -U postgres -d atlas_restore -v ON_ERROR_STOP=1 \
@@ -1435,6 +1449,7 @@ $COMPOSE exec -T postgres psql -U postgres -d atlas_restore -v ON_ERROR_STOP=1 \
 gunzip -c "$DUMP" \
   | $COMPOSE exec -T postgres psql -U atlas_migrate -d atlas_restore -v ON_ERROR_STOP=1 >/dev/null &&
 $COMPOSE exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  -c "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datname = 'security_atlas';" \
   -c 'ALTER DATABASE security_atlas RENAME TO security_atlas_upgraded; ALTER DATABASE atlas_restore RENAME TO security_atlas;' </dev/null &&
 echo "RESTORE COMPLETE"
 ```
@@ -1497,6 +1512,20 @@ $COMPOSE up -d --build --remove-orphans
 # Verify (same checks as step 4). If atlas is still starting, repeat in a minute.
 curl -fsS http://localhost:8080/health
 ```
+
+### Restore verification after a restore
+
+After a rollback, the old release may log `restore-verification failed` once,
+with `backup: artifact not found`. The server's own backups are files in the
+`atlas-data` volume, which a database rollback does not touch. The newer
+release took a backup of its own, and retention, which keeps one file a day,
+deleted the earlier one that the restored database still records as its
+newest. v2.1.0 checks that record as it starts, before its first backup has
+finished. Reproduced going from 2.1.0 to 3.0.0 and back on one day: the next
+line was `backup succeeded`, which gives the check a file again. It runs
+again after `ATLAS_BACKUP_VERIFY_INTERVAL` (24 hours unless set), or when the
+server restarts. This says nothing about the dump you restored from. Look
+further if `backup succeeded` does not follow, or the failure repeats.
 
 ### Drop the upgraded database, later
 

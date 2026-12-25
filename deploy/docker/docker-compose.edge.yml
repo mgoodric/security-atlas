@@ -114,7 +114,19 @@ services:
       # later as atlas_migrate is a clean no-op.
       - ${PG_INITDB_ROLES:-../../migrations/bootstrap/01-roles.sql}:/docker-entrypoint-initdb.d/01-roles.sql:ro
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "security_atlas"]
+      # Over TCP on purpose (#3469): the temporary server of a fresh volume
+      # answers on the socket only.
+      test:
+        [
+          "CMD",
+          "pg_isready",
+          "-U",
+          "postgres",
+          "-d",
+          "security_atlas",
+          "-h",
+          "127.0.0.1",
+        ]
       interval: 5s
       timeout: 3s
       retries: 12
