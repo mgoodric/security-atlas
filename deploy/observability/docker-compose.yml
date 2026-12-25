@@ -83,6 +83,9 @@ services:
       - "--storage.tsdb.path=/prometheus"
       - "--storage.tsdb.retention.time=30d"
       - "--web.enable-lifecycle" # POST /-/reload
+      # Keeps the trace ids the latency panel links to. Experimental in
+      # Prometheus; its memory cost is in README.md.
+      - "--enable-feature=exemplar-storage"
       - "--web.console.libraries=/usr/share/prometheus/console_libraries"
       - "--web.console.templates=/usr/share/prometheus/consoles"
     volumes:

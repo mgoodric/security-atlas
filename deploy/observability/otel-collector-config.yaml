@@ -62,6 +62,8 @@ exporters:
     metric_expiration: 5m
     resource_to_telemetry_conversion:
       enabled: true
+    # Exemplars (a trace id on a histogram point) exist only in this format.
+    enable_open_metrics: true
 
 extensions:
   health_check:

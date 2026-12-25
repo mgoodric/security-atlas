@@ -59,6 +59,68 @@ func TestObservabilityExampleUsesExportedMetricNames(t *testing.T) {
 	}
 }
 
+// #3503: a point on the latency chart opens its trace only if the collector
+// exports exemplars, Prometheus stores them and the panel asks for them.
+func TestObservabilityExampleLinksLatencyToTraces(t *testing.T) {
+	const dir = "../../deploy/observability/"
+	read := func(name string, into any) {
+		t.Helper()
+		raw, err := os.ReadFile(dir + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The dashboard's JSON is YAML too.
+		if err := yaml.Unmarshal(raw, into); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+
+	var collector struct {
+		Exporters struct {
+			Prometheus struct {
+				EnableOpenMetrics bool `yaml:"enable_open_metrics"`
+			}
+		}
+	}
+	read("otel-collector-config.yaml", &collector)
+	if !collector.Exporters.Prometheus.EnableOpenMetrics {
+		t.Error("collector: the prometheus exporter needs enable_open_metrics: true")
+	}
+
+	var compose struct {
+		Services struct{ Prometheus struct{ Command []string } }
+	}
+	read("docker-compose.yml", &compose)
+	var features []string
+	for _, arg := range compose.Services.Prometheus.Command {
+		if v, ok := strings.CutPrefix(arg, "--enable-feature="); ok {
+			features = append(features, strings.Split(v, ",")...)
+		}
+	}
+	if !slices.Contains(features, "exemplar-storage") {
+		t.Error("docker-compose: prometheus needs --enable-feature=exemplar-storage")
+	}
+
+	var dash struct {
+		Panels []struct {
+			Targets []struct {
+				Expr     string
+				Exemplar bool
+			}
+		}
+	}
+	read("dashboards/security-atlas-overview.json", &dash)
+	linked := false
+	for _, p := range dash.Panels {
+		for _, tg := range p.Targets {
+			linked = linked || tg.Exemplar && strings.Contains(tg.Expr, "http_server_request_duration_seconds_bucket")
+		}
+	}
+	if !linked {
+		t.Error("dashboard: no HTTP latency query has exemplar: true")
+	}
+}
+
 type promQuery struct{ where, expr, legend string }
 
 var (

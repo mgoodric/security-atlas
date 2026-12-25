@@ -126,6 +126,7 @@
         {
           "refId": "C",
           "legendFormat": "p99",
+          "exemplar": true,
           "expr": "histogram_quantile(0.99, sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name=\"security-atlas\"}[$__rate_interval])))"
         }
       ],
