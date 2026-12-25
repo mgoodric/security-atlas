@@ -27,9 +27,6 @@ datasources:
     jsonData:
       httpMethod: POST
       timeInterval: 15s
-      # Trace-to-metrics: a span's serviceName + operation gets linked
-      # to the corresponding http_server_duration metric (scoped by the
-      # service_name label, not a metric-name prefix).
       exemplarTraceIdDestinations:
         - name: trace_id
           datasourceUid: security-atlas-tempo
@@ -44,17 +41,16 @@ datasources:
     editable: true
     jsonData:
       httpMethod: GET
-      # Trace-to-logs: a span in Tempo links to the matching log line
-      # in Loki via the trace_id label.
+      # Trace-to-logs: from a span to atlas's log lines around the same
+      # time. atlas does not write trace ids to its logs, so there is no
+      # filter by trace. `container` is the label the dashboard's log
+      # panels use too; see README.md for what your log shipper must set.
       tracesToLogsV2:
         datasourceUid: security-atlas-loki
         spanStartTimeShift: "-1m"
         spanEndTimeShift: "1m"
-        tags:
-          - key: service.name
-            value: container
-        filterByTraceID: true
-        filterBySpanID: false
+        customQuery: true
+        query: '{container=~"security-atlas-.*atlas-1"}'
       # Trace-to-metrics: jump from a slow span to the corresponding
       # latency histogram bucket.
       tracesToMetrics:
@@ -63,11 +59,12 @@ datasources:
         spanEndTimeShift: "2m"
         tags:
           - key: service.name
+            value: service_name
         queries:
           - name: "Request rate"
-            query: "sum(rate(http_server_duration_count{$$__tags}[5m]))"
+            query: "sum(rate(http_server_request_duration_seconds_count{$$__tags}[5m]))"
           - name: "Error rate"
-            query: 'sum(rate(http_server_duration_count{$$__tags,http_status_code=~"5.."}[5m]))'
+            query: 'sum(rate(http_server_request_duration_seconds_count{$$__tags,http_response_status_code=~"5.."}[5m]))'
       # Service map (Tempo derives this from trace data via metrics-
       # generator we enabled in tempo.yaml).
       serviceMap:
