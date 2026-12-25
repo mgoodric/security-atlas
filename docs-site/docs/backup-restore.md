@@ -142,7 +142,8 @@ Notes:
 ### External Postgres — backup
 
 Install a `psql` and `pg_dump` of your server's major version on the host you
-run these from. Put the passwords of your admin role and of `atlas_migrate` in
+run these from: a newer `pg_dump` writes settings an older server rejects, and
+the restore then stops. Put the passwords of your admin role and of `atlas_migrate` in
 [`~/.pgpass`](https://www.postgresql.org/docs/16/libpq-pgpass.html) (mode
 0600), and say where the server is. The same settings serve the
 [external restore](#external-postgres-restore).

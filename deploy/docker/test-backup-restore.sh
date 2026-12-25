@@ -15,9 +15,13 @@
 # refuses if one exists) and sets COMPOSE_PROJECT_NAME, which overrides the
 # file's `name:`, so it never touches a real `security-atlas` stack.
 #
-# Needs docker, curl, shasum and a `psql` + `pg_dump` of major version 16 or
-# later on PATH (the external Postgres blocks run on the host). Ports and the
-# web subnet can be moved with the RESTORE_TEST_* variables below.
+# The external Postgres blocks call `psql` and `pg_dump` on the host. The page
+# asks for the server's major version, and a runner's own may be newer (its
+# dumps then fail to restore), so this script puts 16 on PATH from the server
+# image.
+#
+# Needs docker (with `--network host`), curl and shasum. Ports and the web
+# subnet can be moved with the RESTORE_TEST_* variables below.
 #
 # Usage: deploy/docker/test-backup-restore.sh
 
@@ -52,7 +56,7 @@ if [ -n "$(docker volume ls -q --filter "label=com.docker.compose.project=${COMP
     echo "project ${COMPOSE_PROJECT_NAME} already has volumes; not mine to delete" >&2
     exit 2
 fi
-for tool in psql pg_dump curl shasum; do
+for tool in curl shasum; do
     command -v "$tool" >/dev/null || { echo "$tool is not on PATH" >&2; exit 2; }
 done
 
@@ -306,6 +310,19 @@ log "starting a separate Postgres for the external blocks"
 docker run -d --name "${EXT}" -e POSTGRES_PASSWORD=test-postgres-password \
     -p 127.0.0.1::5432 postgres:16-alpine >/dev/null
 export PGHOST=127.0.0.1 PGPASSFILE="${WORK}/pgpass" ADMIN_USER=postgres
+HOST_PATH="${PATH}"
+mkdir "${WORK}/bin"
+for tool in psql pg_dump; do
+    cat >"${WORK}/bin/${tool}" <<EOF
+#!/bin/sh
+exec docker run --rm -i --network host --user $(id -u):$(id -g) \\
+    -e PGHOST -e PGPORT -e PGPASSFILE -v "${WORK}:${WORK}" \\
+    -v "${REPO_ROOT}:${REPO_ROOT}:ro" -w "${REPO_ROOT}" \\
+    postgres:16-alpine ${tool} "\$@"
+EOF
+    chmod +x "${WORK}/bin/${tool}"
+done
+export PATH="${WORK}/bin:${PATH}"
 PGPORT="$(docker port "${EXT}" 5432/tcp | sed -n '1s/.*://p')"
 export PGPORT
 cat >"${PGPASSFILE}" <<EOF
@@ -353,6 +370,7 @@ expect_ok "RESTORE COMPLETE"
 expect_eq "external, empty: rows" "$(esql "${MARKERS}")" marker-in-backup
 expect_eq "external, empty: migrations/policies" "$(esql "${SHAPE}")" "${SHAPE_AT_BACKUP}"
 unset PGHOST PGPORT PGPASSFILE ADMIN_USER
+PATH="${HOST_PATH}"
 
 # ---------------------------------------------------------------------
 log "into an empty install: every volume removed first"
