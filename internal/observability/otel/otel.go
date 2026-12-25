@@ -47,6 +47,7 @@ import (
 	otelprom "go.opentelemetry.io/otel/exporters/prometheus"
 	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/exemplar"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
@@ -247,7 +248,25 @@ func httpServerView(inst sdkmetric.Instrument) (sdkmetric.Stream, bool) {
 		Description:     inst.Description,
 		Unit:            inst.Unit,
 		AttributeFilter: attribute.NewAllowKeysFilter(keys...),
+		// The SDK would otherwise attach the filtered-out attributes to each
+		// exemplar, which is then too large for the Prometheus reader.
+		ExemplarReservoirProviderSelector: traceLinkExemplars,
 	}, true
+}
+
+// traceLinkExemplars is the SDK's default exemplar reservoir, keeping the trace
+// and span ids and no attributes.
+func traceLinkExemplars(agg sdkmetric.Aggregation) exemplar.ReservoirProvider {
+	next := sdkmetric.DefaultExemplarReservoirProviderSelector(agg)
+	return func(attrs attribute.Set) exemplar.Reservoir {
+		return traceLinkReservoir{next(attrs)}
+	}
+}
+
+type traceLinkReservoir struct{ exemplar.Reservoir }
+
+func (r traceLinkReservoir) Offer(ctx context.Context, t time.Time, v exemplar.Value, _ []attribute.KeyValue) {
+	r.Reservoir.Offer(ctx, t, v, nil)
 }
 
 // newPropagator returns the W3C TraceContext + Baggage composite.
