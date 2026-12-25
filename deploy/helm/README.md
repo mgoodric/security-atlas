@@ -47,11 +47,8 @@ kubectl -n security-atlas run pg --image=postgres:16-alpine \
 # 2. Install, overriding the placeholder credentials. The migration role
 #    on a fresh dedicated Postgres needs superuser-equivalent rights to
 #    create the atlas_* roles; for dev, point migrateUser at `postgres`.
-#    Drop image.tag=edge once the chart's appVersion is published; until then
-#    the default images do not exist and the install times out.
 helm install security-atlas ./deploy/helm \
   --namespace security-atlas \
-  --set image.tag=edge \
   --set postgres.host=pg \
   --set postgres.migrateUser=postgres \
   --set secrets.postgresMigratePassword=devpw \
