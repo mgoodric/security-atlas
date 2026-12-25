@@ -61,6 +61,20 @@ const ROUTES = [
 ] as const;
 
 test.describe("Program help (#2149)", () => {
+  // #3461: the server HTML holds both a Suspense fallback and its content
+  // until React swaps them, so only one of them may render a page header.
+  for (const route of ["/calendar", "/calendar?view=month"]) {
+    test(`${route} sends one page header in its HTML (#3461)`, async ({
+      authedPage: page,
+    }) => {
+      const res = await page.request.get(route);
+      expect(res.ok()).toBe(true);
+      const html = await res.text();
+      expect(html.match(/<h1[ >]/g)).toHaveLength(1);
+      expect(html.match(/data-testid="help-button"/g)).toHaveLength(1);
+    });
+  }
+
   for (const r of ROUTES) {
     test(`${r.route} opens the ${r.id} help`, async ({ authedPage: page }) => {
       await page.goto(r.route);

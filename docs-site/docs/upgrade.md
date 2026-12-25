@@ -160,7 +160,7 @@ SELECT c.bound_tenant_id AS tenant_id, c.client_id, c.name,
 
 !!! warning "Finish the rollout before resetting passwords"
 
-    Upgrading to the release that ends sessions by version (#3285): finish
+    Upgrading to 3.0.0, which ends sessions by version (#3285): finish
     rolling out every server and rebuild `atlas-cli` before changing or
     resetting a password. An older build does not raise the version on a
     second reset, so that person's access tokens stay valid until they expire
@@ -283,13 +283,12 @@ SELECT tenant_id, key_id, label, last4, owner_roles, issued_by, last_used_at
 
 security-atlas publishes a container image to
 `ghcr.io/mgoodric/security-atlas` on every release tag. For production,
-pin to a **minor** tag until you have run a few upgrade cycles and trust
-the release pipeline; this gets you patches without an unattended jump
-to a new minor.
+pin to a **minor** tag; this gets you patches without an unattended jump
+to a new minor. Move to a new minor or major version deliberately.
 
 | Tag pattern       | Behavior                                                 | Use when                                                        |
 | ----------------- | -------------------------------------------------------- | --------------------------------------------------------------- |
-| `:latest`         | Every release auto-applies                               | You trust the release discipline and run non-production         |
+| `:latest`         | A breaking release installs itself, without migrations   | Never on a server that Watchtower updates                       |
 | `:1.18` (minor)   | Auto-updates within `1.18.x`, never auto-jumps to `1.19` | **Recommended for production** — patches yes, new minors opt-in |
 | `:1.18.0` (patch) | Fully manual; no auto-update                             | You want complete control over every upgrade                    |
 
@@ -427,37 +426,34 @@ $COMPOSE up -d --build
 
 For a controlled production upgrade you may still apply migrations
 **explicitly before** the server takes traffic — same idempotent runner,
-just invoked on its own:
+just invoked on its own. The block updates the checkout (to move to a tag,
+use `git fetch --tags && git checkout vX.Y.Z` in place of `git pull`), pulls
+and rebuilds the images, stops the application so the schema does not change
+under live traffic, applies the forward migrations with the `atlas-migrate`
+one-shot, and brings the new server up. `up -d` names no service: naming one
+would skip any service the release added. If a command fails, the ones after
+it do not run.
 
 ```sh
 COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env"
 
-# 1. Update the checkout, pull the third-party images, and rebuild.
-git pull            # or: git fetch --tags && git checkout vX.Y.Z
-$COMPOSE pull
-$COMPOSE build
-
-# 2. Stop the application so the schema is not changing under live traffic.
-$COMPOSE stop atlas web
-
-# 3. Apply forward migrations explicitly (idempotent; runs as atlas_migrate).
-#    The atlas-migrate one-shot is the migration runner: it applies any
-#    new migrations/sql/*.sql and records them in schema_migrations.
-$COMPOSE run --rm atlas-migrate
-
-# 4. Bring the new server up. It reconnects as atlas_app (RLS-enforced).
-#    No service names: that would skip any service the release added.
-$COMPOSE up -d
+git pull &&
+  $COMPOSE pull &&
+  $COMPOSE build &&
+  $COMPOSE stop atlas web &&
+  $COMPOSE run --rm atlas-migrate &&
+  $COMPOSE up -d
 ```
 
-Run steps 3 and 4 back to back (from v1.x, with only the read-only
-[key query](#before-you-start) between them), and freeze no audit period between them.
+Run `atlas-migrate` and `up -d` back to back, as the block does, and freeze no
+audit period between them. From v1.x, leave `&& $COMPOSE up -d` off the block,
+run the read-only [key query](#before-you-start), then run `$COMPOSE up -d`.
 Some migrations record a cutover instant that later reads pin against, such
 as evidence routing (`evidence_routing_cutover`, #2924, and
 `evidence_routing_kind_cutover`, #2973). A period frozen after the migration
 but before the new binary serves is read as frozen after the cutover, so it
-can gain records the old binary never showed it. Stopping `atlas` in step 2
-keeps the window closed.
+can gain records the old binary never showed it. Stopping `atlas`
+first keeps the window closed.
 
 <!-- prettier-ignore-start -->
 !!! note "Migration mechanism — reconciling the guidance"
@@ -1075,9 +1071,9 @@ A tenant could register an evidence kind and version with `x-redaction-rules`
 before any release bundled it. Upgrading to a release that bundles the same kind
 and version made the bundled schema replace the tenant's registration at the next
 restart, including its rules, so later pushes were stored unredacted and no
-error was raised. This affects releases from v1.18.0 up to the one carrying this
-fix: v1.18.0, v1.20.0, v1.21.0 and v2.0.0 each bundled new kinds or versions,
-and the release after v2.1.0 adds `manual.attestation.v1` 1.4.0.
+error was raised. This affects releases from v1.18.0 to v2.1.0; 3.0.0 carries
+the fix. v1.18.0, v1.20.0, v1.21.0 and v2.0.0 each bundled new kinds or
+versions, and 3.0.0 adds `manual.attestation.v1` 1.4.0.
 
 Now the rules applied are the union of the tenant's and the bundled ones. A rule
 replaces the whole value it names, so where one rule names a field and another
