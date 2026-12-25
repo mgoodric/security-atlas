@@ -1256,7 +1256,7 @@ notifications (for the v1 solo-operator deployment, that is the operator).
 
 ## Monitoring
 
-OTEL export is **off by default** — when `OTEL_EXPORTER_OTLP_ENDPOINT` is unset the SDK initializes in no-op mode and nothing is exported. Set it to your collector's OTLP endpoint to turn traces and metrics on. The companion bundle at [`deploy/observability/docker-compose.yml`](../deploy/observability/docker-compose.yml) brings up the receive side — OTel Collector + Prometheus + Tempo — for evaluation. It expects an existing Grafana (and Loki, for logs) on the same Docker network; see that bundle's [`README.md`](../deploy/observability/README.md) for the data-source wiring.
+OTEL export is **off by default** — when `OTEL_EXPORTER_OTLP_ENDPOINT` is unset the SDK initializes in no-op mode and nothing is exported. Set it to your collector's OTLP endpoint to turn traces and metrics on. The companion bundle at [`deploy/observability/docker-compose.yml`](../deploy/observability/docker-compose.yml) brings up the receive side — OTel Collector + Prometheus + Tempo — for evaluation. It expects an existing Grafana (and Loki, for logs) on the same Docker network; see that bundle's [`README.md`](../deploy/observability/README.md) for how to connect the `atlas` container to it and for the data-source wiring.
 
 Once telemetry is enabled, see [`docs/operator/observability-tuning.md`](operator/observability-tuning.md) for keeping trace-emission overhead bounded under load — in particular the `OTEL_TRACES_SAMPLER` recipe for high database query rates.
 

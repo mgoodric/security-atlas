@@ -72,7 +72,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (container) (count_over_time({container=\"security-atlas-bootstrap\"} |~ \"bootstrap complete\"[$__interval]))",
+          "expr": "sum by (container) (count_over_time({container=\"security-atlas-atlas-bootstrap-1\"} |~ \"bootstrap complete\"[$__interval]))",
           "queryType": "range"
         }
       ],
