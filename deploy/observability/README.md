@@ -119,9 +119,9 @@ sum by (container) (rate({container=~"security-atlas-.*"}[5m]))
 # Bootstrap success markers (one-shot completions)
 {container="security-atlas-atlas-bootstrap-1"} |~ "bootstrap complete"
 
-# Refused gRPC calls and authorization or audit failures. A refused HTTP
-# request is not logged: it is a row in the decision_audit_log table.
-{container="security-atlas-atlas-1"} |~ "grpc call refused|authz decide failed|audit write failed|audit-sink: "
+# Refused gRPC calls and authorization or audit failures. A request refused by
+# the role check is not logged: it is a row in the decision_audit_log table.
+{container="security-atlas-atlas-1"} |~ "grpc call refused|authz decide|audit write failed|audit-sink: "
 
 # Lines that name a tenant (atlas uses both keys)
 {container="security-atlas-atlas-1"} | logfmt | tenant_id!="" or tenant!=""
@@ -185,7 +185,7 @@ Atlas's OTel SDK should NOT attach `tenant_id` as an unbounded label on traces o
 
 ### Trace sampling
 
-In production, never sample at 100%. Sane defaults: parent-based + 5-10% root sampling. The atlas-OTel slice should expose `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` env vars so this is tunable without code changes.
+atlas keeps 10% of traces by default. To change that, set `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG`; see [`docs/operator/observability-tuning.md`](../../docs/operator/observability-tuning.md).
 
 ## Phase B + C — done (slice 121)
 

@@ -31,7 +31,7 @@ func TestObservabilityExampleUsesExportedMetricNames(t *testing.T) {
 
 	for _, q := range queries {
 		names, labels := promNames(q.expr)
-		if q.expr != "" && len(names) == 0 {
+		if len(names) == 0 {
 			t.Errorf("%s: no metric name found in %q", q.where, q.expr)
 		}
 		for _, m := range promLegend.FindAllStringSubmatch(q.legend, -1) {
