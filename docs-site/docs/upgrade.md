@@ -341,7 +341,9 @@ echo "CHECKPOINT OK: $DUMP"
 **Continue only if it printed `CHECKPOINT OK`.** These commands are for the
 compose bundle with its own Postgres. With your own Postgres
 (`DATABASE_URL_MIGRATE` points at another host), take the backup on that
-server: the bundled `postgres` is not your database.
+server, with the
+[external Postgres backup](backup-restore.md#external-postgres-backup): the
+bundled `postgres` is not your database.
 
 Confirm the checkpoint verifies (`shasum -a 256 -c ...`) **before** you
 touch the running deployment. A checkpoint you have not verified is not
@@ -1385,7 +1387,9 @@ second database and swapping the two by name. Forward migrations are not
 reversible in place.
 
 **These commands are for the compose bundle with its own Postgres.** With your
-own Postgres, restore on that server. The edge stack has other service, file
+own Postgres, restore on that server with
+[External Postgres — restore](backup-restore.md#external-postgres-restore), with
+`DUMP` set to your checkpoint (not rehearsed as a rollback). The edge stack has other service, file
 and project names: on a host that runs both, the commands below act on the
 **bundle**.
 

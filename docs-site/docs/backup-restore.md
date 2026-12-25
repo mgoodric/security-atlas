@@ -163,6 +163,7 @@ DUMP="atlas-pg-${STAMP}.sql.gz"
 
 set -o pipefail
 
+: "${PGHOST:?}" &&
 pg_dump -w -U atlas_migrate -d security_atlas --format=plain --no-owner \
   | gzip -c > "${DUMP}" &&
 gunzip -c "${DUMP}" | tail -n 10 | grep 'PostgreSQL database dump complete' &&
@@ -396,11 +397,12 @@ COMPOSE="docker compose -f deploy/docker/docker-compose.yml --env-file deploy/do
 DUMP="atlas-pg-STAMP.sql.gz"
 set -o pipefail
 
+: "${PGHOST:?}" "${ADMIN_USER:?}" &&
 shasum -a 256 -c "$DUMP.sha256" &&
 gunzip -c "$DUMP" | tail -n 10 | grep 'PostgreSQL database dump complete' &&
 gunzip -c "$DUMP" | grep -c '^COPY public.schema_migrations ' &&
 $COMPOSE stop atlas web atlas-migrate atlas-bootstrap &&
-psql -w -U "${ADMIN_USER:?}" -d postgres -v ON_ERROR_STOP=1 \
+psql -w -U "$ADMIN_USER" -d postgres -v ON_ERROR_STOP=1 \
   -c 'DROP DATABASE IF EXISTS atlas_restore;' -c 'CREATE DATABASE atlas_restore;' &&
 psql -w -U "$ADMIN_USER" -d atlas_restore -v ON_ERROR_STOP=1 \
   -f migrations/bootstrap/01-roles.sql &&

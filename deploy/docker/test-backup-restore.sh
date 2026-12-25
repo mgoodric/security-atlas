@@ -230,6 +230,13 @@ mv "${ENV_FILE}.bak" "${ENV_FILE}"
 expect_stop "RESTORE COMPLETE"
 unchanged "missing required variable"
 
+# A complete dump of some other database is refused.
+"${COMPOSE[@]}" exec -T postgres pg_dump -U postgres -d postgres --no-owner </dev/null | gzip -c >"${BAD}"
+shasum -a 256 "${BAD}" >"${BAD}.sha256"
+run "${BACKUP_DOC}" restore "${BAD}"
+expect_stop "RESTORE COMPLETE"
+unchanged "dump of the wrong database"
+
 # A statement that fails part way through a complete, matching dump stops the
 # restore before the swap.
 gunzip -c "${GOOD}" \
@@ -345,6 +352,9 @@ esql "ALTER ROLE atlas_migrate PASSWORD 'test-atlas-migrate-password'" >/dev/nul
 gunzip -c "${GOOD}" | psql -w -U atlas_migrate -d security_atlas -v ON_ERROR_STOP=1 -q >/dev/null
 
 sleep 1
+# Without PGHOST, libpq would quietly use whatever server is local.
+PGHOST='' run "${BACKUP_DOC}" external-backup
+expect_stop "BACKUP OK"
 run "${BACKUP_DOC}" external-backup
 expect_ok "BACKUP OK"
 new_dump
@@ -352,6 +362,9 @@ EXT_DUMP="${DUMP}"
 add_marker esql marker-later
 
 BEFORE="$(esql "${MARKERS}") $(esql "${DATABASES}" postgres)"
+PGHOST='' run "${BACKUP_DOC}" external-restore "${EXT_DUMP}"
+expect_stop "RESTORE COMPLETE"
+expect_eq "external, PGHOST unset" "$(esql "${MARKERS}") $(esql "${DATABASES}" postgres)" "${BEFORE}"
 ADMIN_USER='' run "${BACKUP_DOC}" external-restore "${EXT_DUMP}"
 expect_stop "RESTORE COMPLETE"
 expect_eq "external, ADMIN_USER unset" "$(esql "${MARKERS}") $(esql "${DATABASES}" postgres)" "${BEFORE}"
