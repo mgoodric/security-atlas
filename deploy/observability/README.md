@@ -1,6 +1,6 @@
 # security-atlas observability backplane
 
-OTel Collector + Prometheus + Tempo + Grafana data-source provisioning + a starter dashboard. Sits alongside the existing Loki + Promtail + Grafana stack (which handles logs end-to-end today). Brings up metrics + traces once the atlas-OTel SDK slice ships.
+OTel Collector + Prometheus + Tempo + Grafana data-source provisioning + a starter dashboard. Sits alongside the existing Loki + Promtail + Grafana stack (which handles logs end-to-end today). Brings up metrics + traces once atlas is connected to it.
 
 ## Three signals, three statuses
 
@@ -20,7 +20,7 @@ OTel Collector + Prometheus + Tempo + Grafana data-source provisioning + a start
 | `tempo.yaml`                              | Single-node Tempo with local filesystem backend, 7-day retention, OTLP receiver. metrics-generator enabled for service-graph + span-metrics (Tempo can synthesize RED metrics from traces, useful before the atlas-OTel slice lands). |
 | `atlas-network.yml`                       | Override for the self-host bundle: adds the atlas service to the `personal-ai` network.                                                                                                                                               |
 | `grafana-datasources.yaml`                | Provisioning file for Grafana — three data sources (Prometheus, Tempo, Loki) with trace-to-logs + trace-to-metrics + exemplar correlation wired.                                                                                      |
-| `dashboards/security-atlas-overview.json` | Starter dashboard. Three sections — Logs (works today via Loki), Metrics (lights up post atlas-OTel slice), Traces (same). Importable via Grafana UI → Dashboards → Import.                                                           |
+| `dashboards/security-atlas-overview.json` | Starter dashboard. Three sections — Logs (via Loki), Metrics (panels still query older metric names), Traces. Importable via Grafana UI → Dashboards → Import.                                                                        |
 
 ## Run it as an example (a fresh setup of your own)
 
@@ -133,7 +133,7 @@ done
 sleep 45
 
 # 4. The metric, in Prometheus
-curl -sG http://localhost:9090/api/v1/query --data-urlencode 'query=http_server_duration_count{service_name="security-atlas"}' | jq
+curl -sG http://localhost:9090/api/v1/query --data-urlencode 'query=http_server_request_duration_seconds_count{service_name="security-atlas"}' | jq
 
 # 5. The traces, in Tempo
 curl -s 'http://localhost:3200/api/search?tags=service.name%3Dsecurity-atlas&limit=5' | jq
@@ -142,7 +142,7 @@ curl -s 'http://localhost:3200/api/search?tags=service.name%3Dsecurity-atlas&lim
 curl -s http://localhost:9090/api/v1/targets | jq -r '.data.activeTargets[] | "\(.labels.job) \(.health)"'
 ```
 
-With your own Grafana: Explore → Tempo → search for `service.name=security-atlas` → open a trace → expand a span → "Logs for this span" looks up the matching atlas log line in Loki by `trace_id`.
+With your own Grafana: Explore → Tempo → search for `service.name=security-atlas`.
 
 ## Operational notes
 
@@ -174,7 +174,7 @@ In production, never sample at 100%. Sane defaults: parent-based + 5-10% root sa
 
 ## Phase B + C — done (slice 121)
 
-Slice 121 wired the atlas OTel SDK end-to-end. With this bundle deployed and [atlas connected](#connect-atlas-to-the-collector), the trace-to-log correlation in Grafana lights up end-to-end and the Metrics / Traces sections of `dashboards/security-atlas-overview.json` populate.
+Slice 121 wired the atlas OTel SDK end-to-end. With this bundle deployed and [atlas connected](#connect-atlas-to-the-collector), traces reach Tempo and metrics reach Prometheus. The metric panels of `dashboards/security-atlas-overview.json` and the trace-to-metrics links in `grafana-datasources.yaml` still query older metric names, so they stay empty.
 
 What's wired on the atlas side:
 
@@ -182,5 +182,5 @@ What's wired on the atlas side:
 - HTTP server: `otelhttp.NewHandler(root, "atlas-http")` at the outermost middleware layer; `/health`, `/metrics`, `/v1/version`, `/v1/install-state` excluded from spans (high-frequency probes).
 - DB pool: every `pgxpool.New` call goes through `atlasotel.NewTracedPool`, which attaches the `otelpgx` tracer. Every SQL query becomes a child span under the request span; `db.statement` carries the parameterized form (`$N` placeholders, never inline values).
 - NATS: producer-side span on each `Publish`, W3C `traceparent` header injected into the message; consumer extracts it and starts a linked child span. Evidence ingest becomes one trace from HTTP push → publisher span → consumer span → DB write.
-- Go runtime metrics (`runtime.go.goroutines`, `runtime.go.gc.*`, `runtime.go.mem.*`, etc.) auto-emitted at 15s cadence.
+- Go runtime metrics (`go_goroutine_count`, `go_memory_used_bytes`, etc. in Prometheus) auto-emitted at 15s cadence.
 - Opt-in `/metrics` Prometheus scrape endpoint via `ATLAS_METRICS_FALLBACK_ENABLE=true`. OFF by default — when on, operators MUST gate at the network layer (it's an unauthenticated read surface).

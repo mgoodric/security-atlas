@@ -35,7 +35,7 @@ atlas: opentelemetry: enabled endpoint=http://otel-collector:4317 sampler=parent
 
 (or `atlas: opentelemetry: disabled (OTEL_EXPORTER_OTLP_ENDPOINT not set)` in no-op mode).
 
-The docker-compose dev bundle ships an OTel Collector + Tempo + Prometheus + Grafana stack at `deploy/observability/`; bring it up with `just observability-up` and confirm traces appear in Tempo's UI.
+To receive the data, [`deploy/observability/`](../deploy/observability/README.md) holds an example OTel Collector + Prometheus + Tempo stack. It does not include Grafana. The self-host bundle is not on the example's network, so follow that README to connect atlas and to check that metrics and traces arrive.
 
 See the slice 121 decisions log at `docs/audit-log/121-atlas-otel-sdk-decisions.md` for the full design trail (sampler choice, NATS propagation, security guards, etc.).
 
