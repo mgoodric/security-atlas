@@ -42,7 +42,7 @@
 # Collector has buffered data). Upgrade them manually after reading
 # release notes — auto-upgrade on this tier is dangerous.
 
-name: security-atlas-observability
+name: atlas-observability-example
 
 services:
   # --------------------------------------------------------------------

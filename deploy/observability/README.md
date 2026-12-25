@@ -55,9 +55,11 @@ The `otel-collector` container has no Docker healthcheck, because its image hold
 
 The folder and project name do not isolate everything. The container names (`otel-collector`, `prometheus`, `tempo`) and the published ports are fixed in the compose file, so it cannot run beside another stack that uses them. The ports are published on every interface of the Docker host, with no authentication, so run it only on a network you trust.
 
+If you already run this file under its old project name, keep using `-p security-atlas-observability` in every command, or you start with new, empty volumes.
+
 If you also run your own Grafana on that network:
 
-- Copy `grafana-datasources.yaml` into its `provisioning/datasources/` folder and restart it.
+- Copy `grafana-datasources.yaml` to `provisioning/datasources/security-atlas.yaml` in its folder, then restart it. Don't overwrite a file that is already there.
 - Import `dashboards/security-atlas-overview.json` (Dashboards → New → Import).
 
 ## Verify logs end-to-end (Phase A — works today)
@@ -88,9 +90,7 @@ These work against the current atlas binary (which emits `slog.TextHandler` form
 
 ## Verify metrics + traces (Phase B — needs atlas-OTel slice)
 
-After the atlas-OTel slice merges and atlas restarts with `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317` set in the atlas `.env`:
-
-Run these from the root of this repo (the token is read from `deploy/docker/.env`):
+After the atlas-OTel slice merges and atlas restarts with `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317` set in the atlas `.env`, run these from the root of this repo (the token is read from `deploy/docker/.env`):
 
 ```bash
 # 1. Generate some traffic

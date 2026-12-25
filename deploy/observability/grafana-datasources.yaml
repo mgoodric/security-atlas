@@ -4,7 +4,7 @@
 # from the example folder ($HOME/atlas-observability-example) into that
 # Grafana's provisioning folder as:
 #   provisioning/datasources/security-atlas.yaml
-# then restart that Grafana.
+# then restart that Grafana. Don't overwrite a file that is already there.
 #
 # Verify in Grafana UI → Connections → Data sources — should show three
 # new entries (security-atlas-prometheus, security-atlas-tempo,
