@@ -216,9 +216,10 @@ helm get manifest security-atlas -n security-atlas --revision "$REV" |
 ```
 
 **If `helm upgrade` has already created a new Secret,** set `REV` to the last
-revision from before that upgrade. This puts back the three generated values and
-leaves the rest of the Secret as the upgrade set it. API keys, SCIM credentials
-and links created since the upgrade stop working:
+revision from before that upgrade with status `superseded` or `deployed`; skip
+`failed` ones, because they can hold new values too. This puts back the three
+generated values and leaves the rest of the Secret as the upgrade set it. API
+keys, SCIM credentials and links created since the upgrade stop working:
 
 ```sh
 REV=<revision>
