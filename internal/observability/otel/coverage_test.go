@@ -6,7 +6,7 @@
 //     idempotent shutdown the result hands back.
 //   - buildResource (default + Options-attribute paths).
 //   - buildTraceExporter / buildMetricExporter (grpc / http / unsupported).
-//   - samplerFromEnv (env unset, ratio env set).
+//   - samplerFromEnv lives in sampler_test.go.
 //   - newShutdown's first-call vs. idempotent second-call branches.
 //   - All nine NATS-helpers in nats.go (header carrier Get/Set/Keys,
 //     Inject/Extract context, Start{Publish,Consume}Span, natsAttrs +/-
@@ -348,48 +348,6 @@ func TestBuildMetricExporter_HTTPandGRPCandError(t *testing.T) {
 			_ = exp.Shutdown(ctx)
 		})
 	}
-}
-
-// ---------------------------------------------------------------------
-// samplerFromEnv — env-unset + env-set branches
-// ---------------------------------------------------------------------
-
-// TestSamplerFromEnv asserts both branches. The function intentionally
-// returns a non-nil sampler in both cases (the env-var presence flips an
-// internal flag that's currently a no-op stub, see otel.go comments —
-// we cover the branch nonetheless to lock the behaviour and surface any
-// future divergence).
-func TestSamplerFromEnv(t *testing.T) {
-	t.Run("env-unset-default-ratio", func(t *testing.T) {
-		t.Setenv("OTEL_TRACES_SAMPLER", "")
-		t.Setenv("OTEL_TRACES_SAMPLER_ARG", "")
-		s := samplerFromEnv()
-		if s == nil {
-			t.Fatal("nil sampler")
-		}
-		// Sampler.Description ≈ "ParentBased{root:TraceIDRatioBased{0.1}, ...}"
-		if !strings.Contains(s.Description(), "ParentBased") {
-			t.Errorf("sampler description = %q; want ParentBased", s.Description())
-		}
-	})
-	t.Run("env-set-flag-only", func(t *testing.T) {
-		// When OTEL_TRACES_SAMPLER is set the function takes the
-		// env-aware branch (currently a no-op stub per the comments
-		// in samplerFromEnv) but still returns the explicit
-		// ParentBased/TraceIDRatioBased default. The branch coverage is
-		// what we lock; we use `parentbased_traceidratio` to avoid the
-		// SDK's "unsupported sampler" stderr warning for unrecognized
-		// names.
-		t.Setenv("OTEL_TRACES_SAMPLER", "parentbased_traceidratio")
-		t.Setenv("OTEL_TRACES_SAMPLER_ARG", "0.5")
-		s := samplerFromEnv()
-		if s == nil {
-			t.Fatal("nil sampler")
-		}
-		if !strings.Contains(s.Description(), "ParentBased") {
-			t.Errorf("sampler description = %q; want ParentBased", s.Description())
-		}
-	})
 }
 
 // ---------------------------------------------------------------------

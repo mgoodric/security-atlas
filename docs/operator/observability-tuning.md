@@ -55,26 +55,53 @@ OTEL_TRACES_SAMPLER_ARG=0.1     # keep ~10% of root traces; drop the rest
 - `OTEL_TRACES_SAMPLER_ARG` is the kept fraction. `0.1` keeps 10%; drop it
   further (`0.05`, `0.01`) if collector ingest is still the bottleneck at
   very high DB rates. Raise it toward `1.0` only while actively debugging.
+- Set both lines. With the sampler named and no argument, the ratio is the
+  OpenTelemetry default of `1.0`: every trace is kept.
 
-Verify the change took effect on the next start — atlas logs the active
-sampler:
+Verify the change took effect on the next start. atlas logs the sampler in
+use:
 
 ```
 atlas: opentelemetry: enabled endpoint=http://otel-collector:4317 sampler=parentbased_traceidratio sampler_arg=0.1 ...
 ```
 
+`sampler_arg` is printed only for the two ratio samplers.
+
+### Accepted values
+
+Names are matched without regard to case or surrounding spaces.
+
+| `OTEL_TRACES_SAMPLER`      | Keeps                                  | `OTEL_TRACES_SAMPLER_ARG` |
+| -------------------------- | -------------------------------------- | ------------------------- |
+| _(unset)_                  | 10% of root traces; follows the parent | `(0, 1]`, default `0.1`   |
+| `always_on`                | everything                             | ignored                   |
+| `always_off`               | nothing                                | ignored                   |
+| `traceidratio`             | the ratio of all traces                | `[0, 1]`, default `1.0`   |
+| `parentbased_always_on`    | every root trace; follows the parent   | ignored                   |
+| `parentbased_always_off`   | no root trace; follows the parent      | ignored                   |
+| `parentbased_traceidratio` | the ratio of roots; follows the parent | `[0, 1]`, default `1.0`   |
+
+A value atlas cannot use never stops the start. atlas logs a warning that
+names the variable, the value and the sampler used instead:
+
+```
+level=WARN msg="atlas: opentelemetry: unusable sampling setting" variable=OTEL_TRACES_SAMPLER value=jaeger_remote using="parentbased_traceidratio 0.1"
+```
+
+- An unrecognized name (`jaeger_remote`, `parentbased_jaeger_remote` and
+  `xray` included) is treated as unset.
+- An unusable argument is treated as unset: `1.0` with a ratio sampler
+  named, `0.1` without one.
+
+The OpenTelemetry SDK may report the same value in a line of its own.
+
 ### Note on the default
 
-atlas already **defaults** to `parentbased_traceidratio` at `0.1`
-(`internal/observability/otel/otel.go`), so a fresh deployment is sampled
-at 10% out of the box — you only reach for this recipe to push the ratio
-lower under exceptional DB load, or to confirm/pin the value explicitly
-in your env file.
-
-(The slice 332 audit's F-OTEL-2 observation described the default as
-`parentbased_always_on`; that was a stale reading of the slice 121 design
-trail. The shipped default is the ratio sampler. Recorded in the slice
-381 decisions log, D3.)
+With `OTEL_TRACES_SAMPLER` unset, atlas samples with
+`parentbased_traceidratio` at `0.1`
+(`internal/observability/otel/sampler.go`), not the SDK's own default of
+`parentbased_always_on`. A fresh deployment is sampled at 10% out of the
+box.
 
 ---
 
@@ -97,7 +124,8 @@ needs a scrape target.
 
 - [`docs/observability.md`](../observability.md) — enable/verify baseline,
   external audit-log sink, OTel ↔ audit-sink composition.
-- `internal/observability/otel/otel.go` — SDK init + sampler resolution.
+- `internal/observability/otel/otel.go` — SDK init.
+- `internal/observability/otel/sampler.go` — sampler resolution.
 - `internal/observability/otel/pgx.go` — the per-query tracer wiring.
 - `docs/audits/332-performance-audit-report.md` — F-OTEL-2, the finding
   this runbook answers.
