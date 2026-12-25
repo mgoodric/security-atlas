@@ -47,11 +47,8 @@ kubectl -n security-atlas run pg --image=postgres:16-alpine \
 # 2. Install, overriding the placeholder credentials. The migration role
 #    on a fresh dedicated Postgres needs superuser-equivalent rights to
 #    create the atlas_* roles; for dev, point migrateUser at `postgres`.
-#    Drop image.tag=edge once the chart's appVersion is published; until then
-#    the default images do not exist and the install times out.
 helm install security-atlas ./deploy/helm \
   --namespace security-atlas \
-  --set image.tag=edge \
   --set postgres.host=pg \
   --set postgres.migrateUser=postgres \
   --set secrets.postgresMigratePassword=devpw \
@@ -146,9 +143,8 @@ on `deployment/security-atlas-atlas`, and on `deployment/security-atlas-minio`
 too if the MinIO credentials changed. With the inline Secret, changing a
 `secrets.*` value restarts them by itself. After editing that Secret
 with `kubectl`, run `kubectl rollout restart` on both. If you deleted it, do not
-restart anything yet: run `helm upgrade` first, which creates it again with new
-generated values. That restarts both if `secrets.bearerHashKey` is unset; if you
-set it, run `kubectl rollout restart` afterwards.
+restart anything or upgrade yet:
+[get the old values back](#if-the-inline-secret-was-deleted) first.
 
 ### Default credentials
 
@@ -172,9 +168,15 @@ Any value you set inline must be long and random (`openssl rand -hex 32`).
 - **The password is seeded once.** A changed value does not change an existing
   account: change or reset it as the install guide describes.
 - **Reinstalling against the same database.** `helm uninstall` removes the
-  Secret, not your database. The new install generates new values: API keys,
-  SCIM credentials and unused invite links stop working, and the account keeps
-  its old password. Save the Secret first, or set the values yourself.
+  Secret and, without `--keep-history`, Helm's record of it, but not your
+  database. Save the Secret first, or set the values yourself. Otherwise the new
+  install generates new values for what you left unset, and they cost this:
+  - without `secrets.bearerHashKey`, API keys, SCIM credentials and unused
+    invite and password-reset links stop working;
+  - the account keeps its old password, so a newly generated one does not sign
+    in;
+  - the bootstrap token gets a new value, unless `secrets.bootstrapToken` is
+    `none`.
 - **Turning the bootstrap token off.** Set `secrets.bootstrapToken=none`. It
   stays off on later upgrades until you set a value.
 - **Switching to `secrets.existingSecret`** makes Helm delete the chart's Secret
@@ -193,6 +195,48 @@ A failed install or upgrade leaves the migration Job's Secret, which holds the
 ```sh
 kubectl -n security-atlas delete secret security-atlas-migrate
 ```
+
+### If the inline Secret was deleted
+
+Helm's release history normally still has the old values. Do not use
+`helm rollback` to get them back: it also brings back that revision's images,
+and an old server must not run on a newer database. Put back only the values.
+The commands below print no credentials. The values are the ones Helm rendered,
+so later `kubectl` edits to the Secret are not in them.
+
+**If you have not run `helm upgrade` since, or it failed and the Secret is still
+missing,** set `REV` to the revision with status `deployed`:
+
+```sh
+helm history security-atlas -n security-atlas
+REV=<revision>
+helm get manifest security-atlas -n security-atlas --revision "$REV" |
+  awk '/^---/{p=0} /^# Source: .*\/templates\/secret\.yaml$/{p=1} p' |
+  kubectl -n security-atlas create -f -
+```
+
+**If `helm upgrade` has already created a new Secret,** set `REV` to the last
+revision from before that upgrade with status `superseded` or `deployed`; skip
+`failed` ones, because they can hold new values too. This puts back the three
+generated values and leaves the rest of the Secret as the upgrade set it. API
+keys, SCIM credentials and links created since the upgrade stop working:
+
+```sh
+REV=<revision>
+helm get manifest security-atlas -n security-atlas --revision "$REV" |
+  awk '/^---/{p=0} /^# Source: .*\/templates\/secret\.yaml$/{p=1} p' |
+  kubectl create --dry-run=client -o json -f - |
+  jq '{stringData: (.stringData | {BEARER_HASH_KEY, ATLAS_BOOTSTRAP_TOKEN, ATLAS_DEFAULT_USER_PASSWORD})}' |
+  kubectl -n security-atlas patch secret security-atlas-secrets \
+    --type merge --patch-file /dev/stdin
+kubectl -n security-atlas rollout restart deployment/security-atlas-atlas
+```
+
+If the old values are not there, run `helm upgrade`, which creates the Secret
+with new generated values. See "Reinstalling against the same database" above
+for what they cost. The upgrade restarts atlas and MinIO if
+`secrets.bearerHashKey` is unset; if you set it, run `kubectl rollout restart`
+yourself.
 
 ## OAuth signing key
 
