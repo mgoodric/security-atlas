@@ -146,9 +146,8 @@ on `deployment/security-atlas-atlas`, and on `deployment/security-atlas-minio`
 too if the MinIO credentials changed. With the inline Secret, changing a
 `secrets.*` value restarts them by itself. After editing that Secret
 with `kubectl`, run `kubectl rollout restart` on both. If you deleted it, do not
-restart anything yet: run `helm upgrade` first, which creates it again with new
-generated values. That restarts both if `secrets.bearerHashKey` is unset; if you
-set it, run `kubectl rollout restart` afterwards.
+restart anything or upgrade yet:
+[get the old values back](#if-the-inline-secret-was-deleted) first.
 
 ### Default credentials
 
@@ -172,9 +171,15 @@ Any value you set inline must be long and random (`openssl rand -hex 32`).
 - **The password is seeded once.** A changed value does not change an existing
   account: change or reset it as the install guide describes.
 - **Reinstalling against the same database.** `helm uninstall` removes the
-  Secret, not your database. The new install generates new values: API keys,
-  SCIM credentials and unused invite links stop working, and the account keeps
-  its old password. Save the Secret first, or set the values yourself.
+  Secret and, without `--keep-history`, Helm's record of it, but not your
+  database. Save the Secret first, or set the values yourself. Otherwise the new
+  install generates new values for what you left unset, and they cost this:
+  - without `secrets.bearerHashKey`, API keys, SCIM credentials and unused
+    invite and password-reset links stop working;
+  - the account keeps its old password, so a newly generated one does not sign
+    in;
+  - the bootstrap token gets a new value, unless `secrets.bootstrapToken` is
+    `none`.
 - **Turning the bootstrap token off.** Set `secrets.bootstrapToken=none`. It
   stays off on later upgrades until you set a value.
 - **Switching to `secrets.existingSecret`** makes Helm delete the chart's Secret
@@ -193,6 +198,38 @@ A failed install or upgrade leaves the migration Job's Secret, which holds the
 ```sh
 kubectl -n security-atlas delete secret security-atlas-migrate
 ```
+
+### If the inline Secret was deleted
+
+Helm's release history normally still has it, credentials included. Look before
+you run `helm upgrade` (this prints the credentials):
+
+```sh
+helm get manifest security-atlas -n security-atlas
+```
+
+If `security-atlas-secrets` is in the output, roll back to the current revision.
+That creates the Secret again with the same values:
+
+```sh
+helm history security-atlas -n security-atlas   # the last line is current
+helm rollback security-atlas <revision> -n security-atlas
+```
+
+The values are the ones Helm rendered, so later `kubectl` edits to the Secret
+are not in them.
+
+If you already ran `helm upgrade`, the current revision has the new values. Use
+the last revision from before that upgrade: check it with
+`helm get manifest ... --revision <revision>`, roll back to it (this brings back
+the rest of that revision too), run `kubectl rollout restart` as above, then
+redo the upgrade.
+
+If the old values are not there, run `helm upgrade`, which creates the Secret
+with new generated values. See "Reinstalling against the same database" above
+for what they cost. The upgrade restarts atlas and MinIO if
+`secrets.bearerHashKey` is unset; if you set it, run `kubectl rollout restart`
+yourself.
 
 ## OAuth signing key
 
