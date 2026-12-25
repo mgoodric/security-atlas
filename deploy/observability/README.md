@@ -21,46 +21,41 @@ OTel Collector + Prometheus + Tempo + Grafana data-source provisioning + a start
 | `grafana-datasources.yaml`                | Provisioning file for Grafana — three data sources (Prometheus, Tempo, Loki) with trace-to-logs + trace-to-metrics + exemplar correlation wired.                                                                                      |
 | `dashboards/security-atlas-overview.json` | Starter dashboard. Three sections — Logs (works today via Loki), Metrics (lights up post atlas-OTel slice), Traces (same). Importable via Grafana UI → Dashboards → Import.                                                           |
 
-## Deploy on Unraid
+## Run it as an example (a fresh setup of your own)
+
+This compose file is an example for a new setup. Do not copy these files into the folder of a monitoring stack that is maintained elsewhere: that stack applies its own files, and yours would replace them until its next apply.
+
+Give the example its own folder and its own project name, from the root of this repo:
 
 ```bash
-# 1. Stage files
-SSH_AUTH_SOCK="" ssh -i /tmp/unraid_key2 -o IdentitiesOnly=yes -o "IdentityAgent none" \
-    root@192.168.1.246 "mkdir -p /mnt/user/appdata/observability/dashboards"
+# 1. A folder of its own
+EXAMPLE_DIR="$HOME/atlas-observability-example"
+mkdir -p "$EXAMPLE_DIR"
+cp deploy/observability/docker-compose.yml \
+   deploy/observability/otel-collector-config.yaml \
+   deploy/observability/prometheus.yml \
+   deploy/observability/tempo.yaml \
+   "$EXAMPLE_DIR/"
 
-scp -i /tmp/unraid_key2 -o IdentitiesOnly=yes -o "IdentityAgent none" \
-    deploy/observability/docker-compose.yml \
-    deploy/observability/otel-collector-config.yaml \
-    deploy/observability/prometheus.yml \
-    deploy/observability/tempo.yaml \
-    root@192.168.1.246:/mnt/user/appdata/observability/
+# 2. The compose file expects this network to exist
+docker network inspect personal-ai >/dev/null 2>&1 || docker network create personal-ai
 
-scp -i /tmp/unraid_key2 -o IdentitiesOnly=yes -o "IdentityAgent none" \
-    deploy/observability/dashboards/security-atlas-overview.json \
-    root@192.168.1.246:/mnt/user/appdata/observability/dashboards/
+# 3. Bring up the stack under its own project name
+cd "$EXAMPLE_DIR"
+docker compose -p atlas-observability-example up -d
 
-# 2. Bring up the stack
-SSH_AUTH_SOCK="" ssh -i /tmp/unraid_key2 -o IdentitiesOnly=yes -o "IdentityAgent none" \
-    root@192.168.1.246 \
-    "cd /mnt/user/appdata/observability && docker compose up -d"
-
-# 3. Wire Grafana data sources (one-time setup)
-scp -i /tmp/unraid_key2 -o IdentitiesOnly=yes -o "IdentityAgent none" \
-    deploy/observability/grafana-datasources.yaml \
-    root@192.168.1.246:/mnt/user/appdata/Grafana/provisioning/datasources/security-atlas.yaml
-
-SSH_AUTH_SOCK="" ssh -i /tmp/unraid_key2 -o IdentitiesOnly=yes -o "IdentityAgent none" \
-    root@192.168.1.246 "docker restart Grafana"
-
-# 4. Verify
-curl -s http://192.168.1.246:13133/ | head -1     # OTel Collector health
-curl -s http://192.168.1.246:9090/-/ready         # Prometheus
-curl -s http://192.168.1.246:3200/ready           # Tempo
-
-# 5. Import the dashboard (Grafana UI):
-#    Dashboards → New → Import → paste contents of
-#    dashboards/security-atlas-overview.json
+# 4. Verify, on the Docker host
+curl -s http://localhost:13133/ | head -1     # OTel Collector health
+curl -s http://localhost:9090/-/ready         # Prometheus
+curl -s http://localhost:3200/ready           # Tempo (ready after about 30s)
 ```
+
+The folder and project name do not isolate everything. The container names (`otel-collector`, `prometheus`, `tempo`) and the published ports are fixed in the compose file, so it cannot run beside another stack that uses them. The ports are published on every interface of the Docker host, with no authentication, so run it only on a network you trust.
+
+If you also run your own Grafana on that network:
+
+- Copy `grafana-datasources.yaml` into its `provisioning/datasources/` folder and restart it.
+- Import `dashboards/security-atlas-overview.json` (Dashboards → New → Import).
 
 ## Verify logs end-to-end (Phase A — works today)
 
@@ -90,21 +85,21 @@ These work against the current atlas binary (which emits `slog.TextHandler` form
 
 ## Verify metrics + traces (Phase B — needs atlas-OTel slice)
 
-After the atlas-OTel slice merges and atlas restarts with `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317` set in `/mnt/user/appdata/security-atlas/.env`:
+After the atlas-OTel slice merges and atlas restarts with `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317` set in the atlas `.env`:
 
 ```bash
 # 1. Generate some traffic
-TOKEN=$(grep ATLAS_BOOTSTRAP_TOKEN /mnt/user/appdata/security-atlas/.env | cut -d= -f2)
+TOKEN=$(grep ATLAS_BOOTSTRAP_TOKEN deploy/docker/.env | cut -d= -f2)
 for i in $(seq 1 20); do
-    curl -s -H "Authorization: Bearer $TOKEN" http://192.168.1.246:8087/v1/anchors > /dev/null
+    curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8080/v1/anchors > /dev/null
     sleep 0.5
 done
 
 # 2. Verify metrics in Prometheus
-curl -s 'http://192.168.1.246:9090/api/v1/query?query=http_server_duration_count%7Bservice_name%3D%22security-atlas%22%7D' | jq
+curl -s 'http://localhost:9090/api/v1/query?query=http_server_duration_count%7Bservice_name%3D%22security-atlas%22%7D' | jq
 
 # 3. Verify traces in Tempo
-curl -s 'http://192.168.1.246:3200/api/search?tags=service.name%3Dsecurity-atlas&limit=5' | jq
+curl -s 'http://localhost:3200/api/search?tags=service.name%3Dsecurity-atlas&limit=5' | jq
 
 # 4. Verify trace-to-logs correlation in Grafana UI:
 #    Explore → Tempo → search for service.name=security-atlas →
@@ -142,7 +137,7 @@ In production, never sample at 100%. Sane defaults: parent-based + 5-10% root sa
 
 ## Phase B + C — done (slice 121)
 
-Slice 121 wired the atlas OTel SDK end-to-end. With this bundle deployed AND `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317` set in `/mnt/user/appdata/security-atlas/.env`, the trace-to-log correlation in Grafana lights up end-to-end and the Metrics / Traces sections of `dashboards/security-atlas-overview.json` populate.
+Slice 121 wired the atlas OTel SDK end-to-end. With this bundle deployed AND `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317` set in the atlas `.env`, the trace-to-log correlation in Grafana lights up end-to-end and the Metrics / Traces sections of `dashboards/security-atlas-overview.json` populate.
 
 What's wired on the atlas side:
 
@@ -163,17 +158,17 @@ docker logs security-atlas-atlas 2>&1 | grep "opentelemetry:"
 # Expected: atlas: opentelemetry: enabled endpoint=http://otel-collector:4317 sampler=parentbased_traceidratio sampler_arg=0.1 ...
 
 # 2. Drive traffic.
-TOKEN=$(grep ATLAS_BOOTSTRAP_TOKEN /mnt/user/appdata/security-atlas/.env | cut -d= -f2)
+TOKEN=$(grep ATLAS_BOOTSTRAP_TOKEN deploy/docker/.env | cut -d= -f2)
 for i in $(seq 1 20); do
-    curl -s -H "Authorization: Bearer $TOKEN" http://192.168.1.246:8087/v1/anchors > /dev/null
+    curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8080/v1/anchors > /dev/null
     sleep 0.5
 done
 
 # 3. Verify traces in Tempo (via the OTel Collector).
-curl -s 'http://192.168.1.246:3200/api/search?tags=service.name%3Dsecurity-atlas&limit=5' | jq
+curl -s 'http://localhost:3200/api/search?tags=service.name%3Dsecurity-atlas&limit=5' | jq
 
 # 4. Verify metrics in Prometheus (via the OTel Collector → prometheus exporter).
-curl -s 'http://192.168.1.246:9090/api/v1/query?query=http_server_request_duration_seconds_count%7Bservice_name%3D%22security-atlas%22%7D' | jq
+curl -s 'http://localhost:9090/api/v1/query?query=http_server_request_duration_seconds_count%7Bservice_name%3D%22security-atlas%22%7D' | jq
 
 # 5. Verify trace-to-logs correlation in Grafana UI:
 #    Explore → Tempo → search for service.name=security-atlas →
