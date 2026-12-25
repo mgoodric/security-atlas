@@ -2739,10 +2739,12 @@ jobs:
       # log D3 + slice 090 (which bumped v1.1.3 → v1.1.4 because the
       # v1.1.3 pin's transitive x/tools@v0.23.0 dependency contained a
       # constant-folding pattern Go 1.26 rejects — silent install
-      # failure on every PR until the bump).
+      # failure on every PR until the bump). v1.2.0 (#3475) is the first
+      # release whose x/tools handles Go 1.27 embedded-field keys in struct
+      # literals (golang/go#78553); v1.1.4 panicked on them.
       - name: Install govulncheck
-        run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
-      # govulncheck exits non-zero ONLY when a vulnerability is reachable
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.2.0
+      # govulncheck reports a vulnerability only when it is reachable
       # from the analyzed binary's call graph — call-graph filtering is
       # the highest signal-to-noise property of the tool. There is no
       # severity flag; reachability IS the threshold. See decisions log
@@ -2756,21 +2758,30 @@ jobs:
           set -o pipefail
           govulncheck -format text ./... | tee govulncheck.txt
           rc_text=$?
-          govulncheck -format sarif ./... > govulncheck.sarif || true
+          govulncheck -format sarif ./... > govulncheck.sarif
+          rc_sarif=$?
           set -e
           echo "exit_code=$rc_text" >> "$GITHUB_OUTPUT"
           allowlist="${GITHUB_WORKSPACE}/scripts/scan-allowlist.sh"
-          # Exit 3 is "findings"; -format json exits 0 with or without them.
+          no_result() {
+            echo "::error::govulncheck -format $1 failed (exit $2): the tool crashed or could not run. This is not a vulnerability finding; the cause is in this step's log."
+            exit "$2"
+          }
+          # Text exits 0 when clean and 3 on findings; a panic exits 2.
+          [ "$rc_text" -eq 0 ] || [ "$rc_text" -eq 3 ] || no_result text "$rc_text"
           if [ "$rc_text" -eq 0 ]; then
             bash "$allowlist" govulncheck
-          elif [ "$rc_text" -eq 3 ] &&
-            govulncheck -format json ./... > govulncheck.json &&
-            bash "$allowlist" govulncheck govulncheck.json; then
-            echo "::notice::every govulncheck finding is in the allowlist"
           else
-            echo "::warning::govulncheck found vulnerabilities or could not run (see uploaded artifact)"
-            exit "$rc_text"
+            # -format json exits 0 with or without findings.
+            govulncheck -format json ./... > govulncheck.json || no_result json "$?"
+            if ! bash "$allowlist" govulncheck govulncheck.json; then
+              echo "::error::govulncheck found vulnerabilities that were not accepted by the allowlist (see the uploaded artifact)"
+              exit 3
+            fi
+            echo "::notice::every govulncheck finding is in the allowlist"
           fi
+          # So does -format sarif.
+          [ "$rc_sarif" -eq 0 ] || no_result sarif "$rc_sarif"
       - name: Upload govulncheck report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
