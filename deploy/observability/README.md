@@ -191,14 +191,14 @@ atlas keeps 10% of traces by default. To change that, set `OTEL_TRACES_SAMPLER` 
 
 Slice 121 wired the atlas OTel SDK end-to-end. With this bundle deployed and [atlas connected](#connect-atlas-to-the-collector), traces reach Tempo and metrics reach Prometheus. `dashboards/security-atlas-overview.json` and the trace-to-metrics links in `grafana-datasources.yaml` query the names atlas exports, and `internal/api/observability_names_test.go` fails when they differ. A few things to expect:
 
-- HTTP metrics carry the method and status code but no route, so no panel splits by route.
+- HTTP metrics carry the method, status code and `http_route`, the router's pattern (`/v1/anchors/{id}`, never the requested path). A request that matches no route has no `http_route`, so the two by-route panels group those requests under an empty route. The OTel SDK keeps at most 2000 label combinations per metric; past that, new ones are folded into one `otel_metric_overflow="true"` series with no route. `OTEL_GO_X_CARDINALITY_LIMIT` in atlas's environment changes the cap (the compose files in `deploy/docker/` do not pass it through).
 - The 5xx and slow-trace panels are empty until something fails or takes over 500ms. Traces are also sampled, at 10% by default.
 - atlas does not write trace ids to its logs, so the trace-to-logs link shows atlas's lines around the span's time.
 
 What's wired on the atlas side:
 
 - `cmd/atlas/main.go` initializes the OTel SDK BEFORE the pgx pool comes up. When `OTEL_EXPORTER_OTLP_ENDPOINT` is unset, init is a NO-OP — atlas serves traffic with zero telemetry overhead.
-- HTTP server: `otelhttp.NewHandler(root, "atlas-http")` at the outermost middleware layer; `/health`, `/metrics`, `/v1/version`, `/v1/install-state` excluded from spans (high-frequency probes).
+- HTTP server: `otelhttp.NewHandler(routeLabel(router), "atlas-http")` at the outermost middleware layer, `routeLabel` adding the route pattern; `/health`, `/metrics`, `/v1/version`, `/v1/install-state` excluded from spans (high-frequency probes).
 - DB pool: every `pgxpool.New` call goes through `atlasotel.NewTracedPool`, which attaches the `otelpgx` tracer. Every SQL query becomes a child span under the request span; `db.statement` carries the parameterized form (`$N` placeholders, never inline values).
 - NATS: producer-side span on each `Publish`, W3C `traceparent` header injected into the message; consumer extracts it and starts a linked child span. Evidence ingest becomes one trace from HTTP push → publisher span → consumer span → DB write.
 - Go runtime metrics (`go_goroutine_count`, `go_memory_used_bytes`, etc. in Prometheus) auto-emitted at 15s cadence.

@@ -75,18 +75,19 @@ func (s *Server) HTTPHandlerForTests() http.Handler {
 func (s *Server) httpHandler() http.Handler {
 	// Slice 121 (AC-5/6/7): wrap the assembled chi router with otelhttp
 	// at the OUTERMOST layer so every request including 401s gets a
-	// span. AC-6: otelhttp's default attribute set is
-	// {http.method, http.route, http.status_code, http.target, net.peer.ip}
-	// — it does NOT capture Authorization / Cookie headers, request
-	// body, or response body (P0-A7 / P0-A8). AC-7: high-frequency
-	// probes (/health, /ready, /metrics, /v1/version, /v1/install-state) are
+	// span. AC-6: otelhttp records request metadata (method, path,
+	// status code, peer address) and routeLabel adds http.route, the
+	// router's pattern (#3500). Neither captures Authorization / Cookie
+	// headers, request body, or response body (P0-A7 / P0-A8). AC-7:
+	// high-frequency probes (/health, /ready, /metrics, /v1/version,
+	// /v1/install-state) are
 	// excluded via WithFilter so they don't drown out useful spans.
 	//
 	// AC-2: when OTel is in no-op mode (OTEL_EXPORTER_OTLP_ENDPOINT
 	// unset), otelhttp still runs but its tracer is the no-op — every
 	// span is recorded against a discarded backend. Cheap. No
 	// behavioural change for callers that haven't configured OTel.
-	return otelhttp.NewHandler(s.buildRouter(), "atlas-http",
+	return otelhttp.NewHandler(routeLabel(s.buildRouter()), "atlas-http",
 		otelhttp.WithFilter(spanFilter),
 	)
 }
