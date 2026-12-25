@@ -461,20 +461,31 @@ func TestGovulncheckStepTellsACrashFromAFinding(t *testing.T) {
 *json*) printf '%s' "$REPORT"; exit "$JSON_EXIT";;
 *) echo report; exit "$TEXT_EXIT";;
 esac`}
+	accepted := filepath.Join(t.TempDir(), "allow.txt")
+	if err := os.WriteFile(accepted, []byte("GO-2000-0001 2999-01-01 no fix released\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		name              string
 		text, sarif, json int
+		accepted          bool
 		exit              int
 		says, silentOn    string
 	}{
-		{"text crashes", 2, 0, 0, 2, crash, finding},
-		{"sarif crashes on a clean scan", 0, 2, 0, 2, crash, finding},
-		{"json crashes on a finding", 3, 0, 2, 2, crash, finding},
-		{"finding", 3, 0, 0, 3, finding, crash},
-		{"finding and sarif crashes", 3, 2, 0, 3, finding, crash},
+		{"text crashes", 2, 0, 0, false, 2, crash, finding},
+		{"sarif crashes on a clean scan", 0, 2, 0, false, 2, crash, finding},
+		{"json crashes on a finding", 3, 0, 2, false, 2, crash, finding},
+		{"finding", 3, 0, 0, false, 3, finding, crash},
+		{"finding and sarif crashes", 3, 2, 0, false, 3, finding, crash},
+		// #3481: accepting every finding must not hide a failed SARIF pass.
+		{"accepted finding and sarif crashes", 3, 2, 0, true, 2, crash, finding},
 	} {
+		list := "/dev/null"
+		if c.accepted {
+			list = accepted
+		}
 		got, out, _ := runStep(t, "ci.yml", "govulncheck", "Run govulncheck (text + sarif)", stub,
-			"SCAN_ALLOWLIST=/dev/null", report, "TEXT_EXIT="+strconv.Itoa(c.text),
+			"SCAN_ALLOWLIST="+list, report, "TEXT_EXIT="+strconv.Itoa(c.text),
 			"SARIF_EXIT="+strconv.Itoa(c.sarif), "JSON_EXIT="+strconv.Itoa(c.json))
 		if got != c.exit || !strings.Contains(out, c.says) || strings.Contains(out, c.silentOn) {
 			t.Errorf("%s: exit %d, want %d, saying %q and not %q\n%s", c.name, got, c.exit, c.says, c.silentOn, out)

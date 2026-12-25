@@ -52,7 +52,10 @@ func newLocalKeyCosign(t *testing.T) *localKeyCosign {
 func requireCosignBinary(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("cosign"); err != nil {
-		t.Skipf("cosign not on PATH — skipping cosign-kms bundle integration test: %v", err)
+		if os.Getenv("ATLAS_REQUIRE_COSIGN") == "1" || os.Getenv("CI") != "" {
+			t.Fatalf("cosign is required here and is not on PATH: %v", err)
+		}
+		t.Skipf("cosign not on PATH — skipping real-binary integration test: %v", err)
 	}
 }
 

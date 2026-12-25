@@ -163,6 +163,7 @@ updates:
     directories:
       - "/"
       - "/.github/actions/playwright-chromium"
+      - "/.github/actions/ci-cosign"
     schedule:
       interval: "weekly"
       day: "monday"

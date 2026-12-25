@@ -338,23 +338,41 @@ func TestScratchPinsMatchTheReleaseWorkflows(t *testing.T) {
 	}
 }
 
-// Every CI job that installs cosign also requires it, so its tests cannot
-// start skipping if the install stops working.
+// CI installs cosign on the integration legs that own a package whose tests run
+// it, and requires it on every leg, so a test that moves elsewhere fails instead
+// of skipping (#3371, #3496).
 func TestCIJobsWithCosignRequireIt(t *testing.T) {
-	jobs := 0
-	for name, job := range readWorkflow(t, "ci.yml").Jobs {
-		installs := slices.ContainsFunc(job.Steps, func(s workflowStep) bool {
-			return strings.HasPrefix(s.Uses, "sigstore/cosign-installer@")
-		})
-		if !installs {
-			continue
-		}
-		jobs++
-		if job.Env["ATLAS_REQUIRE_COSIGN"] != "1" {
-			t.Errorf("ci.yml job %s installs cosign without ATLAS_REQUIRE_COSIGN=1", name)
+	var legs []string
+	for _, line := range strings.Split(repoFile(t, "scripts/integration-shards.txt"), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 2 && (f[1] == "./internal/oscal" || f[1] == "./internal/oscal/cosign/...") {
+			legs = append(legs, "matrix.leg == '"+f[0]+"'")
 		}
 	}
-	if jobs == 0 {
-		t.Error("no ci.yml job installs cosign, so its real-binary tests run nowhere")
+	if len(legs) != 2 {
+		t.Fatalf("found %d of the 2 packages whose tests run cosign", len(legs))
+	}
+	slices.Sort(legs)
+	want := strings.Join(slices.Compact(legs), " || ")
+
+	jobs := readWorkflow(t, "ci.yml").Jobs
+	for _, name := range []string{"tests-integration-shard", "tests-integration-main-canary"} {
+		job := jobs[name]
+		if job.Env["ATLAS_REQUIRE_COSIGN"] != "1" {
+			t.Errorf("ci.yml job %s runs without ATLAS_REQUIRE_COSIGN=1", name)
+		}
+		i := slices.IndexFunc(job.Steps, func(s workflowStep) bool { return s.Uses == "./.github/actions/ci-cosign" })
+		if i < 0 {
+			t.Errorf("ci.yml job %s does not install cosign", name)
+		} else if got := job.Steps[i].If; got != want {
+			t.Errorf("ci.yml job %s installs cosign if %q, want %q", name, got, want)
+		}
+	}
+	for name, job := range jobs {
+		for _, s := range job.Steps {
+			if strings.HasPrefix(s.Uses, "sigstore/cosign-installer@") {
+				t.Errorf("ci.yml job %s uses cosign-installer, which downloads with no cache", name)
+			}
+		}
 	}
 }

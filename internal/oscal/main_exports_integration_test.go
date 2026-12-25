@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/mgoodric/security-atlas/internal/oscal/cosign"
@@ -51,7 +52,14 @@ while [ "$n" -gt 0 ]; do
 done
 exec '%s' "$@"
 `, pubPath, privPath, privPath, pubPath, privPath, shimRef, real)
-	if err := os.WriteFile(shim, []byte(body), 0o700); err != nil { //nolint:gosec // test shim
+	// Parallel subtests fork while this one writes. A child forked while the
+	// shim is open for writing holds that descriptor until it execs, and
+	// running the shim then fails with "text file busy" (golang/go#22315). Go
+	// takes ForkLock to fork, so holding it for reading keeps forks out.
+	syscall.ForkLock.RLock()
+	err = os.WriteFile(shim, []byte(body), 0o700) //nolint:gosec // test shim
+	syscall.ForkLock.RUnlock()
+	if err != nil {
 		t.Fatalf("write shim: %v", err)
 	}
 	return cosign.New(append(opts, cosign.WithBinary(shim))...)
@@ -163,12 +171,7 @@ func anotherKey(t *testing.T, path string) string {
 func TestIntegration_MainExportsStillVerify(t *testing.T) {
 	inCI := os.Getenv("CI") != ""
 	requireRecipeTools(t, inCI)
-	if _, err := exec.LookPath(cosign.DefaultBinary); err != nil {
-		if inCI {
-			t.Fatalf("cosign not on PATH in CI: %v", err)
-		}
-		t.Skipf("cosign not on PATH: %v", err)
-	}
+	requireCosignBinary(t)
 	script, err := filepath.Abs(verifyExportScript)
 	if err != nil {
 		t.Fatalf("abs: %v", err)
