@@ -627,7 +627,13 @@ releases only. A new minor or major version is a deliberate step:
 The example does not set `ATLAS_ISSUER_URL`, so the admin API accepts no
 sign-in as shipped. Turn it on for this task with a second Compose file (if you
 have a `docker-compose.override.yml`, name it with another `-f` before this
-one):
+one). Once you have started these steps, always run the last block, which turns
+the sign-in off again, even if an earlier step failed.
+
+While the setting is on, the command below also publishes the port to this
+machine only, so other machines cannot reach the server until the last block has
+run. If something else on this host uses port 8080, use a free port in that
+command and in every `localhost:8080` URL here.
 
 ```sh
 cat > admin-api.yml <<'EOF'
@@ -637,7 +643,8 @@ services:
       ATLAS_ISSUER_URL: http://localhost:8080
       ATLAS_KEYSTORE_PATH: /var/lib/atlas/keys
 EOF
-docker compose -f docker-compose.yml -f admin-api.yml up -d atlas
+ATLAS_PORT=127.0.0.1:8080 \
+  docker compose -f docker-compose.yml -f admin-api.yml up -d atlas
 curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8080/ready
 ```
 
@@ -645,8 +652,9 @@ Sign in with a password, as an administrator of the tenant who is also a super
 admin if you need to grant super admin. If that administrator is the account
 you renamed, `ADMIN` is its new address. The commands need `jq` and bash or
 zsh. `TENANT`, `KEPT` and `CHANGED` are the tenant and user IDs from the
-duplicate list, and `ROLE` is the role the kept account needs. Paste this, then
-type the password:
+duplicate list, and `ROLE` is a role the kept account needs, for example
+`admin` (the others are `grc_engineer`, `control_owner`, `auditor` and
+`viewer`). Paste this, then type the password:
 
 ```sh
 TENANT='<tenant ID>' KEPT='<user ID you kept>' CHANGED='<user ID you renamed>'
@@ -663,13 +671,17 @@ TOKEN=$(jq -n '{tenant_id: env.TENANT, email: env.ADMIN, password: env.PW}' |
 unset PW
 
 api() {
-  curl -sS -w ' [%{http_code}]\n' -H "Authorization: Bearer $TOKEN" \
+  curl -sS -w ' [%{http_code}]\n' \
+    -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") \
     -H 'Content-Type: application/json' -d "$2" "http://localhost:8080$1"
 }
 
 api /v1/admin/users/assign \
   "{\"tenant_id\":\"$TENANT\",\"user_id\":\"$KEPT\",\"roles\":[\"$ROLE\"]}"
 ```
+
+For each further role the kept account needs, set `ROLE` (for example
+`ROLE=grc_engineer`) and run that `api` command again.
 
 Only if the changed account was a super admin, make the kept one a super admin
 too (expect `[200]`):
@@ -686,11 +698,15 @@ api /v1/admin/users/revoke \
   "{\"tenant_id\":\"$TENANT\",\"user_id\":\"$CHANGED\",\"remove_membership\":true}"
 ```
 
-Then turn the sign-in off again:
+Then turn the sign-in off again. Run this block even if an earlier step failed:
 
 ```sh
+unset PW TOKEN
 docker compose up -d atlas && rm admin-api.yml
 ```
+
+The signing key stays in `/var/lib/atlas/keys` on the data volume. The server
+does not use it while `ATLAS_ISSUER_URL` is unset.
 
 This works only with an account that has a password on this server. If no
 administrator has one (all sign in with SSO), do steps 4 and 5 from a web app

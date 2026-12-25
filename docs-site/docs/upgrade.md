@@ -283,13 +283,12 @@ SELECT tenant_id, key_id, label, last4, owner_roles, issued_by, last_used_at
 
 security-atlas publishes a container image to
 `ghcr.io/mgoodric/security-atlas` on every release tag. For production,
-pin to a **minor** tag until you have run a few upgrade cycles and trust
-the release pipeline; this gets you patches without an unattended jump
-to a new minor.
+pin to a **minor** tag; this gets you patches without an unattended jump
+to a new minor. Move to a new minor or major version deliberately.
 
 | Tag pattern       | Behavior                                                 | Use when                                                        |
 | ----------------- | -------------------------------------------------------- | --------------------------------------------------------------- |
-| `:latest`         | Every release auto-applies                               | You trust the release discipline and run non-production         |
+| `:latest`         | A breaking release installs itself, without migrations   | Never on a server that Watchtower updates                       |
 | `:1.18` (minor)   | Auto-updates within `1.18.x`, never auto-jumps to `1.19` | **Recommended for production** — patches yes, new minors opt-in |
 | `:1.18.0` (patch) | Fully manual; no auto-update                             | You want complete control over every upgrade                    |
 
