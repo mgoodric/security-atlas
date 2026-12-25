@@ -27,20 +27,6 @@ compactor:
     # Default 14d; 7d for the homelab tier.
     block_retention: 168h
 
-metrics_generator:
-  # Off by default. Turn on if you want Tempo to derive RED metrics
-  # (request rate / errors / duration) from traces — handy when atlas
-  # doesn't yet emit those metrics directly.
-  registry:
-    external_labels:
-      source: tempo
-      cluster: homelab
-  storage:
-    path: /var/tempo/generator/wal
-    remote_write:
-      - url: http://prometheus:9090/api/v1/write
-        send_exemplars: true
-
 storage:
   trace:
     backend: local
@@ -51,9 +37,3 @@ storage:
     pool:
       max_workers: 100
       queue_depth: 10000
-
-overrides:
-  defaults:
-    # Single-node: keep everything in-process.
-    metrics_generator:
-      processors: [service-graphs, span-metrics]

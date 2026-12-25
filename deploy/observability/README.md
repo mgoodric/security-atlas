@@ -12,15 +12,15 @@ OTel Collector + Prometheus + Tempo + Grafana data-source provisioning + a start
 
 ## Bundle contents
 
-| File                                      | Purpose                                                                                                                                                                                                                               |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `docker-compose.yml`                      | Three services — `otel-collector`, `prometheus`, `tempo`. Joins existing `personal-ai` network.                                                                                                                                       |
-| `otel-collector-config.yaml`              | OTLP receiver → batch+memory-limiter+resource processors → `otlp/tempo` (traces) + `prometheus` (metrics). Logs pipeline intentionally absent.                                                                                        |
-| `prometheus.yml`                          | Single-node config. Scrapes the collector's metrics exporter at `otel-collector:8889`, its own `:9090`, and the collector's internal telemetry at `:8888`. 30-day retention.                                                          |
-| `tempo.yaml`                              | Single-node Tempo with local filesystem backend, 7-day retention, OTLP receiver. metrics-generator enabled for service-graph + span-metrics (Tempo can synthesize RED metrics from traces, useful before the atlas-OTel slice lands). |
-| `atlas-network.yml`                       | Override for the self-host bundle: adds the atlas service to the `personal-ai` network.                                                                                                                                               |
-| `grafana-datasources.yaml`                | Provisioning file for Grafana — three data sources (Prometheus, Tempo, Loki) with trace-to-logs + trace-to-metrics + exemplar correlation wired.                                                                                      |
-| `dashboards/security-atlas-overview.json` | Starter dashboard. Sections for logs (via Loki), metrics, Go runtime and traces. Importable via Grafana UI → Dashboards → Import.                                                                                                     |
+| File                                      | Purpose                                                                                                                                                                      |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `docker-compose.yml`                      | Three services — `otel-collector`, `prometheus`, `tempo`. Joins existing `personal-ai` network.                                                                              |
+| `otel-collector-config.yaml`              | OTLP receiver → batch+memory-limiter+resource processors → `otlp/tempo` (traces) + `prometheus` (metrics). Logs pipeline intentionally absent.                               |
+| `prometheus.yml`                          | Single-node config. Scrapes the collector's metrics exporter at `otel-collector:8889`, its own `:9090`, and the collector's internal telemetry at `:8888`. 30-day retention. |
+| `tempo.yaml`                              | Single-node Tempo with local filesystem backend, 7-day retention, OTLP receiver. No metrics-generator, so Grafana shows no service map.                                      |
+| `atlas-network.yml`                       | Override for the self-host bundle: adds the atlas service to the `personal-ai` network.                                                                                      |
+| `grafana-datasources.yaml`                | Provisioning file for Grafana — three data sources (Prometheus, Tempo, Loki) with trace-to-logs + trace-to-metrics + exemplar correlation wired.                             |
+| `dashboards/security-atlas-overview.json` | Starter dashboard. Sections for logs (via Loki), metrics, Go runtime and traces. Importable via Grafana UI → Dashboards → Import.                                            |
 
 ## Run it as an example (a fresh setup of your own)
 
