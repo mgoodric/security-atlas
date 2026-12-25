@@ -19,7 +19,7 @@ OTel Collector + Prometheus + Tempo + Grafana data-source provisioning + a start
 | `prometheus.yml`                          | Single-node config. Scrapes the collector's metrics exporter at `otel-collector:8889`, its own `:9090`, and the collector's internal telemetry at `:8888`. 30-day retention. |
 | `tempo.yaml`                              | Single-node Tempo with local filesystem backend, 7-day retention, OTLP receiver. No metrics-generator, so Grafana shows no service map.                                      |
 | `atlas-network.yml`                       | Override for the self-host bundle: adds the atlas service to the `personal-ai` network.                                                                                      |
-| `grafana-datasources.yaml`                | Provisioning file for Grafana — three data sources (Prometheus, Tempo, Loki) with trace-to-logs + trace-to-metrics + exemplar correlation wired.                             |
+| `grafana-datasources.yaml`                | Provisioning file for Grafana — three data sources (Prometheus, Tempo, Loki) with trace-to-logs + trace-to-metrics + exemplar links to Tempo.                                |
 | `dashboards/security-atlas-overview.json` | Starter dashboard. Sections for logs (via Loki), metrics, Go runtime and traces. Importable via Grafana UI → Dashboards → Import.                                            |
 
 ## Run it as an example (a fresh setup of your own)
@@ -174,10 +174,16 @@ Tempo's image's default user often hits `EACCES` writing to `/var/tempo` on firs
 Bound at roughly:
 
 - OTel Collector: 512 MB hard limit (`memory_limiter.limit_mib`)
-- Prometheus: ~500 MB-1 GB depending on cardinality (single-tenant homelab → low end)
+- Prometheus: ~500 MB-1 GB depending on cardinality (single-tenant homelab → low end). This includes exemplar storage, see below
 - Tempo: ~300-600 MB depending on trace volume
 
 Total ~1.5-2 GB of additional RAM committed for the backplane. Unraid hosts with 16 GB+ should have no issue.
+
+### Exemplars (a chart point to its trace)
+
+In Grafana, the latency panel shows points on its p99 query. Select one to open the trace of that request. Only sampled requests leave a point, so with the default 10% sampling there are few on a quiet system. Three settings make this work: `enable_open_metrics` in the collector config, `--enable-feature=exemplar-storage` on Prometheus, and `exemplar` on the panel query.
+
+Exemplar storage is an experimental Prometheus feature flag, turned on here for the example. It is a fixed-size buffer in memory, by default 100,000 exemplars. Prometheus documents about 100 bytes for one that holds only a trace id; these also hold a span id, so expect somewhat over 10 MB when the buffer is full. `storage.exemplars.max_exemplars` in `prometheus.yml` changes the size.
 
 ### High-cardinality watchout
 
