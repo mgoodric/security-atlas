@@ -80,8 +80,8 @@ func (s *Server) httpHandler() http.Handler {
 	// router's pattern (#3500). Neither captures Authorization / Cookie
 	// headers, request body, or response body (P0-A7 / P0-A8). AC-7:
 	// high-frequency probes (/health, /ready, /metrics, /v1/version,
-	// /v1/install-state) are
-	// excluded via WithFilter so they don't drown out useful spans.
+	// /v1/install-state) are excluded via WithFilter so they don't drown
+	// out useful spans.
 	//
 	// AC-2: when OTel is in no-op mode (OTEL_EXPORTER_OTLP_ENDPOINT
 	// unset), otelhttp still runs but its tracer is the no-op — every
