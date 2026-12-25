@@ -436,6 +436,11 @@ git pull &&
   atlas_compose up -d
 ```
 
+If it fails after `stop`, `atlas` and `web` stay down. Do not start the old
+release again on this database. If `up -d` does not return, press Ctrl-C.
+`atlas_compose logs atlas-migrate` shows `FATAL` if a migration stopped. Fix
+what it names and run `atlas_compose up -d`, or [roll back](#5-roll-back).
+
 For a controlled production upgrade you may still apply migrations
 **explicitly before** the server takes traffic — same idempotent runner,
 just invoked on its own. The block updates the checkout (to move to a tag,
@@ -524,6 +529,9 @@ below.
    new address:
 
    ```sh
+   atlas_compose() {
+     docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env "$@"
+   }
    atlas_compose exec -T postgres psql -U atlas_migrate -d security_atlas \
      -v ON_ERROR_STOP=1 -v id='<USER ID from the list>' <<'SQL'
    UPDATE users SET email = email || '.duplicate-' || id, updated_at = now()
@@ -1328,12 +1336,11 @@ which posts the token to its Discord channel.
 
 Compose:
 
-1. Update the checkout and stop the old release
-   ([step 3](#3-apply-the-new-release)).
+1. Run the simple block of [step 3](#3-apply-the-new-release) without its last
+   line, `atlas_compose up -d` (and without the `&&` before it).
 2. Edit `ATLAS_BOOTSTRAP_TOKEN` in `deploy/docker/.env`.
-3. Start the new release as step 3 shows, building before `up -d`. Without the
-   build, compose recreates the old release with the new value. For a later
-   change, `atlas_compose up -d` is enough (`restart` does not re-read `.env`).
+3. Run `atlas_compose up -d`. For a later change, `atlas_compose up -d` is
+   enough (`restart` does not re-read `.env`).
 
 The edge stack (`docker-compose.edge.yml`) runs published images: use `pull`
 where these steps build, with that stack's compose file, env file and
