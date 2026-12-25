@@ -4,11 +4,11 @@ OTel Collector + Prometheus + Tempo + Grafana data-source provisioning + a start
 
 ## Three signals, three statuses
 
-| Signal      | Status                                                                                                                                                                                       | Receives via                                                           |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| **Logs**    | Working today (Promtail → Loki → Grafana). Atlas's `slog` TextHandler → stderr → docker logs is auto-discovered by Promtail's `docker_sd_configs` and shipped to Loki at `GrafanaLoki:3100`. | Existing Loki                                                          |
-| **Metrics** | Working — slice 121 wires the atlas OTel SDK (HTTP / DB / NATS / Go runtime). Off until atlas is [connected to the collector](#connect-atlas-to-the-collector).                              | OTel Collector `:4317` → Prometheus exporter `:8889` → Prometheus pull |
-| **Traces**  | Working — same slice 121 wires producer + consumer spans for the HTTP → NATS → DB hot path with W3C trace-context propagation end-to-end.                                                    | OTel Collector `:4317` → Tempo OTLP `:4317`                            |
+| Signal      | Status                                                                                                                                                                                  | Receives via                                                           |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| **Logs**    | Working today (Promtail → Loki → Grafana). Atlas's `slog` output → stderr → docker logs is auto-discovered by Promtail's `docker_sd_configs` and shipped to Loki at `GrafanaLoki:3100`. | Existing Loki                                                          |
+| **Metrics** | Working — slice 121 wires the atlas OTel SDK (HTTP / DB / NATS / Go runtime). Off until atlas is [connected to the collector](#connect-atlas-to-the-collector).                         | OTel Collector `:4317` → Prometheus exporter `:8889` → Prometheus pull |
+| **Traces**  | Working — same slice 121 wires producer + consumer spans for the HTTP → NATS → DB hot path with W3C trace-context propagation end-to-end.                                               | OTel Collector `:4317` → Tempo OTLP `:4317`                            |
 
 ## Bundle contents
 
@@ -119,14 +119,15 @@ sum by (container) (rate({container=~"security-atlas-.*"}[5m]))
 # Bootstrap success markers (one-shot completions)
 {container="security-atlas-atlas-bootstrap-1"} |~ "bootstrap complete"
 
-# Authz audit denials (slice 035 + 065 audit-writer)
-{container="security-atlas-atlas-1"} |~ "audit log write failed|forbidden|decision_audit"
+# Refused gRPC calls and authorization or audit failures. A refused HTTP
+# request is not logged: it is a row in the decision_audit_log table.
+{container="security-atlas-atlas-1"} |~ "grpc call refused|authz decide failed|audit write failed|audit-sink: "
 
-# Per-tenant slicing (when atlas's structured logs include tenant=)
-{container="security-atlas-atlas-1"} | logfmt | tenant!=""
+# Lines that name a tenant (atlas uses both keys)
+{container="security-atlas-atlas-1"} | logfmt | tenant_id!="" or tenant!=""
 ```
 
-These work against the current atlas binary (which emits `slog.TextHandler` formatted output) and the existing Promtail+Loki path. No atlas changes needed.
+atlas writes to stderr in two shapes: `key=value` lines with `level=`, and plain `2006/01/02 15:04:05 ERROR ...` lines without it. That is why the error query matches both, and `logfmt` reads the level only from the first shape. A query for an event that has not happened returns nothing.
 
 ## Verify metrics + traces
 
