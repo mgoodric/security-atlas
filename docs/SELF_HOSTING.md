@@ -632,8 +632,10 @@ the sign-in off again, even if an earlier step failed.
 
 While the setting is on, the command below also publishes the port to this
 machine only, so other machines cannot reach the server until the last block has
-run. If something else on this host uses port 8080, use a free port in that
-command and in every `localhost:8080` URL here.
+run. A reverse proxy on this host still reaches it, and a `ports:` list in your
+own override file is added to this one, so in either case close that route
+yourself for the duration. If something else on this host uses port 8080, use a
+free port in that command and in every `localhost:8080` URL here.
 
 ```sh
 cat > admin-api.yml <<'EOF'
@@ -705,6 +707,9 @@ unset PW TOKEN
 docker compose up -d atlas && rm admin-api.yml
 ```
 
+If this fails, the sign-in may still be on. Fix the error and run the block
+again; `admin-api.yml` is gone when it has worked.
+
 The signing key stays in `/var/lib/atlas/keys` on the data volume. The server
 does not use it while `ATLAS_ISSUER_URL` is unset.
 
@@ -726,15 +731,30 @@ no role creation, no migrate step). If you made yours run:
   by hand, and `atlas-migrate` would replay every file and fail. Record the
   applied files first (see [Recovery](#recovery)) and make sure `atlas_migrate`
   owns the tables.
-- Pin the version now. An earlier copy followed `latest`, so Watchtower would
-  install 3.0.0 by itself, without its migrations. If you run 2.x, do this
-  before 3.0.0 is published: set `ATLAS_VERSION=2.1` in `.env`. The new file
-  requires it; if you keep your own file, change its `security-atlas` image tag
-  to `2.1`. Watchtower follows the tag of the running container, so the pin
-  takes effect only after `docker compose up -d`.
+- Pin the version now. An earlier copy followed `latest`, so Watchtower
+  installs 3.0.0 by itself, without its migrations. If you still run 2.x, do
+  this now: set `ATLAS_VERSION=2.1` in `.env`. The new file requires it; if you
+  keep your own file, change its `security-atlas` image tag to `2.1`.
+  Watchtower follows the tag of the running container, so the pin takes effect
+  only after `docker compose up -d`.
 - Take the new file, and put your existing `POSTGRES_PASSWORD` and
   `BEARER_HASH_KEY` in `.env`. A new `BEARER_HASH_KEY` invalidates every API
   key.
+- If Watchtower has already installed 3.0.0, do not go back to 2.1. Back up,
+  set `ATLAS_VERSION=3.0` in `.env`, and before the next step stop the server,
+  create the roles and run the duplicate email check:
+
+  ```sh
+  docker compose stop atlas &&
+    docker compose run --rm atlas-roles &&
+    docker compose run --rm --no-deps \
+      --entrypoint atlas-cli atlas-migrate users duplicate-emails
+  ```
+
+  If it lists accounts, resolve them as in step 2 of
+  [Moving to a new minor or major version](#moving-to-a-new-minor-or-major-version),
+  and do its step 4 once the server is up.
+
 - Run `docker compose up -d`. Watchtower does not re-read the file, so the
   rename and the pin take effect only when you do this.
 
@@ -872,11 +892,16 @@ letting Watchtower pull new images.
 ```sh
 git -C security-atlas pull            # or re-fetch the compose file
 docker compose -f deploy/docker/docker-compose.yml pull
-docker compose -f deploy/docker/docker-compose.yml up -d --build
+docker compose -f deploy/docker/docker-compose.yml build
+docker compose -f deploy/docker/docker-compose.yml stop atlas web
+docker compose -f deploy/docker/docker-compose.yml up -d
 ```
 
 The bundle builds the security-atlas images from your checkout, so without
-`--build` an existing install keeps running the images it built last time.
+`build` an existing install keeps running the images it built last time. Stop
+the old server before the migrations run; 3.0.0 requires it. Read the
+[upgrade guide](../docs-site/docs/upgrade.md) before a new minor or major
+version.
 
 **Why this matters.** Watchtower advances container **images**; it never
 re-pulls the **compose file**. Services, labels, gating, volumes, and env
@@ -1225,6 +1250,10 @@ Related governance documents for operators:
 ## Upgrading from an older release
 
 See [`CHANGELOG.md`](../CHANGELOG.md) for breaking-change notes per release. When a release notes a breaking change, the upgrade path is documented in that release's notes.
+
+Coming from 2.x to 3.0.0? Read the
+[upgrade guide](../docs-site/docs/upgrade.md) first: 3.0.0 has breaking changes,
+and every running server must be stopped before the upgrade.
 
 Coming from v1.x? Read [Upgrading from v1.x to v2](../docs-site/docs/upgrade-v1-to-v2.md) first: it covers `scf_release` pinning, in-place versus rebuild, the migrations that rewrite or refuse data, and every API contract change in v2.
 

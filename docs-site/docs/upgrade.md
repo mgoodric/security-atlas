@@ -160,7 +160,7 @@ SELECT c.bound_tenant_id AS tenant_id, c.client_id, c.name,
 
 !!! warning "Finish the rollout before resetting passwords"
 
-    Upgrading to the release that ends sessions by version (#3285): finish
+    Upgrading to 3.0.0, which ends sessions by version (#3285): finish
     rolling out every server and rebuild `atlas-cli` before changing or
     resetting a password. An older build does not raise the version on a
     second reset, so that person's access tokens stay valid until they expire
@@ -1074,9 +1074,9 @@ A tenant could register an evidence kind and version with `x-redaction-rules`
 before any release bundled it. Upgrading to a release that bundles the same kind
 and version made the bundled schema replace the tenant's registration at the next
 restart, including its rules, so later pushes were stored unredacted and no
-error was raised. This affects releases from v1.18.0 up to the one carrying this
-fix: v1.18.0, v1.20.0, v1.21.0 and v2.0.0 each bundled new kinds or versions,
-and the release after v2.1.0 adds `manual.attestation.v1` 1.4.0.
+error was raised. This affects releases from v1.18.0 to v2.1.0; 3.0.0 carries
+the fix. v1.18.0, v1.20.0, v1.21.0 and v2.0.0 each bundled new kinds or
+versions, and 3.0.0 adds `manual.attestation.v1` 1.4.0.
 
 Now the rules applied are the union of the tenant's and the bundled ones. A rule
 replaces the whole value it names, so where one rule names a field and another
