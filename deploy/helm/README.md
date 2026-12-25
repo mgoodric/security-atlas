@@ -198,29 +198,38 @@ kubectl -n security-atlas delete secret security-atlas-migrate
 
 ### If the inline Secret was deleted
 
-Helm's release history normally still has it, credentials included. Look before
-you run `helm upgrade` (this prints the credentials):
+Helm's release history normally still has the old values. Do not use
+`helm rollback` to get them back: it also brings back that revision's images,
+and an old server must not run on a newer database. Put back only the values.
+The commands below print no credentials. The values are the ones Helm rendered,
+so later `kubectl` edits to the Secret are not in them.
+
+**If you have not run `helm upgrade` since, or it failed and the Secret is still
+missing,** set `REV` to the revision with status `deployed`:
 
 ```sh
-helm get manifest security-atlas -n security-atlas
+helm history security-atlas -n security-atlas
+REV=<revision>
+helm get manifest security-atlas -n security-atlas --revision "$REV" |
+  awk '/^---/{p=0} /^# Source: .*\/templates\/secret\.yaml$/{p=1} p' |
+  kubectl -n security-atlas create -f -
 ```
 
-If `security-atlas-secrets` is in the output, roll back to the current revision.
-That creates the Secret again with the same values:
+**If `helm upgrade` has already created a new Secret,** set `REV` to the last
+revision from before that upgrade. This puts back the three generated values and
+leaves the rest of the Secret as the upgrade set it. API keys, SCIM credentials
+and links created since the upgrade stop working:
 
 ```sh
-helm history security-atlas -n security-atlas   # the last line is current
-helm rollback security-atlas <revision> -n security-atlas
+REV=<revision>
+helm get manifest security-atlas -n security-atlas --revision "$REV" |
+  awk '/^---/{p=0} /^# Source: .*\/templates\/secret\.yaml$/{p=1} p' |
+  kubectl create --dry-run=client -o json -f - |
+  jq '{stringData: (.stringData | {BEARER_HASH_KEY, ATLAS_BOOTSTRAP_TOKEN, ATLAS_DEFAULT_USER_PASSWORD})}' |
+  kubectl -n security-atlas patch secret security-atlas-secrets \
+    --type merge --patch-file /dev/stdin
+kubectl -n security-atlas rollout restart deployment/security-atlas-atlas
 ```
-
-The values are the ones Helm rendered, so later `kubectl` edits to the Secret
-are not in them.
-
-If you already ran `helm upgrade`, the current revision has the new values. Use
-the last revision from before that upgrade: check it with
-`helm get manifest ... --revision <revision>`, roll back to it (this brings back
-the rest of that revision too), run `kubectl rollout restart` as above, then
-redo the upgrade.
 
 If the old values are not there, run `helm upgrade`, which creates the Secret
 with new generated values. See "Reinstalling against the same database" above
