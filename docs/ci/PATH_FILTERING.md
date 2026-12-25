@@ -76,6 +76,8 @@ The filter list lives inline in `.github/workflows/ci.yml` under the
   `docker-compose*.yml`, `deploy/**`
 - Build / tool config: `.github/workflows/**`, `.github/actions/**`,
   `justfile`, `.golangci.yml`, `.pre-commit-config.yaml`, `scripts/**`
+- Docs whose commands CI runs: `docs-site/docs/backup-restore.md`,
+  `docs-site/docs/upgrade.md`
 
 Anything else is `code: false`. The big buckets are `*.md`,
 `Plans/**`, `docs/**`, `LICENSE`, `CHANGELOG.md`, `.gitignore`,

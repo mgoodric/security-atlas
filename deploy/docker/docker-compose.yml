@@ -115,7 +115,10 @@ services:
       # Shared-cluster operators do not run this `postgres` service at all.
       - ${PG_INITDB_ROLES:-../../migrations/bootstrap/01-roles.sql}:/docker-entrypoint-initdb.d/01-roles.sql:ro
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres"]
+      # Over TCP on purpose (#3469): while a fresh volume initialises, a
+      # temporary server answers on the socket only, and `up -d --wait
+      # postgres` must not return before the real one is up.
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
       interval: 5s
       timeout: 3s
       retries: 12

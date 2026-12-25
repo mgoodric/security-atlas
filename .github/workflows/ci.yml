@@ -207,6 +207,10 @@ jobs:
               # #3213 — the auditor's script and its page, run and read by
               # the internal/oscal unit tests.
               - 'docs-site/docs/audit/**'
+              # #3469 — the self-host `restore` leg runs these pages' shell
+              # blocks, so an edit to them alone must run it.
+              - 'docs-site/docs/backup-restore.md'
+              - 'docs-site/docs/upgrade.md'
               # #2676 — stock control bundles and the framework crosswalk.
               # Go-embedded data read by Go · lint (lint-soc2-coverage), the
               # internal/control + scfimport unit tests and the self-host leg.
@@ -1531,7 +1535,11 @@ jobs:
         #
         # security-atlas#3163: `crosswalk` mode boots with SOC2_CROSSWALK=none,
         # then with a path, and checks which framework rows exist.
-        mode: [bundled, external, proxy, migrate, crosswalk]
+        #
+        # #3469: `restore` mode runs the backup and restore commands printed in
+        # docs-site/docs/backup-restore.md and upgrade.md
+        # (deploy/docker/test-backup-restore.sh).
+        mode: [bundled, external, proxy, migrate, crosswalk, restore]
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -1564,14 +1572,19 @@ jobs:
           pgbin="$(find /usr/lib/postgresql -mindepth 2 -maxdepth 2 -name bin -type d 2>/dev/null | sort -V | tail -1)"
           PATH="${pgbin:+$pgbin:}$PATH" bash scripts/scratch-pg_test.sh
       - name: Run self-host bundle smoke test (${{ matrix.mode }})
+        if: matrix.mode != 'restore'
         run: deploy/docker/test-self-host-bundle.sh ${{ matrix.mode }}
+      # #3469: the documented backup and restore commands, as written.
+      - name: Run the documented backup and restore commands
+        if: matrix.mode == 'restore'
+        run: deploy/docker/test-backup-restore.sh
       # #3308: the Watchtower example must start from empty volumes with
       # images built from this checkout. One matrix leg is enough.
       - name: Start the Watchtower example from scratch
         if: matrix.mode == 'bundled'
         run: bash deploy/watchtower/test-example.sh
       - name: Dump compose logs on failure
-        if: failure()
+        if: failure() && matrix.mode != 'restore' # that script prints its own
         run: |
           # docker-compose.yml uses `${VAR:?}` required-variable guards
           # (POSTGRES_PASSWORD, MINIO_ROOT_USER, ...), so a bare
