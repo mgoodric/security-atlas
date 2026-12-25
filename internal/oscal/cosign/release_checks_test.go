@@ -438,11 +438,46 @@ func TestScanAllowlist(t *testing.T) {
 		if c.tool == npm {
 			job, step = "npm-audit", "Run npm audit on web workspace"
 		}
-		stub := map[string]string{c.tool: `case "$*" in *json*) printf '%s' "$REPORT"; exit "$JSON_EXIT";; *) echo report; exit "$SCAN_EXIT";; esac`}
+		// govulncheck's sarif pass exits 0 even with findings.
+		stub := map[string]string{c.tool: `case "$*" in *sarif*) exit 0;; *json*) printf '%s' "$REPORT"; exit "$JSON_EXIT";; *) echo report; exit "$SCAN_EXIT";; esac`}
 		got, out, _ := runStep(t, "ci.yml", job, step, stub, list(t, c.lines...), "REPORT="+c.report,
 			"SCAN_EXIT="+strconv.Itoa(c.exit), "JSON_EXIT="+strconv.Itoa(c.jsonExit))
 		if (got == 0) != c.ok {
 			t.Errorf("%s: exit %d, want success %v\n%s", c.name, got, c.ok, out)
+		}
+	}
+}
+
+// A govulncheck panic exits 2. The step fails on it in any of its three passes
+// and does not report it as a finding.
+func TestGovulncheckStepTellsACrashFromAFinding(t *testing.T) {
+	const (
+		crash   = "crashed or could not run"
+		finding = "found vulnerabilities"
+		report  = `REPORT={"config":{}}{"finding":{"osv":"GO-2000-0001","trace":[{"function":"F"}]}}`
+	)
+	stub := map[string]string{"govulncheck": `case "$*" in
+*sarif*) exit "$SARIF_EXIT";;
+*json*) printf '%s' "$REPORT"; exit "$JSON_EXIT";;
+*) echo report; exit "$TEXT_EXIT";;
+esac`}
+	for _, c := range []struct {
+		name              string
+		text, sarif, json int
+		exit              int
+		says, silentOn    string
+	}{
+		{"text crashes", 2, 0, 0, 2, crash, finding},
+		{"sarif crashes on a clean scan", 0, 2, 0, 2, crash, finding},
+		{"json crashes on a finding", 3, 0, 2, 2, crash, finding},
+		{"finding", 3, 0, 0, 3, finding, crash},
+		{"finding and sarif crashes", 3, 2, 0, 3, finding, crash},
+	} {
+		got, out, _ := runStep(t, "ci.yml", "govulncheck", "Run govulncheck (text + sarif)", stub,
+			"SCAN_ALLOWLIST=/dev/null", report, "TEXT_EXIT="+strconv.Itoa(c.text),
+			"SARIF_EXIT="+strconv.Itoa(c.sarif), "JSON_EXIT="+strconv.Itoa(c.json))
+		if got != c.exit || !strings.Contains(out, c.says) || strings.Contains(out, c.silentOn) {
+			t.Errorf("%s: exit %d, want %d, saying %q and not %q\n%s", c.name, got, c.exit, c.says, c.silentOn, out)
 		}
 	}
 }

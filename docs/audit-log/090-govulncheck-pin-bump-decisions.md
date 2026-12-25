@@ -63,3 +63,15 @@ This decision will be appended (post-CI observation) with the actual outcome and
 ## Confidence summary
 
 3 of 4 decisions HIGH confidence. D2 is HIGH for the methodology but the actual outcome (a/b/c) is observable only after CI runs.
+
+## #3475: v1.1.4 → v1.2.0 (Go 1.27)
+
+- v1.1.4 (x/tools v0.29.0) panics with `unexpected expr: *ast.KeyValueExpr` in
+  `go/ssa`. The fix is x/tools commit `8e51a5fb67` (golang/go#78553), first
+  tagged in v0.44.0. v1.2.0 is the first govulncheck release on it. v1.11.0 is
+  the newest; the ticket asked for the first fixed one.
+- The SARIF pass no longer discards its exit status. It exits 0 with or without
+  findings, so non-zero means the tool failed. Jobs had ended green with a
+  panic in this pass.
+- `detection_tier_actual: production`; `detection_tier_target: unit` (the step
+  script is testable with a stub scanner).
