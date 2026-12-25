@@ -1,2 +1,0 @@
-- **security(auth): rotating an admin-owned key over HTTP now has the same owner check as gRPC.** No caller, super admins included, can rotate another user's key (403). Revoke it instead.
-- **security(auth): an expired API key can no longer be rotated.** It answers like a retired key; issue a new one.

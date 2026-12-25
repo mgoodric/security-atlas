@@ -1,1 +1,0 @@
-- **fix(oscal): the OSCAL bridge writes its own JSON output.** Exported documents are unchanged, and earlier signed bundles still verify. A value that JSON cannot carry (a non-finite number, or text that is not valid Unicode) is refused by the bridge.
