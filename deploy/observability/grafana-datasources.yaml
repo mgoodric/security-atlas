@@ -65,10 +65,6 @@ datasources:
             query: "sum(rate(http_server_request_duration_seconds_count{$$__tags}[5m]))"
           - name: "Error rate"
             query: 'sum(rate(http_server_request_duration_seconds_count{$$__tags,http_response_status_code=~"5.."}[5m]))'
-      # Service map (Tempo derives this from trace data via metrics-
-      # generator we enabled in tempo.yaml).
-      serviceMap:
-        datasourceUid: security-atlas-prometheus
       nodeGraph:
         enabled: true
 
