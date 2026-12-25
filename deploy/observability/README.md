@@ -65,7 +65,7 @@ If you also run your own Grafana on that network:
 
 ## Connect atlas to the collector
 
-The atlas bundle (`deploy/docker/`) runs on its own networks, so `otel-collector` does not resolve from its `atlas` container. `atlas-network.yml` adds the example's network to it.
+The atlas bundle (`deploy/docker/`) runs on its own networks, so `otel-collector` does not resolve from its `atlas` container. `atlas-network.yml` adds the example's network to it. Containers on that network can then reach `atlas` directly, on the ports the bundle already publishes (`8080` and `50051`).
 
 1. Bring up the example above, and set up `deploy/docker/.env` as [`docs/SELF_HOSTING.md`](../../docs/SELF_HOSTING.md) describes.
 2. Add to `deploy/docker/.env`:
@@ -73,20 +73,25 @@ The atlas bundle (`deploy/docker/`) runs on its own networks, so `otel-collector
    ```bash
    OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
    # For the check below only. atlas keeps 10% of traces by default, so
-   # remove this line once you have seen a trace.
+   # once you have seen a trace, remove this line and run step 4 again.
    OTEL_TRACES_SAMPLER_ARG=1
    ```
 
-3. From the root of this repo, start or recreate atlas with both files:
+3. If you updated the checkout to get `atlas-network.yml`, first upgrade the bundle as the [upgrade guide](../../docs-site/docs/upgrade.md) describes, backup included. The command below does not rebuild the images, but it does run the checkout's migrations.
+
+4. From the root of this repo, start or recreate atlas with both files:
 
    ```bash
    docker compose -f deploy/docker/docker-compose.yml \
      -f deploy/observability/atlas-network.yml up -d atlas
    ```
 
-Pass both `-f` files to every later `up`. Without the second one, atlas is recreated off the `personal-ai` network and sends nothing. If you already layer other override files on the bundle, keep them and add this one.
+Pass both `-f` files to every later `up`. Without the second one, atlas is recreated off the `personal-ai` network and sends nothing. If you already layer other override files on the bundle, keep them and add this one. Two usual commands leave it out:
 
-The `personal-ai` network should not hold other containers named like the bundle's own services (`postgres`, `nats`, `minio`, `atlas`), because atlas could then resolve those names to them.
+- `just self-host-up`. Run the step 4 command again after it.
+- The `atlas_compose` function in the [upgrade guide](../../docs-site/docs/upgrade.md). Add `-f deploy/observability/atlas-network.yml` after its first `-f`.
+
+The `personal-ai` network should not hold other containers named like the bundle's own services (`postgres`, `nats`, `minio`, `oscal-bridge`, `atlas`), because atlas could then resolve those names to them.
 
 ## Verify logs end-to-end (Phase A — works today)
 
@@ -129,7 +134,7 @@ for i in $(seq 1 20); do
     sleep 0.5
 done
 
-# 3. Wait for the next export (15s) and scrape (15s)
+# 3. Wait for the next export and scrape, 15s each
 sleep 45
 
 # 4. The metric, in Prometheus
@@ -138,7 +143,7 @@ curl -sG http://localhost:9090/api/v1/query --data-urlencode 'query=http_server_
 # 5. The traces, in Tempo
 curl -s 'http://localhost:3200/api/search?tags=service.name%3Dsecurity-atlas&limit=5' | jq
 
-# 6. Every scrape target should be "up", the collector's own included
+# 6. Every scrape target should be "up", including the one for the collector itself
 curl -s http://localhost:9090/api/v1/targets | jq -r '.data.activeTargets[] | "\(.labels.job) \(.health)"'
 ```
 
