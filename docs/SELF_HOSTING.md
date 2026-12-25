@@ -603,10 +603,12 @@ releases only. A new minor or major version is a deliberate step:
      --entrypoint atlas-cli atlas-migrate users duplicate-emails
    ```
 
-   If it lists accounts, resolve them as the guide says, typing
-   `docker compose` where it has `atlas_compose`. This example has no bootstrap
-   step, so skip the `ATLAS_DEFAULT_USER_EMAIL` paragraph. To run the list
-   again, use the command above, not the guide's.
+   If it lists accounts, resolve them as the guide says, but leave out each
+   `atlas_compose() { … }` definition and type `docker compose` where the guide
+   has `atlas_compose`. Where the guide stops `atlas web`, stop only `atlas`:
+   this example has no web app. This example has no bootstrap step, so skip the
+   `ATLAS_DEFAULT_USER_EMAIL` paragraph. To run the list again, use the command
+   above, not the guide's.
 
 3. Set `ATLAS_VERSION` in `.env` to the new version. Then pull, stop the old
    server and start the new one. The old server must not serve while the
