@@ -51,7 +51,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "{container=~\"security-atlas-.*\"} |~ \"level=ERROR|error:|panic:\"",
+          "expr": "{container=~\"security-atlas-.*\"} |~ \"level=ERROR| ERROR |error:|panic:\"",
           "queryType": "range"
         }
       ],
@@ -207,6 +207,7 @@
       "targets": [
         {
           "refId": "A",
+          "legendFormat": "allocated",
           "expr": "rate(go_memory_allocated_bytes_total{service_name=\"security-atlas\"}[$__rate_interval])"
         }
       ],

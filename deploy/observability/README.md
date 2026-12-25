@@ -111,7 +111,7 @@ With that label, the logs side works through your existing Loki + Promtail stack
 sum by (container) (rate({container=~"security-atlas-.*"}[5m]))
 
 # Errors across the stack
-{container=~"security-atlas-.*"} |~ "level=ERROR|error:|panic:"
+{container=~"security-atlas-.*"} |~ "level=ERROR| ERROR |error:|panic:"
 
 # Atlas startup sequence (NATS, pgx pool, listeners)
 {container="security-atlas-atlas-1"} |~ "atlas: "
