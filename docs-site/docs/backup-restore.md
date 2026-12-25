@@ -185,8 +185,7 @@ The block below encrypts to a recipient public key (the private key is held
 offline, NOT on the platform host; see Signing keys and secrets below), pushes
 the encrypted copy and its checksum to the offsite store (the rclone remote
 `offsite:`, configured against `OFFSITE_BUCKET`), and only then removes the local
-plaintext. The four commands are one chain, so a failed step keeps the dump. Run
-it in bash.
+plaintext. The four commands are one chain, so a failed step keeps the dump.
 
 ```sh
 age -r age1exampleplaceholderrecipientkeydonotusethisvalue00000 \
