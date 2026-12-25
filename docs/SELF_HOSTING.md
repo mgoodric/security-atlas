@@ -605,7 +605,8 @@ releases only. A new minor or major version is a deliberate step:
 
    If it lists accounts, resolve them as the guide says, but leave out each
    `atlas_compose() { … }` definition and type `docker compose` where the guide
-   has `atlas_compose`. This example has no bootstrap step, so skip the
+   has `atlas_compose`. Where the guide stops `atlas web`, stop only `atlas`:
+   this example has no web app. This example has no bootstrap step, so skip the
    `ATLAS_DEFAULT_USER_EMAIL` paragraph. To run the list again, use the command
    above, not the guide's.
 
