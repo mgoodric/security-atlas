@@ -533,6 +533,8 @@ test.describe("admin users management page", () => {
       await expect(retry).toBeEnabled();
 
       // While the retry runs, the button stays, disabled, with the focus.
+      const message = failed.getByText("Could not look up your session tenant");
+      const firstMessage = (await message.elementHandle())!;
       let release!: () => void;
       answer = new Promise<void>((resolve) => (release = resolve));
       await retry.focus();
@@ -545,6 +547,13 @@ test.describe("admin users management page", () => {
       release();
       await expect(retry).toBeEnabled();
       await expect(retry).toBeFocused();
+      // #3483: the same text again is a new alert node, so it is announced
+      // again.
+      await expect
+        .poll(() => firstMessage.evaluate((node) => node.isConnected))
+        .toBe(false);
+      await expect(message).toHaveRole("alert");
+      await expect(message).toContainText(reason);
 
       meWorks = true;
       await authedPage.keyboard.press("Enter");
@@ -555,6 +564,100 @@ test.describe("admin users management page", () => {
       await expect(authedPage.getByTestId("assign-user-submit")).toBeEnabled();
     });
   }
+
+  // #3483: the client retries a failed lookup once on its own. The first
+  // failure is not yet an answer.
+  test("assign dialog shows no error while the client's own retry of /api/me runs (#3483)", async ({
+    authedPage,
+  }) => {
+    let calls = 0;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await authedPage.route("**/api/me", async (route) => {
+      calls++;
+      if (calls === 1) {
+        await route.fulfill({ status: 500, json: {} });
+        return;
+      }
+      await held;
+      await route.fulfill({ json: { tenant_id: TENANT_A } });
+    });
+    await authedPage.route("**/api/admin/users", async (route) => {
+      await route.fulfill({
+        json: { items: [WITHIN_ROW], cross_tenant: false },
+      });
+    });
+
+    await authedPage.goto("/admin/users");
+    await authedPage.getByTestId("open-assign-user").click();
+    // The second request means the first failure has been handled.
+    await expect.poll(() => calls).toBe(2);
+    await expect(
+      authedPage.getByTestId("assign-tenant-unresolved"),
+    ).toBeVisible();
+    await expect(authedPage.getByTestId("assign-tenant-error")).toHaveCount(0);
+
+    release();
+    await expect(authedPage.getByTestId("assign-tenant-pinned")).toHaveValue(
+      TENANT_A,
+    );
+  });
+
+  // #3483: the lookup outlives the page, so its failure must reach the page
+  // that is showing when it lands.
+  test("assign dialog shows a /api/me failure that lands after leaving and coming back (#3483)", async ({
+    authedPage,
+  }) => {
+    let calls = 0;
+    let release!: () => void;
+    let held = new Promise<void>((resolve) => (release = resolve));
+    let meWorks = false;
+    await authedPage.route("**/api/me", async (route) => {
+      calls++;
+      if (calls > 1) await held;
+      await route.fulfill(
+        meWorks ? { json: { tenant_id: TENANT_A } } : { status: 500, json: {} },
+      );
+    });
+    await authedPage.route("**/api/admin/users", async (route) => {
+      await route.fulfill({
+        json: { items: [WITHIN_ROW], cross_tenant: false },
+      });
+    });
+
+    await authedPage.goto("/admin/users");
+    await expect.poll(() => calls).toBe(2);
+    // In-app navigation both ways, so the query cache and the request in
+    // flight survive.
+    await authedPage.locator('a[href="/admin"]').first().click();
+    await expect(authedPage.getByTestId("admin-users-page")).toHaveCount(0);
+    await authedPage.goBack();
+    await authedPage.getByTestId("open-assign-user").click();
+    await expect(
+      authedPage.getByTestId("assign-tenant-unresolved"),
+    ).toBeVisible();
+
+    release();
+    const failed = authedPage.getByTestId("assign-tenant-error");
+    const retry = authedPage.getByTestId("assign-tenant-retry");
+    await expect(failed).toContainText("500 Internal Server Error");
+    await expect(retry).toBeEnabled();
+    // Still the one lookup: nothing reloaded or started another.
+    expect(calls).toBe(2);
+
+    // A retry from here keeps the button and the focus on it.
+    held = new Promise<void>((resolve) => (release = resolve));
+    meWorks = true;
+    await retry.focus();
+    await authedPage.keyboard.press("Enter");
+    await expect(retry).toBeDisabled();
+    await expect(retry).toBeFocused();
+    await expect(failed).toContainText("500 Internal Server Error");
+    release();
+    await expect(authedPage.getByTestId("assign-tenant-pinned")).toHaveValue(
+      TENANT_A,
+    );
+  });
 
   // #1953: the revoke dialog lists the user's still-live minted keys. It
   // never revokes them on its own: a key goes only on a confirmed click.
