@@ -542,6 +542,11 @@ test.describe("admin users management page", () => {
       await expect(retry).toBeDisabled();
       await expect(retry).toBeFocused();
       await expect(failed).toContainText(reason);
+      // Nothing has settled, so the alert is the same node: starting a
+      // retry announces nothing.
+      expect(await firstMessage.evaluate((node) => node.isConnected)).toBe(
+        true,
+      );
 
       // A retry that fails again leaves the focus where it was.
       release();
@@ -658,6 +663,68 @@ test.describe("admin users management page", () => {
       TENANT_A,
     );
   });
+
+  // #3483: a tenant switch resets the lookup. The failure it had belongs to
+  // the old tenant and must not show while the new one is being looked up.
+  for (const [name, recovers] of [
+    ["a lookup that then worked", true],
+    ["a lookup still failing", false],
+  ] as const) {
+    test(`assign dialog drops the error of ${name} on a tenant switch (#3483)`, async ({
+      authedPage,
+    }) => {
+      let calls = 0;
+      let meWorks = false;
+      let held = Promise.resolve();
+      await authedPage.route("**/api/me", async (route) => {
+        calls++;
+        await held;
+        await route.fulfill(
+          meWorks
+            ? { json: { tenant_id: TENANT_A } }
+            : { status: 500, json: {} },
+        );
+      });
+      await authedPage.route("**/api/admin/users", async (route) => {
+        await route.fulfill({
+          json: { items: [WITHIN_ROW], cross_tenant: false },
+        });
+      });
+
+      await authedPage.goto("/admin/users");
+      await authedPage.getByTestId("open-assign-user").click();
+      const failed = authedPage.getByTestId("assign-tenant-error");
+      const retry = authedPage.getByTestId("assign-tenant-retry");
+      const pinned = authedPage.getByTestId("assign-tenant-pinned");
+      await expect(retry).toBeEnabled();
+      if (recovers) {
+        meWorks = true;
+        await retry.click();
+        await expect(pinned).toHaveValue(TENANT_A);
+      }
+
+      // What another tab posts after switching tenant.
+      let release!: () => void;
+      held = new Promise<void>((resolve) => (release = resolve));
+      const before = calls;
+      await authedPage.evaluate(() =>
+        new BroadcastChannel("atlas-tenant").postMessage({
+          type: "tenant-switched",
+          targetTenantId: "another-tenant",
+          ts: Date.now(),
+        }),
+      );
+      await expect.poll(() => calls).toBe(before + 1);
+      await expect(
+        authedPage.getByTestId("assign-tenant-unresolved"),
+      ).toBeVisible();
+      await expect(failed).toHaveCount(0);
+
+      meWorks = true;
+      release();
+      await expect(pinned).toHaveValue(TENANT_A);
+    });
+  }
 
   // #1953: the revoke dialog lists the user's still-live minted keys. It
   // never revokes them on its own: a key goes only on a confirmed click.

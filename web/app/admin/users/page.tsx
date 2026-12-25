@@ -156,7 +156,6 @@ export default function UsersPage() {
   // tenant_id. A failure leaves it undefined: the within-tenant revoke
   // button is disabled (see below), and an assign dialog that needs it
   // shows the error with a retry (#3461).
-  //
   const {
     data: me,
     error: meError,
@@ -177,7 +176,9 @@ export default function UsersPage() {
   // The query's error arrives only after the client's own retry, and reaches
   // whichever page is mounted then. A refetch with no earlier data clears it,
   // which would take the retry button (and the focus on it) away while it
-  // runs, so the last message is held here.
+  // runs, so the last message is held here. It counts only while the query
+  // has an error on record: a tenant switch resets the query, and the old
+  // tenant's failure goes with it.
   const [lastMeFailure, setLastMeFailure] = useState<string | null>(null);
   if (meError && meError.message !== lastMeFailure) {
     setLastMeFailure(meError.message);
@@ -348,7 +349,11 @@ export default function UsersPage() {
   const sessionTenantFailure =
     tenantMode.kind === "unresolved"
       ? meError?.message ??
-        (me && !me.tenant_id ? "the response named no tenant" : lastMeFailure)
+        (me && !me.tenant_id
+          ? "the response named no tenant"
+          : meErrorCount > 0
+            ? lastMeFailure
+            : null)
       : null;
 
   return (
