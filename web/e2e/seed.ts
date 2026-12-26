@@ -228,7 +228,8 @@ export type FixtureName =
   | "metrics-dashboard"
   | "owner-assign"
   | "policies-list"
-  | "risks-list";
+  | "risks-list"
+  | "sso-signin";
 
 const REPO_ROOT_FROM_WEB = resolve(__dirname, "..", "..");
 

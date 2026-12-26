@@ -395,6 +395,12 @@ services:
       ATLAS_PUBLIC_BASE_URL_DEFAULT: http://localhost:${WEB_PORT:-3000}
       ATLAS_KEYSTORE_PATH: /var/lib/atlas/keys
       ATLAS_DATA_DIR: /var/lib/atlas
+      # #3335: single sign-on. Empty is the same as unset for each. The
+      # secret key is needed to save an identity provider; see .env.example.
+      ATLAS_OIDC_SECRET_KEY: ${ATLAS_OIDC_SECRET_KEY:-}
+      ATLAS_OIDC_STATE_KEY: ${ATLAS_OIDC_STATE_KEY:-}
+      ATLAS_OIDC_ALLOW_PRIVATE_ISSUERS: ${ATLAS_OIDC_ALLOW_PRIVATE_ISSUERS:-}
+      ATLAS_OIDC_LOCAL_MODE: ${ATLAS_OIDC_LOCAL_MODE:-}
       # Slice 196: the bootstrap container uploads 50 control bundles
       # via 50 separate `atlas-cli controls upload` invocations (one
       # per bundle directory) — each acquires its own JWT, so the

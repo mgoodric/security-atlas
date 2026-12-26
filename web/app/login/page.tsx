@@ -60,7 +60,8 @@ export default async function LoginPage({
   // #2062 — a visitor with a live session has nothing to do here. Only a
   // session /v1/me accepts counts, so a stale cookie cannot loop.
   const session = (await cookies()).get(ATLAS_JWT_COOKIE)?.value;
-  if (session && (await hasValidSession(session))) {
+  // #3335: not past a refusal, whose message would never be seen.
+  if (!error && session && (await hasValidSession(session))) {
     redirect(signedInRedirectTarget(safeRedirectTarget(from ?? "/dashboard")));
   }
 
@@ -188,6 +189,61 @@ export default async function LoginPage({
             </form>
           </CardContent>
         </Card>
+
+        {/* #3335: a plain GET form, so the browser itself follows the
+          redirect to the identity provider. Nothing prefetches it. */}
+        {installState?.sso ? (
+          <Card data-testid="sso-signin-card">
+            <CardHeader>
+              <CardTitle>Single sign-on</CardTitle>
+              <CardDescription>
+                Use your organisation&apos;s identity provider.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form
+                action="/auth/oidc/login"
+                method="get"
+                className="space-y-4"
+              >
+                <input type="hidden" name="idp" value="primary" />
+                <input
+                  type="hidden"
+                  name="return_to"
+                  value={safeRedirectTarget(from ?? "/dashboard")}
+                />
+                {tenantMode.kind === "hidden" ? (
+                  <input
+                    type="hidden"
+                    name="tenant_id"
+                    value={tenantMode.tenantID}
+                  />
+                ) : null}
+                {tenantMode.kind === "ask" ? (
+                  <div className="space-y-2">
+                    <label
+                      htmlFor="sso_tenant_id"
+                      className="text-sm font-medium"
+                    >
+                      Organisation ID for SSO
+                    </label>
+                    <Input
+                      id="sso_tenant_id"
+                      name="tenant_id"
+                      type="text"
+                      placeholder="00000000-0000-0000-0000-000000000000"
+                      required={tenantMode.required}
+                      autoComplete="off"
+                    />
+                  </div>
+                ) : null}
+                <Button type="submit" variant="outline" className="w-full">
+                  Continue with SSO
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+        ) : null}
 
         {showDevTokenSignIn ? (
           <Card data-testid="dev-token-signin-card">

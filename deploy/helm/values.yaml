@@ -288,7 +288,7 @@ oidc:
   # -- OIDC client ID registered with the IdP.
   clientId: ""
   # -- OIDC redirect URL (the atlas server's callback). Typically
-  #    https://<your-host>/auth/callback.
+  #    https://<your-host>/auth/oidc/callback.
   redirectUrl: ""
   # The key that seals the OIDC client secret an admin saves on the SSO
   # page (ATLAS_OIDC_SECRET_KEY, #2034): base64 of 32 random bytes,
