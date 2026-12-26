@@ -26,6 +26,7 @@ import type { NarrativeViewModel } from "@/lib/board/narrative-ai";
 import {
   NARRATIVE_SECTIONS,
   approvalBlocker,
+  asSentence,
   approveSection,
   citationHref,
   generateSection,
@@ -260,11 +261,17 @@ function Section({
           <Alert variant="destructive" data-testid="narrative-withheld">
             <AlertTitle>No new draft</AlertTitle>
             <AlertDescription>
-              {withheldMessage(
-                withheld.message,
-                withheld.status === "suppressed",
-              )}
-              {stored ? " The stored text is unchanged." : null}
+              {stored
+                ? `${asSentence(
+                    withheldMessage(
+                      withheld.message,
+                      withheld.status === "suppressed",
+                    ),
+                  )} The stored text is unchanged.`
+                : withheldMessage(
+                    withheld.message,
+                    withheld.status === "suppressed",
+                  )}
             </AlertDescription>
           </Alert>
         ) : null}
@@ -377,9 +384,11 @@ function Narrative() {
       title={pageTitle("/board-packs/narrative")}
       subtitle="AI-drafted summaries for the board. Each section is checked and approved on its own; nothing is approved automatically."
     >
-      <Alert data-testid="narrative-not-in-pack">
+      <Alert data-testid="narrative-in-pack">
         <AlertDescription>
-          Approved text is not yet included in the board pack.{" "}
+          A board pack includes the text approved for its period end when the
+          pack is generated. Approving or changing text here does not update a
+          pack that already exists.{" "}
           <Link href="/board-packs" className="underline">
             Back to board packs
           </Link>

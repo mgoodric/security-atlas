@@ -63,6 +63,7 @@ h1 { font-size: 26pt; letter-spacing: -0.01em; margin-bottom: 4px; }
 section { border: 1px solid #e2e8f0; border-radius: 14px; padding: 22px 24px; margin: 18px 0; }
 .sec-num { font-family: ui-monospace, Menlo, monospace; font-size: 8pt; color: #94a3b8; }
 h2 { font-size: 15pt; margin: 2px 0 12px; }
+h3 { font-size: 12pt; margin: 14px 0 2px; }
 .narrative { font-size: 10.5pt; color: #1e293b; margin-bottom: 12px; }
 .approved { color: #047857; font-size: 8pt; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
 .unapproved { color: #b45309; font-size: 8pt; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
@@ -103,6 +104,7 @@ th { background: #f8fafc; font-weight: 600; }
 		writeSectionData(&w, key, sec.Data)
 		w.WriteString(`</section>`)
 	}
+	writeNarrativeHTML(&w, p.Narrative)
 
 	w.WriteString(`</body></html>`)
 	return w.String()

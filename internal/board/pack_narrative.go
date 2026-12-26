@@ -4,7 +4,8 @@
 // (templated only)": the pack narrative is produced by Go `text/template`
 // over the structured Pack. There is NO LLM, no inference call, no network
 // path. The templates are compile-time constants; the output is a pure,
-// deterministic function of the Pack.
+// deterministic function of the Pack. The approved board narrative a pack
+// holds is printed as stored (pack_board_narrative.go).
 //
 // Two render entry points:
 //
@@ -215,5 +216,6 @@ func RenderPackNarrative(p Pack) (string, error) {
 		sb.WriteString(sec.EffectiveText())
 		sb.WriteString("\n")
 	}
+	writeNarrativeMarkdown(&sb, p.Narrative)
 	return strings.TrimRight(sb.String(), "\n \t") + "\n", nil
 }
