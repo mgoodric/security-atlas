@@ -143,6 +143,11 @@ func TestOIDCCallback_ServerErrorsAnswerFixedMessage(t *testing.T) {
 			logs := captureSlog(t)
 
 			rec := signInWith(t, uuid.New(), p)
+			for _, c := range rec.Result().Cookies() {
+				if c.Name == sessions.CookieName && c.Value != "" {
+					t.Errorf("failed sign-in got a session cookie")
+				}
+			}
 
 			if rec.Code != tc.status {
 				t.Fatalf("status = %d %s, want %d", rec.Code, rec.Body.String(), tc.status)

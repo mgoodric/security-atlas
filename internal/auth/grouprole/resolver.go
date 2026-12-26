@@ -61,8 +61,8 @@ type DeriveResult struct {
 // lock. The changes that hold it are short transactions.
 const defaultSignInLockWait = 5 * time.Second
 
-// pgLockNotAvailable is SQLSTATE 55P03, raised when lock_timeout expires.
-const pgLockNotAvailable = "55P03"
+// pgQueryCanceled is SQLSTATE 57014, raised when statement_timeout expires.
+const pgQueryCanceled = "57014"
 
 // Resolver derives + reconciles group-mapped roles. It is the ONE resolver both
 // the OIDC and SCIM sources call (AC-2), so the mapping logic cannot diverge.
@@ -259,19 +259,27 @@ func readDerivation(ctx context.Context, q *dbx.Queries, tID, idpCfg pgtype.UUID
 // re-derivation has no limit of its own: its group change is already
 // committed, so it waits until the roles can follow.
 func (r *Resolver) lockRoster(ctx context.Context, tx pgx.Tx, q *dbx.Queries, tenantID uuid.UUID, source Source) (users.AdminGuard, error) {
-	if source == SourceOIDC {
-		if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`,
+	// statement_timeout, not lock_timeout: queueing for a row lock can be more
+	// than one lock wait, and the limit is on all of it.
+	limited := source == SourceOIDC
+	if limited {
+		if _, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true)`,
 			strconv.FormatInt(r.signInLockWait.Milliseconds(), 10)); err != nil {
-			return users.AdminGuard{}, fmt.Errorf("grouprole: set lock_timeout: %w", err)
+			return users.AdminGuard{}, fmt.Errorf("grouprole: set statement_timeout: %w", err)
 		}
 	}
 	guard, err := users.LockAdmins(ctx, q, tenantID)
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == pgLockNotAvailable {
+	if errors.As(err, &pgErr) && pgErr.Code == pgQueryCanceled {
 		return users.AdminGuard{}, fmt.Errorf("grouprole: %w: %w", users.ErrRosterBusy, err)
 	}
 	if err != nil {
 		return users.AdminGuard{}, fmt.Errorf("grouprole: %w", err)
+	}
+	if limited {
+		if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout TO DEFAULT`); err != nil {
+			return users.AdminGuard{}, fmt.Errorf("grouprole: reset statement_timeout: %w", err)
+		}
 	}
 	return guard, nil
 }

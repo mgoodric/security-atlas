@@ -135,18 +135,18 @@ func TestPatchRoles_RoleRemovedMidSaveStaysRemoved(t *testing.T) {
 		t.Fatalf("hold roster lock: %v", err)
 	}
 
-	removed := make(chan struct{})
+	removed := make(chan struct{}, 1)
 	go func() {
-		defer close(removed)
+		defer func() { removed <- struct{}{} }()
 		deriveGroups(t, tenant, target)
 	}()
-	removalPID := waitBlockedBy3512(ctx, t, pid)
+	removalPID := waitBlockedBy3512(ctx, t, pid, removed)
 	saved := make(chan int, 1)
 	go func() {
 		saved <- doJSON(t, h, http.MethodPatch, "/v1/admin/users/"+target.String()+"/roles",
 			map[string]any{"roles": []string{"control_owner", "viewer"}}).Code
 	}()
-	waitBlockedBy3512(ctx, t, removalPID)
+	waitBlockedBy3512(ctx, t, removalPID, saved)
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatalf("release: %v", err)
 	}

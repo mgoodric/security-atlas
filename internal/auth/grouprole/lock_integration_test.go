@@ -58,10 +58,15 @@ func rosterWaiters(t *testing.T) int {
 	return n
 }
 
-func waitRosterWaiters(t *testing.T, want int) {
+// waitRosterWaiters waits until want backends are queued on the lock. done
+// carries the waiting calls' results: one arriving first fails at once.
+func waitRosterWaiters[T any](t *testing.T, want int, done <-chan T) {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
+		if len(done) > 0 {
+			t.Fatalf("finished without waiting on the admin-roster lock: %+v", <-done)
+		}
 		if rosterWaiters(t) >= want {
 			return
 		}
@@ -151,7 +156,7 @@ func TestDerive_EveryChangeTakesRosterLock_3512(t *testing.T) {
 				release := holdRosterLock(t, tenant)
 				done := make(chan error, 1)
 				go func() { done <- derive(tc.after) }()
-				waitRosterWaiters(t, 1)
+				waitRosterWaiters(t, 1, done)
 				release()
 				if err := <-done; err != nil {
 					t.Fatalf("derive: %v", err)
@@ -190,7 +195,7 @@ func changeBeforeTurn(t *testing.T, tenant, idp uuid.UUID, user string, groups [
 		res, err := deriveOIDC(t, r, tenant, idp, user, groups...)
 		done <- outcome{res, err}
 	}()
-	waitRosterWaiters(t, 1)
+	waitRosterWaiters(t, 1, done)
 	if err := change(ctx, tx); err != nil {
 		t.Fatalf("change under lock: %v", err)
 	}
@@ -316,6 +321,109 @@ func TestDerive_SignInWaitIsLimited_3512(t *testing.T) {
 	}
 }
 
+// backendBlockedBy waits until a backend is blocked by pid and returns it.
+func backendBlockedBy[T any](ctx context.Context, t *testing.T, pid int, done <-chan T) int {
+	t.Helper()
+	for {
+		if len(done) > 0 {
+			t.Fatalf("finished without waiting: %+v", <-done)
+		}
+		var blocked int
+		if err := adminPool.QueryRow(ctx,
+			`SELECT coalesce(min(pid), 0) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`,
+			pid).Scan(&blocked); err != nil {
+			t.Fatalf("wait for a backend blocked by %d: %v", pid, err)
+		}
+		if blocked != 0 {
+			return blocked
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// #3512: the limit is on the whole wait, not on each step of it. The sign-in
+// queues behind a second waiter, which gets the lock partway through the
+// sign-in's limit and keeps it.
+func TestDerive_SignInWaitLimitCoversTheWholeQueue_3512(t *testing.T) {
+	requireAdminPool(t)
+	const limit = 2 * time.Second
+	tenant := seedTenant(t, "gr-queue")
+	seedMapping(t, tenant, uuid.Nil, "Viewers", "viewer")
+	r := grouprole.NewResolver(appPool)
+	r.SetSignInLockWait(limit)
+	user := seedMember(t, tenant, "active")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	lockTx := func() (pgx.Tx, int) {
+		tx, err := adminPool.Begin(ctx)
+		if err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		var pid int
+		if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+			t.Fatalf("backend pid: %v", err)
+		}
+		return tx, pid
+	}
+	const lock = `SELECT id FROM tenants WHERE id = $1 FOR NO KEY UPDATE`
+	holder, holderPID := lockTx()
+	defer func() { _ = holder.Rollback(context.Background()) }()
+	if _, err := holder.Exec(ctx, lock, tenant); err != nil {
+		t.Fatalf("hold roster lock: %v", err)
+	}
+	second, _ := lockTx()
+	secondGot := make(chan error, 1)
+	secondDone := false
+	go func() {
+		_, err := second.Exec(ctx, lock, tenant)
+		secondGot <- err
+	}()
+	defer func() {
+		if !secondDone {
+			cancel()
+			<-secondGot
+		}
+		_ = second.Rollback(context.Background())
+	}()
+	secondPID := backendBlockedBy(ctx, t, holderPID, secondGot)
+
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		_, err := deriveOIDC(t, r, tenant, uuid.Nil, user, "Viewers")
+		done <- err
+	}()
+	signInPID := backendBlockedBy(ctx, t, secondPID, done)
+	for waited := false; !waited; {
+		if len(done) > 0 {
+			t.Fatalf("sign-in finished early: %v", <-done)
+		}
+		if err := adminPool.QueryRow(ctx,
+			`SELECT clock_timestamp() - query_start > $2 * interval '1 millisecond'
+			   FROM pg_stat_activity WHERE pid = $1`,
+			signInPID, (limit * 7 / 10).Milliseconds()).Scan(&waited); err != nil {
+			t.Fatalf("poll pg_stat_activity: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := holder.Rollback(ctx); err != nil {
+		t.Fatalf("release holder: %v", err)
+	}
+	if err := <-secondGot; err != nil {
+		t.Fatalf("second waiter: %v", err)
+	}
+	secondDone = true
+
+	if err := <-done; !errors.Is(err, users.ErrRosterBusy) {
+		t.Fatalf("err = %v, want ErrRosterBusy", err)
+	}
+	// A limit that started again at the second wait would end near 3.4s.
+	if got := time.Since(start); got > limit*14/10 {
+		t.Fatalf("sign-in waited %v, limit %v", got, limit)
+	}
+}
+
 // #3512: the limit is for sign-ins. A SCIM re-derivation waits past it.
 func TestDerive_SCIMWaitIsNotLimited_3512(t *testing.T) {
 	requireAdminPool(t)
@@ -339,8 +447,11 @@ func TestDerive_SCIMWaitIsNotLimited_3512(t *testing.T) {
 	// well past the sign-in limit.
 	deadline := time.Now().Add(15 * time.Second)
 	for waited := false; !waited; {
-		if len(done) > 0 || time.Now().After(deadline) {
-			t.Fatalf("SCIM re-derivation did not keep waiting")
+		if len(done) > 0 {
+			t.Fatalf("SCIM re-derivation did not keep waiting: %v", <-done)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("SCIM re-derivation not seen waiting within 15s")
 		}
 		if err := appPool.QueryRow(context.Background(),
 			`SELECT EXISTS (SELECT 1 FROM pg_stat_activity
@@ -392,7 +503,7 @@ func TestDerive_ConcurrentAdminRevokesKeepOneAdmin_2273(t *testing.T) {
 		}(u)
 	}
 	// Both admin-revoking logins must be queued on the roster lock.
-	waitRosterWaiters(t, 2)
+	waitRosterWaiters(t, 2, out)
 	release()
 
 	revoked, suppressed := 0, 0

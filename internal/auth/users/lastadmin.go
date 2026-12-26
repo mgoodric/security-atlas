@@ -35,10 +35,10 @@ var ErrSignInNotAllowed = errors.New("users: account may no longer sign in")
 // when the lock was taken (#2261).
 //
 // Every path that can remove an admin (revoke, role replacement, membership
-// disable, and any change the group-role reconciler makes) calls LockAdmins before its writes and,
-// for the API paths, Check after them. Two such transactions on one tenant
-// serialise on the lock, so they cannot both see a second admin and both
-// remove one.
+// disable, and any change the group-role reconciler makes) calls LockAdmins
+// before its writes and, for the API paths, Check after them. Two such
+// transactions on one tenant serialise on the lock, so they cannot both see a
+// second admin and both remove one.
 type AdminGuard struct {
 	tenantID uuid.UUID
 	before   int

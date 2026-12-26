@@ -14,20 +14,27 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/api/adminusers"
 	"github.com/mgoodric/security-atlas/internal/auth/grouprole"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
 
-// waitBlockedBy3512 waits until a backend is blocked by pid and returns it.
-func waitBlockedBy3512(ctx context.Context, t *testing.T, pid int) int {
+// waitBlockedBy3512 waits until a backend other than pid is blocked by pid, or
+// by one of also, and returns it. done carries the result of the call expected to block: one arriving first
+// fails at once.
+func waitBlockedBy3512[T any](ctx context.Context, t *testing.T, pid int, done <-chan T, also ...int) int {
 	t.Helper()
 	for {
+		if len(done) > 0 {
+			t.Fatalf("finished without waiting: %+v", <-done)
+		}
 		var blocked int
 		if err := adminPool.QueryRow(ctx,
-			`SELECT coalesce(min(pid), 0) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`,
-			pid).Scan(&blocked); err != nil {
+			`SELECT coalesce(min(pid), 0) FROM pg_stat_activity
+			  WHERE pid <> $1 AND pg_blocking_pids(pid) && $2::int[]`,
+			pid, append([]int{pid}, also...)).Scan(&blocked); err != nil {
 			t.Fatalf("wait for a backend blocked by %d: %v", pid, err)
 		}
 		if blocked != 0 {
@@ -37,9 +44,29 @@ func waitBlockedBy3512(ctx context.Context, t *testing.T, pid int) int {
 	}
 }
 
+// onRosterLock3512 reports whether the backend's statement is the roster
+// lock. A role sees the statement text of its own sessions only, and the two
+// sides use either pool.
+func onRosterLock3512(ctx context.Context, t *testing.T, pid int) bool {
+	t.Helper()
+	for _, pool := range []*pgxpool.Pool{appPool, adminPool} {
+		var yes bool
+		if err := pool.QueryRow(ctx,
+			`SELECT coalesce(bool_or(query ILIKE '%FOR NO KEY UPDATE%'), false)
+			   FROM pg_stat_activity WHERE pid = $1`, pid).Scan(&yes); err != nil {
+			t.Fatalf("read the statement of %d: %v", pid, err)
+		}
+		if yes {
+			return true
+		}
+	}
+	return false
+}
+
 // inTurn3512 runs first and second so that second starts while first holds the
 // admin-roster lock: an uncommitted insert of one of the roles first writes
-// pauses it after it takes the lock, until second is seen waiting on it.
+// pauses it after it takes the lock, until second is seen waiting on it for
+// that lock.
 func inTurn3512(t *testing.T, tenant, user uuid.UUID, pauseRole string, first, second func() error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -61,9 +88,14 @@ func inTurn3512(t *testing.T, tenant, user uuid.UUID, pauseRole string, first, s
 
 	firstDone, secondDone := make(chan error, 1), make(chan error, 1)
 	go func() { firstDone <- first() }()
-	firstPID := waitBlockedBy3512(ctx, t, pid)
+	firstPID := waitBlockedBy3512(ctx, t, pid, firstDone)
 	go func() { secondDone <- second() }()
-	waitBlockedBy3512(ctx, t, firstPID)
+	// A second side that does not wait its turn can be seen blocked by the
+	// pause instead, and is reported below.
+	secondPID := waitBlockedBy3512(ctx, t, firstPID, secondDone, pid)
+	if !onRosterLock3512(ctx, t, secondPID) {
+		t.Errorf("second side is waiting, but not for the admin-roster lock")
+	}
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatalf("release pause: %v", err)
 	}
