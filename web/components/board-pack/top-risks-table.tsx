@@ -73,10 +73,11 @@ export function TopRisksTable({ risks }: { risks: RiskAgingRow[] }) {
           <tr key={risk.id}>
             <td className="py-3 pr-3">
               <div className="font-medium text-foreground">{risk.title}</div>
-              <div className="font-mono text-[11px] text-muted-foreground">
-                {risk.id}
-                {categoryLabel(risk) ? ` · ${categoryLabel(risk)}` : ""}
-              </div>
+              {categoryLabel(risk) ? (
+                <div className="font-mono text-[11px] text-muted-foreground">
+                  {categoryLabel(risk)}
+                </div>
+              ) : null}
             </td>
             <td className="py-3 pr-3">
               <span
