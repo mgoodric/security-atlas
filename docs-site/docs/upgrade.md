@@ -361,6 +361,11 @@ If you skip step 3, `atlas-migrate` stops before changing the database and
 atlas does not start: `up -d` ends with an error naming `atlas-migrate`, and
 `docker compose ... logs atlas-migrate` says why.
 
+On the bundled database, each `atlas-migrate` run also tries to log in as
+`postgres` with the placeholder password, to catch a `.env` that still has it.
+So the Postgres log shows one `password authentication failed for user
+"postgres"` line per run, which is expected.
+
 Anything else that connects to the published Postgres port needs a password
 from now on. Commands run inside the container (`docker compose exec postgres
 psql ...`) do not.
@@ -382,6 +387,9 @@ docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env
 | step 1 or 2, with the old `.env`       | Check out the old release, restore your copy of `.env` and run the block above. Nothing in the volume changed.                                                                                                              |
 | step 3, with the old `.env`            | First restore the saved `pg_hba.conf` (below) while still on the new release, then as in the row above.                                                                                                                     |
 | step 4                                 | If `docker compose ... logs atlas-migrate` shows that it applied migrations, do not start the old release on this database: follow [Roll back](#5-roll-back). If it says the schema was current, as in the rows for step 3. |
+
+Going back to 2.1.0 or earlier also means moving store addresses back first:
+see [Before you start the old release](#before-you-start-the-old-release).
 
 <!-- dbpw-test: restore-hba -->
 

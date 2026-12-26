@@ -133,6 +133,13 @@ if [ -n "$gate" ]; then
     fi
 fi
 
+# With an external server the bundled one still runs. Warn, never stop.
+if [ -z "$gate" ] && [ -n "${ATLAS_DB_PASSWORD_GATE:-}" ] &&
+    env -u PGPASSWORD PGPASSFILE=/dev/null PGCONNECT_TIMEOUT=5 \
+        psql -w "postgres://postgres@${ATLAS_DB_PASSWORD_GATE}:5432/postgres" -c 'SELECT 1' >/dev/null 2>&1; then
+    log "WARNING: the bundled database still accepts connections without a password, see 'Database passwords' in docs-site/docs/upgrade.md."
+fi
+
 # ----- Phase 2a: bootstrap roles -----
 # 01-roles.sql is fully IF-NOT-EXISTS-guarded, so re-running it as
 # atlas_migrate on every bring-up stays a clean no-op. On a fresh bundled

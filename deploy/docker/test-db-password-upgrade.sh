@@ -242,6 +242,9 @@ pg 'cp /tmp/stock "$PGDATA/pg_hba.conf" && rm "$PGDATA/pg_hba.conf.before-passwo
     psql -U postgres -qc "SELECT pg_reload_conf()" >/dev/null'
 
 log "step 3, then step 3 again"
+# Changed after step 2: the container still holds the earlier value.
+PG_PW="$(openssl rand -hex 16)"
+new_env
 guide require || fail "step 3 failed"
 guide require || fail "a second run failed"
 for pw in "${PG_PW}" "${APP_PW}" "${MIGRATE_PW}"; do

@@ -84,6 +84,20 @@ migrate "external server, passwordless auth" 0 "migrate complete" "${GATE}" DATA
 migrate "external server, auth error keeps the old behaviour" 1 "not reachable after 60 attempts" \
     "${GATE}" DATABASE_URL="${external}" FAKE_LOGIN="fe_sendauth: no password supplied"
 
+warning="still accepts connections without a password"
+migrate "external server, idle bundled one trusting: warned, not stopped" 0 "${warning}" \
+    "${GATE}" DATABASE_URL="${external}" FAKE_TRUST=1
+# quiet NAME VAR=value... — this run must not print the warning.
+quiet() {
+    local name="$1"
+    shift
+    env -i PATH="${WORK}/bin:${PATH}" REPO_ROOT="${WORK}/repo" "$@" \
+        sh "${ROOT}/deploy/docker/bootstrap/migrate.sh" >"${WORK}/out" 2>&1
+    if grep -qF -- "${warning}" "${WORK}/out"; then bad "${name}"; else ok "${name}"; fi
+}
+quiet "external server, idle bundled one asks: no warning" "${GATE}" DATABASE_URL="${external}"
+quiet "Helm and native: no warning" DATABASE_URL="${old}" FAKE_TRUST=1
+
 # Nothing but the two Compose files switches the gate on.
 users="$(cd "${ROOT}" && git grep -l ATLAS_DB_PASSWORD_GATE -- deploy ':!deploy/docker/bootstrap/migrate.sh' | tr '\n' ' ')"
 if [ "${users}" = "deploy/docker/docker-compose.edge.yml deploy/docker/docker-compose.yml " ]; then
@@ -188,18 +202,19 @@ EOF
         -f compose.yml >"${WORK}/out" 2>&1
 }
 wrapper postgres
-if grep -qE -- '-e ATLAS_APP_PASSWORD -e ATLAS_MIGRATE_PASSWORD -e DATABASE_URL_APP -e DATABASE_URL_MIGRATE postgres sh .* upgrade$' "${CALLS}" &&
+if grep -qE -- '-e POSTGRES_PASSWORD -e ATLAS_APP_PASSWORD -e ATLAS_MIGRATE_PASSWORD -e DATABASE_URL_APP -e DATABASE_URL_MIGRATE postgres sh .* upgrade$' "${CALLS}" &&
     ! grep -qF -- "${SECRET}" "${CALLS}" "${WORK}/out"; then
     ok "wrapper, bundled: values passed by name only"
 else
     bad "wrapper, bundled: values passed by name only"
 fi
 wrapper db.internal
-if grep -qE -- 'postgres sh .* upgrade external$' "${CALLS}" && ! grep -qE -- ' -e |DATABASE_URL' "${CALLS}" &&
+if grep -qE -- '-u postgres -e POSTGRES_PASSWORD postgres sh .* upgrade external$' "${CALLS}" &&
+    ! grep -qE 'ATLAS_|DATABASE_URL' "${CALLS}" && grep -qF 'use the host name postgres' "${WORK}/out" &&
     ! grep -qF -- "${SECRET}" "${CALLS}" "${WORK}/out"; then
-    ok "wrapper, external: nothing passed in"
+    ok "wrapper, external: only the superuser password passed in"
 else
-    bad "wrapper, external: nothing passed in"
+    bad "wrapper, external: only the superuser password passed in"
 fi
 
 wrapper postgres postgres "" "@cd"

@@ -30,7 +30,10 @@ environment="$("${compose[@]}" config --environment)" ||
     die "this docker compose has no 'config --environment'; update Docker Compose. Nothing was changed."
 value() { sed -n "s/^$1=//p" <<<"${environment}" | tail -1; }
 
-run=("${compose[@]}" exec -T -u postgres)
+# The running container's copy is as old as its start, so .env's goes in too.
+POSTGRES_PASSWORD="$(value POSTGRES_PASSWORD)"
+export POSTGRES_PASSWORD
+run=("${compose[@]}" exec -T -u postgres -e POSTGRES_PASSWORD)
 script=(sh /docker-entrypoint-initdb.d/02-atlas-passwords.sh upgrade)
 
 # The host DATABASE_URL_MIGRATE names; another one means an external Postgres.
@@ -53,7 +56,7 @@ case ${url} in
         ;;
 esac
 if [ -n "${host}" ] && [ "${host}" != "${service}" ]; then
-    echo "atlas-passwords: DATABASE_URL_MIGRATE${suffix} names another server; only the bundled Postgres's own superuser password is set"
+    echo "atlas-passwords: DATABASE_URL_MIGRATE${suffix} names another server; only the bundled Postgres's own superuser password is set (if this is the bundled database, use the host name ${service})"
     exec "${run[@]}" "${service}" "${script[@]}" external
 fi
 
