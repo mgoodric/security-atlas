@@ -116,6 +116,17 @@ A risk with an acceptance proposed or approved changes treatment only by rejecti
 
 **Open exposure** — a risk counts as open unless it is an `approved` acceptance. `untreated` risks and `proposed` acceptances stay open (`risk.IsOpenTreatment`, the `open_risk_financial_exposure` metric). `untreated` is never grouped with `avoid`.
 
+## Residual (in design, ADR 0029)
+
+The risk that remains after its linked controls are taken into account: the inherent score reduced by the weighted effectiveness of the risk's linked controls (slice 020). Always:
+
+- **Derived, never entered.** No caller writes a residual. A risk with no linked controls has a residual equal to its inherent score, flagged `no_controls_linked`; an unscored risk has none.
+- **Stored as a cache.** `risks.residual_score` holds the last derived value so that lists, the board brief and exports can read it without deriving. The database re-derives it whenever an input changes.
+- **Fresh to a stated bound.** Within 60 seconds of a write that changes an input, and within an hour of the clock moving effectiveness's 30-day window. Not "current".
+- **Underivable says so.** A residual that cannot be derived is shown as "Cannot derive", never as the last number that could.
+
+Not the same as **inherent** score, which is entered and is what the risk would be with no controls.
+
 ## Risk lifecycle (#2107)
 
 A risk is **open** or **closed** (`risks.status`, the `risk_status` enum, default `open`). Treatment says how an open risk is handled; status says whether the risk is still live at all.
