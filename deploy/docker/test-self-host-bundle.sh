@@ -131,7 +131,8 @@ COMPOSE_FILES=(-f "${COMPOSE_DIR}/docker-compose.yml")
 if [ "${MODE}" = "proxy" ]; then
     COMPOSE_FILES+=(-f "${COMPOSE_DIR}/docker-compose.proxy.yml")
 fi
-COMPOSE=(docker compose "${COMPOSE_FILES[@]}" --env-file "${ENV_FILE}" -p "sa-selfhost-${MODE}")
+PROJECT="${SELFHOST_TEST_PROJECT:-sa-selfhost-${MODE}}"
+COMPOSE=(docker compose "${COMPOSE_FILES[@]}" --env-file "${ENV_FILE}" -p "${PROJECT}")
 
 log()  { echo "[test-self-host:${MODE}] $*"; }
 fail() {
@@ -175,9 +176,16 @@ trap cleanup EXIT
 # (GitGuardian flags those even in throwaway test fixtures).
 # ---------------------------------------------------------------------
 log "writing ${ENV_FILE}"
-cat > "${ENV_FILE}" <<'EOF'
-POSTGRES_PASSWORD=test-postgres-password
-ATLAS_APP_PASSWORD=test-atlas-app-password
+# shellcheck source=deploy/docker/test-db-auth.sh
+. "${COMPOSE_DIR}/test-db-auth.sh"
+# Database passwords are made per run (#3505).
+PG_PW="$(openssl rand -hex 32)"
+APP_PW="$(openssl rand -hex 32)"
+MIGRATE_PW="$(openssl rand -hex 32)"
+cat > "${ENV_FILE}" <<EOF
+POSTGRES_PASSWORD=${PG_PW}
+ATLAS_APP_PASSWORD=${APP_PW}
+ATLAS_MIGRATE_PASSWORD=${MIGRATE_PW}
 MINIO_ROOT_USER=test-minio-user
 MINIO_ROOT_PASSWORD=test-minio-password
 BEARER_HASH_KEY=test-bearer-hash-key-deterministic-value
@@ -187,53 +195,23 @@ ATLAS_DEFAULT_USER_PASSWORD=test-default-user-password
 POSTGRES_DB=security_atlas
 ATLAS_BOOTSTRAP_TENANT=00000000-0000-4000-8000-000000000001
 ARTIFACTS_BUCKET=atlas-artifacts
-ARTIFACTS_S3_PUBLIC_ENDPOINT=http://127.0.0.1:9000
+ARTIFACTS_S3_PUBLIC_ENDPOINT=http://127.0.0.1:${MINIO_PORT:-9000}
 AWS_REGION=us-east-1
 ATLAS_SECURE_COOKIES=false
 NEXT_PUBLIC_API_BASE_URL=
-DATABASE_URL_APP=postgres://atlas_app:test-atlas-app-password@postgres:5432/security_atlas?sslmode=disable
-DATABASE_URL_MIGRATE=postgres://atlas_migrate:test-atlas-migrate-password@postgres:5432/security_atlas?sslmode=disable
+DATABASE_URL_APP=postgres://atlas_app:${APP_PW}@postgres:5432/security_atlas?sslmode=disable
+DATABASE_URL_MIGRATE=postgres://atlas_migrate:${MIGRATE_PW}@postgres:5432/security_atlas?sslmode=disable
 EOF
 
-# POSTGRES_HOST_AUTH_METHOD is mode-dependent and is written into
-# .env.test (NOT passed as an inline `VAR=... compose` prefix) so EVERY
-# compose invocation in this run — the external-mode `up -d postgres`,
-# the full-bundle `up -d --build`, the idempotency `run --rm`, the
-# teardown — sees a consistent value via `--env-file`.
+# Every mode but external leaves POSTGRES_HOST_AUTH_METHOD unset, so the
+# compose file's own default is what gets tested (#3505), and takes the
+# repo's 01-roles.sql at cluster init (the compose default).
 #
-#   bundled  — `trust`: the bundled postgres:16-alpine accepts
-#              password-less connections on the docker network, matching
-#              the "trust-on-the-docker-network auth" the compose header
-#              and .env.example both document (and which the
-#              password-less DATABASE_URL_MIGRATE below depends on).
-#   external — empty: the postgres image falls back to scram-sha-256,
-#              i.e. the "shared cluster" shape with trust auth OFF.
-#
-# PG_INITDB_ROLES selects the postgres /docker-entrypoint-initdb.d script
-# that creates the three roles at cluster init:
-#
-#   bundled  — the repo's migrations/bootstrap/01-roles.sql (the compose
-#              default), so atlas_migrate exists before atlas-bootstrap
-#              ever connects as it. Without this, bootstrap.sh phase 1
-#              loops forever on "role atlas_migrate does not exist".
-#   external — /dev/null (an empty no-op initdb script), so the harness's
-#              own "pre-create atlas_migrate as a NON-SUPERUSER" step
-#              below is what actually creates the role — preserving the
-#              shared-cluster test premise.
-# Slice 470: `proxy` mode is the bundled stack plus the reverse-proxy overlay,
-# so it shares bundled mode's trust-on-the-docker-network Postgres auth and
-# the repo's 01-roles.sql initdb script.
-if [ "${MODE}" = "bundled" ] || [ "${MODE}" = "proxy" ] || [ "${MODE}" = "migrate" ] \
-    || [ "${MODE}" = "crosswalk" ]; then
-    echo "POSTGRES_HOST_AUTH_METHOD=trust" >> "${ENV_FILE}"
-    echo "PG_INITDB_ROLES=../../migrations/bootstrap/01-roles.sql" >> "${ENV_FILE}"
-    # In bundled mode the migrate role connects with no password over the
-    # trust network, matching .env.example. Rewrite that one line.
-    # macOS/BSD sed and GNU sed both accept this form with an explicit
-    # backup suffix; delete the backup afterwards.
-    sed -i.bak 's#^DATABASE_URL_MIGRATE=.*#DATABASE_URL_MIGRATE=postgres://atlas_migrate@postgres:5432/security_atlas?sslmode=disable#' "${ENV_FILE}"
-    rm -f "${ENV_FILE}.bak"
-else
+#   external - POSTGRES_HOST_AUTH_METHOD explicitly empty, and
+#              PG_INITDB_ROLES=/dev/null, so the harness's own "pre-create
+#              atlas_migrate as a NON-SUPERUSER" step below is what creates
+#              the role: the shared-cluster premise.
+if [ "${MODE}" = "external" ]; then
     echo "POSTGRES_HOST_AUTH_METHOD=" >> "${ENV_FILE}"
     echo "PG_INITDB_ROLES=/dev/null" >> "${ENV_FILE}"
 fi
@@ -330,9 +308,11 @@ if [ "${MODE}" = "external" ]; then
     "${COMPOSE[@]}" exec -T postgres psql -U postgres -d security_atlas -v ON_ERROR_STOP=1 <<'SQL'
 DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'atlas_migrate') THEN
-        CREATE ROLE atlas_migrate LOGIN PASSWORD 'test-atlas-migrate-password' NOSUPERUSER;
+        CREATE ROLE atlas_migrate LOGIN NOSUPERUSER;
     END IF;
 END $$;
+\getenv atlas_migrate_password ATLAS_MIGRATE_PASSWORD
+ALTER ROLE atlas_migrate PASSWORD :'atlas_migrate_password';
 -- The one-time cluster-admin grants the slice-065 docstring documents:
 -- a non-superuser role cannot grant ITSELF BYPASSRLS or CREATEROLE, nor
 -- take ownership of a schema it does not own.
@@ -541,7 +521,12 @@ fi
 if grep -qF "bearer=" <<<"${ALL_LOGS}"; then
     fail "a container log holds a bearer= value"
 fi
-log "container logs carry no bootstrap credential"
+for db_password in "${PG_PW}" "${APP_PW}" "${MIGRATE_PW}"; do
+    if grep -qF -- "${db_password}" <<<"${ALL_LOGS}"; then
+        fail "a container log holds a database password"
+    fi
+done
+log "container logs carry no bootstrap credential or database password"
 
 # ---------------------------------------------------------------------
 # DB assertions. Run psql inside the postgres container as the superuser
@@ -554,6 +539,11 @@ PG_CID="$("${COMPOSE[@]}" ps -q postgres)"
 db_count() {
     docker exec -i "${PG_CID}" psql -U postgres -d security_atlas -t -A -c "$1" 2>/dev/null | tr -d '[:space:]'
 }
+
+# security-atlas#3505: from another container on the bundle's network.
+log "checking Postgres asks every role for its password"
+check_db_auth "${PG_CID}" "${ENV_FILE}"
+log "no password and a wrong password are refused; the right one works"
 
 # ---------------------------------------------------------------------
 # security-atlas#3163 — CROSSWALK MODE ONLY: SOC2_CROSSWALK end to end.

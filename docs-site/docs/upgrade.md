@@ -279,6 +279,115 @@ SELECT tenant_id, key_id, label, last4, owner_roles, issued_by, last_used_at
 
 ---
 
+## Database passwords (existing Compose installs)
+
+The bundled Postgres now asks for a password on every network connection. A
+new install needs nothing beyond `.env`. A volume created by an earlier release
+still trusts the network, because `pg_hba.conf` is written only when the volume
+is created. Changing it is a step you run yourself.
+
+**Time and downtime:** a few minutes. The app is down from step 2 until step 4
+finishes. These steps replace the block in
+[Apply the new release](#3-apply-the-new-release).
+
+**With an external Postgres**, do step 1 only, giving
+`ATLAS_MIGRATE_PASSWORD` the password `atlas_migrate` already has there, then
+upgrade as usual.
+
+**1. Prepare.** Take the [checkpoint](#2-take-a-pre-upgrade-backup-checkpoint)
+while still on the old release, then update the checkout. In
+`deploy/docker/.env`:
+
+- add `ATLAS_MIGRATE_PASSWORD=` with the output of `openssl rand -hex 32`;
+- put that value in `DATABASE_URL_MIGRATE`
+  (`postgres://atlas_migrate:<password>@postgres:5432/...`);
+- check that `POSTGRES_PASSWORD`, `ATLAS_APP_PASSWORD` and the password in
+  `DATABASE_URL_APP` are real values and that the last two match. Nothing has
+  checked them until now;
+- remove `POSTGRES_HOST_AUTH_METHOD=trust` if you set it.
+
+Until the new variable is set, every `docker compose` command on the new file
+stops with a message naming it and touches nothing. Then build while the old
+release keeps running:
+
+```sh
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env pull &&
+  docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env build
+```
+
+**2. Stop the app and recreate Postgres** with the new settings. The data volume
+is not touched.
+
+```sh
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
+  stop atlas web
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
+  up -d --no-deps --wait postgres
+```
+
+**3. Require passwords.**
+
+```sh
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
+  exec -T -u postgres postgres \
+  sh /docker-entrypoint-initdb.d/02-atlas-passwords.sh upgrade
+```
+
+It sets the three role passwords from `.env`, saves `pg_hba.conf` as
+`pg_hba.conf.before-passwords` in the volume, changes the line
+`host all all all trust` to `scram-sha-256`, reloads, and checks over the
+network that each role is refused without a password and accepted with it. If
+that check fails it puts the file back and says so. A `pg_hba.conf` with trust
+rules of your own is left alone. It is safe to run again.
+
+**4. Start the new release.**
+
+```sh
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env up -d
+```
+
+If you skip step 3, `atlas-migrate` stops before changing the database and
+atlas does not start: `up -d` ends with an error naming `atlas-migrate`, and
+`docker compose ... logs atlas-migrate` says why.
+
+Anything else that connects to the published Postgres port needs a password
+from now on. Commands run inside the container (`docker compose exec postgres
+psql ...`) do not.
+
+### Going back
+
+| You are after                       | To go back                                                                          |
+| ----------------------------------- | ----------------------------------------------------------------------------------- |
+| step 1                              | Check out the old release. Nothing in the volume changed.                           |
+| step 2                              | Check out the old release and run `up -d`.                                          |
+| step 3 or 4, keeping the new `.env` | Check out the old release and run `up -d`. It works with passwords.                 |
+| step 3 or 4, with the old `.env`    | Restore the saved file (below), then check out the old release with the old `.env`. |
+
+```sh
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
+  exec -T -u postgres postgres sh -c \
+  'cp "$PGDATA/pg_hba.conf.before-passwords" "$PGDATA/pg_hba.conf" &&
+   psql -U postgres -c "SELECT pg_reload_conf()"'
+```
+
+Restore the file while still on the new checkout. If step 4 applied
+migrations, going back also means [Roll back](#5-roll-back).
+
+**Backups.** A checkpoint is a dump of one database, so it holds no role
+passwords and no `pg_hba.conf`: a restore takes those from the volume and `.env`
+in use, and one taken before this change can be restored onto a new volume.
+A dump taken after the upgrade also holds the newer schema, so it is not a way
+back to an older release; use [Roll back](#5-roll-back). Restores across the two
+releases were not rehearsed.
+
+**Edge stack** (not rehearsed): the same steps with
+`docker-compose.edge.yml`, the service `postgres-edge` and
+`DATABASE_URL_MIGRATE_EDGE`, using `pull` in place of `build` and stopping
+`atlas-edge web-edge`. Where the script names `DATABASE_URL_APP` or
+`DATABASE_URL_MIGRATE`, it means the `_EDGE` variable.
+
+---
+
 ## 1. Pin a version
 
 security-atlas publishes a container image to
@@ -412,6 +521,10 @@ or single-sign-on login.
 `POST /auth/logout` now ends the session. On an install with several tenants a
 script that calls it must send `X-Tenant-Id` naming the session's home tenant:
 without the header it gets 400, and with another tenant 404.
+
+A volume created by an earlier release first needs
+[Database passwords](#database-passwords-existing-compose-installs), which
+replaces the block below.
 
 The compose bundle builds the security-atlas images from your checkout, so
 update the checkout first and build: `pull` alone refreshes only the
@@ -1410,7 +1523,7 @@ its default public URL from `WEB_PORT`.
 
 If another machine must reach a store, including browser downloads from the
 bundled MinIO, set its `_BIND` variable. Use a private address, not `0.0.0.0`,
-for Postgres and NATS: neither asks for a password.
+for Postgres and NATS. NATS asks for no password.
 
 ---
 

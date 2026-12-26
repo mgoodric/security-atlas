@@ -79,6 +79,7 @@ Extra env vars the edge compose adds beyond the stable `.env`:
 
 | Variable                    | Purpose                                        | Required?           |
 | --------------------------- | ---------------------------------------------- | ------------------- |
+| `ATLAS_MIGRATE_PASSWORD`    | atlas_migrate password (also in the DSN below) | required            |
 | `DATABASE_URL_APP_EDGE`     | atlas_app DSN against the edge DB              | required            |
 | `DATABASE_URL_MIGRATE_EDGE` | atlas_migrate DSN against edge DB              | required            |
 | `EDGE_POSTGRES_PORT`        | host port for edge Postgres                    | default `5532`      |
@@ -99,7 +100,7 @@ The DSNs point at the edge Postgres container's INTERNAL hostname
 
 ```dotenv
 DATABASE_URL_APP_EDGE=postgres://atlas_app:${ATLAS_APP_PASSWORD}@postgres-edge:5432/security_atlas?sslmode=disable
-DATABASE_URL_MIGRATE_EDGE=postgres://atlas_migrate@postgres-edge:5432/security_atlas?sslmode=disable
+DATABASE_URL_MIGRATE_EDGE=postgres://atlas_migrate:${ATLAS_MIGRATE_PASSWORD}@postgres-edge:5432/security_atlas?sslmode=disable
 ```
 
 ### 3. Bring the edge stack up
@@ -298,6 +299,10 @@ Never promote a commit to stable until edge has confirmed it green.
 upgrade means pulling the updated `docker-compose.edge.yml`
 (+ `.env.example` deltas) and the images, then re-running `up -d`, not
 relying on Watchtower alone.
+
+An edge volume created before the bundle required database passwords first needs
+the [Database passwords](../../docs-site/docs/upgrade.md#database-passwords-existing-compose-installs)
+steps, which replace the block below.
 
 ```sh
 # Only the ghcr.io/mgoodric images are named: a bare `pull` also refreshes

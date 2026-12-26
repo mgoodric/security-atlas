@@ -47,6 +47,8 @@
 #   DATABASE_URL        atlas_migrate connection string (BYPASSRLS)
 #   ATLAS_APP_PASSWORD  (optional) sets atlas_app's password idempotently
 #   REPO_ROOT           defaults to /repo (migrations baked into the image)
+#   ATLAS_DB_PASSWORD_GATE  (optional) set by the Compose files to the bundled
+#                       Postgres service name; see "password gate" below
 #
 # This script connects to Postgres ONLY as atlas_migrate (DATABASE_URL =
 # DATABASE_URL_MIGRATE) — the only context allowed to write DDL across the
@@ -64,10 +66,43 @@ log() { echo "[migrate] $*"; }
 . "$(dirname "$0")/pg-conn.sh"
 pg_conn_split
 
+# ----- password gate (security-atlas#3505) -----
+# On only when DATABASE_URL names the bundled Postgres the Compose file
+# started; Helm, native and external installs are never gated.
+gate=
+if [ -n "${ATLAS_DB_PASSWORD_GATE:-}" ]; then
+    case $PSQL_URL in
+        *://*)
+            db_host=${PSQL_URL#*://}
+            db_host=${db_host#*@}
+            db_host=${db_host%%[/:?]*}
+            if [ "$db_host" = "$ATLAS_DB_PASSWORD_GATE" ]; then gate=1; fi
+            ;;
+    esac
+fi
+
+# gate_stop REASON — nothing has been written when this runs.
+gate_stop() {
+    log "FATAL: $1"
+    log "FATAL: nothing in the database was changed and atlas will not start."
+    log "FATAL: follow 'Database passwords' in docs-site/docs/upgrade.md."
+    if [ "${POSTGRES_HOST_AUTH_METHOD:-}" = "trust" ]; then
+        log "FATAL: first remove the line POSTGRES_HOST_AUTH_METHOD=trust from .env."
+    fi
+    exit 1
+}
+
 # ----- Phase 1: wait for Postgres -----
 log "waiting for Postgres..."
 i=0
-until psql "$PSQL_URL" -c 'SELECT 1' >/dev/null 2>&1; do
+until err=$(psql -w "$PSQL_URL" -c 'SELECT 1' 2>&1 >/dev/null); do
+    if [ -n "$gate" ]; then
+        case $err in
+            *"no password supplied"*) gate_stop "DATABASE_URL_MIGRATE carries no password." ;;
+            *"password authentication failed"*)
+                gate_stop "Postgres refused the password in DATABASE_URL_MIGRATE." ;;
+        esac
+    fi
     i=$((i + 1))
     if [ "$i" -ge 60 ]; then
         log "FATAL: Postgres not reachable after 60 attempts"
@@ -76,6 +111,11 @@ until psql "$PSQL_URL" -c 'SELECT 1' >/dev/null 2>&1; do
     sleep 2
 done
 log "Postgres reachable"
+
+if [ -n "$gate" ] && env -u PGPASSWORD PGPASSFILE=/dev/null \
+    psql -w "${PSQL_URL%%\?*}" -c 'SELECT 1' >/dev/null 2>&1; then
+    gate_stop "Postgres accepts a connection with no password."
+fi
 
 # ----- Phase 2a: bootstrap roles -----
 # 01-roles.sql is fully IF-NOT-EXISTS-guarded, so re-running it as

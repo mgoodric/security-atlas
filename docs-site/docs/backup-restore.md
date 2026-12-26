@@ -516,9 +516,10 @@ for db in security_atlas atlas_drill; do
     -c "select current_database(), (select count(*) from schema_migrations), (select count(*) from evidence_records), (select count(*) from pg_policies where schemaname = 'public');" </dev/null
 done
 
-atlas_compose run --rm --no-deps -T --entrypoint atlas-cli atlas-bootstrap \
-  evidence verify --all-tenants \
-  --dsn 'postgres://atlas_app@postgres:5432/atlas_drill?sslmode=disable' </dev/null
+# The password comes from the container's own environment, not the command line.
+atlas_compose run --rm --no-deps -T --entrypoint sh atlas-bootstrap -c \
+  'PGPASSWORD="$ATLAS_APP_PASSWORD" exec atlas-cli evidence verify --all-tenants \
+  --dsn "postgres://atlas_app@postgres:5432/atlas_drill?sslmode=disable"' </dev/null
 
 atlas_compose exec -T postgres psql -U postgres -d postgres -c 'DROP DATABASE atlas_drill;' </dev/null
 rm -f drill.sql.gz drill.sql.gz.sha256

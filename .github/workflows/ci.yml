@@ -1535,7 +1535,11 @@ jobs:
         # #3469: `restore` mode runs the backup and restore commands printed in
         # docs-site/docs/backup-restore.md and upgrade.md
         # (deploy/docker/test-backup-restore.sh).
-        mode: [bundled, external, proxy, migrate, crosswalk, restore]
+        #
+        # #3505: `upgrade` mode takes a volume made by v3.0.0 through the
+        # database-password steps of upgrade.md and back
+        # (deploy/docker/test-db-password-upgrade.sh).
+        mode: [bundled, external, proxy, migrate, crosswalk, restore, upgrade]
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -1548,6 +1552,9 @@ jobs:
       # of DATABASE_URL before calling psql; the self-test pins that parse.
       - name: Run pg-conn self-test
         run: bash scripts/pg-conn_test.sh
+      # #3505: the password gate and the upgrade script's refusals.
+      - name: Run db-passwords self-test
+        run: bash scripts/db-passwords_test.sh
       # #2353: bootstrap sends its client secret and bearer over plain
       # http:// only to the one private service host; the self-test pins
       # which ATLAS_HTTP_URL values get --allow-insecure-http.
@@ -1568,19 +1575,22 @@ jobs:
           pgbin="$(find /usr/lib/postgresql -mindepth 2 -maxdepth 2 -name bin -type d 2>/dev/null | sort -V | tail -1)"
           PATH="${pgbin:+$pgbin:}$PATH" bash scripts/scratch-pg_test.sh
       - name: Run self-host bundle smoke test (${{ matrix.mode }})
-        if: matrix.mode != 'restore'
+        if: matrix.mode != 'restore' && matrix.mode != 'upgrade'
         run: deploy/docker/test-self-host-bundle.sh ${{ matrix.mode }}
       # #3469: the documented backup and restore commands, as written.
       - name: Run the documented backup and restore commands
         if: matrix.mode == 'restore'
         run: deploy/docker/test-backup-restore.sh
+      - name: Upgrade a v3.0.0 volume to database passwords
+        if: matrix.mode == 'upgrade'
+        run: deploy/docker/test-db-password-upgrade.sh
       # #3308: the Watchtower example must start from empty volumes with
       # images built from this checkout. One matrix leg is enough.
       - name: Start the Watchtower example from scratch
         if: matrix.mode == 'bundled'
         run: bash deploy/watchtower/test-example.sh
       - name: Dump compose logs on failure
-        if: failure() && matrix.mode != 'restore' # that script prints its own
+        if: failure() && matrix.mode != 'restore' && matrix.mode != 'upgrade' # those scripts print their own
         run: |
           # docker-compose.yml uses `${VAR:?}` required-variable guards
           # (POSTGRES_PASSWORD, MINIO_ROOT_USER, ...), so a bare
@@ -1597,6 +1607,7 @@ jobs:
           cat > /tmp/compose-logs.env <<'STUB'
           POSTGRES_PASSWORD=x
           ATLAS_APP_PASSWORD=x
+          ATLAS_MIGRATE_PASSWORD=x
           MINIO_ROOT_USER=x
           MINIO_ROOT_PASSWORD=x
           BEARER_HASH_KEY=x
