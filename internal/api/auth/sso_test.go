@@ -6,7 +6,9 @@ import (
 	"net/url"
 	"testing"
 
+	oauthapi "github.com/mgoodric/security-atlas/internal/api/oauth"
 	"github.com/mgoodric/security-atlas/internal/auth/oidc"
+	"github.com/mgoodric/security-atlas/internal/auth/tokensign"
 )
 
 // A browser is sent to the sign-in page with the fixed message; an API client
@@ -60,6 +62,23 @@ func TestOIDCLogin_NoWebTokenIsAFixedRefusal(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.OIDCLogin(rec, req)
 	want := "/login?" + url.Values{"error": {ErrMsgSSOConfigUnusable}, "from": {"/approvals"}}.Encode()
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != want {
+		t.Errorf("%d Location %q, want 302 %q", rec.Code, rec.Header().Get("Location"), want)
+	}
+}
+
+// After FlowCookieMaxAge the browser holds none of the flow cookies, the
+// tenant and return cookies included.
+func TestOIDCCallback_ExpiredFlowSaysStartAgain(t *testing.T) {
+	t.Parallel()
+	h := New(nil, nil, nil, false, &LocalASConfig{
+		Signer: tokensign.New(nil), Resolver: oauthapi.NewDBUserResolver(nil),
+	})
+	req := httptest.NewRequest(http.MethodGet, "/auth/oidc/callback?code=x&state=y", nil)
+	req.Header.Set("Accept", "text/html")
+	rec := httptest.NewRecorder()
+	h.OIDCCallback(rec, req)
+	want := "/login?error=" + url.QueryEscape(ErrMsgStateMismatch)
 	if rec.Code != http.StatusFound || rec.Header().Get("Location") != want {
 		t.Errorf("%d Location %q, want 302 %q", rec.Code, rec.Header().Get("Location"), want)
 	}

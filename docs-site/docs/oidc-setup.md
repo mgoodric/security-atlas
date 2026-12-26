@@ -368,7 +368,7 @@ ends it in atlas. It does not sign the person out of the IdP.
 
 An SSO sign-in also sets atlas's own `atlas_session` cookie, which lasts seven
 days. **Sign out** ends that session too. A web session left to expire does
-not: the sign-in page cannot end it. End it from **Settings → Sessions** after
+not: the sign-in page cannot end it. End it from **Settings → Active sessions** after
 signing in again, or clear the browser's cookies; on a shared computer, sign
 out before leaving.
 

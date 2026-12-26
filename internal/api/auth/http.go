@@ -448,6 +448,12 @@ func (h *Handler) oidcCallback(w http.ResponseWriter, r *http.Request) {
 			raw = c.Value
 		}
 	}
+	// A browser with neither has no flow left: the cookies expire together.
+	if raw == "" && wantsPage(r) {
+		oidc.ClearFlowCookies(w, h.secureCookies)
+		writeAuthError(w, http.StatusBadRequest, ErrMsgStateMismatch)
+		return
+	}
 	tenantID, code, msg := loginTenant(r.Context(), raw, h.implicitTenant)
 	if code != 0 {
 		writeAuthError(w, code, msg)
