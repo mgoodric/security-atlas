@@ -135,7 +135,7 @@ func (s *Store) Reject(ctx context.Context, recordID uuid.UUID, contentHash, act
 			return fmt.Errorf("boardnarrative: find generation: %w", err)
 		}
 
-		if err := q.InsertBoardNarrativeRejectAudit(ctx, dbx.InsertBoardNarrativeRejectAuditParams{
+		if err := q.InsertBoardNarrativeAudit(ctx, dbx.InsertBoardNarrativeAuditParams{
 			TenantID:   pgUUID(tenantID),
 			UserID:     actor,
 			Action:     ActionReject,

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -273,5 +274,124 @@ func TestIntegration_ReplacedApprovalNamesThePerson(t *testing.T) {
 	}
 	if actor != user {
 		t.Fatalf("actor = %q, want %q", actor, user)
+	}
+}
+
+// approvalRows returns the reason of each approval row of the fixture's
+// section, oldest first (#3508).
+func (f recordsFixture) approvalRows(t *testing.T) []map[string]any {
+	t.Helper()
+	rows, err := f.admin.Query(context.Background(),
+		`SELECT user_id, reason FROM decision_audit_log
+		 WHERE tenant_id = $1 AND action = $2 AND resource_type = 'board_narrative_section' AND resource_id = $3
+		 ORDER BY occurred_at`,
+		f.tenant, boardnarrative.ActionApprove, f.recordID)
+	if err != nil {
+		t.Fatalf("approval rows: %v", err)
+	}
+	defer rows.Close()
+	var out []map[string]any
+	for rows.Next() {
+		var actor, reason string
+		if err := rows.Scan(&actor, &reason); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		if actor != "key_3440" {
+			t.Fatalf("approver = %q", actor)
+		}
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(reason), &rec); err != nil {
+			t.Fatalf("decode %q: %v", reason, err)
+		}
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("approval rows: %v", err)
+	}
+	return out
+}
+
+func (f recordsFixture) resets(t *testing.T) int {
+	t.Helper()
+	return f.count(t, `SELECT count(*) FROM decision_audit_log
+		WHERE tenant_id = $1 AND action = 'approval_reset' AND resource_id = $2`, f.tenant, f.recordID)
+}
+
+func TestIntegration_FirstApprovalIsRecorded(t *testing.T) {
+	f := newRecordsFixture(t)
+	row := f.list(t, f.tenant, true)[0]
+	if code := f.approve(t, f.draft, row.ContentHash); code != http.StatusOK {
+		t.Fatalf("approve: %d", code)
+	}
+	var prompt string
+	if err := f.admin.QueryRow(context.Background(),
+		`SELECT prompt_version FROM board_narrative_sections WHERE id = $1`, f.recordID).Scan(&prompt); err != nil {
+		t.Fatalf("prompt version: %v", err)
+	}
+	want := map[string]any{
+		"section": string(row.Section), "period_end": recordsPeriod,
+		"model_name": row.ModelName, "model_version": row.ModelVersion,
+		"prompt_version": prompt, "text_changed": false,
+	}
+	got := f.approvalRows(t)
+	if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
+		t.Fatalf("records = %v, want one %v", got, want)
+	}
+}
+
+// Every approval writes a row, and each difference is from the model draft.
+func TestIntegration_ReplacedApprovalIsRecorded(t *testing.T) {
+	f := newRecordsFixture(t)
+	for _, text := range []string{f.editedText(), f.editedText(), f.draft} {
+		if code := f.approve(t, text, f.loadedHash(t)); code != http.StatusOK {
+			t.Fatalf("approve: %d", code)
+		}
+	}
+	got := f.approvalRows(t)
+	if len(got) != 3 {
+		t.Fatalf("records = %v", got)
+	}
+	var removed, added []any
+	draft, edited := strings.Split(f.draft, "\n"), strings.Split(f.editedText(), "\n")
+	for i := range draft {
+		if draft[i] != edited[i] {
+			removed, added = append(removed, "- "+draft[i]), append(added, "+ "+edited[i])
+		}
+	}
+	if len(removed) != 1 {
+		t.Fatalf("the edit should change one line, got %v", removed)
+	}
+	for _, rec := range got[:2] {
+		if rec["text_changed"] != true || !reflect.DeepEqual(rec["difference"], append(removed, added...)) {
+			t.Fatalf("record = %v", rec)
+		}
+	}
+	if got[2]["text_changed"] != false || got[2]["difference"] != nil {
+		t.Fatalf("back to the draft: %v", got[2])
+	}
+	// Only the last approval replaced different approved text.
+	if n := f.resets(t); n != 1 {
+		t.Fatalf("approval_reset rows = %d, want 1", n)
+	}
+}
+
+func TestIntegration_RejectionAndRefusalRecordNoApproval(t *testing.T) {
+	f := newRecordsFixture(t)
+	hash := f.loadedHash(t)
+	if code := f.approve(t, f.draft, "stale"); code != http.StatusConflict {
+		t.Fatalf("stale approve: %d", code)
+	}
+	if code := f.approve(t, "no citation", hash); code != http.StatusUnprocessableEntity {
+		t.Fatalf("refused approve: %d", code)
+	}
+	if code := f.reject(t, f.tenant, true, hash); code != http.StatusNoContent {
+		t.Fatalf("reject: %d", code)
+	}
+	if got := f.approvalRows(t); len(got) != 0 {
+		t.Fatalf("approval rows = %v", got)
+	}
+	if n := f.count(t, `SELECT count(*) FROM decision_audit_log WHERE tenant_id = $1 AND action = $2`,
+		f.tenant, boardnarrative.ActionReject); n != 1 {
+		t.Fatalf("reject rows = %d", n)
 	}
 }

@@ -1,12 +1,14 @@
 package adminauditlog
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
 	"github.com/mgoodric/security-atlas/internal/audit/unifiedlog"
 	"github.com/mgoodric/security-atlas/internal/auth/jwtmw"
 	"github.com/mgoodric/security-atlas/internal/authz"
+	"github.com/mgoodric/security-atlas/internal/boardnarrative"
 )
 
 // kindSourceResource names, for each unified-log kind, the OPA resource
@@ -135,13 +137,63 @@ func (g *payloadGate) keep(e unifiedlog.Entry) bool {
 	return g.allowed[resource+"/"+segment]
 }
 
-// apply nulls the payload of every entry the caller may not see.
+// apply nulls the payload of every entry the caller may not see. A board
+// narrative approval is cut down instead of nulled (#3508).
 func (g *payloadGate) apply(entries []unifiedlog.Entry) {
 	for i := range entries {
+		if entries[i].Kind == unifiedlog.KindDecision && entries[i].Action == boardnarrative.ActionApprove {
+			entries[i].PayloadJSON = g.narrativeApproval(entries[i])
+			continue
+		}
 		if !g.keep(entries[i]) {
 			entries[i].PayloadJSON = nil
 		}
 	}
+}
+
+// narrativeApprovalFields is what a caller other than a tenant admin reads of
+// a board narrative approval.
+var narrativeApprovalFields = []string{
+	"section", "period_end", "model_name", "model_version", "prompt_version", "text_changed",
+}
+
+// narrativeApproval is the payload of a board narrative approval row (#3508),
+// with its reason as an object. The difference repeats the model draft, which
+// GET /v1/board/narrative gives tenant admins only, so everyone else gets the
+// row without it. Who may see the rest: callers who read decision rows, and
+// callers who read audit periods, which adds auditors. A payload that does not
+// parse is shown to a tenant admin as stored and to nobody else.
+func (g *payloadGate) narrativeApproval(e unifiedlog.Entry) []byte {
+	if !g.admin && !g.keep(e) && !g.allowed["audit-periods/"] {
+		return nil
+	}
+	var payload map[string]any
+	var reason string
+	var record map[string]any
+	if json.Unmarshal(e.PayloadJSON, &payload) == nil {
+		reason, _ = payload["reason"].(string)
+	}
+	if json.Unmarshal([]byte(reason), &record) != nil || record == nil {
+		if g.admin {
+			return e.PayloadJSON
+		}
+		return nil
+	}
+	if !g.admin {
+		// An allow list, so a field added to the record stays withheld
+		// until it is named here.
+		shown := map[string]any{}
+		for _, k := range narrativeApprovalFields {
+			shown[k] = record[k]
+		}
+		record = shown
+	}
+	payload["reason"] = record
+	out, err := json.Marshal(payload)
+	if err != nil {
+		return nil
+	}
+	return out
 }
 
 // decide runs one OPA decision for the caller against a resource type and,

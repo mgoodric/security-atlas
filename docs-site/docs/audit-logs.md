@@ -144,6 +144,14 @@ The `before` / `after` JSONB pair makes diff reconstruction trivial.
 All of them ride the same append-only RLS pattern and all are tenant-
 isolated.
 
+## Board narrative approvals
+
+An approval of an AI board narrative section is a `decision` entry with the
+action `board_narrative.approve`. Unlike other `decision` entries, its payload
+is cut down by role: only a tenant admin receives the difference between the AI
+draft and the approved text. See
+[What an approval records](board-reporting.md#what-an-approval-records).
+
 ## Identity provider changes
 
 Two more tables are part of the unified log, the Activity feed and the

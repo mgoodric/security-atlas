@@ -101,9 +101,9 @@ WHERE tenant_id = $1
 ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
--- InsertBoardNarrativeRejectAudit records a rejected draft in the decision
--- audit log, on the reject's own transaction (#3440).
--- name: InsertBoardNarrativeRejectAudit :exec
+-- InsertBoardNarrativeAudit records an approval (#3508) or a rejected draft
+-- (#3440) in the decision audit log, on the caller's own transaction.
+-- name: InsertBoardNarrativeAudit :exec
 INSERT INTO decision_audit_log (
     tenant_id, user_id, action, resource_type, resource_id, result, reason, subject_module
 ) VALUES (
