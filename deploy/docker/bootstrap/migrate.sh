@@ -92,6 +92,12 @@ gate_stop() {
     exit 1
 }
 
+if [ -n "$gate" ]; then
+    case "${PGPASSWORD:-} ${ATLAS_APP_PASSWORD:-}" in
+        *CHANGE_ME*) gate_stop "a database password in .env is still the CHANGE_ME placeholder." ;;
+    esac
+fi
+
 # ----- Phase 1: wait for Postgres -----
 log "waiting for Postgres..."
 i=0
@@ -112,9 +118,13 @@ until err=$(psql -w "$PSQL_URL" -c 'SELECT 1' 2>&1 >/dev/null); do
 done
 log "Postgres reachable"
 
-if [ -n "$gate" ] && env -u PGPASSWORD PGPASSFILE=/dev/null \
-    psql -w "${PSQL_URL%%\?*}" -c 'SELECT 1' >/dev/null 2>&1; then
-    gate_stop "Postgres accepts a connection with no password."
+if [ -n "$gate" ]; then
+    probe=${PSQL_URL%%\?*}
+    for url in "$probe" "postgres://postgres@${probe#*@}"; do
+        if env -u PGPASSWORD PGPASSFILE=/dev/null psql -w "$url" -c 'SELECT 1' >/dev/null 2>&1; then
+            gate_stop "Postgres accepts a connection with no password."
+        fi
+    done
 fi
 
 # ----- Phase 2a: bootstrap roles -----

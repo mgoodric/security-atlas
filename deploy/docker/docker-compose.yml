@@ -73,11 +73,8 @@ services:
       # passwords"). The `-` form keeps an explicit empty value, which the
       # image also reads as scram-sha-256.
       POSTGRES_HOST_AUTH_METHOD: ${POSTGRES_HOST_AUTH_METHOD-scram-sha-256}
-      # #3505: what db-passwords.sh sets and checks.
-      ATLAS_APP_PASSWORD: ${ATLAS_APP_PASSWORD:?}
+      # #3505: given to the atlas_migrate role when a new volume is created.
       ATLAS_MIGRATE_PASSWORD: ${ATLAS_MIGRATE_PASSWORD:?add ATLAS_MIGRATE_PASSWORD (openssl rand -hex 32) to .env, with an external Postgres too, then see Database passwords in docs-site/docs/upgrade.md}
-      DATABASE_URL_APP: ${DATABASE_URL_APP:-}
-      DATABASE_URL_MIGRATE: ${DATABASE_URL_MIGRATE:-}
     ports:
       # Loopback only: see POSTGRES_BIND in .env.example before widening.
       - "${POSTGRES_BIND:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"

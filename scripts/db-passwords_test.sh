@@ -3,6 +3,7 @@
 #   1. migrate.sh's password gate stops the bundled install that needs the
 #      upgrade step, and no other install.
 #   2. db-passwords.sh upgrade refuses a bad .env before it runs any SQL.
+#   3. require-db-passwords.sh hands the upgrade run what it needs, by name.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -66,6 +67,11 @@ migrate "bundled, old URL against a password server" 1 "carries no password" \
     "${GATE}" DATABASE_URL="${old}" FAKE_LOGIN="fe_sendauth: no password supplied"
 migrate "bundled, wrong password" 1 "refused the password" \
     "${GATE}" DATABASE_URL="${bundled}" FAKE_LOGIN='password authentication failed for user "atlas_migrate"'
+PLACEHOLDER=CHANGE_ME
+migrate "bundled, placeholder in the URL" 1 "CHANGE_ME placeholder" \
+    "${GATE}" DATABASE_URL="postgres://atlas_migrate:${PLACEHOLDER}@postgres:5432/security_atlas"
+migrate "bundled, placeholder app password" 1 "CHANGE_ME placeholder" \
+    "${GATE}" DATABASE_URL="${bundled}" ATLAS_APP_PASSWORD=CHANGE_ME
 migrate "gate names another host" 0 "migrate complete" \
     ATLAS_DB_PASSWORD_GATE=postgres-edge DATABASE_URL="${old}" FAKE_TRUST=1
 migrate "Helm and native: gate unset" 0 "migrate complete" DATABASE_URL="${old}" FAKE_TRUST=1
@@ -116,10 +122,10 @@ refuses "old passwordless migrate URL" "must be a postgres:// URL for atlas_migr
 refuses "migrate URL and variable differ" "hold different passwords" \
     DATABASE_URL_MIGRATE="postgres://atlas_migrate:${SECRET}x@postgres:5432/security_atlas"
 refuses "app URL and variable differ" "hold different passwords" ATLAS_APP_PASSWORD="${SECRET}x"
-for ch in '#' '?' '/' ' ' '%' '@'; do
+for ch in '#' '?' '/' ' ' '%' '@' '\' '"' '<' '>' '^' '{' '}' '|' '`' '[' ']'; do
     want="percent-encoded"
     # An unencoded @ ends the password early, so it reads as a mismatch.
-    [ "${ch}" = '@' ] && want="hold different passwords"
+    [ "${ch}" = '@' ] && want="must be written %40"
     refuses "unencoded '${ch}' in a URL password" "${want}" ATLAS_MIGRATE_PASSWORD="${SECRET}${ch}z" \
         DATABASE_URL_MIGRATE="postgres://atlas_migrate:${SECRET}${ch}z@postgres:5432/security_atlas"
 done
@@ -131,6 +137,62 @@ if [ -s "${CALLS}" ]; then
     ok "percent-encoded password accepted"
 else
     bad "percent-encoded password accepted"
+fi
+
+# Every character Go's URL parser takes in a password, unencoded.
+punct="-._~!\$&'()*+,;=:"
+upgrade_with ATLAS_APP_PASSWORD="${SECRET}${punct}" \
+    DATABASE_URL_APP="postgres://atlas_app:${SECRET}${punct}@postgres:5432/security_atlas"
+if [ -s "${CALLS}" ]; then
+    ok "punctuation Go accepts is accepted"
+else
+    bad "punctuation Go accepts is accepted"
+fi
+
+# upgrade external asks for the superuser password only.
+: >"${CALLS}"
+env -i PATH="${WORK}/bin:${PATH}" POSTGRES_PASSWORD="${SECRET}p" \
+    sh "${ROOT}/deploy/docker/db-passwords.sh" upgrade external >"${WORK}/out" 2>&1
+if [ -s "${CALLS}" ] && ! grep -qF "is empty" "${WORK}/out" && ! grep -qE 'atlas_(app|migrate) PASSWORD' "${CALLS}"; then
+    ok "external: needs no atlas password"
+else
+    bad "external: needs no atlas password"
+fi
+
+# require-db-passwords.sh, with a fake docker: what the run is given.
+cat >"${WORK}/bin/docker" <<EOF
+#!/bin/sh
+case "\$*" in
+    *"config --services") printf 'postgres\natlas\n' ;;
+    *"config --environment") cat "${WORK}/environment" ;;
+    *) echo "\$*" >"${CALLS}" ;;
+esac
+EOF
+chmod +x "${WORK}/bin/docker"
+wrapper() { # MIGRATE_HOST
+    cat >"${WORK}/environment" <<EOF
+ATLAS_APP_PASSWORD=${SECRET}a
+ATLAS_MIGRATE_PASSWORD=${SECRET}m
+DATABASE_URL_APP=postgres://atlas_app:${SECRET}a@$1:5432/security_atlas
+DATABASE_URL_MIGRATE=postgres://atlas_migrate:${SECRET}m@$1:5432/security_atlas
+EOF
+    : >"${CALLS}"
+    env -i PATH="${WORK}/bin:${PATH}" bash "${ROOT}/deploy/docker/require-db-passwords.sh" \
+        -f compose.yml >"${WORK}/out" 2>&1
+}
+wrapper postgres
+if grep -qE -- '-e ATLAS_APP_PASSWORD -e ATLAS_MIGRATE_PASSWORD -e DATABASE_URL_APP -e DATABASE_URL_MIGRATE postgres sh .* upgrade$' "${CALLS}" &&
+    ! grep -qF -- "${SECRET}" "${CALLS}" "${WORK}/out"; then
+    ok "wrapper, bundled: values passed by name only"
+else
+    bad "wrapper, bundled: values passed by name only"
+fi
+wrapper db.internal
+if grep -qE -- 'postgres sh .* upgrade external$' "${CALLS}" && ! grep -qE -- ' -e |DATABASE_URL' "${CALLS}" &&
+    ! grep -qF -- "${SECRET}" "${CALLS}" "${WORK}/out"; then
+    ok "wrapper, external: nothing passed in"
+else
+    bad "wrapper, external: nothing passed in"
 fi
 
 [ "${failures}" -eq 0 ] || { echo "${failures} failed"; exit 1; }

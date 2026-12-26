@@ -290,13 +290,10 @@ is created. Changing it is a step you run yourself.
 finishes. These steps replace the block in
 [Apply the new release](#3-apply-the-new-release).
 
-**With an external Postgres**, do step 1 only, giving
-`ATLAS_MIGRATE_PASSWORD` the password `atlas_migrate` already has there, then
-upgrade as usual.
-
 **1. Prepare.** Take the [checkpoint](#2-take-a-pre-upgrade-backup-checkpoint)
-while still on the old release, then update the checkout. In
-`deploy/docker/.env`:
+while still on the old release, keep a copy of `.env`
+(`cp deploy/docker/.env deploy/docker/.env.before-passwords`), then update the
+checkout. In `deploy/docker/.env`:
 
 - add `ATLAS_MIGRATE_PASSWORD=` with the output of `openssl rand -hex 32`;
 - put that value in `DATABASE_URL_MIGRATE`
@@ -306,9 +303,17 @@ while still on the old release, then update the checkout. In
   checked them until now;
 - remove `POSTGRES_HOST_AUTH_METHOD=trust` if you set it.
 
+**With an external Postgres**, still add `ATLAS_MIGRATE_PASSWORD`, with a new
+value of its own, not your server's password, and leave
+`DATABASE_URL_MIGRATE` as it is. If the bundle's volume is from an earlier
+release, run steps 2 and 3 as well: this change covers every connection of the
+bundle.
+
 Until the new variable is set, every `docker compose` command on the new file
 stops with a message naming it and touches nothing. Then build while the old
 release keeps running:
+
+<!-- dbpw-test: build -->
 
 ```sh
 docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env pull &&
@@ -318,29 +323,35 @@ docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env
 **2. Stop the app and recreate Postgres** with the new settings. The data volume
 is not touched.
 
+<!-- dbpw-test: recreate -->
+
 ```sh
 docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
-  stop atlas web
-docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
-  up -d --no-deps --wait postgres
+  stop atlas web &&
+  docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
+    up -d --no-deps --wait postgres
 ```
 
 **3. Require passwords.**
 
+<!-- dbpw-test: require -->
+
 ```sh
-docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
-  exec -T -u postgres postgres \
-  sh /docker-entrypoint-initdb.d/02-atlas-passwords.sh upgrade
+bash deploy/docker/require-db-passwords.sh \
+  -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env
 ```
 
-It sets the three role passwords from `.env`, saves `pg_hba.conf` as
-`pg_hba.conf.before-passwords` in the volume, changes the line
+It reads `.env` as Compose does, sets the three role passwords, saves
+`pg_hba.conf` as `pg_hba.conf.before-passwords` in the volume, changes the line
 `host all all all trust` to `scram-sha-256`, reloads, and checks over the
 network that each role is refused without a password and accepted with it. If
 that check fails it puts the file back and says so. A `pg_hba.conf` with trust
-rules of your own is left alone. It is safe to run again.
+rules of your own is left alone, and nothing is changed. It is safe to run
+again. With an external Postgres it sets only the bundled superuser's password.
 
 **4. Start the new release.**
+
+<!-- dbpw-test: start -->
 
 ```sh
 docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env up -d
@@ -356,12 +367,22 @@ psql ...`) do not.
 
 ### Going back
 
-| You are after                       | To go back                                                                          |
-| ----------------------------------- | ----------------------------------------------------------------------------------- |
-| step 1                              | Check out the old release. Nothing in the volume changed.                           |
-| step 2                              | Check out the old release and run `up -d`.                                          |
-| step 3 or 4, keeping the new `.env` | Check out the old release and run `up -d`. It works with passwords.                 |
-| step 3 or 4, with the old `.env`    | Restore the saved file (below), then check out the old release with the old `.env`. |
+Step 1's build replaced the old release's images, which have no version in
+their name. So every way back checks out the old release and **rebuilds** it:
+
+<!-- dbpw-test: go-back -->
+
+```sh
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env up -d --build
+```
+
+| You are after                             | To go back                                                                                                     |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| step 1, 2, 3 or 4, keeping the new `.env` | Check out the old release and run the block above. It works with passwords.                                    |
+| step 1 or 2, with the old `.env`          | Check out the old release, restore your copy of `.env` and run the block above. Nothing in the volume changed. |
+| step 3 or 4, with the old `.env`          | First restore the saved `pg_hba.conf` (below) while still on the new release, then as in the row above.        |
+
+<!-- dbpw-test: restore-hba -->
 
 ```sh
 docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
@@ -370,8 +391,7 @@ docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env
    psql -U postgres -c "SELECT pg_reload_conf()"'
 ```
 
-Restore the file while still on the new checkout. If step 4 applied
-migrations, going back also means [Roll back](#5-roll-back).
+If step 4 applied migrations, going back also means [Roll back](#5-roll-back).
 
 **Backups.** A checkpoint is a dump of one database, so it holds no role
 passwords and no `pg_hba.conf`: a restore takes those from the volume and `.env`
@@ -380,11 +400,32 @@ A dump taken after the upgrade also holds the newer schema, so it is not a way
 back to an older release; use [Roll back](#5-roll-back). Restores across the two
 releases were not rehearsed.
 
-**Edge stack** (not rehearsed): the same steps with
-`docker-compose.edge.yml`, the service `postgres-edge` and
-`DATABASE_URL_MIGRATE_EDGE`, using `pull` in place of `build` and stopping
-`atlas-edge web-edge`. Where the script names `DATABASE_URL_APP` or
+### Edge stack
+
+Not rehearsed. The same steps with `docker-compose.edge.yml`,
+`--env-file deploy/docker/.env.edge`, `-p security-atlas-edge`, the services
+`postgres-edge`, `atlas-edge` and `web-edge`, and `DATABASE_URL_MIGRATE_EDGE`;
+`pull` takes the place of `build`. Where a message names `DATABASE_URL_APP` or
 `DATABASE_URL_MIGRATE`, it means the `_EDGE` variable.
+
+`pull` moves the `:edge` tag, so keep the images you have before step 1:
+
+```sh
+for i in security-atlas security-atlas-bootstrap security-atlas-web security-atlas-oscal-bridge; do
+  docker image tag "ghcr.io/mgoodric/$i:edge" "ghcr.io/mgoodric/$i:before-passwords"
+done
+```
+
+To go back, put the tags back and run `up -d` on the old compose file, without
+`pull`:
+
+```sh
+for i in security-atlas security-atlas-bootstrap security-atlas-web security-atlas-oscal-bridge; do
+  docker image tag "ghcr.io/mgoodric/$i:before-passwords" "ghcr.io/mgoodric/$i:edge"
+done
+```
+
+If Watchtower updates this stack, pause it, or it brings the new images back.
 
 ---
 

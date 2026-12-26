@@ -10,11 +10,11 @@
 # It runs in TWO modes, selected by the first argument:
 #
 #   bundled   — `docker compose up` exactly as docs/SELF_HOSTING.md
-#               documents: the bundled `postgres:16-alpine` container with
-#               its default trust-on-the-docker-network auth.
+#               documents: the bundled `postgres:16-alpine` container, which
+#               asks for a password on every network connection (#3505).
 #
-#   external  — the "shared cluster" shape: trust auth disabled
-#               (POSTGRES_HOST_AUTH_METHOD empty -> scram-sha-256),
+#   external  — the "shared cluster" shape: POSTGRES_HOST_AUTH_METHOD empty
+#               (the image reads that as scram-sha-256),
 #               atlas_migrate pre-created as a NON-SUPERUSER role with a
 #               password before the bundle's bootstrap runs, then given
 #               BYPASSRLS + CREATEROLE by the cluster admin in one

@@ -93,8 +93,8 @@ services:
   # --------------------------------------------------------------------
   # postgres-edge — primary store for the EDGE instance. Distinct volume
   # from the stable channel (P0-A4). Mirrors the bundled stack's
-  # postgres service shape; see docker-compose.yml lines 42-103 for the
-  # full rationale on POSTGRES_HOST_AUTH_METHOD, the role-bootstrap
+  # postgres service shape; see the postgres service in
+  # docker-compose.yml for the full rationale on POSTGRES_HOST_AUTH_METHOD, the role-bootstrap
   # initdb script, and the password on every network connection (#3505).
   # --------------------------------------------------------------------
   postgres-edge:
@@ -104,11 +104,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       POSTGRES_DB: ${POSTGRES_DB:-security_atlas}
       POSTGRES_HOST_AUTH_METHOD: ${POSTGRES_HOST_AUTH_METHOD-scram-sha-256}
-      # #3505: what db-passwords.sh sets and checks.
-      ATLAS_APP_PASSWORD: ${ATLAS_APP_PASSWORD:?}
+      # #3505: given to the atlas_migrate role when a new volume is created.
       ATLAS_MIGRATE_PASSWORD: ${ATLAS_MIGRATE_PASSWORD:?add ATLAS_MIGRATE_PASSWORD (openssl rand -hex 32) to .env, with an external Postgres too, then see Database passwords in docs-site/docs/upgrade.md}
-      DATABASE_URL_APP: ${DATABASE_URL_APP_EDGE:-}
-      DATABASE_URL_MIGRATE: ${DATABASE_URL_MIGRATE_EDGE:-}
     ports:
       # Loopback only: see EDGE_POSTGRES_BIND in .env.example before widening.
       - "${EDGE_POSTGRES_BIND:-127.0.0.1}:${EDGE_POSTGRES_PORT:-5532}:5432"
