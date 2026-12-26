@@ -279,6 +279,163 @@ SELECT tenant_id, key_id, label, last4, owner_roles, issued_by, last_used_at
 
 ---
 
+## Database passwords (existing Compose installs)
+
+The bundled Postgres now asks for a password on every network connection. A
+new install needs nothing beyond `.env`. A volume created by an earlier release
+still trusts the network, because `pg_hba.conf` is written only when the volume
+is created. Changing it is a step you run yourself.
+
+**Time and downtime:** a few minutes. The app is down from step 2 until step 4
+finishes. These steps replace the block in
+[Apply the new release](#3-apply-the-new-release).
+
+**1. Prepare.** Take the [checkpoint](#2-take-a-pre-upgrade-backup-checkpoint)
+while still on the old release, keep a copy of `.env` outside the checkout
+(`cp -p deploy/docker/.env ~/security-atlas.env.before-passwords`), then update
+the checkout. In `deploy/docker/.env`:
+
+- add `ATLAS_MIGRATE_PASSWORD=` with the output of `openssl rand -hex 32`;
+- put that value in `DATABASE_URL_MIGRATE`
+  (`postgres://atlas_migrate:<password>@postgres:5432/...`);
+- check that `POSTGRES_PASSWORD`, `ATLAS_APP_PASSWORD` and the password in
+  `DATABASE_URL_APP` are real values and that the last two match. Nothing has
+  checked them until now;
+- remove `POSTGRES_HOST_AUTH_METHOD=trust` if you set it.
+
+**With an external Postgres**, still add `ATLAS_MIGRATE_PASSWORD`, with a new
+value of its own, not your server's password, and leave
+`DATABASE_URL_MIGRATE` as it is. If the bundle's volume is from an earlier
+release, run steps 2 and 3 as well: this change covers every connection of the
+bundle.
+
+Until the new variable is set, every `docker compose` command on the new file
+stops with a message naming it and touches nothing. Then build while the old
+release keeps running:
+
+<!-- dbpw-test: build -->
+
+```sh
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env pull &&
+  docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env build
+```
+
+**2. Stop the app and recreate Postgres** with the new settings. The data volume
+is not touched.
+
+<!-- dbpw-test: recreate -->
+
+```sh
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
+  stop atlas web &&
+  docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
+    up -d --no-deps --wait postgres
+```
+
+**3. Require passwords.**
+
+<!-- dbpw-test: require -->
+
+```sh
+bash deploy/docker/require-db-passwords.sh \
+  -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env
+```
+
+It reads `.env` as Compose does, sets the three role passwords, saves
+`pg_hba.conf` as `pg_hba.conf.before-passwords` in the volume, changes the line
+`host all all all trust` to `scram-sha-256`, reloads, and checks over the
+network that each role is refused without a password and accepted with it. If
+that check fails it puts the file back and says so. A `pg_hba.conf` with trust
+rules of your own is left alone, and nothing is changed. It is safe to run
+again. With an external Postgres it sets only the bundled superuser's password.
+
+**4. Start the new release.**
+
+<!-- dbpw-test: start -->
+
+```sh
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env up -d
+```
+
+If you skip step 3, `atlas-migrate` stops before changing the database and
+atlas does not start: `up -d` ends with an error naming `atlas-migrate`, and
+`docker compose ... logs atlas-migrate` says why.
+
+On the bundled database, each `atlas-migrate` run also tries to log in as
+`postgres` with the placeholder password, to catch a `.env` that still has it.
+So the Postgres log shows one `password authentication failed for user
+"postgres"` line per run, which is expected.
+
+Anything else that connects to the published Postgres port needs a password
+from now on. Commands run inside the container (`docker compose exec postgres
+psql ...`) do not.
+
+### Going back
+
+Step 1's build replaced the old release's images, which have no version in
+their name. So every way back checks out the old release and **rebuilds** it:
+
+<!-- dbpw-test: go-back -->
+
+```sh
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env up -d --build
+```
+
+| You are after                          | To go back                                                                                                                                                                                                                  |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| step 1, 2 or 3, keeping the new `.env` | Check out the old release and run the block above. It works with passwords.                                                                                                                                                 |
+| step 1 or 2, with the old `.env`       | Check out the old release, restore your copy of `.env` and run the block above. Nothing in the volume changed.                                                                                                              |
+| step 3, with the old `.env`            | First restore the saved `pg_hba.conf` (below) while still on the new release, then as in the row above.                                                                                                                     |
+| step 4                                 | If `docker compose ... logs atlas-migrate` shows that it applied migrations, do not start the old release on this database: follow [Roll back](#5-roll-back). If it says the schema was current, as in the rows for step 3. |
+
+Going back to 2.1.0 or earlier also means moving store addresses back first:
+see [Before you start the old release](#before-you-start-the-old-release).
+
+<!-- dbpw-test: restore-hba -->
+
+```sh
+docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env \
+  exec -T -u postgres postgres sh -c \
+  'cp "$PGDATA/pg_hba.conf.before-passwords" "$PGDATA/pg_hba.conf" &&
+   psql -U postgres -c "SELECT pg_reload_conf()"'
+```
+
+**Backups.** A checkpoint is a dump of one database, so it holds no role
+passwords and no `pg_hba.conf`: a restore takes those from the volume and `.env`
+in use, and one taken before this change can be restored onto a new volume.
+A dump taken after the upgrade also holds the newer schema, so it is not a way
+back to an older release; use [Roll back](#5-roll-back). Restores across the two
+releases were not rehearsed.
+
+### Edge stack
+
+Not rehearsed. The same steps with `docker-compose.edge.yml`,
+`--env-file deploy/docker/.env.edge`, `-p security-atlas-edge`, the services
+`postgres-edge`, `atlas-edge` and `web-edge`, and `DATABASE_URL_MIGRATE_EDGE`;
+`pull` takes the place of `build`. Where a message names `DATABASE_URL_APP` or
+`DATABASE_URL_MIGRATE`, it means the `_EDGE` variable.
+
+`pull` moves the `:edge` tag, so keep the images you have before step 1:
+
+```sh
+for i in security-atlas security-atlas-bootstrap security-atlas-web security-atlas-oscal-bridge; do
+  docker image tag "ghcr.io/mgoodric/$i:edge" "ghcr.io/mgoodric/$i:before-passwords"
+done
+```
+
+To go back, put the tags back and run `up -d` on the old compose file, without
+`pull`:
+
+```sh
+for i in security-atlas security-atlas-bootstrap security-atlas-web security-atlas-oscal-bridge; do
+  docker image tag "ghcr.io/mgoodric/$i:before-passwords" "ghcr.io/mgoodric/$i:edge"
+done
+```
+
+If Watchtower updates this stack, pause it, or it brings the new images back.
+
+---
+
 ## 1. Pin a version
 
 security-atlas publishes a container image to
@@ -412,6 +569,10 @@ or single-sign-on login.
 `POST /auth/logout` now ends the session. On an install with several tenants a
 script that calls it must send `X-Tenant-Id` naming the session's home tenant:
 without the header it gets 400, and with another tenant 404.
+
+A volume created by an earlier release first needs
+[Database passwords](#database-passwords-existing-compose-installs), which
+replaces the block below.
 
 The compose bundle builds the security-atlas images from your checkout, so
 update the checkout first and build: `pull` alone refreshes only the
@@ -1410,7 +1571,7 @@ its default public URL from `WEB_PORT`.
 
 If another machine must reach a store, including browser downloads from the
 bundled MinIO, set its `_BIND` variable. Use a private address, not `0.0.0.0`,
-for Postgres and NATS: neither asks for a password.
+for Postgres and NATS. NATS asks for no password.
 
 ---
 
