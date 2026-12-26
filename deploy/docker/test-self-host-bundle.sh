@@ -194,6 +194,10 @@ NEXT_PUBLIC_API_BASE_URL=
 DATABASE_URL_APP=postgres://atlas_app:test-atlas-app-password@postgres:5432/security_atlas?sslmode=disable
 DATABASE_URL_MIGRATE=postgres://atlas_migrate:test-atlas-migrate-password@postgres:5432/security_atlas?sslmode=disable
 EOF
+# #3335: a throwaway OIDC client-secret key, so the run proves the compose
+# files hand it to atlas.
+OIDC_TEST_KEY="$(openssl rand -base64 32)"
+echo "ATLAS_OIDC_SECRET_KEY=${OIDC_TEST_KEY}" >> "${ENV_FILE}"
 
 # POSTGRES_HOST_AUTH_METHOD is mode-dependent and is written into
 # .env.test (NOT passed as an inline `VAR=... compose` prefix) so EVERY
@@ -526,6 +530,18 @@ for i in $(seq 1 60); do
 done
 [ -n "${HEALTH_OK}" ] || fail "atlas /health never returned 200"
 log "atlas /health is 200"
+
+# #3335: the key from the env file reached atlas, and atlas parsed it.
+ATLAS_LOG="$("${COMPOSE[@]}" logs --no-color atlas 2>&1)" || fail "docker compose logs atlas failed"
+grep -qF "secret_key_configured=true" <<<"${ATLAS_LOG}" \
+    || fail "atlas did not receive ATLAS_OIDC_SECRET_KEY from the env file (#3335)"
+# The edge file is not booted here; its rendered environment is checked.
+EDGE_CONFIG="$(DATABASE_URL_APP_EDGE=x DATABASE_URL_MIGRATE_EDGE=x \
+    docker compose -f "${COMPOSE_DIR}/docker-compose.edge.yml" --env-file "${ENV_FILE}" config atlas-edge)" \
+    || fail "docker compose config (edge) failed"
+grep -qF "${OIDC_TEST_KEY}" <<<"${EDGE_CONFIG}" \
+    || fail "docker-compose.edge.yml does not pass ATLAS_OIDC_SECRET_KEY to atlas-edge (#3335)"
+log "the OIDC client-secret key reaches atlas"
 
 # Every service, the exited one-shot containers included, after a real boot.
 log "checking the container logs carry no bootstrap credential"

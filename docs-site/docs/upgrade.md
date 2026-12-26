@@ -1412,6 +1412,29 @@ If another machine must reach a store, including browser downloads from the
 bundled MinIO, set its `_BIND` variable. Use a private address, not `0.0.0.0`,
 for Postgres and NATS: neither asks for a password.
 
+### Single sign-on in the web app
+
+The web app now signs people in through a saved identity provider, so the
+redirect URI has to be the **web app's** address,
+`https://<web-app-host>/auth/oidc/callback`. If yours names atlas's own
+address, change it in two places:
+
+1. at the identity provider, in the application's redirect URIs;
+2. in atlas, in **Redirect URI** under `/admin/sso`.
+
+The **Continue with SSO** button appears on the sign-in page by itself once an
+identity provider is saved, and fails until both are changed. Upgrade web and
+atlas together: web forwards the two sign-in paths and atlas finishes the
+sign-in.
+
+The Compose files pass `ATLAS_OIDC_SECRET_KEY`, `ATLAS_OIDC_STATE_KEY`,
+`ATLAS_OIDC_ALLOW_PRIVATE_ISSUERS` and `ATLAS_OIDC_LOCAL_MODE` to atlas. Check
+the values in `.env` before you start the new release: a malformed one stops the
+server.
+
+If you roll back, put the old redirect URI back in both places. See
+[Connect an external identity provider](oidc-setup.md).
+
 ---
 
 ## 5. Roll back

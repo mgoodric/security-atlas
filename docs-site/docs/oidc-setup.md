@@ -120,9 +120,9 @@ The server seals the client secret with a key you set once per deployment,
 openssl rand -base64 32
 ```
 
-- **docker-compose:** set `ATLAS_OIDC_SECRET_KEY` in `.env`, or
-  `ATLAS_OIDC_SECRET_KEY_FILE` to a 0600 file holding the value
-  (see `deploy/docker/.env.example`).
+- **docker-compose:** set `ATLAS_OIDC_SECRET_KEY` in `.env` (see
+  `deploy/docker/.env.example`). The Compose files pass the value, not
+  `ATLAS_OIDC_SECRET_KEY_FILE`.
 - **Helm:** pre-create a Secret holding the key and set
   `oidc.secretKey.existingSecret`. The chart mounts it read-only and sets
   `ATLAS_OIDC_SECRET_KEY_FILE` (see the chart README, "The OIDC client-secret
@@ -337,13 +337,17 @@ people use for the web app:
 https://atlas.example.com/auth/oidc/callback
 ```
 
+A sign-in that another site starts at `/auth/oidc/login` goes to the sign-in
+page instead. If your IdP has an app tile or an "initiate login URI" for this
+application, give it the address of that page, `https://atlas.example.com/login`.
+
 A reverse proxy that routes `/auth` straight to atlas (the Helm ingress does)
 works the same way, as long as it is the same host as the web app.
 
 The card appears only when a sign-in through it can finish:
 
 - a primary IdP is saved;
-- `ATLAS_OIDC_SECRET_KEY` (or `_FILE`) is set;
+- `ATLAS_OIDC_SECRET_KEY` (or, outside Compose, `_FILE`) is set;
 - `ATLAS_ISSUER_URL` is set, so atlas can mint the web sign-in (the shipped
   Compose file and Helm chart set it);
 - `ATLAS_OIDC_LOCAL_MODE` is not `true`.
@@ -359,8 +363,14 @@ person signing in for the first time gets an account with no roles, unless
 [linked to a SCIM user](#linking-users-that-scim-provisioned). An admin grants
 roles under **Admin → Users**; the person signs out and in again to pick them
 up. The session
-lasts as long as a password sign-in's, and **Sign out** ends it in atlas. It
-does not sign the person out of the IdP.
+in the web app lasts one hour, as after a password sign-in, and **Sign out**
+ends it in atlas. It does not sign the person out of the IdP.
+
+An SSO sign-in also sets atlas's own `atlas_session` cookie, which lasts seven
+days. **Sign out** ends that session too. A web session left to expire does
+not: the sign-in page cannot end it. End it from **Settings → Sessions** after
+signing in again, or clear the browser's cookies; on a shared computer, sign
+out before leaving.
 
 The flow uses **state** (CSRF defense), **PKCE** (code-interception defense),
 and a per-flow **nonce** (ID-token-replay defense), all enforced by atlas. A

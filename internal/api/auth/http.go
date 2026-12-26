@@ -294,11 +294,22 @@ func (h *Handler) startLocalSession(ctx context.Context, w http.ResponseWriter, 
 // IdP's authorize endpoint. tenant_id may be omitted on a single-tenant
 // install, where the sole tenant's IdP config is used (#1761); on a
 // multi-tenant install its absence is a 400 naming tenant_id.
+// A flow started by another site (Sec-Fetch-Site: cross-site) goes to the
+// sign-in page, so that a link elsewhere cannot replace a person's session;
+// there they start it themselves. A request without the header starts the
+// flow.
 func (h *Handler) OIDCLogin(w http.ResponseWriter, r *http.Request) {
-	forBrowser(w, r, h.oidcLogin)
+	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		http.Redirect(w, r, "/login", http.StatusFound)
+		return
+	}
+	forBrowser(w, r, oidc.SafeReturnPath(r.URL.Query().Get("return_to")), h.oidcLogin)
 }
 
 func (h *Handler) oidcLogin(w http.ResponseWriter, r *http.Request) {
+	if h.refuseWithoutWebToken(w, r) {
+		return
+	}
 	idpName := r.URL.Query().Get("idp")
 	if idpName == "" {
 		writeAuthError(w, http.StatusBadRequest, "idp query parameter is required")
@@ -389,7 +400,27 @@ const ErrMsgBootstrapAmbiguousTenant = "several organisations exist and no user 
 // returns Bootstrapped=false and the handler falls through to the
 // existing UpsertOIDC + session-create path unchanged.
 func (h *Handler) OIDCCallback(w http.ResponseWriter, r *http.Request) {
-	forBrowser(w, r, h.oidcCallback)
+	forBrowser(w, r, oidc.ReturnPath(r, h.secureCookies), h.oidcCallback)
+}
+
+// ErrMsgStateMismatch is the 400 body when the callback does not match a flow
+// this browser started, or the flow is older than oidc.FlowCookieMaxAge.
+const ErrMsgStateMismatch = "this sign-in could not be verified or took too long; " +
+	"start again from the sign-in page"
+
+// canMintWebToken reports whether the AS is wired.
+func (h *Handler) canMintWebToken() bool {
+	return h.localAS != nil && h.localAS.Signer != nil && h.localAS.Resolver != nil
+}
+
+// refuseWithoutWebToken refuses a browser a flow that could not end signed in
+// to the web app. API clients keep the atlas_session-only sign-in.
+func (h *Handler) refuseWithoutWebToken(w http.ResponseWriter, r *http.Request) bool {
+	if h.canMintWebToken() || !wantsPage(r) {
+		return false
+	}
+	writeAuthError(w, http.StatusServiceUnavailable, ErrMsgSSOConfigUnusable)
+	return true
 }
 
 // ErrMsgSSORefused is the 401 body when the IdP answers the flow with an
@@ -401,6 +432,10 @@ func (h *Handler) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	if q := r.URL.Query(); q.Get("error") != "" && q.Get("code") == "" {
 		oidc.ClearFlowCookies(w, h.secureCookies)
 		writeAuthError(w, http.StatusUnauthorized, ErrMsgSSORefused)
+		return
+	}
+	if h.refuseWithoutWebToken(w, r) {
+		oidc.ClearFlowCookies(w, h.secureCookies)
 		return
 	}
 	// The registered redirect URI is fixed and carries no tenant_id, so the
@@ -428,7 +463,7 @@ func (h *Handler) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		// #2177: a refused flow is over, so its cookies go with the 400.
 		if errors.Is(err, oidc.ErrStateMismatch) {
 			oidc.ClearFlowCookies(w, h.secureCookies)
-			writeAuthError(w, http.StatusBadRequest, "state mismatch (CSRF guard tripped)")
+			writeAuthError(w, http.StatusBadRequest, ErrMsgStateMismatch)
 			return
 		}
 		if errors.Is(err, oidc.ErrTenantMismatch) {
@@ -619,7 +654,7 @@ func (h *Handler) issueSession(ctx context.Context, r *http.Request, usr users.U
 	// The token uses the same claim shape as the OAuth code-redemption path
 	// (buildAtlasClaimsForUser in internal/api/oauth/pkce.go) so jwtmw
 	// accepts both uniformly.
-	if h.localAS == nil || h.localAS.Signer == nil || h.localAS.Resolver == nil {
+	if !h.canMintWebToken() {
 		return sess, "", nil
 	}
 	identity, err := h.localAS.Resolver.ResolveForOAuth(ctx, usr.ID, usr.TenantID)

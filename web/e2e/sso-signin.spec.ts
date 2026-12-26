@@ -167,3 +167,15 @@ test("an SSO admin signs in and approves an AI proposal", async ({ page }) => {
     "applied",
   );
 });
+
+// The web app forwards the browser's Sec-Fetch-Site to atlas.
+test("a sign-in another site starts goes to the sign-in page", async ({
+  request,
+}) => {
+  const res = await request.get("/auth/oidc/login?idp=primary", {
+    headers: { "Sec-Fetch-Site": "cross-site" },
+    maxRedirects: 0,
+  });
+  expect(res.status()).toBe(302);
+  expect(res.headers()["location"]).toBe("/login");
+});

@@ -60,7 +60,8 @@ export default async function LoginPage({
   // #2062 — a visitor with a live session has nothing to do here. Only a
   // session /v1/me accepts counts, so a stale cookie cannot loop.
   const session = (await cookies()).get(ATLAS_JWT_COOKIE)?.value;
-  if (session && (await hasValidSession(session))) {
+  // #3335: not past a refusal, whose message would never be seen.
+  if (!error && session && (await hasValidSession(session))) {
     redirect(signedInRedirectTarget(safeRedirectTarget(from ?? "/dashboard")));
   }
 

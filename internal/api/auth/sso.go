@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/mgoodric/security-atlas/internal/api/requestidmw"
 )
 
 // AttachSSOProbe wires the check behind SSOAvailable. Attach it only where
@@ -22,11 +25,17 @@ func (h *Handler) SSOAvailable(ctx context.Context) (bool, error) {
 	return h.ssoConfigured(ctx)
 }
 
-// forBrowser runs an OIDC route. A refusal to a browser navigation (one that
-// accepts text/html) goes to the sign-in page with the same fixed message an
-// API client gets as JSON.
-func forBrowser(w http.ResponseWriter, r *http.Request, next http.HandlerFunc) {
-	if !strings.Contains(r.Header.Get("Accept"), "text/html") {
+// wantsPage reports a browser navigation, as opposed to an API client.
+func wantsPage(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Accept"), "text/html")
+}
+
+// forBrowser runs an OIDC route. A refusal to a browser navigation goes to the
+// sign-in page with the same fixed message an API client gets as JSON, and
+// with the path the person was headed for. returnPath is "/" when there is
+// none.
+func forBrowser(w http.ResponseWriter, r *http.Request, returnPath string, next http.HandlerFunc) {
+	if !wantsPage(r) {
 		next(w, r)
 		return
 	}
@@ -45,8 +54,17 @@ func forBrowser(w http.ResponseWriter, r *http.Request, next http.HandlerFunc) {
 	if msg == "auth_provider_unavailable" {
 		msg = "the identity provider cannot be reached; try again shortly"
 	}
+	// The redirect hides the status from traces, so it is logged here. msg
+	// is one of this package's fixed texts.
+	slog.WarnContext(r.Context(), "oidc sign-in refused",
+		"request_id", requestidmw.RequestIDFromContext(r.Context()),
+		"status", rec.status, "message", msg)
+	query := url.Values{"error": {msg}}
+	if returnPath != "/" {
+		query.Set("from", returnPath)
+	}
 	w.Header().Del("Content-Type")
-	http.Redirect(w, r, "/login?error="+url.QueryEscape(msg), http.StatusFound)
+	http.Redirect(w, r, "/login?"+query.Encode(), http.StatusFound)
 }
 
 // refusalRecorder holds back a refusal; anything else goes straight through.
@@ -64,9 +82,11 @@ func (r *refusalRecorder) WriteHeader(code int) {
 	}
 }
 
+// Write keeps a refusal's body and drops every other one: these routes only
+// redirect or refuse, and a redirect needs no body.
 func (r *refusalRecorder) Write(p []byte) (int, error) {
 	if r.status >= http.StatusBadRequest {
 		return r.body.Write(p)
 	}
-	return r.ResponseWriter.Write(p)
+	return len(p), nil
 }

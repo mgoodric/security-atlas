@@ -47,7 +47,9 @@ func (h harness) webHandler(t *testing.T) (*authapi.Handler, *tokensign.Signer) 
 // browserSignIn runs login and callback as a browser does: loginQuery on the
 // login, and on the callback only what the IdP sends back (no tenant_id,
 // because the registered redirect URI carries none).
-func browserSignIn(t *testing.T, handler *authapi.Handler, idp *fakeIdP, loginQuery url.Values) *httptest.ResponseRecorder {
+func browserSignIn(t *testing.T, handler *authapi.Handler, idp *fakeIdP, loginQuery url.Values,
+	callbackOpts ...func(*http.Request),
+) *httptest.ResponseRecorder {
 	t.Helper()
 	login := httptest.NewRecorder()
 	handler.OIDCLogin(login, httptest.NewRequest(http.MethodGet, "/auth/oidc/login?"+loginQuery.Encode(), nil))
@@ -68,6 +70,9 @@ func browserSignIn(t *testing.T, handler *authapi.Handler, idp *fakeIdP, loginQu
 	req.Header.Set("Accept", "text/html")
 	for _, c := range login.Result().Cookies() {
 		req.AddCookie(c)
+	}
+	for _, opt := range callbackOpts {
+		opt(req)
 	}
 	rec := httptest.NewRecorder()
 	handler.OIDCCallback(rec, req)
@@ -132,6 +137,71 @@ func TestSSOSignIn_SignsInToTheWebAppWithTheUsersRoles(t *testing.T) {
 	}
 	if n := h.count(t, `SELECT COUNT(*) FROM sessions WHERE id = $1 AND sign_ins ? $2`, sess.Value, claims.ID); n != 1 {
 		t.Error("the token is not recorded on the session, so ending the session would not end it")
+	}
+}
+
+func TestSSOSignIn_WebTokenIsSecureBehindTLS(t *testing.T) {
+	h := newHarness(t)
+	tenant := uuid.New()
+	h.insertTenant(t, tenant, "SSO Org", "sso-org", false)
+	idp := newFakeIdP(t)
+	idp.emailVerified = true
+	h.saveSSO(t, tenant, settingsFor(idp, "s3cret"))
+	handler, _ := h.webHandler(t)
+	query := url.Values{"idp": {"primary"}, "tenant_id": {tenant.String()}}
+
+	// Secure cookies on is covered by TestSetWebTokenCookie_Secure.
+	rec := browserSignIn(t, handler, idp, query, func(r *http.Request) {
+		r.Header.Set("X-Forwarded-Proto", "https")
+	})
+	if c := cookieNamed(rec, "atlas_jwt"); c == nil || !c.Secure {
+		t.Errorf("atlas_jwt behind TLS = %+v; %d %s", c, rec.Code, rec.Body.String())
+	}
+}
+
+// A refused browser sign-in starts no session of either kind, and goes to the
+// sign-in page with the path the person was headed for.
+func TestSSOSignIn_RefusalSetsNoSession(t *testing.T) {
+	for name, refuse := range map[string]func(t *testing.T, h harness, tenant uuid.UUID, s *ssoSettings){
+		"refused email domain": func(_ *testing.T, _ harness, _ uuid.UUID, s *ssoSettings) {
+			s.AllowedEmailDomains = []string{"elsewhere.example"}
+		},
+		"deactivated account": func(*testing.T, harness, uuid.UUID, *ssoSettings) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			tenant := uuid.New()
+			h.insertTenant(t, tenant, "SSO Org", "sso-org", false)
+			idp := newFakeIdP(t)
+			idp.emailVerified = true
+			settings := settingsFor(idp, "s3cret")
+			refuse(t, h, tenant, &settings)
+			h.saveSSO(t, tenant, settings)
+			handler, _ := h.webHandler(t)
+			query := url.Values{
+				"idp": {"primary"}, "tenant_id": {tenant.String()}, "return_to": {"/approvals"},
+			}
+			if name == "deactivated account" {
+				browserSignIn(t, handler, idp, query)
+				tag, err := h.admin.Exec(context.Background(),
+					`UPDATE users SET status = 'disabled', active = false WHERE tenant_id = $1`, tenant)
+				if err != nil || tag.RowsAffected() == 0 {
+					t.Fatalf("deactivate: %v rows, %v", tag.RowsAffected(), err)
+				}
+			}
+
+			rec := browserSignIn(t, handler, idp, query)
+			loc, err := url.Parse(rec.Header().Get("Location"))
+			if err != nil || rec.Code != http.StatusFound || loc.Path != "/login" ||
+				loc.Query().Get("error") == "" || loc.Query().Get("from") != "/approvals" {
+				t.Errorf("callback = %d Location %q", rec.Code, rec.Header().Get("Location"))
+			}
+			for _, cookie := range []string{"atlas_jwt", sessions.CookieName} {
+				if c := cookieNamed(rec, cookie); c != nil {
+					t.Errorf("%s set on a refused sign-in", cookie)
+				}
+			}
+		})
 	}
 }
 

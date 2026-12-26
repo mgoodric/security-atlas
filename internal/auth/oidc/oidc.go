@@ -578,7 +578,8 @@ const maxReturnPathLen = 2048
 // turns `/./\x` into `/\x`, and a browser reads that as `//x`.
 func SafeReturnPath(p string) string {
 	if len(p) > maxReturnPathLen || !strings.HasPrefix(p, "/") ||
-		strings.HasPrefix(p, "//") || strings.Contains(p, `\`) ||
+		strings.HasPrefix(p, "//") || strings.HasPrefix(p, "/\\") ||
+		strings.Contains(p, `\`) ||
 		strings.ContainsFunc(p, unicode.IsControl) {
 		return "/"
 	}
