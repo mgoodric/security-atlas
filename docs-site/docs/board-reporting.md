@@ -114,7 +114,25 @@ reports see the approved sections only.
   log, and the generated text stays in the AI generation record. An approved
   section cannot be rejected, and neither can one that has changed since the
   page loaded it; reload and look again.
-- Approved narrative text is not yet included in the board pack.
+
+### Approved text in the board pack
+
+Generating a board pack copies in the narrative sections approved for exactly
+that period end, under **Board narrative** after the pack's own sections. The
+page, the PDF and the Markdown export show the same text, labelled as an
+AI-assisted draft a person approved, with the model that drafted it. Drafts and
+rejected text are never included.
+
+- Approve the narrative **before** you generate the pack. A pack does not pick
+  up text approved or changed later; generate a new one.
+- If a section a draft pack holds is regenerated, or approved again with
+  different text, the draft page names it and publishing answers 409. Generate
+  a new pack; edits to the old draft's sections are not carried over. Until you
+  do, the old draft and its exports, which are labelled as a draft, still show
+  the earlier text.
+- A published pack never changes.
+- With the risk module switched off, the risk posture narrative is left out,
+  as the top risks section is.
 
 The API equivalents are `GET /v1/board/narrative?period_end=YYYY-MM-DD`,
 `POST /v1/board/narrative/approve` with

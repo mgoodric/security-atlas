@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -139,6 +140,35 @@ func (s *PackStore) ListFailingEvaluations(ctx context.Context, periodEnd time.T
 	return out, nil
 }
 
+// ApprovedNarrative returns the board narrative sections approved for exactly
+// periodEnd for the tenant in ctx.
+func (s *PackStore) ApprovedNarrative(ctx context.Context, periodEnd string) ([]NarrativeSection, error) {
+	var out []NarrativeSection
+	err := s.inPgxTx(ctx, func(ctx context.Context, tx pgx.Tx, _ *dbx.Queries, tenantID uuid.UUID) error {
+		var err error
+		out, err = approvedNarrative(ctx, tx, tenantID, periodEnd, false)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// markStaleNarrative fills sp.StaleNarrative for a draft. A published pack is
+// frozen, so it has none.
+func markStaleNarrative(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, sp *StoredPack) error {
+	if sp.IsPublished() || len(sp.Content.Narrative) == 0 {
+		return nil
+	}
+	current, err := approvedNarrative(ctx, tx, tenantID, sp.PeriodEnd, false)
+	if err != nil {
+		return err
+	}
+	sp.StaleNarrative = staleNarrative(sp.Content.Narrative, current)
+	return nil
+}
+
 // Insert appends one freshly generated DRAFT pack to `board_packs` and
 // returns the stored row. The Pack is serialized to JSONB; the rendered
 // narrative is stored alongside. The row is created in `draft` status with
@@ -180,7 +210,7 @@ func (s *PackStore) Insert(ctx context.Context, p Pack, narrativeMd string, gene
 // Returns ErrPackNotFound when the id does not resolve in-tenant.
 func (s *PackStore) Get(ctx context.Context, id uuid.UUID) (StoredPack, error) {
 	var stored StoredPack
-	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+	err := s.inPgxTx(ctx, func(ctx context.Context, tx pgx.Tx, q *dbx.Queries, tenantID uuid.UUID) error {
 		row, err := q.GetBoardPackByID(ctx, dbx.GetBoardPackByIDParams{
 			TenantID: pgUUID(tenantID),
 			ID:       pgUUID(id),
@@ -192,7 +222,10 @@ func (s *PackStore) Get(ctx context.Context, id uuid.UUID) (StoredPack, error) {
 			return fmt.Errorf("get board pack: %w", err)
 		}
 		stored, err = storedPackFromRow(ctx, row)
-		return err
+		if err != nil {
+			return err
+		}
+		return markStaleNarrative(ctx, tx, tenantID, &stored)
 	})
 	if err != nil {
 		return StoredPack{}, err
@@ -287,7 +320,7 @@ func (s *PackStore) UpdateSection(ctx context.Context, id uuid.UUID, edit Sectio
 		}
 		if !changed {
 			stored = current
-			return nil
+			return markStaleNarrative(ctx, tx, tenantID, &stored)
 		}
 		for _, key := range reset {
 			if err := approvalreset.Record(ctx, tx, tenantID, edit.Actor, "board_pack_section",
@@ -320,7 +353,10 @@ func (s *PackStore) UpdateSection(ctx context.Context, id uuid.UUID, edit Sectio
 			return fmt.Errorf("update board pack content: %w", err)
 		}
 		stored, err = storedPackFromRow(ctx, updated)
-		return err
+		if err != nil {
+			return err
+		}
+		return markStaleNarrative(ctx, tx, tenantID, &stored)
 	})
 	if err != nil {
 		return StoredPack{}, err
@@ -338,6 +374,7 @@ func (s *PackStore) UpdateSection(ctx context.Context, id uuid.UUID, edit Sectio
 //   - ErrPackNotDraft  — the pack is already published
 //   - ErrPackNotReady  — at least one section is not approved
 //   - ErrPackSectionMissing — the stored pack lacks a section
+//   - ErrPackNarrativeStale — a narrative section is no longer approved as held
 func (s *PackStore) Publish(ctx context.Context, id uuid.UUID, publishedBy string) (StoredPack, error) {
 	publishedAt := time.Now().UTC()
 
@@ -373,6 +410,20 @@ func (s *PackStore) Publish(ctx context.Context, id uuid.UUID, publishedBy strin
 		// D6 publish gate: every section must be approved.
 		if title, ok := allSectionsApproved(current.Content); !ok {
 			return fmt.Errorf("%w (first unapproved: %s)", ErrPackNotReady, title)
+		}
+		// The share lock holds each approval still until the freeze commits.
+		if len(current.Content.Narrative) > 0 {
+			approved, err := approvedNarrative(ctx, tx, tenantID, current.PeriodEnd, true)
+			if err != nil {
+				return err
+			}
+			if stale := staleNarrative(current.Content.Narrative, approved); len(stale) > 0 {
+				titles := make([]string, len(stale))
+				for i, key := range stale {
+					titles[i] = narrativeTitles[key]
+				}
+				return fmt.Errorf("%w (out of date: %s)", ErrPackNarrativeStale, strings.Join(titles, ", "))
+			}
 		}
 
 		frozen := current.Content

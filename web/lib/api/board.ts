@@ -95,7 +95,26 @@ export type BoardPackContent = {
   // Sections left out at generation because the module that owns them was
   // switched off (#2175). Mirrors internal/board/pack.go Pack.Omitted.
   omitted_sections?: string[];
+  // Board narrative approved when the pack was generated (#3444). Mirrors
+  // internal/board/pack_board_narrative.go NarrativeSection.
+  narrative?: BoardPackNarrative[];
 };
+
+export type BoardPackNarrative = {
+  record_id: string;
+  key: string;
+  title: string;
+  text: string;
+  approver: string;
+  model_name: string;
+  model_version: string;
+  model_provider: string;
+};
+
+// Same words as NarrativeSection.Attribution, which the exports print.
+export function narrativeAttribution(n: BoardPackNarrative): string {
+  return `AI-assisted draft (${n.model_name} ${n.model_version}, ${n.model_provider}), approved by a person.`;
+}
 
 export type BoardPack = {
   id: string;
@@ -105,6 +124,9 @@ export type BoardPack = {
   narrative_md: string;
   // Names each section's content; approving a section sends its hash back.
   section_hashes?: Record<string, string>;
+  // Keys of content.narrative that are no longer the approved text; a draft
+  // cannot be published while there are any.
+  stale_narrative?: string[];
   published_by?: string;
   published_at?: string;
   created_at: string;

@@ -38,6 +38,8 @@ type PublishFooterProps = {
   publishedAt?: string;
   unapprovedTitles: string[];
   onPublished: (pack: BoardPack) => void;
+  // A refused publish may mean the pack changed under the page.
+  onRefused: () => void;
 };
 
 export function PublishFooter({
@@ -49,12 +51,16 @@ export function PublishFooter({
   publishedAt,
   unapprovedTitles,
   onPublished,
+  onRefused,
 }: PublishFooterProps) {
   const [publisher, setPublisher] = useState("");
 
   const publish = useMutation({
     mutationFn: () => publishBoardPack(packID, publisher),
     onSuccess: onPublished,
+    onError: (err) => {
+      if (err instanceof APIError && err.status === 409) onRefused();
+    },
   });
 
   if (isPublished) {

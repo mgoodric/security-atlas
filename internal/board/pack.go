@@ -16,10 +16,11 @@
 // `templated_text` / `override_text` / `approved` flag. One row, atomic
 // UPDATEs.
 //
-// The narrative is TEMPLATED — Go `text/template` over the structured Pack
+// The section narratives are TEMPLATED — Go `text/template` over the structured Pack
 // (see pack_narrative.go). There is NO LLM in v1 (P0 anti-criterion): this
 // package imports no inference client, opens no network connection, and has
-// no Ollama / cloud-LLM path.
+// no Ollama / cloud-LLM path. The one AI-assisted text a pack carries is the
+// approved board narrative copied in at generation (pack_board_narrative.go).
 //
 // Section data sources (decisions D3 + D4):
 //
@@ -157,6 +158,10 @@ type Pack struct {
 	// has; switching the module back on changes only packs generated
 	// afterwards.
 	Omitted []string `json:"omitted_sections,omitempty"`
+	// Narrative is the approved board narrative of PeriodEnd as it stood when
+	// the pack was generated (pack_board_narrative.go). It is not a section:
+	// it is approved on the narrative page and cannot be edited here.
+	Narrative []NarrativeSection `json:"narrative,omitempty"`
 }
 
 // sectionModule maps a generated section to the registry key
@@ -325,6 +330,9 @@ type StoredPack struct {
 	PublishedAt time.Time
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+	// StaleNarrative keys the Content.Narrative sections of a draft that are
+	// no longer the approved text. Read, never stored.
+	StaleNarrative []string
 }
 
 // IsPublished reports whether the stored pack is frozen.

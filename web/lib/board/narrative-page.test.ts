@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   approvalBlocker,
+  asSentence,
   approveSection,
   citationHref,
   regenerateWarning,
@@ -119,4 +120,9 @@ describe("replacedEditsNote", () => {
     expect(replacedEditsNote(409, false)).toBe("");
     expect(replacedEditsNote(403, true)).toBe("");
   });
+});
+
+it("ends a message as a sentence once", () => {
+  expect(asSentence("The draft was withheld")).toBe("The draft was withheld.");
+  expect(asSentence("The draft was withheld.")).toBe("The draft was withheld.");
 });

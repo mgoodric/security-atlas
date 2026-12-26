@@ -2449,7 +2449,7 @@ paths:
                 $ref: "#/components/schemas/Error"
   /v1/board-packs/{id}/publish:
     post:
-      summary: POST /v1/board-packs/{id}/publish
+      summary: POST /v1/board-packs/{id}/publish — 409 when a section is not approved, or when the board narrative the pack holds is no longer the approved text (#3444)
       tags: [board]
       operationId: post-v1-board-packs-id-publish
       security:

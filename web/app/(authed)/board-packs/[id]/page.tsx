@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { use } from "react";
 
+import { BoardNarrative } from "@/components/board-pack/board-narrative";
 import { CoverageTrend } from "@/components/board-pack/coverage-trend";
 import { ExportBar } from "@/components/board-pack/export-bar";
 import {
@@ -113,6 +114,11 @@ export default function BoardPackDetailPage({
   // Sections of a module switched off at generation are not part of the
   // pack (#2175).
   const sectionKeys = packSectionKeys(pack.content);
+  const narrative = pack.content.narrative ?? [];
+  const staleKeys = pack.stale_narrative ?? [];
+  const staleTitles = narrative
+    .filter((n) => staleKeys.includes(n.key))
+    .map((n) => n.title);
 
   const onMutated = (updated: BoardPack) =>
     queryClient.setQueryData(["board-pack", id], updated);
@@ -146,6 +152,18 @@ export default function BoardPackDetailPage({
           totalSections={sectionKeys.length}
         />
 
+        {staleTitles.length > 0 && (
+          <Alert className="mb-6 print:hidden" data-testid="narrative-stale">
+            <AlertTitle>Board narrative out of date</AlertTitle>
+            <AlertDescription>
+              The approved text has changed since this pack was generated:{" "}
+              {staleTitles.join(", ")}. This draft cannot be published. Generate
+              a new pack; edits made to the sections of this draft are not
+              carried over.
+            </AlertDescription>
+          </Alert>
+        )}
+
         {sectionKeys.map((key, i) => {
           const section = pack.content.sections[key];
           // AC-3: never silently drop a slot. A missing section (an
@@ -173,6 +191,14 @@ export default function BoardPackDetailPage({
           );
         })}
 
+        {narrative.length > 0 && (
+          <BoardNarrative
+            sections={narrative}
+            staleKeys={staleKeys}
+            periodEnd={pack.period_end}
+          />
+        )}
+
         <div className="mt-8">
           <PublishFooter
             packID={id}
@@ -183,6 +209,7 @@ export default function BoardPackDetailPage({
             publishedAt={pack.published_at}
             unapprovedTitles={unapprovedTitles}
             onPublished={onMutated}
+            onRefused={() => void packQuery.refetch()}
           />
         </div>
 
@@ -192,8 +219,9 @@ export default function BoardPackDetailPage({
             sourced from the evidence ledger and risk register.
           </div>
           <div>
-            Narrative is templated only in v1 — no LLM. Publication freezes the
-            pack as an immutable artifact.
+            Section narratives are templated. A board narrative, where present,
+            is AI-assisted text a person approved. Publication freezes the pack
+            as an immutable artifact.
           </div>
         </footer>
       </main>

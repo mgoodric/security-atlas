@@ -90,6 +90,11 @@ export function withheldMessage(message: string, suppressed: boolean): string {
   return suppressed ? `${text} Try generating again.` : text;
 }
 
+// Ends text as a sentence, for the page to add another after it.
+export function asSentence(text: string): string {
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
 // What regenerating would destroy, or "" when there is nothing to lose.
 export function regenerateWarning(
   approved: boolean,

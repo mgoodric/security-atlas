@@ -353,7 +353,7 @@ var RouteSpecs = []RouteSpec{
 	{Method: "POST", Path: "/v1/audit-periods/{id}/populations/{popID}", Tag: "audit-periods", Tier: "bearer", Internal: false, Summary: "POST /v1/audit-periods/{id}/populations/{popID}"},
 	{Method: "POST", Path: "/v1/board-briefs", Tag: "board", Tier: "bearer", Internal: false, Summary: "POST /v1/board-briefs"},
 	{Method: "POST", Path: "/v1/board-packs", Tag: "board", Tier: "bearer", Internal: false, Summary: "POST /v1/board-packs"},
-	{Method: "POST", Path: "/v1/board-packs/{id}/publish", Tag: "board", Tier: "bearer", Internal: false, Summary: "POST /v1/board-packs/{id}/publish"},
+	{Method: "POST", Path: "/v1/board-packs/{id}/publish", Tag: "board", Tier: "bearer", Internal: false, Summary: "POST /v1/board-packs/{id}/publish — 409 when a section is not approved, or when the board narrative the pack holds is no longer the approved text (#3444)"},
 	{Method: "POST", Path: "/v1/board-packs/{id}/sections/{key}/approve", Tag: "board", Tier: "bearer", Internal: false, Summary: "POST /v1/board-packs/{id}/sections/{key}/approve (web-app sign-in only, else 403 web_sign_in_required, #3329)"},
 	{Method: "GET", Path: "/v1/board/narrative", Tag: "board", Tier: "bearer", Internal: false, Summary: "GET /v1/board/narrative — the stored narrative sections of period_end (YYYY-MM-DD), without generating; a tenant admin sees every section, any other reader the approved ones without the model draft"},
 	{Method: "POST", Path: "/v1/board/narrative/approve", Tag: "board", Tier: "bearer", Internal: false, Summary: "POST /v1/board/narrative/approve (web-app sign-in only, else 403 web_sign_in_required, #3329)"},
