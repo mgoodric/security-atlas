@@ -129,6 +129,18 @@ func (r *Resolver) unusable(ctx context.Context, tenantID, cfgID uuid.UUID, reas
 	return fmt.Errorf("%w: %s", ErrConfigUnusable, reason)
 }
 
+// AnyConfigured reports whether any tenant has a primary IdP saved. db must
+// be a BYPASSRLS connection: the sign-in page asks before any tenant context
+// exists, and row-level security would answer false.
+func AnyConfigured(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}) (bool, error) {
+	var found bool
+	err := db.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM oidc_idp_configs WHERE name = 'primary')`).Scan(&found)
+	return found, err
+}
+
 // ValidateIssuerURL accepts an absolute https URL with a host and no
 // userinfo, query or fragment. When policy allows loopback (the dev opt-in
 // oidc.AllowPrivateIssuersEnv), an http URL whose host is loopback is also

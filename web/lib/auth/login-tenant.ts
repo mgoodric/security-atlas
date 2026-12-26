@@ -15,6 +15,8 @@ export type InstallState = {
   first_install?: boolean;
   tenant_id?: string;
   single_tenant?: boolean;
+  // #3335: a saved SSO config can finish a web sign-in.
+  sso?: boolean;
 };
 
 export type LoginTenantMode =

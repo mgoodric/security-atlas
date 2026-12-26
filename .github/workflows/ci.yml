@@ -1966,6 +1966,9 @@ jobs:
       # boots WITHOUT a tokensign.Signer, the /v1/test/issue-jwt
       # endpoint returns 404 (no signer wired), and global-setup fails.
       ATLAS_ISSUER_URL: http://localhost:8080
+      # #3335 — the SSO sign-in spec's made-up identity provider listens on
+      # 127.0.0.1.
+      ATLAS_OIDC_ALLOW_PRIVATE_ISSUERS: "true"
       # Slice 082 — deterministic test value (>=32 bytes per
       # internal/auth/bearer/bearer.go HashKeyMinBytes). Historically
       # the atlas server boots with this key; retained because the

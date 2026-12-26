@@ -16,8 +16,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -84,6 +86,10 @@ type Handler struct {
 	// implicitTenant, when set, supplies the tenant for a local login that
 	// omits tenant_id (#1727). nil keeps tenant_id required.
 	implicitTenant ImplicitTenantResolver
+
+	// ssoConfigured, when set, reports whether any tenant has saved SSO
+	// settings; see SSOAvailable.
+	ssoConfigured func(context.Context) (bool, error)
 
 	// onSignIn, when set, runs after a web sign-in has its session.
 	onSignIn SignInHook
@@ -261,20 +267,10 @@ func (h *Handler) LocalLogin(w http.ResponseWriter, r *http.Request) {
 // accepted invite): the session cookie, plus the atlas JWT when the AS is
 // wired. ctx carries the user's tenant.
 func (h *Handler) startLocalSession(ctx context.Context, w http.ResponseWriter, r *http.Request, usr users.User) {
-	// The token's ID goes on the session row, so that ending the session
-	// ends the token.
-	now := time.Now().UTC()
-	signIn := sessions.SignIn{ID: uuid.NewString(), ExpiresAt: now.Add(time.Hour)}
-	sess, err := h.sessions.Create(ctx, sessions.CreateInput{
-		TenantID:  usr.TenantID,
-		UserID:    usr.ID,
-		UserAgent: userAgent(r),
-		IPAddress: clientIP(r),
-		Version:   usr.SessionVersion,
-		SignIn:    &signIn,
-	})
+	sess, token, err := h.issueSession(ctx, r, usr, "", "")
 	if err != nil {
-		writeAuthError(w, http.StatusInternalServerError, "session create failed")
+		httperr.LogCause(r, http.StatusInternalServerError, "local sign-in", err)
+		writeAuthError(w, http.StatusInternalServerError, "login failed")
 		return
 	}
 	sessions.SetCookie(w, sess.ID, sess.ExpiresAt, h.secureCookies)
@@ -284,38 +280,7 @@ func (h *Handler) startLocalSession(ctx context.Context, w http.ResponseWriter, 
 		"tenant_id": usr.TenantID,
 		"display":   usr.DisplayName,
 	}
-
-	// Mint an atlas_jwt when the AS is wired. The token uses the same claim
-	// shape as the OAuth code-redemption path (buildAtlasClaimsForUser in
-	// internal/api/oauth/pkce.go) so jwtmw accepts both uniformly.
-	if h.localAS != nil && h.localAS.Signer != nil && h.localAS.Resolver != nil {
-		identity, resolveErr := h.localAS.Resolver.ResolveForOAuth(ctx, usr.ID, usr.TenantID)
-		if resolveErr != nil {
-			writeAuthError(w, http.StatusInternalServerError, "resolve user authorization failed")
-			return
-		}
-		claims := jwt.AtlasClaims{
-			RegisteredClaims: jwt.RegisteredClaims{
-				Issuer:    h.localAS.Issuer,
-				Subject:   "user:" + usr.ID.String(),
-				Audience:  []string{h.localAS.Issuer},
-				ExpiresAt: signIn.ExpiresAt.Unix(),
-				IssuedAt:  now.Unix(),
-				NotBefore: now.Unix(),
-				ID:        signIn.ID,
-			},
-			CurrentTenantID:  identity.CurrentTenantID,
-			AvailableTenants: identity.AvailableTenants,
-			Roles:            identity.Roles,
-			SuperAdmin:       identity.SuperAdmin,
-			SessionVersion:   usr.SessionVersion,
-			WebSignIn:        true,
-		}
-		token, signErr := h.localAS.Signer.Sign(ctx, claims)
-		if signErr != nil {
-			writeAuthError(w, http.StatusInternalServerError, "sign failed")
-			return
-		}
+	if token != "" {
 		resp["token"] = token
 	}
 
@@ -330,6 +295,10 @@ func (h *Handler) startLocalSession(ctx context.Context, w http.ResponseWriter, 
 // install, where the sole tenant's IdP config is used (#1761); on a
 // multi-tenant install its absence is a 400 naming tenant_id.
 func (h *Handler) OIDCLogin(w http.ResponseWriter, r *http.Request) {
+	forBrowser(w, r, h.oidcLogin)
+}
+
+func (h *Handler) oidcLogin(w http.ResponseWriter, r *http.Request) {
 	idpName := r.URL.Query().Get("idp")
 	if idpName == "" {
 		writeAuthError(w, http.StatusBadRequest, "idp query parameter is required")
@@ -348,6 +317,7 @@ func (h *Handler) OIDCLogin(w http.ResponseWriter, r *http.Request) {
 	result, err := h.oidc.BeginLogin(ctx, oidc.LoginInput{
 		TenantID: tenantID,
 		IdpName:  idpName,
+		ReturnTo: r.URL.Query().Get("return_to"),
 	}, h.secureCookies)
 	if err != nil {
 		if errors.Is(err, oidc.ErrProviderUnavailable) {
@@ -398,7 +368,8 @@ const ErrMsgBootstrapAmbiguousTenant = "several organisations exist and no user 
 
 // OIDCCallback handles GET /auth/oidc/callback?code=...&state=...
 // It verifies state (CSRF), exchanges code, upserts user, and sets the
-// session cookie. The tenant is bound to the flow: /auth/oidc/login sets
+// session cookie plus, when the AS is wired, the web app's atlas_jwt cookie,
+// then redirects to the flow's return path. The tenant is bound to the flow: /auth/oidc/login sets
 // the oidc.TenantCookie, and the callback refuses (400) a resolved tenant
 // that differs from it (#1968).
 //
@@ -418,9 +389,31 @@ const ErrMsgBootstrapAmbiguousTenant = "several organisations exist and no user 
 // returns Bootstrapped=false and the handler falls through to the
 // existing UpsertOIDC + session-create path unchanged.
 func (h *Handler) OIDCCallback(w http.ResponseWriter, r *http.Request) {
-	// tenant_id may be omitted on a single-tenant install, as at
-	// /auth/oidc/login (#1761).
-	tenantID, code, msg := loginTenant(r.Context(), r.URL.Query().Get("tenant_id"), h.implicitTenant)
+	forBrowser(w, r, h.oidcCallback)
+}
+
+// ErrMsgSSORefused is the 401 body when the IdP answers the flow with an
+// error instead of a code, e.g. the person cancelled. The IdP's own text is
+// not repeated.
+const ErrMsgSSORefused = "the identity provider did not sign you in"
+
+func (h *Handler) oidcCallback(w http.ResponseWriter, r *http.Request) {
+	if q := r.URL.Query(); q.Get("error") != "" && q.Get("code") == "" {
+		oidc.ClearFlowCookies(w, h.secureCookies)
+		writeAuthError(w, http.StatusUnauthorized, ErrMsgSSORefused)
+		return
+	}
+	// The registered redirect URI is fixed and carries no tenant_id, so the
+	// tenant the flow was started for comes from its cookie, which the state
+	// HMAC covers. Without one, a single-tenant install still resolves it
+	// (#1761). An explicit tenant_id is checked against the flow below.
+	raw := r.URL.Query().Get("tenant_id")
+	if raw == "" {
+		if c, cerr := r.Cookie(oidc.CookieName(oidc.TenantCookie, h.secureCookies)); cerr == nil {
+			raw = c.Value
+		}
+	}
+	tenantID, code, msg := loginTenant(r.Context(), raw, h.implicitTenant)
 	if code != 0 {
 		writeAuthError(w, code, msg)
 		return
@@ -565,24 +558,96 @@ func (h *Handler) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		writeSignInFailed(w, r, http.StatusInternalServerError, "oidc callback: session version", err)
 		return
 	}
-	sess, err := h.sessions.Create(ctx, sessions.CreateInput{
-		Version:    version,
-		TenantID:   usr.TenantID,
-		UserID:     usr.ID,
-		IdpIssuer:  result.Issuer,
-		IdpSubject: result.Subject,
-		UserAgent:  userAgent(r),
-		IPAddress:  clientIP(r),
-	})
+	usr.SessionVersion = version
+	sess, token, err := h.issueSession(ctx, r, usr, result.Issuer, result.Subject)
 	if err != nil {
-		writeSignInFailed(w, r, http.StatusInternalServerError, "oidc callback: session create", err)
+		writeSignInFailed(w, r, http.StatusInternalServerError, "oidc callback: session", err)
 		return
 	}
 	sessions.SetCookie(w, sess.ID, sess.ExpiresAt, h.secureCookies)
+	if token != "" {
+		h.setWebTokenCookie(w, r, token)
+	}
+	returnTo := oidc.ReturnPath(r, h.secureCookies)
 	oidc.ClearFlowCookies(w, h.secureCookies)
 	h.signedIn(ctx, usr)
-	// Redirect to platform root after successful sign-in.
-	http.Redirect(w, r, "/", http.StatusFound)
+	http.Redirect(w, r, returnTo, http.StatusFound)
+}
+
+// webTokenCookie is the cookie the web app reads its bearer from
+// (web/lib/auth.ts ATLAS_JWT_COOKIE).
+const webTokenCookie = "atlas_jwt"
+
+// setWebTokenCookie signs the browser in to the web app, with the attributes
+// the web app gives the cookie after a password sign-in. It is Secure when
+// the deployment says so or the request arrived over HTTPS.
+func (h *Handler) setWebTokenCookie(w http.ResponseWriter, r *http.Request, token string) {
+	proto, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Proto"), ",")
+	http.SetCookie(w, &http.Cookie{
+		Name:     webTokenCookie,
+		Value:    token,
+		Path:     "/",
+		MaxAge:   int(oauthapi.AccessTokenLifetime / time.Second),
+		HttpOnly: true,
+		Secure:   h.secureCookies || strings.EqualFold(strings.TrimSpace(proto), "https"),
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// issueSession starts the session for a proven sign-in and, when the AS is
+// wired, mints the atlas JWT that goes with it; token is "" otherwise. usr
+// carries the session version the sign-in was checked against.
+func (h *Handler) issueSession(ctx context.Context, r *http.Request, usr users.User, idpIssuer, idpSubject string) (sessions.Session, string, error) {
+	// The token's ID goes on the session row, so that ending the session
+	// ends the token.
+	now := time.Now().UTC()
+	signIn := sessions.SignIn{ID: uuid.NewString(), ExpiresAt: now.Add(time.Hour)}
+	sess, err := h.sessions.Create(ctx, sessions.CreateInput{
+		TenantID:   usr.TenantID,
+		UserID:     usr.ID,
+		IdpIssuer:  idpIssuer,
+		IdpSubject: idpSubject,
+		UserAgent:  userAgent(r),
+		IPAddress:  clientIP(r),
+		Version:    usr.SessionVersion,
+		SignIn:     &signIn,
+	})
+	if err != nil {
+		return sessions.Session{}, "", fmt.Errorf("create session: %w", err)
+	}
+
+	// The token uses the same claim shape as the OAuth code-redemption path
+	// (buildAtlasClaimsForUser in internal/api/oauth/pkce.go) so jwtmw
+	// accepts both uniformly.
+	if h.localAS == nil || h.localAS.Signer == nil || h.localAS.Resolver == nil {
+		return sess, "", nil
+	}
+	identity, err := h.localAS.Resolver.ResolveForOAuth(ctx, usr.ID, usr.TenantID)
+	if err != nil {
+		return sessions.Session{}, "", fmt.Errorf("resolve user authorization: %w", err)
+	}
+	token, err := h.localAS.Signer.Sign(ctx, jwt.AtlasClaims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			Issuer:    h.localAS.Issuer,
+			Subject:   "user:" + usr.ID.String(),
+			Audience:  []string{h.localAS.Issuer},
+			ExpiresAt: signIn.ExpiresAt.Unix(),
+			IssuedAt:  now.Unix(),
+			NotBefore: now.Unix(),
+			ID:        signIn.ID,
+		},
+		IDPIssuer:        idpIssuer,
+		CurrentTenantID:  identity.CurrentTenantID,
+		AvailableTenants: identity.AvailableTenants,
+		Roles:            identity.Roles,
+		SuperAdmin:       identity.SuperAdmin,
+		SessionVersion:   usr.SessionVersion,
+		WebSignIn:        true,
+	})
+	if err != nil {
+		return sessions.Session{}, "", fmt.Errorf("sign token: %w", err)
+	}
+	return sess, token, nil
 }
 
 // Logout handles POST /auth/logout. It ends the session the atlas_session

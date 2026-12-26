@@ -27,11 +27,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	coreos "github.com/coreos/go-oidc/v3/oidc"
 	"github.com/google/uuid"
@@ -68,6 +70,11 @@ const (
 	// second tenant created on a single-tenant install, or a hand-edited
 	// tenant_id) cannot move the login into another tenant.
 	TenantCookie = "atlas_oidc_tenant"
+
+	// ReturnToCookie holds the in-app path the callback sends the browser
+	// back to (#3335), base64url-encoded. It is validated by
+	// SafeReturnPath when written and again when read.
+	ReturnToCookie = "atlas_oidc_return"
 
 	// FlowCookieMaxAge is how long state/verifier cookies live. 10 minutes
 	// is generous for a user to authenticate but short enough that an
@@ -265,6 +272,9 @@ func NewWithDiscoveryTimeout(resolver IdpResolver, stateKey []byte, discoveryTim
 type LoginInput struct {
 	TenantID uuid.UUID
 	IdpName  string
+	// ReturnTo is the in-app path to land on after sign-in. Anything
+	// SafeReturnPath refuses becomes "/".
+	ReturnTo string
 }
 
 // LoginResult is what the login handler returns to its caller: the URL to
@@ -327,6 +337,8 @@ func (a *Authenticator) BeginLogin(ctx context.Context, in LoginInput, secureCoo
 		flowCookie(IdpCookie, in.IdpName, secureCookies),
 		flowCookie(NonceCookie, nonce, secureCookies),
 		flowCookie(TenantCookie, in.TenantID.String(), secureCookies),
+		flowCookie(ReturnToCookie,
+			base64.RawURLEncoding.EncodeToString([]byte(SafeReturnPath(in.ReturnTo))), secureCookies),
 	}
 	return LoginResult{AuthURL: authURL, Cookies: cookies}, nil
 }
@@ -557,13 +569,52 @@ func parseEmailVerified(v any) *bool {
 	return nil
 }
 
-// ClearFlowCookies sets MaxAge=-1 on state/verifier/idp/nonce/tenant
+// maxReturnPathLen keeps the return cookie within a browser's cookie limit.
+const maxReturnPathLen = 2048
+
+// SafeReturnPath returns p when it is a path on this origin, else "/". It
+// refuses absolute and protocol-relative URLs, control characters, "//" in
+// the path and any backslash: http.Redirect cleans the path it sends, which
+// turns `/./\x` into `/\x`, and a browser reads that as `//x`.
+func SafeReturnPath(p string) string {
+	if len(p) > maxReturnPathLen || !strings.HasPrefix(p, "/") ||
+		strings.HasPrefix(p, "//") || strings.Contains(p, `\`) ||
+		strings.ContainsFunc(p, unicode.IsControl) {
+		return "/"
+	}
+	ref, err := url.Parse(p)
+	if err != nil || ref.Scheme != "" || ref.Host != "" {
+		return "/"
+	}
+	// "/a/..//evil" resolves to a path that starts with "//"; no page of the
+	// app has "//" in its path.
+	if strings.Contains(ref.Path, "//") {
+		return "/"
+	}
+	return p
+}
+
+// ReturnPath is the path the flow asked to land on, "/" when the request
+// carries none that SafeReturnPath accepts.
+func ReturnPath(r *http.Request, secureCookies bool) string {
+	c, err := r.Cookie(CookieName(ReturnToCookie, secureCookies))
+	if err != nil {
+		return "/"
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(c.Value)
+	if err != nil {
+		return "/"
+	}
+	return SafeReturnPath(string(raw))
+}
+
+// ClearFlowCookies sets MaxAge=-1 on state/verifier/idp/nonce/tenant/return
 // cookies, under the names and path BeginLogin used for the same secure
 // setting. The callback calls this after establishing the session and on
 // every refusal that ends the flow. Slice 365 added NonceCookie to the
 // list, #1968 TenantCookie.
 func ClearFlowCookies(w http.ResponseWriter, secure bool) {
-	for _, name := range []string{StateCookie, VerifierCookie, IdpCookie, NonceCookie, TenantCookie} {
+	for _, name := range []string{StateCookie, VerifierCookie, IdpCookie, NonceCookie, TenantCookie, ReturnToCookie} {
 		c := flowCookie(name, "", secure)
 		c.MaxAge = -1
 		http.SetCookie(w, c)

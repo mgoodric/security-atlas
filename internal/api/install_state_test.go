@@ -12,6 +12,8 @@ import (
 
 	"github.com/google/uuid"
 
+	authapi "github.com/mgoodric/security-atlas/internal/api/auth"
+
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/platform"
@@ -104,6 +106,37 @@ func TestHandleInstallState_SingleTenant(t *testing.T) {
 				t.Fatalf("post-first-install body names a tenant: %q", rec.Body.String())
 			}
 		})
+	}
+}
+
+// #3335: sso is present only when a saved config can finish a sign-in.
+func TestHandleInstallState_SSO(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		probe func(context.Context) (bool, error)
+		want  bool
+	}{
+		"configured": {probe: func(context.Context) (bool, error) { return true, nil }, want: true},
+		"none saved": {probe: func(context.Context) (bool, error) { return false, nil }},
+		"failed":     {probe: func(context.Context) (bool, error) { return true, errors.New("db down") }},
+		"cannot sso": {},
+	} {
+		srv := New(Config{})
+		srv.AttachPlatformStatus(&fakePlatformStatus{tenantCount: 1})
+		h := authapi.New(nil, nil, nil, false, nil)
+		if tc.probe != nil {
+			h.AttachSSOProbe(tc.probe)
+		}
+		srv.AttachAuthHandler(h)
+		rec := httptest.NewRecorder()
+		srv.handleInstallState(rec, httptest.NewRequest(http.MethodGet, "/v1/install-state", nil))
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got, present := body["sso"]; present != tc.want || (tc.want && got != true) {
+			t.Errorf("%s: sso = %v (present %t), want present %t", name, got, present, tc.want)
+		}
 	}
 }
 
