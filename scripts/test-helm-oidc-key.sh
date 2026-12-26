@@ -81,10 +81,10 @@ expect_absent fsgroup-override "$out" '^ +fsGroup: 65532$'
 expect_fsgroup_with_mount fsgroup-override "$out"
 
 # #3335: the inline key reaches atlas through the chart's Secret.
-out="$(render --set secrets.oidcSecretKey=aW5saW5lLWtleQ==)"
+out="$(render --set secrets.oidcSecretKey=placeholder)"
 expect inline "$out" '^ +- secretRef:$'
-out="$(helm template t "$chart" --show-only templates/secret.yaml --set secrets.oidcSecretKey=aW5saW5lLWtleQ==)"
-expect inline-secret "$out" '^ +ATLAS_OIDC_SECRET_KEY: "aW5saW5lLWtleQ=="$'
+out="$(helm template t "$chart" --show-only templates/secret.yaml --set secrets.oidcSecretKey=placeholder)"
+expect inline-secret "$out" '^ +ATLAS_OIDC_SECRET_KEY: "placeholder"$'
 
 out="$(render -f "$chart/values-production.yaml")"
 expect_absent production "$out" 'ATLAS_OIDC_SECRET_KEY_FILE'
