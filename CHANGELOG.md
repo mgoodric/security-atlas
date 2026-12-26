@@ -14,6 +14,45 @@ Unreleased changes are not written here. Each PR adds a fragment under
 into the release's section at release time. Preview them with
 `bash scripts/changelog.sh render`.
 
+## [3.1.0](https://github.com/mgoodric/security-atlas/compare/v3.0.0...v3.1.0) (2026-12-26)
+
+
+### Features
+
+* **board:** put approved board narrative text into the board pack ([#3444](https://github.com/mgoodric/security-atlas/issues/3444)) ([#3507](https://github.com/mgoodric/security-atlas/issues/3507)) ([e9448ec](https://github.com/mgoodric/security-atlas/commit/e9448ecf4392628274b1e6d448a27dbef390c7a2))
+* **board:** record every board narrative approval in the audit log ([#3508](https://github.com/mgoodric/security-atlas/issues/3508)) ([#3513](https://github.com/mgoodric/security-atlas/issues/3513)) ([bf70aeb](https://github.com/mgoodric/security-atlas/commit/bf70aeba2eff168299603c9d1b18c92711a41ac8))
+
+
+### Bug Fixes
+
+* **auth:** take the roster lock for every group-role change ([#3512](https://github.com/mgoodric/security-atlas/issues/3512)) ([#3515](https://github.com/mgoodric/security-atlas/issues/3515)) ([4aec099](https://github.com/mgoodric/security-atlas/commit/4aec099f51e7ac2a6f58c299f2561f389d3ee6d7))
+* **board:** name the controls and scopes of a board pack's open findings ([#3510](https://github.com/mgoodric/security-atlas/issues/3510)) ([#3514](https://github.com/mgoodric/security-atlas/issues/3514)) ([6ad816a](https://github.com/mgoodric/security-atlas/commit/6ad816a23ab7ffc228b25b98aabd2a17f6ed6e86))
+* **ci:** move govulncheck to v1.2.0 and tell a crash from a finding ([#3475](https://github.com/mgoodric/security-atlas/issues/3475)) ([#3478](https://github.com/mgoodric/security-atlas/issues/3478)) ([b6262ff](https://github.com/mgoodric/security-atlas/commit/b6262ffbcad61e788d2b58d12bc999eb64fb1264))
+* **docs:** run the documented backup and restore commands in CI ([#3469](https://github.com/mgoodric/security-atlas/issues/3469)) ([#3480](https://github.com/mgoodric/security-atlas/issues/3480)) ([ee0bb6f](https://github.com/mgoodric/security-atlas/commit/ee0bb6fa08716493ae9414c5886cfb3bbb570c1e))
+* **observability:** drop the example's empty service map and label it neutrally ([#3499](https://github.com/mgoodric/security-atlas/issues/3499)) ([#3501](https://github.com/mgoodric/security-atlas/issues/3501)) ([4c1eb99](https://github.com/mgoodric/security-atlas/commit/4c1eb99acad1b32cb8f42fb975d893250627e9f0))
+* **observability:** example dashboard and queries use the names atlas exports ([#3493](https://github.com/mgoodric/security-atlas/issues/3493)) ([#3497](https://github.com/mgoodric/security-atlas/issues/3497)) ([c54bc32](https://github.com/mgoodric/security-atlas/commit/c54bc32d8220f997970f0fe99ef34ca0aa006a0f))
+* **observability:** export the route pattern as a metric label ([#3500](https://github.com/mgoodric/security-atlas/issues/3500)) ([#3502](https://github.com/mgoodric/security-atlas/issues/3502)) ([ac11a57](https://github.com/mgoodric/security-atlas/commit/ac11a571592f0cd63604a6136afdf2b2f06e3346))
+* **observability:** honor OTEL_TRACES_SAMPLER ([#3494](https://github.com/mgoodric/security-atlas/issues/3494)) ([#3495](https://github.com/mgoodric/security-atlas/issues/3495)) ([8957457](https://github.com/mgoodric/security-atlas/commit/89574579b11ae8bb2f59513d6f818be57e1cf6a9))
+* **observability:** link latency chart points to their traces ([#3503](https://github.com/mgoodric/security-atlas/issues/3503)) ([#3504](https://github.com/mgoodric/security-atlas/issues/3504)) ([a67e972](https://github.com/mgoodric/security-atlas/commit/a67e972a5bbe49032747c2abe0c1dd66b9ba5929))
+* **observability:** make the example receive metrics and traces ([#3491](https://github.com/mgoodric/security-atlas/issues/3491)) ([#3492](https://github.com/mgoodric/security-atlas/issues/3492)) ([6a8d9f1](https://github.com/mgoodric/security-atlas/commit/6a8d9f126162264ba1ce6eb8c9a5e73d252bd403))
+* **observability:** retire old bundle install steps and drop the broken collector healthcheck ([#3489](https://github.com/mgoodric/security-atlas/issues/3489)) ([#3490](https://github.com/mgoodric/security-atlas/issues/3490)) ([a95495a](https://github.com/mgoodric/security-atlas/commit/a95495a463cb5ac74cb7d7a8fe50f1587415d180))
+* **users:** sorted role inserts, and name another organization in the activity list ([#3400](https://github.com/mgoodric/security-atlas/issues/3400)) ([#3511](https://github.com/mgoodric/security-atlas/issues/3511)) ([e2d1f2b](https://github.com/mgoodric/security-atlas/commit/e2d1f2b913c0ca6eacd0d6ea355edcb0643e9c61))
+* **web:** close three gaps in the assign dialog's session error ([#3483](https://github.com/mgoodric/security-atlas/issues/3483)) ([#3485](https://github.com/mgoodric/security-atlas/issues/3485)) ([93a15f6](https://github.com/mgoodric/security-atlas/commit/93a15f61301253e89c30a9476719a9a08744dadf))
+* **web:** one page header on calendar and control detail, and a session-lookup error in the assign dialog ([#3461](https://github.com/mgoodric/security-atlas/issues/3461)) ([#3479](https://github.com/mgoodric/security-atlas/issues/3479)) ([b90ecca](https://github.com/mgoodric/security-atlas/commit/b90ecca114a0973f882f770f1516126b3fe78ace))
+
+
+### Documentation
+
+* **helm:** what a deleted Secret costs, and how to get the old values back ([#3358](https://github.com/mgoodric/security-atlas/issues/3358)) ([#3476](https://github.com/mgoodric/security-atlas/issues/3476)) ([97b30ab](https://github.com/mgoodric/security-atlas/commit/97b30ab9808e4dc901f6d172f553b779b434389d))
+* **self-hosting:** finish the duplicate-account steps and catch up with 3.0.0 ([#3477](https://github.com/mgoodric/security-atlas/issues/3477)) ([087a543](https://github.com/mgoodric/security-atlas/commit/087a5435b16968bd1ed496182d6d1d404904816e))
+* **self-hosting:** fix the docker compose substitution instruction ([#3487](https://github.com/mgoodric/security-atlas/issues/3487)) ([#3488](https://github.com/mgoodric/security-atlas/issues/3488)) ([418f3ee](https://github.com/mgoodric/security-atlas/commit/418f3eed389fefc17eb4483e93964f625a0de1d4))
+* **upgrade:** compose blocks work in zsh and stop at the first error ([#3484](https://github.com/mgoodric/security-atlas/issues/3484)) ([#3486](https://github.com/mgoodric/security-atlas/issues/3486)) ([12c3c63](https://github.com/mgoodric/security-atlas/commit/12c3c63d743b5cb2ba537bc267cf1b1eb2e030a9))
+
+
+### CI / CD
+
+* a failed cosign download no longer turns integration shards red ([#3498](https://github.com/mgoodric/security-atlas/issues/3498)) ([efb1ced](https://github.com/mgoodric/security-atlas/commit/efb1cedcb25b2813b3ef5916cbfd6e439510dcb5))
+
 ## [3.0.0](https://github.com/mgoodric/security-atlas/compare/v2.1.0...v3.0.0) (2026-12-25)
 
 ### Added
