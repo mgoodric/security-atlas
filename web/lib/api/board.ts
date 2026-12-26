@@ -108,7 +108,7 @@ export type BoardPackNarrative = {
   // Names what the [n] references in text cite, in order.
   sources?: string[];
   source_hash: string;
-  drafted_on: string;
+  figures_as_of: string;
   approver: string;
   prompt_version: string;
   model_name: string;
@@ -118,7 +118,7 @@ export type BoardPackNarrative = {
 
 // Same words as NarrativeSection.FiguresNote.
 export function narrativeFiguresNote(n: BoardPackNarrative): string {
-  return `Text and figures drafted ${n.drafted_on}. The figures can differ from the pack's own.`;
+  return `Figures as of ${n.figures_as_of}. They can differ from the pack's own.`;
 }
 
 // Same words as NarrativeSection.Attribution, which the exports print.

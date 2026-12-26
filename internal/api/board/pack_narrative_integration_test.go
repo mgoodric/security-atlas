@@ -133,8 +133,8 @@ func TestPackNarrative_OnlyApprovedTextOfThisPeriodAndTenant(t *testing.T) {
 		}
 	}
 	const attribution = "AI-assisted draft (stub-model 1, stub), approved by a person."
-	note := "Text and figures drafted " + time.Now().UTC().Format("2006-01-02") +
-		". The figures can differ from the pack's own."
+	note := "Figures as of " + time.Now().UTC().Format("2006-01-02") +
+		". They can differ from the pack's own."
 	if !strings.Contains(md, "## Board narrative\n\n### Control coverage summary\n\n_"+attribution+
 		"_\n\n_"+note+"_\n\n1. APPROVED-HERE <b>x</b>\n2. second line\n") {
 		t.Errorf("markdown block:\n%s", md)
@@ -284,10 +284,17 @@ func TestPackNarrative_CitedIDsBecomeNamedSources(t *testing.T) {
 		`SELECT id::text FROM evidence_records WHERE tenant_id = $1`, tenant).Scan(&evidence); err != nil {
 		t.Fatalf("read evidence: %v", err)
 	}
+	// Evidence on no control is still named.
+	loose := uuid.NewString()
+	if _, err := f.admin.Exec(context.Background(), `
+		INSERT INTO evidence_records (id, tenant_id, control_id, observed_at, provenance, result, hash, control_ref)
+		VALUES ($1, $2, NULL, '2026-02-01T12:00:00Z', '{}', 'pass', 'h-3444', 'scf:IAC-06')`, loose, tenant); err != nil {
+		t.Fatalf("seed evidence without a control: %v", err)
+	}
 	f.approved(tenant, narrativePeriod, boardnarrative.SectionControlCoverage,
 		"## Control coverage summary\n\n1. Coverage is steady ("+control.String()+").\n"+
 			"2. Freshness holds ["+evidence+"], as before ("+control.String()+").\n"+
-			"3. Unknown ("+theirs.String()+").")
+			"3. Unknown ("+theirs.String()+").\n4. Loose ("+loose+").")
 	env := testServer(t, f.app, tenant)
 	packID := generateDraftPack(t, env, narrativePeriod)
 	if _, err := f.admin.Exec(context.Background(),
@@ -296,10 +303,11 @@ func TestPackNarrative_CitedIDsBecomeNamedSources(t *testing.T) {
 	}
 	content, md := f.exports(env, tenant, packID)
 
-	want := "1. Coverage is steady ([1]).\n2. Freshness holds [2], as before ([1]).\n3. Unknown ([3]).\n\n" +
+	want := "1. Coverage is steady ([1]).\n2. Freshness holds [2], as before ([1]).\n3. Unknown ([3]).\n4. Loose ([4]).\n\n" +
 		"Sources:\n\n- [1] slice 031 board test control\n" +
 		"- [2] Evidence for slice 031 board test control, observed 2026-03-01\n" +
-		"- [3] source no longer available\n"
+		"- [3] source no longer available\n" +
+		"- [4] Evidence, observed 2026-02-01\n"
 	if !strings.Contains(md, want) {
 		t.Fatalf("markdown:\n%s", md)
 	}
@@ -338,7 +346,26 @@ func TestPackNarrative_PublishCopiesTheCurrentApprover(t *testing.T) {
 	}
 	content, _ := f.exports(env, tenant, packID)
 	if !strings.Contains(content, `"approver":"second"`) || !strings.Contains(content, `"prompt_version":"test"`) ||
-		!strings.Contains(content, `"drafted_on":"2026-01-05"`) {
+		!strings.Contains(content, `"figures_as_of":"2026-01-05"`) {
 		t.Fatalf("content: %s", content)
+	}
+}
+
+// Approval checks edited text's numbers against that day's figures, so the
+// date shown for it is the approval's, not the draft's.
+func TestPackNarrative_EditedTextIsDatedByItsApproval(t *testing.T) {
+	f := newNarrativeFixture(t)
+	tenant := f.tenant()
+	key := boardnarrative.SectionControlCoverage
+	f.approved(tenant, narrativePeriod, key, "EDITED-TEXT")
+	if _, err := f.admin.Exec(context.Background(), `UPDATE board_narrative_sections
+		SET raw_draft = 'AS-DRAFTED', created_at = '2026-01-05T12:00:00Z', updated_at = '2026-02-09T12:00:00Z'
+		WHERE tenant_id = $1`, tenant); err != nil {
+		t.Fatalf("date the section: %v", err)
+	}
+	env := testServer(t, f.app, tenant)
+	_, md := f.exports(env, tenant, generateDraftPack(t, env, narrativePeriod))
+	if !strings.Contains(md, "_Figures as of 2026-02-09. They can differ from the pack's own._") {
+		t.Fatalf("markdown:\n%s", md)
 	}
 }

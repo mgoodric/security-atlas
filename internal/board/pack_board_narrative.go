@@ -34,8 +34,9 @@ type NarrativeSection struct {
 	Sources []string `json:"sources,omitempty"`
 	// SourceHash names the approved text Text was made from.
 	SourceHash string `json:"source_hash"`
-	// DraftedOn is the UTC day the model drafted the text and its figures.
-	DraftedOn     string `json:"drafted_on"`
+	// FiguresAsOf is the UTC day the text's figures were last checked: the
+	// approval's for text a person changed, else the draft's.
+	FiguresAsOf   string `json:"figures_as_of"`
 	Approver      string `json:"approver"`
 	PromptVersion string `json:"prompt_version"`
 	ModelName     string `json:"model_name"`
@@ -46,7 +47,7 @@ type NarrativeSection struct {
 // FiguresNote dates the section's figures, which the pack's own can differ
 // from; every render shows it.
 func (n NarrativeSection) FiguresNote() string {
-	return fmt.Sprintf("Text and figures drafted %s. The figures can differ from the pack's own.", n.DraftedOn)
+	return fmt.Sprintf("Figures as of %s. They can differ from the pack's own.", n.FiguresAsOf)
 }
 
 // Attribution says how the text came to be; every render shows it.
@@ -105,7 +106,7 @@ const sourceUnavailable = "source no longer available"
 const uuidExpr = `[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`
 
 // citedID matches a cited record id, with the brackets around it if it has any.
-var citedID = regexp.MustCompile(`\[\s*` + uuidExpr + `\s*\]|` + uuidExpr)
+var citedID = regexp.MustCompile(`\[\s*(` + uuidExpr + `)\s*\]|(` + uuidExpr + `)`)
 
 // numberCitations replaces each id in text with [n], one number per id in
 // order of first use, and returns the name of each. name reports false for an
@@ -115,7 +116,9 @@ func numberCitations(text string, name func(uuid.UUID) (string, bool, error)) (s
 	var failed error
 	numbers := map[uuid.UUID]int{}
 	out := citedID.ReplaceAllStringFunc(text, func(match string) string {
-		id := uuid.MustParse(strings.Trim(match, "[] \t\r\n"))
+		// The id is whichever of the two alternatives' groups matched.
+		groups := citedID.FindStringSubmatch(match)
+		id := uuid.MustParse(groups[1] + groups[2])
 		n, seen := numbers[id]
 		if !seen {
 			label, ok, err := name(id)
@@ -146,19 +149,23 @@ func sourceName(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID) (string,
 		return "", false, fmt.Errorf("board: name cited control: %w", err)
 	}
 	var kind string
+	var control *string
 	var observed time.Time
 	err = tx.QueryRow(ctx, `
 		SELECT COALESCE(NULLIF(e.evidence_kind, ''), 'Evidence'), c.title, e.observed_at
 		FROM evidence_records e
-		JOIN controls c ON c.tenant_id = e.tenant_id AND c.id = e.control_id
-		WHERE e.tenant_id = $1 AND e.id = $2`, tenantID, id).Scan(&kind, &title, &observed)
+		LEFT JOIN controls c ON c.tenant_id = e.tenant_id AND c.id = e.control_id
+		WHERE e.tenant_id = $1 AND e.id = $2`, tenantID, id).Scan(&kind, &control, &observed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil
 	}
 	if err != nil {
 		return "", false, fmt.Errorf("board: name cited evidence: %w", err)
 	}
-	return fmt.Sprintf("%s for %s, observed %s", kind, title, observed.UTC().Format("2006-01-02")), true, nil
+	if control != nil {
+		kind += " for " + *control
+	}
+	return fmt.Sprintf("%s, observed %s", kind, observed.UTC().Format("2006-01-02")), true, nil
 }
 
 // approvedNarrative reads the period's approved sections, in narrativeKeys
@@ -168,12 +175,14 @@ func approvedNarrative(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, perio
 	query := `
 		SELECT s.id::text, s.section_key, s.final_text, COALESCE(s.human_approver, ''),
 		       s.prompt_version, s.model_name, s.model_version, s.model_provider,
-		       COALESCE((SELECT g.created_at FROM ai_generations g
+		       CASE WHEN s.final_text <> s.raw_draft THEN s.updated_at
+		       ELSE COALESCE((SELECT g.created_at FROM ai_generations g
 		                 WHERE g.tenant_id = s.tenant_id
 		                   AND g.surface = 'board_narrative'
 		                   AND g.surface_subject = s.period_end || ':' || s.section_key
 		                   AND g.raw_draft = s.raw_draft
 		                 ORDER BY g.created_at DESC LIMIT 1), s.created_at)
+		       END
 		FROM board_narrative_sections s
 		WHERE s.tenant_id = $1 AND s.period_end = $2 AND s.human_approved
 		ORDER BY s.section_key`
@@ -189,9 +198,9 @@ func approvedNarrative(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, perio
 	for rows.Next() {
 		var n NarrativeSection
 		var final string
-		var drafted time.Time
+		var asOf time.Time
 		if err := rows.Scan(&n.RecordID, &n.Key, &final, &n.Approver,
-			&n.PromptVersion, &n.ModelName, &n.ModelVersion, &n.ModelProvider, &drafted); err != nil {
+			&n.PromptVersion, &n.ModelName, &n.ModelVersion, &n.ModelProvider, &asOf); err != nil {
 			return nil, fmt.Errorf("board: scan approved narrative: %w", err)
 		}
 		title, ok := narrativeTitles[n.Key]
@@ -202,7 +211,7 @@ func approvedNarrative(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, perio
 		n.Text = narrativeText(title, final)
 		sum := sha256.Sum256([]byte(final))
 		n.SourceHash = hex.EncodeToString(sum[:])
-		n.DraftedOn = drafted.UTC().Format("2006-01-02")
+		n.FiguresAsOf = asOf.UTC().Format("2006-01-02")
 		out = append(out, n)
 	}
 	if err := rows.Err(); err != nil {

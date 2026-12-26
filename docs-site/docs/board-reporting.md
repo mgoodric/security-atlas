@@ -138,8 +138,9 @@ rejected text are never included.
 
 A pack prints no record ids: each id the text cites becomes a numbered source,
 listed under the section with the control's or evidence item's name as it was
-when the pack was generated. Each section also shows the date it was drafted.
-Its figures date from then and can differ from the pack's own.
+when the pack was generated. Each section also shows the date of its figures: the
+day it was approved if the approver changed the text, else the day it was
+drafted. They can differ from the pack's own.
 
 - Approve the narrative **before** you generate the pack. A pack does not pick
   up text approved or changed later; generate a new one.

@@ -12,7 +12,7 @@ func heldSection() NarrativeSection {
 	return NarrativeSection{
 		RecordID: "r1", Key: "control_coverage_summary", Title: "Control coverage summary",
 		Text: "1. <script>alert(1)</script> [1]\n2. second", Approver: "a1",
-		Sources: []string{"MFA <enforced>"}, SourceHash: "h", DraftedOn: "2026-03-02", PromptVersion: "p1",
+		Sources: []string{"MFA <enforced>"}, SourceHash: "h", FiguresAsOf: "2026-03-02", PromptVersion: "p1",
 		ModelName: "llama", ModelVersion: "3", ModelProvider: "ollama-local",
 	}
 }
@@ -35,7 +35,7 @@ func TestPackNarrative_RendersEscapedAfterTheSections(t *testing.T) {
 	}
 	want := plainMD + "\n## Board narrative\n\n### Control coverage summary\n\n" +
 		"_AI-assisted draft (llama 3, ollama-local), approved by a person._\n\n" +
-		"_Text and figures drafted 2026-03-02. The figures can differ from the pack's own._\n\n" +
+		"_Figures as of 2026-03-02. They can differ from the pack's own._\n\n" +
 		"1. <script>alert(1)</script> [1]\n2. second\n\nSources:\n\n- [1] MFA <enforced>\n"
 	if md != want {
 		t.Fatalf("markdown = %q\nwant %q", md, want)
@@ -43,7 +43,7 @@ func TestPackNarrative_RendersEscapedAfterTheSections(t *testing.T) {
 	doc := buildPackHTML(sp)
 	if strings.Contains(doc, "<script>") ||
 		!strings.Contains(doc, "white-space: pre-wrap\">1. &lt;script&gt;alert(1)&lt;/script&gt; [1]\n2. second</div>") ||
-		!strings.Contains(doc, "[1] MFA &lt;enforced&gt;") || !strings.Contains(doc, "drafted 2026-03-02") ||
+		!strings.Contains(doc, "[1] MFA &lt;enforced&gt;") || !strings.Contains(doc, "Figures as of 2026-03-02") ||
 		!strings.Contains(doc, "AI-assisted draft (llama 3, ollama-local)") {
 		t.Fatalf("html block:\n%s", doc)
 	}
@@ -65,6 +65,7 @@ func TestStaleNarrative(t *testing.T) {
 	held := heldSection()
 	other := held
 	other.Approver = "a2"
+	other.FiguresAsOf = "2026-04-01"
 	if got := staleNarrative([]NarrativeSection{held}, []NarrativeSection{other}); got != nil {
 		t.Errorf("same text approved by another person: stale = %v", got)
 	}
@@ -102,5 +103,15 @@ func TestPackNarrative_NumbersCitations(t *testing.T) {
 	}
 	if want := []string{"Enforce MFA", sourceUnavailable}; !slices.Equal(sources, want) {
 		t.Errorf("sources = %v, want %v", sources, want)
+	}
+}
+
+// A form feed counts as \s in the pattern but is not in the usual trim sets.
+func TestPackNarrative_NumbersAnIDWithAFormFeed(t *testing.T) {
+	id := "3f2c9a10-1b2d-4c3e-8f90-0123456789ab"
+	got, sources, err := numberCitations("a [\f"+id+"\f] b",
+		func(uuid.UUID) (string, bool, error) { return "MFA", true, nil })
+	if err != nil || got != "a [1] b" || len(sources) != 1 {
+		t.Fatalf("got %q, %v, %v", got, sources, err)
 	}
 }
