@@ -46,7 +46,7 @@ func TestDerive_OtherSourceDoesNotRevoke_2760(t *testing.T) {
 	seedMapping(t, tenant, cfg, "Engineering", "grc_engineer")
 	r := grouprole.NewResolver(appPool)
 	ctx := tenantCtx(t, tenant)
-	user := uuid.New().String()
+	user := seedMember(t, tenant, "active")
 
 	derive(t, ctx, r, user, cfg, grouprole.SourceOIDC, "Engineering")
 	// A SCIM reconcile with no groups: SCIM never derived grc_engineer, so
@@ -77,7 +77,7 @@ func TestDerive_SharedRoleStaysUntilEverySourceDrops_2760(t *testing.T) {
 	seedMapping(t, tenant, uuid.Nil, "Everyone", "viewer")
 	r := grouprole.NewResolver(appPool)
 	ctx := tenantCtx(t, tenant)
-	user := uuid.New().String()
+	user := seedMember(t, tenant, "active")
 
 	derive(t, ctx, r, user, cfg, grouprole.SourceOIDC, "Engineering")
 	// SCIM also derives viewer: a second source on the same role is
@@ -139,9 +139,9 @@ func TestRevokeConfigRoles_2760(t *testing.T) {
 	r := grouprole.NewResolver(appPool)
 	ctx := tenantCtx(t, tenant)
 
-	only := uuid.New().String()   // the config is the only source
-	second := uuid.New().String() // a second config also derives viewer
-	manual := uuid.New().String() // holds viewer manually too
+	only := seedMember(t, tenant, "active")   // the config is the only source
+	second := seedMember(t, tenant, "active") // a second config also derives viewer
+	manual := seedMember(t, tenant, "active") // holds viewer manually too
 	derive(t, ctx, r, only, cfg, grouprole.SourceOIDC, "Engineering")
 	derive(t, ctx, r, second, cfg, grouprole.SourceOIDC, "Engineering")
 	derive(t, ctx, r, second, other, grouprole.SourceOIDC, "Engineering")

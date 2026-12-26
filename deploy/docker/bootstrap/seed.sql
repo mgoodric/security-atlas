@@ -59,6 +59,12 @@ VALUES (
 )
 ON CONFLICT (id) DO NOTHING;
 
+-- The row may already be there without the flag (a migration adds a record
+-- for every tenant that has users, #3512). Flag it unless some tenant is.
+UPDATE tenants SET is_bootstrap_tenant = TRUE
+ WHERE id = :'default_tenant_id'
+   AND NOT EXISTS (SELECT 1 FROM tenants WHERE is_bootstrap_tenant);
+
 -- The default tenant's seven seeded risk categories (#1809). Idempotent,
 -- so re-bootstraps are no-ops.
 SELECT seed_risk_categories(:'default_tenant_id');

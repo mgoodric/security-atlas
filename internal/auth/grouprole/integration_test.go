@@ -208,7 +208,7 @@ func TestDerive_UnmappedGroupFailsClosed_AndUnion(t *testing.T) {
 	seedMapping(t, tenant, uuid.Nil, "Auditors", "auditor")
 	r := grouprole.NewResolver(appPool)
 	ctx := tenantCtx(t, tenant)
-	user := uuid.New().String()
+	user := seedMember(t, tenant, "active")
 
 	// User in two MAPPED groups + one UNMAPPED group.
 	res, err := r.Derive(ctx, grouprole.DeriveInput{
@@ -240,7 +240,7 @@ func TestDerive_ManualRoleSurvivesRederivation(t *testing.T) {
 	seedMapping(t, tenant, uuid.Nil, "Eng", "control_owner")
 	r := grouprole.NewResolver(appPool)
 	ctx := tenantCtx(t, tenant)
-	user := uuid.New().String()
+	user := seedMember(t, tenant, "active")
 
 	// User holds 'viewer' MANUALLY.
 	grantManualRole(t, tenant, user, "viewer")
@@ -276,7 +276,7 @@ func TestDerive_LastAdminGuardBlocksRevoke(t *testing.T) {
 	seedMapping(t, tenant, uuid.Nil, "Admins", "admin")
 	r := grouprole.NewResolver(appPool)
 	ctx := tenantCtx(t, tenant)
-	user := uuid.New().String()
+	user := seedMember(t, tenant, "active")
 
 	// Group-derive admin for the sole user.
 	if _, err := r.Derive(ctx, grouprole.DeriveInput{
@@ -380,7 +380,7 @@ func TestDerive_MultiIDPIndependent(t *testing.T) {
 	seedMapping(t, tenant, cfgB, "Engineering", "viewer")
 	r := grouprole.NewResolver(appPool)
 	ctx := tenantCtx(t, tenant)
-	user := uuid.New().String()
+	user := seedMember(t, tenant, "active")
 
 	// Login via cfgA → grc_engineer ONLY (cfgB's mapping must not apply).
 	res, err := r.Derive(ctx, grouprole.DeriveInput{
@@ -406,7 +406,7 @@ func TestDerive_WritesAuditRows(t *testing.T) {
 	seedMapping(t, tenant, uuid.Nil, "SecTeam", "auditor")
 	r := grouprole.NewResolver(appPool)
 	ctx := tenantCtx(t, tenant)
-	user := uuid.New().String()
+	user := seedMember(t, tenant, "active")
 
 	if _, err := r.Derive(ctx, grouprole.DeriveInput{
 		UserID: user, Groups: []string{"SecTeam"}, Source: grouprole.SourceSCIM,
@@ -456,7 +456,7 @@ func TestDerive_BothSourcesIdenticalMapping(t *testing.T) {
 	}
 	// OIDC-source with idp_config NULL resolves the SAME mapping (the resolver
 	// logic is shared; only the source label + idp scoping differ).
-	oidcUser := uuid.New().String()
+	oidcUser := seedMember(t, tenant, "active")
 	if _, err := r.Derive(ctx, grouprole.DeriveInput{
 		UserID: oidcUser, Groups: []string{"X"}, Source: grouprole.SourceOIDC,
 	}); err != nil {
@@ -477,7 +477,7 @@ func TestDerive_CrossTenantIsolation(t *testing.T) {
 	// Mapping exists ONLY in tenant A.
 	seedMapping(t, tenantA, uuid.Nil, "Shared", "admin")
 	r := grouprole.NewResolver(appPool)
-	user := uuid.New().String()
+	user := seedMember(t, tenantB, "active")
 
 	// Derive under tenant B's context with the SAME group name. Tenant B has no
 	// mapping → fail-closed → no role. RLS confines the lookup to tenant B.
@@ -509,7 +509,7 @@ func TestDerive_OIDCLoginLivePath(t *testing.T) {
 	seedMapping(t, tenant, cfg, "Engineering", "grc_engineer")
 	r := grouprole.NewResolver(appPool)
 	ctx := tenantCtx(t, tenant)
-	user := uuid.New().String()
+	user := seedMember(t, tenant, "active")
 
 	// The user holds 'viewer' MANUALLY (e.g. an admin-assigned role).
 	grantManualRole(t, tenant, user, "viewer")

@@ -120,6 +120,9 @@ func TestOIDCCallback_ServerErrorsAnswerFixedMessage(t *testing.T) {
 		"role derivation": {http.StatusInternalServerError, "example derive failure", func(_ *testing.T, _ harness, p *loginParts) {
 			p.deriver = deriverFunc(func() error { return errors.New("example derive failure") })
 		}},
+		"role derivation waited too long": {http.StatusServiceUnavailable, "lock not acquired", func(_ *testing.T, _ harness, p *loginParts) {
+			p.deriver = deriverFunc(func() error { return users.ErrRosterBusy })
+		}},
 		"session version": {http.StatusInternalServerError, closed, func(t *testing.T, h harness, p *loginParts) {
 			own := ownPool(t, "DATABASE_URL_APP")
 			p.users = users.NewStoreWithAuthPool(own, h.admin)
@@ -140,6 +143,11 @@ func TestOIDCCallback_ServerErrorsAnswerFixedMessage(t *testing.T) {
 			logs := captureSlog(t)
 
 			rec := signInWith(t, uuid.New(), p)
+			for _, c := range rec.Result().Cookies() {
+				if c.Name == sessions.CookieName && c.Value != "" {
+					t.Errorf("failed sign-in got a session cookie")
+				}
+			}
 
 			if rec.Code != tc.status {
 				t.Fatalf("status = %d %s, want %d", rec.Code, rec.Body.String(), tc.status)

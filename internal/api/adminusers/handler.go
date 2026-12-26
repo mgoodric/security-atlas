@@ -392,8 +392,8 @@ func (h *Handler) PatchRoles(w http.ResponseWriter, r *http.Request) {
 			return fmt.Errorf("delete: %w", dErr)
 		}
 		var added []string
-		// Sorted, as the group-role resolver inserts, so the two cannot
-		// deadlock adding the same roles (#3400).
+		// Sorted, as the group-role resolver inserts (#3400). The roster
+		// lock is what makes the two take turns (#3512).
 		for _, role := range keep {
 			// Kept rows are left alone. One a group removal has since
 			// deleted stays deleted rather than returning as manual.

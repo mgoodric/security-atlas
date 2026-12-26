@@ -614,8 +614,8 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 	}
 
 	// 4. Grant the roles (idempotent on the composite PK), in sorted order as
-	//    the group-role resolver does, so the two cannot deadlock adding the
-	//    same roles (#3400).
+	//    the group-role resolver does (#3400). The roster lock taken above is
+	//    what makes the two take turns (#3512).
 	var added []string
 	for _, role := range slices.Sorted(slices.Values(p.roles)) {
 		tag, rerr := tx.Exec(ctx,
