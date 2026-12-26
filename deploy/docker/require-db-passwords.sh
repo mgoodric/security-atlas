@@ -34,10 +34,24 @@ run=("${compose[@]}" exec -T -u postgres)
 script=(sh /docker-entrypoint-initdb.d/02-atlas-passwords.sh upgrade)
 
 # The host DATABASE_URL_MIGRATE names; another one means an external Postgres.
-host="$(value "DATABASE_URL_MIGRATE${suffix}")"
-host="${host#*://}"
-host="${host#*@}"
-host="${host%%[/:?]*}"
+# Anything that does not read cleanly takes the bundled path, which checks the
+# whole URL before it changes anything.
+url="$(value "DATABASE_URL_MIGRATE${suffix}")"
+host=
+case ${url} in
+    postgres://* | postgresql://*)
+        host="${url#*://}"
+        host="${host#*@}"
+        # A second @ means the password holds one, and the host is not known.
+        case ${host%%\?*} in
+            *@*) die "an @ in the password of DATABASE_URL_MIGRATE${suffix} must be written %40. Nothing was changed." ;;
+        esac
+        case ${host} in
+            \[*) host="${host%%]*}]" ;;
+            *) host="${host%%[/:?]*}" ;;
+        esac
+        ;;
+esac
 if [ -n "${host}" ] && [ "${host}" != "${service}" ]; then
     echo "atlas-passwords: DATABASE_URL_MIGRATE${suffix} names another server; only the bundled Postgres's own superuser password is set"
     exec "${run[@]}" "${service}" "${script[@]}" external

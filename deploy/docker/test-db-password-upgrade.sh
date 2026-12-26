@@ -75,8 +75,8 @@ guide() {
     log "  guide block '$1'"
     limited 1200 bash "${WORK}/block.sh" </dev/null >"${OUT}" 2>&1
 }
-# The server binary in the running container. Not the image ID: the .env under
-# deploy/docker is part of the build context, so it changes the ID.
+# The server binary in the running container. Not the image ID, which can differ
+# between builds of the same source.
 atlas_binary() {
     docker cp "$(docker ps -q --filter "label=com.docker.compose.project=${PROJECT}" --filter "label=com.docker.compose.service=atlas")":/usr/local/bin/atlas - | shasum -a 256
 }
@@ -236,7 +236,7 @@ BEFORE="$(roles_sum)"
 sed -i.bak 's#@postgres:#@db.example:#' "${ENV_FILE}"
 guide require || fail "step 3 failed for an external Postgres"
 [ "$(roles_sum)" = "${BEFORE}" ] || fail "an atlas role's password changed with an external Postgres"
-! trusting || fail "the idle bundled Postgres still trusts the network"
+! trusting || fail "a connection with no password was accepted"
 new_env
 pg 'cp /tmp/stock "$PGDATA/pg_hba.conf" && rm "$PGDATA/pg_hba.conf.before-passwords" &&
     psql -U postgres -qc "SELECT pg_reload_conf()" >/dev/null'

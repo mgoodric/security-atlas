@@ -163,18 +163,20 @@ fi
 cat >"${WORK}/bin/docker" <<EOF
 #!/bin/sh
 case "\$*" in
-    *"config --services") printf 'postgres\natlas\n' ;;
+    *"config --services") cat "${WORK}/services" ;;
     *"config --environment") cat "${WORK}/environment" ;;
     *) echo "\$*" >"${CALLS}" ;;
 esac
 EOF
 chmod +x "${WORK}/bin/docker"
-wrapper() { # MIGRATE_HOST
+wrapper() { # MIGRATE_HOST [SERVICE] [URL suffix] [URL password tail]
+    local service="${2:-postgres}" s="${3:-}" tail="${4:-}"
+    printf '%s\n' "${service}" atlas >"${WORK}/services"
     cat >"${WORK}/environment" <<EOF
 ATLAS_APP_PASSWORD=${SECRET}a
 ATLAS_MIGRATE_PASSWORD=${SECRET}m
-DATABASE_URL_APP=postgres://atlas_app:${SECRET}a@$1:5432/security_atlas
-DATABASE_URL_MIGRATE=postgres://atlas_migrate:${SECRET}m@$1:5432/security_atlas
+DATABASE_URL_APP${s}=postgres://atlas_app:${SECRET}a@$1:5432/security_atlas
+DATABASE_URL_MIGRATE${s}=postgres://atlas_migrate:${SECRET}m${tail}@$1:5432/security_atlas
 EOF
     : >"${CALLS}"
     env -i PATH="${WORK}/bin:${PATH}" bash "${ROOT}/deploy/docker/require-db-passwords.sh" \
@@ -193,6 +195,25 @@ if grep -qE -- 'postgres sh .* upgrade external$' "${CALLS}" && ! grep -qE -- ' 
     ok "wrapper, external: nothing passed in"
 else
     bad "wrapper, external: nothing passed in"
+fi
+
+wrapper postgres postgres "" "@cd"
+if grep -qF "must be written %40" "${WORK}/out" && [ ! -s "${CALLS}" ] && ! grep -qF -- "${SECRET}" "${WORK}/out"; then
+    ok "wrapper: an unencoded @ is refused, nothing run"
+else
+    bad "wrapper: an unencoded @ is refused, nothing run"
+fi
+wrapper postgres-edge postgres-edge _EDGE
+if grep -qE -- '-e DATABASE_URL_MIGRATE postgres-edge sh .* upgrade$' "${CALLS}" && ! grep -qF -- "${SECRET}" "${CALLS}"; then
+    ok "wrapper, edge: the _EDGE URLs, bundled"
+else
+    bad "wrapper, edge: the _EDGE URLs, bundled"
+fi
+wrapper db.internal postgres-edge _EDGE
+if grep -qE -- 'postgres-edge sh .* upgrade external$' "${CALLS}"; then
+    ok "wrapper, edge: external"
+else
+    bad "wrapper, edge: external"
 fi
 
 [ "${failures}" -eq 0 ] || { echo "${failures} failed"; exit 1; }

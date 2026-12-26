@@ -291,9 +291,9 @@ finishes. These steps replace the block in
 [Apply the new release](#3-apply-the-new-release).
 
 **1. Prepare.** Take the [checkpoint](#2-take-a-pre-upgrade-backup-checkpoint)
-while still on the old release, keep a copy of `.env`
-(`cp deploy/docker/.env deploy/docker/.env.before-passwords`), then update the
-checkout. In `deploy/docker/.env`:
+while still on the old release, keep a copy of `.env` outside the checkout
+(`cp -p deploy/docker/.env ~/security-atlas.env.before-passwords`), then update
+the checkout. In `deploy/docker/.env`:
 
 - add `ATLAS_MIGRATE_PASSWORD=` with the output of `openssl rand -hex 32`;
 - put that value in `DATABASE_URL_MIGRATE`
@@ -376,11 +376,12 @@ their name. So every way back checks out the old release and **rebuilds** it:
 docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env up -d --build
 ```
 
-| You are after                             | To go back                                                                                                     |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| step 1, 2, 3 or 4, keeping the new `.env` | Check out the old release and run the block above. It works with passwords.                                    |
-| step 1 or 2, with the old `.env`          | Check out the old release, restore your copy of `.env` and run the block above. Nothing in the volume changed. |
-| step 3 or 4, with the old `.env`          | First restore the saved `pg_hba.conf` (below) while still on the new release, then as in the row above.        |
+| You are after                          | To go back                                                                                                                                                                                                                  |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| step 1, 2 or 3, keeping the new `.env` | Check out the old release and run the block above. It works with passwords.                                                                                                                                                 |
+| step 1 or 2, with the old `.env`       | Check out the old release, restore your copy of `.env` and run the block above. Nothing in the volume changed.                                                                                                              |
+| step 3, with the old `.env`            | First restore the saved `pg_hba.conf` (below) while still on the new release, then as in the row above.                                                                                                                     |
+| step 4                                 | If `docker compose ... logs atlas-migrate` shows that it applied migrations, do not start the old release on this database: follow [Roll back](#5-roll-back). If it says the schema was current, as in the rows for step 3. |
 
 <!-- dbpw-test: restore-hba -->
 
@@ -390,8 +391,6 @@ docker compose -f deploy/docker/docker-compose.yml --env-file deploy/docker/.env
   'cp "$PGDATA/pg_hba.conf.before-passwords" "$PGDATA/pg_hba.conf" &&
    psql -U postgres -c "SELECT pg_reload_conf()"'
 ```
-
-If step 4 applied migrations, going back also means [Roll back](#5-roll-back).
 
 **Backups.** A checkpoint is a dump of one database, so it holds no role
 passwords and no `pg_hba.conf`: a restore takes those from the volume and `.env`
