@@ -22,7 +22,7 @@ version: 0.2.0
 # so the K8s surface, the OCI image annotation, the Go binary's
 # /v1/version response, and the UI footer all report the same value
 # (single source of truth: Go ldflags at build time).
-appVersion: "3.0.0" # x-release-please-version
+appVersion: "3.1.0" # x-release-please-version
 
 home: https://github.com/mgoodric/security-atlas
 sources:
