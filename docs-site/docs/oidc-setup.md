@@ -340,6 +340,8 @@ https://atlas.example.com/auth/oidc/callback
 A sign-in that another site starts at `/auth/oidc/login` goes to the sign-in
 page instead. If your IdP has an app tile or an "initiate login URI" for this
 application, give it the address of that page, `https://atlas.example.com/login`.
+Browsers send the header atlas reads for this (`Sec-Fetch-Site`) only to HTTPS
+addresses and localhost.
 
 A reverse proxy that routes `/auth` straight to atlas (the Helm ingress does)
 works the same way, as long as it is the same host as the web app.
@@ -377,9 +379,8 @@ and a per-flow **nonce** (ID-token-replay defense), all enforced by atlas. A
 user whose email is outside `allowed_email_domains` is rejected at the
 callback. A refused sign-in returns to the sign-in page with the reason.
 
-OIDC sign-ins are recorded by the existing audit surface, which distinguishes
-a state/CSRF mismatch from an ID-token-replay attempt. This guide does not
-add a new audit surface.
+Refused sign-ins are recorded in atlas's server log, which distinguishes a
+state/CSRF mismatch from an ID-token-replay attempt.
 
 ## Local mode stays available
 

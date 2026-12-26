@@ -68,6 +68,8 @@ func browserSignIn(t *testing.T, handler *authapi.Handler, idp *fakeIdP, loginQu
 	req := httptest.NewRequest(http.MethodGet,
 		"/auth/oidc/callback?code=test-code&state="+url.QueryEscape(state), nil)
 	req.Header.Set("Accept", "text/html")
+	// The callback is a navigation from the IdP's site, and must go through.
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
 	for _, c := range login.Result().Cookies() {
 		req.AddCookie(c)
 	}
