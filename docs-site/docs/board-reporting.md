@@ -77,6 +77,10 @@ A 6-12 page board-ready document. Same data, deeper cuts:
 The pack is a three-step flow — generate, approve each narrative section,
 then publish — because no AI-drafted section leaves the system unapproved:
 
+The [AI board narrative](#approving-the-ai-board-narrative) is separate from the
+pack's own sections. Approve it on its page before step 1 if the pack is to
+include it.
+
 ```sh
 # 1. Generate the draft pack for the period end date.
 curl -fsS -X POST http://localhost:8080/v1/board-packs \
@@ -114,7 +118,6 @@ reports see the approved sections only.
   log, and the generated text stays in the AI generation record. An approved
   section cannot be rejected, and neither can one that has changed since the
   page loaded it; reload and look again.
-- Approved narrative text is not yet included in the board pack.
 
 The API equivalents are `GET /v1/board/narrative?period_end=YYYY-MM-DD`,
 `POST /v1/board/narrative/approve` with
@@ -124,6 +127,31 @@ The API equivalents are `GET /v1/board/narrative?period_end=YYYY-MM-DD`,
 `content_hash` from the read whose text you reviewed. Both answer 409 when the
 section has changed since that read. Approving takes a web sign-in, so an API
 key or CLI token is refused on the approve call (#3329).
+
+### Approved text in the board pack
+
+Generating a board pack copies in the narrative sections approved for exactly
+that period end, under **Board narrative** after the pack's own sections. The
+page, the PDF and the Markdown export show the same text, labelled as an
+AI-assisted draft a person approved, with the model that drafted it. Drafts and
+rejected text are never included.
+
+A pack prints no record ids: each id the text cites becomes a numbered source,
+listed under the section with the control's or evidence item's name as it was
+when the pack was generated. Each section also shows the date of its figures: the
+day it was approved if the approver changed the text, else the day it was
+drafted. They can differ from the pack's own.
+
+- Approve the narrative **before** you generate the pack. A pack does not pick
+  up text approved or changed later; generate a new one.
+- If a section a draft pack holds is regenerated, or approved again with
+  different text, the draft page names it and publishing answers 409. Generate
+  a new pack; edits to the old draft's sections are not carried over. Until you
+  do, the old draft and its exports, which are labelled as a draft, still show
+  the earlier text.
+- A published pack never changes.
+- With the risk module switched off, the risk posture narrative is left out,
+  as the top risks section is.
 
 ## How the AI-drafted narrative is bounded
 

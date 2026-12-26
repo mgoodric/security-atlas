@@ -291,6 +291,17 @@ func (g *PackGenerator) assemble(ctx context.Context, periodEnd, generatedAt tim
 		delete(pack.Sections, key)
 	}
 
+	// The board narrative approved for this period (#3444).
+	narrative, err := g.store.ApprovedNarrative(ctx, pack.PeriodEnd)
+	if err != nil {
+		return Pack{}, err
+	}
+	for _, n := range narrative {
+		if !slices.Contains(omitted, narrativeModule[n.Key]) {
+			pack.Narrative = append(pack.Narrative, n)
+		}
+	}
+
 	// Render each section's templated narrative. Pure text/template, NO LLM.
 	for key, sec := range pack.Sections {
 		text, err := renderSectionNarrative(sec, pack.PeriodEnd)

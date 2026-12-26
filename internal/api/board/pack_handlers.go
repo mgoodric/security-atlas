@@ -17,8 +17,9 @@
 // (decision D6). A published pack is immutable: PUT / approve on it return
 // 409 (AC-7, P0 anti-criterion).
 //
-// The narrative is TEMPLATED — no LLM (P0 anti-criterion). The board package
-// imports no inference client.
+// The section narratives are TEMPLATED — no LLM (P0 anti-criterion). The board
+// package imports no inference client; a pack copies in board narrative text
+// that was approved elsewhere (internal/board/pack_board_narrative.go).
 //
 // All handlers run with the tenant set by upstream auth middleware; the
 // board.PackStore / board.PackGenerator open their own per-call transaction
@@ -299,7 +300,8 @@ type publishRequest struct {
 //   - 200 the published (frozen) pack
 //   - 400 when {id} is not a UUID or published_by is missing
 //   - 404 when the id does not resolve
-//   - 409 when the pack is already published, or a section is not approved
+//   - 409 when the pack is already published, a section is not approved, or
+//     the board narrative the pack holds is no longer the approved text
 func (h *PackHandler) Publish(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if _, err := tenancy.TenantFromContext(ctx); err != nil {
@@ -413,6 +415,8 @@ func (h *PackHandler) writePackError(w http.ResponseWriter, r *http.Request, err
 	case errors.Is(err, board.ErrPackSectionMissing):
 		httpresp.WriteError(w, http.StatusConflict,
 			"this board pack was stored without a section it now needs and cannot be changed or published; generate a new pack")
+	case errors.Is(err, board.ErrPackNarrativeStale):
+		httpresp.WriteError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, board.ErrPackNotReady):
 		httpresp.WriteError(w, http.StatusConflict, err.Error())
 	default:
@@ -437,6 +441,9 @@ type packWire struct {
 	PublishedAt   string            `json:"published_at,omitempty"`
 	CreatedAt     string            `json:"created_at"`
 	UpdatedAt     string            `json:"updated_at"`
+	// StaleNarrative keys the content.narrative sections of a draft that are no
+	// longer the approved text; publish answers 409 while there are any.
+	StaleNarrative []string `json:"stale_narrative,omitempty"`
 }
 
 func packWireFromStored(sp board.StoredPack) packWire {
@@ -447,6 +454,8 @@ func packWireFromStored(sp board.StoredPack) packWire {
 		Content:     sp.Content,
 		NarrativeMd: sp.NarrativeMd,
 		PublishedBy: sp.PublishedBy,
+
+		StaleNarrative: sp.StaleNarrative,
 	}
 	pw.SectionHashes = make(map[string]string, len(sp.Content.Sections))
 	for key, sec := range sp.Content.Sections {
