@@ -152,6 +152,10 @@ is cut down by role: only a tenant admin receives the difference between the AI
 draft and the approved text. See
 [What an approval records](board-reporting.md#what-an-approval-records).
 
+The record is in the entry's `reason` field. The unified log, its export and
+Activity return it as an object; `GET /v1/admin/audit-log` returns it as a
+JSON string.
+
 ## Identity provider changes
 
 Two more tables are part of the unified log, the Activity feed and the

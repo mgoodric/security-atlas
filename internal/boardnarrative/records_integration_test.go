@@ -285,7 +285,7 @@ func (f recordsFixture) approvalRows(t *testing.T) []map[string]any {
 		`SELECT user_id, reason FROM decision_audit_log
 		 WHERE tenant_id = $1 AND action = $2 AND resource_type = 'board_narrative_section' AND resource_id = $3
 		 ORDER BY occurred_at`,
-		f.tenant, boardnarrative.ActionApprove, f.recordID)
+		f.tenant, "board_narrative.approve", f.recordID) // the stored literal
 	if err != nil {
 		t.Fatalf("approval rows: %v", err)
 	}
@@ -393,5 +393,42 @@ func TestIntegration_RejectionAndRefusalRecordNoApproval(t *testing.T) {
 	if n := f.count(t, `SELECT count(*) FROM decision_audit_log WHERE tenant_id = $1 AND action = $2`,
 		f.tenant, boardnarrative.ActionReject); n != 1 {
 		t.Fatalf("reject rows = %d", n)
+	}
+}
+
+// The approval and its audit row commit together or not at all.
+func TestIntegration_FailedAuditInsertLeavesTheSectionUnapproved(t *testing.T) {
+	f := newRecordsFixture(t)
+	ctx := context.Background()
+	// Fails this tenant's approval rows only; other suites share the table.
+	name := "fail_approval_audit_" + strings.ReplaceAll(f.tenant, "-", "")
+	t.Cleanup(func() {
+		for _, q := range []string{
+			`DROP TRIGGER IF EXISTS ` + name + ` ON decision_audit_log`,
+			`DROP FUNCTION IF EXISTS ` + name + `()`,
+		} {
+			if _, err := f.admin.Exec(context.Background(), q); err != nil {
+				t.Errorf("cleanup: %v", err)
+			}
+		}
+	})
+	for _, q := range []string{
+		`CREATE FUNCTION ` + name + `() RETURNS trigger LANGUAGE plpgsql AS
+			$$ BEGIN RAISE EXCEPTION 'audit insert refused by the test'; END $$`,
+		`CREATE TRIGGER ` + name + ` BEFORE INSERT ON decision_audit_log FOR EACH ROW
+			WHEN (NEW.tenant_id = '` + uuid.MustParse(f.tenant).String() + `' AND NEW.action = 'board_narrative.approve')
+			EXECUTE FUNCTION ` + name + `()`,
+	} {
+		if _, err := f.admin.Exec(ctx, q); err != nil {
+			t.Fatalf("install trigger: %v", err)
+		}
+	}
+
+	if code := f.approve(t, f.editedText(), f.loadedHash(t)); code != http.StatusInternalServerError {
+		t.Fatalf("approve: %d", code)
+	}
+	got := f.list(t, f.tenant, true)[0]
+	if got.HumanApproved || got.HumanApprover != "" || got.FinalText != "" {
+		t.Fatalf("the section kept the approval: %+v", got)
 	}
 }

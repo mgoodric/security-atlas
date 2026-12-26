@@ -14,5 +14,8 @@ text replaces an approval.
 | D5  | The other fields go to callers who already read decision payloads. Auditors, control owners and viewers see the row without a payload. | Dispatcher's call. Whether auditors should see more is left to the maintainer.                          |
 | D6  | Callers other than a tenant admin get named fields, not the record minus the difference.                                               | A field added later stays withheld until it is named.                                                   |
 
+Rollback: an older server does not know the restriction on the difference, so it
+serves rows already written like any other decision row.
+
 - detection_tier_actual: manual_review
 - detection_tier_target: integration

@@ -21,10 +21,13 @@ import (
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/api/tenancymw"
 	"github.com/mgoodric/security-atlas/internal/authz"
-	"github.com/mgoodric/security-atlas/internal/boardnarrative"
 )
 
 const approvalMarker = "made-up-draft-line"
+
+// storedApproveAction is the literal on rows already written. The gate matches
+// it, so it is spelled out here rather than taken from the constant.
+const storedApproveAction = "board_narrative.approve"
 
 type approvalView int
 
@@ -52,7 +55,7 @@ func seedApprovalRow(t *testing.T, tenant uuid.UUID) {
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO decision_audit_log (tenant_id, user_id, action, resource_type, resource_id, result, reason)
 		VALUES ($1, $2, $3, 'board_narrative_section', $4, 'allow', $5)`,
-		tenant, uuid.NewString(), boardnarrative.ActionApprove, uuid.NewString(), reason); err != nil {
+		tenant, uuid.NewString(), storedApproveAction, uuid.NewString(), reason); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -121,7 +124,7 @@ func approvalPayload(t *testing.T, route string, body []byte) (string, bool) {
 		if route == "admin-log" {
 			action, _ = row["event_type"].(string)
 		}
-		if action != boardnarrative.ActionApprove {
+		if action != storedApproveAction {
 			continue
 		}
 		var payload any
@@ -227,7 +230,7 @@ func TestNarrativeApprovalPayload_OtherTenantSeesNothing(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s: %d %s", url, rec.Code, rec.Body)
 		}
-		if body := rec.Body.String(); strings.Contains(body, approvalMarker) || strings.Contains(body, boardnarrative.ActionApprove) {
+		if body := rec.Body.String(); strings.Contains(body, approvalMarker) || strings.Contains(body, storedApproveAction) {
 			t.Errorf("GET %s: another tenant's row is in the response: %s", url, body)
 		}
 	}
