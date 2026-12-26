@@ -14,7 +14,7 @@
 # Built locally by the docker-compose self-host bundle.
 
 # ----- Stage 1: build -----
-FROM python:3.11-slim-bookworm AS builder
+FROM python:3.15-slim-bookworm AS builder
 
 # Keep in the range [tool.uv] required-version pins in pyproject.toml.
 COPY --from=ghcr.io/astral-sh/uv:0.14 /uv /usr/local/bin/uv
