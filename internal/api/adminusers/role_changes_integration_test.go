@@ -107,6 +107,8 @@ func TestPatchRoles_EmptySetClearsEverything(t *testing.T) {
 	assertRoles3311(t, "before", rows[0].before, "control_owner", "viewer")
 }
 
+// A group removal that commits after the save has read the user's roles, and
+// before the save has its turn, is not undone by the save.
 func TestPatchRoles_RoleRemovedMidSaveStaysRemoved(t *testing.T) {
 	skipIfNoAdminPool(t)
 	tenant := seedTenant478(t, "test-roles-midsave-"+uuid.NewString()[:8])
@@ -114,11 +116,45 @@ func TestPatchRoles_RoleRemovedMidSaveStaysRemoved(t *testing.T) {
 	target := seedMember2261(t, tenant, "active", "")
 	seedGroupMapping(t, tenant, "Eng", "control_owner")
 	deriveGroups(t, tenant, target, "Eng")
-	h := lastAdminRouter(adminusers.New(appPool).SetBeforeRolesReplaceForTest(func() {
-		deriveGroups(t, tenant, target)
-	}), tenant, actor)
+	h := lastAdminRouter(adminusers.New(appPool), tenant, actor)
 
-	patchRoles3311(t, h, target, http.StatusOK, "control_owner", "viewer")
+	// Hold the admin-roster lock, queue the removal and then the save behind
+	// it, and release: they get the lock in that order.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	tx, err := adminPool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	var pid int
+	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatalf("backend pid: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT id FROM tenants WHERE id = $1 FOR NO KEY UPDATE`, tenant); err != nil {
+		t.Fatalf("hold roster lock: %v", err)
+	}
+
+	removed := make(chan struct{})
+	go func() {
+		defer close(removed)
+		deriveGroups(t, tenant, target)
+	}()
+	removalPID := waitBlockedBy3512(ctx, t, pid)
+	saved := make(chan int, 1)
+	go func() {
+		saved <- doJSON(t, h, http.MethodPatch, "/v1/admin/users/"+target.String()+"/roles",
+			map[string]any{"roles": []string{"control_owner", "viewer"}}).Code
+	}()
+	waitBlockedBy3512(ctx, t, removalPID)
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	<-removed
+	if got := <-saved; got != http.StatusOK {
+		t.Fatalf("patch = %d, want 200", got)
+	}
+
 	if origin, _ := roleOrigin(t, tenant, target, "control_owner"); origin != "" {
 		t.Errorf("control_owner is back with origin %q", origin)
 	}

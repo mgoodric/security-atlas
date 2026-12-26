@@ -22,12 +22,20 @@ var ErrLastAdmin = errors.New("users: change would leave the tenant with no acti
 // the change does not run unlocked (#2261).
 var ErrTenantNotLockable = errors.New("users: tenant row not visible; admin-roster lock not taken")
 
+// ErrRosterBusy is returned when a sign-in that has a role change to make
+// reaches its time limit waiting for the tenant's admin-roster lock.
+var ErrRosterBusy = errors.New("users: admin-roster lock not acquired in time")
+
+// ErrSignInNotAllowed is returned when the account check a sign-in makes
+// under the admin-roster lock says the account may not sign in.
+var ErrSignInNotAllowed = errors.New("users: account may no longer sign in")
+
 // AdminGuard holds the tenant's admin-roster lock for the life of the
 // caller's transaction and remembers how many active admins the tenant had
 // when the lock was taken (#2261).
 //
 // Every path that can remove an admin (revoke, role replacement, membership
-// disable, the group-role reconciler) calls LockAdmins before its writes and,
+// disable, and any change the group-role reconciler makes) calls LockAdmins before its writes and,
 // for the API paths, Check after them. Two such transactions on one tenant
 // serialise on the lock, so they cannot both see a second admin and both
 // remove one.

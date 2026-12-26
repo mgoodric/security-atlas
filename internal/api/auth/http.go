@@ -555,7 +555,18 @@ func (h *Handler) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// (subject to the guard), which is the correct reconciliation.
 	if h.groupDeriver != nil {
 		if derr := h.groupDeriver.DeriveOnLogin(ctx, result.IDPConfigID, usr.ID.String(), result.Groups); derr != nil {
-			writeSignInFailed(w, r, http.StatusInternalServerError, "oidc callback: group-role derivation", derr)
+			// The derivation checks the account again; same refusal as
+			// the check above.
+			if errors.Is(derr, users.ErrSignInNotAllowed) {
+				oidc.ClearFlowCookies(w, h.secureCookies)
+				writeAuthError(w, http.StatusUnauthorized, "invalid credentials")
+				return
+			}
+			status := http.StatusInternalServerError
+			if errors.Is(derr, users.ErrRosterBusy) {
+				status = http.StatusServiceUnavailable
+			}
+			writeSignInFailed(w, r, status, "oidc callback: group-role derivation", derr)
 			return
 		}
 	}

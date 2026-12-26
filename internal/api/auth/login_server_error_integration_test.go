@@ -120,6 +120,9 @@ func TestOIDCCallback_ServerErrorsAnswerFixedMessage(t *testing.T) {
 		"role derivation": {http.StatusInternalServerError, "example derive failure", func(_ *testing.T, _ harness, p *loginParts) {
 			p.deriver = deriverFunc(func() error { return errors.New("example derive failure") })
 		}},
+		"role derivation waited too long": {http.StatusServiceUnavailable, "lock not acquired", func(_ *testing.T, _ harness, p *loginParts) {
+			p.deriver = deriverFunc(func() error { return users.ErrRosterBusy })
+		}},
 		"session version": {http.StatusInternalServerError, closed, func(t *testing.T, h harness, p *loginParts) {
 			own := ownPool(t, "DATABASE_URL_APP")
 			p.users = users.NewStoreWithAuthPool(own, h.admin)

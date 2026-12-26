@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -53,14 +57,24 @@ type DeriveResult struct {
 	ResolvedRoles []string
 }
 
+// defaultSignInLockWait bounds how long a sign-in waits for the admin-roster
+// lock. The changes that hold it are short transactions.
+const defaultSignInLockWait = 5 * time.Second
+
+// pgLockNotAvailable is SQLSTATE 55P03, raised when lock_timeout expires.
+const pgLockNotAvailable = "55P03"
+
 // Resolver derives + reconciles group-mapped roles. It is the ONE resolver both
 // the OIDC and SCIM sources call (AC-2), so the mapping logic cannot diverge.
 type Resolver struct {
-	pool *pgxpool.Pool
+	pool           *pgxpool.Pool
+	signInLockWait time.Duration
 }
 
 // NewResolver constructs a Resolver over the RLS app pool.
-func NewResolver(pool *pgxpool.Pool) *Resolver { return &Resolver{pool: pool} }
+func NewResolver(pool *pgxpool.Pool) *Resolver {
+	return &Resolver{pool: pool, signInLockWait: defaultSignInLockWait}
+}
 
 // Derive maps the validated group set to roles via the tenant's mappings and
 // reconciles the user's group-derived role rows in one transaction. Manual
@@ -96,81 +110,55 @@ func (r *Resolver) Derive(ctx context.Context, in DeriveInput) (DeriveResult, er
 	}
 	q := dbx.New(tx)
 
-	// 1. Resolve the target role set + remember the triggering group per role
-	//    (for the audit row). Only groups present in the mapping table produce
-	//    a row — unmapped groups contribute nothing (P0-509-1).
-	target := make(map[string]struct{})
-	triggeringGroup := make(map[string]string)
-	if len(in.Groups) > 0 {
-		rows, rErr := q.ResolveRolesForGroups(ctx, dbx.ResolveRolesForGroupsParams{
-			TenantID:    tID,
-			IdpConfigID: idpCfg,
-			Groups:      in.Groups,
-		})
-		if rErr != nil {
-			return DeriveResult{}, fmt.Errorf("grouprole: resolve roles: %w", rErr)
-		}
-		for _, row := range rows {
-			target[row.Role] = struct{}{}
-			// First group that grants a role is recorded as the trigger; stable
-			// because ResolveRolesForGroups orders deterministically via DISTINCT.
-			if _, seen := triggeringGroup[row.Role]; !seen {
-				triggeringGroup[row.Role] = row.GroupRef
-			}
-		}
-	}
-
-	// 2. Load the roles THIS source already derives for the user (#2760). A
-	//    role another source derives is not in the diff, so this source's
-	//    reconcile never revokes it.
-	currentRoles, err := q.ListGroupDerivedRolesForSource(ctx, dbx.ListGroupDerivedRolesForSourceParams{
-		TenantID: tID, UserID: in.UserID, IdpConfigID: idpCfg,
-	})
+	// 1. Read the target role set and the roles THIS source already derives
+	//    for the user.
+	target, current, triggeringGroup, err := readDerivation(ctx, q, tID, idpCfg, in)
 	if err != nil {
-		return DeriveResult{}, fmt.Errorf("grouprole: list current derived: %w", err)
+		return DeriveResult{}, err
 	}
-	current := setOf(currentRoles)
 
-	// 3. Tenant admin count + whether THIS user holds admin manually — inputs to
-	//    the last-admin guard (AC-5). The count is of ACTIVE admins and is
-	//    taken under the tenant's admin-roster lock, the same lock the admin
-	//    API's revoke and role replacement take, so a reconcile and a revoke
-	//    cannot both remove one of the last two admins (#2261).
-	//
-	//    The lock is taken only when the plan would revoke this user's
-	//    group-derived admin role (#2273). Otherwise the guard never reads
-	//    the count, and an ordinary login does not serialise with every
-	//    other login in the tenant. After the lock the user's derived roles
-	//    are re-read, so a concurrent reconcile of the same user that
-	//    committed while we waited is seen.
 	adminCount := 0
 	userKeepsAdmin := false
-	if revokesAdmin(target, current) {
-		guard, err := users.LockAdmins(ctx, q, tenantID)
+	// 2. Every change takes the tenant's admin-roster lock, the one the admin
+	//    API's role changes take, so changes to the same roles wait their turn.
+	//    A reconcile that changes nothing takes no lock (#2273), so an
+	//    ordinary sign-in does not wait for any other.
+	if !maps.Equal(target, current) {
+		guard, err := r.lockRoster(ctx, tx, q, tenantID, in.Source)
 		if err != nil {
-			return DeriveResult{}, fmt.Errorf("grouprole: %w", err)
+			return DeriveResult{}, err
 		}
-		adminCount = guard.Before()
-		currentRoles, err = q.ListGroupDerivedRolesForSource(ctx, dbx.ListGroupDerivedRolesForSourceParams{
-			TenantID: tID, UserID: in.UserID, IdpConfigID: idpCfg,
-		})
+		// The account is checked again when the sign-in has its turn.
+		if in.Source == SourceOIDC {
+			if err := requireCanSignIn(ctx, q, tID, in.UserID); err != nil {
+				return DeriveResult{}, err
+			}
+		}
+		// Plan from what is true under the lock, not from the reads above.
+		target, current, triggeringGroup, err = readDerivation(ctx, q, tID, idpCfg, in)
 		if err != nil {
-			return DeriveResult{}, fmt.Errorf("grouprole: list current derived: %w", err)
+			return DeriveResult{}, err
 		}
-		current = setOf(currentRoles)
-		userKeepsAdmin, err = q.HasManualRole(ctx, dbx.HasManualRoleParams{
-			TenantID: tID, UserID: in.UserID, Role: roleAdmin,
-		})
-		if err != nil {
-			return DeriveResult{}, fmt.Errorf("grouprole: check manual admin: %w", err)
-		}
-		if !userKeepsAdmin {
-			// Another source deriving admin keeps it too (#2760).
-			userKeepsAdmin, err = q.GroupRoleHasOtherSource(ctx, dbx.GroupRoleHasOtherSourceParams{
-				TenantID: tID, UserID: in.UserID, Role: roleAdmin, IdpConfigID: idpCfg,
+
+		// 3. The inputs to the last-admin guard (AC-5), needed only when the
+		//    plan would revoke this user's group-derived admin role. The count
+		//    is of ACTIVE admins.
+		if revokesAdmin(target, current) {
+			adminCount = guard.Before()
+			userKeepsAdmin, err = q.HasManualRole(ctx, dbx.HasManualRoleParams{
+				TenantID: tID, UserID: in.UserID, Role: roleAdmin,
 			})
 			if err != nil {
-				return DeriveResult{}, fmt.Errorf("grouprole: check other admin source: %w", err)
+				return DeriveResult{}, fmt.Errorf("grouprole: check manual admin: %w", err)
+			}
+			if !userKeepsAdmin {
+				// Another source deriving admin keeps it too (#2760).
+				userKeepsAdmin, err = q.GroupRoleHasOtherSource(ctx, dbx.GroupRoleHasOtherSourceParams{
+					TenantID: tID, UserID: in.UserID, Role: roleAdmin, IdpConfigID: idpCfg,
+				})
+				if err != nil {
+					return DeriveResult{}, fmt.Errorf("grouprole: check other admin source: %w", err)
+				}
 			}
 		}
 	}
@@ -227,6 +215,85 @@ func (r *Resolver) Derive(ctx context.Context, in DeriveInput) (DeriveResult, er
 		SuppressedRevokes: plan.suppressedRevokes,
 		ResolvedRoles:     sortedKeys(target),
 	}, nil
+}
+
+// readDerivation returns the role set the mappings resolve for the input's
+// groups, the roles the input's source currently derives for the user, and the
+// group that triggers each target role (for the audit row).
+func readDerivation(ctx context.Context, q *dbx.Queries, tID, idpCfg pgtype.UUID, in DeriveInput) (target, current map[string]struct{}, triggeringGroup map[string]string, err error) {
+	// Only groups present in the mapping table produce a row: unmapped groups
+	// contribute nothing (P0-509-1).
+	target = make(map[string]struct{})
+	triggeringGroup = make(map[string]string)
+	if len(in.Groups) > 0 {
+		rows, rErr := q.ResolveRolesForGroups(ctx, dbx.ResolveRolesForGroupsParams{
+			TenantID:    tID,
+			IdpConfigID: idpCfg,
+			Groups:      in.Groups,
+		})
+		if rErr != nil {
+			return nil, nil, nil, fmt.Errorf("grouprole: resolve roles: %w", rErr)
+		}
+		for _, row := range rows {
+			target[row.Role] = struct{}{}
+			// First group that grants a role is recorded as the trigger; stable
+			// because ResolveRolesForGroups orders deterministically via DISTINCT.
+			if _, seen := triggeringGroup[row.Role]; !seen {
+				triggeringGroup[row.Role] = row.GroupRef
+			}
+		}
+	}
+	// A role another source derives is not in the diff, so this source's
+	// reconcile never revokes it (#2760).
+	currentRoles, err := q.ListGroupDerivedRolesForSource(ctx, dbx.ListGroupDerivedRolesForSourceParams{
+		TenantID: tID, UserID: in.UserID, IdpConfigID: idpCfg,
+	})
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("grouprole: list current derived: %w", err)
+	}
+	return target, setOf(currentRoles), triggeringGroup, nil
+}
+
+// lockRoster takes the tenant's admin-roster lock. A sign-in waits at most
+// signInLockWait and is then refused with users.ErrRosterBusy. A SCIM
+// re-derivation has no limit of its own: its group change is already
+// committed, so it waits until the roles can follow.
+func (r *Resolver) lockRoster(ctx context.Context, tx pgx.Tx, q *dbx.Queries, tenantID uuid.UUID, source Source) (users.AdminGuard, error) {
+	if source == SourceOIDC {
+		if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`,
+			strconv.FormatInt(r.signInLockWait.Milliseconds(), 10)); err != nil {
+			return users.AdminGuard{}, fmt.Errorf("grouprole: set lock_timeout: %w", err)
+		}
+	}
+	guard, err := users.LockAdmins(ctx, q, tenantID)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == pgLockNotAvailable {
+		return users.AdminGuard{}, fmt.Errorf("grouprole: %w: %w", users.ErrRosterBusy, err)
+	}
+	if err != nil {
+		return users.AdminGuard{}, fmt.Errorf("grouprole: %w", err)
+	}
+	return guard, nil
+}
+
+// requireCanSignIn returns users.ErrSignInNotAllowed unless the user exists and
+// may still start a session.
+func requireCanSignIn(ctx context.Context, q *dbx.Queries, tID pgtype.UUID, userID string) error {
+	id, err := uuid.Parse(userID)
+	if err != nil {
+		return fmt.Errorf("grouprole: parse user id: %w", err)
+	}
+	u, err := q.GetUserByID(ctx, dbx.GetUserByIDParams{TenantID: tID, ID: pgtype.UUID{Bytes: id, Valid: true}})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return users.ErrSignInNotAllowed
+	}
+	if err != nil {
+		return fmt.Errorf("grouprole: read user: %w", err)
+	}
+	if !users.SignInAllowed(u.Status, u.Active) {
+		return users.ErrSignInNotAllowed
+	}
+	return nil
 }
 
 // revokeSource removes one source's derivation of the user's role and, when
