@@ -3,17 +3,22 @@
 // The text on the board narrative page is AI-assisted and approved section by
 // section (internal/boardnarrative). A pack copies the approved sections of its
 // period when it is generated, and keeps that copy: nothing refreshes it, and
-// publish refuses a draft whose copy no longer matches what is approved.
-// Nothing here calls a model.
+// publish refuses a draft whose copy no longer matches what is approved. The
+// copy carries no record ids in its text: each cited id becomes a numbered
+// reference to the source's name at that moment. Nothing here calls a model.
 package board
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"html"
+	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -21,14 +26,27 @@ import (
 
 // NarrativeSection is one approved board narrative section as the pack holds it.
 type NarrativeSection struct {
-	RecordID      string `json:"record_id"`
-	Key           string `json:"key"`
-	Title         string `json:"title"`
-	Text          string `json:"text"`
+	RecordID string `json:"record_id"`
+	Key      string `json:"key"`
+	Title    string `json:"title"`
+	Text     string `json:"text"`
+	// Sources names what the [n] references in Text cite, in order.
+	Sources []string `json:"sources,omitempty"`
+	// SourceHash names the approved text Text was made from.
+	SourceHash string `json:"source_hash"`
+	// DraftedOn is the UTC day the model drafted the text and its figures.
+	DraftedOn     string `json:"drafted_on"`
 	Approver      string `json:"approver"`
+	PromptVersion string `json:"prompt_version"`
 	ModelName     string `json:"model_name"`
 	ModelVersion  string `json:"model_version"`
 	ModelProvider string `json:"model_provider"`
+}
+
+// FiguresNote dates the section's figures, which the pack's own can differ
+// from; every render shows it.
+func (n NarrativeSection) FiguresNote() string {
+	return fmt.Sprintf("Text and figures drafted %s. The figures can differ from the pack's own.", n.DraftedOn)
 }
 
 // Attribution says how the text came to be; every render shows it.
@@ -82,15 +100,83 @@ func narrativeText(title, final string) string {
 	return text
 }
 
+const sourceUnavailable = "source no longer available"
+
+const uuidExpr = `[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`
+
+// citedID matches a cited record id, with the brackets around it if it has any.
+var citedID = regexp.MustCompile(`\[\s*` + uuidExpr + `\s*\]|` + uuidExpr)
+
+// numberCitations replaces each id in text with [n], one number per id in
+// order of first use, and returns the name of each. name reports false for an
+// id it cannot resolve.
+func numberCitations(text string, name func(uuid.UUID) (string, bool, error)) (string, []string, error) {
+	var sources []string
+	var failed error
+	numbers := map[uuid.UUID]int{}
+	out := citedID.ReplaceAllStringFunc(text, func(match string) string {
+		id := uuid.MustParse(strings.Trim(match, "[] \t\r\n"))
+		n, seen := numbers[id]
+		if !seen {
+			label, ok, err := name(id)
+			if err != nil {
+				failed = err
+			}
+			if !ok {
+				label = sourceUnavailable
+			}
+			sources = append(sources, strings.Join(strings.Fields(label), " "))
+			n = len(sources)
+			numbers[id] = n
+		}
+		return fmt.Sprintf("[%d]", n)
+	})
+	return out, sources, failed
+}
+
+// sourceName names the tenant's control or evidence record id.
+func sourceName(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID) (string, bool, error) {
+	var title string
+	err := tx.QueryRow(ctx, `SELECT title FROM controls WHERE tenant_id = $1 AND id = $2`,
+		tenantID, id).Scan(&title)
+	if err == nil {
+		return title, true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", false, fmt.Errorf("board: name cited control: %w", err)
+	}
+	var kind string
+	var observed time.Time
+	err = tx.QueryRow(ctx, `
+		SELECT COALESCE(NULLIF(e.evidence_kind, ''), 'Evidence'), c.title, e.observed_at
+		FROM evidence_records e
+		JOIN controls c ON c.tenant_id = e.tenant_id AND c.id = e.control_id
+		WHERE e.tenant_id = $1 AND e.id = $2`, tenantID, id).Scan(&kind, &title, &observed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("board: name cited evidence: %w", err)
+	}
+	return fmt.Sprintf("%s for %s, observed %s", kind, title, observed.UTC().Format("2006-01-02")), true, nil
+}
+
 // approvedNarrative reads the period's approved sections, in narrativeKeys
-// order. With lock, their rows cannot be changed until tx ends.
+// order, with Text as approved: record ids and all. With lock, their rows
+// cannot be changed until tx ends.
 func approvedNarrative(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, periodEnd string, lock bool) ([]NarrativeSection, error) {
 	query := `
-		SELECT id::text, section_key, final_text, COALESCE(human_approver, ''),
-		       model_name, model_version, model_provider
-		FROM board_narrative_sections
-		WHERE tenant_id = $1 AND period_end = $2 AND human_approved
-		ORDER BY section_key`
+		SELECT s.id::text, s.section_key, s.final_text, COALESCE(s.human_approver, ''),
+		       s.prompt_version, s.model_name, s.model_version, s.model_provider,
+		       COALESCE((SELECT g.created_at FROM ai_generations g
+		                 WHERE g.tenant_id = s.tenant_id
+		                   AND g.surface = 'board_narrative'
+		                   AND g.surface_subject = s.period_end || ':' || s.section_key
+		                   AND g.raw_draft = s.raw_draft
+		                 ORDER BY g.created_at DESC LIMIT 1), s.created_at)
+		FROM board_narrative_sections s
+		WHERE s.tenant_id = $1 AND s.period_end = $2 AND s.human_approved
+		ORDER BY s.section_key`
 	if lock {
 		query += ` FOR SHARE`
 	}
@@ -103,8 +189,9 @@ func approvedNarrative(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, perio
 	for rows.Next() {
 		var n NarrativeSection
 		var final string
+		var drafted time.Time
 		if err := rows.Scan(&n.RecordID, &n.Key, &final, &n.Approver,
-			&n.ModelName, &n.ModelVersion, &n.ModelProvider); err != nil {
+			&n.PromptVersion, &n.ModelName, &n.ModelVersion, &n.ModelProvider, &drafted); err != nil {
 			return nil, fmt.Errorf("board: scan approved narrative: %w", err)
 		}
 		title, ok := narrativeTitles[n.Key]
@@ -113,6 +200,9 @@ func approvedNarrative(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, perio
 		}
 		n.Title = title
 		n.Text = narrativeText(title, final)
+		sum := sha256.Sum256([]byte(final))
+		n.SourceHash = hex.EncodeToString(sum[:])
+		n.DraftedOn = drafted.UTC().Format("2006-01-02")
 		out = append(out, n)
 	}
 	if err := rows.Err(); err != nil {
@@ -124,10 +214,11 @@ func approvedNarrative(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, perio
 	return out, nil
 }
 
-// staleNarrative returns the keys of held whose text or provenance is not what
-// current approves. A section approved after the pack was generated is not
-// held, so it is not stale. Who approved is not compared: the same text
-// approved again is still approved.
+// staleNarrative returns the keys of held whose approved text or provenance
+// is not what current approves. A section approved after the pack was
+// generated is not held, so it is not stale. Who approved is not compared:
+// the same text approved again is still approved, and publish copies the
+// current approver.
 func staleNarrative(held, current []NarrativeSection) []string {
 	now := make(map[string]NarrativeSection, len(current))
 	for _, n := range current {
@@ -136,9 +227,24 @@ func staleNarrative(held, current []NarrativeSection) []string {
 	var out []string
 	for _, h := range held {
 		c, ok := now[h.Key]
-		h.Approver = c.Approver
-		if !ok || h != c {
+		if !ok || h.RecordID != c.RecordID || h.SourceHash != c.SourceHash ||
+			h.PromptVersion != c.PromptVersion || h.ModelName != c.ModelName ||
+			h.ModelVersion != c.ModelVersion || h.ModelProvider != c.ModelProvider {
 			out = append(out, h.Key)
+		}
+	}
+	return out
+}
+
+// withCurrentApprovers returns held naming whoever approves each section in
+// current, which must hold nothing stale.
+func withCurrentApprovers(held, current []NarrativeSection) []NarrativeSection {
+	out := slices.Clone(held)
+	for i := range out {
+		for _, c := range current {
+			if c.Key == out[i].Key {
+				out[i].Approver = c.Approver
+			}
 		}
 	}
 	return out
@@ -150,7 +256,13 @@ func writeNarrativeMarkdown(sb *strings.Builder, sections []NarrativeSection) {
 	}
 	fmt.Fprintf(sb, "\n## %s\n", narrativeHeading)
 	for _, n := range sections {
-		fmt.Fprintf(sb, "\n### %s\n\n_%s_\n\n%s\n", n.Title, n.Attribution(), n.Text)
+		fmt.Fprintf(sb, "\n### %s\n\n_%s_\n\n_%s_\n\n%s\n", n.Title, n.Attribution(), n.FiguresNote(), n.Text)
+		if len(n.Sources) > 0 {
+			sb.WriteString("\nSources:\n\n")
+			for i, source := range n.Sources {
+				fmt.Fprintf(sb, "- [%d] %s\n", i+1, source)
+			}
+		}
 	}
 }
 
@@ -160,9 +272,13 @@ func writeNarrativeHTML(w *strings.Builder, sections []NarrativeSection) {
 	}
 	fmt.Fprintf(w, `<section><h2>%s</h2>`, narrativeHeading)
 	for _, n := range sections {
-		fmt.Fprintf(w, `<h3>%s</h3><div class="muted">%s</div>`+
+		fmt.Fprintf(w, `<h3>%s</h3><div class="muted">%s</div><div class="muted">%s</div>`+
 			`<div class="narrative" style="white-space: pre-wrap">%s</div>`,
-			html.EscapeString(n.Title), html.EscapeString(n.Attribution()), html.EscapeString(n.Text))
+			html.EscapeString(n.Title), html.EscapeString(n.Attribution()),
+			html.EscapeString(n.FiguresNote()), html.EscapeString(n.Text))
+		for i, source := range n.Sources {
+			fmt.Fprintf(w, `<div class="muted">[%d] %s</div>`, i+1, html.EscapeString(source))
+		}
 	}
 	w.WriteString(`</section>`)
 }

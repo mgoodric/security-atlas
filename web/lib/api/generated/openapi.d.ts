@@ -1867,10 +1867,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/board-packs */
+        /** GET /v1/board-packs — every pack of the tenant; content.narrative is the approved board narrative each pack copied; stale_narrative is not filled here (#3444) */
         get: operations["get-v1-board-packs"];
         put?: never;
-        /** POST /v1/board-packs */
+        /** POST /v1/board-packs — generate a draft; content.narrative copies the board narrative approved for period_end, with cited ids turned into numbered sources (#3444) */
         post: operations["post-v1-board-packs"];
         delete?: never;
         options?: never;
@@ -1885,7 +1885,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/board-packs/{id} */
+        /** GET /v1/board-packs/{id} — content.narrative is the approved board narrative the pack copied at generation; stale_narrative keys the sections of a draft that are no longer the approved text (#3444) */
         get: operations["get-v1-board-packs-id"];
         put?: never;
         post?: never;
@@ -1902,7 +1902,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/board-packs/{id}.md */
+        /** GET /v1/board-packs/{id}.md — Markdown export, with the board narrative the pack holds */
         get: operations["get-v1-board-packs-id_md"];
         put?: never;
         post?: never;
@@ -1919,7 +1919,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/board-packs/{id}/pdf */
+        /** GET /v1/board-packs/{id}/pdf — PDF export, with the board narrative the pack holds */
         get: operations["get-v1-board-packs-id-pdf"];
         put?: never;
         post?: never;

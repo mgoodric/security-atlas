@@ -105,11 +105,21 @@ export type BoardPackNarrative = {
   key: string;
   title: string;
   text: string;
+  // Names what the [n] references in text cite, in order.
+  sources?: string[];
+  source_hash: string;
+  drafted_on: string;
   approver: string;
+  prompt_version: string;
   model_name: string;
   model_version: string;
   model_provider: string;
 };
+
+// Same words as NarrativeSection.FiguresNote.
+export function narrativeFiguresNote(n: BoardPackNarrative): string {
+  return `Text and figures drafted ${n.drafted_on}. The figures can differ from the pack's own.`;
+}
 
 // Same words as NarrativeSection.Attribution, which the exports print.
 export function narrativeAttribution(n: BoardPackNarrative): string {

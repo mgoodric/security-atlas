@@ -4,12 +4,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 func heldSection() NarrativeSection {
 	return NarrativeSection{
 		RecordID: "r1", Key: "control_coverage_summary", Title: "Control coverage summary",
-		Text: "1. <script>alert(1)</script>\n2. second", Approver: "a1",
+		Text: "1. <script>alert(1)</script> [1]\n2. second", Approver: "a1",
+		Sources: []string{"MFA <enforced>"}, SourceHash: "h", DraftedOn: "2026-03-02", PromptVersion: "p1",
 		ModelName: "llama", ModelVersion: "3", ModelProvider: "ollama-local",
 	}
 }
@@ -32,13 +35,15 @@ func TestPackNarrative_RendersEscapedAfterTheSections(t *testing.T) {
 	}
 	want := plainMD + "\n## Board narrative\n\n### Control coverage summary\n\n" +
 		"_AI-assisted draft (llama 3, ollama-local), approved by a person._\n\n" +
-		"1. <script>alert(1)</script>\n2. second\n"
+		"_Text and figures drafted 2026-03-02. The figures can differ from the pack's own._\n\n" +
+		"1. <script>alert(1)</script> [1]\n2. second\n\nSources:\n\n- [1] MFA <enforced>\n"
 	if md != want {
 		t.Fatalf("markdown = %q\nwant %q", md, want)
 	}
 	doc := buildPackHTML(sp)
 	if strings.Contains(doc, "<script>") ||
-		!strings.Contains(doc, "white-space: pre-wrap\">1. &lt;script&gt;alert(1)&lt;/script&gt;\n2. second</div>") ||
+		!strings.Contains(doc, "white-space: pre-wrap\">1. &lt;script&gt;alert(1)&lt;/script&gt; [1]\n2. second</div>") ||
+		!strings.Contains(doc, "[1] MFA &lt;enforced&gt;") || !strings.Contains(doc, "drafted 2026-03-02") ||
 		!strings.Contains(doc, "AI-assisted draft (llama 3, ollama-local)") {
 		t.Fatalf("html block:\n%s", doc)
 	}
@@ -64,8 +69,9 @@ func TestStaleNarrative(t *testing.T) {
 		t.Errorf("same text approved by another person: stale = %v", got)
 	}
 	for name, change := range map[string]func(*NarrativeSection){
-		"text":  func(n *NarrativeSection) { n.Text = "new" },
-		"model": func(n *NarrativeSection) { n.ModelVersion = "4" },
+		"text":   func(n *NarrativeSection) { n.SourceHash = "new" },
+		"prompt": func(n *NarrativeSection) { n.PromptVersion = "p2" },
+		"model":  func(n *NarrativeSection) { n.ModelVersion = "4" },
 	} {
 		c := held
 		change(&c)
@@ -78,5 +84,23 @@ func TestStaleNarrative(t *testing.T) {
 	}
 	if got := staleNarrative(nil, []NarrativeSection{held}); got != nil {
 		t.Errorf("section approved later: stale = %v", got)
+	}
+}
+
+func TestPackNarrative_NumbersCitations(t *testing.T) {
+	a, gone := "3f2c9a10-1b2d-4c3e-8f90-0123456789ab", "99999999-1B2D-4C3E-8F90-0123456789AB"
+	got, sources, err := numberCitations(
+		"MFA holds ("+a+") and ["+gone+"]; see "+a+".",
+		func(id uuid.UUID) (string, bool, error) {
+			return "Enforce\nMFA", id.String() == a, nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "MFA holds ([1]) and [2]; see [1]."; got != want {
+		t.Errorf("text = %q, want %q", got, want)
+	}
+	if want := []string{"Enforce MFA", sourceUnavailable}; !slices.Equal(sources, want) {
+		t.Errorf("sources = %v, want %v", sources, want)
 	}
 }

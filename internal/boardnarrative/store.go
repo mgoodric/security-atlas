@@ -381,10 +381,10 @@ func (s *Store) GetSection(ctx context.Context, recordID uuid.UUID) (dbx.BoardNa
 
 // ApprovedNarrative returns the APPROVED sections of the narrative for a period,
 // in section_key order, under the caller's tenant context (slice 501 — AC-13).
-// This is the board-pack-ships-only-approved read: a section that is unapproved
-// (or was suppressed and never persisted) is structurally absent from the
-// result, so the assembled board pack can never include it. The query filters
-// human_approved=TRUE under RLS.
+// A section that is unapproved (or was suppressed and never persisted) is
+// structurally absent from the result: the query filters human_approved=TRUE
+// under RLS. The board pack does not call this; it reads the same rows itself
+// (internal/board/pack_board_narrative.go), since this package imports it.
 func (s *Store) ApprovedNarrative(ctx context.Context, periodEnd string) ([]ApprovedSection, error) {
 	var out []ApprovedSection
 	err := s.inTx(ctx, func(ctx context.Context, _ pgx.Tx, q *dbx.Queries, tenantID uuid.UUID) error {

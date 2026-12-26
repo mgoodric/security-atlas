@@ -4,7 +4,11 @@
 import Link from "next/link";
 
 import { Badge } from "@/components/ui/badge";
-import { BoardPackNarrative, narrativeAttribution } from "@/lib/api/board";
+import {
+  BoardPackNarrative,
+  narrativeAttribution,
+  narrativeFiguresNote,
+} from "@/lib/api/board";
 
 import { TONE_CHIP } from "./tone";
 
@@ -43,9 +47,21 @@ export function BoardNarrative({
             <p className="text-xs text-muted-foreground">
               {narrativeAttribution(n)}
             </p>
+            <p className="text-xs text-muted-foreground">
+              {narrativeFiguresNote(n)}
+            </p>
             <p className="mt-2 whitespace-pre-wrap text-[15px] leading-relaxed">
               {n.text}
             </p>
+            {n.sources?.length ? (
+              <ol className="mt-2 text-xs text-muted-foreground">
+                {n.sources.map((source, i) => (
+                  <li key={i}>
+                    [{i + 1}] {source}
+                  </li>
+                ))}
+              </ol>
+            ) : null}
           </div>
         ))}
       </div>

@@ -300,7 +300,8 @@ type publishRequest struct {
 //   - 200 the published (frozen) pack
 //   - 400 when {id} is not a UUID or published_by is missing
 //   - 404 when the id does not resolve
-//   - 409 when the pack is already published, or a section is not approved
+//   - 409 when the pack is already published, a section is not approved, or
+//     the board narrative the pack holds is no longer the approved text
 func (h *PackHandler) Publish(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if _, err := tenancy.TenantFromContext(ctx); err != nil {

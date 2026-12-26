@@ -133,8 +133,10 @@ func TestPackNarrative_OnlyApprovedTextOfThisPeriodAndTenant(t *testing.T) {
 		}
 	}
 	const attribution = "AI-assisted draft (stub-model 1, stub), approved by a person."
+	note := "Text and figures drafted " + time.Now().UTC().Format("2006-01-02") +
+		". The figures can differ from the pack's own."
 	if !strings.Contains(md, "## Board narrative\n\n### Control coverage summary\n\n_"+attribution+
-		"_\n\n1. APPROVED-HERE <b>x</b>\n2. second line\n") {
+		"_\n\n_"+note+"_\n\n1. APPROVED-HERE <b>x</b>\n2. second line\n") {
 		t.Errorf("markdown block:\n%s", md)
 	}
 }
@@ -266,5 +268,77 @@ func TestPackNarrative_RiskModuleOffLeavesOutRiskPosture(t *testing.T) {
 	_, md := f.exports(env, tenant, generateDraftPack(t, env, narrativePeriod))
 	if strings.Contains(md, "RISK-TEXT") || !strings.Contains(md, "COVERAGE-TEXT") {
 		t.Fatalf("markdown:\n%s", md)
+	}
+}
+
+// Approved text cites ids; a pack prints the names they had when it was
+// generated, and an id from another tenant is not named.
+func TestPackNarrative_CitedIDsBecomeNamedSources(t *testing.T) {
+	f := newNarrativeFixture(t)
+	tenant, other := f.tenant(), f.tenant()
+	control := seedControl(t, f.admin, tenant, "monthly")
+	theirs := seedControl(t, f.admin, other, "monthly")
+	seedEvidence(t, f.admin, tenant, control, time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC))
+	var evidence string
+	if err := f.admin.QueryRow(context.Background(),
+		`SELECT id::text FROM evidence_records WHERE tenant_id = $1`, tenant).Scan(&evidence); err != nil {
+		t.Fatalf("read evidence: %v", err)
+	}
+	f.approved(tenant, narrativePeriod, boardnarrative.SectionControlCoverage,
+		"## Control coverage summary\n\n1. Coverage is steady ("+control.String()+").\n"+
+			"2. Freshness holds ["+evidence+"], as before ("+control.String()+").\n"+
+			"3. Unknown ("+theirs.String()+").")
+	env := testServer(t, f.app, tenant)
+	packID := generateDraftPack(t, env, narrativePeriod)
+	if _, err := f.admin.Exec(context.Background(),
+		`UPDATE controls SET title = 'Renamed later' WHERE tenant_id = $1`, tenant); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+	content, md := f.exports(env, tenant, packID)
+
+	want := "1. Coverage is steady ([1]).\n2. Freshness holds [2], as before ([1]).\n3. Unknown ([3]).\n\n" +
+		"Sources:\n\n- [1] slice 031 board test control\n" +
+		"- [2] Evidence for slice 031 board test control, observed 2026-03-01\n" +
+		"- [3] source no longer available\n"
+	if !strings.Contains(md, want) {
+		t.Fatalf("markdown:\n%s", md)
+	}
+	for _, id := range []string{control.String(), evidence, theirs.String()} {
+		if strings.Contains(md, id) || strings.Contains(content[strings.Index(content, `"narrative"`):], id) {
+			t.Errorf("the pack carries the id %s", id)
+		}
+	}
+	// Neither the rewrite nor the rename makes the held text out of date.
+	if stale, ok := packBody(t, env, packID)["stale_narrative"]; ok {
+		t.Fatalf("stale_narrative = %v", stale)
+	}
+}
+
+func TestPackNarrative_PublishCopiesTheCurrentApprover(t *testing.T) {
+	f := newNarrativeFixture(t)
+	tenant := f.tenant()
+	f.approved(tenant, narrativePeriod, boardnarrative.SectionControlCoverage, "SAME-TEXT")
+	// The date shown is the generation's, not the approval's.
+	if _, err := f.admin.Exec(context.Background(), `
+		INSERT INTO ai_generations (tenant_id, surface, prompt_version, model_name, model_version,
+			model_provider, system_prompt, raw_draft, surface_subject, created_at)
+		VALUES ($1, 'board_narrative', 'test', 'stub-model', '1', 'stub', 'p', 'SAME-TEXT', $2, '2026-01-05T12:00:00Z')`,
+		tenant, narrativePeriod+":"+string(boardnarrative.SectionControlCoverage)); err != nil {
+		t.Fatalf("seed generation: %v", err)
+	}
+	env := testServer(t, f.app, tenant)
+	packID := generateDraftPack(t, env, narrativePeriod)
+	approveAllSections(t, env, packID)
+	if _, err := f.admin.Exec(context.Background(),
+		`UPDATE board_narrative_sections SET human_approver = 'second' WHERE tenant_id = $1`, tenant); err != nil {
+		t.Fatalf("change approver: %v", err)
+	}
+	if code, body := publishPack(t, env, packID); code != http.StatusOK {
+		t.Fatalf("publish = %d (%v)", code, body)
+	}
+	content, _ := f.exports(env, tenant, packID)
+	if !strings.Contains(content, `"approver":"second"`) || !strings.Contains(content, `"prompt_version":"test"`) ||
+		!strings.Contains(content, `"drafted_on":"2026-01-05"`) {
+		t.Fatalf("content: %s", content)
 	}
 }

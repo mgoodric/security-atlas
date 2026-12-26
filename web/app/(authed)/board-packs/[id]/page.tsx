@@ -208,6 +208,11 @@ export default function BoardPackDetailPage({
             publishedBy={pack.published_by}
             publishedAt={pack.published_at}
             unapprovedTitles={unapprovedTitles}
+            blockedReason={
+              staleTitles.length > 0
+                ? `Out of date: ${staleTitles.join(", ")}. Generate a new pack.`
+                : undefined
+            }
             onPublished={onMutated}
             onRefused={() => void packQuery.refetch()}
           />

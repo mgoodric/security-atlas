@@ -141,13 +141,24 @@ func (s *PackStore) ListFailingEvaluations(ctx context.Context, periodEnd time.T
 }
 
 // ApprovedNarrative returns the board narrative sections approved for exactly
-// periodEnd for the tenant in ctx.
+// periodEnd for the tenant in ctx, as a pack holds them: cited ids numbered and
+// named (pack_board_narrative.go).
 func (s *PackStore) ApprovedNarrative(ctx context.Context, periodEnd string) ([]NarrativeSection, error) {
 	var out []NarrativeSection
 	err := s.inPgxTx(ctx, func(ctx context.Context, tx pgx.Tx, _ *dbx.Queries, tenantID uuid.UUID) error {
 		var err error
 		out, err = approvedNarrative(ctx, tx, tenantID, periodEnd, false)
-		return err
+		if err != nil {
+			return err
+		}
+		name := func(id uuid.UUID) (string, bool, error) { return sourceName(ctx, tx, tenantID, id) }
+		for i := range out {
+			out[i].Text, out[i].Sources, err = numberCitations(out[i].Text, name)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -412,8 +423,9 @@ func (s *PackStore) Publish(ctx context.Context, id uuid.UUID, publishedBy strin
 			return fmt.Errorf("%w (first unapproved: %s)", ErrPackNotReady, title)
 		}
 		// The share lock holds each approval still until the freeze commits.
+		var approved []NarrativeSection
 		if len(current.Content.Narrative) > 0 {
-			approved, err := approvedNarrative(ctx, tx, tenantID, current.PeriodEnd, true)
+			approved, err = approvedNarrative(ctx, tx, tenantID, current.PeriodEnd, true)
 			if err != nil {
 				return err
 			}
@@ -428,6 +440,7 @@ func (s *PackStore) Publish(ctx context.Context, id uuid.UUID, publishedBy strin
 
 		frozen := current.Content
 		frozen.Status = PackStatusPublished
+		frozen.Narrative = withCurrentApprovers(frozen.Narrative, approved)
 		narrativeMd, err := RenderPackNarrative(frozen)
 		if err != nil {
 			return fmt.Errorf("board: render published pack narrative: %w", err)

@@ -136,6 +136,11 @@ page, the PDF and the Markdown export show the same text, labelled as an
 AI-assisted draft a person approved, with the model that drafted it. Drafts and
 rejected text are never included.
 
+A pack prints no record ids: each id the text cites becomes a numbered source,
+listed under the section with the control's or evidence item's name as it was
+when the pack was generated. Each section also shows the date it was drafted.
+Its figures date from then and can differ from the pack's own.
+
 - Approve the narrative **before** you generate the pack. A pack does not pick
   up text approved or changed later; generate a new one.
 - If a section a draft pack holds is regenerated, or approved again with

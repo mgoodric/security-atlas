@@ -24,7 +24,11 @@ test.describe("board pack narrative", () => {
           record_id: "r1",
           key: "control_coverage_summary",
           title: "Control coverage summary",
-          text: "1. First line\n2. Second line",
+          text: "1. First line [1]\n2. Second line",
+          sources: ["Enforce MFA"],
+          source_hash: "h",
+          drafted_on: "2026-03-02",
+          prompt_version: "p1",
           approver: "a1",
           model_name: "llama3.1",
           model_version: "8b",
@@ -41,7 +45,13 @@ test.describe("board pack narrative", () => {
     await expect(block).toContainText(
       "AI-assisted draft (llama3.1 8b, ollama-local), approved by a person.",
     );
+    await expect(block).toContainText("[1] Enforce MFA");
+    await expect(block).toContainText("Text and figures drafted 2026-03-02.");
     await expect(block.getByTestId("board-narrative-stale")).toBeVisible();
+    await expect(page.getByTestId("publish-submit")).toBeDisabled();
+    await expect(page.getByTestId("publish-blocked")).toContainText(
+      "Control coverage summary",
+    );
     await expect(page.getByTestId("narrative-stale")).toContainText(
       "Control coverage summary",
     );

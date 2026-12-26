@@ -37,6 +37,8 @@ type PublishFooterProps = {
   publishedBy?: string;
   publishedAt?: string;
   unapprovedTitles: string[];
+  // Why the pack cannot be published whatever its approvals, if it cannot.
+  blockedReason?: string;
   onPublished: (pack: BoardPack) => void;
   // A refused publish may mean the pack changed under the page.
   onRefused: () => void;
@@ -50,6 +52,7 @@ export function PublishFooter({
   publishedBy,
   publishedAt,
   unapprovedTitles,
+  blockedReason,
   onPublished,
   onRefused,
 }: PublishFooterProps) {
@@ -132,7 +135,7 @@ export function PublishFooter({
           className="flex flex-wrap items-end gap-3"
           onSubmit={(e) => {
             e.preventDefault();
-            if (publisher) publish.mutate();
+            if (publisher && !blockedReason) publish.mutate();
           }}
         >
           <div className="space-y-1">
@@ -149,11 +152,23 @@ export function PublishFooter({
           </div>
           <Button
             type="submit"
-            disabled={!allApproved || !publisher || publish.isPending}
+            disabled={
+              !allApproved || !!blockedReason || !publisher || publish.isPending
+            }
+            aria-describedby={blockedReason ? "publish-blocked" : undefined}
             data-testid="publish-submit"
           >
             {publish.isPending ? "Publishing…" : "Approve & publish"}
           </Button>
+          {blockedReason && (
+            <p
+              id="publish-blocked"
+              className="self-center text-sm text-destructive"
+              data-testid="publish-blocked"
+            >
+              {blockedReason}
+            </p>
+          )}
         </form>
         {publish.isError && (
           <Alert variant="destructive">
