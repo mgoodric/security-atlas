@@ -196,7 +196,7 @@ func writeSectionData(w *strings.Builder, key string, d SectionData) {
 		for i, f := range d.Findings {
 			fmt.Fprintf(w,
 				`<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`,
-				i+1, html.EscapeString(findingControl(f)), html.EscapeString(f.ScopeCellID),
+				i+1, html.EscapeString(findingControl(f)), html.EscapeString(findingScope(f)),
 				html.EscapeString(f.EvaluatedAt), html.EscapeString(f.FreshnessStatus))
 		}
 		w.WriteString(`</tbody></table>`)
@@ -253,11 +253,24 @@ func writeOptIntRow(w *strings.Builder, label string, v *int) {
 	fmt.Fprintf(w, `<tr><td>%s</td><td>%s</td></tr>`, html.EscapeString(label), html.EscapeString(val))
 }
 
-// findingControl names a finding's control: its own ID with the record UUID
-// beside it, since two controls can share an own ID; else the UUID (#3344).
+// findingControl names a finding's control: its own ID and title (#3510). A
+// pack stored without the title keeps its own ID with the record UUID beside
+// it, since two controls can share an own ID; else the UUID (#3344).
 func findingControl(f Finding) string {
+	if f.ControlName != "" {
+		return oneLine(f.OrgControlID + " " + f.ControlName)
+	}
 	if f.OrgControlID != "" {
 		return f.OrgControlID + " (record " + f.ControlID + ")"
 	}
 	return f.ControlID
+}
+
+// findingScope names a finding's scope cell, or gives its id for a pack
+// stored without the name.
+func findingScope(f Finding) string {
+	if f.ScopeName != "" {
+		return f.ScopeName
+	}
+	return f.ScopeCellID
 }
