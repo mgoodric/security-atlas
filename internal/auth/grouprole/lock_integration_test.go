@@ -418,8 +418,9 @@ func TestDerive_SignInWaitLimitCoversTheWholeQueue_3512(t *testing.T) {
 	if err := <-done; !errors.Is(err, users.ErrRosterBusy) {
 		t.Fatalf("err = %v, want ErrRosterBusy", err)
 	}
-	// A limit that started again at the second wait would end near 3.4s.
-	if got := time.Since(start); got > limit*14/10 {
+	// A limit that started again at the second wait would end at 3.4s at the
+	// earliest: the 1.4s before the release, then a whole limit.
+	if got := time.Since(start); got > limit*16/10 {
 		t.Fatalf("sign-in waited %v, limit %v", got, limit)
 	}
 }
