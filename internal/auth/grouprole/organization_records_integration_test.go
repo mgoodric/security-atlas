@@ -4,9 +4,11 @@ package grouprole_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -96,5 +98,49 @@ func TestOrganizationRecordsMigration_3512(t *testing.T) {
 	}
 	if got := tenantRow(t, existing); got != existingBefore {
 		t.Errorf("existing record changed: %s, was %s", got, existingBefore)
+	}
+}
+
+// #3512: an SSO config or a SCIM credential that is not revoked is reason
+// enough for a record. A revoked credential and the all-zeros id are not.
+func TestOrganizationRecordsMigration_ConfigAndCredential_3512(t *testing.T) {
+	requireAdminPool(t)
+	config, live, revoked := uuid.New(), uuid.New(), uuid.New()
+	// The all-zeros id has its own user here, removed by id below.
+	zeroUser := uuid.New()
+	ctx := context.Background()
+	t.Cleanup(func() {
+		ids := []uuid.UUID{config, live, revoked}
+		_, _ = adminPool.Exec(ctx, `DELETE FROM oidc_idp_configs WHERE tenant_id = ANY($1)`, ids)
+		_, _ = adminPool.Exec(ctx, `DELETE FROM scim_credentials WHERE tenant_id = ANY($1)`, ids)
+		_, _ = adminPool.Exec(ctx, `DELETE FROM users WHERE id = $1`, zeroUser)
+	})
+	seedIDPConfig(t, config, "records-idp")
+	for tenant, revokedAt := range map[uuid.UUID]any{live: nil, revoked: time.Now()} {
+		hash := sha256.Sum256([]byte(tenant.String()))
+		if _, err := adminPool.Exec(ctx,
+			`INSERT INTO scim_credentials (tenant_id, token_hash, revoked_at) VALUES ($1, $2, $3)`,
+			tenant, hash[:], revokedAt); err != nil {
+			t.Fatalf("seed scim credential: %v", err)
+		}
+	}
+	if _, err := adminPool.Exec(ctx,
+		`INSERT INTO users (id, tenant_id, email, display_name, status) VALUES ($1, $2, $3, 'Zero', 'active')`,
+		zeroUser, uuid.Nil, "test-zero-"+zeroUser.String()[:8]+"@example.com"); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+	zeroBefore := tenantRow(t, uuid.Nil)
+
+	applyOrganizationRecords(t)
+	for name, tenant := range map[string]uuid.UUID{"sso config": config, "live credential": live} {
+		if tenantRow(t, tenant) == "" {
+			t.Errorf("%s: no record added", name)
+		}
+	}
+	if row := tenantRow(t, revoked); row != "" {
+		t.Errorf("revoked credential: record added: %s", row)
+	}
+	if got := tenantRow(t, uuid.Nil); got != zeroBefore {
+		t.Errorf("all-zeros id: record = %s, was %q", got, zeroBefore)
 	}
 }

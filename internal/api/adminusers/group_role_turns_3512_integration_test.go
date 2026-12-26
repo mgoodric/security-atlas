@@ -22,8 +22,8 @@ import (
 )
 
 // waitBlockedBy3512 waits until a backend other than pid is blocked by pid, or
-// by one of also, and returns it. done carries the result of the call expected to block: one arriving first
-// fails at once.
+// by one of also, and returns it. done carries the result of the call expected
+// to block: one arriving first fails at once.
 func waitBlockedBy3512[T any](ctx context.Context, t *testing.T, pid int, done <-chan T, also ...int) int {
 	t.Helper()
 	for {

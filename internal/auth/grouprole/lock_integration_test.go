@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/auth/grouprole"
 	"github.com/mgoodric/security-atlas/internal/auth/users"
@@ -318,6 +320,38 @@ func TestDerive_SignInWaitIsLimited_3512(t *testing.T) {
 	}
 	if got := rolesFor(t, tenant, user); len(got) != 0 || auditRows(t, tenant) != 0 {
 		t.Fatalf("roles=%v audit rows=%d, want nothing", got, auditRows(t, tenant))
+	}
+}
+
+// #3512: a lock_timeout set on the database or role, shorter than the sign-in
+// limit, gets the same refusal.
+func TestDerive_SignInLockTimeoutIsBusy_3512(t *testing.T) {
+	requireAdminPool(t)
+	tenant := seedTenant(t, "gr-locktimeout")
+	seedMapping(t, tenant, uuid.Nil, "Viewers", "viewer")
+	user := seedMember(t, tenant, "active")
+	cfg, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL_APP"))
+	if err != nil {
+		t.Fatalf("parse config: %v", err)
+	}
+	cfg.ConnConfig.RuntimeParams["lock_timeout"] = "200"
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+	defer pool.Close()
+	r := grouprole.NewResolver(pool)
+	r.SetSignInLockWait(15 * time.Second)
+
+	release := holdRosterLock(t, tenant)
+	defer release()
+
+	_, err = deriveOIDC(t, r, tenant, uuid.Nil, user, "Viewers")
+	if !errors.Is(err, users.ErrRosterBusy) {
+		t.Fatalf("err = %v, want ErrRosterBusy", err)
+	}
+	if got := rolesFor(t, tenant, user); len(got) != 0 {
+		t.Fatalf("roles = %v, want none", got)
 	}
 }
 

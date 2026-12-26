@@ -61,8 +61,12 @@ type DeriveResult struct {
 // lock. The changes that hold it are short transactions.
 const defaultSignInLockWait = 5 * time.Second
 
-// pgQueryCanceled is SQLSTATE 57014, raised when statement_timeout expires.
-const pgQueryCanceled = "57014"
+// The SQLSTATEs of a lock wait that ran out of time: 57014 when
+// statement_timeout expires, 55P03 when lock_timeout does.
+const (
+	pgQueryCanceled    = "57014"
+	pgLockNotAvailable = "55P03"
+)
 
 // Resolver derives + reconciles group-mapped roles. It is the ONE resolver both
 // the OIDC and SCIM sources call (AC-2), so the mapping logic cannot diverge.
@@ -256,8 +260,7 @@ func readDerivation(ctx context.Context, q *dbx.Queries, tID, idpCfg pgtype.UUID
 
 // lockRoster takes the tenant's admin-roster lock. A sign-in waits at most
 // signInLockWait and is then refused with users.ErrRosterBusy. A SCIM
-// re-derivation has no limit of its own: its group change is already
-// committed, so it waits until the roles can follow.
+// re-derivation has no limit of its own.
 func (r *Resolver) lockRoster(ctx context.Context, tx pgx.Tx, q *dbx.Queries, tenantID uuid.UUID, source Source) (users.AdminGuard, error) {
 	// statement_timeout, not lock_timeout: queueing for a row lock can be more
 	// than one lock wait, and the limit is on all of it.
@@ -270,7 +273,7 @@ func (r *Resolver) lockRoster(ctx context.Context, tx pgx.Tx, q *dbx.Queries, te
 	}
 	guard, err := users.LockAdmins(ctx, q, tenantID)
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == pgQueryCanceled {
+	if errors.As(err, &pgErr) && (pgErr.Code == pgQueryCanceled || pgErr.Code == pgLockNotAvailable) {
 		return users.AdminGuard{}, fmt.Errorf("grouprole: %w: %w", users.ErrRosterBusy, err)
 	}
 	if err != nil {
