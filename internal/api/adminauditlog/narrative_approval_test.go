@@ -16,7 +16,7 @@ func TestNarrativeApproval_UnreadableRecord(t *testing.T) {
 		if got := string(admin.narrativeApproval(e)); got != payload {
 			t.Errorf("admin, %s: got %q", payload, got)
 		}
-		reader := &payloadGate{allowed: map[string]bool{"admin/audit-log": true, "audit-periods/": true}}
+		reader := &payloadGate{allowed: map[string]bool{"admin/audit-log": true}}
 		if got := reader.narrativeApproval(e); got != nil {
 			t.Errorf("reader, %s: got %q, want none", payload, got)
 		}

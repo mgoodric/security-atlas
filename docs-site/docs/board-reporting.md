@@ -173,11 +173,11 @@ until it is replaced, and the whole draft stays in the AI generation record.
 
 Who sees what:
 
-| Reader                | That it was approved, by whom, when | Section, period, model, prompt version, changed or not | The difference |
-| --------------------- | ----------------------------------- | ------------------------------------------------------ | -------------- |
-| Tenant admin          | Yes                                 | Yes                                                    | Yes            |
-| GRC engineer, auditor | Yes                                 | Yes                                                    | No             |
-| Control owner, viewer | Yes                                 | No                                                     | No             |
+| Reader                         | That it was approved, by whom, when | Section, period, model, prompt version, changed or not | The difference |
+| ------------------------------ | ----------------------------------- | ------------------------------------------------------ | -------------- |
+| Tenant admin                   | Yes                                 | Yes                                                    | Yes            |
+| GRC engineer                   | Yes                                 | Yes                                                    | No             |
+| Auditor, control owner, viewer | Yes                                 | No                                                     | No             |
 
 Everyone finds the entry in **Activity**. Admins and GRC engineers also find it
 in the unified audit log and its export, and tenant admins in

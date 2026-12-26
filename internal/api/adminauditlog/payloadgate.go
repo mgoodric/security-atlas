@@ -159,12 +159,11 @@ var narrativeApprovalFields = []string{
 
 // narrativeApproval is the payload of a board narrative approval row (#3508),
 // with its reason as an object. The difference repeats the model draft, which
-// GET /v1/board/narrative gives tenant admins only, so everyone else gets the
-// row without it. Who may see the rest: callers who read decision rows, and
-// callers who read audit periods, which adds auditors. A payload that does not
-// parse is shown to a tenant admin as stored and to nobody else.
+// GET /v1/board/narrative gives tenant admins only, so the others who read
+// decision payloads get the row without it. A payload that does not parse is
+// shown to a tenant admin as stored and to nobody else.
 func (g *payloadGate) narrativeApproval(e unifiedlog.Entry) []byte {
-	if !g.admin && !g.keep(e) && !g.allowed["audit-periods/"] {
+	if !g.keep(e) {
 		return nil
 	}
 	var payload map[string]any

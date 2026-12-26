@@ -158,7 +158,7 @@ func TestNarrativeApprovalPayload_EveryRouteAndRole(t *testing.T) {
 	views := map[authz.Role]map[string]approvalView{
 		authz.RoleAdmin:        {"activity": viewFull, "unified": viewFull, "export": viewFull, "admin-log": viewFull},
 		authz.RoleGRCEngineer:  {"activity": viewMetadata, "unified": viewMetadata, "export": viewMetadata, "admin-log": viewRefused},
-		authz.RoleAuditor:      {"activity": viewMetadata, "unified": viewMetadata, "export": viewMetadata, "admin-log": viewRefused},
+		authz.RoleAuditor:      {"activity": viewEnvelope, "unified": viewEnvelope, "export": viewEnvelope, "admin-log": viewRefused},
 		authz.RoleControlOwner: {"activity": viewEnvelope, "unified": viewRefused, "export": viewRefused, "admin-log": viewRefused},
 		authz.RoleViewer:       {"activity": viewEnvelope, "unified": viewRefused, "export": viewRefused, "admin-log": viewRefused},
 	}
