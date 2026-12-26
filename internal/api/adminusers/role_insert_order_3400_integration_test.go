@@ -107,7 +107,10 @@ func TestAssign_InsertsRolesInSortedOrder_3400(t *testing.T) {
 }
 
 // The replacement collects the requested roles in a map, so an unsorted insert
-// order differs from run to run; several rounds make one show.
+// order differs from run to run; several rounds make one show. The request
+// names admin, the role the other side holds, last: map iteration tends to
+// follow insertion order from a random start, so an unsorted loop then rarely
+// begins with admin.
 func TestPatchRoles_InsertsRolesInSortedOrder_3400(t *testing.T) {
 	skipIfNoAdminPool(t)
 	tenant := seedTenant478(t, "test-3400-patch-"+uuid.NewString()[:8])
@@ -115,11 +118,13 @@ func TestPatchRoles_InsertsRolesInSortedOrder_3400(t *testing.T) {
 	h := lastAdminRouter(adminusers.New(appPool), tenant, actor)
 	roles := []string{"admin", "auditor", "control_owner", "grc_engineer", "viewer"}
 
+	requested := []string{"auditor", "control_owner", "grc_engineer", "viewer", "admin"}
+
 	for round := 0; round < 5 && !t.Failed(); round++ {
 		target := seedMember2261(t, tenant, "active", "")
 		raceSortedGrant3400(t, tenant, target, roles, func() (int, string) {
 			rr := doJSON(t, h, http.MethodPatch, "/v1/admin/users/"+target.String()+"/roles",
-				map[string]any{"roles": roles})
+				map[string]any{"roles": requested})
 			return rr.Code, rr.Body.String()
 		})
 	}
