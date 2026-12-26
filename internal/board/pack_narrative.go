@@ -215,6 +215,7 @@ func RenderPackNarrative(p Pack) (string, error) {
 		}
 		sb.WriteString(sec.EffectiveText())
 		sb.WriteString("\n")
+		writeFindingsMarkdown(&sb, sec.Data.Findings)
 	}
 	writeNarrativeMarkdown(&sb, p.Narrative)
 	return strings.TrimRight(sb.String(), "\n \t") + "\n", nil
