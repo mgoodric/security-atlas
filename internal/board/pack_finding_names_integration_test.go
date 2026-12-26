@@ -90,7 +90,10 @@ func TestPackOpenFindings_ExportsNameControlsAndScopesAndCarryNoUUID(t *testing.
 	ctx := ctxFor(t, tenant)
 	at := time.Date(2026, 6, 20, 8, 0, 0, 0, time.UTC)
 
-	seedFramework(t, admin, tenant, "names-"+tenant[:8], "Invented Framework")
+	// Every generated section gets data, so the UUID search below covers it.
+	seedPostureFramework(t, admin, tenant, postureFramework{
+		name: "Invented Framework", reqs: 2, coveredNow: 1, coveredThen: 1, activate: true,
+	})
 	seedRisk(t, admin, tenant, "Invented risk", `{"score": 12}`, `{"likelihood": 3, "impact": 4}`, at, 5)
 	owned := namedControl(t, admin, tenant, "ACME-21", "Access <review> & \"sign-off\"\nquarterly")
 	plain := namedControl(t, admin, tenant, "", "Backup restore test")
@@ -118,7 +121,9 @@ func TestPackOpenFindings_ExportsNameControlsAndScopesAndCarryNoUUID(t *testing.
 	}
 
 	store := board.NewPackStore(app)
-	generated, err := board.NewPackGenerator(store, nil).Generate(ctx, "2026-06-30")
+	generated, err := board.NewPackGenerator(store,
+		fixedVendorBurndown{out: board.VendorBurndownReadout{Total: 4, OnTime: 3, PastDue: 1}},
+	).Generate(ctx, "2026-06-30")
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -145,11 +150,17 @@ func TestPackOpenFindings_ExportsNameControlsAndScopesAndCarryNoUUID(t *testing.
 			"- ACME-21 Access <review> & \"sign-off\" quarterly, environment=staging / geo=us (evaluated",
 			"- Backup restore test, Whole organization (evaluated",
 			"- [1] Backup restore test",
+			"Invented Framework 2026 at 50% coverage",
+			"Control coverage averages 50%",
+			"3 of 4 high-criticality vendors (75%)",
 		}},
 		"pdf": {pdf, []string{
 			"<td>ACME-21 Access &lt;review&gt; &amp; &#34;sign-off&#34; quarterly</td><td>Prod &lt;EU&gt; &amp; &#39;US&#39;</td>",
 			"<td>environment=staging / geo=us</td>",
 			"<td>Backup restore test</td><td>Whole organization</td>",
+			`<div class="label">Invented Framework 2026</div><div class="pct">50%</div>`,
+			"Coverage 50% · baseline 50%",
+			`<div class="pct">3</div><div class="muted">75% of total</div>`,
 		}},
 	} {
 		for _, want := range c.want {
