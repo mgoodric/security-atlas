@@ -218,7 +218,7 @@ func TestAssignAndRevoke_AuditBeforeAndAfter_3311(t *testing.T) {
 	}
 }
 
-// A role granted without the roster lock (as a group mapping grants one) after
+// A role granted without the roster lock after
 // the replacement has started is removed by it, so before must name it: here
 // the request asks for exactly what the user held when it arrived.
 func TestPatchRoles_BeforeIncludesRoleAddedMeanwhile_3311(t *testing.T) {

@@ -109,6 +109,30 @@ func TestSeed_FirstRunGrantsTheSeedAccount(t *testing.T) {
 	}
 }
 
+// #3512: the default tenant's row may exist before the seed runs, without the
+// bootstrap flag. The seed flags it, unless another tenant holds the flag.
+func TestSeed_FlagsAnExistingDefaultTenant_3512(t *testing.T) {
+	for name, otherFlagged := range map[string]bool{"no tenant flagged": false, "another flagged": true} {
+		t.Run(name, func(t *testing.T) {
+			tenant := seedInstall(t)
+			mustExec(t, `INSERT INTO tenants (id, name) VALUES ($1, $2)`, tenant, "Organization "+tenant.String())
+			if otherFlagged {
+				other := seedTenant(t, "seed-flag-"+uuid.NewString()[:8])
+				mustExec(t, `UPDATE tenants SET is_bootstrap_tenant = true WHERE id = $1`, other)
+			}
+			runSeed(t, tenant, seedAddress)
+			var flagged bool
+			if err := adminPool.QueryRow(context.Background(),
+				`SELECT is_bootstrap_tenant FROM tenants WHERE id = $1`, tenant).Scan(&flagged); err != nil {
+				t.Fatalf("read flag: %v", err)
+			}
+			if flagged == otherFlagged {
+				t.Errorf("is_bootstrap_tenant = %v with another flagged = %v", flagged, otherFlagged)
+			}
+		})
+	}
+}
+
 // A re-run leaves an install as it found it, whatever happened to the seed
 // account since.
 func TestSeed_RerunWritesNothing(t *testing.T) {
