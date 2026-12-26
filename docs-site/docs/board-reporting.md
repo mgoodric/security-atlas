@@ -77,6 +77,10 @@ A 6-12 page board-ready document. Same data, deeper cuts:
 The pack is a three-step flow — generate, approve each narrative section,
 then publish — because no AI-drafted section leaves the system unapproved:
 
+The [AI board narrative](#approving-the-ai-board-narrative) is separate from the
+pack's own sections. Approve it on its page before step 1 if the pack is to
+include it.
+
 ```sh
 # 1. Generate the draft pack for the period end date.
 curl -fsS -X POST http://localhost:8080/v1/board-packs \
@@ -115,6 +119,15 @@ reports see the approved sections only.
   section cannot be rejected, and neither can one that has changed since the
   page loaded it; reload and look again.
 
+The API equivalents are `GET /v1/board/narrative?period_end=YYYY-MM-DD`,
+`POST /v1/board/narrative/approve` with
+`{"record_id": "...", "final_text": "...", "content_hash": "..."}`, and
+`POST /v1/board/narrative/reject` with
+`{"record_id": "...", "content_hash": "..."}`. Take `record_id` and
+`content_hash` from the read whose text you reviewed. Both answer 409 when the
+section has changed since that read. Approving takes a web sign-in, so an API
+key or CLI token is refused on the approve call (#3329).
+
 ### Approved text in the board pack
 
 Generating a board pack copies in the narrative sections approved for exactly
@@ -133,15 +146,6 @@ rejected text are never included.
 - A published pack never changes.
 - With the risk module switched off, the risk posture narrative is left out,
   as the top risks section is.
-
-The API equivalents are `GET /v1/board/narrative?period_end=YYYY-MM-DD`,
-`POST /v1/board/narrative/approve` with
-`{"record_id": "...", "final_text": "...", "content_hash": "..."}`, and
-`POST /v1/board/narrative/reject` with
-`{"record_id": "...", "content_hash": "..."}`. Take `record_id` and
-`content_hash` from the read whose text you reviewed. Both answer 409 when the
-section has changed since that read. Approving takes a web sign-in, so an API
-key or CLI token is refused on the approve call (#3329).
 
 ## How the AI-drafted narrative is bounded
 

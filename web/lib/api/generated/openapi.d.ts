@@ -1938,7 +1938,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST /v1/board-packs/{id}/publish */
+        /** POST /v1/board-packs/{id}/publish — 409 when a section is not approved, or when the board narrative the pack holds is no longer the approved text (#3444) */
         post: operations["post-v1-board-packs-id-publish"];
         delete?: never;
         options?: never;
