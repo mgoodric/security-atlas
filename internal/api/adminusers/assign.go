@@ -613,9 +613,11 @@ func (h *Handler) doAssign(ctx context.Context, p assignParams) (AssignResponse,
 		}
 	}
 
-	// 4. Grant the roles (idempotent on the composite PK).
+	// 4. Grant the roles (idempotent on the composite PK), in sorted order as
+	//    the group-role resolver does, so the two cannot deadlock adding the
+	//    same roles (#3400).
 	var added []string
-	for _, role := range p.roles {
+	for _, role := range slices.Sorted(slices.Values(p.roles)) {
 		tag, rerr := tx.Exec(ctx,
 			`INSERT INTO user_roles (tenant_id, user_id, role, granted_by)
 			 VALUES ($1, $2, $3, $4)

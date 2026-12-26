@@ -409,3 +409,54 @@ func TestCrossTenantAssign_ActorRowHoldsRequestedRoles_3311(t *testing.T) {
 	assertRoles3311(t, "roles_before", map[string]any{"roles": platform["roles_before"]}, "viewer")
 	assertRoles3311(t, "roles_after", map[string]any{"roles": platform["roles_after"]}, "auditor", "viewer")
 }
+
+// Re-enabling a member of another tenant is recorded in the platform log only;
+// the actor's row holds the request (#3400).
+func TestCrossTenantAssign_RecordsMembershipRestored_3400(t *testing.T) {
+	skipIfNoAdminPool(t)
+	session := seedTenant478(t, "test-3400-rs-"+uuid.NewString()[:8])
+	dest := seedTenant478(t, "test-3400-rd-"+uuid.NewString()[:8])
+	actor := seedMember2261(t, session, "active", "")
+	seedSuperAdmin(t, actor)
+	sub := "sub-" + uuid.NewString()
+	email := "test-3400-" + uuid.NewString()[:8] + "@example.com"
+	origin := seedUser478(t, session, email, "Target", "https://idp.test/", sub)
+	member := seedUser478(t, dest, email, "Target", "https://idp.test/", sub)
+	seedUserRole(t, dest, member.String(), "viewer")
+	h := newRouter478(t, session, actor, true)
+
+	rr := doJSON(t, h, http.MethodPost, "/v1/admin/users/revoke", revokeBody(member, dest, true))
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("revoke status = %d; body = %s", rr.Code, rr.Body.String())
+	}
+	rr = doJSON(t, h, http.MethodPost, "/v1/admin/users/assign",
+		map[string]any{"user_id": origin.String(), "tenant_id": dest.String(), "roles": []string{"auditor"}})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("assign status = %d; body = %s", rr.Code, rr.Body.String())
+	}
+
+	var active bool
+	if err := adminPool.QueryRow(context.Background(),
+		`SELECT status = 'active' AND membership_removed_at IS NULL FROM users WHERE id = $1`,
+		member).Scan(&active); err != nil {
+		t.Fatalf("read member: %v", err)
+	}
+	if !active {
+		t.Error("member was not re-enabled")
+	}
+	platform := platformRoles3311(t, actor, "user_tenant_assign")
+	if platform["membership_restored"] != true {
+		t.Errorf("platform membership_restored = %v, want true", platform["membership_restored"])
+	}
+	rows := roleAudits3311(t, session, "user_tenant_assign")
+	if len(rows) != 1 {
+		t.Fatalf("user_tenant_assign rows = %d, want 1", len(rows))
+	}
+	want := map[string]any{
+		"target_user_id": member.String(), "dest_tenant_id": dest.String(),
+		"roles": []any{"auditor"}, "cross_tenant": true,
+	}
+	if !reflect.DeepEqual(rows[0].after, want) {
+		t.Errorf("actor's row: after = %v, want %v", rows[0].after, want)
+	}
+}

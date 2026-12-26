@@ -380,7 +380,9 @@ func (h *Handler) PatchRoles(w http.ResponseWriter, r *http.Request) {
 		// Only the difference is written. A role the request keeps stays
 		// as it is: a group-derived one is still revoked when the user
 		// leaves the group.
+		// Non-nil when empty: a NULL Keep would delete nothing.
 		keep := slices.AppendSeq(make([]string, 0, len(seen)), maps.Keys(seen))
+		slices.Sort(keep)
 		removed, dErr := q.DeleteUserRoles(ctx, dbx.DeleteUserRolesParams{
 			TenantID: pgtype.UUID{Bytes: tenantID, Valid: true},
 			UserID:   targetID.String(),
@@ -390,7 +392,9 @@ func (h *Handler) PatchRoles(w http.ResponseWriter, r *http.Request) {
 			return fmt.Errorf("delete: %w", dErr)
 		}
 		var added []string
-		for role := range seen {
+		// Sorted, as the group-role resolver inserts, so the two cannot
+		// deadlock adding the same roles (#3400).
+		for _, role := range keep {
 			// Kept rows are left alone. One a group removal has since
 			// deleted stays deleted rather than returning as manual.
 			if fromGroup[role] {
