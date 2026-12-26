@@ -154,6 +154,9 @@ export type FixtureName =
   // #2385 — a named user who requested an exception (and its history)
   // and published a board pack, for person-names-2385.spec.ts.
   | "person-names-2385"
+  // #3510 — its own tenant with a risk and a failing control in a scope cell,
+  // for board-pack-finding-names-3510.spec.ts.
+  | "board-pack-3510"
   // #2136 — two framework versions, one with an activated scope and no
   // posture target (reset each run), one with no scope, for
   // posture-targets.spec.ts.

@@ -185,10 +185,13 @@ func TestPackOpenFindings_NamesResolveOnlyInTheTenant(t *testing.T) {
 	blankControl := namedControl(t, admin, tenant, "", " ")
 	blankCell := scopeCell(t, admin, tenant, "", `{}`)
 
+	spacesCell := scopeCell(t, admin, tenant, "   ", `{"geo":"us"}`)
+
 	findings := []board.Finding{
 		{ControlID: theirControl.String(), ScopeCellID: theirCell.String()},
 		{ControlID: uuid.NewString(), ScopeCellID: uuid.NewString()},
 		{ControlID: blankControl.String(), ScopeCellID: blankCell.String()},
+		{ControlID: blankControl.String(), ScopeCellID: spacesCell.String()},
 	}
 	if err := board.NameFindings(ctxFor(t, tenant), board.NewPackStore(app), findings); err != nil {
 		t.Fatalf("NameFindings: %v", err)
@@ -196,6 +199,7 @@ func TestPackOpenFindings_NamesResolveOnlyInTheTenant(t *testing.T) {
 	const gone = "source no longer available"
 	for i, want := range [][2]string{
 		{gone, gone}, {gone, gone}, {"Untitled control", "Unnamed scope cell"},
+		{"Untitled control", "geo=us"},
 	} {
 		if got := [2]string{findings[i].ControlName, findings[i].ScopeName}; got != want {
 			t.Errorf("finding %d = %q, want %q", i, got, want)

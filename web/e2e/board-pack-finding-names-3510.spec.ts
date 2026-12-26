@@ -2,6 +2,7 @@
 // and a pack stored without names still shows its ids. The pack read is mocked;
 // the platform behaviour is covered by the Go integration tests.
 
+import { ATLAS_JWT_COOKIE } from "../lib/auth";
 import { expect, test } from "./fixtures";
 import { seedFromFixture } from "./seed";
 
@@ -58,5 +59,63 @@ test.describe("board pack finding names", () => {
     await expect(rows.first()).toContainText("Prod / <EU>");
     await expect(rows.first()).not.toContainText(CONTROL_ID);
     await expect(rows.nth(1)).toContainText(CONTROL_ID);
+  });
+});
+
+// A tenant of its own, from fixtures/e2e/board-pack-3510.sql.
+const TENANT_ID = "00000000-0000-0000-0000-000000003510";
+const ANY_UUID =
+  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+test.describe("a newly generated board pack", () => {
+  test.beforeAll(() => {
+    seedFromFixture("board-pack-3510");
+  });
+
+  test("shows no record id anywhere on the page", async ({ page, baseURL }) => {
+    const atlas = process.env.ATLAS_HTTP_URL ?? "http://localhost:8080";
+    const issued = await fetch(`${atlas}/v1/test/issue-jwt`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tenant_id: TENANT_ID,
+        roles: ["admin"],
+        super_admin: true,
+      }),
+    });
+    expect(issued.ok).toBe(true);
+    const { token } = (await issued.json()) as { token: string };
+    // Board reporting ships off, and a new tenant keeps the default.
+    const enabled = await fetch(`${atlas}/v1/admin/features/board.reporting`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ enabled: true, reason: "e2e #3510" }),
+    });
+    expect(enabled.ok).toBe(true);
+    await page
+      .context()
+      .addCookies([{ name: ATLAS_JWT_COOKIE, value: token, url: baseURL! }]);
+
+    const generated = await page.request.post("/api/board-packs", {
+      data: { period_end: "2026-03-31" },
+    });
+    expect(generated.status()).toBe(201);
+    const { id } = (await generated.json()) as { id: string };
+    await page.goto(`/board-packs/${id}`);
+
+    await expect(page.getByTestId("top-risks-table")).toContainText(
+      "Unrotated signing key",
+      { timeout: 30_000 },
+    );
+    await expect(page.getByTestId("findings-list")).toContainText(
+      "Quarterly access review",
+    );
+    await expect(page.getByTestId("findings-list")).toContainText(
+      "Production EU",
+    );
+    expect(await page.locator("body").innerText()).not.toMatch(ANY_UUID);
   });
 });

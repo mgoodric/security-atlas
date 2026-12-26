@@ -150,7 +150,7 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 func scopeCellName(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID) (string, bool, error) {
 	var name string
 	err := tx.QueryRow(ctx, `
-		SELECT COALESCE(NULLIF(label, ''),
+		SELECT COALESCE(NULLIF(btrim(label), ''),
 		       (SELECT string_agg(d.key || '=' || d.value, ' / ' ORDER BY d.key)
 		          FROM jsonb_each_text(dimensions) d), '')
 		FROM scope_cells WHERE tenant_id = $1 AND id = $2`, tenantID, id).Scan(&name)
