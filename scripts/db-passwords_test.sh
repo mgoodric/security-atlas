@@ -18,6 +18,9 @@ CALLS="${WORK}/calls"
 cat >"${WORK}/bin/psql" <<EOF
 #!/bin/sh
 echo "\$*" >>"${CALLS}"
+if [ "\${PGPASSWORD:-}" = CHANGE_ME ]; then
+    [ "\${FAKE_PLACEHOLDER_SUPERUSER:-}" = 1 ]; exit
+fi
 if [ "\${PGPASSFILE:-}" = /dev/null ]; then
     [ "\${FAKE_TRUST:-}" = 1 ]; exit
 fi
@@ -72,6 +75,8 @@ migrate "bundled, placeholder in the URL" 1 "CHANGE_ME placeholder" \
     "${GATE}" DATABASE_URL="postgres://atlas_migrate:${PLACEHOLDER}@postgres:5432/security_atlas"
 migrate "bundled, placeholder app password" 1 "CHANGE_ME placeholder" \
     "${GATE}" DATABASE_URL="${bundled}" ATLAS_APP_PASSWORD=CHANGE_ME
+migrate "bundled, placeholder superuser password" 1 "POSTGRES_PASSWORD is still the CHANGE_ME placeholder" \
+    "${GATE}" DATABASE_URL="${bundled}" FAKE_PLACEHOLDER_SUPERUSER=1
 migrate "gate names another host" 0 "migrate complete" \
     ATLAS_DB_PASSWORD_GATE=postgres-edge DATABASE_URL="${old}" FAKE_TRUST=1
 migrate "Helm and native: gate unset" 0 "migrate complete" DATABASE_URL="${old}" FAKE_TRUST=1

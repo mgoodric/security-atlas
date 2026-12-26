@@ -125,6 +125,12 @@ if [ -n "$gate" ]; then
             gate_stop "Postgres accepts a connection with no password."
         fi
     done
+    # This job is not given the superuser's password, so it tries the
+    # placeholder. Postgres logs the refusal, which is the expected result.
+    if PGPASSWORD=CHANGE_ME PGPASSFILE=/dev/null \
+        psql -w "postgres://postgres@${probe#*@}" -c 'SELECT 1' >/dev/null 2>&1; then
+        gate_stop "POSTGRES_PASSWORD is still the CHANGE_ME placeholder."
+    fi
 fi
 
 # ----- Phase 2a: bootstrap roles -----
