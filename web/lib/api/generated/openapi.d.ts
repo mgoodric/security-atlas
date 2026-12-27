@@ -1111,7 +1111,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET /v1/admin/super-admins */
+        /** GET /v1/admin/super-admins — super_admins, and the newest ended grants (#3530) */
         get: operations["get-v1-admin-super-admins"];
         put?: never;
         /** POST /v1/admin/super-admins — grant super_admin; 409 if the account cannot sign in or a password of the person's was last set through a reset link (#3377) */

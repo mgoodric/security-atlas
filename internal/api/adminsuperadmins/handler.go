@@ -3,7 +3,7 @@
 //
 // Three routes:
 //
-//	GET    /v1/admin/super-admins              -- list every super_admin row
+//	GET    /v1/admin/super-admins              -- list every super_admin row and recently ended grants
 //	POST   /v1/admin/super-admins              -- grant super_admin (super_admin-gated)
 //	DELETE /v1/admin/super-admins/{user_id}    -- demote super_admin (super_admin-gated)
 //
@@ -49,6 +49,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -92,6 +93,16 @@ const (
 	// when a grant targets an already-super_admin (already in the
 	// table).
 	pgUniqueViolation = "23505"
+
+	// The `cause` values a super_admin_revoke row can carry. Demote writes
+	// causeDemoted; the other two are written where a membership is removed
+	// (adminusers) and where SCIM reactivates an account (scim).
+	causeDemoted            = "demoted"
+	causeMembershipRemoved  = "membership_removed"
+	causeAccountReactivated = "account_reactivated"
+
+	// endedLimit caps the ended grants List returns, newest first.
+	endedLimit = 50
 )
 
 // Handler bundles the slice-142 routes.
@@ -133,9 +144,23 @@ type superAdminWire struct {
 	CanSignIn *bool `json:"can_sign_in,omitempty"`
 }
 
+// endedWire is one ended grant, read from super_admin_audit_log. It names the
+// person whose grant ended. Who ended it, their organisation and any email are
+// left out because the list does not need them.
+type endedWire struct {
+	ID          string    `json:"id"`
+	UserID      string    `json:"user_id"`
+	EndedAt     time.Time `json:"ended_at"`
+	DisplayName string    `json:"display_name,omitempty"`
+	// Cause is absent when the row records none.
+	Cause string `json:"cause,omitempty"`
+}
+
 // listResponse is GET /v1/admin/super-admins.
 type listResponse struct {
 	Items []superAdminWire `json:"items"`
+	// Ended is null when the ended grants could not be read.
+	Ended []endedWire `json:"ended"`
 }
 
 // grantRequest is POST /v1/admin/super-admins.
@@ -153,6 +178,10 @@ type grantRequest struct {
 // from that tenant through the BYPASSRLS authPool when it is wired
 // (#2385), by display_name only (#2684: its email is never sent);
 // without it the display fields are `null`.
+//
+// `ended` holds the last endedLimit ended grants (#3530). Failing to read them
+// is logged and does not fail the request: the holders, and Demote on them,
+// matter more.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	if !requireSuperAdmin(w, r) {
 		return
@@ -255,7 +284,76 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 			items[len(items)-1].CanSignIn = &can
 		}
 	}
-	httpresp.WriteJSON(w, http.StatusOK, listResponse{Items: items})
+	ended, err := h.endedGrants(r.Context())
+	if err != nil {
+		slog.ErrorContext(r.Context(), "adminsuperadmins: list ended grants", "error", err)
+		ended = nil
+	}
+	httpresp.WriteJSON(w, http.StatusOK, listResponse{Items: items, Ended: ended})
+}
+
+// endedGrants reads the newest ended grants. Each is named as List names a
+// super_admin from another tenant, by display name only; one whose account is
+// gone, or cannot be read, has no name.
+func (h *Handler) endedGrants(ctx context.Context) ([]endedWire, error) {
+	ended := []endedWire{}
+	names := map[uuid.UUID]userName{}
+	var unnamed []uuid.UUID
+	err := h.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT l.audit_id, l.target_user_id, l.occurred_at,
+			       COALESCE(l.payload_json->>'cause', ''),
+			       u.display_name, u.email
+			FROM super_admin_audit_log l
+			LEFT JOIN users u ON u.id = l.target_user_id
+			WHERE l.action = $1
+			ORDER BY l.occurred_at DESC, l.audit_id DESC
+			LIMIT $2
+		`, auditActionRevoke, endedLimit)
+		if err != nil {
+			return fmt.Errorf("query super_admin_audit_log: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, target uuid.UUID
+			var at time.Time
+			var cause string
+			var displayName, email *string
+			if err := rows.Scan(&id, &target, &at, &cause, &displayName, &email); err != nil {
+				return fmt.Errorf("scan ended grant: %w", err)
+			}
+			switch cause {
+			case causeDemoted, causeMembershipRemoved, causeAccountReactivated:
+			default:
+				cause = ""
+			}
+			if displayName != nil && email != nil {
+				names[target] = userName{displayName: *displayName, email: *email}
+			} else {
+				unnamed = append(unnamed, target)
+			}
+			ended = append(ended, endedWire{ID: id.String(), UserID: target.String(), EndedAt: at, Cause: cause})
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	if h.authPool != nil && len(unnamed) > 0 {
+		others, err := h.crossTenantNames(ctx, unnamed)
+		if err != nil {
+			return nil, fmt.Errorf("name ended grants: %w", err)
+		}
+		for id, n := range others {
+			names[id] = n
+		}
+	}
+	for i := range ended {
+		if n, ok := names[uuid.MustParse(ended[i].UserID)]; ok {
+			ended[i].DisplayName = crossTenantDisplayName(n)
+		}
+	}
+	return ended, nil
 }
 
 // Grant handles POST /v1/admin/super-admins.
@@ -565,7 +663,7 @@ func (h *Handler) Demote(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// super_admin_audit_log row.
-		payload := mustMarshal(map[string]any{})
+		payload := mustMarshal(map[string]any{"cause": causeDemoted})
 		if _, aErr := tx.Exec(ctx,
 			`INSERT INTO super_admin_audit_log
 			 (action, target_user_id, actor_user_id, actor_tenant_id, payload_json)

@@ -36,6 +36,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/api/adminsuperadmins"
@@ -602,5 +603,169 @@ func TestList_NamesSuperAdminFromAnotherTenant(t *testing.T) {
 	}
 	if raw, _ := json.Marshal(body); strings.Contains(string(raw), "@example.invalid") {
 		t.Fatalf("cross-tenant email on the wire: %s", raw)
+	}
+}
+
+// #3530: the ended grants are the revoke rows, newest first and capped. A row
+// with no cause stays without one, and a deleted account without a name.
+func TestList_EndedGrants_OrderCapAndUnknowns(t *testing.T) {
+	resetSuperAdmins(t)
+	tenantID := seedTenant(t, "Tenant for ended grants")
+	actorID := uuid.New()
+	seedAccount(t, tenantID, actorID)
+	seedSuperAdmin(t, actorID, "bootstrap_first_install")
+	h := newRouter(t, tenantID, actorID, true)
+
+	list := func() []any {
+		t.Helper()
+		res, body := doRequest(t, h, http.MethodGet, "/v1/admin/super-admins", nil)
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("list: %d %v", res.StatusCode, body)
+		}
+		ended, ok := body["ended"].([]any)
+		if !ok {
+			t.Fatalf("ended is not an array: %v", body)
+		}
+		return ended
+	}
+	insert := func(action string, target uuid.UUID, hoursAgo int, payload string) {
+		t.Helper()
+		if _, err := adminPool.Exec(context.Background(),
+			`INSERT INTO super_admin_audit_log
+			 (action, target_user_id, actor_user_id, actor_tenant_id, occurred_at, payload_json)
+			 VALUES ($1, $2, $3, $4, now() - make_interval(hours => $5), $6)`,
+			action, target, actorID, tenantID, hoursAgo, []byte(payload)); err != nil {
+			t.Fatalf("insert audit row: %v", err)
+		}
+	}
+
+	if got := list(); len(got) != 0 {
+		t.Fatalf("ended = %v, want empty", got)
+	}
+
+	// Neither account below has a users row: both are deleted accounts.
+	reactivated, unrecorded := uuid.New(), uuid.New()
+	insert("super_admin_revoke", unrecorded, 2, `{}`)
+	insert("super_admin_revoke", reactivated, 1, `{"cause":"account_reactivated"}`)
+	insert("super_admin_revoke", actorID, 3, `{"cause":"something_else"}`)
+	insert("super_admin_grant", uuid.New(), 0, `{}`)
+
+	got := list()
+	want := []struct {
+		user        uuid.UUID
+		cause, name any
+	}{
+		{reactivated, "account_reactivated", nil},
+		{unrecorded, nil, nil},
+		{actorID, nil, "Account"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("ended = %v, want %d rows", got, len(want))
+	}
+	for i, w := range want {
+		row := got[i].(map[string]any)
+		if row["user_id"] != w.user.String() || row["cause"] != w.cause || row["display_name"] != w.name {
+			t.Errorf("row %d = %v, want user %s cause %v name %v", i, row, w.user, w.cause, w.name)
+		}
+		if _, ok := row["email"]; ok {
+			t.Errorf("row %d carries an email: %v", i, row)
+		}
+	}
+
+	for range 50 {
+		insert("super_admin_revoke", uuid.New(), 0, `{}`)
+	}
+	capped := list()
+	if len(capped) != 50 {
+		t.Fatalf("ended has %d rows, want 50", len(capped))
+	}
+	for _, e := range capped {
+		if e.(map[string]any)["user_id"] == reactivated.String() {
+			t.Fatal("an older row displaced a newer one")
+		}
+	}
+}
+
+// #3530: a person granted again after an end is a holder, and the earlier end
+// stays in the list.
+func TestList_EndedGrants_GrantedAgain(t *testing.T) {
+	resetSuperAdmins(t)
+	tenantID := seedTenant(t, "Tenant for granted again")
+	actorID, targetID := uuid.New(), uuid.New()
+	seedAccount(t, tenantID, actorID)
+	seedSuperAdmin(t, actorID, "bootstrap_first_install")
+	seedAccount(t, tenantID, targetID)
+	seedSuperAdmin(t, targetID, "manual_grant")
+	h := newRouter(t, tenantID, actorID, true)
+
+	res, _ := doRequest(t, h, http.MethodDelete, "/v1/admin/super-admins/"+targetID.String(), nil)
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("demote: %d", res.StatusCode)
+	}
+	res, body := doRequest(t, h, http.MethodPost, "/v1/admin/super-admins",
+		map[string]any{"user_id": targetID.String()})
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("grant again: %d %v", res.StatusCode, body)
+	}
+
+	res, body = doRequest(t, h, http.MethodGet, "/v1/admin/super-admins", nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("list: %d %v", res.StatusCode, body)
+	}
+	for _, key := range []string{"items", "ended"} {
+		rows, _ := body[key].([]any)
+		n := 0
+		for _, r := range rows {
+			if r.(map[string]any)["user_id"] == targetID.String() {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s has %d rows for the person, want 1: %v", key, n, body[key])
+		}
+	}
+}
+
+// failAuditRead fails every query that reads super_admin_audit_log.
+type failAuditRead struct{}
+
+func (failAuditRead) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if !strings.Contains(d.SQL, "super_admin_audit_log") {
+		return ctx
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	cancel()
+	return ctx
+}
+
+func (failAuditRead) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// #3530: when the ended grants cannot be read, the holders are still listed
+// and `ended` is null, not empty.
+func TestList_EndedGrantsUnreadableKeepsHolders(t *testing.T) {
+	resetSuperAdmins(t)
+	tenantID := seedTenant(t, "Tenant for unreadable ended grants")
+	actorID := uuid.New()
+	seedAccount(t, tenantID, actorID)
+	seedSuperAdmin(t, actorID, "bootstrap_first_install")
+
+	cfg := appPool.Config()
+	cfg.ConnConfig.Tracer = failAuditRead{}
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+
+	h := newRouterWith(t, adminsuperadmins.New(pool).SetAuthPool(adminPool), tenantID, actorID, true)
+	res, body := doRequest(t, h, http.MethodGet, "/v1/admin/super-admins", nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("list: %d %v", res.StatusCode, body)
+	}
+	if items, _ := body["items"].([]any); len(items) != 1 {
+		t.Errorf("items = %v, want the one holder", body["items"])
+	}
+	if ended, present := body["ended"]; !present || ended != nil {
+		t.Errorf("ended = %v (present %v), want null", ended, present)
 	}
 }

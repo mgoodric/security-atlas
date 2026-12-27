@@ -1413,7 +1413,7 @@ paths:
                 $ref: "#/components/schemas/Ack"
   /v1/admin/super-admins:
     get:
-      summary: GET /v1/admin/super-admins
+      summary: GET /v1/admin/super-admins — super_admins, and the newest ended grants (#3530)
       tags: [admin-super-admins]
       operationId: get-v1-admin-super-admins
       security:

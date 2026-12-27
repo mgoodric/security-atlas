@@ -19,8 +19,7 @@ export async function GET() {
     return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
   }
   try {
-    const items = await listSuperAdmins(bearer);
-    return NextResponse.json({ items });
+    return NextResponse.json(await listSuperAdmins(bearer));
   } catch (err) {
     const e = err as { status?: number; message?: string };
     return NextResponse.json(

@@ -178,6 +178,10 @@ test.describe("super_admin management page", () => {
     });
 
     await authedPage.goto("/admin/super-admins");
+    // This response carries no ended list, which is not the same as none.
+    await expect(
+      authedPage.getByTestId("ended-grants-unavailable"),
+    ).toBeVisible();
     await authedPage
       .getByTestId(`super-admin-actions-${SEED_BOOTSTRAP.user_id}`)
       .click();
@@ -191,5 +195,46 @@ test.describe("super_admin management page", () => {
     await item.click({ force: true });
     await expect(authedPage.getByTestId("demote-dialog")).toHaveCount(0);
     expect(deletes).toBe(0);
+  });
+
+  test("lists ended grants with their cause", async ({ authedPage }) => {
+    await authedPage.route("**/api/admin/super-admins", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          items: [SEED_BOOTSTRAP],
+          ended: [
+            {
+              id: "66666666-6666-6666-6666-666666660001",
+              user_id: SEED_MANUAL.user_id,
+              ended_at: "2026-05-22T10:00:00.000Z",
+              display_name: SEED_MANUAL.display_name,
+              cause: "membership_removed",
+            },
+            {
+              id: "66666666-6666-6666-6666-666666660002",
+              user_id: "77777777-7777-7777-7777-777777770001",
+              ended_at: "2026-05-21T12:00:00.000Z",
+            },
+          ],
+        }),
+      });
+    });
+
+    await authedPage.goto("/admin/super-admins");
+
+    const removed = authedPage.getByTestId(
+      "ended-grant-row-66666666-6666-6666-6666-666666660001",
+    );
+    await expect(removed).toContainText("Backup Operator");
+    await expect(removed).toContainText("Ended with a membership");
+
+    // A deleted account with no recorded cause.
+    const unknown = authedPage.getByTestId(
+      "ended-grant-row-66666666-6666-6666-6666-666666660002",
+    );
+    await expect(unknown).toContainText("Unknown");
+    await expect(unknown).toContainText("Not recorded");
   });
 });
