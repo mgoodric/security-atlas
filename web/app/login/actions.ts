@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 
 import { upstreamErrorMessage } from "@/lib/api/_shared";
 import { apiBaseURL } from "@/lib/api/base";
-import { ATLAS_JWT_COOKIE } from "@/lib/auth";
+import { ATLAS_JWT_COOKIE, OIDC_SESSION_COOKIE } from "@/lib/auth";
 import {
   devTokenFlagEnabled,
   devTokenSignInAllowed,
@@ -142,6 +142,13 @@ export async function signOut(): Promise<void> {
   const jar = await cookies();
   const token = jar.get(ATLAS_JWT_COOKIE)?.value;
   if (token) await revokeSession(token, await headers());
+  // #3335: an SSO sign-in also leaves atlas's own session cookie, which
+  // outlives the token by days.
+  const ssoSession = jar.get(OIDC_SESSION_COOKIE)?.value;
+  if (ssoSession) {
+    await endSSOSession(ssoSession, token, await headers());
+    jar.delete(OIDC_SESSION_COOKIE);
+  }
   jar.delete(ATLAS_JWT_COOKIE);
   redirect("/login");
 }
@@ -170,6 +177,59 @@ async function revokeSession(token: string, reqHeaders: Headers) {
     }
   } catch (err) {
     console.error("signOut: session revoke failed", err);
+  }
+}
+
+// endSSOSession ends the server-side session behind the atlas_session cookie
+// (POST /auth/logout). That needs the session's home tenant, which is one of
+// the token's tenants: the current one first, then the others after a tenant
+// switch. With no readable token a single-tenant install still resolves it.
+// Best effort, like the revoke.
+async function endSSOSession(
+  session: string,
+  token: string | undefined,
+  reqHeaders: Headers,
+) {
+  for (const tenantID of tokenTenants(token)) {
+    try {
+      const res = await fetch(`${apiBaseURL()}/auth/logout`, {
+        method: "POST",
+        headers: {
+          Cookie: `${OIDC_SESSION_COOKIE}=${session}`,
+          ...(tenantID ? { "X-Tenant-Id": tenantID } : {}),
+          ...forwardedForHeaders(reqHeaders),
+        },
+        cache: "no-store",
+        signal: AbortSignal.timeout(REVOKE_TIMEOUT_MS),
+      });
+      if (res.ok) return;
+      // 404: that tenant does not hold the session.
+      if (res.status !== 404) {
+        console.error(`signOut: session logout answered ${res.status}`);
+        return;
+      }
+    } catch (err) {
+      console.error("signOut: session logout failed", err);
+      return;
+    }
+  }
+  console.error("signOut: no tenant of this token holds the session");
+}
+
+// tokenTenants reads the tenant claims without verifying the token: they only
+// say which tenant to name, and atlas decides what the cookie may end.
+function tokenTenants(token: string | undefined): string[] {
+  try {
+    const claims = JSON.parse(
+      Buffer.from(token!.split(".")[1], "base64url").toString("utf8"),
+    ) as Record<string, unknown>;
+    const all = [
+      claims["atlas:current_tenant_id"],
+      ...[claims["atlas:available_tenants"]].flat(),
+    ].filter((t): t is string => typeof t === "string" && t !== "");
+    return all.length > 0 ? [...new Set(all)] : [""];
+  } catch {
+    return [""];
   }
 }
 

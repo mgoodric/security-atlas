@@ -81,6 +81,10 @@ type installStateResponse struct {
 	FirstInstall bool   `json:"first_install"`
 	TenantID     string `json:"tenant_id,omitempty"`
 	SingleTenant bool   `json:"single_tenant"`
+	// SSO is true when a tenant has saved SSO settings and a sign-in through
+	// them can finish (#3335). Omitted otherwise. Like SingleTenant it names
+	// no tenant and no identity provider.
+	SSO bool `json:"sso,omitempty"`
 }
 
 // handleInstallState answers GET /v1/install-state with
@@ -135,6 +139,13 @@ func (s *Server) handleInstallState(w http.ResponseWriter, r *http.Request) {
 			slog.String("error", cerr.Error()))
 	}
 	resp.SingleTenant = cerr == nil && n == 1
+	if s.authHandler != nil {
+		sso, serr := s.authHandler.SSOAvailable(r.Context())
+		if serr != nil {
+			s.installLogger().Warn("install-state sso lookup failed", slog.String("error", serr.Error()))
+		}
+		resp.SSO = serr == nil && sso
+	}
 	_ = json.NewEncoder(w).Encode(resp)
 }
 

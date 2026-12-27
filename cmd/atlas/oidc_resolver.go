@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	authapi "github.com/mgoodric/security-atlas/internal/api/auth"
 	"github.com/mgoodric/security-atlas/internal/auth/idpconfig"
 	"github.com/mgoodric/security-atlas/internal/auth/oidc"
 	"github.com/mgoodric/security-atlas/internal/netguard"
@@ -34,4 +36,18 @@ func oidcResolverFromEnv(pool *pgxpool.Pool, issuerPolicy netguard.Policy) (oidc
 	}
 	return idpconfig.NewResolver(pool, crypter, issuerPolicy),
 		fmt.Sprintf("oidc_idp_configs (secret_key_configured=%t)", crypter != nil), nil
+}
+
+// ssoProbe returns the check behind the sign-in page's SSO button (#3335),
+// or nil where a web sign-in could not finish: OIDC in local mode, no secret
+// key to open a saved client secret, no AS to mint the web token, or no
+// BYPASSRLS pool to read across tenants.
+func ssoProbe(resolver oidc.IdpResolver, localAS *authapi.LocalASConfig, authPool *pgxpool.Pool) func(context.Context) (bool, error) {
+	if _, ok := resolver.(*idpconfig.Resolver); !ok || localAS == nil || authPool == nil {
+		return nil
+	}
+	if _, err := idpconfig.SecretCrypterFromEnv(); err != nil {
+		return nil
+	}
+	return func(ctx context.Context) (bool, error) { return idpconfig.AnyConfigured(ctx, authPool) }
 }

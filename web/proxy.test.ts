@@ -329,6 +329,9 @@ describe("proxy (Next.js 16 request interceptor)", () => {
     // #3224: atlas-mcp exchanges an API key with no cookie.
     ["/oauth/token"],
     ["/health"],
+    // #3335: the two SSO sign-in routes, before anyone has a cookie.
+    ["/auth/oidc/login"],
+    ["/auth/oidc/callback"],
   ])(
     "forwards %s to atlas with no cookie (atlas still enforces auth)",
     (path) => {
@@ -344,6 +347,9 @@ describe("proxy (Next.js 16 request interceptor)", () => {
     ["/oauth/tokenx"],
     ["/oauth/token/x"],
     ["/oauth/authorize"],
+    // #3335: web forwards no other /auth path.
+    ["/auth/local/login"],
+    ["/auth/oidc/callback/x"],
     ["/healthx"],
     ["/health/x"],
   ])("does NOT forward or exempt %s", (path) => {

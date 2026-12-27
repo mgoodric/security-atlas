@@ -31,7 +31,7 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
-import { ATLAS_JWT_COOKIE } from "@/lib/auth";
+import { ATLAS_JWT_COOKIE, OIDC_SESSION_COOKIE } from "@/lib/auth";
 
 import { acceptInvite, resetPassword, signIn, signOut } from "./actions";
 
@@ -216,6 +216,40 @@ describe("signOut revokes the session (#2618)", () => {
     expect(new URLSearchParams(String(calls[0].init?.body)).get("token")).toBe(
       "session-jwt",
     );
+    expect(deleteCookie).toHaveBeenCalledWith(ATLAS_JWT_COOKIE);
+  });
+
+  // #3335: an SSO sign-in also holds atlas's session cookie.
+  test("ends the SSO session, naming the tenant that holds it", async () => {
+    const claims = {
+      "atlas:current_tenant_id": "switched-to",
+      "atlas:available_tenants": ["switched-to", "home"],
+    };
+    const jwt = `x.${Buffer.from(JSON.stringify(claims)).toString(
+      "base64url",
+    )}.y`;
+    cookieValues.set(ATLAS_JWT_COOKIE, jwt);
+    cookieValues.set(OIDC_SESSION_COOKIE, "sso-session");
+    const calls: FetchCall[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url, init });
+        const tenant = new Headers(init?.headers).get("X-Tenant-Id");
+        return new Response(null, {
+          status: tenant === "switched-to" ? 404 : 204,
+        });
+      }),
+    );
+    expect(await redirectOf(signOut())).toBe("/login");
+    const logouts = calls.filter((c) => c.url.endsWith("/auth/logout"));
+    expect(
+      logouts.map((c) => new Headers(c.init?.headers).get("X-Tenant-Id")),
+    ).toEqual(["switched-to", "home"]);
+    expect(new Headers(logouts[1].init?.headers).get("Cookie")).toBe(
+      `${OIDC_SESSION_COOKIE}=sso-session`,
+    );
+    expect(deleteCookie).toHaveBeenCalledWith(OIDC_SESSION_COOKIE);
     expect(deleteCookie).toHaveBeenCalledWith(ATLAS_JWT_COOKIE);
   });
 

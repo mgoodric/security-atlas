@@ -120,9 +120,9 @@ The server seals the client secret with a key you set once per deployment,
 openssl rand -base64 32
 ```
 
-- **docker-compose:** set `ATLAS_OIDC_SECRET_KEY` in `.env`, or
-  `ATLAS_OIDC_SECRET_KEY_FILE` to a 0600 file holding the value
-  (see `deploy/docker/.env.example`).
+- **docker-compose:** set `ATLAS_OIDC_SECRET_KEY` in `.env` (see
+  `deploy/docker/.env.example`). The Compose files pass the value, not
+  `ATLAS_OIDC_SECRET_KEY_FILE`.
 - **Helm:** pre-create a Secret holding the key and set
   `oidc.secretKey.existingSecret`. The chart mounts it read-only and sets
   `ATLAS_OIDC_SECRET_KEY_FILE` (see the chart README, "The OIDC client-secret
@@ -323,26 +323,64 @@ substitute your own):
 
 ## Step 4 — sign in through the IdP
 
-With a primary IdP configured, the relying-party flow runs at:
+Open the web app's sign-in page. Once a primary IdP is saved it has a
+**Single sign-on** card with a **Continue with SSO** button. On an install
+with several tenants the card also asks for the organisation's tenant ID.
+
+The button starts the flow at `/auth/oidc/login`, the IdP sends the browser
+back to `/auth/oidc/callback`, and the callback signs the person in to the web
+app and returns them to the page they were headed for. The web app forwards
+those two paths to atlas, so the redirect URI you register is the address
+people use for the web app:
 
 ```text
-/auth/oidc/login?idp=primary
+https://atlas.example.com/auth/oidc/callback
 ```
 
-On a single-tenant install that link needs no tenant: it uses your
-organisation's identity provider. On a multi-tenant install add the tenant,
-`/auth/oidc/login?tenant_id=<tenant uuid>&idp=primary`; without it the
-request is refused with `400`.
+A sign-in that another site starts at `/auth/oidc/login` goes to the sign-in
+page instead. If your IdP has an app tile or an "initiate login URI" for this
+application, give it the address of that page, `https://atlas.example.com/login`.
+Browsers send the header atlas reads for this (`Sec-Fetch-Site`) only to HTTPS
+addresses and localhost.
 
-The link redirects the user to your IdP and returns them to
-`/auth/oidc/callback`. The flow uses **state** (CSRF defense), **PKCE**
-(code-interception defense), and a per-flow **nonce** (ID-token-replay
-defense) — all enforced by the relying party. A user whose email is outside
-`allowed_email_domains` is rejected at the callback.
+A reverse proxy that routes `/auth` straight to atlas (the Helm ingress does)
+works the same way, as long as it is the same host as the web app.
 
-OIDC sign-ins are recorded by the existing audit surface, which distinguishes
-a state/CSRF mismatch from an ID-token-replay attempt. This guide does not
-add a new audit surface.
+The card appears only when a sign-in through it can finish:
+
+- a primary IdP is saved;
+- `ATLAS_OIDC_SECRET_KEY` (or, outside Compose, `_FILE`) is set;
+- `ATLAS_ISSUER_URL` is set, so atlas can mint the web sign-in (the shipped
+  Compose file and Helm chart set it);
+- `ATLAS_OIDC_LOCAL_MODE` is not `true`.
+
+Behind TLS, also set `ATLAS_SECURE_COOKIES=true`, which marks the session
+cookies `Secure`.
+
+### Accounts and roles
+
+The account is found by the IdP's issuer and subject, not by email address. A
+person signing in for the first time gets an account with no roles, unless
+[group-to-role mapping](#out-of-scope-future-work) gives them some or they are
+[linked to a SCIM user](#linking-users-that-scim-provisioned). An admin grants
+roles under **Admin → Users**; the person signs out and in again to pick them
+up. The session
+in the web app lasts one hour, as after a password sign-in, and **Sign out**
+ends it in atlas. It does not sign the person out of the IdP.
+
+An SSO sign-in also sets atlas's own `atlas_session` cookie, which lasts seven
+days. **Sign out** ends that session too. A web session left to expire does
+not: the sign-in page cannot end it. End it from **Settings → Active sessions** after
+signing in again, or clear the browser's cookies; on a shared computer, sign
+out before leaving.
+
+The flow uses **state** (CSRF defense), **PKCE** (code-interception defense),
+and a per-flow **nonce** (ID-token-replay defense), all enforced by atlas. A
+user whose email is outside `allowed_email_domains` is rejected at the
+callback. A refused sign-in returns to the sign-in page with the reason.
+
+Refused sign-ins are recorded in atlas's server log, which distinguishes a
+state/CSRF mismatch from an ID-token-replay attempt.
 
 ## Local mode stays available
 
