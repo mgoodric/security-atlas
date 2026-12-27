@@ -415,6 +415,12 @@ describe("resetPassword", () => {
   });
 });
 
+test("a pasted-token sign-in drops any atlas session cookie (#3519)", async () => {
+  stubFetch(json({ first_install: true }));
+  await redirectOf(signIn(form(`eyJ${crypto.randomUUID()}`)));
+  expect(deleteCookie).toHaveBeenCalledWith(OIDC_SESSION_COOKIE);
+});
+
 // #3519 — a password sign-in gives the browser the session cookie
 // /oauth/authorize reads, and never redirects the action to authorize itself.
 describe("signInLocal with a way back to authorize (#3519)", () => {

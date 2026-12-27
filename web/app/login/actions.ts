@@ -127,6 +127,8 @@ export async function signIn(formData: FormData): Promise<void> {
     // 8 hours — short-lived, matching the typical CI bearer's TTL.
     maxAge: 60 * 60 * 8,
   });
+  // #3519: a pasted token is a new sign-in with no atlas session of its own.
+  jar.delete(OIDC_SESSION_COOKIE);
 
   redirect(afterSignIn(target));
 }

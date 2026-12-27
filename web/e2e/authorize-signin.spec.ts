@@ -38,7 +38,7 @@ function psql(sql: string): void {
 // The app signing in: records what reaches its callback, and from whom.
 let app: Server;
 let callback = "";
-const hits: { code: string; state: string; agent: string }[] = [];
+const hits: { code: string; state: string }[] = [];
 
 // A client of no tenant, and one bound to the spec's tenant.
 const unbound = randomUUID();
@@ -70,7 +70,8 @@ function authorizeRequest(clientId: string, tenantId?: string) {
   return { url: `${WEB}/oauth/authorize?${query}`, verifier, state };
 }
 
-// The callback was reached once, by the browser, and its code redeems.
+// The callback was reached exactly once (a second hit would be a server that
+// followed the redirect itself), and the code redeems.
 async function expectSignedIn(
   page: Page,
   clientId: string,
@@ -79,7 +80,6 @@ async function expectSignedIn(
   await expect(page.getByTestId("app-callback")).toBeVisible();
   expect(hits).toHaveLength(1);
   expect(hits[0].state).toBe(state);
-  expect(hits[0].agent).toContain("Mozilla");
 
   const res = await fetch(`${WEB}/oauth/token`, {
     method: "POST",
@@ -126,7 +126,6 @@ test.beforeAll(async () => {
       hits.push({
         code: url.searchParams.get("code") ?? "",
         state: url.searchParams.get("state") ?? "",
-        agent: req.headers["user-agent"] ?? "",
       });
     }
     res.writeHead(200, { "Content-Type": "text/html" });

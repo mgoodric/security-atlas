@@ -17,6 +17,8 @@ Someone already signed in goes straight back to the app with a code. Anyone
 else gets the sign-in page, signs in with a password or SSO, and then goes back
 to the app. On an install with several tenants, a client bound to no tenant
 must send `tenant_id`.
+An SSO sign-in that takes longer than ten minutes loses the way back: start
+again from the app.
 
 Two things to check:
 
