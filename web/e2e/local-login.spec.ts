@@ -16,12 +16,10 @@
 // so specs that run later see a post-first-install platform. Specs that
 // depend on first-install state mock /api/install-state rather than read it.
 //
-// The e2e database is shared by every spec, and other specs add tenants,
-// so the install may be single- or multi-tenant when this runs. The form
-// follows install-state: with one tenant it shows no tenant field and the
-// server resolves the tenant; with several it shows a Tenant ID field,
-// which this spec fills. The single-tenant 200 / multi-tenant 400 split is
-// pinned by internal/api/auth/local_login_integration_test.go.
+// The e2e database is shared by every spec, and the form follows how many
+// tenants it holds. The spec seeds two of its own, so the form always shows
+// the Tenant ID field (#3526). The single-tenant 200 / multi-tenant 400 split
+// is pinned by internal/api/auth/local_login_integration_test.go.
 
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -30,10 +28,10 @@ import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 
 import { ATLAS_JWT_COOKIE } from "../lib/auth";
-import { DEMO_TENANT_ID } from "./seed";
 
 const REPO_ROOT = resolve(__dirname, "..", "..");
-const NIL_TENANT = "00000000-0000-0000-0000-000000000000";
+const TENANT = "00000000-0000-0000-0000-2755a0001756";
+const OTHER_TENANT = "00000000-0000-0000-0000-2755b0001756";
 
 function databaseURL(): string {
   const url = process.env.DATABASE_URL;
@@ -60,20 +58,6 @@ function hashPassword(plaintext: string): string {
   ).trim();
 }
 
-// The tenant the user lives in: the only tenant when there is one (the one
-// the server resolves), else the demo tenant when present, else the first.
-function pickTenant(): string {
-  const ids = psql(
-    `SELECT id FROM tenants WHERE id <> :'nil' ORDER BY created_at, id;`,
-    { nil: NIL_TENANT },
-  )
-    .split("\n")
-    .filter(Boolean);
-  if (ids.length === 1) return ids[0];
-  if (ids.length === 0 || ids.includes(DEMO_TENANT_ID)) return DEMO_TENANT_ID;
-  return ids[0];
-}
-
 // The test types a real password. A retained trace or video would carry it
 // into the uploaded failure artifact. Top level: Playwright refuses trace
 // and video options inside a describe group.
@@ -86,12 +70,14 @@ test.describe("local email/password sign-in after first install", () => {
   const password = randomBytes(18).toString("base64url");
   const email = `local-login-${randomUUID()}@example.invalid`;
   const userID = randomUUID();
-  let tenantID = "";
 
   test.beforeAll(() => {
-    tenantID = pickTenant();
     psql(
       `BEGIN;
+       INSERT INTO tenants (id, name, is_bootstrap_tenant)
+         VALUES (:'tenant', 'Local login (e2e)', false),
+                (:'other', 'Local login, second (e2e)', false)
+         ON CONFLICT DO NOTHING;
        SELECT set_config('app.current_tenant', :'tenant', true);
        INSERT INTO users (id, tenant_id, email, display_name, status)
          VALUES (:'uid', :'tenant', :'email', 'Local Login E2E', 'active');
@@ -101,7 +87,13 @@ test.describe("local email/password sign-in after first install", () => {
          VALUES (:'tenant', :'uid', 'admin', 'e2e:local-login');
        UPDATE platform_status SET first_signin_at = COALESCE(first_signin_at, now());
        COMMIT;`,
-      { tenant: tenantID, uid: userID, email, hash: hashPassword(password) },
+      {
+        tenant: TENANT,
+        other: OTHER_TENANT,
+        uid: userID,
+        email,
+        hash: hashPassword(password),
+      },
     );
   });
 
@@ -112,7 +104,7 @@ test.describe("local email/password sign-in after first install", () => {
        DELETE FROM user_roles WHERE tenant_id = :'tenant' AND user_id = :'uid';
        DELETE FROM users WHERE id = :'uid';
        COMMIT;`,
-      { tenant: tenantID, uid: userID },
+      { tenant: TENANT, uid: userID },
     );
   });
 
@@ -126,10 +118,7 @@ test.describe("local email/password sign-in after first install", () => {
     await expect(email$).toBeVisible();
     await expect(password$).toBeVisible();
 
-    const tenantField = page.getByLabel("Tenant ID");
-    if (await tenantField.isVisible()) {
-      await tenantField.fill(tenantID);
-    }
+    await page.getByLabel("Tenant ID").fill(TENANT);
     await email$.fill(email);
     await password$.fill(password);
     await page.getByRole("button", { name: "Sign in" }).first().click();
