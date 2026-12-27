@@ -83,6 +83,7 @@ func renderedPortViolations(t *testing.T, name string, doc, envFile []byte) (vio
 				HostIP    string `json:"host_ip"`
 				Published string `json:"published"`
 				Target    int    `json:"target"`
+				Protocol  string `json:"protocol"`
 			} `json:"ports"`
 		} `json:"services"`
 	}
@@ -97,7 +98,8 @@ func renderedPortViolations(t *testing.T, name string, doc, envFile []byte) (vio
 		for _, p := range def.Ports {
 			key := fmt.Sprintf("%s:%d", service, p.Target)
 			seen = append(seen, key)
-			if slices.Contains(composeOpenPorts[name], key) {
+			// The public list is for TCP only.
+			if p.Protocol == "tcp" && slices.Contains(composeOpenPorts[name], key) {
 				continue
 			}
 			// No host address means Docker publishes on every interface.
@@ -105,8 +107,8 @@ func renderedPortViolations(t *testing.T, name string, doc, envFile []byte) (vio
 				continue
 			}
 			violations = append(violations, fmt.Sprintf(
-				"%s: service %s publishes port %d (host port %q) on host address %q, not loopback",
-				name, service, p.Target, p.Published, p.HostIP))
+				"%s: service %s publishes port %d/%s (host port %q) on host address %q, not loopback",
+				name, service, p.Target, p.Protocol, p.Published, p.HostIP))
 		}
 	}
 	return violations, seen
@@ -168,6 +170,8 @@ func TestRenderedBundlePortCheckCatchesOpenPorts(t *testing.T) {
 			new: "\nservices:\n  extra:\n    image: busybox\n    ports: [\"7777:7777\"]\n", want: "service extra publishes port 7777"},
 		{label: "new service behind a profile", file: edge, old: "\nservices:\n",
 			new: "\nservices:\n  extra:\n    image: busybox\n    profiles: [debug]\n    ports: [\"7777:7777\"]\n", want: "service extra publishes port 7777"},
+		{label: "public port opened on udp", file: base, old: `:3000"`,
+			new: `:3000/udp"`, want: "service web publishes port 3000/udp"},
 		{label: "env example opens a bind", file: base, envAdd: "\nMINIO_CONSOLE_BIND=0.0.0.0\n",
 			want: "service minio publishes port 9001"},
 		{label: "IPv6 loopback passes", file: base, old: pg,
