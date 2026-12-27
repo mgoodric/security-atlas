@@ -24,10 +24,15 @@ detection_tier_target: none
 - **Its own advisory lock.** Redemption takes `PasswordResetGrant` before any
   row lock, and the grant takes it before `SuperAdminDemote`. Redemption does
   not take `SuperAdminDemote`, so it adds no lock cycle with membership removal
-  or SCIM, which take that lock around row updates.
+  or SCIM, which take that lock around row updates. A redemption takes its
+  connection before the lock, like the other paths.
+- **What the check does not establish** is who chose the current password; ADR
+  0030 lists that under accepted risks.
 - **Other grant writers need no check.** First install (OIDC and `seed.sql`)
   writes accounts that no link has touched. Restoring a disabled account that
-  holds a grant is not a new grant and already needs a super admin.
+  holds a grant is not a new grant and already needs a super admin. The
+  operator SQL in `docs-site/docs/upgrade.md` inserts a grant directly and is
+  not checked: it is the recovery path, run by someone who holds the database.
 - **Telling super admins that a tenant admin ended a grant** is more than a
-  small change (a new read surface or notification), so it is left to its own
-  ticket.
+  small change (a new read surface or notification), so it is
+  [#3530](https://github.com/mgoodric/security-atlas/issues/3530).

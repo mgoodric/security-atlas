@@ -83,8 +83,9 @@ var (
 // power now; the target is protected if its person holds a grant at all, since
 // a tenant admin can disable a row and enable it again.
 type SuperAdmins interface {
-	superadmin.Checker
-	HasGrantAnyStatus(ctx context.Context, userID uuid.UUID) (bool, error)
+	superadmin.Grants
+	// Pin answers through one connection taken at the call.
+	Pin(ctx context.Context) (superadmin.Grants, func(), error)
 }
 
 // Store runs under RLS. Every query also names the tenant, so it is correct on
@@ -310,7 +311,7 @@ func (s *Store) EndOtherSignIns(ctx context.Context, homeTenantID, userID uuid.U
 // is issued and again when it is used: the issuer must still be an active
 // admin of the tenant, and, for a super_admin target, a super_admin. With
 // lock, the issuer's rows are held to the end of the transaction.
-func (s *Store) issuerMayReset(ctx context.Context, tx pgx.Tx, tenantID, issuer, target uuid.UUID, lock bool) error {
+func (s *Store) issuerMayReset(ctx context.Context, tx pgx.Tx, grants superadmin.Grants, tenantID, issuer, target uuid.UUID, lock bool) error {
 	q := `SELECT 1 FROM users u
 		JOIN user_roles ur ON ur.tenant_id = u.tenant_id AND ur.user_id = u.id::text
 		WHERE u.tenant_id = $1 AND u.id = $2 AND u.status = 'active' AND u.active AND ur.role = $3`
@@ -340,17 +341,17 @@ func (s *Store) issuerMayReset(ctx context.Context, tx pgx.Tx, tenantID, issuer,
 	if _, err := readAccount(ctx, tx, tenantID, target); err != nil {
 		return err
 	}
-	if s.superAdmins == nil {
+	if grants == nil {
 		return superadmin.ErrNoPool
 	}
-	targetSuper, err := s.superAdmins.HasGrantAnyStatus(ctx, target)
+	targetSuper, err := grants.HasGrantAnyStatus(ctx, target)
 	if err != nil {
 		return fmt.Errorf("localpassword: check target: %w", err)
 	}
 	if !targetSuper {
 		return nil
 	}
-	issuerSuper, err := s.superAdmins.IsSuperAdmin(ctx, issuer)
+	issuerSuper, err := grants.IsSuperAdmin(ctx, issuer)
 	if err != nil {
 		return fmt.Errorf("localpassword: check issuer: %w", err)
 	}
@@ -383,7 +384,7 @@ func (s *Store) Issue(ctx context.Context, tenantID uuid.UUID, actor Actor, targ
 	secret := base64.RawURLEncoding.EncodeToString(b)
 	var out Link
 	err := s.inTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		if err := s.issuerMayReset(ctx, tx, tenantID, actor.UserID, target, false); err != nil {
+		if err := s.issuerMayReset(ctx, tx, s.superAdmins, tenantID, actor.UserID, target, false); err != nil {
 			return err
 		}
 		if target == actor.UserID {
@@ -459,7 +460,7 @@ func (s *Store) Redeem(ctx context.Context, token, plaintext string) error {
 		if err != nil {
 			return fmt.Errorf("localpassword: look up link: %w", err)
 		}
-		if err := s.issuerMayReset(ctx, tx, tenantID, issuer, userID, false); err != nil {
+		if err := s.issuerMayReset(ctx, tx, s.superAdmins, tenantID, issuer, userID, false); err != nil {
 			return dead(err)
 		}
 		a, err = readAccount(ctx, tx, tenantID, userID)
@@ -475,6 +476,13 @@ func (s *Store) Redeem(ctx context.Context, token, plaintext string) error {
 	if err != nil {
 		return err
 	}
+
+	// Taken before the transaction that locks, as a grant takes its own.
+	grants, release, err := s.superAdmins.Pin(ctx)
+	if err != nil {
+		return fmt.Errorf("localpassword: %w", err)
+	}
+	defer release()
 
 	return s.inTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		// Held to commit: a grant made meanwhile would see neither this
@@ -496,7 +504,7 @@ func (s *Store) Redeem(ctx context.Context, token, plaintext string) error {
 		if err != nil {
 			return fmt.Errorf("localpassword: claim: %w", err)
 		}
-		if err := s.issuerMayReset(ctx, tx, tenantID, issuer, userID, true); err != nil {
+		if err := s.issuerMayReset(ctx, tx, grants, tenantID, issuer, userID, true); err != nil {
 			return dead(err)
 		}
 		a, err := readAccount(ctx, tx, tenantID, userID)

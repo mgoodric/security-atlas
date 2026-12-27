@@ -342,12 +342,16 @@ func (h *Handler) Grant(w http.ResponseWriter, r *http.Request) {
 			return fmt.Errorf("check super_admin exists: %w", qErr)
 		}
 		if !held {
-			byLink, qErr := localpassword.SetByLink(ctx, conn, targetID)
+			own, other, qErr := localpassword.SetByLink(ctx, conn, targetID)
 			if qErr != nil {
 				return qErr
 			}
-			if byLink {
-				refused = errPasswordSetByLink
+			switch {
+			case own:
+				refused = errOwnPasswordSetByLink
+				return nil
+			case other:
+				refused = errOtherPasswordSetByLink
 				return nil
 			}
 		}
@@ -625,11 +629,16 @@ func (h *Handler) Demote(w http.ResponseWriter, r *http.Request) {
 var (
 	errNoSuchAccount   = errors.New("user not found")
 	errAccountUnusable = errors.New("super_admin can only be granted to an account that is active and can sign in")
-	// The page shows this text as it stands.
-	errPasswordSetByLink = errors.New("super_admin was not granted: one of this person's accounts has a password last set through a reset link. " +
+	// The page shows these texts as they stand.
+	errOwnPasswordSetByLink   = passwordSetByLink("the account you picked")
+	errOtherPasswordSetByLink = passwordSetByLink("another account of this person, not the one you picked,")
+)
+
+func passwordSetByLink(account string) error {
+	return errors.New("super_admin was not granted: " + account + " has a password last set through a reset link. " +
 		"Have the person change that account's password in Settings, which also ends their other sessions, then grant again. " +
 		"If they cannot sign in to it, an operator can set the password with atlas-cli users reset-password")
-)
+}
 
 // usableAccounts returns which of ids are accounts that can sign in.
 func (h *Handler) usableAccounts(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]bool, error) {

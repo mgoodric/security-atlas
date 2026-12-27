@@ -266,7 +266,10 @@ A super admin grant applies to the whole install. Removing the
 membership of the account that holds it (**Admin → Users**, **Revoke
 roles** with **Also remove their membership**) ends the grant, even when
 the person removing it is only a tenant admin. Re-adding the account does
-not bring the grant back; a super admin has to grant it again. Removing
+not bring the grant back; a super admin has to grant it again. That grant is
+refused while the latest password event on any of the person's accounts that can
+sign in is a redeemed reset link; a password change in Settings, or an operator's
+`atlas-cli users reset-password`, is a later event. Removing
 the membership of the last active super admin is refused, and so is using
 an API key to remove the membership of a grant holder.
 

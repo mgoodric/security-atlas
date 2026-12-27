@@ -903,6 +903,9 @@ func (b brokenChecker) IsSuperAdmin(context.Context, uuid.UUID) (bool, error) { 
 func (b brokenChecker) HasGrantAnyStatus(context.Context, uuid.UUID) (bool, error) {
 	return false, b.err
 }
+func (b brokenChecker) Pin(context.Context) (superadmin.Grants, func(), error) {
+	return b, func() {}, nil
+}
 
 // When the guard cannot run, no link is issued and none is redeemed.
 func TestResetFailsClosedWithoutASuperAdminAnswer(t *testing.T) {

@@ -41,8 +41,7 @@ var lastSetByLinkSQL = `
 		   AND me.idp_issuer <> '' AND me.idp_subject <> ''
 		   AND u.idp_issuer <> '' AND u.idp_subject <> ''
 	)
-	SELECT EXISTS (
-		SELECT 1
+	SELECT COALESCE(bool_or(p.id = $1), false), COALESCE(bool_or(p.id <> $1), false)
 		  FROM person p
 		  JOIN local_credentials c ON c.tenant_id = p.tenant_id AND c.user_id = p.id
 		 WHERE ` + superadmin.UsableAccount("p") + `
@@ -50,16 +49,16 @@ var lastSetByLinkSQL = `
 		         WHERE a.tenant_id = p.tenant_id AND a.user_id = p.id
 		           AND a.action IN ($2, $3, $4)
 		         ORDER BY a.occurred_at DESC, a.id DESC
-		         LIMIT 1) = $3)`
+		         LIMIT 1) = $3`
 
-// SetByLink reports whether any account of userID's person that can sign in
-// has a password last set through a reset link. q must see users,
-// local_credentials and me_audit_log in every tenant (the BYPASSRLS pool).
-func SetByLink(ctx context.Context, q superadmin.Querier, userID uuid.UUID) (bool, error) {
-	var byLink bool
+// SetByLink reports whether userID's own account, or another account of the
+// same person, can sign in and has a password last set through a reset link. q
+// must see users, local_credentials and me_audit_log in every tenant (the
+// BYPASSRLS pool).
+func SetByLink(ctx context.Context, q superadmin.Querier, userID uuid.UUID) (own, other bool, err error) {
 	if err := q.QueryRow(ctx, lastSetByLinkSQL, userID,
-		ActionChange, ActionResetAccept, ActionResetOperator).Scan(&byLink); err != nil {
-		return false, fmt.Errorf("localpassword: read password history: %w", err)
+		ActionChange, ActionResetAccept, ActionResetOperator).Scan(&own, &other); err != nil {
+		return false, false, fmt.Errorf("localpassword: read password history: %w", err)
 	}
-	return byLink, nil
+	return own, other, nil
 }

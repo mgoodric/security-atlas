@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/api/adminsuperadmins"
 	"github.com/mgoodric/security-atlas/internal/api/authctx"
@@ -26,6 +27,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/auth/localpassword"
 	"github.com/mgoodric/security-atlas/internal/auth/password"
 	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
+	"github.com/mgoodric/security-atlas/internal/db/advisorylock"
 )
 
 const (
@@ -36,11 +38,16 @@ const (
 
 func resetStore3377(t *testing.T) *localpassword.Store {
 	t.Helper()
+	return resetStoreOn3377(t, adminPool)
+}
+
+func resetStoreOn3377(t *testing.T, authPool *pgxpool.Pool) *localpassword.Store {
+	t.Helper()
 	h, err := bearer.NewHasher([]byte("test-bearer-hash-key-32-bytes-ok!!"))
 	if err != nil {
 		t.Fatalf("NewHasher: %v", err)
 	}
-	return localpassword.NewStore(appPool, h, superadmin.NewDBChecker(adminPool))
+	return localpassword.NewStore(appPool, h, superadmin.NewDBChecker(authPool))
 }
 
 // tenant3377 is seedTenant478 that also removes what these tests add.
@@ -97,7 +104,12 @@ func ownChange3377(t *testing.T, s *localpassword.Store, tenant, user uuid.UUID,
 // grant3377 asks, as the super_admin actor, for target to be granted.
 func grant3377(t *testing.T, tenant, actor, target uuid.UUID) (int, string) {
 	t.Helper()
-	h := adminsuperadmins.New(appPool).SetAuthPool(adminPool)
+	return grantOn3377(t, adminPool, tenant, actor, target)
+}
+
+func grantOn3377(t *testing.T, authPool *pgxpool.Pool, tenant, actor, target uuid.UUID) (int, string) {
+	t.Helper()
+	h := adminsuperadmins.New(appPool).SetAuthPool(authPool)
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -119,10 +131,16 @@ func grant3377(t *testing.T, tenant, actor, target uuid.UUID) (int, string) {
 	return rr.Code, rr.Body.String()
 }
 
-func wantRefused3377(t *testing.T, tenant, actor, target uuid.UUID) {
+const (
+	ownAccount3377   = "the account you picked has"
+	otherAccount3377 = "another account of this person"
+)
+
+func wantRefused3377(t *testing.T, tenant, actor, target uuid.UUID, which string) {
 	t.Helper()
 	code, body := grant3377(t, tenant, actor, target)
-	if code != http.StatusConflict || !strings.Contains(body, "change that account's password in Settings") {
+	if code != http.StatusConflict || !strings.Contains(body, which) ||
+		!strings.Contains(body, "change that account's password in Settings") {
 		t.Fatalf("grant = %d %s, want 409 saying to change the password", code, body)
 	}
 	if hasGrant3288(t, target) {
@@ -171,11 +189,11 @@ func TestGrantAfterResetLink_RefusedUntilOwnChange_3377(t *testing.T) {
 		t.Fatalf("restore = %d %s, want 200", rr.Code, rr.Body)
 	}
 	resetByLink3377(t, s, tenant, admin, target)
-	wantRefused3377(t, tenant, super, target)
+	wantRefused3377(t, tenant, super, target, ownAccount3377)
 
 	// A second link that is issued and not used changes nothing.
 	issueLink3377(t, s, tenant, admin, target)
-	wantRefused3377(t, tenant, super, target)
+	wantRefused3377(t, tenant, super, target, ownAccount3377)
 
 	ownChange3377(t, s, tenant, target, linkPass3377)
 	wantGranted3377(t, tenant, super, target)
@@ -186,7 +204,7 @@ func TestGrantAfterResetLink_OperatorResetClears_3377(t *testing.T) {
 	tenant, super, admin, target := people3377(t, "test-3377-operator")
 	s := resetStore3377(t)
 	resetByLink3377(t, s, tenant, admin, target)
-	wantRefused3377(t, tenant, super, target)
+	wantRefused3377(t, tenant, super, target, ownAccount3377)
 
 	var email string
 	if err := adminPool.QueryRow(context.Background(),
@@ -216,7 +234,7 @@ func TestGrantAfterResetLink_OtherTenantAccount_3377(t *testing.T) {
 	resetByLink3377(t, s, other, otherAdmin, sibling)
 	// The person changing the password of another account does not help.
 	ownChange3377(t, s, tenant, target, firstPass3377)
-	wantRefused3377(t, tenant, super, target)
+	wantRefused3377(t, tenant, super, target, otherAccount3377)
 
 	deactivate3288(t, sibling)
 	wantGranted3377(t, tenant, super, target)
@@ -319,5 +337,164 @@ func TestGrant_WaitsForRedemptionInProgress_3377(t *testing.T) {
 	}
 	if code := <-done; code != http.StatusConflict {
 		t.Fatalf("grant = %d, want 409", code)
+	}
+}
+
+// waitLockWaiters3377 returns once n transactions wait for the grant lock.
+func waitLockWaiters3377(t *testing.T, n int) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		var got int
+		if err := adminPool.QueryRow(context.Background(),
+			`SELECT count(*) FROM pg_locks
+			  WHERE locktype = 'advisory' AND NOT granted AND classid = $1::int4::oid
+			    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+			int32(advisorylock.PasswordResetGrant)).Scan(&got); err != nil {
+			t.Fatalf("read pg_locks: %v", err)
+		}
+		if got == n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("lock waiters = %d, want %d", got, n)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// holdLock3377 takes the grant lock and returns the call that lets it go.
+func holdLock3377(ctx context.Context, t *testing.T) (release func()) {
+	t.Helper()
+	tx, err := adminPool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	if err := localpassword.LockAgainstGrants(ctx, tx); err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+	return func() {
+		if err := tx.Rollback(ctx); err != nil {
+			t.Fatalf("release: %v", err)
+		}
+	}
+}
+
+// A real redemption queued ahead of a real grant: the grant is refused.
+func TestRedeemThenGrant_Queued_3377(t *testing.T) {
+	skipIfNoAdminPool(t)
+	tenant, super, admin, target := people3377(t, "test-3377-redeem-first")
+	s := resetStore3377(t)
+	token := issueLink3377(t, s, tenant, admin, target)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	release := holdLock3377(ctx, t)
+	redeemed := make(chan error, 1)
+	go func() { redeemed <- s.Redeem(ctx, token, linkPass3377) }()
+	waitLockWaiters3377(t, 1)
+	granted := make(chan int, 1)
+	go func() {
+		code, _ := grant3377(t, tenant, super, target)
+		granted <- code
+	}()
+	waitLockWaiters3377(t, 2)
+	release()
+
+	if err := <-redeemed; err != nil {
+		t.Fatalf("redeem = %v, want nil", err)
+	}
+	if code := <-granted; code != http.StatusConflict || hasGrant3288(t, target) {
+		t.Fatalf("grant = %d, want 409 and no grant", code)
+	}
+}
+
+// A real grant queued ahead of a real redemption: the link no longer works.
+func TestGrantThenRedeem_Queued_3377(t *testing.T) {
+	skipIfNoAdminPool(t)
+	tenant, super, admin, target := people3377(t, "test-3377-grant-first")
+	s := resetStore3377(t)
+	token := issueLink3377(t, s, tenant, admin, target)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	release := holdLock3377(ctx, t)
+	granted := make(chan int, 1)
+	go func() {
+		code, _ := grant3377(t, tenant, super, target)
+		granted <- code
+	}()
+	waitLockWaiters3377(t, 1)
+	redeemed := make(chan error, 1)
+	go func() { redeemed <- s.Redeem(ctx, token, linkPass3377) }()
+	waitLockWaiters3377(t, 2)
+	release()
+
+	if code := <-granted; code != http.StatusOK {
+		t.Fatalf("grant = %d, want 200", code)
+	}
+	if err := <-redeemed; !errors.Is(err, localpassword.ErrInvalidLink) {
+		t.Fatalf("redeem = %v, want ErrInvalidLink", err)
+	}
+}
+
+// A link issued before a grant does not work after it.
+func TestRedeem_LinkIssuedBeforeGrant_3377(t *testing.T) {
+	skipIfNoAdminPool(t)
+	tenant, super, admin, target := people3377(t, "test-3377-earlier-link")
+	s := resetStore3377(t)
+	token := issueLink3377(t, s, tenant, admin, target)
+	wantGranted3377(t, tenant, super, target)
+	if err := s.Redeem(context.Background(), token, linkPass3377); !errors.Is(err, localpassword.ErrInvalidLink) {
+		t.Fatalf("redeem = %v, want ErrInvalidLink", err)
+	}
+	ownChange3377(t, s, tenant, target, firstPass3377)
+}
+
+// With one auth-pool connection, a redemption and a grant waiting behind it
+// both finish: the redemption takes its connection before the lock.
+func TestRedeemAndGrant_OneAuthConnection_3377(t *testing.T) {
+	skipIfNoAdminPool(t)
+	tenant, super, admin, target := people3377(t, "test-3377-one-conn")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cfg := adminPool.Config()
+	cfg.MaxConns, cfg.MinConns = 1, 0
+	one, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+	defer one.Close()
+	s := resetStoreOn3377(t, one)
+	token := issueLink3377(t, s, tenant, admin, target)
+
+	release := holdLock3377(ctx, t)
+	redeemed := make(chan error, 1)
+	go func() {
+		rctx, rcancel := context.WithTimeout(ctx, 10*time.Second)
+		defer rcancel()
+		redeemed <- s.Redeem(rctx, token, linkPass3377)
+	}()
+	waitLockWaiters3377(t, 1)
+	granted := make(chan int, 1)
+	go func() {
+		code, _ := grantOn3377(t, one, tenant, super, target)
+		granted <- code
+	}()
+	// Long enough for the grant to reach the pool or the lock.
+	time.Sleep(time.Second)
+	release()
+
+	if err := <-redeemed; err != nil {
+		t.Fatalf("redeem = %v, want nil", err)
+	}
+	select {
+	case code := <-granted:
+		if code != http.StatusConflict {
+			t.Fatalf("grant = %d, want 409", code)
+		}
+	case <-ctx.Done():
+		t.Fatal("grant did not finish")
 	}
 }

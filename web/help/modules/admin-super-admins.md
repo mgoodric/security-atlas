@@ -41,6 +41,9 @@ last set through such a link. Have the person change that password in Settings,
 which also ends their other sessions, then grant again. If they can't sign in to
 it, an operator can set the password with `atlas-cli users reset-password`.
 
+The check looks at what last set the password, not at who chose it. Before you
+grant, confirm with the person that they changed their password themselves.
+
 ## Who can do this
 
 Only super admins.
