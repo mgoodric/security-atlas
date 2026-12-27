@@ -134,6 +134,40 @@ describe("describeEvent", () => {
     }
   });
 
+  it("says a role change was for a user in another organization (#3400)", () => {
+    const actor = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+    const other = "6f1c2d3e-4b5a-4c6d-8e7f-901234567890";
+    const org = "7a2d3e4f-5c6b-4d7e-9f80-012345678901";
+    const cases = [
+      ["user_tenant_assign", "assigned roles to"],
+      ["user_tenant_revoke", "removed the roles of"],
+      ["user_roles_replace", "changed the roles of"],
+    ];
+    for (const [action, phrase] of cases) {
+      const base = row("me", action, "user", actor);
+      const after = { target_user_id: other, dest_tenant_id: org };
+      const s = describeEvent({
+        ...base,
+        payload_json: { after: { ...after, cross_tenant: true } },
+      });
+      expect(s).toMatchObject({
+        phrase: `${phrase} a user in another organization`,
+        noun: "",
+        targetId: "",
+        href: null,
+      });
+      expect(s.person).toBeFalsy();
+      expect(JSON.stringify(s)).not.toContain(other);
+      expect(JSON.stringify(s)).not.toContain(org);
+      expect(
+        describeEvent({
+          ...base,
+          payload_json: { after: { ...after, cross_tenant: false } },
+        }),
+      ).toMatchObject({ phrase, targetId: other, person: true });
+    }
+  });
+
   it("names a vendor owner change (#2450)", () => {
     expect(
       describeEvent(row("vendor", "owner_changed", "vendor")),

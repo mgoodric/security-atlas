@@ -85,9 +85,10 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 		if lErr != nil {
 			return lErr
 		}
-		// FOR UPDATE on the config row: a reconcile recording a derivation
-		// against it (an FK KEY SHARE lock) either commits first, and its
-		// row is revoked below, or waits and then fails the FK.
+		// A reconcile takes the roster lock before it writes, so it either
+		// commits before this delete, and its rows are revoked below, or
+		// has its turn after and no longer finds the config's mappings.
+		// FOR UPDATE keeps any other FK reference to the row waiting.
 		cur, gErr := q.GetAdminSSOForUpdate(ctx, dbx.GetAdminSSOForUpdateParams{
 			TenantID: uuidToPgtype(tenantID),
 			Name:     configName,

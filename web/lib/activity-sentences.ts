@@ -183,17 +183,26 @@ const ROLE_PHRASES: Record<string, string> = {
   user_roles_replace: "changed the roles of",
 };
 
-function roleChangeTarget(payload: unknown): string {
-  const after = (payload as { after?: { target_user_id?: unknown } } | null)
-    ?.after;
-  return typeof after?.target_user_id === "string" ? after.target_user_id : "";
+function roleChangeAfter(payload: unknown) {
+  return (
+    payload as {
+      after?: { target_user_id?: unknown; cross_tenant?: unknown };
+    } | null
+  )?.after;
 }
 
 function roleChange(row: SentenceRow): Sentence {
   const phrase = ROLE_PHRASES[row.action];
-  const target = roleChangeTarget(row.payload_json);
-  if (!target)
-    return sentence({ ...row, target_id: "" }, `${phrase} a user`, "");
+  const after = roleChangeAfter(row.payload_json);
+  const unnamed = (who: string) =>
+    sentence({ ...row, target_id: "" }, `${phrase} ${who}`, "");
+  // A user in another organization is not in this one's directory, so
+  // <Person> could only show "Unknown" (#3400).
+  if (after?.cross_tenant === true)
+    return unnamed("a user in another organization");
+  const target =
+    typeof after?.target_user_id === "string" ? after.target_user_id : "";
+  if (!target) return unnamed("a user");
   return {
     ...sentence({ ...row, target_id: target }, phrase, ""),
     person: true,

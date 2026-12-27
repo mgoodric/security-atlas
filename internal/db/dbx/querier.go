@@ -1444,9 +1444,9 @@ type Querier interface {
 	// `_031`): there is no UPDATE/DELETE path. A re-generation for the same
 	// period_end is a NEW row with a NEW id — never an edit (AC anti-criterion).
 	InsertBoardBrief(ctx context.Context, arg InsertBoardBriefParams) (BoardBrief, error)
-	// InsertBoardNarrativeRejectAudit records a rejected draft in the decision
-	// audit log, on the reject's own transaction (#3440).
-	InsertBoardNarrativeRejectAudit(ctx context.Context, arg InsertBoardNarrativeRejectAuditParams) error
+	// InsertBoardNarrativeAudit records an approval (#3508) or a rejected draft
+	// (#3440) in the decision audit log, on the caller's own transaction.
+	InsertBoardNarrativeAudit(ctx context.Context, arg InsertBoardNarrativeAuditParams) error
 	// Slice 032: quarterly board pack queries.
 	//
 	// The quarterly board pack (canvas §7.5) has a DRAFT -> PUBLISHED lifecycle

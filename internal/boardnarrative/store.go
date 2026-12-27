@@ -300,7 +300,7 @@ func (s *Store) PersistDraft(ctx context.Context, section SectionKey, periodEnd,
 // Approve records the operator's edited final text + approver and flips
 // human_approved=TRUE on an AI-assisted draft (guardrail 2 — per section). One
 // transaction locks the row, refuses a content hash that no longer matches it,
-// runs check against it and writes. The DB CHECK makes human_approved=TRUE
+// runs check against it, writes, and records the approval (#3508). The DB CHECK makes human_approved=TRUE
 // with a blank approver impossible (P0-440-2). Returns ErrRecordNotFound when
 // the id names no tenant-owned AI-assisted draft.
 func (s *Store) Approve(ctx context.Context, p ApproveParams, check ApprovalCheck) (ApprovedSection, error) {
@@ -345,6 +345,9 @@ func (s *Store) Approve(ctx context.Context, p ApproveParams, check ApprovalChec
 		})
 		if err != nil {
 			return fmt.Errorf("boardnarrative: approve section: %w", err)
+		}
+		if err := recordApproval(ctx, q, tenantID, p, cur); err != nil {
+			return err
 		}
 		out = approvedFromRow(row)
 		return nil

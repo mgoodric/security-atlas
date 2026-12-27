@@ -19,7 +19,7 @@ func TestDerive_RevokeRowSaysWhetherRoleWasRemoved(t *testing.T) {
 	seedMapping(t, tenant, uuid.Nil, "Ops", "viewer")
 	r := grouprole.NewResolver(appPool)
 	ctx := tenantCtx(t, tenant)
-	user := uuid.New().String()
+	user := seedMember(t, tenant, "active")
 	grantManualRole(t, tenant, user, "control_owner")
 
 	for _, groups := range [][]string{{"Eng", "Ops"}, nil} {

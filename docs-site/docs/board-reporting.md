@@ -153,6 +153,37 @@ drafted. They can differ from the pack's own.
 - With the risk module switched off, the risk posture narrative is left out,
   as the top risks section is.
 
+### What an approval records
+
+Each approval, including a repeat approval of the same section, adds one entry
+with the action `board_narrative.approve`, saved together with the approval.
+It holds:
+
+- who approved and when;
+- the section and period;
+- the model name and version, and the prompt version;
+- whether the approved text differs from the AI draft;
+- the difference: the draft lines that were removed (`- `) and the approved
+  lines that were added (`+ `). The comparison is always with the AI draft,
+  not with an earlier approval.
+
+The difference is kept up to 16 KiB of text. Past that it is cut and the entry
+is marked `difference_truncated`. The whole approved text stays on the section
+until it is replaced, and the whole draft stays in the AI generation record.
+
+Who sees what:
+
+| Reader                         | That it was approved, by whom, when | Section, period, model, prompt version, changed or not | The difference |
+| ------------------------------ | ----------------------------------- | ------------------------------------------------------ | -------------- |
+| Tenant admin                   | Yes                                 | Yes                                                    | Yes            |
+| GRC engineer                   | Yes                                 | Yes                                                    | No             |
+| Auditor, control owner, viewer | Yes                                 | No                                                     | No             |
+
+Everyone finds the entry in **Activity**. Admins and GRC engineers also find it
+in the unified audit log and its export, and tenant admins in
+`GET /v1/admin/audit-log`. Approvals made before this was recorded have no
+entry.
+
 ## How the AI-drafted narrative is bounded
 
 This is the most valuable feature for solo operators **and** the highest
@@ -168,8 +199,8 @@ constrains it strictly:
   is refused (409).
 - The draft cites the metrics it relied on. A reader can click any
   number and see the underlying evidence record.
-- The model name, model version, and the diff between AI draft and
-  final approved text are written to the audit log on every approval.
+- Every approval writes one audit log entry. See
+  [What an approval records](#what-an-approval-records).
 - The default inference backend is **local Ollama** (no data leaves the
   deployment). Cloud LLMs (Anthropic / OpenAI / Bedrock) are opt-in
   per-tenant, with a visible banner in the UI when the tenant is routed

@@ -311,6 +311,11 @@ type Finding struct {
 	// ScopeCellID is the scope cell the evaluation was for (may be the
 	// nil UUID for a whole-tenant evaluation).
 	ScopeCellID string `json:"scope_cell_id"`
+	// ControlName and ScopeName are what the renders print in place of the
+	// two ids, as named when the pack was generated (#3510). Absent on
+	// packs generated earlier, which render as they were.
+	ControlName string `json:"control_name,omitempty"`
+	ScopeName   string `json:"scope_name,omitempty"`
 	// EvaluatedAt is when the failing evaluation was computed (RFC3339).
 	EvaluatedAt string `json:"evaluated_at"`
 	// FreshnessStatus is the evidence freshness at evaluation time.

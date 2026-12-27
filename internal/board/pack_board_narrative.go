@@ -125,16 +125,98 @@ func numberCitations(text string, name func(uuid.UUID) (string, bool, error)) (s
 			if err != nil {
 				failed = err
 			}
-			if !ok {
-				label = sourceUnavailable
-			}
-			sources = append(sources, strings.Join(strings.Fields(label), " "))
+			sources = append(sources, resolvedName(label, ok))
 			n = len(sources)
 			numbers[id] = n
 		}
 		return fmt.Sprintf("[%d]", n)
 	})
 	return out, sources, failed
+}
+
+// resolvedName is a looked-up name as a pack stores it: on one line, or
+// sourceUnavailable for an id the lookup did not find.
+func resolvedName(name string, ok bool) string {
+	if !ok {
+		return sourceUnavailable
+	}
+	return oneLine(name)
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// scopeCellName names the tenant's scope cell id as the web pages do: its
+// label, else its dimensions in key order.
+func scopeCellName(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID) (string, bool, error) {
+	var name string
+	err := tx.QueryRow(ctx, `
+		SELECT COALESCE(NULLIF(btrim(label), ''),
+		       (SELECT string_agg(d.key || '=' || d.value, ' / ' ORDER BY d.key)
+		          FROM jsonb_each_text(dimensions) d), '')
+		FROM scope_cells WHERE tenant_id = $1 AND id = $2`, tenantID, id).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("board: name scope cell: %w", err)
+	}
+	return name, true, nil
+}
+
+// wholeOrganization names the evaluation of a control that has no scope cell.
+const wholeOrganization = "Whole organization"
+
+// nameFindings sets each finding's ControlName and ScopeName. Neither is left
+// empty: an empty name would render the finding by its ids.
+func nameFindings(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, findings []Finding) error {
+	named := map[string]string{}
+	lookup := func(id, blank string, find func(context.Context, pgx.Tx, uuid.UUID, uuid.UUID) (string, bool, error)) (string, error) {
+		if name, seen := named[id]; seen {
+			return name, nil
+		}
+		parsed, err := uuid.Parse(id)
+		if err != nil {
+			return "", fmt.Errorf("board: finding id: %w", err)
+		}
+		name, ok, err := find(ctx, tx, tenantID, parsed)
+		if err != nil {
+			return "", err
+		}
+		if name = resolvedName(name, ok); name == "" {
+			name = blank
+		}
+		named[id] = name
+		return name, nil
+	}
+	for i := range findings {
+		f := &findings[i]
+		var err error
+		if f.ControlName, err = lookup(f.ControlID, "Untitled control", sourceName); err != nil {
+			return err
+		}
+		if f.ScopeCellID == uuid.Nil.String() {
+			f.ScopeName = wholeOrganization
+			continue
+		}
+		if f.ScopeName, err = lookup(f.ScopeCellID, "Unnamed scope cell", scopeCellName); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeFindingsMarkdown lists the findings that carry names. A pack generated
+// before names were stored gets no list, as it had none.
+func writeFindingsMarkdown(sb *strings.Builder, findings []Finding) {
+	sep := "\n\n"
+	for _, f := range findings {
+		if f.ControlName == "" {
+			continue
+		}
+		fmt.Fprintf(sb, "%s- %s, %s (evaluated %s, %s)\n",
+			sep, findingControl(f), f.ScopeName, f.EvaluatedAt, f.FreshnessStatus)
+		sep = ""
+	}
 }
 
 // sourceName names the tenant's control or evidence record id.

@@ -1,0 +1,2 @@
+-- security-atlas#3512: removes nothing. An organization record that was added
+-- cannot be told apart from one that has since been renamed or relied on.

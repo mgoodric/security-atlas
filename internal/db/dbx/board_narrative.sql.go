@@ -153,7 +153,7 @@ func (q *Queries) GetBoardNarrativeSectionByID(ctx context.Context, arg GetBoard
 	return i, err
 }
 
-const insertBoardNarrativeRejectAudit = `-- name: InsertBoardNarrativeRejectAudit :exec
+const insertBoardNarrativeAudit = `-- name: InsertBoardNarrativeAudit :exec
 INSERT INTO decision_audit_log (
     tenant_id, user_id, action, resource_type, resource_id, result, reason, subject_module
 ) VALUES (
@@ -161,7 +161,7 @@ INSERT INTO decision_audit_log (
 )
 `
 
-type InsertBoardNarrativeRejectAuditParams struct {
+type InsertBoardNarrativeAuditParams struct {
 	TenantID   pgtype.UUID `json:"tenant_id"`
 	UserID     string      `json:"user_id"`
 	Action     string      `json:"action"`
@@ -169,10 +169,10 @@ type InsertBoardNarrativeRejectAuditParams struct {
 	Reason     string      `json:"reason"`
 }
 
-// InsertBoardNarrativeRejectAudit records a rejected draft in the decision
-// audit log, on the reject's own transaction (#3440).
-func (q *Queries) InsertBoardNarrativeRejectAudit(ctx context.Context, arg InsertBoardNarrativeRejectAuditParams) error {
-	_, err := q.db.Exec(ctx, insertBoardNarrativeRejectAudit,
+// InsertBoardNarrativeAudit records an approval (#3508) or a rejected draft
+// (#3440) in the decision audit log, on the caller's own transaction.
+func (q *Queries) InsertBoardNarrativeAudit(ctx context.Context, arg InsertBoardNarrativeAuditParams) error {
+	_, err := q.db.Exec(ctx, insertBoardNarrativeAudit,
 		arg.TenantID,
 		arg.UserID,
 		arg.Action,

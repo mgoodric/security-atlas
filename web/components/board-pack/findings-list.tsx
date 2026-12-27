@@ -13,6 +13,9 @@ export type FindingRow = {
   /** #3344: stamped at generation; absent when the control had none. */
   org_control_id?: string;
   scope_cell_id: string;
+  /** #3510: names stored at generation; absent on packs generated earlier. */
+  control_name?: string;
+  scope_name?: string;
   evaluated_at: string;
   freshness_status: string;
 };
@@ -50,8 +53,23 @@ export function FindingsList({
       <ul className="divide-y divide-border rounded-lg border border-border">
         {findings.map((f) => (
           <li key={f.evaluation_id} className="flex items-center gap-3 p-3">
-            <span className="flex-1 truncate font-mono text-xs text-foreground">
-              {f.org_control_id ? (
+            <span
+              className={cn(
+                "flex-1 text-xs text-foreground",
+                f.control_name ? "min-w-0 break-words" : "truncate font-mono",
+              )}
+            >
+              {f.control_name ? (
+                <>
+                  {f.org_control_id ? (
+                    <span className="font-mono">{f.org_control_id} </span>
+                  ) : null}
+                  {f.control_name}
+                  <span className="block text-muted-foreground">
+                    {f.scope_name}
+                  </span>
+                </>
+              ) : f.org_control_id ? (
                 <>
                   {f.org_control_id}{" "}
                   <span className="text-muted-foreground">

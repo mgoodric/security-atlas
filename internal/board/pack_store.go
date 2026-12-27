@@ -110,7 +110,7 @@ func (s *PackStore) ListFailingEvaluations(ctx context.Context, periodEnd time.T
 		23, 59, 59, 999999000, time.UTC)
 
 	var out []Finding
-	err := s.inTx(ctx, func(ctx context.Context, q *dbx.Queries, tenantID uuid.UUID) error {
+	err := s.inPgxTx(ctx, func(ctx context.Context, tx pgx.Tx, q *dbx.Queries, tenantID uuid.UUID) error {
 		rows, err := q.ListFailingEvaluationsForPack(ctx, dbx.ListFailingEvaluationsForPackParams{
 			TenantID:    pgUUID(tenantID),
 			EvaluatedAt: pgTimestamptz(horizon),
@@ -132,7 +132,7 @@ func (s *PackStore) ListFailingEvaluations(ctx context.Context, periodEnd time.T
 			}
 			out = append(out, f)
 		}
-		return nil
+		return nameFindings(ctx, tx, tenantID, out)
 	})
 	if err != nil {
 		return nil, err
