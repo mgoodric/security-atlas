@@ -65,9 +65,15 @@ func TestComposePublishesOnLoopbackByDefault(t *testing.T) {
 		}
 		name, _ := filepath.Rel(root, file)
 		found[name] = true
+		// The bundle's ports are checked as rendered, in
+		// compose_ports_rendered_test.go.
+		_, rendered := composeBundleDataPorts[name]
 		for service, def := range compose.Services {
 			if def.NetworkMode == "host" {
 				t.Errorf("%s: %s uses the host network", name, service)
+			}
+			if rendered {
+				continue
 			}
 			for _, port := range def.Ports {
 				target := port[strings.LastIndex(port, ":")+1:]
