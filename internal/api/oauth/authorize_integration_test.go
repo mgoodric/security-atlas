@@ -276,12 +276,23 @@ func TestIntegrationAuthorizeFlow_NoTenantID_SingleTenant(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse login Location: %v", err)
 	}
-	if login.Path != "/auth/oidc/login" || login.Query().Get("tenant_id") != identity.CurrentTenantID.String() {
-		t.Errorf("login redirect = %q, want /auth/oidc/login with tenant_id=%s", login, identity.CurrentTenantID)
+	if login.Path != "/login" || wayBackTenant(t, login) != identity.CurrentTenantID.String() {
+		t.Errorf("login redirect = %q, want /login with tenant_id=%s", login, identity.CurrentTenantID)
 	}
 	if resolved != 2 {
 		t.Errorf("implicit tenant resolved %d times, want 2", resolved)
 	}
+}
+
+// wayBackTenant is the tenant_id of the authorize request the sign-in page is
+// given to come back to.
+func wayBackTenant(t *testing.T, login *url.URL) string {
+	t.Helper()
+	back, err := url.Parse(login.Query().Get("from"))
+	if err != nil {
+		t.Fatalf("parse from: %v", err)
+	}
+	return back.Query().Get("tenant_id")
 }
 
 // TestIntegrationAuthorizeFlow_BoundClient covers #1968: a client bound to
@@ -321,8 +332,8 @@ func TestIntegrationAuthorizeFlow_BoundClient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse login Location: %v", err)
 	}
-	if login.Path != "/auth/oidc/login" || login.Query().Get("tenant_id") != bound.String() {
-		t.Errorf("login redirect = %q, want /auth/oidc/login with the bound tenant %s", login, bound)
+	if login.Path != "/login" || wayBackTenant(t, login) != bound.String() {
+		t.Errorf("login redirect = %q, want /login with the bound tenant %s", login, bound)
 	}
 
 	// The bound tenant named explicitly is accepted the same way.

@@ -6,6 +6,43 @@ The OAuth Authorization Server substrate lives under `internal/api/oauth/` and t
 
 The map is sourced by reading `internal/api/oauth/*.go` handler registrations directly — not by inferring from the ADR. Endpoints that are documented elsewhere but not yet registered in `main` are intentionally omitted (no aspirational rows).
 
+## Signing in to an app
+
+An app that signs people in through atlas sends the browser to
+`/oauth/authorize` **on the web app's address**, for example
+`https://atlas.example.com/oauth/authorize`. The web app forwards that path to
+atlas, in the Compose bundle and behind the Helm ingress alike.
+
+Someone already signed in goes straight back to the app with a code. Anyone
+else gets the sign-in page, signs in with a password or SSO, and then goes back
+to the app. On an install with several tenants, a client bound to no tenant
+must send `tenant_id`. The sign-in page shows which organisation the sign-in
+is for.
+
+A password, invite or SSO sign-in leaves atlas's `atlas_session` cookie, which
+lasts seven days, and `/oauth/authorize` needs only that cookie: an app can be
+signed in after the web app's own session has lapsed. **Sign out** ends it.
+
+Two sign-ins don't go back to the app:
+
+- an SSO sign-in that takes longer than ten minutes;
+- a sign-in with a pasted token (the developer sign-in), which starts no atlas
+  session and so returns to the sign-in page.
+
+After a slow SSO sign-in, start again from the app. After a pasted token, the
+sign-in page still has the way back: sign in there with a password or SSO.
+
+Two things to check:
+
+- The bundles set `ATLAS_ISSUER_URL` to an internal name, so the
+  `authorization_endpoint` in the discovery document is not an address a
+  browser can reach. Give the app the web app's address.
+- If your own reverse proxy sends paths straight to atlas, route exactly
+  `/oauth/authorize` there on the web app's host, or leave it to the web app.
+  Do not route all of `/oauth/`: `/oauth/device` and `/oauth/select-tenant`
+  are web pages. The sign-in page and the session cookies are on the web
+  app's host, so `/oauth/authorize` must be on it too.
+
 ## How to read this page
 
 - The first table maps every registered OAuth endpoint and grant type to the file that owns its handler.

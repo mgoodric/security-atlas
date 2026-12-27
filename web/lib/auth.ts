@@ -19,11 +19,12 @@
 // flow will set `atlas_jwt` and the loop resolves.
 export const ATLAS_JWT_COOKIE = "atlas_jwt";
 
-// OIDC_SESSION_COOKIE is the slice 034 session-id cookie set by the OIDC
-// login callback. Distinct from ATLAS_JWT_COOKIE (the api_keys bearer).
+// OIDC_SESSION_COOKIE is the slice 034 session-id cookie set by a sign-in:
+// SSO, password or invite (#3519). Distinct from ATLAS_JWT_COOKIE (the bearer).
 //
-// SCOPE — this cookie value is forwarded by the BFF to the platform ONLY
-// on the /api/me/sessions* routes (slice 110). Do NOT forward it on any
+// SCOPE — a BFF route forwards this cookie value to the platform ONLY on
+// the /api/me/sessions* routes (slice 110). Requests web/proxy.ts passes to
+// atlas carry the browser's cookies as they are. Do NOT forward it on any
 // other route: the platform handlers outside /v1/me/sessions* have no
 // reason to see the OIDC session id, and broadening the surface area
 // would leak the id into request paths it does not belong on.

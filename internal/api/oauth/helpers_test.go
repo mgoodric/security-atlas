@@ -216,28 +216,24 @@ func TestBuildAtlasClaimsForUser_NilDefaults(t *testing.T) {
 	}
 }
 
-// TestDefaultLoginRedirect covers the slice-189 login-bounce URL
-// builder: when the authorize handler finds no active session it
-// redirects to /auth/oidc/login carrying the tenant_id and the
-// original authorize URL as return_to so the flow resumes post-login.
+// TestDefaultLoginRedirect covers the login-bounce URL builder: with no
+// active session the authorize handler redirects to the sign-in page,
+// carrying the authorize request, with the tenant, as `from` (#3519).
 func TestDefaultLoginRedirect(t *testing.T) {
 	t.Parallel()
 	tenant := uuid.New()
-	returnTo := "/oauth/authorize?client_id=cli&response_type=code"
-	got := oauth.ExportDefaultLoginRedirect(returnTo, tenant)
+	got := oauth.ExportDefaultLoginRedirect("/oauth/authorize?client_id=cli&response_type=code", tenant)
 
 	u, err := url.Parse(got)
 	if err != nil {
 		t.Fatalf("parse redirect: %v", err)
 	}
-	if u.Path != "/auth/oidc/login" {
-		t.Errorf("path = %q, want /auth/oidc/login", u.Path)
+	if u.Path != "/login" {
+		t.Errorf("path = %q, want /login", u.Path)
 	}
-	if got := u.Query().Get("tenant_id"); got != tenant.String() {
-		t.Errorf("tenant_id = %q, want %q", got, tenant)
-	}
-	if got := u.Query().Get("return_to"); got != returnTo {
-		t.Errorf("return_to = %q, want %q", got, returnTo)
+	want := "/oauth/authorize?client_id=cli&response_type=code&tenant_id=" + tenant.String()
+	if got := u.Query().Get("from"); got != want {
+		t.Errorf("from = %q, want %q", got, want)
 	}
 }
 

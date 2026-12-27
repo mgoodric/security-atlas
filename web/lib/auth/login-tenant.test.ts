@@ -39,6 +39,22 @@ describe("loginTenantMode (#1756)", () => {
   });
 });
 
+// #3519 — a named organisation is shown in the field of both sign-in forms.
+describe("loginTenantMode with a named organisation", () => {
+  test.each([
+    [{ first_install: false, single_tenant: false }, true],
+    [{ first_install: false, single_tenant: true }, false],
+    [{ first_install: true, tenant_id: TENANT }, false],
+    [null, false],
+  ])("is shown, not hidden, when install-state is %j", (state, required) => {
+    expect(loginTenantMode(state, TENANT)).toEqual({
+      kind: "ask",
+      required,
+      value: TENANT,
+    });
+  });
+});
+
 describe("localLoginBody (#1756)", () => {
   test("omits tenant_id when empty", () => {
     expect(localLoginBody("", "a@example.com", "pw")).toEqual({

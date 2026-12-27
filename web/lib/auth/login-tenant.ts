@@ -22,9 +22,20 @@ export type InstallState = {
 export type LoginTenantMode =
   | { kind: "hidden"; tenantID: string }
   | { kind: "implicit" }
-  | { kind: "ask"; required: boolean };
+  | { kind: "ask"; required: boolean; value?: string };
 
-export function loginTenantMode(state: InstallState | null): LoginTenantMode {
+// named is the organisation a way back asks for (#3519). It is shown in the
+// field, where the person can change or clear it; a field is required only
+// where it would be without one.
+export function loginTenantMode(
+  state: InstallState | null,
+  named: string | null = null,
+): LoginTenantMode {
+  if (named) {
+    const base = loginTenantMode(state);
+    const required = base.kind === "ask" && base.required;
+    return { kind: "ask", required, value: named };
+  }
   if (state === null) return { kind: "ask", required: false };
   if (state.first_install && state.tenant_id) {
     return { kind: "hidden", tenantID: state.tenant_id };

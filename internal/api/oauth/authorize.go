@@ -13,8 +13,8 @@
 //  3. Validates the redirect_uri against the oauth_client_redirect_uris
 //     registry (P0-189-2 — open-redirect prevention).
 //  4. Requires an active slice-034 atlas_session cookie. When missing,
-//     redirects to the OIDC login entry point with a return-to so the
-//     authorize flow resumes after login.
+//     redirects to the sign-in page with the request as `from`, so the
+//     authorize flow resumes after a password or SSO sign-in (#3519).
 //  5. Generates a 32-byte random base64url code, inserts into
 //     oauth_auth_codes with the user's identity snapshot + PKCE
 //     challenge + 60s TTL, redirects 302 to
@@ -42,12 +42,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/mgoodric/security-atlas/internal/auth/oauthclient"
 	"github.com/mgoodric/security-atlas/internal/auth/oauthcode"
+	"github.com/mgoodric/security-atlas/internal/auth/oidc"
 	"github.com/mgoodric/security-atlas/internal/auth/sessions"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
@@ -130,8 +132,8 @@ type AuthorizeEndpointConfig struct {
 	Now      func() time.Time
 	RandRead func([]byte) (int, error)
 	// LoginRedirect builds the URL the handler 302-redirects to when
-	// the user lacks an active session. Default points at
-	// `/auth/oidc/login?tenant_id=<id>` with an opaque return-to param.
+	// the user lacks an active session. Default is the sign-in page,
+	// carrying the request to come back to.
 	LoginRedirect func(returnTo string, tenantID uuid.UUID) string
 	// ImplicitTenant, when set, answers which tenant a request without
 	// tenant_id means: the sole tenant on a single-tenant install
@@ -190,17 +192,53 @@ func NewAuthorizeEndpoint(cfg AuthorizeEndpointConfig) *AuthorizeEndpoint {
 	}
 }
 
-// defaultLoginRedirect builds `/auth/oidc/login?tenant_id=<id>` and
-// embeds the original URL as `return_to` so the OIDC callback path
-// can resume the authorize flow. Slice 190 will formalize the
-// resume-token; v1 uses query-string preservation.
+// IsAuthorizeReturn reports whether p is this install's own authorize
+// request, as a path with its query. Only p that oidc.SafeReturnPath accepted
+// is meaningful here.
+func IsAuthorizeReturn(p string) bool {
+	return strings.HasPrefix(p, PathAuthorize+"?")
+}
+
+// AuthorizeReturnInTenant is the way back p with the organisation a sign-in
+// form sent: tenantID replaces p's, and an empty one removes it. p is returned
+// as it is when the value is the same.
+func AuthorizeReturnInTenant(p, tenantID string) string {
+	ref, err := url.Parse(p)
+	if err != nil || !IsAuthorizeReturn(p) {
+		return p
+	}
+	q := ref.Query()
+	if q.Get("tenant_id") == tenantID {
+		return p
+	}
+	if tenantID == "" {
+		q.Del("tenant_id")
+	} else {
+		q.Set("tenant_id", tenantID)
+	}
+	return PathAuthorize + "?" + q.Encode()
+}
+
+// defaultLoginRedirect sends the browser to the sign-in page, where the
+// person signs in with a password or SSO, with the authorize request as
+// `from`. tenantID is added to that request when it named none, so that the
+// sign-in is in the tenant the request resolves to. A request too long to
+// carry (oidc.SafeReturnPath) is dropped.
 func defaultLoginRedirect(returnTo string, tenantID uuid.UUID) string {
-	u := &url.URL{Path: "/auth/oidc/login"}
-	q := u.Query()
-	q.Set("tenant_id", tenantID.String())
-	q.Set("return_to", returnTo)
-	u.RawQuery = q.Encode()
-	return u.String()
+	const signIn = "/login"
+	ref, err := url.Parse(returnTo)
+	if err != nil {
+		return signIn
+	}
+	q := ref.Query()
+	if q.Get("tenant_id") == "" {
+		q.Set("tenant_id", tenantID.String())
+	}
+	back := oidc.SafeReturnPath(PathAuthorize + "?" + q.Encode())
+	if !IsAuthorizeReturn(back) {
+		return signIn
+	}
+	return signIn + "?" + url.Values{"from": {back}}.Encode()
 }
 
 // ServeHTTP is the chi-mounted handler. Mounted via direct
@@ -320,7 +358,7 @@ func (a *AuthorizeEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// AC-20: require an active session. Read the atlas_session cookie
 	// + look up the row under the supplied tenant. Missing / expired
-	// → redirect to OIDC login with return-to.
+	// → redirect to the sign-in page with the way back.
 	c, cerr := r.Cookie(sessions.CookieName)
 	if cerr != nil || c.Value == "" {
 		http.Redirect(w, r, a.loginRedirect(r.URL.String(), tenantID), http.StatusFound)
