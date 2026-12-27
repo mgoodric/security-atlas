@@ -65,30 +65,16 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       POSTGRES_DB: ${POSTGRES_DB:-security_atlas}
-      # Slice 065 bug #2 — bundled-mode auth.
-      #
-      # The bundled bundle's atlas_migrate DSN (.env.example
-      # DATABASE_URL_MIGRATE) carries NO password — it relies on
-      # "trust-on-the-docker-network auth", which this header and
-      # .env.example both document. But postgres:16-alpine with
-      # POSTGRES_PASSWORD set and POSTGRES_HOST_AUTH_METHOD UNSET writes
-      # `host all all all scram-sha-256` into pg_hba.conf, so the
-      # password-less atlas-bootstrap connection is rejected with
-      # `fe_sendauth: no password supplied` and bootstrap's
-      # wait-for-Postgres loop times out. Defaulting this to `trust`
-      # wires the auth posture the bundle already documents. Operators
-      # pointing at an EXTERNAL cluster set DATABASE_URL_MIGRATE with a
-      # real password and can override this to `scram-sha-256` (or empty
-      # — the postgres image then falls back to scram); the slice-065
-      # end-to-end harness exercises both via .env.test.
-      #
-      # `:-` vs `-`: the `-` (no colon) form is deliberate. The harness's
-      # external mode sets POSTGRES_HOST_AUTH_METHOD to an EXPLICIT empty
-      # string; `${VAR-default}` honours an explicit empty value (only an
-      # entirely-unset VAR falls back to `trust`), whereas `${VAR:-default}`
-      # would override the empty value back to `trust` and break external
-      # mode.
-      POSTGRES_HOST_AUTH_METHOD: ${POSTGRES_HOST_AUTH_METHOD-trust}
+      # #3505: every network connection takes a password. Only connections
+      # from inside this container are trusted (the image's own pg_hba.conf
+      # lines), which is what `docker compose exec postgres psql` uses.
+      # pg_hba.conf is written when the volume is created: an older volume
+      # needs db-passwords.sh (docs-site/docs/upgrade.md, "Database
+      # passwords"). The `-` form keeps an explicit empty value, which the
+      # image also reads as scram-sha-256.
+      POSTGRES_HOST_AUTH_METHOD: ${POSTGRES_HOST_AUTH_METHOD-scram-sha-256}
+      # #3505: given to the atlas_migrate role when a new volume is created.
+      ATLAS_MIGRATE_PASSWORD: ${ATLAS_MIGRATE_PASSWORD:?add ATLAS_MIGRATE_PASSWORD (openssl rand -hex 32) to .env, with an external Postgres too, then see Database passwords in docs-site/docs/upgrade.md}
     ports:
       # Loopback only: see POSTGRES_BIND in .env.example before widening.
       - "${POSTGRES_BIND:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
@@ -114,6 +100,8 @@ services:
       # pre-created by the cluster admin as a non-superuser" test premise.
       # Shared-cluster operators do not run this `postgres` service at all.
       - ${PG_INITDB_ROLES:-../../migrations/bootstrap/01-roles.sql}:/docker-entrypoint-initdb.d/01-roles.sql:ro
+      - ./db-passwords.sh:/docker-entrypoint-initdb.d/02-atlas-passwords.sh:ro
+      - ./bootstrap/pg-conn.sh:/usr/local/lib/atlas/pg-conn.sh:ro
     healthcheck:
       # Over TCP on purpose (#3469): while a fresh volume initialises, a
       # temporary server answers on the socket only, and `up -d --wait
@@ -213,7 +201,7 @@ services:
   # backend never serves a partial schema.
   #
   # Shares the bootstrap image (same migrations + psql); selects
-  # migrate.sh via the entrypoint override. restart:"on-failure" lets a
+  # migrate.sh via the entrypoint override. restart:"on-failure:5" lets a
   # transient Postgres-not-ready blip retry, but a genuine migration
   # failure still ends non-zero (migrate.sh exits 1 with the failing file
   # named) and the backend's completed-successfully gate stays unmet.
@@ -232,17 +220,23 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      # atlas_migrate DSN (BYPASSRLS); no password on the trust network.
+      # atlas_migrate DSN (BYPASSRLS), with its password.
       DATABASE_URL: ${DATABASE_URL_MIGRATE:?}
       # migrate.sh sets the atlas_app role password as part of the DDL step.
       ATLAS_APP_PASSWORD: ${ATLAS_APP_PASSWORD:?}
+      # #3505: stop, before any schema write, if the bundled Postgres
+      # (this host name in DATABASE_URL) takes a connection with no password.
+      ATLAS_DB_PASSWORD_GATE: postgres
+      POSTGRES_HOST_AUTH_METHOD: ${POSTGRES_HOST_AUTH_METHOD-}
       REPO_ROOT: /repo
     volumes:
       - ../..:/repo:ro
     # A transient blip (Postgres mid-init) is retryable; a real migration
     # failure exits non-zero and is NOT retried into a serving state — the
     # backend's service_completed_successfully gate blocks it regardless.
-    restart: "on-failure"
+    # Bounded, so that `up -d` returns instead of waiting on a failure that
+    # will not fix itself (#3505).
+    restart: "on-failure:5"
 
   # --------------------------------------------------------------------
   # atlas-bootstrap — one-shot FIRST-BOOT seed: default tenant/scope/user
@@ -270,8 +264,7 @@ services:
     environment:
       # DSNs are assembled in .env (see .env.example) rather than inline
       # here so the compose source never contains a `user:pass@host`
-      # literal. atlas_migrate uses peer/trust on the container network;
-      # its DSN carries no password.
+      # literal.
       DATABASE_URL: ${DATABASE_URL_MIGRATE:?}
       ATLAS_APP_PASSWORD: ${ATLAS_APP_PASSWORD:?}
       ATLAS_HTTP_URL: http://atlas:8080

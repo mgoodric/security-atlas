@@ -49,11 +49,15 @@ At minimum, set strong values for every `CHANGE_ME` in `.env`:
 | ----------------------------- | ------------------------------------------------------------ |
 | `POSTGRES_PASSWORD`           | `openssl rand -hex 24`                                       |
 | `ATLAS_APP_PASSWORD`          | `openssl rand -hex 24`                                       |
+| `ATLAS_MIGRATE_PASSWORD`      | `openssl rand -hex 24`                                       |
 | `MINIO_ROOT_PASSWORD`         | `openssl rand -hex 24`                                       |
 | `BEARER_HASH_KEY`             | `openssl rand -hex 32` (32-byte key for token hashes)        |
 | `ATLAS_BOOTSTRAP_TOKEN`       | `openssl rand -hex 32` (legacy fixed-token admin credential) |
 | `ATLAS_DEFAULT_USER_EMAIL`    | the email you will sign in with                              |
 | `ATLAS_DEFAULT_USER_PASSWORD` | the password you will sign in with                           |
+
+Put `ATLAS_APP_PASSWORD` into `DATABASE_URL_APP` and `ATLAS_MIGRATE_PASSWORD`
+into `DATABASE_URL_MIGRATE`, in place of their `CHANGE_ME`.
 
 Also set `OSCAL_SIGNING_KEY` before you hand any audit export to an
 auditor; see [Set the export signing key](#set-the-export-signing-key).

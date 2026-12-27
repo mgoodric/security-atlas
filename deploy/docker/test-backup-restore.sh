@@ -73,18 +73,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
+DB_PG_PW="$(openssl rand -hex 32)"
+DB_APP_PW="$(openssl rand -hex 32)"
+DB_MIGRATE_PW="$(openssl rand -hex 32)"
 write_env() {
     cat >"${ENV_FILE}" <<EOF
-POSTGRES_PASSWORD=test-postgres-password
-ATLAS_APP_PASSWORD=test-atlas-app-password
+POSTGRES_PASSWORD=${DB_PG_PW}
+ATLAS_APP_PASSWORD=${DB_APP_PW}
+ATLAS_MIGRATE_PASSWORD=${DB_MIGRATE_PW}
 MINIO_ROOT_USER=test-minio-user
 MINIO_ROOT_PASSWORD=test-minio-password
 BEARER_HASH_KEY=test-bearer-hash-key-deterministic-value
 ATLAS_BOOTSTRAP_TOKEN=test-bootstrap-token-deterministic-value
 ATLAS_DEFAULT_USER_EMAIL=admin@example.com
 ATLAS_DEFAULT_USER_PASSWORD=test-default-user-password
-DATABASE_URL_APP=postgres://atlas_app:test-atlas-app-password@postgres:5432/security_atlas?sslmode=disable
-DATABASE_URL_MIGRATE=postgres://atlas_migrate@postgres:5432/security_atlas?sslmode=disable
+DATABASE_URL_APP=postgres://atlas_app:${DB_APP_PW}@postgres:5432/security_atlas?sslmode=disable
+DATABASE_URL_MIGRATE=postgres://atlas_migrate:${DB_MIGRATE_PW}@postgres:5432/security_atlas?sslmode=disable
 ATLAS_HTTP_PORT=${ATLAS_PORT}
 ATLAS_GRPC_PORT=${RESTORE_TEST_GRPC_PORT:-38051}
 POSTGRES_PORT=${RESTORE_TEST_PG_PORT:-35460}
@@ -314,7 +318,9 @@ expect_eq "rollback: rows" "$(sql "${MARKERS}")" marker-in-backup
 # External Postgres: a second server with password authentication, reached
 # from the host.
 log "starting a separate Postgres for the external blocks"
-docker run -d --name "${EXT}" -e POSTGRES_PASSWORD=test-postgres-password \
+EXT_PG_PW="$(openssl rand -hex 32)"
+EXT_MIGRATE_PW="$(openssl rand -hex 32)"
+POSTGRES_PASSWORD="${EXT_PG_PW}" docker run -d --name "${EXT}" -e POSTGRES_PASSWORD \
     -p 127.0.0.1::5432 postgres:16-alpine >/dev/null
 export PGHOST=127.0.0.1 PGPASSFILE="${WORK}/pgpass" ADMIN_USER=postgres
 HOST_PATH="${PATH}"
@@ -333,8 +339,8 @@ export PATH="${WORK}/bin:${PATH}"
 PGPORT="$(docker port "${EXT}" 5432/tcp | sed -n '1s/.*://p')"
 export PGPORT
 cat >"${PGPASSFILE}" <<EOF
-*:*:*:postgres:test-postgres-password
-*:*:*:atlas_migrate:test-atlas-migrate-password
+*:*:*:postgres:${EXT_PG_PW}
+*:*:*:atlas_migrate:${EXT_MIGRATE_PW}
 EOF
 chmod 600 "${PGPASSFILE}"
 for _ in $(seq 1 60); do
@@ -348,7 +354,9 @@ new_external_database() {
         -f migrations/bootstrap/01-roles.sql </dev/null
 }
 new_external_database
-esql "ALTER ROLE atlas_migrate PASSWORD 'test-atlas-migrate-password'" >/dev/null
+psql -w -U postgres -d security_atlas -v ON_ERROR_STOP=1 -q >/dev/null <<EOF
+ALTER ROLE atlas_migrate PASSWORD '${EXT_MIGRATE_PW}';
+EOF
 gunzip -c "${GOOD}" | psql -w -U atlas_migrate -d security_atlas -v ON_ERROR_STOP=1 -q >/dev/null
 
 sleep 1

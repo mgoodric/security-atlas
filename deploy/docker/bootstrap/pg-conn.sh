@@ -14,8 +14,8 @@
 # The parse follows libpq's own URI reading: userinfo is everything before
 # the first `@`, provided no `/` comes first; the password is everything
 # after the first `:` in userinfo. libpq percent-decodes the password, so
-# this does too before exporting it. A URL with no password (the bundled
-# stack's trust / .pgpass path) leaves PGPASSWORD as the caller had it.
+# this does too before exporting it. A URL with no password (a .pgpass or
+# passwordless external server) leaves PGPASSWORD as the caller had it.
 #
 # A raw `@` inside the password splits at the first `@` (the rest lands in
 # the host part), so write it `%40`; likewise write `/` as `%2F`.
