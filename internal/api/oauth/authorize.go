@@ -89,6 +89,20 @@ type UserIdentity struct {
 	SuperAdmin       bool
 }
 
+// onlyTenant is the identity within one tenant: its roles there, no other
+// tenant, and no platform-wide super_admin.
+func (u UserIdentity) onlyTenant(tenantID uuid.UUID) UserIdentity {
+	roles := map[uuid.UUID][]string{}
+	if r, ok := u.Roles[tenantID]; ok {
+		roles[tenantID] = r
+	}
+	u.CurrentTenantID = tenantID
+	u.AvailableTenants = []uuid.UUID{tenantID}
+	u.Roles = roles
+	u.SuperAdmin = false
+	return u
+}
+
 // AuthorizeEndpoint owns the dependencies for GET /oauth/authorize.
 type AuthorizeEndpoint struct {
 	codes         *oauthcode.Store
@@ -312,7 +326,15 @@ func (a *AuthorizeEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, a.loginRedirect(r.URL.String(), tenantID), http.StatusFound)
 		return
 	}
-	sess, serr := a.sessions.Read(r.Context(), tenantID, c.Value)
+	// No credential on this route, so no middleware set a tenant: the
+	// session read runs under the one resolved above (#3359).
+	sessionCtx, terr := tenancy.WithTenant(r.Context(), tenantID.String())
+	if terr != nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error",
+			"tenant resolution failed")
+		return
+	}
+	sess, serr := a.sessions.Read(sessionCtx, tenantID, c.Value)
 	if serr != nil {
 		// Treat any failure to resolve the session as "no session" —
 		// redirect to login. The session store distinguishes
@@ -330,6 +352,13 @@ func (a *AuthorizeEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error",
 			"identity resolution failed")
 		return
+	}
+
+	// A client bound to a tenant gets a code for that tenant, as its
+	// client_credentials token does. tenantID is the binding
+	// (requestTenant), and the session was read under it.
+	if client.TenantID != nil {
+		identity = identity.onlyTenant(tenantID)
 	}
 
 	// Marshal roles as JSONB. Empty map → "{}".

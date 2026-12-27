@@ -203,12 +203,7 @@ func (s stack) authorize(cookie, verifier string, tenant uuid.UUID) *httptest.Re
 	}
 	req := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+q.Encode(), nil)
 	req.AddCookie(&http.Cookie{Name: sessions.CookieName, Value: cookie})
-	// The session read is tenant-scoped.
-	ctx, err := tenancy.WithTenant(req.Context(), tenant.String())
-	if err != nil {
-		panic(err)
-	}
-	return s.send(req.WithContext(ctx))
+	return s.send(req)
 }
 
 func (s stack) redeem(t *testing.T, rr *httptest.ResponseRecorder, verifier string) *httptest.ResponseRecorder {
