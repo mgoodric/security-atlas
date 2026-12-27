@@ -95,3 +95,27 @@ func TestWarnIfNoneUsable_CannotTell(t *testing.T) {
 		t.Errorf("log = %q", out.String())
 	}
 }
+
+// Pin fails when it cannot take a connection, and hands back nothing a caller
+// could ask.
+func TestDBChecker_PinCannotConnect(t *testing.T) {
+	t.Parallel()
+	unreachable, err := pgxpool.New(context.Background(), "postgres://nobody@127.0.0.1:1/none?connect_timeout=1")
+	if err != nil {
+		t.Fatalf("pgxpool.New: %v", err)
+	}
+	t.Cleanup(unreachable.Close)
+
+	for name, checker := range map[string]*superadmin.DBChecker{
+		"no pool":     superadmin.NewDBChecker(nil),
+		"unreachable": superadmin.NewDBChecker(unreachable),
+	} {
+		grants, release, err := checker.Pin(context.Background())
+		if err == nil || grants != nil || release != nil {
+			t.Errorf("%s: Pin = %v, release set %t, err %v; want only an error", name, grants, release != nil, err)
+		}
+	}
+	if _, _, err := superadmin.NewDBChecker(nil).Pin(context.Background()); !errors.Is(err, superadmin.ErrNoPool) {
+		t.Errorf("err = %v, want ErrNoPool", err)
+	}
+}

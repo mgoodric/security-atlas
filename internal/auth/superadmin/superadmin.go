@@ -99,11 +99,45 @@ func (c *DBChecker) IsSuperAdmin(ctx context.Context, userID uuid.UUID) (bool, e
 	if c == nil || c.pool == nil {
 		return false, ErrNoPool
 	}
+	return IsSuper(ctx, c.pool, userID)
+}
+
+// IsSuper is IsSuperAdmin over q, which must see users rows in every tenant.
+func IsSuper(ctx context.Context, q Querier, userID uuid.UUID) (bool, error) {
 	var ok bool
-	if err := c.pool.QueryRow(ctx, isSuperAdminSQL, userID).Scan(&ok); err != nil {
+	if err := q.QueryRow(ctx, isSuperAdminSQL, userID).Scan(&ok); err != nil {
 		return false, fmt.Errorf("superadmin: query: %w", err)
 	}
 	return ok, nil
+}
+
+// Grants answers both questions about a person's grant.
+type Grants interface {
+	Checker
+	HasGrantAnyStatus(ctx context.Context, userID uuid.UUID) (bool, error)
+}
+
+// Pin takes a connection now and returns Grants that read through it, for a
+// caller that must not wait for one later. release returns the connection.
+func (c *DBChecker) Pin(ctx context.Context) (Grants, func(), error) {
+	if c == nil || c.pool == nil {
+		return nil, nil, ErrNoPool
+	}
+	conn, err := c.pool.Acquire(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("superadmin: acquire: %w", err)
+	}
+	return pinned{conn}, conn.Release, nil
+}
+
+type pinned struct{ q Querier }
+
+func (p pinned) IsSuperAdmin(ctx context.Context, userID uuid.UUID) (bool, error) {
+	return IsSuper(ctx, p.q, userID)
+}
+
+func (p pinned) HasGrantAnyStatus(ctx context.Context, userID uuid.UUID) (bool, error) {
+	return HasGrant(ctx, p.q, userID)
 }
 
 // HasGrantAnyStatus reports whether userID's person holds a grant on any of

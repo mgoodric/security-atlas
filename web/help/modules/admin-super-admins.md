@@ -35,7 +35,14 @@ SCIM reactivates an account while another super admin can sign in.
 Ending the grant makes this an ordinary account,
 so a tenant admin can then issue a reset link for it, as for any local member,
 unless another of the person's accounts still holds a grant.
-Before granting super admin again, have the person change their password.
+
+Super admin can't be granted while one of the person's accounts has a password
+last set through such a link. Have the person change that password in Settings,
+which also ends their other sessions, then grant again. If they can't sign in to
+it, an operator can set the password with `atlas-cli users reset-password`.
+
+The check looks at what last set the password, not at who chose it. Before you
+grant, confirm with the person that they changed their password themselves.
 
 ## Who can do this
 
