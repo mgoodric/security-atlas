@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { upstreamErrorMessage } from "@/lib/api/_shared";
 import { apiBaseURL } from "@/lib/api/base";
 import { ATLAS_JWT_COOKIE, OIDC_SESSION_COOKIE } from "@/lib/auth";
+import { afterSignIn, inTenant } from "@/lib/auth/authorize-return";
 import {
   devTokenFlagEnabled,
   devTokenSignInAllowed,
@@ -126,8 +127,10 @@ export async function signIn(formData: FormData): Promise<void> {
     // 8 hours — short-lived, matching the typical CI bearer's TTL.
     maxAge: 60 * 60 * 8,
   });
+  // #3519: a pasted token is a new sign-in with no atlas session of its own.
+  jar.delete(OIDC_SESSION_COOKIE);
 
-  redirect(target);
+  redirect(afterSignIn(target));
 }
 
 // signOut ends the session server-side as well as in the browser (#2618).
@@ -142,11 +145,11 @@ export async function signOut(): Promise<void> {
   const jar = await cookies();
   const token = jar.get(ATLAS_JWT_COOKIE)?.value;
   if (token) await revokeSession(token, await headers());
-  // #3335: an SSO sign-in also leaves atlas's own session cookie, which
-  // outlives the token by days.
-  const ssoSession = jar.get(OIDC_SESSION_COOKIE)?.value;
-  if (ssoSession) {
-    await endSSOSession(ssoSession, token, await headers());
+  // #3335, #3519: an SSO, password or invite sign-in also leaves atlas's own
+  // session cookie, which outlives the token by days.
+  const atlasSession = jar.get(OIDC_SESSION_COOKIE)?.value;
+  if (atlasSession) {
+    await endAtlasSession(atlasSession, token, await headers());
     jar.delete(OIDC_SESSION_COOKIE);
   }
   jar.delete(ATLAS_JWT_COOKIE);
@@ -180,12 +183,12 @@ async function revokeSession(token: string, reqHeaders: Headers) {
   }
 }
 
-// endSSOSession ends the server-side session behind the atlas_session cookie
+// endAtlasSession ends the server-side session behind the atlas_session cookie
 // (POST /auth/logout). That needs the session's home tenant, which is one of
 // the token's tenants: the current one first, then the others after a tenant
 // switch. With no readable token a single-tenant install still resolves it.
 // Best effort, like the revoke.
-async function endSSOSession(
+async function endAtlasSession(
   session: string,
   token: string | undefined,
   reqHeaders: Headers,
@@ -242,8 +245,10 @@ export async function signInLocal(formData: FormData): Promise<void> {
   const tenantID = String(formData.get("tenant_id") ?? "").trim();
   const email = String(formData.get("email") ?? "").trim();
   const password = String(formData.get("password") ?? "");
-  const target = safeRedirectTarget(
-    String(formData.get("from") ?? "/dashboard"),
+  // #3519: the way back goes to the organisation the form names.
+  const target = inTenant(
+    safeRedirectTarget(String(formData.get("from") ?? "/dashboard")),
+    formData.has("tenant_id") ? tenantID : null,
   );
 
   // #1756 — tenant_id may be empty: on a single-tenant install the
@@ -321,17 +326,35 @@ export async function signInLocal(formData: FormData): Promise<void> {
     );
   }
 
-  await setLocalSessionCookie(body.token, reqHeaders);
+  await setLocalSessionCookies(response, body.token, reqHeaders);
 
-  redirect(target);
+  redirect(afterSignIn(target));
 }
 
-// setLocalSessionCookie stores the atlas JWT the platform returned for a
-// local sign-in (password login, or an accepted invite). 1 hour matches
+// setLocalSessionCookies stores what the platform returned for a local sign-in
+// (password login, or an accepted invite): the atlas JWT, and the session
+// cookie /oauth/authorize reads (#3519), which the platform set on this
+// server's request and the browser would otherwise never get. 1 hour matches
 // AccessTokenLifetime (oauthapi.AccessTokenLifetime) and the JWT exp the
 // backend minted; the platform's JWT validator is the source of truth.
-async function setLocalSessionCookie(token: string, reqHeaders: Headers) {
+async function setLocalSessionCookies(
+  response: Response,
+  token: string,
+  reqHeaders: Headers,
+) {
   const jar = await cookies();
+  const session = sessionCookie(response);
+  if (session) {
+    jar.set(OIDC_SESSION_COOKIE, session.value, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: shouldUseSecureCookie(reqHeaders),
+      path: "/",
+      expires: session.expires,
+    });
+  } else {
+    jar.delete(OIDC_SESSION_COOKIE);
+  }
   jar.set(ATLAS_JWT_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
@@ -339,6 +362,25 @@ async function setLocalSessionCookie(token: string, reqHeaders: Headers) {
     path: "/",
     maxAge: 60 * 60,
   });
+}
+
+// sessionCookie reads the platform's session cookie off a sign-in response.
+function sessionCookie(response: Response) {
+  for (const header of response.headers.getSetCookie()) {
+    const [pair, ...attributes] = header.split(";").map((part) => part.trim());
+    const [name, ...rest] = pair.split("=");
+    const value = rest.join("=");
+    if (name !== OIDC_SESSION_COOKIE || !value) continue;
+    const expiry = attributes.find((a) =>
+      a.toLowerCase().startsWith("expires="),
+    );
+    const at = expiry ? new Date(expiry.slice("expires=".length)) : undefined;
+    return {
+      value,
+      expires: at && !Number.isNaN(at.getTime()) ? at : undefined,
+    };
+  }
+  return null;
 }
 
 // acceptInvite (#3225) sends the link's token and the chosen password to the
@@ -387,7 +429,7 @@ export async function acceptInvite(
       `/login?error=${encodeURIComponent("your account is ready; sign in")}`,
     );
   }
-  await setLocalSessionCookie(body.token, reqHeaders);
+  await setLocalSessionCookies(response, body.token, reqHeaders);
   redirect("/dashboard");
 }
 

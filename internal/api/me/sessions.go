@@ -312,8 +312,8 @@ func (h *SessionsHandler) hasUser(ctx context.Context, tenantID, userID uuid.UUI
 }
 
 // currentSessionID picks the row the request is on: the one the token was
-// minted from, else the atlas_session cookie's. The web app keeps no session
-// cookie for a password sign-in, so the token is what says.
+// minted from, else the atlas_session cookie's. The token comes first: it
+// names its own sign-in, while the cookie may be left from an earlier one.
 func currentSessionID(r *http.Request, rows []sessions.Session) string {
 	if claims := jwtmw.FromContext(r.Context()); claims != nil {
 		for _, s := range rows {

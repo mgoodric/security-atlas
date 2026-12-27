@@ -232,7 +232,9 @@ export type FixtureName =
   | "owner-assign"
   | "policies-list"
   | "risks-list"
-  | "sso-signin";
+  | "sso-signin"
+  // #3519 — a tenant of its own for authorize-signin.spec.ts.
+  | "authorize-signin";
 
 const REPO_ROOT_FROM_WEB = resolve(__dirname, "..", "..");
 

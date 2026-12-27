@@ -109,9 +109,10 @@ function applySecurityHeaders(res: NextResponse): NextResponse {
 // evaluated at build time, which fixed `localhost:8080` into the image.
 //
 // `/v1/*` is a prefix; the rest are exact. `/metrics` asks for no sign-in
-// anywhere, so web forwards it only when WEB_FORWARD_METRICS is "true". `/oauth/token` (#3224) is the one
-// /oauth/* path atlas serves to a client that only knows the web address
-// (atlas-mcp exchanging an API key). None needs the session cookie here:
+// anywhere, so web forwards it only when WEB_FORWARD_METRICS is "true".
+// Two /oauth/* paths are atlas's, each matched exactly because the others are
+// web pages: `/oauth/token` (#3224, atlas-mcp exchanging an API key) and
+// `/oauth/authorize` (#3519). None needs a session check here:
 // atlas authenticates each request itself.
 //
 // Request headers go through as received. web/peer-chain.cjs has already
@@ -126,6 +127,8 @@ function forwardedToAtlas(pathname: string): boolean {
     pathname === "/health" ||
     (pathname === "/metrics" && process.env.WEB_FORWARD_METRICS === "true") ||
     pathname === "/oauth/token" ||
+    // #3519: the browser entry point of an app signing in through atlas.
+    pathname === "/oauth/authorize" ||
     // #3335: SSO sign-in starts and finishes at atlas, which sets the
     // session cookies on the way back.
     pathname === "/auth/oidc/login" ||

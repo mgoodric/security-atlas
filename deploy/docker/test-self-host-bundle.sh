@@ -885,7 +885,7 @@ if [ "${MODE}" = "bundled" ]; then
 
     # #2024: web forwards these paths to the atlas named by ATLAS_HTTP_URL at
     # runtime, never one fixed when the image was built.
-    log "web forwarding: /health, /v1, /oauth/token, /auth/oidc"
+    log "web forwarding: /health, /v1, /oauth/token, /oauth/authorize, /auth/oidc"
     web_forwards() { # <want> <path> [curl args...]
         local want="$1" path="$2" got
         shift 2
@@ -900,6 +900,8 @@ if [ "${MODE}" = "bundled" ]; then
         --data-urlencode subject_token=not-a-key
     # #3335: atlas answers 400 (no idp named); web itself would answer 307.
     web_forwards 400 /auth/oidc/login
+    # #3519: atlas answers 400 (no response_type); web itself would answer 307.
+    web_forwards 400 /oauth/authorize
     # The forwarding target is internal; no response names it.
     RESP_HDRS="$(curl -sS -D - -o /dev/null "${WEB}/health")" || fail "web /health headers"
     if grep -i '^x-middleware-rewrite' <<<"${RESP_HDRS}" >/dev/null; then

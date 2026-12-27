@@ -338,7 +338,8 @@ https://atlas.example.com/auth/oidc/callback
 ```
 
 A sign-in that another site starts at `/auth/oidc/login` goes to the sign-in
-page instead. If your IdP has an app tile or an "initiate login URI" for this
+page instead. The page returns the person afterwards only if they were on the
+way to [`/oauth/authorize`](oauth-grants.md#signing-in-to-an-app). If your IdP has an app tile or an "initiate login URI" for this
 application, give it the address of that page, `https://atlas.example.com/login`.
 Browsers send the header atlas reads for this (`Sec-Fetch-Site`) only to HTTPS
 addresses and localhost.
@@ -368,8 +369,8 @@ up. The session
 in the web app lasts one hour, as after a password sign-in, and **Sign out**
 ends it in atlas. It does not sign the person out of the IdP.
 
-An SSO sign-in also sets atlas's own `atlas_session` cookie, which lasts seven
-days. **Sign out** ends that session too. A web session left to expire does
+A password or SSO sign-in also sets atlas's own `atlas_session` cookie, which
+lasts seven days. **Sign out** ends that session too. A web session left to expire does
 not: the sign-in page cannot end it. End it from **Settings → Active sessions** after
 signing in again, or clear the browser's cookies; on a shared computer, sign
 out before leaving.

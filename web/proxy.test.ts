@@ -328,6 +328,8 @@ describe("proxy (Next.js 16 request interceptor)", () => {
     ["/v1/oauth/token"],
     // #3224: atlas-mcp exchanges an API key with no cookie.
     ["/oauth/token"],
+    // #3519: an app's sign-in starts here, before anyone has a cookie.
+    ["/oauth/authorize"],
     ["/health"],
     // #3335: the two SSO sign-in routes, before anyone has a cookie.
     ["/auth/oidc/login"],
@@ -346,7 +348,8 @@ describe("proxy (Next.js 16 request interceptor)", () => {
   test.each([
     ["/oauth/tokenx"],
     ["/oauth/token/x"],
-    ["/oauth/authorize"],
+    ["/oauth/authorize/x"],
+    ["/oauth/authorizex"],
     // #3335: web forwards no other /auth path.
     ["/auth/local/login"],
     ["/auth/oidc/callback/x"],
