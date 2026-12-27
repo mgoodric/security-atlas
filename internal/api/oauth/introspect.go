@@ -235,6 +235,10 @@ func writeActive(w http.ResponseWriter, c jwt.AtlasClaims) {
 	if c.WebSignIn {
 		body["atlas:web_sign_in"] = true
 	}
+	// Absent means 0, as in the token.
+	if c.SessionVersion != 0 {
+		body["atlas:session_version"] = c.SessionVersion
+	}
 	// Reported for the first token of a sign-in too, which carries no claim.
 	if id := c.SignIn(); id != "" {
 		body["atlas:sign_in_id"] = id

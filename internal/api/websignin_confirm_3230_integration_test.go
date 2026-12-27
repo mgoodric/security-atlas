@@ -37,8 +37,10 @@ import (
 	"github.com/mgoodric/security-atlas/internal/auth/oauthcode"
 	"github.com/mgoodric/security-atlas/internal/auth/revocation"
 	"github.com/mgoodric/security-atlas/internal/auth/sessions"
+	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
 	"github.com/mgoodric/security-atlas/internal/auth/tokensign"
 	"github.com/mgoodric/security-atlas/internal/auth/users"
+	"github.com/mgoodric/security-atlas/internal/authz"
 	"github.com/mgoodric/security-atlas/internal/dbtest"
 	"github.com/mgoodric/security-atlas/internal/tenancy"
 )
@@ -112,10 +114,15 @@ func newEnv3230(t *testing.T) *env3230 {
 	handler.AttachTokenEndpoint(tokens)
 	handler.AttachAuthorizeEndpoint(oauth.NewAuthorizeEndpoint(oauth.AuthorizeEndpointConfig{
 		Codes: codes, Clients: clients, Sessions: sess, Users: resolver, Issuer: issuer3223,
+		// Stands in for a single-tenant install; this database holds many.
+		ImplicitTenant: func(context.Context) (uuid.UUID, error) { return uuid.MustParse(tenant), nil },
 	}))
 	handler.AttachDeviceAuthorizationEndpoint(oauth.NewDeviceAuthorizationEndpoint(clients, deviceCodes,
 		oauth.DeviceAuthorizationConfig{Issuer: issuer3223}))
-	handler.AttachDeviceApprovalEndpoint(oauth.NewDeviceApprovalEndpoint(deviceCodes, oauth.DeviceApprovalConfig{}))
+	handler.AttachDeviceApprovalEndpoint(oauth.NewDeviceApprovalEndpoint(deviceCodes, oauth.DeviceApprovalConfig{
+		SuperAdmins: superadmin.NewDBChecker(admin), Roles: authz.NewDBRolesResolver(app),
+	}))
+	tokens.AttachSuperAdminChecker(superadmin.NewDBChecker(admin))
 	srv.AttachOAuthHandler(handler)
 	srv.AttachAPIKeyStore(base.keys)
 	userStore := users.NewStoreWithAuthPool(app, admin)

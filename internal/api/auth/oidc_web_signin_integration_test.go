@@ -161,6 +161,50 @@ func TestSSOSignIn_WebTokenIsSecureBehindTLS(t *testing.T) {
 	}
 }
 
+// #3285: the session row and the token take the user's session version, or a
+// later password reset could not tell this sign-in from an older one.
+func TestSSOSignIn_SessionCarriesTheUsersSessionVersion(t *testing.T) {
+	h := newHarness(t)
+	tenant := uuid.New()
+	h.insertTenant(t, tenant, "SSO Org", "sso-org", false)
+	idp := newFakeIdP(t)
+	idp.emailVerified = true
+	h.saveSSO(t, tenant, settingsFor(idp, uuid.NewString()))
+	handler, signer := h.webHandler(t)
+	query := url.Values{"idp": {"primary"}, "tenant_id": {tenant.String()}}
+
+	browserSignIn(t, handler, idp, query)
+	var userID uuid.UUID
+	if err := h.admin.QueryRow(context.Background(),
+		`SELECT id FROM users WHERE tenant_id = $1 AND idp_issuer = $2`, tenant, idp.srv.URL).Scan(&userID); err != nil {
+		t.Fatalf("signed-in user: %v", err)
+	}
+	const version = 4
+	if _, err := h.admin.Exec(context.Background(),
+		`INSERT INTO user_session_cutoffs (user_id, not_before, version) VALUES ($1, 'epoch', $2)`, userID, version); err != nil {
+		t.Fatalf("raise session version: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = h.admin.Exec(context.Background(), `DELETE FROM user_session_cutoffs WHERE user_id = $1`, userID)
+	})
+
+	rec := browserSignIn(t, handler, idp, query)
+	sess, cookie := cookieNamed(rec, sessions.CookieName), cookieNamed(rec, "atlas_jwt")
+	if sess == nil || cookie == nil {
+		t.Fatalf("callback = %d; want a session and a token", rec.Code)
+	}
+	if n := h.count(t, `SELECT COUNT(*) FROM sessions WHERE id = $1 AND session_version = $2`, sess.Value, version); n != 1 {
+		t.Error("the session row does not carry the user's session version")
+	}
+	claims, err := signer.Verify(context.Background(), cookie.Value)
+	if err != nil {
+		t.Fatalf("verify token: %v", err)
+	}
+	if claims.SessionVersion != version {
+		t.Errorf("token session version = %d, want %d", claims.SessionVersion, version)
+	}
+}
+
 // A refused browser sign-in starts no session of either kind, and goes to the
 // sign-in page with the path the person was headed for.
 func TestSSOSignIn_RefusalSetsNoSession(t *testing.T) {
