@@ -17,14 +17,17 @@
 package oauth_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	oidc "github.com/coreos/go-oidc/v3/oidc"
 	"github.com/go-chi/chi/v5"
 
 	"github.com/mgoodric/security-atlas/internal/api/oauth"
+	"github.com/mgoodric/security-atlas/internal/auth/keystore/fsstore"
 	"github.com/mgoodric/security-atlas/internal/auth/oauthclient"
 )
 
@@ -166,5 +169,79 @@ func TestDiscovery_PKCEMethodsAndResponseTypes(t *testing.T) {
 	rts, _ := doc["response_types_supported"].([]any)
 	if len(rts) != 1 || rts[0] != "code" {
 		t.Errorf("response_types_supported = %v, want [code]", rts)
+	}
+}
+
+// #3524: a browser opens authorization_endpoint, so it follows the public
+// URL. The issuer and the endpoints a program calls stay on the issuer, and
+// nothing in the request changes the document.
+func TestDiscovery_AuthorizationEndpointUsesThePublicURL(t *testing.T) {
+	t.Parallel()
+	store, err := fsstore.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("fsstore.Open: %v", err)
+	}
+	for name, tc := range map[string]struct{ publicURL, want string }{
+		"set":            {"https://atlas.example.com", "https://atlas.example.com/oauth/authorize"},
+		"trailing slash": {"https://atlas.example.com/", "https://atlas.example.com/oauth/authorize"},
+		"base path":      {"https://example.com/atlas/", "https://example.com/atlas/oauth/authorize"},
+		"unset":          {"", testIssuer + "/oauth/authorize"},
+	} {
+		h := oauth.New(store, oauth.Config{Issuer: testIssuer, PublicURL: tc.publicURL})
+		req := httptest.NewRequest(http.MethodGet, oauth.PathDiscovery, nil)
+		req.Host = "other.example"
+		req.Header.Set("X-Forwarded-Host", "other.example")
+		req.Header.Set("X-Forwarded-Proto", "https")
+		req.Header.Set("Forwarded", "host=other.example;proto=https")
+		w := httptest.NewRecorder()
+		newRouter(h).ServeHTTP(w, req)
+		var doc map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil {
+			t.Fatalf("%s: unmarshal: %v", name, err)
+		}
+		for field, want := range map[string]string{
+			"authorization_endpoint": tc.want,
+			"issuer":                 testIssuer,
+			"jwks_uri":               testIssuer + oauth.PathJWKS,
+			"token_endpoint":         testIssuer + oauth.PathToken,
+			"revocation_endpoint":    testIssuer + oauth.PathRevoke,
+			"introspection_endpoint": testIssuer + oauth.PathIntrospect,
+		} {
+			if got := doc[field]; got != want {
+				t.Errorf("%s: %s = %v, want %v", name, field, got, want)
+			}
+		}
+	}
+}
+
+// #3524: a client library takes the document only from the issuer's own
+// address, so serving it on another one (the web app's, when the issuer is an
+// internal name) is refused by the library.
+func TestDiscovery_ClientLibraryNeedsTheIssuerAddress(t *testing.T) {
+	t.Parallel()
+	store, err := fsstore.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("fsstore.Open: %v", err)
+	}
+	srv := httptest.NewUnstartedServer(nil)
+	address := "http://" + srv.Listener.Addr().String()
+	issuer := address
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		newRouter(oauth.New(store, oauth.Config{Issuer: issuer, PublicURL: "https://atlas.example.com"})).ServeHTTP(w, r)
+	})
+	srv.Start()
+	defer srv.Close()
+
+	provider, err := oidc.NewProvider(context.Background(), address)
+	if err != nil {
+		t.Fatalf("discovery at the issuer address: %v", err)
+	}
+	if got := provider.Endpoint().AuthURL; got != "https://atlas.example.com/oauth/authorize" {
+		t.Errorf("AuthURL = %q", got)
+	}
+
+	issuer = "http://atlas.internal:8080"
+	if _, err := oidc.NewProvider(context.Background(), address); err == nil {
+		t.Error("discovery from another address than the issuer's was accepted")
 	}
 }

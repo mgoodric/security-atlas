@@ -422,6 +422,26 @@ TLS is opt-in, two ways:
 
 With neither, the Ingress is plain HTTP (dev only).
 
+With an Ingress the chart also gives atlas the address a browser uses,
+`https://<ingress.host>` with TLS and `http://<ingress.host>` without. It
+goes into the `atlas-cli login` approval link, notification links, the approval
+links for MCP write proposals, emailed invites (with SMTP configured) and the
+discovery document's `authorization_endpoint`. If that address is wrong,
+for instance when TLS ends at a load balancer in front of the Ingress, or
+there is no Ingress, set it yourself:
+
+```yaml
+atlas:
+  extraEnv:
+    - name: ATLAS_PUBLIC_BASE_URL
+      value: https://atlas.example.com
+```
+
+Without an Ingress and with it unset, the `atlas-cli login` link and
+`authorization_endpoint` use the in-cluster issuer URL, which a browser can't
+open, and the digest's notifications link is the relative path
+`/notifications`.
+
 ## Client IPs and login throttling
 
 `/auth/local/login` throttles per client IP. Browser logins reach it

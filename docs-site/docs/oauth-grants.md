@@ -32,16 +32,46 @@ Two sign-ins don't go back to the app:
 After a slow SSO sign-in, start again from the app. After a pasted token, the
 sign-in page still has the way back: sign in there with a password or SSO.
 
-Two things to check:
+One thing to check:
 
-- The bundles set `ATLAS_ISSUER_URL` to an internal name, so the
-  `authorization_endpoint` in the discovery document is not an address a
-  browser can reach. Give the app the web app's address.
 - If your own reverse proxy sends paths straight to atlas, route exactly
   `/oauth/authorize` there on the web app's host, or leave it to the web app.
   Do not route all of `/oauth/`: `/oauth/device` and `/oauth/select-tenant`
   are web pages. The sign-in page and the session cookies are on the web
   app's host, so `/oauth/authorize` must be on it too.
+
+## The discovery document
+
+`/.well-known/openid-configuration` lists where an app sends its requests.
+
+- `authorization_endpoint` is the one a browser opens. It is on
+  [`ATLAS_PUBLIC_BASE_URL`](configuration.md#email-smtp-notification-channel),
+  the web app's address. With no public URL set it is on the issuer. It never
+  comes from the request's headers.
+- `issuer`, `token_endpoint`, `jwks_uri` and the other endpoints are on
+  `ATLAS_ISSUER_URL`. Tokens carry the issuer and are checked against it.
+
+The web app forwards the document and `/.well-known/jwks.json` to atlas, so
+both can be read from the web app's address. A client library takes the
+document only from the issuer's own address. The bundles set the issuer to an
+internal name (`http://atlas:8080`, `http://atlas-edge:8080` on edge,
+`http://<release>-security-atlas-atlas:8080` with Helm), so there:
+
+- an app that can reach that name discovers from it, and sends the browser to
+  the public address;
+- an app that can't gives its library the endpoints by hand:
+  `/oauth/authorize`, `/oauth/token` and `/.well-known/jwks.json` on the web
+  app's address.
+
+On an install you configure yourself with `ATLAS_ISSUER_URL` set to the web
+app's address (the bundles fix their issuer), an app can read the document
+there, sign people in and request tokens. The document also lists
+`/oauth/revoke`, `/oauth/introspect` and `/oauth/device_authorization` on that
+address, and the web app doesn't forward them: an app that uses them needs your
+reverse proxy to route exactly those paths to atlas.
+
+Atlas issues no ID token, so a library that requires one can't
+complete a sign-in.
 
 ## How to read this page
 

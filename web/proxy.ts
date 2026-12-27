@@ -127,6 +127,10 @@ function forwardedToAtlas(pathname: string): boolean {
     pathname === "/health" ||
     (pathname === "/metrics" && process.env.WEB_FORWARD_METRICS === "true") ||
     pathname === "/oauth/token" ||
+    // #3524: what a client library reads to sign in and check tokens. Public
+    // metadata and verification keys; atlas serves both without a sign-in.
+    pathname === "/.well-known/openid-configuration" ||
+    pathname === "/.well-known/jwks.json" ||
     // #3519: the browser entry point of an app signing in through atlas.
     pathname === "/oauth/authorize" ||
     // #3335: SSO sign-in starts and finishes at atlas, which sets the

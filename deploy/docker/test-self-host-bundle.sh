@@ -902,7 +902,12 @@ if [ "${MODE}" = "bundled" ]; then
     web_forwards 400 /auth/oidc/login
     # #3519: atlas answers 400 (no response_type); web itself would answer 307.
     web_forwards 400 /oauth/authorize
-    # The forwarding target is internal; no response names it.
+    # #3524: what a client library reads; the browser's endpoint is web's.
+    web_forwards 200 /.well-known/jwks.json
+    DISCOVERY="$(curl -fsS "${WEB}/.well-known/openid-configuration")" || fail "web discovery document (#3524)"
+    grep -F "\"authorization_endpoint\":\"${WEB}/oauth/authorize\"" <<<"${DISCOVERY}" >/dev/null ||
+        fail "discovery authorization_endpoint is not the web app's address (#3524)"
+    # The forwarding target is internal; no response header names it.
     RESP_HDRS="$(curl -sS -D - -o /dev/null "${WEB}/health")" || fail "web /health headers"
     if grep -i '^x-middleware-rewrite' <<<"${RESP_HDRS}" >/dev/null; then
         fail "web sends the internal atlas address in x-middleware-rewrite (#2024)"

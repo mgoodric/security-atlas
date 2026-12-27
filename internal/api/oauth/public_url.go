@@ -28,3 +28,13 @@ func ValidatePublicURL(raw string) error {
 	}
 	return nil
 }
+
+// browserBase is the base for the URLs a person's browser opens: the public
+// URL, or the issuer when there is none. Both come from configuration, never
+// from a request.
+func browserBase(publicURL, issuer string) string {
+	if base := strings.TrimRight(publicURL, "/"); base != "" {
+		return base
+	}
+	return issuer
+}

@@ -18,7 +18,11 @@ import { redirect } from "next/navigation";
 
 import { signIn, signInLocal } from "./actions";
 import { ATLAS_JWT_COOKIE } from "@/lib/auth";
-import { authorizeReturn, authorizeTenant } from "@/lib/auth/authorize-return";
+import {
+  authorizeReturn,
+  authorizeTenant,
+  inTenant,
+} from "@/lib/auth/authorize-return";
 import {
   devTokenFlagEnabled,
   devTokenSignInAllowed,
@@ -58,7 +62,9 @@ export default async function LoginPage({
   searchParams: SearchParams;
 }) {
   const { from: rawFrom, error } = await searchParams;
-  const from = typeof rawFrom === "string" ? rawFrom : undefined;
+  // #3524: a way back keeps no tenant_id that authorize would refuse.
+  const from =
+    typeof rawFrom === "string" ? inTenant(rawFrom, null) : undefined;
   // #3519 — /oauth/authorize sent the person here to sign in. A web session
   // is not enough to go back: authorize already refused what this browser
   // holds, so returning without a new sign-in would loop.

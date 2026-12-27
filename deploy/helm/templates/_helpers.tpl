@@ -280,3 +280,13 @@ maxReplicas above 1. `lookup` answers empty under `helm template` and
 {{- end -}}
 {{- if $several -}}true{{- end -}}
 {{- end -}}
+
+{{/* The Secret the Ingress takes its TLS certificate from; empty means plain
+HTTP. */}}
+{{- define "security-atlas.ingressTlsSecret" -}}
+{{- if .Values.ingress.certManager.enabled -}}
+{{- printf "%s-tls" .Values.ingress.host -}}
+{{- else -}}
+{{- .Values.ingress.tls.existingSecret -}}
+{{- end -}}
+{{- end -}}

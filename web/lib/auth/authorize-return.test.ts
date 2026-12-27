@@ -57,6 +57,30 @@ describe("inTenant", () => {
     expect(inTenant(named, "")).toBe(WAY);
   });
 
+  // #3524: authorize refuses these after sign-in.
+  test.each(["acme", "00000000-0000-0000-0000-000000000000"])(
+    "drops %s, sent or already there",
+    (bad) => {
+      expect(inTenant(named, bad)).toBe(WAY);
+      expect(inTenant(WAY, bad)).toBe(WAY);
+      expect(inTenant(`${WAY}&tenant_id=${bad}`, null)).toBe(WAY);
+      expect(inTenant(`${WAY}&tenant_id=${bad}`, other)).toBe(
+        `${WAY}&tenant_id=${other}`,
+      );
+    },
+  );
+
+  // atlas reads these as the same ID, so they are not dropped.
+  test.each([
+    "000000000000000000002755a0009999",
+    `{${other}}`,
+    `urn:uuid:${other}`,
+  ])("keeps %s", (form) => {
+    expect(inTenant(WAY, form)).toBe(
+      `${WAY}&${new URLSearchParams({ tenant_id: form })}`,
+    );
+  });
+
   test("leaves the target alone otherwise", () => {
     expect(inTenant(named, TENANT)).toBe(named);
     expect(inTenant(named, null)).toBe(named);
