@@ -125,7 +125,11 @@ function forwardedToAtlas(pathname: string): boolean {
     pathname.startsWith("/v1/") ||
     pathname === "/health" ||
     (pathname === "/metrics" && process.env.WEB_FORWARD_METRICS === "true") ||
-    pathname === "/oauth/token"
+    pathname === "/oauth/token" ||
+    // #3335: SSO sign-in starts and finishes at atlas, which sets the
+    // session cookies on the way back.
+    pathname === "/auth/oidc/login" ||
+    pathname === "/auth/oidc/callback"
   );
 }
 

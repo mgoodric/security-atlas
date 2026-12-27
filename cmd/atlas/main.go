@@ -819,6 +819,10 @@ func main() {
 		if authPool != nil {
 			authHandler.AttachImplicitTenantResolver(authapi.PoolImplicitTenantResolver{Q: authPool})
 		}
+		// #3335: the sign-in page offers SSO only where it can finish.
+		if probe := ssoProbe(idpResolver, localAS, authPool); probe != nil {
+			authHandler.AttachSSOProbe(probe)
+		}
 		srv.AttachAuthHandler(authHandler)
 		fmt.Fprintf(os.Stderr, "atlas: auth handler wired (/auth/local/login mounted, secure_cookies=%t, local_as_enabled=%t, group_role_derivation=on, oidc_idp_source=%s)\n",
 			secureCookies, localAS != nil, oidcSource)
