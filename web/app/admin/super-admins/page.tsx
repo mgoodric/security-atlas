@@ -13,6 +13,9 @@
 //   - per-row actions menu → Demote opens a confirmation dialog;
 //     withheld, with the reason, from the last super admin (#2090)
 //
+// A second table lists ended grants (#3530): who, when and why, from the same
+// response.
+//
 // LOAD-BEARING UX: the demote dialog includes a prominent warning that
 // the operation is irreversible without DB access. Mirrors the slice-
 // 060 self-demotion guard idiom.
@@ -60,15 +63,14 @@ import {
 import { RowActions } from "@/components/ui/row-actions";
 import { lastSuperAdminReason } from "@/components/admin/last-holder";
 import { superAdminDirectory } from "@/components/admin/super-admin-directory";
+import { endedGrantCause } from "@/components/admin/ended-grant-cause";
 import { Person } from "@/components/ui/person";
 import { resolvePerson } from "@/lib/person";
-import type { SuperAdminRow } from "@/lib/api/admin";
+import type { SuperAdminListResponse, SuperAdminRow } from "@/lib/api/admin";
 import { PageShell } from "@/components/shell/page-shell";
 import { Term } from "@/components/help/term";
 import { Timestamp } from "@/components/ui/timestamp";
 import { upstreamErrorMessage } from "@/lib/api/_shared";
-
-type SuperAdminListResponse = { items: SuperAdminRow[] };
 
 const GRANT_KINDS: readonly EntityKind[] = ["user"];
 
@@ -88,12 +90,18 @@ export default function SuperAdminsPage() {
       if (!res.ok) {
         throw new Error(await upstreamErrorMessage(res));
       }
-      const body = (await res.json()) as SuperAdminListResponse;
-      return body.items ?? [];
+      const body = (await res.json()) as Partial<SuperAdminListResponse>;
+      return { items: body.items ?? [], ended: body.ended ?? [] };
     },
   });
-  // #2385: names come from the list (cross-tenant), not /v1/people.
-  const directory = useMemo(() => superAdminDirectory(data ?? []), [data]);
+  const items = data?.items ?? [];
+  const ended = data?.ended ?? [];
+  // #2385: names come from the list (cross-tenant), not /v1/people. Current
+  // holders go last, so their names win.
+  const directory = useMemo(
+    () => superAdminDirectory([...(data?.ended ?? []), ...(data?.items ?? [])]),
+    [data],
+  );
   const nameOf = (s: SuperAdminRow) => resolvePerson(s.user_id, directory).text;
 
   const grantMutation = useMutation({
@@ -264,7 +272,7 @@ export default function SuperAdminsPage() {
                 The list endpoint returned an error. Refresh to retry.
               </AlertDescription>
             </Alert>
-          ) : (data ?? []).length === 0 ? (
+          ) : items.length === 0 ? (
             <div className="rounded-lg border border-dashed p-12 text-center text-sm text-muted-foreground">
               No super admins. This should be impossible after first install —
               bootstrap always provisions one. Check the migration ran.
@@ -280,7 +288,7 @@ export default function SuperAdminsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {(data ?? []).map((s) => (
+                {items.map((s) => (
                   <TableRow
                     key={s.user_id}
                     data-testid={`super-admin-row-${s.user_id}`}
@@ -318,7 +326,7 @@ export default function SuperAdminsPage() {
                           {
                             id: "demote",
                             label: "Demote",
-                            disabledReason: lastSuperAdminReason(s, data ?? []),
+                            disabledReason: lastSuperAdminReason(s, items),
                             onSelect: () => {
                               setDemoteError(null);
                               setDemoteTarget(s);
@@ -327,6 +335,56 @@ export default function SuperAdminsPage() {
                           },
                         ]}
                       />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Ended grants</CardTitle>
+          <CardDescription>
+            Super admin grants that have ended, newest first. Up to the 50 most
+            recent are shown.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {isLoading ? (
+            <div className="text-sm text-muted-foreground">Loading…</div>
+          ) : isError ? (
+            <div className="text-sm text-muted-foreground">
+              Could not load ended grants.
+            </div>
+          ) : ended.length === 0 ? (
+            <div className="text-sm text-muted-foreground">
+              No super admin grant has ended.
+            </div>
+          ) : (
+            <Table data-testid="ended-grants-table">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Identity</TableHead>
+                  <TableHead>Cause</TableHead>
+                  <TableHead>Ended</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {ended.map((e) => (
+                  <TableRow key={e.id} data-testid={`ended-grant-row-${e.id}`}>
+                    <TableCell>
+                      <Person
+                        id={e.user_id}
+                        directory={directory}
+                        className="font-medium"
+                      />
+                    </TableCell>
+                    <TableCell>{endedGrantCause(e.cause)}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      <Timestamp value={e.ended_at} style="datetime" />
                     </TableCell>
                   </TableRow>
                 ))}

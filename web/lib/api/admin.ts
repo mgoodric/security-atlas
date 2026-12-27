@@ -210,7 +210,7 @@ export async function patchFeatureFlag(
 // ===== Slice 142 — super_admin management surface =====
 //
 // Wire shape mirrors `internal/api/adminsuperadmins/handler.go`:
-//   GET    /v1/admin/super-admins              -> list of super_admin rows
+//   GET    /v1/admin/super-admins              -> super_admin rows + ended grants
 //   POST   /v1/admin/super-admins              -> grant a super_admin
 //   DELETE /v1/admin/super-admins/{user_id}    -> demote a super_admin (204)
 //
@@ -230,14 +230,28 @@ export type SuperAdminRow = {
   can_sign_in?: boolean;
 };
 
-export type SuperAdminListResponse = { items: SuperAdminRow[] };
+// #3530: one ended grant, newest first.
+export type EndedSuperAdminGrant = {
+  id: string;
+  user_id: string;
+  ended_at: string;
+  // Absent when the account is gone or cannot be named.
+  display_name?: string;
+  // Absent when the audit record carries none.
+  cause?: "demoted" | "membership_removed" | "account_reactivated";
+};
+
+export type SuperAdminListResponse = {
+  items: SuperAdminRow[];
+  ended: EndedSuperAdminGrant[];
+};
 
 export async function listSuperAdmins(
   bearer: string,
-): Promise<SuperAdminRow[]> {
+): Promise<SuperAdminListResponse> {
   const res = await apiFetch(`/v1/admin/super-admins`, bearer);
-  const body = (await res.json()) as SuperAdminListResponse;
-  return body.items ?? [];
+  const body = (await res.json()) as Partial<SuperAdminListResponse>;
+  return { items: body.items ?? [], ended: body.ended ?? [] };
 }
 
 export async function grantSuperAdmin(

@@ -44,6 +44,23 @@ it, an operator can set the password with `atlas-cli users reset-password`.
 The check looks at what last set the password, not at who chose it. Before you
 grant, confirm with the person that they changed their password themselves.
 
+## Ended grants
+
+The page lists up to the 50 most recent grants that have ended, newest first:
+whose it was, when it ended and why.
+
+- **Removed by a super admin**: the holder was demoted on this page.
+- **Ended with a membership**: the membership of the account holding the grant
+  was removed.
+- **Ended when the account was reactivated**: SCIM reactivated the account while
+  another super admin could sign in.
+- **Not recorded**: the record says no cause. Demotions recorded before this
+  list was added read this way.
+
+The list names the person whose grant ended, not who ended it or their
+organisation. A deleted account reads "Unknown". Super admins are not sent a
+notification when a grant ends, so look here.
+
 ## Who can do this
 
 Only super admins.
