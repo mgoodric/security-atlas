@@ -70,6 +70,17 @@ describe("inTenant", () => {
     },
   );
 
+  // atlas reads these as the same ID, so they are not dropped.
+  test.each([
+    "000000000000000000002755a0009999",
+    `{${other}}`,
+    `urn:uuid:${other}`,
+  ])("keeps %s", (form) => {
+    expect(inTenant(WAY, form)).toBe(
+      `${WAY}&${new URLSearchParams({ tenant_id: form })}`,
+    );
+  });
+
   test("leaves the target alone otherwise", () => {
     expect(inTenant(named, TENANT)).toBe(named);
     expect(inTenant(named, null)).toBe(named);

@@ -5,7 +5,18 @@ import { safeRedirectTarget } from "@/lib/safe-redirect";
 
 const AUTHORIZE = "/oauth/authorize?";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const NIL_UUID = "00000000-0000-0000-0000-000000000000";
+
+// accepted says authorize would take value as a tenant_id. It reads the forms
+// atlas does: with or without dashes, braces or urn:uuid:, and never the nil ID.
+function accepted(value: string): boolean {
+  const bare = value.replace(/^(?:urn:uuid:(.{36})|\{(.{36})\})$/i, "$1$2");
+  const hex = /^[0-9a-f]{32}$/i.test(bare)
+    ? bare
+    : UUID.test(bare)
+      ? bare.replaceAll("-", "")
+      : "";
+  return /[^0]/.test(hex);
+}
 
 // authorizeReturn is from when it is this install's own authorize request,
 // else null.
@@ -36,7 +47,7 @@ export function inTenant(target: string, tenant: string | null): string {
   const query = new URLSearchParams(target.slice(AUTHORIZE.length));
   const named = tenant ?? query.get("tenant_id");
   if (named === null) return target;
-  const next = UUID.test(named) && named !== NIL_UUID ? named : "";
+  const next = accepted(named) ? named : "";
   if (next === query.get("tenant_id")) return target;
   if (next === "" && !query.has("tenant_id")) return target;
   if (next) query.set("tenant_id", next);

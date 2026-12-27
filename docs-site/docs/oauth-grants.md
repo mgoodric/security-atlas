@@ -63,8 +63,9 @@ internal name (`http://atlas:8080`, `http://atlas-edge:8080` on edge,
   `/oauth/authorize`, `/oauth/token` and `/.well-known/jwks.json` on the web
   app's address.
 
-Discovery from the web app's address works when `ATLAS_ISSUER_URL` is that
-address. Atlas issues no ID token, so a library that requires one can't
+Discovery from the web app's address works only on an install you configure
+yourself with `ATLAS_ISSUER_URL` set to that address; the bundles fix their
+issuer. Atlas issues no ID token, so a library that requires one can't
 complete a sign-in.
 
 ## How to read this page
