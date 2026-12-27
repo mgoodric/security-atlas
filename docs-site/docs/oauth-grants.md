@@ -63,9 +63,14 @@ internal name (`http://atlas:8080`, `http://atlas-edge:8080` on edge,
   `/oauth/authorize`, `/oauth/token` and `/.well-known/jwks.json` on the web
   app's address.
 
-Discovery from the web app's address works only on an install you configure
-yourself with `ATLAS_ISSUER_URL` set to that address; the bundles fix their
-issuer. Atlas issues no ID token, so a library that requires one can't
+On an install you configure yourself with `ATLAS_ISSUER_URL` set to the web
+app's address (the bundles fix their issuer), an app can read the document
+there, sign people in and request tokens. The document also lists
+`/oauth/revoke`, `/oauth/introspect` and `/oauth/device_authorization` on that
+address, and the web app doesn't forward them: an app that uses them needs your
+reverse proxy to route exactly those paths to atlas.
+
+Atlas issues no ID token, so a library that requires one can't
 complete a sign-in.
 
 ## How to read this page

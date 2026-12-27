@@ -6,8 +6,9 @@ import { safeRedirectTarget } from "@/lib/safe-redirect";
 const AUTHORIZE = "/oauth/authorize?";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// accepted says authorize would take value as a tenant_id. It reads the forms
-// atlas does: with or without dashes, braces or urn:uuid:, and never the nil ID.
+// accepted says authorize would take value as a tenant_id: a UUID with or
+// without dashes, braces or urn:uuid:, other than the nil ID. atlas also takes
+// some other wrappings, which this drops.
 function accepted(value: string): boolean {
   const bare = value.replace(/^(?:urn:uuid:(.{36})|\{(.{36})\})$/i, "$1$2");
   const hex = /^[0-9a-f]{32}$/i.test(bare)
