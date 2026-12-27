@@ -178,6 +178,10 @@ test.describe("super_admin management page", () => {
     });
 
     await authedPage.goto("/admin/super-admins");
+    // This response carries no ended list, which is not the same as none.
+    await expect(
+      authedPage.getByTestId("ended-grants-unavailable"),
+    ).toBeVisible();
     await authedPage
       .getByTestId(`super-admin-actions-${SEED_BOOTSTRAP.user_id}`)
       .click();

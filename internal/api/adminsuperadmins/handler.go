@@ -49,6 +49,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -144,9 +145,8 @@ type superAdminWire struct {
 }
 
 // endedWire is one ended grant, read from super_admin_audit_log. It names the
-// person whose grant ended and nobody else: not who ended it, not their
-// organisation, and no email. A super_admin may have had no other sight of
-// those.
+// person whose grant ended. Who ended it, their organisation and any email are
+// left out because the list does not need them.
 type endedWire struct {
 	ID          string    `json:"id"`
 	UserID      string    `json:"user_id"`
@@ -159,7 +159,8 @@ type endedWire struct {
 // listResponse is GET /v1/admin/super-admins.
 type listResponse struct {
 	Items []superAdminWire `json:"items"`
-	Ended []endedWire      `json:"ended"`
+	// Ended is null when the ended grants could not be read.
+	Ended []endedWire `json:"ended"`
 }
 
 // grantRequest is POST /v1/admin/super-admins.
@@ -178,7 +179,9 @@ type grantRequest struct {
 // (#2385), by display_name only (#2684: its email is never sent);
 // without it the display fields are `null`.
 //
-// `ended` holds the last endedLimit ended grants (#3530).
+// `ended` holds the last endedLimit ended grants (#3530). Failing to read them
+// is logged and does not fail the request: the holders, and Demote on them,
+// matter more.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	if !requireSuperAdmin(w, r) {
 		return
@@ -283,8 +286,8 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	ended, err := h.endedGrants(r.Context())
 	if err != nil {
-		httperr.WriteInternal(w, r, "list ended super_admin grants", err)
-		return
+		slog.ErrorContext(r.Context(), "adminsuperadmins: list ended grants", "error", err)
+		ended = nil
 	}
 	httpresp.WriteJSON(w, http.StatusOK, listResponse{Items: items, Ended: ended})
 }

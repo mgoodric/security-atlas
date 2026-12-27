@@ -91,11 +91,11 @@ export default function SuperAdminsPage() {
         throw new Error(await upstreamErrorMessage(res));
       }
       const body = (await res.json()) as Partial<SuperAdminListResponse>;
-      return { items: body.items ?? [], ended: body.ended ?? [] };
+      return { items: body.items ?? [], ended: body.ended ?? null };
     },
   });
   const items = data?.items ?? [];
-  const ended = data?.ended ?? [];
+  const ended = data?.ended ?? null;
   // #2385: names come from the list (cross-tenant), not /v1/people. Current
   // holders go last, so their names win.
   const directory = useMemo(
@@ -349,14 +349,18 @@ export default function SuperAdminsPage() {
           <CardTitle>Ended grants</CardTitle>
           <CardDescription>
             Super admin grants that have ended, newest first. Up to the 50 most
-            recent are shown.
+            recent are shown. Someone listed here may hold super admin again;
+            the table above shows who holds it now.
           </CardDescription>
         </CardHeader>
         <CardContent>
           {isLoading ? (
             <div className="text-sm text-muted-foreground">Loading…</div>
-          ) : isError ? (
-            <div className="text-sm text-muted-foreground">
+          ) : isError || ended === null ? (
+            <div
+              className="text-sm text-muted-foreground"
+              data-testid="ended-grants-unavailable"
+            >
               Could not load ended grants.
             </div>
           ) : ended.length === 0 ? (

@@ -77,7 +77,7 @@ var RouteSpecs = []RouteSpec{
 	{Method: "GET", Path: "/v1/admin/samples/export", Tag: "admin-samples", Tier: "adminBearer", Internal: false, Summary: "GET /v1/admin/samples/export"},
 	{Method: "GET", Path: "/v1/admin/scim-credentials", Tag: "admin-scim-credentials", Tier: "adminBearer", Internal: false, Summary: "GET /v1/admin/scim-credentials"},
 	{Method: "GET", Path: "/v1/admin/sso", Tag: "admin-sso", Tier: "adminBearer", Internal: false, Summary: "GET /v1/admin/sso"},
-	{Method: "GET", Path: "/v1/admin/super-admins", Tag: "admin-super-admins", Tier: "adminBearer", Internal: false, Summary: "GET /v1/admin/super-admins"},
+	{Method: "GET", Path: "/v1/admin/super-admins", Tag: "admin-super-admins", Tier: "adminBearer", Internal: false, Summary: "GET /v1/admin/super-admins — super_admins, and the newest ended grants (#3530)"},
 	{Method: "GET", Path: "/v1/admin/tenants", Tag: "admin-tenants", Tier: "adminBearer", Internal: false, Summary: "GET /v1/admin/tenants"},
 	{Method: "GET", Path: "/v1/admin/users", Tag: "admin-users", Tier: "adminBearer", Internal: false, Summary: "GET /v1/admin/users"},
 	{Method: "GET", Path: "/v1/admin/users/{id}", Tag: "admin-users", Tier: "adminBearer", Internal: false, Summary: "GET /v1/admin/users/{id}"},

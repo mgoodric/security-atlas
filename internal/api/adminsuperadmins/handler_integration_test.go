@@ -36,6 +36,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mgoodric/security-atlas/internal/api/adminsuperadmins"
@@ -682,5 +683,89 @@ func TestList_EndedGrants_OrderCapAndUnknowns(t *testing.T) {
 		if e.(map[string]any)["user_id"] == reactivated.String() {
 			t.Fatal("an older row displaced a newer one")
 		}
+	}
+}
+
+// #3530: a person granted again after an end is a holder, and the earlier end
+// stays in the list.
+func TestList_EndedGrants_GrantedAgain(t *testing.T) {
+	resetSuperAdmins(t)
+	tenantID := seedTenant(t, "Tenant for granted again")
+	actorID, targetID := uuid.New(), uuid.New()
+	seedAccount(t, tenantID, actorID)
+	seedSuperAdmin(t, actorID, "bootstrap_first_install")
+	seedAccount(t, tenantID, targetID)
+	seedSuperAdmin(t, targetID, "manual_grant")
+	h := newRouter(t, tenantID, actorID, true)
+
+	res, _ := doRequest(t, h, http.MethodDelete, "/v1/admin/super-admins/"+targetID.String(), nil)
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("demote: %d", res.StatusCode)
+	}
+	res, body := doRequest(t, h, http.MethodPost, "/v1/admin/super-admins",
+		map[string]any{"user_id": targetID.String()})
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("grant again: %d %v", res.StatusCode, body)
+	}
+
+	res, body = doRequest(t, h, http.MethodGet, "/v1/admin/super-admins", nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("list: %d %v", res.StatusCode, body)
+	}
+	for _, key := range []string{"items", "ended"} {
+		rows, _ := body[key].([]any)
+		n := 0
+		for _, r := range rows {
+			if r.(map[string]any)["user_id"] == targetID.String() {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s has %d rows for the person, want 1: %v", key, n, body[key])
+		}
+	}
+}
+
+// failAuditRead fails every query that reads super_admin_audit_log.
+type failAuditRead struct{}
+
+func (failAuditRead) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if !strings.Contains(d.SQL, "super_admin_audit_log") {
+		return ctx
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	cancel()
+	return ctx
+}
+
+func (failAuditRead) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// #3530: when the ended grants cannot be read, the holders are still listed
+// and `ended` is null, not empty.
+func TestList_EndedGrantsUnreadableKeepsHolders(t *testing.T) {
+	resetSuperAdmins(t)
+	tenantID := seedTenant(t, "Tenant for unreadable ended grants")
+	actorID := uuid.New()
+	seedAccount(t, tenantID, actorID)
+	seedSuperAdmin(t, actorID, "bootstrap_first_install")
+
+	cfg := appPool.Config()
+	cfg.ConnConfig.Tracer = failAuditRead{}
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+
+	h := newRouterWith(t, adminsuperadmins.New(pool).SetAuthPool(adminPool), tenantID, actorID, true)
+	res, body := doRequest(t, h, http.MethodGet, "/v1/admin/super-admins", nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("list: %d %v", res.StatusCode, body)
+	}
+	if items, _ := body["items"].([]any); len(items) != 1 {
+		t.Errorf("items = %v, want the one holder", body["items"])
+	}
+	if ended, present := body["ended"]; !present || ended != nil {
+		t.Errorf("ended = %v (present %v), want null", ended, present)
 	}
 }

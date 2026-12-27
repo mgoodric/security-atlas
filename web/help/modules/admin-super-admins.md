@@ -57,6 +57,9 @@ whose it was, when it ended and why.
 - **Not recorded**: the record says no cause. Demotions recorded before this
   list was added read this way.
 
+Someone listed here may hold super admin again; the table of current super
+admins shows who holds it now.
+
 The list names the person whose grant ended, not who ended it or their
 organisation. A deleted account reads "Unknown". Super admins are not sent a
 notification when a grant ends, so look here.

@@ -243,7 +243,9 @@ export type EndedSuperAdminGrant = {
 
 export type SuperAdminListResponse = {
   items: SuperAdminRow[];
-  ended: EndedSuperAdminGrant[];
+  // null when the platform did not send the list: it could not read it, or
+  // it predates it. An empty list means no grant has ended.
+  ended: EndedSuperAdminGrant[] | null;
 };
 
 export async function listSuperAdmins(
@@ -251,7 +253,7 @@ export async function listSuperAdmins(
 ): Promise<SuperAdminListResponse> {
   const res = await apiFetch(`/v1/admin/super-admins`, bearer);
   const body = (await res.json()) as Partial<SuperAdminListResponse>;
-  return { items: body.items ?? [], ended: body.ended ?? [] };
+  return { items: body.items ?? [], ended: body.ended ?? null };
 }
 
 export async function grantSuperAdmin(

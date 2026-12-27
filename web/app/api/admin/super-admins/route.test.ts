@@ -41,11 +41,20 @@ describe("GET /api/admin/super-admins", () => {
     expect(await res.json()).toEqual({ items: [HOLDER], ended: [ENDED] });
   });
 
-  test("returns an empty ended list when upstream sends none", async () => {
-    upstream({ items: [HOLDER] });
+  test("keeps an empty ended list empty", async () => {
+    upstream({ items: [HOLDER], ended: [] });
     const res = await GET();
     expect(await res.json()).toEqual({ items: [HOLDER], ended: [] });
   });
+
+  test.each([{}, { ended: null }])(
+    "does not report a missing ended list as empty: %o",
+    async (extra) => {
+      upstream({ items: [HOLDER], ...extra });
+      const res = await GET();
+      expect(await res.json()).toEqual({ items: [HOLDER], ended: null });
+    },
+  );
 
   test("passes a refusal through with no list", async () => {
     upstream({ error: "super_admin required" }, 403);
