@@ -33,11 +33,12 @@
 //     redemption. A later mutation (e.g., admin removes user from
 //     tenant) cannot retroactively change the JWT's scope. This is
 //     the standard OAuth eventual-eviction shape (slice 190 R2).
-//   - P0-188-4 (no super_admin elevation): the snapshot reads
-//     super_admin from the live `super_admins` table for the
-//     approver's user_id; it cannot be set true synthetically. It is
-//     never taken from the credential's IsAdmin bit, which a
-//     tenant-scoped admin credential also carries (#1850, #1757).
+//   - P0-188-4 (no super_admin elevation): the snapshot holds
+//     super_admin only when the approver's token carries it and the
+//     live `super_admins` table has the approver's user_id; it cannot
+//     be set true synthetically. It is never taken from the
+//     credential's IsAdmin bit, which a tenant-scoped admin credential
+//     also carries (#1850, #1757).
 //   - Live roles (#2505): the snapshot's roles are the approver's live
 //     user_roles in the tenant, read at approval. They are never the
 //     credential's OwnerRoles: for a JWT session that is the role claim,
@@ -73,8 +74,9 @@ type DeviceApprovalEndpoint struct {
 type DeviceApprovalConfig struct {
 	Now func() time.Time
 
-	// SuperAdmins re-reads `super_admins` for the approver. Nil fails
-	// closed: no device-code token carries super_admin.
+	// SuperAdmins re-reads `super_admins` for the approver. A device-code
+	// token carries super_admin when the approver's token does and this
+	// grant exists. Nil fails closed: no device-code token carries it.
 	SuperAdmins superadmin.Checker
 
 	// Roles reads the approver's live user_roles in the tenant, which

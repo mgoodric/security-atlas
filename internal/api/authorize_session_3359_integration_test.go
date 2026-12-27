@@ -163,6 +163,25 @@ func (e *env3230) codeToken3359(t *testing.T, clientID, tenantID string) string 
 	})
 }
 
+// deviceApprovedWith3359 is a command-line login approved with token.
+func (e *env3230) deviceApprovedWith3359(t *testing.T, token string) string {
+	t.Helper()
+	status, auth := e.call(t, http.MethodPost, oauth.PathDeviceAuthorization, "",
+		"application/x-www-form-urlencoded", url.Values{"client_id": {e.clientID}}.Encode())
+	userCode, _ := auth["user_code"].(string)
+	deviceCode, _ := auth["device_code"].(string)
+	if status != http.StatusOK {
+		t.Fatalf("device_authorization = %d", status)
+	}
+	if status, _ := e.call(t, http.MethodPost, oauth.PathDeviceApprove, token, "application/json",
+		`{"user_code":"`+userCode+`"}`); status != http.StatusOK {
+		t.Fatalf("device approve = %d", status)
+	}
+	return e.grant(t, url.Values{
+		"grant_type": {oauth.GrantTypeDeviceCode}, "client_id": {e.clientID}, "device_code": {deviceCode},
+	})
+}
+
 func (e *env3230) exchangeInto3359(t *testing.T, token, tenantID string) int {
 	t.Helper()
 	status, _ := e.exchange(t, url.Values{
@@ -181,20 +200,7 @@ func TestAuthorize_BoundClientGetsACodeForItsTenant(t *testing.T) {
 
 	token := e.codeToken3359(t, e.clientID, "")
 	// A command-line login approved with that token stays in the tenant too.
-	status, auth := e.call(t, http.MethodPost, oauth.PathDeviceAuthorization, "",
-		"application/x-www-form-urlencoded", url.Values{"client_id": {e.clientID}}.Encode())
-	userCode, _ := auth["user_code"].(string)
-	deviceCode, _ := auth["device_code"].(string)
-	if status != http.StatusOK {
-		t.Fatalf("device_authorization = %d", status)
-	}
-	if status, _ := e.call(t, http.MethodPost, oauth.PathDeviceApprove, token, "application/json",
-		`{"user_code":"`+userCode+`"}`); status != http.StatusOK {
-		t.Fatalf("device approve = %d", status)
-	}
-	device := e.grant(t, url.Values{
-		"grant_type": {oauth.GrantTypeDeviceCode}, "client_id": {e.clientID}, "device_code": {deviceCode},
-	})
+	device := e.deviceApprovedWith3359(t, token)
 
 	for name, tok := range map[string]string{
 		"code": token, "exchanged": e.switchTenant(t, token), "device": device,
@@ -228,6 +234,28 @@ func TestAuthorize_UnboundClientGetsEveryTenantOfThePerson(t *testing.T) {
 	}
 	if got := e.exchangeInto3359(t, token, second); got != http.StatusOK {
 		t.Errorf("exchange into the other tenant = %d; want 200", got)
+	}
+	// A super admin approves a device, and the device is one too.
+	device, err := e.signer.Verify(context.Background(), e.deviceApprovedWith3359(t, token))
+	if err != nil {
+		t.Fatalf("verify device token: %v", err)
+	}
+	if !device.SuperAdmin {
+		t.Error("device token has no super_admin")
+	}
+}
+
+func TestAuthorize_RevokedSessionGoesToSignIn(t *testing.T) {
+	e := newEnv3230(t)
+	tag, err := e.admin.Exec(context.Background(),
+		`UPDATE sessions SET revoked_at = now() WHERE id = $1`, e.session.Value)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("revoke: %d rows, %v", tag.RowsAffected(), err)
+	}
+
+	loc := e.authorize3359(t, e.clientID, "", uuid.NewString()+uuid.NewString())
+	if loc.Path != "/auth/oidc/login" || loc.Query().Get("code") != "" {
+		t.Fatalf("authorize redirected to %s; want sign-in and no code", loc.Path)
 	}
 }
 

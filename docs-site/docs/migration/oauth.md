@@ -203,7 +203,8 @@ the upgrade binds every unbound client, public ones included
 (`cli-public`, and any device-flow or authorize probe client you
 issued). Device-code and authorization-code tokens carry the user's
 tenant either way, so a bound public client still works for its
-users. If a public client must stay unbound, re-issue it with
+users. An authorization code from a bound client covers only that
+client's tenant, and its token carries no `super_admin`. If a public client must stay unbound, re-issue it with
 `atlas-cli oauth issue-client <new-name> --unbound` and hand out the new
 `client_id`. A bound client cannot be unbound in place.
 
