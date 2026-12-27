@@ -14,9 +14,11 @@ import {
   type Page,
 } from "@playwright/test";
 
-import { DEMO_TENANT_ID } from "./seed";
-
 const REPO_ROOT = resolve(__dirname, "..", "..");
+// The spec's own tenant, and a second row so that the sign-in page asks which
+// one, whatever tenants other specs have created (#3526).
+const TENANT = "00000000-0000-0000-0000-2755a0003232";
+const OTHER_TENANT = "00000000-0000-0000-0000-2755b0003232";
 const atlasURL = process.env.ATLAS_HTTP_URL || "http://localhost:8080";
 
 function atlasCLI(args: string[], input?: string): string {
@@ -45,12 +47,16 @@ test.describe("device-code approval page", () => {
   const password = randomBytes(18).toString("base64url");
   const email = `device-login-${randomUUID()}@example.invalid`;
   const userID = randomUUID();
-  const vars = { tenant: DEMO_TENANT_ID, uid: userID, email };
+  const vars = { tenant: TENANT, uid: userID, email };
   let clientID = "";
 
   test.beforeAll(() => {
     psql(
       `BEGIN;
+       INSERT INTO tenants (id, name, is_bootstrap_tenant)
+         VALUES (:'tenant', 'Device login (e2e)', false),
+                (:'other', 'Device login, second (e2e)', false)
+         ON CONFLICT DO NOTHING;
        SELECT set_config('app.current_tenant', :'tenant', true);
        INSERT INTO users (id, tenant_id, email, display_name, status)
          VALUES (:'uid', :'tenant', :'email', 'Device Login E2E', 'active');
@@ -62,6 +68,7 @@ test.describe("device-code approval page", () => {
        COMMIT;`,
       {
         ...vars,
+        other: OTHER_TENANT,
         hash: atlasCLI(["bootstrap", "hash-password"], password),
       },
     );
@@ -113,9 +120,7 @@ test.describe("device-code approval page", () => {
     await page.goto(`/oauth/device?user_code=${userCode}`);
     await expect(page).toHaveURL(/\/login\?from=/);
 
-    // Several tenants in the shared e2e database show a Tenant ID field.
-    const tenantField = page.getByLabel("Tenant ID");
-    if (await tenantField.isVisible()) await tenantField.fill(DEMO_TENANT_ID);
+    await page.getByLabel("Tenant ID").fill(TENANT);
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Sign in" }).first().click();
