@@ -429,7 +429,11 @@ describe("signInLocal with a way back to authorize (#3519)", () => {
   expiry.setMilliseconds(0);
   const value = crypto.randomUUID();
 
-  const signInWith = async (from: string, setCookieHeader: string | null) => {
+  const signInWith = async (
+    from: string,
+    setCookieHeader: string | null,
+    tenant?: string,
+  ) => {
     const headers = new Headers({ "Content-Type": "application/json" });
     if (setCookieHeader) headers.append("Set-Cookie", setCookieHeader);
     vi.stubGlobal(
@@ -440,6 +444,7 @@ describe("signInLocal with a way back to authorize (#3519)", () => {
     fd.set("email", "person@example.invalid");
     fd.set("password", crypto.randomUUID());
     fd.set("from", from);
+    if (tenant !== undefined) fd.set("tenant_id", tenant);
     return redirectOf(signInLocal(fd));
   };
 
@@ -458,6 +463,15 @@ describe("signInLocal with a way back to authorize (#3519)", () => {
         path: "/",
         expires: expiry,
       }),
+    );
+  });
+
+  test.each([
+    ["another organisation", "b", `${way}&tenant_id=b`],
+    ["a cleared field", "", way],
+  ])("takes the way back to %s", async (_name, sent, back) => {
+    expect(await signInWith(`${way}&tenant_id=a`, upstream, sent)).toBe(
+      `/login/continue?from=${encodeURIComponent(back)}`,
     );
   });
 

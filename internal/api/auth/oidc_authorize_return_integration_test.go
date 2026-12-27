@@ -71,3 +71,24 @@ func TestSSOSignIn_AnExpiredFlowHasNoWayBack(t *testing.T) {
 		t.Fatalf("error/from = %q %q", loc.Query().Get("error"), loc.Query().Get("from"))
 	}
 }
+
+func TestSSOSignIn_AuthorizeWayBackFollowsTheChosenTenant(t *testing.T) {
+	h := newHarness(t)
+	tenant, other := uuid.New(), uuid.New()
+	h.insertTenant(t, tenant, "SSO Org", "sso-org", false)
+	h.insertTenant(t, other, "Other Org", "other-org", false)
+	idp := newFakeIdP(t)
+	idp.emailVerified = true
+	h.saveSSO(t, tenant, settingsFor(idp, "s3cret"))
+	handler, _ := h.webHandler(t)
+	h.insertUser(t, other, seedUser{subject: "someone-else", issuer: "https://other.example"})
+
+	// The request named one organisation; the person entered another.
+	way := "/oauth/authorize?client_id=c&tenant_id="
+	rec := browserSignIn(t, handler, idp, url.Values{
+		"idp": {"primary"}, "tenant_id": {tenant.String()}, "return_to": {way + other.String()},
+	})
+	if want := way + tenant.String(); rec.Code != http.StatusFound || rec.Header().Get("Location") != want {
+		t.Fatalf("callback = %d Location %q; want %q", rec.Code, rec.Header().Get("Location"), want)
+	}
+}

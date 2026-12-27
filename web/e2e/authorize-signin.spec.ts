@@ -197,6 +197,15 @@ test("a signed-out person signs in with a password and reaches the app", async (
   const request = authorizeRequest(unbound, TENANT);
   await page.goto(request.url);
   await expect(page).toHaveURL(/\/login\?from=/);
+  // The page shows the organisation, and the person can change or clear it.
+  for (const label of ["Tenant ID", "Organisation ID for SSO"]) {
+    const field = page.getByLabel(label);
+    await expect(field).toBeVisible();
+    await expect(field).toHaveValue(TENANT);
+    await field.clear();
+    await expect(field).toHaveValue("");
+    await field.fill(TENANT);
+  }
 
   await enterPassword(page, `not ${PASSWORD}`);
   await expect(page.getByText("invalid credentials")).toBeVisible();
@@ -234,6 +243,34 @@ test("a signed-out person signs in with SSO and reaches the app", async ({
   const request = authorizeRequest(bound);
   await page.goto(request.url);
   await expect(page).toHaveURL(/\/login\?from=/);
+  await expect(page.getByLabel("Organisation ID for SSO")).toHaveValue(TENANT);
   await page.getByRole("button", { name: "Continue with SSO" }).click();
   await expectSignedIn(page, bound, request);
+});
+
+// The request names another organisation; the person enters their own.
+for (const [way, label] of [
+  ["a password", "Tenant ID"],
+  ["SSO", "Organisation ID for SSO"],
+]) {
+  test(`with ${way}, the organisation the person enters is the one signed in to`, async ({
+    page,
+  }) => {
+    const request = authorizeRequest(unbound, randomUUID());
+    await page.goto(request.url);
+    await page.getByLabel(label).fill(TENANT);
+    if (way === "SSO") {
+      await page.getByRole("button", { name: "Continue with SSO" }).click();
+    } else {
+      await enterPassword(page, PASSWORD);
+    }
+    await expectSignedIn(page, unbound, request);
+  });
+}
+
+test("a way back given twice still shows the sign-in page", async ({
+  page,
+}) => {
+  await page.goto("/login?from=%2Frisks&from=%2Frisks");
+  await expect(page.getByLabel("Email")).toBeVisible();
 });

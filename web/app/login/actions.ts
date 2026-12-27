@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { upstreamErrorMessage } from "@/lib/api/_shared";
 import { apiBaseURL } from "@/lib/api/base";
 import { ATLAS_JWT_COOKIE, OIDC_SESSION_COOKIE } from "@/lib/auth";
-import { afterSignIn } from "@/lib/auth/authorize-return";
+import { afterSignIn, inTenant } from "@/lib/auth/authorize-return";
 import {
   devTokenFlagEnabled,
   devTokenSignInAllowed,
@@ -145,11 +145,11 @@ export async function signOut(): Promise<void> {
   const jar = await cookies();
   const token = jar.get(ATLAS_JWT_COOKIE)?.value;
   if (token) await revokeSession(token, await headers());
-  // #3335: an SSO sign-in also leaves atlas's own session cookie, which
-  // outlives the token by days.
-  const ssoSession = jar.get(OIDC_SESSION_COOKIE)?.value;
-  if (ssoSession) {
-    await endSSOSession(ssoSession, token, await headers());
+  // #3335, #3519: an SSO, password or invite sign-in also leaves atlas's own
+  // session cookie, which outlives the token by days.
+  const atlasSession = jar.get(OIDC_SESSION_COOKIE)?.value;
+  if (atlasSession) {
+    await endAtlasSession(atlasSession, token, await headers());
     jar.delete(OIDC_SESSION_COOKIE);
   }
   jar.delete(ATLAS_JWT_COOKIE);
@@ -183,12 +183,12 @@ async function revokeSession(token: string, reqHeaders: Headers) {
   }
 }
 
-// endSSOSession ends the server-side session behind the atlas_session cookie
+// endAtlasSession ends the server-side session behind the atlas_session cookie
 // (POST /auth/logout). That needs the session's home tenant, which is one of
 // the token's tenants: the current one first, then the others after a tenant
 // switch. With no readable token a single-tenant install still resolves it.
 // Best effort, like the revoke.
-async function endSSOSession(
+async function endAtlasSession(
   session: string,
   token: string | undefined,
   reqHeaders: Headers,
@@ -245,8 +245,10 @@ export async function signInLocal(formData: FormData): Promise<void> {
   const tenantID = String(formData.get("tenant_id") ?? "").trim();
   const email = String(formData.get("email") ?? "").trim();
   const password = String(formData.get("password") ?? "");
-  const target = safeRedirectTarget(
-    String(formData.get("from") ?? "/dashboard"),
+  // #3519: the way back goes to the organisation the form names.
+  const target = inTenant(
+    safeRedirectTarget(String(formData.get("from") ?? "/dashboard")),
+    formData.has("tenant_id") ? tenantID : null,
   );
 
   // #1756 — tenant_id may be empty: on a single-tenant install the

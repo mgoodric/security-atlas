@@ -9,7 +9,7 @@ import { ContinueToApp } from "./continue-to-app";
 export default async function ContinuePage({
   searchParams,
 }: {
-  searchParams: Promise<{ from?: string }>;
+  searchParams: Promise<{ from?: string | string[] }>;
 }) {
   const back = authorizeReturn((await searchParams).from);
   if (!back) redirect("/login");

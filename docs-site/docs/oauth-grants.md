@@ -16,9 +16,21 @@ atlas, in the Compose bundle and behind the Helm ingress alike.
 Someone already signed in goes straight back to the app with a code. Anyone
 else gets the sign-in page, signs in with a password or SSO, and then goes back
 to the app. On an install with several tenants, a client bound to no tenant
-must send `tenant_id`.
-An SSO sign-in that takes longer than ten minutes loses the way back: start
-again from the app.
+must send `tenant_id`. The sign-in page shows which organisation the sign-in
+is for.
+
+A password, invite or SSO sign-in leaves atlas's `atlas_session` cookie, which
+lasts seven days, and `/oauth/authorize` needs only that cookie: an app can be
+signed in after the web app's own session has lapsed. **Sign out** ends it.
+
+Two sign-ins don't go back to the app:
+
+- an SSO sign-in that takes longer than ten minutes;
+- a sign-in with a pasted token (the developer sign-in), which starts no atlas
+  session and so returns to the sign-in page.
+
+After a slow SSO sign-in, start again from the app. After a pasted token, the
+sign-in page still has the way back: sign in there with a password or SSO.
 
 Two things to check:
 

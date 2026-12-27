@@ -156,6 +156,25 @@ func TestAuthorize_ExpiredSignInGoesToTheSignInPage(t *testing.T) {
 	}
 }
 
+// A client bound to a tenant cannot be taken to another by changing the
+// organisation on the sign-in page: it gets a refusal, not a loop.
+func TestAuthorize_BoundClientInAnotherTenantIsRefused(t *testing.T) {
+	e := newEnv3230(t)
+	q := request3519(e.clientID, uuid.NewString(), uuid.NewString()+uuid.NewString())
+	req, err := http.NewRequest(http.MethodGet, e.url+"/oauth/authorize?"+q.Encode(), nil)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("authorize = %d; want 400", resp.StatusCode)
+	}
+}
+
 // What came back is checked again from scratch.
 func TestAuthorize_WayBackIsValidatedAgain(t *testing.T) {
 	e := newEnv3230(t)

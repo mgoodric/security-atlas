@@ -199,6 +199,26 @@ func IsAuthorizeReturn(p string) bool {
 	return strings.HasPrefix(p, PathAuthorize+"?")
 }
 
+// AuthorizeReturnInTenant is the way back p with the organisation a sign-in
+// form sent: tenantID replaces p's, and an empty one removes it. p is returned
+// as it is when the value is the same.
+func AuthorizeReturnInTenant(p, tenantID string) string {
+	ref, err := url.Parse(p)
+	if err != nil || !IsAuthorizeReturn(p) {
+		return p
+	}
+	q := ref.Query()
+	if q.Get("tenant_id") == tenantID {
+		return p
+	}
+	if tenantID == "" {
+		q.Del("tenant_id")
+	} else {
+		q.Set("tenant_id", tenantID)
+	}
+	return PathAuthorize + "?" + q.Encode()
+}
+
 // defaultLoginRedirect sends the browser to the sign-in page, where the
 // person signs in with a password or SSO, with the authorize request as
 // `from`. tenantID is added to that request when it named none, so that the

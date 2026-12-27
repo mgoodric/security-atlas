@@ -24,11 +24,12 @@ import {
   devTokenSignInAllowed,
   signedInRedirectTarget,
 } from "@/lib/auth/dev-token-signin";
-import { loginTenantMode, type LoginTenantMode } from "@/lib/auth/login-tenant";
+import { loginTenantMode } from "@/lib/auth/login-tenant";
 import { fetchInstallState, hasValidSession } from "@/lib/auth/login.server";
 import { safeRedirectTarget } from "@/lib/safe-redirect";
 
-type SearchParams = Promise<{ from?: string; error?: string }>;
+// A parameter given twice arrives as an array.
+type SearchParams = Promise<{ from?: string | string[]; error?: string }>;
 
 // Server-side install-state fetch (lib/auth/login.server.ts). #1756: it
 // decides how the email/password form names the tenant (see
@@ -56,7 +57,8 @@ export default async function LoginPage({
 }: {
   searchParams: SearchParams;
 }) {
-  const { from, error } = await searchParams;
+  const { from: rawFrom, error } = await searchParams;
+  const from = typeof rawFrom === "string" ? rawFrom : undefined;
   // #3519 — /oauth/authorize sent the person here to sign in. A web session
   // is not enough to go back: authorize already refused what this browser
   // holds, so returning without a new sign-in would loop.
@@ -73,11 +75,11 @@ export default async function LoginPage({
   // #1756 — the email/password form always renders; install-state only
   // decides whether it sends a hidden tenant, none, or asks for one.
   const installState = await fetchInstallState();
-  // #3519: an authorize request names the tenant to sign in to.
-  const backTenant = back ? authorizeTenant(back) : null;
-  const tenantMode: LoginTenantMode = backTenant
-    ? { kind: "hidden", tenantID: backTenant }
-    : loginTenantMode(installState);
+  // #3519: the page shows which organisation the sign-in is for.
+  const tenantMode = loginTenantMode(
+    installState,
+    back ? authorizeTenant(back) : null,
+  );
   // #2062 — the token card shows during first install and for deployments
   // that opt in; the signIn action re-checks the same rule.
   const showDevTokenSignIn = devTokenSignInAllowed(
@@ -160,6 +162,7 @@ export default async function LoginPage({
                     type="text"
                     placeholder="00000000-0000-0000-0000-000000000000"
                     required={tenantMode.required}
+                    defaultValue={tenantMode.value}
                     autoComplete="off"
                     aria-describedby={signinLocalErrorId}
                   />
@@ -242,6 +245,7 @@ export default async function LoginPage({
                       type="text"
                       placeholder="00000000-0000-0000-0000-000000000000"
                       required={tenantMode.required}
+                      defaultValue={tenantMode.value}
                       autoComplete="off"
                     />
                   </div>

@@ -17,3 +17,17 @@ showed that the sign-in it pointed at could not finish.
 | Only `/oauth/authorize` is carried across a cross-site arrival at `/auth/oidc/login` | The ticket asks for the way back to the app only.                                                                                                 |
 | No Helm ingress change                                                               | `/` already reaches web, which now forwards the path. An `/oauth` prefix would take web pages from it.                                            |
 | The 2048-byte limit on a return path stays                                           | A longer request still works for someone signed in; signed out, they reach the sign-in page without the way back.                                 |
+
+## Password and invite sign-ins get the same seven-day `atlas_session` as SSO
+
+One rule for every sign-in that proves a person. **Sign out** ends the session.
+Unlike the web session, which lasts an hour, it is still good for
+`/oauth/authorize` for seven days.
+
+| Alternative                      | Why not                                                                                                                          |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| End it with the web session      | It would give password sign-ins a different rule from SSO.                                                                       |
+| A shorter limit for both kinds   | It changes SSO sessions too, which this ticket does not touch.                                                                   |
+| Set it only on the way to an app | An earlier sign-in's cookie would stay behind after a later one, and someone already signed in would sign in again for each app. |
+
+The sign-in page shows which organisation the sign-in is for.

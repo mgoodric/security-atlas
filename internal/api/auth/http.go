@@ -299,7 +299,8 @@ func (h *Handler) startLocalSession(ctx context.Context, w http.ResponseWriter, 
 // sign-in page, so that a link elsewhere cannot replace a person's session;
 // there they start it themselves. The sign-in page keeps the way back only
 // when it is this install's /oauth/authorize (#3519). A request without the
-// header starts the flow.
+// header starts the flow. The way back to /oauth/authorize follows the
+// tenant_id the sign-in form sent.
 func (h *Handler) OIDCLogin(w http.ResponseWriter, r *http.Request) {
 	returnPath := oidc.SafeReturnPath(r.URL.Query().Get("return_to"))
 	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
@@ -309,6 +310,12 @@ func (h *Handler) OIDCLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		http.Redirect(w, r, to, http.StatusFound)
 		return
+	}
+	if q := r.URL.Query(); q.Has("tenant_id") && oauthapi.IsAuthorizeReturn(returnPath) {
+		returnPath = oidc.SafeReturnPath(oauthapi.AuthorizeReturnInTenant(returnPath, q.Get("tenant_id")))
+		q.Set("return_to", returnPath)
+		r = r.Clone(r.Context())
+		r.URL.RawQuery = q.Encode()
 	}
 	forBrowser(w, r, returnPath, h.oidcLogin)
 }

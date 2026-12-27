@@ -6,6 +6,7 @@ import {
   afterSignIn,
   authorizeReturn,
   authorizeTenant,
+  inTenant,
 } from "./authorize-return";
 
 const WAY = "/oauth/authorize?client_id=c&state=s";
@@ -31,6 +32,8 @@ describe("authorizeReturn", () => {
     ["/\\evil.example/oauth/authorize?a=1"],
     ["/oauth/authorize?a=\r\n"],
     ["javascript:alert(1)"],
+    // ?from= given twice.
+    [[WAY, WAY]],
   ])("drops %j", (from) => {
     expect(authorizeReturn(from)).toBeNull();
   });
@@ -40,6 +43,25 @@ test("authorizeTenant takes only a UUID", () => {
   expect(authorizeTenant(`${WAY}&tenant_id=${TENANT}`)).toBe(TENANT);
   expect(authorizeTenant(WAY)).toBeNull();
   expect(authorizeTenant(`${WAY}&tenant_id=x`)).toBeNull();
+});
+
+describe("inTenant", () => {
+  const named = `${WAY}&tenant_id=${TENANT}`;
+  const other = "00000000-0000-0000-0000-2755a0009999";
+
+  test("replaces the organisation with the one sent", () => {
+    expect(inTenant(named, other)).toBe(`${WAY}&tenant_id=${other}`);
+  });
+
+  test("removes it when the field was cleared", () => {
+    expect(inTenant(named, "")).toBe(WAY);
+  });
+
+  test("leaves the target alone otherwise", () => {
+    expect(inTenant(named, TENANT)).toBe(named);
+    expect(inTenant(named, null)).toBe(named);
+    expect(inTenant("/risks", other)).toBe("/risks");
+  });
 });
 
 describe("afterSignIn", () => {
