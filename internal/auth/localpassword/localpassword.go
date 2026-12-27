@@ -477,6 +477,11 @@ func (s *Store) Redeem(ctx context.Context, token, plaintext string) error {
 	}
 
 	return s.inTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		// Held to commit: a grant made meanwhile would see neither this
+		// reset nor be seen by the issuer check below (#3377).
+		if err := LockAgainstGrants(ctx, tx); err != nil {
+			return err
+		}
 		// The claim: of two concurrent uses, the second matches no row.
 		var (
 			linkID, userID, issuer uuid.UUID

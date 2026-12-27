@@ -1114,7 +1114,7 @@ export interface paths {
         /** GET /v1/admin/super-admins */
         get: operations["get-v1-admin-super-admins"];
         put?: never;
-        /** POST /v1/admin/super-admins */
+        /** POST /v1/admin/super-admins — grant super_admin; 409 if the account cannot sign in or a password of the person's was last set through a reset link (#3377) */
         post: operations["post-v1-admin-super-admins"];
         delete?: never;
         options?: never;

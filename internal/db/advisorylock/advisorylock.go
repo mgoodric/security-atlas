@@ -128,6 +128,11 @@ const (
 	// approval of a just-created row is seen by the draft replacing it. Key:
 	// hashtext(tenant uuid || '|' || period_end || '|' || section_key).
 	NarrativeDraft Namespace = 24
+	// PasswordResetGrant serialises redeeming a password reset link against
+	// granting super_admin, so neither misses the other (#3377,
+	// localpassword.LockAgainstGrants). Take it before any row lock or other
+	// advisory lock in the transaction. Singleton: key 0.
+	PasswordResetGrant Namespace = 25
 )
 
 // Keys within IntegrationTestSeed. Distinct values; never reuse one.
@@ -173,6 +178,7 @@ func All() []Entry {
 		{ControlEvaluationFailure, "control_evaluation_failure"},
 		{MCPProposalCap, "mcp_proposal_cap"},
 		{NarrativeDraft, "narrative_draft"},
+		{PasswordResetGrant, "password_reset_grant"},
 	}
 }
 

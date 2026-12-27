@@ -1426,7 +1426,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Ack"
     post:
-      summary: POST /v1/admin/super-admins
+      summary: POST /v1/admin/super-admins — grant super_admin; 409 if the account cannot sign in or a password of the person's was last set through a reset link (#3377)
       tags: [admin-super-admins]
       operationId: post-v1-admin-super-admins
       security:

@@ -65,6 +65,7 @@ import (
 	"github.com/mgoodric/security-atlas/internal/audit/sink"
 	"github.com/mgoodric/security-atlas/internal/audit/unifiedlog"
 	"github.com/mgoodric/security-atlas/internal/auth/jwtmw"
+	"github.com/mgoodric/security-atlas/internal/auth/localpassword"
 	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
 	"github.com/mgoodric/security-atlas/internal/auth/users"
 	"github.com/mgoodric/security-atlas/internal/db/dbx"
@@ -262,6 +263,9 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 // Body: {"user_id": "<uuid>"}. Idempotent — re-granting an already-
 // super_admin returns 200 with the existing row (no duplicate audit-
 // log write).
+//
+// A new grant is refused with 409 while localpassword.SetByLink holds for the
+// person (#3377).
 func (h *Handler) Grant(w http.ResponseWriter, r *http.Request) {
 	if !requireSuperAdmin(w, r) {
 		return
@@ -306,6 +310,10 @@ func (h *Handler) Grant(w http.ResponseWriter, r *http.Request) {
 
 	var refused error
 	err = h.inTx(r.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		// Before superadmin.Lock: a link's redemption takes only this one.
+		if lErr := localpassword.LockAgainstGrants(ctx, tx); lErr != nil {
+			return lErr
+		}
 		// The lock a demote or a deactivation takes, so the account cannot
 		// stop being usable between the check and the insert.
 		if lErr := superadmin.Lock(ctx, tx); lErr != nil {
@@ -324,6 +332,24 @@ func (h *Handler) Grant(w http.ResponseWriter, r *http.Request) {
 		case !users.SignInAllowed(status, active):
 			refused = errAccountUnusable
 			return nil
+		}
+
+		// A grant already held stays the no-op it was.
+		var held bool
+		if qErr := tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM super_admins WHERE user_id = $1)`, targetID,
+		).Scan(&held); qErr != nil {
+			return fmt.Errorf("check super_admin exists: %w", qErr)
+		}
+		if !held {
+			byLink, qErr := localpassword.SetByLink(ctx, conn, targetID)
+			if qErr != nil {
+				return qErr
+			}
+			if byLink {
+				refused = errPasswordSetByLink
+				return nil
+			}
 		}
 
 		// INSERT with ON CONFLICT DO NOTHING — idempotent re-grant.
@@ -599,6 +625,10 @@ func (h *Handler) Demote(w http.ResponseWriter, r *http.Request) {
 var (
 	errNoSuchAccount   = errors.New("user not found")
 	errAccountUnusable = errors.New("super_admin can only be granted to an account that is active and can sign in")
+	// The page shows this text as it stands.
+	errPasswordSetByLink = errors.New("super_admin was not granted: one of this person's accounts has a password last set through a reset link. " +
+		"Have the person change that account's password in Settings, which also ends their other sessions, then grant again. " +
+		"If they cannot sign in to it, an operator can set the password with atlas-cli users reset-password")
 )
 
 // usableAccounts returns which of ids are accounts that can sign in.

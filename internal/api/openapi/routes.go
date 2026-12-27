@@ -327,7 +327,7 @@ var RouteSpecs = []RouteSpec{
 	{Method: "POST", Path: "/v1/admin/policies/import", Tag: "admin-policies", Tier: "adminBearer", Internal: false, Summary: "POST /v1/admin/policies/import — import a policy library with its approval history (#1747)"},
 	{Method: "POST", Path: "/v1/admin/scim-credentials", Tag: "admin-scim-credentials", Tier: "adminBearer", Internal: false, Summary: "POST /v1/admin/scim-credentials"},
 	{Method: "POST", Path: "/v1/admin/sso/preflight", Tag: "admin-sso", Tier: "adminBearer", Internal: false, Summary: "POST /v1/admin/sso/preflight"},
-	{Method: "POST", Path: "/v1/admin/super-admins", Tag: "admin-super-admins", Tier: "adminBearer", Internal: false, Summary: "POST /v1/admin/super-admins"},
+	{Method: "POST", Path: "/v1/admin/super-admins", Tag: "admin-super-admins", Tier: "adminBearer", Internal: false, Summary: "POST /v1/admin/super-admins — grant super_admin; 409 if the account cannot sign in or a password of the person's was last set through a reset link (#3377)"},
 	{Method: "POST", Path: "/v1/admin/tenants", Tag: "admin-tenants", Tier: "adminBearer", Internal: false, Summary: "POST /v1/admin/tenants"},
 	{Method: "GET", Path: "/v1/admin/users/invites", Tag: "admin-users", Tier: "adminBearer", Internal: false, Summary: "GET /v1/admin/users/invites — open local invites and whether invites are on (#3225)"},
 	{Method: "POST", Path: "/v1/admin/users/invites", Tag: "admin-users", Tier: "adminBearer", Internal: false, Summary: "POST /v1/admin/users/invites — invite a person with a role; the one-time link token is returned once (#3225)"},
