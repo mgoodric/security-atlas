@@ -43,6 +43,7 @@ import (
 
 	"github.com/mgoodric/security-atlas/internal/api/credstore"
 	"github.com/mgoodric/security-atlas/internal/api/oauth"
+	"github.com/mgoodric/security-atlas/internal/auth/jwt"
 	"github.com/mgoodric/security-atlas/internal/auth/keystore/fsstore"
 	"github.com/mgoodric/security-atlas/internal/auth/superadmin"
 	"github.com/mgoodric/security-atlas/internal/authz"
@@ -67,7 +68,9 @@ func newApprovalHarness(t *testing.T, cred credstore.Credential, now func() time
 
 // newApprovalHarnessWithRoles is newApprovalHarness with the approver's
 // live-role resolver wired, as cmd/atlas wires it (#2505).
-func newApprovalHarnessWithRoles(t *testing.T, cred credstore.Credential, now func() time.Time, roles authz.RolesResolver) approvalHarness {
+func newApprovalHarnessWithRoles(t *testing.T, cred credstore.Credential, now func() time.Time, roles authz.RolesResolver,
+	claims ...func(*jwt.AtlasClaims),
+) approvalHarness {
 	t.Helper()
 	pool := openTokenIntegrationPool(t)
 	ks, err := fsstore.Open(t.TempDir())
@@ -93,7 +96,7 @@ func newApprovalHarnessWithRoles(t *testing.T, cred credstore.Credential, now fu
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			req = req.WithContext(webSignInContext(req.Context(), cred))
+			req = req.WithContext(webSignInContext(req.Context(), cred, claims...))
 			next.ServeHTTP(w, req)
 		})
 	})
@@ -239,7 +242,9 @@ func TestIntegrationDeviceApprove_SuperAdminFromTable(t *testing.T) {
 		UserID:   "user:" + userID.String(), // the JWT-session form
 		TenantID: uuid.NewString(),
 	}
-	h := newApprovalHarness(t, cred, func() time.Time { return base })
+	// A super admin's own sign-in says so.
+	h := newApprovalHarnessWithRoles(t, cred, func() time.Time { return base }, nil,
+		func(c *jwt.AtlasClaims) { c.SuperAdmin = true })
 
 	ctx := context.Background()
 	admin := openCheckerPool(t)

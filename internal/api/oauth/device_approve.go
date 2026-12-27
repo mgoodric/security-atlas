@@ -158,6 +158,8 @@ func (e *DeviceApprovalEndpoint) ServeApprove(w http.ResponseWriter, r *http.Req
 	// #3285: jwtmw set this to the version it accepted the approver at.
 	if claims := jwtmw.FromContext(r.Context()); claims != nil {
 		in.SessionVersion = claims.SessionVersion
+		// The device token holds no more than the approver's token does.
+		in.SuperAdmin = in.SuperAdmin && claims.SuperAdmin
 	}
 	// AvailableTenants + Roles for v1: the slice-034 credential is
 	// single-tenant, so we mirror that into the snapshot as a
