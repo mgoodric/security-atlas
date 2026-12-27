@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { upstreamErrorMessage } from "@/lib/api/_shared";
 import { apiBaseURL } from "@/lib/api/base";
 import { ATLAS_JWT_COOKIE, OIDC_SESSION_COOKIE } from "@/lib/auth";
+import { afterSignIn } from "@/lib/auth/authorize-return";
 import {
   devTokenFlagEnabled,
   devTokenSignInAllowed,
@@ -127,7 +128,7 @@ export async function signIn(formData: FormData): Promise<void> {
     maxAge: 60 * 60 * 8,
   });
 
-  redirect(target);
+  redirect(afterSignIn(target));
 }
 
 // signOut ends the session server-side as well as in the browser (#2618).
@@ -321,17 +322,35 @@ export async function signInLocal(formData: FormData): Promise<void> {
     );
   }
 
-  await setLocalSessionCookie(body.token, reqHeaders);
+  await setLocalSessionCookies(response, body.token, reqHeaders);
 
-  redirect(target);
+  redirect(afterSignIn(target));
 }
 
-// setLocalSessionCookie stores the atlas JWT the platform returned for a
-// local sign-in (password login, or an accepted invite). 1 hour matches
+// setLocalSessionCookies stores what the platform returned for a local sign-in
+// (password login, or an accepted invite): the atlas JWT, and the session
+// cookie /oauth/authorize reads (#3519), which the platform set on this
+// server's request and the browser would otherwise never get. 1 hour matches
 // AccessTokenLifetime (oauthapi.AccessTokenLifetime) and the JWT exp the
 // backend minted; the platform's JWT validator is the source of truth.
-async function setLocalSessionCookie(token: string, reqHeaders: Headers) {
+async function setLocalSessionCookies(
+  response: Response,
+  token: string,
+  reqHeaders: Headers,
+) {
   const jar = await cookies();
+  const session = sessionCookie(response);
+  if (session) {
+    jar.set(OIDC_SESSION_COOKIE, session.value, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: shouldUseSecureCookie(reqHeaders),
+      path: "/",
+      expires: session.expires,
+    });
+  } else {
+    jar.delete(OIDC_SESSION_COOKIE);
+  }
   jar.set(ATLAS_JWT_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
@@ -339,6 +358,25 @@ async function setLocalSessionCookie(token: string, reqHeaders: Headers) {
     path: "/",
     maxAge: 60 * 60,
   });
+}
+
+// sessionCookie reads the platform's session cookie off a sign-in response.
+function sessionCookie(response: Response) {
+  for (const header of response.headers.getSetCookie()) {
+    const [pair, ...attributes] = header.split(";").map((part) => part.trim());
+    const [name, ...rest] = pair.split("=");
+    const value = rest.join("=");
+    if (name !== OIDC_SESSION_COOKIE || !value) continue;
+    const expiry = attributes.find((a) =>
+      a.toLowerCase().startsWith("expires="),
+    );
+    const at = expiry ? new Date(expiry.slice("expires=".length)) : undefined;
+    return {
+      value,
+      expires: at && !Number.isNaN(at.getTime()) ? at : undefined,
+    };
+  }
+  return null;
 }
 
 // acceptInvite (#3225) sends the link's token and the chosen password to the
@@ -387,7 +425,7 @@ export async function acceptInvite(
       `/login?error=${encodeURIComponent("your account is ready; sign in")}`,
     );
   }
-  await setLocalSessionCookie(body.token, reqHeaders);
+  await setLocalSessionCookies(response, body.token, reqHeaders);
   redirect("/dashboard");
 }
 

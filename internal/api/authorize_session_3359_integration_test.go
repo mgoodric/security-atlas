@@ -110,7 +110,8 @@ func TestAuthorize_SessionOfAnotherTenantGoesToSignIn(t *testing.T) {
 	other := dbtest.SeedTenant(t, e.admin)
 
 	loc := e.authorize3359(t, unbound, other, uuid.NewString()+uuid.NewString())
-	if loc.Path != "/auth/oidc/login" || loc.Query().Get("tenant_id") != other || loc.Query().Get("code") != "" {
+	back, err := url.Parse(loc.Query().Get("from"))
+	if err != nil || loc.Path != "/login" || back.Query().Get("tenant_id") != other || loc.Query().Get("code") != "" {
 		t.Fatalf("authorize redirected to %s; want sign-in for the other tenant", loc.Path)
 	}
 	// The same cookie is good in its own tenant.
@@ -254,7 +255,7 @@ func TestAuthorize_RevokedSessionGoesToSignIn(t *testing.T) {
 	}
 
 	loc := e.authorize3359(t, e.clientID, "", uuid.NewString()+uuid.NewString())
-	if loc.Path != "/auth/oidc/login" || loc.Query().Get("code") != "" {
+	if loc.Path != "/login" || loc.Query().Get("code") != "" {
 		t.Fatalf("authorize redirected to %s; want sign-in and no code", loc.Path)
 	}
 }
@@ -279,7 +280,7 @@ func TestAuthorize_BoundClientOfATenantThePersonIsNotInGetsNoCode(t *testing.T) 
 	}
 
 	loc := e.authorize3359(t, c.ClientID, "", uuid.NewString()+uuid.NewString())
-	if loc.Path != "/auth/oidc/login" || loc.Query().Get("code") != "" {
+	if loc.Path != "/login" || loc.Query().Get("code") != "" {
 		t.Fatalf("authorize redirected to %s; want sign-in and no code", loc.Path)
 	}
 }

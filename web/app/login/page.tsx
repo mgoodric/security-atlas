@@ -18,12 +18,13 @@ import { redirect } from "next/navigation";
 
 import { signIn, signInLocal } from "./actions";
 import { ATLAS_JWT_COOKIE } from "@/lib/auth";
+import { authorizeReturn, authorizeTenant } from "@/lib/auth/authorize-return";
 import {
   devTokenFlagEnabled,
   devTokenSignInAllowed,
   signedInRedirectTarget,
 } from "@/lib/auth/dev-token-signin";
-import { loginTenantMode } from "@/lib/auth/login-tenant";
+import { loginTenantMode, type LoginTenantMode } from "@/lib/auth/login-tenant";
 import { fetchInstallState, hasValidSession } from "@/lib/auth/login.server";
 import { safeRedirectTarget } from "@/lib/safe-redirect";
 
@@ -56,19 +57,27 @@ export default async function LoginPage({
   searchParams: SearchParams;
 }) {
   const { from, error } = await searchParams;
+  // #3519 — /oauth/authorize sent the person here to sign in. A web session
+  // is not enough to go back: authorize already refused what this browser
+  // holds, so returning without a new sign-in would loop.
+  const back = authorizeReturn(from);
 
   // #2062 — a visitor with a live session has nothing to do here. Only a
   // session /v1/me accepts counts, so a stale cookie cannot loop.
   const session = (await cookies()).get(ATLAS_JWT_COOKIE)?.value;
   // #3335: not past a refusal, whose message would never be seen.
-  if (!error && session && (await hasValidSession(session))) {
+  if (!error && !back && session && (await hasValidSession(session))) {
     redirect(signedInRedirectTarget(safeRedirectTarget(from ?? "/dashboard")));
   }
 
   // #1756 — the email/password form always renders; install-state only
   // decides whether it sends a hidden tenant, none, or asks for one.
   const installState = await fetchInstallState();
-  const tenantMode = loginTenantMode(installState);
+  // #3519: an authorize request names the tenant to sign in to.
+  const backTenant = back ? authorizeTenant(back) : null;
+  const tenantMode: LoginTenantMode = backTenant
+    ? { kind: "hidden", tenantID: backTenant }
+    : loginTenantMode(installState);
   // #2062 — the token card shows during first install and for deployments
   // that opt in; the signIn action re-checks the same rule.
   const showDevTokenSignIn = devTokenSignInAllowed(

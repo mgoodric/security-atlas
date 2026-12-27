@@ -33,7 +33,13 @@ vi.mock("next/navigation", () => ({
 
 import { ATLAS_JWT_COOKIE, OIDC_SESSION_COOKIE } from "@/lib/auth";
 
-import { acceptInvite, resetPassword, signIn, signOut } from "./actions";
+import {
+  acceptInvite,
+  resetPassword,
+  signIn,
+  signInLocal,
+  signOut,
+} from "./actions";
 
 type FetchCall = { url: string; init?: RequestInit };
 
@@ -406,5 +412,55 @@ describe("resetPassword", () => {
     await expect(resetPassword(prev, form("a-long-password"))).resolves.toEqual(
       { error: "this reset link is not valid", done: false },
     );
+  });
+});
+
+// #3519 — a password sign-in gives the browser the session cookie
+// /oauth/authorize reads, and never redirects the action to authorize itself.
+describe("signInLocal with a way back to authorize (#3519)", () => {
+  const way = "/oauth/authorize?client_id=c&state=s";
+  const expiry = new Date(Date.now() + 60_000);
+  expiry.setMilliseconds(0);
+  const value = crypto.randomUUID();
+
+  const signInWith = async (from: string, setCookieHeader: string | null) => {
+    const headers = new Headers({ "Content-Type": "application/json" });
+    if (setCookieHeader) headers.append("Set-Cookie", setCookieHeader);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response('{"token":"t"}', { headers })),
+    );
+    const fd = new FormData();
+    fd.set("email", "person@example.invalid");
+    fd.set("password", crypto.randomUUID());
+    fd.set("from", from);
+    return redirectOf(signInLocal(fd));
+  };
+
+  const upstream = `${OIDC_SESSION_COOKIE}=${value}; Path=/; Expires=${expiry.toUTCString()}; HttpOnly`;
+
+  test("relays the session cookie and goes through /login/continue", async () => {
+    expect(await signInWith(way, upstream)).toBe(
+      `/login/continue?from=${encodeURIComponent(way)}`,
+    );
+    expect(setCookie).toHaveBeenCalledWith(
+      OIDC_SESSION_COOKIE,
+      value,
+      expect.objectContaining({
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        expires: expiry,
+      }),
+    );
+  });
+
+  test("redirects straight to any other target", async () => {
+    expect(await signInWith("/risks", upstream)).toBe("/risks");
+  });
+
+  test("drops an earlier session cookie when the sign-in sets none", async () => {
+    await signInWith("/risks", null);
+    expect(deleteCookie).toHaveBeenCalledWith(OIDC_SESSION_COOKIE);
   });
 });

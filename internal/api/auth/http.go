@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -296,14 +297,20 @@ func (h *Handler) startLocalSession(ctx context.Context, w http.ResponseWriter, 
 // multi-tenant install its absence is a 400 naming tenant_id.
 // A flow started by another site (Sec-Fetch-Site: cross-site) goes to the
 // sign-in page, so that a link elsewhere cannot replace a person's session;
-// there they start it themselves. A request without the header starts the
-// flow.
+// there they start it themselves. The sign-in page keeps the way back only
+// when it is this install's /oauth/authorize (#3519). A request without the
+// header starts the flow.
 func (h *Handler) OIDCLogin(w http.ResponseWriter, r *http.Request) {
+	returnPath := oidc.SafeReturnPath(r.URL.Query().Get("return_to"))
 	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-		http.Redirect(w, r, "/login", http.StatusFound)
+		to := "/login"
+		if oauthapi.IsAuthorizeReturn(returnPath) {
+			to += "?" + url.Values{"from": {returnPath}}.Encode()
+		}
+		http.Redirect(w, r, to, http.StatusFound)
 		return
 	}
-	forBrowser(w, r, oidc.SafeReturnPath(r.URL.Query().Get("return_to")), h.oidcLogin)
+	forBrowser(w, r, returnPath, h.oidcLogin)
 }
 
 func (h *Handler) oidcLogin(w http.ResponseWriter, r *http.Request) {
