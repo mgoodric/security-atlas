@@ -182,7 +182,11 @@ log "writing ${ENV_FILE}"
 PG_PW="$(openssl rand -hex 32)"
 APP_PW="$(openssl rand -hex 32)"
 MIGRATE_PW="$(openssl rand -hex 32)"
+# The compose default for the gRPC port, 50051, is in the range Linux hands out
+# to outgoing connections (32768-60999), so it can be taken already. A caller's
+# ATLAS_GRPC_PORT still wins: the shell overrides the env file.
 cat > "${ENV_FILE}" <<EOF
+ATLAS_GRPC_PORT=15051
 POSTGRES_PASSWORD=${PG_PW}
 ATLAS_APP_PASSWORD=${APP_PW}
 ATLAS_MIGRATE_PASSWORD=${MIGRATE_PW}
