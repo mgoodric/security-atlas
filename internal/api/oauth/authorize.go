@@ -200,15 +200,19 @@ func IsAuthorizeReturn(p string) bool {
 }
 
 // AuthorizeReturnInTenant is the way back p with the organisation a sign-in
-// form sent: tenantID replaces p's, and an empty one removes it. p is returned
-// as it is when the value is the same.
+// form sent: tenantID replaces p's, and an empty one removes it. So does one
+// that is not a UUID, which authorize would refuse after sign-in (#3524). p is
+// returned as it is when the value is the same.
 func AuthorizeReturnInTenant(p, tenantID string) string {
+	if id, err := uuid.Parse(tenantID); err != nil || id == uuid.Nil {
+		tenantID = ""
+	}
 	ref, err := url.Parse(p)
 	if err != nil || !IsAuthorizeReturn(p) {
 		return p
 	}
 	q := ref.Query()
-	if q.Get("tenant_id") == tenantID {
+	if q.Get("tenant_id") == tenantID && (tenantID != "" || !q.Has("tenant_id")) {
 		return p
 	}
 	if tenantID == "" {

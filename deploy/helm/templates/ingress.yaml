@@ -19,12 +19,7 @@ cert-manager integration is opt-in:
 {{- if .Values.ingress.enabled }}
 {{- $fullname := include "security-atlas.fullname" . -}}
 {{- $host := .Values.ingress.host -}}
-{{- $tlsSecret := "" -}}
-{{- if .Values.ingress.certManager.enabled -}}
-{{- $tlsSecret = printf "%s-tls" $host -}}
-{{- else if .Values.ingress.tls.existingSecret -}}
-{{- $tlsSecret = .Values.ingress.tls.existingSecret -}}
-{{- end -}}
+{{- $tlsSecret := include "security-atlas.ingressTlsSecret" . -}}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

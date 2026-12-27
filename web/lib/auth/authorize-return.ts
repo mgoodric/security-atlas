@@ -5,6 +5,7 @@ import { safeRedirectTarget } from "@/lib/safe-redirect";
 
 const AUTHORIZE = "/oauth/authorize?";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NIL_UUID = "00000000-0000-0000-0000-000000000000";
 
 // authorizeReturn is from when it is this install's own authorize request,
 // else null.
@@ -27,12 +28,18 @@ export function authorizeTenant(back: string): string | null {
 
 // inTenant is target with the organisation the sign-in form sent: tenant
 // replaces the way back's, and an empty one removes it. null means the form had
-// no such field. Any other target, or an unchanged value, is returned as it is.
+// no such field, so the way back's own stands. A value that is not a UUID is
+// removed either way, since authorize would refuse it after sign-in (#3524).
+// Any other target, or an unchanged value, is returned as it is.
 export function inTenant(target: string, tenant: string | null): string {
-  if (tenant === null || !authorizeReturn(target)) return target;
+  if (!authorizeReturn(target)) return target;
   const query = new URLSearchParams(target.slice(AUTHORIZE.length));
-  if (tenant === (query.get("tenant_id") ?? "")) return target;
-  if (tenant) query.set("tenant_id", tenant);
+  const named = tenant ?? query.get("tenant_id");
+  if (named === null) return target;
+  const next = UUID.test(named) && named !== NIL_UUID ? named : "";
+  if (next === query.get("tenant_id")) return target;
+  if (next === "" && !query.has("tenant_id")) return target;
+  if (next) query.set("tenant_id", next);
   else query.delete("tenant_id");
   return AUTHORIZE + query.toString();
 }

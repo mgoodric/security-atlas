@@ -57,6 +57,19 @@ describe("inTenant", () => {
     expect(inTenant(named, "")).toBe(WAY);
   });
 
+  // #3524: authorize refuses these after sign-in.
+  test.each(["acme", "00000000-0000-0000-0000-000000000000"])(
+    "drops %s, sent or already there",
+    (bad) => {
+      expect(inTenant(named, bad)).toBe(WAY);
+      expect(inTenant(WAY, bad)).toBe(WAY);
+      expect(inTenant(`${WAY}&tenant_id=${bad}`, null)).toBe(WAY);
+      expect(inTenant(`${WAY}&tenant_id=${bad}`, other)).toBe(
+        `${WAY}&tenant_id=${other}`,
+      );
+    },
+  );
+
   test("leaves the target alone otherwise", () => {
     expect(inTenant(named, TENANT)).toBe(named);
     expect(inTenant(named, null)).toBe(named);

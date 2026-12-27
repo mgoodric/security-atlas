@@ -57,16 +57,23 @@ func TestOIDCLogin_CrossSiteKeepsOnlyTheAuthorizeWayBack(t *testing.T) {
 // #3519: the way back follows the organisation the sign-in form sent. Without
 // a wired AS the flow is refused, and the refusal shows the path it kept.
 func TestOIDCLogin_TheWayBackFollowsTheFormsTenant(t *testing.T) {
-	const way = "/oauth/authorize?client_id=c&tenant_id=a"
+	const (
+		a   = "00000000-0000-0000-0000-00000000000a"
+		b   = "00000000-0000-0000-0000-00000000000b"
+		way = "/oauth/authorize?client_id=c&tenant_id=" + a
+	)
 	handler := authapi.New(nil, nil, nil, false, nil)
 	for name, tc := range map[string]struct {
 		form url.Values
 		from string
 	}{
-		"changed":   {url.Values{"tenant_id": {"b"}}, "/oauth/authorize?client_id=c&tenant_id=b"},
+		"changed":   {url.Values{"tenant_id": {b}}, "/oauth/authorize?client_id=c&tenant_id=" + b},
 		"cleared":   {url.Values{"tenant_id": {""}}, "/oauth/authorize?client_id=c"},
-		"unchanged": {url.Values{"tenant_id": {"a"}}, way},
-		"no field":  {url.Values{}, way},
+		"unchanged": {url.Values{"tenant_id": {a}}, way},
+		// #3524: authorize refuses these after sign-in, so they are dropped.
+		"not a UUID": {url.Values{"tenant_id": {"acme"}}, "/oauth/authorize?client_id=c"},
+		"nil UUID":   {url.Values{"tenant_id": {"00000000-0000-0000-0000-000000000000"}}, "/oauth/authorize?client_id=c"},
+		"no field":   {url.Values{}, way},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tc.form.Set("return_to", way)

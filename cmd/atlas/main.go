@@ -407,7 +407,7 @@ func main() {
 			logger.Error("atlas: open OAuth keystore", "err", err)
 			os.Exit(1)
 		}
-		oauthHandler := oauthapi.New(ks, oauthapi.Config{Issuer: issuer})
+		oauthHandler := oauthapi.New(ks, oauthapi.Config{Issuer: issuer, PublicURL: publicURL})
 
 		// Slice 188: wire the token endpoint when the DB pool exists.
 		// The unit / in-memory cmd/atlas paths (no DATABASE_URL) leave

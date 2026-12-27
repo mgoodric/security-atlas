@@ -73,6 +73,18 @@ url='"http://t-security-atlas-atlas:8080"'
 check "issuer is the URL bootstrap uses" "$(count "$cm" "ATLAS_ISSUER_URL: $url")" 1
 check "one token per bundle fits the rate limit" "$(count "$cm" 'ATLAS_OAUTH_TOKEN_RATE_PER_MIN: "600"')" 1
 check "bootstrap URL" "$(count "$cm" "ATLAS_HTTP_URL: $url")" 1
+
+# #3524: with an Ingress, browser-facing links use its host, not the issuer.
+public() {
+  only configmap.yaml "$@" | sed -n 's/^ *ATLAS_PUBLIC_BASE_URL_DEFAULT: //p'
+}
+ing=(--set ingress.enabled=true --set ingress.host=grc.example.test)
+check "no Ingress: no public URL" "$(public)" ""
+check "Ingress: public URL" "$(public "${ing[@]}")" '"http://grc.example.test"'
+check "Ingress with cert-manager: https" \
+  "$(public "${ing[@]}" --set ingress.certManager.enabled=true)" '"https://grc.example.test"'
+check "Ingress with a TLS Secret: https" \
+  "$(public "${ing[@]}" --set ingress.tls.existingSecret=mine)" '"https://grc.example.test"'
 check "default bearer key is long enough to boot" \
   "$(only secret.yaml | sed -n 's/^ *BEARER_HASH_KEY: "\(.*\)"/\1/p' | awk '{print (length($0) >= 32) ? "yes" : "no"}')" yes
 

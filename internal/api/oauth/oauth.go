@@ -49,11 +49,15 @@ const (
 	cacheMaxAge    = 3600
 )
 
-// Config holds the values the discovery document needs at request
-// time. Issuer is the externally-reachable URL clients see — it MUST
-// match the `iss` claim of every JWT the platform mints.
+// Config holds the values the discovery document is built from. Issuer
+// MUST match the `iss` claim of every JWT the platform mints.
 type Config struct {
 	Issuer string
+	// PublicURL is the web app's base URL as a browser reaches it, used
+	// for authorization_endpoint (#3524), the one endpoint a browser
+	// opens. The issuer can be a name that only services resolve. Empty
+	// falls back to Issuer.
+	PublicURL string
 }
 
 // Handler bundles the keystore + the discovery config and exposes the
@@ -84,8 +88,8 @@ type Handler struct {
 }
 
 // New constructs a Handler. The store provides verification keys for
-// JWKS; the cfg.Issuer drives every absolute URL in the discovery doc.
-// The discovery JSON is pre-marshaled once here — issuer is fixed at
+// JWKS; cfg drives every absolute URL in the discovery doc.
+// The discovery JSON is pre-marshaled once here — cfg is fixed at
 // process startup, so building the map per request is pure waste.
 //
 // To enable the real `/oauth/token` handler (slice 188), call
@@ -174,7 +178,7 @@ func (h *Handler) rebuildDiscovery() {
 			grantTypes = append(grantTypes, GrantTypeDeviceCode)
 		}
 	}
-	doc, err := json.Marshal(discoveryDocument(h.cfg.Issuer, grantTypes,
+	doc, err := json.Marshal(discoveryDocument(h.cfg.Issuer, browserBase(h.cfg.PublicURL, h.cfg.Issuer), grantTypes,
 		h.revokeEP != nil, h.introspectEP != nil, h.deviceAuthEP != nil))
 	if err != nil {
 		// json.Marshal of a fixed-shape map[string]any with string +
@@ -272,12 +276,12 @@ func (h *Handler) serveDiscovery(w http.ResponseWriter, _ *http.Request) {
 // don't accept would be dishonest to clients. RFC 6749 §2.3.1
 // recommends accepting BOTH, but does not REQUIRE it; future-slice
 // work can re-add basic auth if operator demand surfaces.
-func discoveryDocument(issuer string, grantTypesSupported []string, revocationActive, introspectionActive, deviceAuthActive bool) map[string]any {
+func discoveryDocument(issuer, browser string, grantTypesSupported []string, revocationActive, introspectionActive, deviceAuthActive bool) map[string]any {
 	doc := map[string]any{
 		"issuer":                                issuer,
 		"jwks_uri":                              issuer + PathJWKS,
 		"token_endpoint":                        issuer + PathToken,
-		"authorization_endpoint":                issuer + PathAuthorize,
+		"authorization_endpoint":                browser + PathAuthorize,
 		"revocation_endpoint":                   issuer + PathRevoke,
 		"introspection_endpoint":                issuer + PathIntrospect,
 		"grant_types_supported":                 grantTypesSupported,

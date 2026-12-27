@@ -25,6 +25,12 @@ data:
   # Without it /oauth/token is a 404, so neither sign-in tokens nor the
   # control-bundle upload work. The signing key is in atlas-deployment.yaml.
   ATLAS_ISSUER_URL: {{ include "security-atlas.atlasUrl" . | quote }}
+  {{- if and .Values.ingress.enabled .Values.ingress.host }}
+  # #3524: the address a browser uses, for authorization_endpoint, the device
+  # approval link and notification links. An atlas.extraEnv
+  # ATLAS_PUBLIC_BASE_URL wins, e.g. when TLS ends in front of the Ingress.
+  ATLAS_PUBLIC_BASE_URL_DEFAULT: {{ printf "%s://%s" (ternary "https" "http" (ne (include "security-atlas.ingressTlsSecret" .) "")) .Values.ingress.host | quote }}
+  {{- end }}
   # As in Compose: bootstrap takes one token per control bundle, more than the
   # default 60 a minute. The limit is per OAuth client, and twice it per source
   # address for client_credentials and device_code.

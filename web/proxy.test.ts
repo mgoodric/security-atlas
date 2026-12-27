@@ -330,6 +330,9 @@ describe("proxy (Next.js 16 request interceptor)", () => {
     ["/oauth/token"],
     // #3519: an app's sign-in starts here, before anyone has a cookie.
     ["/oauth/authorize"],
+    // #3524: what a client library reads, with no cookie.
+    ["/.well-known/openid-configuration"],
+    ["/.well-known/jwks.json"],
     ["/health"],
     // #3335: the two SSO sign-in routes, before anyone has a cookie.
     ["/auth/oidc/login"],
@@ -350,6 +353,8 @@ describe("proxy (Next.js 16 request interceptor)", () => {
     ["/oauth/token/x"],
     ["/oauth/authorize/x"],
     ["/oauth/authorizex"],
+    ["/.well-known/jwks.json/x"],
+    ["/.well-known/oauth-authorization-server"],
     // #3335: web forwards no other /auth path.
     ["/auth/local/login"],
     ["/auth/oidc/callback/x"],

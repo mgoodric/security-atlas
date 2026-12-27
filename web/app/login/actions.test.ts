@@ -466,11 +466,16 @@ describe("signInLocal with a way back to authorize (#3519)", () => {
     );
   });
 
+  const a = "00000000-0000-0000-0000-00000000000a";
+  const b = "00000000-0000-0000-0000-00000000000b";
+
   test.each([
-    ["another organisation", "b", `${way}&tenant_id=b`],
+    ["another organisation", b, `${way}&tenant_id=${b}`],
     ["a cleared field", "", way],
+    // #3524: authorize would refuse it after sign-in.
+    ["no organisation when the text is not a UUID", "acme", way],
   ])("takes the way back to %s", async (_name, sent, back) => {
-    expect(await signInWith(`${way}&tenant_id=a`, upstream, sent)).toBe(
+    expect(await signInWith(`${way}&tenant_id=${a}`, upstream, sent)).toBe(
       `/login/continue?from=${encodeURIComponent(back)}`,
     );
   });

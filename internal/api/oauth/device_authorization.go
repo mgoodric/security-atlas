@@ -141,14 +141,10 @@ func NewDeviceAuthorizationEndpoint(clients *oauthclient.Store, codes *DeviceCod
 	if randFn == nil {
 		randFn = readRandom
 	}
-	publicURL := strings.TrimRight(cfg.PublicURL, "/")
-	if publicURL == "" {
-		publicURL = cfg.Issuer
-	}
 	return &DeviceAuthorizationEndpoint{
 		clients:   clients,
 		codes:     codes,
-		publicURL: publicURL,
+		publicURL: browserBase(cfg.PublicURL, cfg.Issuer),
 		now:       nowFn,
 		rand:      randFn,
 	}
