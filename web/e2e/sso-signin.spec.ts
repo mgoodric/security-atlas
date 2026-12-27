@@ -96,6 +96,10 @@ async function sessionCookies(page: Page): Promise<string[]> {
     .sort();
 }
 
+// Both tests use this tenant and the hooks below. In two workers, one worker's
+// hooks reset, repoint or delete the SSO config the other is signing in with.
+test.describe.configure({ mode: "serial" });
+
 let idp: FakeIdP;
 const subject = `sso-e2e-${Date.now()}`;
 
